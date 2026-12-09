@@ -1,14 +1,6 @@
 <div align="center">
 
-<img src="../../docs/media/oxideterm-native-hero.png" alt="OxideTerm: các máy chủ của bạn, một không gian làm việc" width="920">
-
-# ⚡ OxideTerm
-
-**Ứng dụng SSH gốc, miễn phí để làm việc với máy chủ từ xa.**
-
-SSH · Mosh · Eternal Terminal · SFTP · Docker · cổng nối tiếp · Telnet · BLE · RDP/VNC/SPICE · đường hầm SSH · IDE tích hợp · AI/MCP
-
-Rust + GPUI. Không GC. Không WebView. Không cần tài khoản. Không cần đăng ký thuê bao. Không thu thập dữ liệu đo từ xa.
+<img src="../../docs/media/readme-header/vi.png" alt="OxideTerm — Ứng dụng SSH gốc, miễn phí để làm việc với máy chủ từ xa." width="920">
 
 [![Bản phát hành mới nhất](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![Lượt tải xuống](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
@@ -25,6 +17,8 @@ Rust + GPUI. Không GC. Không WebView. Không cần tài khoản. Không cần 
 [**OxideTerm Mobile**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+
+<img src="../../docs/screenshots/dashboard.png" alt="Bảng điều khiển cấu trúc kết nối trực tiếp hiển thị thống kê pool cục bộ và các nút SSH, Mosh, RDP đang hoạt động" width="920">
 
 </div>
 

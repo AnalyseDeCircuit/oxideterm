@@ -1,14 +1,6 @@
 <div align="center">
 
-<img src="../../docs/media/oxideterm-native-hero.png" alt="OxideTerm: i tuoi server, un unico spazio di lavoro" width="920">
-
-# ⚡ OxideTerm
-
-**Un client SSH nativo e gratuito per lavorare sui server remoti.**
-
-SSH · Mosh · Eternal Terminal · SFTP · Docker · seriale · Telnet · BLE · RDP/VNC/SPICE · tunnel SSH · IDE integrato · AI/MCP
-
-Rust + GPUI. Niente GC. Niente WebView. Nessun account. Nessun abbonamento. Nessuna telemetria.
+<img src="../../docs/media/readme-header/it.png" alt="OxideTerm — Un client SSH nativo e gratuito per lavorare sui server remoti." width="920">
 
 [![Ultima versione](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![Download](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
@@ -25,6 +17,8 @@ Rust + GPUI. Niente GC. Niente WebView. Nessun account. Nessun abbonamento. Ness
 [**OxideTerm Mobile**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+
+<img src="../../docs/screenshots/dashboard.png" alt="Dashboard topologica delle connessioni con statistiche del pool locale e nodi SSH, Mosh e RDP attivi" width="920">
 
 </div>
 

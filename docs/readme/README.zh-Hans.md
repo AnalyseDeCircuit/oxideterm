@@ -1,14 +1,6 @@
 <div align="center">
 
-<img src="../../docs/media/oxideterm-native-hero.png" alt="OxideTerm：在一个工作区里管理你的服务器" width="920">
-
-# ⚡ OxideTerm
-
-**免费、原生的 SSH 客户端，专为远程服务器工作打造。**
-
-SSH · Mosh · Eternal Terminal · SFTP · Docker · 串口 · Telnet · BLE · RDP/VNC/SPICE · SSH 隧道 · 内置 IDE · AI/MCP
-
-Rust + GPUI 原生构建。无 GC。无 WebView。无需账号。无需订阅。没有遥测。
+<img src="../../docs/media/readme-header/zh-Hans.png" alt="OxideTerm — 免费、原生的 SSH 客户端，专为远程服务器工作打造。" width="920">
 
 [![最新版本](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
@@ -25,6 +17,8 @@ Rust + GPUI 原生构建。无 GC。无 WebView。无需账号。无需订阅。
 [**OxideTerm 移动版**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+
+<img src="../../docs/screenshots/dashboard.png" alt="展示本地连接池统计和活跃 SSH、Mosh 与 RDP 节点的实时连接拓扑仪表盘" width="920">
 
 </div>
 

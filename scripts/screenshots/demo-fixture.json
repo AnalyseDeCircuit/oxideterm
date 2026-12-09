@@ -1,0 +1,223 @@
+{
+  "version": 1,
+  "groups": [
+    "Imported",
+    "Production"
+  ],
+  "recent": [
+    "demo-rdp-main",
+    "demo-rdp-win",
+    "demo-ssh-staging",
+    "demo-ssh-gw"
+  ],
+  "connections": [
+    {
+      "id": "demo-ssh-staging",
+      "version": 1,
+      "name": "staging-eu-01",
+      "host": "198.51.100.10",
+      "port": 22,
+      "username": "ops",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-01-12T08:30:00Z",
+      "last_used_at": "2026-12-08T10:15:00Z"
+    },
+    {
+      "id": "demo-ssh-gw",
+      "version": 1,
+      "name": "gw-eu-01",
+      "host": "100.64.0.12",
+      "port": 22,
+      "username": "ops",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-02-04T09:00:00Z",
+      "last_used_at": "2026-12-07T16:40:00Z"
+    },
+    {
+      "id": "demo-ssh-gpu",
+      "version": 1,
+      "name": "gpu-01.cloud.example.com",
+      "host": "gpu-01.cloud.example.com",
+      "port": 22022,
+      "username": "ubuntu",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-04-18T11:20:00Z",
+      "last_used_at": "2026-07-21T14:05:00Z"
+    },
+    {
+      "id": "demo-ssh-git",
+      "version": 1,
+      "name": "git-mirror",
+      "host": "100.64.0.12",
+      "port": 2222,
+      "username": "git",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-05-03T13:10:00Z"
+    },
+    {
+      "id": "demo-prod-api",
+      "version": 1,
+      "name": "api-eu-01",
+      "group": "Production",
+      "host": "198.51.100.21",
+      "port": 22,
+      "username": "deploy",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-03-01T10:00:00Z",
+      "last_used_at": "2026-12-02T09:00:00Z"
+    },
+    {
+      "id": "demo-prod-db",
+      "version": 1,
+      "name": "db-eu-01",
+      "group": "Production",
+      "host": "198.51.100.22",
+      "port": 22,
+      "username": "postgres",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-03-01T10:05:00Z",
+      "last_used_at": "2026-11-28T11:30:00Z"
+    },
+    {
+      "id": "demo-prod-worker",
+      "version": 1,
+      "name": "worker-eu-01",
+      "group": "Production",
+      "host": "198.51.100.23",
+      "port": 22,
+      "username": "ops",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-03-01T10:10:00Z"
+    },
+    {
+      "id": "demo-imp-bastion",
+      "version": 1,
+      "name": "bastion-us-01",
+      "group": "Imported",
+      "host": "203.0.113.10",
+      "port": 22,
+      "username": "admin",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-01-20T08:00:00Z"
+    },
+    {
+      "id": "demo-imp-edge",
+      "version": 1,
+      "name": "edge-ap-01",
+      "group": "Imported",
+      "host": "203.0.113.11",
+      "port": 22,
+      "username": "ops",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-01-20T08:01:00Z"
+    },
+    {
+      "id": "demo-imp-build",
+      "version": 1,
+      "name": "build-arm64",
+      "group": "Imported",
+      "host": "203.0.113.12",
+      "port": 22,
+      "username": "ci",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-01-20T08:02:00Z"
+    },
+    {
+      "id": "demo-imp-nas",
+      "version": 1,
+      "name": "storage-nas",
+      "group": "Imported",
+      "host": "203.0.113.13",
+      "port": 22,
+      "username": "backup",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-01-20T08:03:00Z"
+    },
+    {
+      "id": "demo-imp-metrics",
+      "version": 1,
+      "name": "metrics-prom",
+      "group": "Imported",
+      "host": "203.0.113.14",
+      "port": 22,
+      "username": "monitor",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-01-20T08:04:00Z"
+    }
+  ],
+  "mosh_profiles": [
+    {
+      "id": "demo-mosh-tailnet",
+      "name": "dev1(tailscale)",
+      "host": "100.64.0.12",
+      "ssh_port": 22,
+      "username": "ops",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-06-10T09:00:00Z",
+      "updated_at": "2026-11-23T12:00:00Z",
+      "last_used_at": "2026-11-23T12:00:00Z"
+    },
+    {
+      "id": "demo-mosh-relay",
+      "name": "relay",
+      "host": "198.51.100.10",
+      "ssh_port": 22,
+      "username": "ops",
+      "auth": {
+        "type": "agent"
+      },
+      "created_at": "2026-06-11T09:00:00Z",
+      "updated_at": "2026-11-20T12:00:00Z"
+    }
+  ],
+  "remote_desktop_profiles": [
+    {
+      "id": "demo-rdp-main",
+      "name": "rdp://198.51.100.142:3389",
+      "protocol": "rdp",
+      "host": "198.51.100.142",
+      "port": 3389,
+      "username": "admin",
+      "created_at": "2026-05-15T10:00:00Z",
+      "updated_at": "2026-12-09T06:00:00Z",
+      "last_used_at": "2026-12-09T06:00:00Z"
+    },
+    {
+      "id": "demo-rdp-win",
+      "name": "Win",
+      "protocol": "rdp",
+      "host": "198.51.100.18",
+      "port": 3389,
+      "username": "alex",
+      "created_at": "2026-05-16T10:00:00Z",
+      "updated_at": "2026-12-08T12:00:00Z",
+      "last_used_at": "2026-12-08T12:00:00Z"
+    }
+  ]
+}

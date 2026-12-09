@@ -11,6 +11,29 @@ Scripts are grouped by responsibility:
 
 Run scripts from the repository root unless a script documents otherwise.
 
+## Screenshot capture & framing
+
+Launch OxideTerm against an isolated temporary `HOME` seeded from `scripts/screenshots/demo-fixture.json` (never touching your real `~/.oxideterm`), capture its native macOS window at a fixed logical size (`1710x993`), and automatically frame it onto the `3820x2232` README studio backdrop (requires macOS Screen Recording permission, `Pillow`, and `numpy`):
+
+```bash
+# Single-shot Welcome capture (dark UI + automatic light backdrop)
+python3 scripts/capture_screenshots.py -o /tmp/welcome.png
+
+# Interactive studio session: click any view/dialog, press Enter to snap & frame
+python3 scripts/capture_screenshots.py --interactive --out-dir /tmp/shots
+
+# Light UI + Simplified Chinese + automatic dark backdrop
+python3 scripts/capture_screenshots.py --scheme light --language zh-CN -o /tmp/welcome-zh.png
+```
+
+To frame existing raw macOS window screenshots standalone:
+
+```bash
+python3 scripts/frame_screenshots.py raw.png -o docs/screenshots/dashboard.png
+python3 scripts/frame_screenshots.py a.png b.png --out-dir docs/screenshots --backdrop light
+python3 scripts/frame_screenshots.py light-ui.png -o docs/screenshots/out.png --backdrop dark
+```
+
 ## Project statistics
 
 Use Python 3.11+ and Git; no Python packages or Cargo build are needed:

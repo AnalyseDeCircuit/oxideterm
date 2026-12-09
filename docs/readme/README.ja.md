@@ -1,14 +1,6 @@
 <div align="center">
 
-<img src="../../docs/media/oxideterm-native-hero.png" alt="OxideTerm：サーバー管理をひとつのワークスペースに" width="920">
-
-# ⚡ OxideTerm
-
-**リモートサーバーでの作業に使える、無料のネイティブ SSH クライアント。**
-
-SSH · Mosh · Eternal Terminal · SFTP · Docker · シリアル · Telnet · BLE · RDP/VNC/SPICE · SSH トンネル · 内蔵 IDE · AI/MCP
-
-Rust + GPUI。GC なし。WebView 不使用。アカウント不要。サブスクリプションなし。テレメトリーなし。
+<img src="../../docs/media/readme-header/ja.png" alt="OxideTerm — リモートサーバーでの作業に使える、無料のネイティブ SSH クライアント。" width="920">
 
 [![最新リリース](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![ダウンロード数](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
@@ -25,6 +17,8 @@ Rust + GPUI。GC なし。WebView 不使用。アカウント不要。サブス�
 [**OxideTerm モバイル版**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+
+<img src="../../docs/screenshots/dashboard.png" alt="ローカル接続プールの統計と稼働中の SSH・Mosh・RDP ノードを表示するダッシュボード" width="920">
 
 </div>
 
