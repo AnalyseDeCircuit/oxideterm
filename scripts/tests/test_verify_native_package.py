@@ -309,7 +309,7 @@ class LinuxCompatibilityTests(unittest.TestCase):
             },
         )
 
-    def test_loongarch64_allows_new_world_glibc_baseline(self) -> None:
+    def test_loongarch64_enforces_glibc_2_38_baseline(self) -> None:
         with (
             patch.object(
                 verify_native_package.shutil,
@@ -319,8 +319,25 @@ class LinuxCompatibilityTests(unittest.TestCase):
             patch.object(
                 verify_native_package,
                 "run_checked",
-                return_value="Name: GLIBC_2.41",
+                return_value="Name: GLIBC_2.38",
             ),
+        ):
+            verify_native_package.verify_linux_glibc_compatibility(
+                Path("oxideterm-native"),
+                "loongarch64-unknown-linux-gnu",
+            )
+        with (
+            patch.object(
+                verify_native_package.shutil,
+                "which",
+                return_value="/usr/bin/readelf",
+            ),
+            patch.object(
+                verify_native_package,
+                "run_checked",
+                return_value="Name: GLIBC_2.39",
+            ),
+            self.assertRaisesRegex(RuntimeError, "2.38"),
         ):
             verify_native_package.verify_linux_glibc_compatibility(
                 Path("oxideterm-native"),
@@ -381,6 +398,62 @@ class LinuxCompatibilityTests(unittest.TestCase):
             verify_native_package.parse_elf_needed_libraries(dynamic_section),
             ["libc.so.6", "libgstreamer-1.0.so.0"],
         )
+
+    def test_linux_portable_binary_paths_includes_cli_and_update_helper(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gui = root / "oxideterm-native"
+            cli = root / "resources" / "cli-bin" / "loongarch64-unknown-linux-gnu" / "oxideterm"
+            helper = root / "tools" / "oxideterm-update-helper"
+            cli.parent.mkdir(parents=True)
+            helper.parent.mkdir(parents=True)
+            for item in (gui, cli, helper):
+                item.write_bytes(b"\x7fELF")
+
+            self.assertEqual(
+                verify_native_package.linux_portable_binary_paths(
+                    root, "loongarch64-unknown-linux-gnu"
+                ),
+                [gui, cli, helper],
+            )
+
+    def test_cross_linux_library_check_keeps_regular_libs_out_of_host_lib64(self) -> None:
+        dynamic_section = (
+            " 0x0000000000000001 (NEEDED) Shared library: [ld-linux-loongarch-lp64d.so.1]\n"
+            " 0x0000000000000001 (NEEDED) Shared library: [libc.so.6]\n"
+        )
+        host_only_paths = {
+            Path("/lib64/ld-linux-loongarch-lp64d.so.1"),
+            Path("/lib64/libc.so.6"),
+        }
+        with (
+            patch.object(verify_native_package, "host_triple", return_value="x86_64-unknown-linux-gnu"),
+            patch.object(verify_native_package.shutil, "which", return_value="/usr/bin/readelf"),
+            patch.object(verify_native_package, "run_checked", return_value=dynamic_section),
+            patch.object(Path, "exists", autospec=True, side_effect=lambda p: p in host_only_paths),
+            self.assertRaisesRegex(RuntimeError, r"libc\.so\.6"),
+        ):
+            verify_native_package.verify_linux_dynamic_libraries(
+                Path("oxideterm-native"),
+                "loongarch64-unknown-linux-gnu",
+            )
+
+        target_and_loader_paths = {
+            Path("/lib64/ld-linux-loongarch-lp64d.so.1"),
+            Path("/usr/lib/loongarch64-linux-gnu/libc.so.6"),
+        }
+        with (
+            patch.object(verify_native_package, "host_triple", return_value="x86_64-unknown-linux-gnu"),
+            patch.object(verify_native_package.shutil, "which", return_value="/usr/bin/readelf"),
+            patch.object(verify_native_package, "run_checked", return_value=dynamic_section),
+            patch.object(
+                Path, "exists", autospec=True, side_effect=lambda p: p in target_and_loader_paths
+            ),
+        ):
+            verify_native_package.verify_linux_dynamic_libraries(
+                Path("oxideterm-native"),
+                "loongarch64-unknown-linux-gnu",
+            )
 
 if __name__ == "__main__":
     unittest.main()

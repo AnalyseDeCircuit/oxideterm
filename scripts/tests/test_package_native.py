@@ -990,6 +990,33 @@ class LinuxPackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "shlibs:Depends"):
             package_native.parse_dpkg_shlibdeps_output("shlibs:Recommends=libx11-6")
 
+    def test_linux_deb_dependencies_passes_all_packaged_binaries_to_dpkg_shlibdeps(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            gui = root / "oxideterm-native"
+            cli = root / "oxideterm"
+            scratch = root / "shlibdeps"
+            recorded: dict[str, object] = {}
+
+            def fake_check_output(command, cwd, env, text):
+                recorded["command"] = command
+                recorded["deb_host_arch"] = env.get("DEB_HOST_ARCH")
+                return "shlibs:Depends=libc6 (>= 2.38), libglib2.0-0 (>= 2.54.0)\n"
+
+            with (
+                patch.object(package_native, "require_tool", return_value="/usr/bin/dpkg-shlibdeps"),
+                patch.object(package_native, "host_triple", return_value="x86_64-unknown-linux-gnu"),
+                patch.object(package_native.subprocess, "check_output", side_effect=fake_check_output),
+            ):
+                deps = package_native.linux_deb_dependencies(
+                    [gui, cli], scratch, "loongarch64-unknown-linux-gnu"
+                )
+
+            self.assertEqual(deps, "libc6 (>= 2.38), libglib2.0-0 (>= 2.54.0)")
+            self.assertEqual(recorded["deb_host_arch"], "loong64")
+            command = recorded["command"]
+            self.assertEqual(command[-4:], ["-e", str(gui), "-e", str(cli)])
+
 
 if __name__ == "__main__":
     unittest.main()

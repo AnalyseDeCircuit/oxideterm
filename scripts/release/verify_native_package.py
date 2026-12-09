@@ -60,9 +60,10 @@ LINUX_GLIBC_MAX_VERSION = (2, 31)
 LINUX_GLIBC_MAX_VERSIONS = {
     "x86_64-unknown-linux-gnu": (2, 31),
     "aarch64-unknown-linux-gnu": (2, 31),
-    # Upstream glibc introduced LoongArch64 New World in 2.36; Debian testing
-    # (forky) cross-builds target modern New World distributions.
-    "loongarch64-unknown-linux-gnu": (2, 42),
+    # Upstream glibc introduced LoongArch64 New World in 2.36; Deepin 25
+    # (crimson) cross-builds target glibc 2.38 so both Deepin 25 and newer
+    # Debian/Ubuntu/New World distributions are supported.
+    "loongarch64-unknown-linux-gnu": (2, 38),
     # Debian 13 (trixie) cross-builds target official riscv64 releases.
     "riscv64gc-unknown-linux-gnu": (2, 41),
 }
@@ -341,6 +342,18 @@ def parse_elf_needed_libraries(dynamic_section: str) -> list[str]:
     return re.findall(r"\(NEEDED\)\s+Shared library:\s+\[([^\]]+)\]", dynamic_section)
 
 
+def linux_portable_binary_paths(package_root: Path, target: str) -> list[Path]:
+    """Collect every shipped Linux ELF executable under a portable package root."""
+    binaries = [package_root / "oxideterm-native"]
+    for candidate in (
+        package_root / "resources" / "cli-bin" / target / "oxideterm",
+        package_root / "tools" / "oxideterm-update-helper",
+    ):
+        if candidate.is_file():
+            binaries.append(candidate)
+    return binaries
+
+
 def verify_linux_dynamic_libraries(binary: Path, target: str | None = None) -> None:
     if target and target != host_triple():
         readelf = shutil.which("readelf")
@@ -350,16 +363,23 @@ def verify_linux_dynamic_libraries(binary: Path, target: str | None = None) -> N
         if not needed:
             raise RuntimeError(f"{binary.name} does not declare any DT_NEEDED shared libraries")
         triplet = linux_gnu_multiarch_triplet(target)
-        search_dirs = [
+        target_dirs = [
             Path("/usr/lib") / triplet,
             Path("/lib") / triplet,
             Path("/usr") / triplet / "lib",
-            Path("/lib64"),
         ]
+        # Architecture-qualified dynamic loaders (for example
+        # ld-linux-loongarch-lp64d.so.1) live under /lib64 even on multiarch
+        # hosts; keep regular shared libraries scoped strictly to target dirs
+        # so host /lib64 libraries cannot mask missing cross libraries.
+        loader_dirs = [*target_dirs, Path("/lib64"), Path("/usr/lib64")]
         missing = [
             library
             for library in needed
-            if not any((directory / library).exists() for directory in search_dirs)
+            if not any(
+                (directory / library).exists()
+                for directory in (loader_dirs if library.startswith("ld-linux-") else target_dirs)
+            )
         ]
         if missing:
             raise RuntimeError(
@@ -580,15 +600,18 @@ def verify_release(
     verify_portable_archive(portable_path, target, version)
     with tempfile.TemporaryDirectory() as directory:
         binary = extract_portable_binary(portable_path, target, Path(directory))
-        verify_binary_architecture(binary, target)
         if "linux" in target:
-            verify_linux_dynamic_libraries(binary, target)
-            verify_linux_glibc_compatibility(binary, target)
-        elif macos:
-            verify_macos_build_version(binary)
-            if macos_signed:
-                for path in macos_binary_paths(binary.parent):
-                    verify_macos_signature(path)
+            for linux_binary in linux_portable_binary_paths(binary.parent, target):
+                verify_binary_architecture(linux_binary, target)
+                verify_linux_dynamic_libraries(linux_binary, target)
+                verify_linux_glibc_compatibility(linux_binary, target)
+        else:
+            verify_binary_architecture(binary, target)
+            if macos:
+                verify_macos_build_version(binary)
+                if macos_signed:
+                    for path in macos_binary_paths(binary.parent):
+                        verify_macos_signature(path)
 
     if "windows" in target:
         verify_windows_installer(dist / f"OxideTerm_{version}_{label}-setup.exe", version, target)
