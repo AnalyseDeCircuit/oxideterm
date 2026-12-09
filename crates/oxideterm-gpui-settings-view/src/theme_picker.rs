@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui::{App, Context, Render, ScrollHandle, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, Render, ScrollHandle, Window, div, prelude::*, px};
 use oxideterm_gpui_ui::{
     modal::overlay_content_boundary,
     select::{
@@ -16,8 +16,8 @@ use oxideterm_settings_model::{
 use oxideterm_theme::{AppUiColors, BUILT_IN_THEMES, TerminalTheme, ThemeTokens, theme_by_id};
 
 use crate::{
-    OXIDE_THEME_IDS, application_theme_description, built_in_theme_exists, is_oxide_theme,
-    settings_application_palette_swatch, settings_theme_palette_swatch,
+    OXIDE_THEME_IDS, built_in_theme_exists, is_oxide_theme, settings_application_palette_swatch,
+    settings_theme_palette_swatch,
 };
 
 enum ThemeSelectEntry {
@@ -269,20 +269,10 @@ impl Render for SettingsThemePicker {
                     swatches: swatch,
                 } => {
                     let palette = match target {
-                        ThemeTarget::Application => div()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(tokens.spacing.one))
-                            .child(
-                                div()
-                                    .whitespace_normal()
-                                    .text_size(px(tokens.metrics.ui_text_xs))
-                                    .text_color(rgb(tokens.ui.text_muted))
-                                    .child(application_theme_description(id, swatch.ui, &i18n)),
-                            )
-                            .child(settings_application_palette_swatch(&tokens, swatch.ui))
-                            .into_any_element(),
+                        ThemeTarget::Application => {
+                            settings_application_palette_swatch(&tokens, swatch.ui)
+                                .into_any_element()
+                        }
                         ThemeTarget::Terminal => {
                             settings_theme_palette_swatch(&tokens, swatch.terminal)
                                 .into_any_element()

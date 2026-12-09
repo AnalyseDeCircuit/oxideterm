@@ -10,7 +10,6 @@ use oxideterm_theme::{AppUiColors, TerminalTheme, ThemeTokens};
 use crate::{
     SettingsSelect, ThemePreviewPage,
     appearance::{settings_appearance_theme_preview, settings_theme_editor_preview},
-    application_theme_description,
     entity::SettingsWorkspaceEntity,
     theme_picker::appearance_theme_palette,
 };
@@ -86,7 +85,6 @@ impl AppearancePreview<'_> {
                 settings,
                 custom_theme_display_name(settings, application_id),
                 custom_theme_display_name(settings, terminal_id),
-                application_theme_description(application_id, preview_tokens.ui, self.i18n),
                 self.i18n,
                 page,
                 has_background.then(|| preview.clone().into_any_element()),
