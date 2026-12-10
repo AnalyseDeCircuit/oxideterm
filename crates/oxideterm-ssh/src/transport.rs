@@ -20,7 +20,7 @@ use oxideterm_x11_forwarding::{
 };
 use parking_lot::RwLock;
 use russh::{
-    AgentAuthError, Channel, ChannelMsg, MethodKind, Pty, Signer as RusshSigner, client,
+    Channel, ChannelMsg, MethodKind, Pty, Signer as RusshSigner, client,
     keys::{
         Algorithm, Certificate, HashAlg, PrivateKey, PrivateKeyWithHashAlg, PublicKeyBase64,
         agent::{
