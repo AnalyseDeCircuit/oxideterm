@@ -61,6 +61,7 @@ impl SftpBookmarks {
         remote_key: String,
         local_path: String,
         remote_path: String,
+        sync_browsing: bool,
         name_template: &str,
         cx: &mut Context<Self>,
     ) -> io::Result<bool> {
@@ -74,6 +75,7 @@ impl SftpBookmarks {
                 local_path,
                 remote_path,
                 remote_key,
+                sync_browsing,
                 created_at: oxideterm_local_files::now_ms(),
             });
             true
@@ -85,6 +87,16 @@ impl SftpBookmarks {
             let len = bookmarks.len();
             bookmarks.retain(|bookmark| bookmark.id != id);
             bookmarks.len() != len
+        })
+    }
+
+    pub fn toggle_sync_browsing(&mut self, id: &str, cx: &mut Context<Self>) -> io::Result<bool> {
+        self.edit(cx, |bookmarks| {
+            let Some(bookmark) = bookmarks.iter_mut().find(|bookmark| bookmark.id == id) else {
+                return false;
+            };
+            bookmark.sync_browsing = !bookmark.sync_browsing;
+            true
         })
     }
 

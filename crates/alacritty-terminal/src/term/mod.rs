@@ -922,6 +922,13 @@ impl<T> Term<T> {
         &mut self.grid
     }
 
+    /// Approximate total bytes retained by both primary and alternate grids.
+    pub fn memory_bytes(&self) -> usize {
+        mem::size_of::<Self>()
+            .saturating_add(self.grid.memory_bytes())
+            .saturating_add(self.inactive_grid.memory_bytes())
+    }
+
     /// Start a new shell's modes without erasing the preceding session's output.
     pub fn reset_session_preserving_history(&mut self)
     where

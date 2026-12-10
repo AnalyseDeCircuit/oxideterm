@@ -18,6 +18,7 @@ async fn loopback_endpoint_rejects_missing_credentials_and_accepts_registered_cl
         .register(
             "HTTP boundary",
             ClientApprovalMode::Standard,
+            false,
             [ToolGroup::Basic],
         )
         .expect("register client");
@@ -60,6 +61,7 @@ async fn tool_dispatch_survives_notifications_business_errors_and_malformed_call
         .register(
             "Dispatch boundary",
             ClientApprovalMode::Unattended,
+            false,
             [ToolGroup::Basic, ToolGroup::NodeSession],
         )
         .expect("register client");
@@ -237,13 +239,14 @@ async fn approval_returns_the_domain_result_on_the_original_http_call() {
         (ClientApprovalMode::Unattended, "touch example", None),
     ] {
         let registered = clients
-            .register("test", mode, [ToolGroup::CommandExecute])
+            .register("test", mode, false, [ToolGroup::CommandExecute])
             .unwrap();
         let auth = Zeroizing::new(format!("Bearer {}", registered.credential.expose()));
         let body = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
             "name":"commands_start","arguments":{"node_ref":"node_00000000000000000000000000000000","command":command}
         }}).to_string();
         let execute = send_request(port, Some(&auth), &body, Some("2025-06-18"));
+        let command_ref = oxideterm_public_mcp::CommandRef::new();
         let user_and_host = async {
             if let Some(decision) = decision {
                 loop {
@@ -276,7 +279,7 @@ async fn approval_returns_the_domain_result_on_the_original_http_call() {
                         matches!(&request.call, PublicToolCall::StartCommand(args) if args.command.as_str() == command)
                     );
                     request.finish(
-                        ToolEnvelope::completed(json!({"command_ref":"dispatched"})).unwrap(),
+                        ToolEnvelope::completed(json!({"command_ref":command_ref})).unwrap(),
                     );
                     break;
                 }
@@ -293,7 +296,7 @@ async fn approval_returns_the_domain_result_on_the_original_http_call() {
         } else {
             assert_eq!(
                 result["structuredContent"]["data"]["command_ref"],
-                "dispatched"
+                command_ref.as_str()
             );
         }
         if mode == ClientApprovalMode::Unattended {
@@ -311,6 +314,7 @@ async fn approval_returns_the_domain_result_on_the_original_http_call() {
         .register(
             "disconnect",
             ClientApprovalMode::Standard,
+            false,
             [ToolGroup::NodeSession],
         )
         .unwrap();
@@ -397,6 +401,7 @@ async fn terminal_history_http_preserves_scope_schema_and_domain_errors() {
         .register(
             "History reader",
             ClientApprovalMode::Standard,
+            false,
             [ToolGroup::Basic, ToolGroup::TerminalObserve],
         )
         .unwrap();
@@ -404,6 +409,7 @@ async fn terminal_history_http_preserves_scope_schema_and_domain_errors() {
         .register(
             "No terminal content",
             ClientApprovalMode::Standard,
+            false,
             [ToolGroup::Basic],
         )
         .unwrap();

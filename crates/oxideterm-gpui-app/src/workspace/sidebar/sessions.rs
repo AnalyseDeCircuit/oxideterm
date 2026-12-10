@@ -1375,6 +1375,22 @@ impl WorkspaceApp {
         resolve_ssh_node_post_connect_command(saved_connection, &self.node_router, node_id)
     }
 
+    pub(in crate::workspace) fn ssh_node_default_project_directory(
+        &self,
+        node_id: &NodeId,
+    ) -> Option<String> {
+        if let Some(id) = self.ssh_nodes.get(node_id)?.saved_connection_id.as_deref() {
+            return self
+                .connection_store
+                .get(id)?
+                .default_project_directory()
+                .map(str::to_owned);
+        }
+        self.node_router
+            .node_runtime_snapshot(node_id)
+            .and_then(|mut snapshot| snapshot.config.default_project_directory.take())
+    }
+
     /// Ctrl-clicking "New Terminal" forces the same SFTP-alongside-terminal
     /// behavior as opening a connection with the per-connection option.
     pub(in crate::workspace) fn queue_ssh_terminal_tab_for_sidebar_node_with_sftp(
@@ -1398,16 +1414,11 @@ impl WorkspaceApp {
             if !self.allow_discovery_channel_request(&node_id, window, cx) {
                 return Ok(());
             }
-            let open_sftp_on_connect = open_sftp_on_connect_override
-                || saved_connection_id
-                    .as_deref()
-                    .and_then(|id| self.connection_store.get(id))
-                    .is_some_and(|connection| connection.options.open_sftp_on_connect);
             return self.queue_ssh_terminal_tab_for_existing_node(
                 node_id,
                 post_connect_command,
                 title,
-                open_sftp_on_connect,
+                open_sftp_on_connect_override,
                 window,
                 cx,
             );
@@ -1429,7 +1440,12 @@ impl WorkspaceApp {
             .ok_or_else(|| anyhow::anyhow!("SSH node {} has no runtime config", node_id.0))?;
         // Keep secret-bearing config out of virtual rows and retained listeners.
         // A disconnected node copies it only at the explicit connect action.
+        let open_sftp_on_connect = self.resolve_open_sftp_on_connect(
+            saved_connection_id.as_deref(),
+            open_sftp_on_connect_override,
+        );
         self.queue_ssh_terminal_tab_for_node_with_mark_used(
+            TerminalLaunchOrigin::Manual,
             node_id,
             post_connect_command,
             config,
@@ -1437,7 +1453,7 @@ impl WorkspaceApp {
             saved_connection_id,
             None,
             None,
-            open_sftp_on_connect_override,
+            open_sftp_on_connect,
             window,
             cx,
         )
@@ -5265,9 +5281,16 @@ mod host_view_render_tests {
                         name: "Machines".into(),
                         ..Default::default()
                     };
-                    ws.create_discovery_terminal_tab(config(), &source, "web".into(), window, cx)
-                        .unwrap()
-                        .0
+                    ws.create_discovery_terminal_tab(
+                        config(),
+                        &source,
+                        "web".into(),
+                        "Machines · web".into(),
+                        window,
+                        cx,
+                    )
+                    .unwrap()
+                    .0
                 };
                 let first = open("one");
                 let sibling = open("one");

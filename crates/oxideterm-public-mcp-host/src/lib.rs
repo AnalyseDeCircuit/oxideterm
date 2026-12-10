@@ -9,7 +9,9 @@ mod host_tools;
 mod model;
 mod recordings;
 pub mod sync_protocol;
+mod terminal_directory;
 mod terminals;
+pub use terminal_directory::VisibleTerminal;
 mod transfers;
 pub use terminals::{
     PublicMcpSavedTerminal, PublicMcpTerminalSerialState, PublicMcpTerminalSession,
@@ -23,6 +25,10 @@ mod quick_commands;
 pub use connections::{connection_revision, public_store_error};
 mod background;
 mod directory;
+mod discovered_directory;
+mod discovery_open;
+pub use discovery_open::DiscoveryTerminalOpen;
+pub use oxideterm_discovery::DiscoveredTargetBinding;
 mod endpoint;
 mod forwards;
 mod policy;
@@ -86,6 +92,7 @@ pub(crate) fn all_tool_groups() -> BTreeSet<ToolGroup> {
 
 pub fn finish_serialized(request: DomainRequest, value: serde_json::Value) {
     request.finish(ToolEnvelope {
+        terminal_backend: None,
         prepared_quick_command: None,
         inline_png: None,
         outcome: ToolOutcome::Completed,

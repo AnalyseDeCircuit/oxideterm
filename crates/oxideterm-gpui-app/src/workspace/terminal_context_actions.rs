@@ -78,6 +78,7 @@ impl WorkspaceApp {
         self.workspace_runtime.update(cx, |runtime, cx| {
             runtime.queue_ssh_terminal_open(
                 runtime_entity::PendingSshTerminalOpen {
+                    origin: TerminalLaunchOrigin::Other,
                     node_id: node_id.clone(),
                     reconnect_session_id: Some(session_id),
                     post_connect_command: None,

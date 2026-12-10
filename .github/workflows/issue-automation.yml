@@ -1,0 +1,496 @@
+name: Issue Automation
+
+on:
+  issues:
+    types: [opened, edited, reopened, labeled, unlabeled]
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Optional issue number to analyze in shadow mode'
+        required: false
+        type: number
+      verify_app:
+        description: 'Verify the OxideTerm Maintainer GitHub App installation'
+        required: false
+        default: false
+        type: boolean
+      close_stale:
+        description: 'Process manually labeled stale issues'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: >-
+    issue-automation-${{
+      github.event.issue.number
+      || inputs.issue_number
+      || github.run_id
+    }}
+  cancel-in-progress: false
+
+jobs:
+  issue-triage:
+    name: Issue quality and version check
+    if: >-
+      github.event_name == 'issues'
+      && github.event.action != 'unlabeled'
+      && !endsWith(github.actor, '[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out issue policies
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Test issue policies
+        run: >-
+          node --test
+          scripts/quality/tests/issue_quality_policy.test.cjs
+          scripts/quality/tests/issue_version_policy.test.cjs
+
+      - name: Evaluate issue quality
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const gate = require('./scripts/quality/issue_quality_policy.cjs');
+
+            const issue = context.payload.issue;
+            const repository = {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+            };
+            const activeLabels = new Set(
+              (issue.labels || []).map((label) =>
+                typeof label === 'string' ? label : label.name
+              )
+            );
+
+            // Project members do not need automated format enforcement.
+            if (gate.TRUSTED_AUTHOR_ASSOCIATIONS.has(issue.author_association)) {
+              core.info('Skipping quality enforcement for a trusted project author.');
+              return;
+            }
+
+            async function findGateComment() {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                ...repository,
+                per_page: 100,
+              });
+              return comments.find((comment) => {
+                const writtenByBot = comment.user?.type === 'Bot';
+                return writtenByBot
+                  && (comment.body || '').includes(gate.GATE_COMMENT_MARKER);
+              });
+            }
+
+            async function saveGateComment(existingComment, body) {
+              if (existingComment) {
+                await github.rest.issues.updateComment({
+                  owner: repository.owner,
+                  repo: repository.repo,
+                  comment_id: existingComment.id,
+                  body,
+                });
+                return;
+              }
+              await github.rest.issues.createComment({
+                ...repository,
+                body,
+              });
+            }
+
+            async function addMissingLabels(labelNames) {
+              const missingLabels = labelNames.filter((label) => !activeLabels.has(label));
+              if (missingLabels.length === 0) return;
+              await github.rest.issues.addLabels({
+                ...repository,
+                labels: missingLabels,
+              });
+              for (const label of missingLabels) activeLabels.add(label);
+            }
+
+            async function removeCorrectionLabel() {
+              if (!activeLabels.has(gate.CORRECTION_NEEDED_LABEL)) return;
+              await github.rest.issues.removeLabel({
+                ...repository,
+                name: gate.CORRECTION_NEEDED_LABEL,
+              });
+              activeLabels.delete(gate.CORRECTION_NEEDED_LABEL);
+            }
+
+            async function readActorPermission() {
+              // Repository owners always have authority even if a permission lookup is unavailable.
+              if (context.actor === context.repo.owner) return 'admin';
+              try {
+                const response = await github.rest.repos.getCollaboratorPermissionLevel({
+                  owner: repository.owner,
+                  repo: repository.repo,
+                  username: context.actor,
+                });
+                return response.data.permission || 'none';
+              } catch (error) {
+                core.warning(`Could not read ${context.actor}'s repository permission: ${error.message}`);
+                return 'none';
+              }
+            }
+
+            if (context.payload.action === 'reopened') {
+              const actorPermission = await readActorPermission();
+              const manualMaintainerReopen = gate.isTrustedManualReopen({
+                action: context.payload.action,
+                senderType: context.payload.sender?.type,
+                actorPermission,
+              });
+              if (manualMaintainerReopen) {
+                // Persist the human decision so later edits and labels cannot re-close the issue.
+                await addMissingLabels([gate.QUALITY_BYPASS_LABEL]);
+                await removeCorrectionLabel();
+                const gateComment = await findGateComment();
+                if (gateComment) {
+                  await saveGateComment(gateComment, gate.buildBypassNotice());
+                }
+                core.info('Maintainer reopen recorded as a durable quality-gate exemption.');
+                return;
+              }
+            }
+
+            const bypassEnabled = activeLabels.has(gate.QUALITY_BYPASS_LABEL);
+            if (bypassEnabled) {
+              const gateComment = await findGateComment();
+              const stateChange = gate.decideStateChange({
+                currentState: issue.state,
+                hasBlockingFindings: false,
+                correctionLabelPresent: activeLabels.has(gate.CORRECTION_NEEDED_LABEL),
+                gateCommentPresent: Boolean(gateComment),
+              });
+              await removeCorrectionLabel();
+              if (stateChange === 'reopen') {
+                await github.rest.issues.update({
+                  ...repository,
+                  state: 'open',
+                });
+              }
+              if (gateComment) {
+                await saveGateComment(gateComment, gate.buildBypassNotice());
+              }
+              core.info('Quality enforcement bypassed by maintainer label.');
+              return;
+            }
+
+            const submittedVersion = gate.readSubmittedVersion(issue.body || '');
+            let releasedVersions = [];
+            if (submittedVersion) {
+              try {
+                const tags = await github.paginate(github.rest.repos.listTags, {
+                  owner: repository.owner,
+                  repo: repository.repo,
+                  per_page: 100,
+                });
+                releasedVersions = tags.map((tag) => gate.normalizeReleaseName(tag.name));
+              } catch (error) {
+                core.warning(`Release tag lookup failed: ${error.message}`);
+              }
+            }
+
+            const report = gate.evaluateIssue({
+              title: issue.title || '',
+              body: issue.body || '',
+              labels: [...activeLabels],
+              releasedVersions,
+            });
+            core.info(`Blocking findings: ${report.blockingFindings.map((item) => item.code).join(', ') || 'none'}`);
+            core.info(`Review findings: ${report.reviewFindings.map((item) => item.code).join(', ') || 'none'}`);
+
+            await addMissingLabels(gate.labelsForReviewFindings(report.reviewFindings));
+
+            if (report.blockingFindings.length > 0) {
+              await addMissingLabels([gate.CORRECTION_NEEDED_LABEL]);
+              const gateComment = await findGateComment();
+              await saveGateComment(
+                gateComment,
+                gate.buildCorrectionNotice(report.blockingFindings, {
+                  title: issue.title || '',
+                  body: issue.body || '',
+                  labels: [...activeLabels],
+                })
+              );
+              const stateChange = gate.decideStateChange({
+                currentState: issue.state,
+                hasBlockingFindings: true,
+                correctionLabelPresent: true,
+                gateCommentPresent: true,
+              });
+              if (stateChange === 'close') {
+                await github.rest.issues.update({
+                  ...repository,
+                  state: 'closed',
+                  state_reason: 'not_planned',
+                });
+              }
+              return;
+            }
+
+            const gateComment = activeLabels.has(gate.CORRECTION_NEEDED_LABEL)
+              ? await findGateComment()
+              : null;
+            const stateChange = gate.decideStateChange({
+              currentState: issue.state,
+              hasBlockingFindings: false,
+              correctionLabelPresent: activeLabels.has(gate.CORRECTION_NEEDED_LABEL),
+              gateCommentPresent: Boolean(gateComment),
+            });
+            const gateOwnedCorrection = Boolean(gateComment)
+              && activeLabels.has(gate.CORRECTION_NEEDED_LABEL);
+            if (!gateOwnedCorrection) {
+              core.info('Issue passed without a gate-managed closure to recover.');
+              return;
+            }
+
+            await removeCorrectionLabel();
+            if (stateChange === 'reopen') {
+              await github.rest.issues.update({
+                ...repository,
+                state: 'open',
+              });
+            }
+            await saveGateComment(
+              gateComment,
+              gate.buildRecoveryNotice(report.reviewFindings)
+            );
+
+      - name: Check reported stable version
+        if: github.event.action == 'opened'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const policy = require('./scripts/quality/issue_version_policy.cjs');
+
+            const issue = context.payload.issue;
+            const repository = {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+            };
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              owner: repository.owner,
+              repo: repository.repo,
+              per_page: 100,
+            });
+
+            // A stale marker keeps manual workflow retries from posting duplicates.
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              ...repository,
+              per_page: 100,
+            });
+
+            // A reported version from a previous major line (for example 1.x
+            // during the 2.x era) describes a product generation that no longer
+            // exists; close it with a notice instead of a soft reminder.
+            const obsolete = policy.findObsoleteStableVersion(issue.body || '', releases);
+            if (obsolete) {
+              if (!policy.hasObsoleteVersionNotice(comments)) {
+                await github.rest.issues.createComment({
+                  ...repository,
+                  body: policy.buildObsoleteVersionNotice(obsolete),
+                });
+                await github.rest.issues.update({
+                  ...repository,
+                  state: 'closed',
+                  state_reason: 'not_planned',
+                });
+                core.info(`Closed ${issue.number}: reported obsolete version v${obsolete.reported.value}.`);
+              }
+              return;
+            }
+
+            const outdated = policy.findOutdatedStableVersion(issue.body || '', releases);
+            if (!outdated) {
+              core.info('No outdated stable version was reported.');
+              return;
+            }
+            if (policy.hasVersionReminder(comments)) {
+              core.info('The stable version reminder already exists.');
+              return;
+            }
+
+            await github.rest.issues.createComment({
+              ...repository,
+              body: policy.buildVersionReminder(outdated),
+            });
+
+  close-stale:
+    name: Close inactive stale issues
+    if: >-
+      github.event_name == 'schedule'
+      || (github.event_name == 'workflow_dispatch' && inputs.close_stale)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - name: Process manually labeled stale issues
+        uses: actions/stale@1e223db275d687790206a7acac4d1a11bd6fe629 # v10.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          days-before-issue-stale: -1
+          days-before-issue-close: 5
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-label: stale
+          remove-issue-stale-when-updated: true
+          close-issue-reason: not_planned
+          close-issue-message: |
+            This issue was automatically closed because it received no activity for 5 days after being marked stale.
+
+            此 Issue 在标记为 stale 后连续 5 天没有新的活动，现已自动关闭。
+          operations-per-run: 100
+
+  verify-app:
+    name: Verify maintenance app
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_app
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: Create read-only installation token
+        id: app-token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          client-id: ${{ vars.OXIDETERM_AUTOMATION_CLIENT_ID }}
+          private-key: ${{ secrets.OXIDETERM_AUTOMATION_PRIVATE_KEY }}
+          permission-contents: read
+
+      - name: Verify repository installation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          mapfile -t repositories < <(
+            gh api --paginate /installation/repositories \
+              --jq '.repositories[].full_name'
+          )
+          # The App must remain isolated to this repository before write scopes are used.
+          if [[ "${#repositories[@]}" -ne 1 || "${repositories[0]}" != "${GITHUB_REPOSITORY}" ]]; then
+            echo "The maintenance app repository scope is not exclusive." >&2
+            printf 'Visible repository: %s\n' "${repositories[@]}" >&2
+            exit 1
+          fi
+          {
+            echo "## Maintenance app verification"
+            echo
+            echo "- App identity: \`${APP_SLUG}[bot]\`"
+            echo "- Exclusive repository access: \`${repositories[0]}\`"
+            echo "- Token scope used by this job: contents read"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  shadow-triage:
+    name: Shadow issue triage
+    if: >-
+      vars.OXIDETERM_AUTOMATION_MODE != 'disabled'
+      && !endsWith(github.actor, '[bot]')
+      && (
+        github.event_name == 'issues'
+        || (github.event_name == 'workflow_dispatch' && inputs.issue_number > 0)
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: Checkout trusted policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Test repository automation policies
+        run: >-
+          node --test
+          scripts/quality/tests/*.test.cjs
+          scripts/automation/tests/*.test.cjs
+
+      - name: Prepare ephemeral issue context
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          AUTOMATION_ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
+          AUTOMATION_RUNTIME: ${{ runner.temp }}/oxideterm-maintenance
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const issueNumber = Number(process.env.AUTOMATION_ISSUE_NUMBER);
+            if (!Number.isSafeInteger(issueNumber) || issueNumber <= 0) {
+              core.setFailed('A positive issue number is required.');
+              return;
+            }
+            const issue = context.payload.issue?.number === issueNumber
+              ? context.payload.issue
+              : (await github.rest.issues.get({
+                  ...context.repo,
+                  issue_number: issueNumber,
+                })).data;
+            if (issue.pull_request) {
+              core.setFailed(`#${issueNumber} is a pull request, not an issue.`);
+              return;
+            }
+            const inputDirectory = path.join(process.env.AUTOMATION_RUNTIME, 'input');
+            fs.mkdirSync(inputDirectory, { recursive: true });
+            fs.writeFileSync(
+              path.join(inputDirectory, 'issue.json'),
+              JSON.stringify({
+                number: issue.number,
+                html_url: issue.html_url,
+                title: issue.title,
+                body: issue.body || '',
+                state: issue.state,
+                labels: issue.labels || [],
+                author_association: issue.author_association || 'NONE',
+              }),
+              { encoding: 'utf8', mode: 0o600 },
+            );
+
+      - name: Analyze without repository writes
+        shell: bash
+        env:
+          AUTOMATION_RUNTIME: ${{ runner.temp }}/oxideterm-maintenance
+        run: |
+          set -euo pipefail
+          node scripts/automation/shadow_triage.cjs \
+            --input "${AUTOMATION_RUNTIME}/input/issue.json" \
+            --output "${AUTOMATION_RUNTIME}/report.json" \
+            --summary "${GITHUB_STEP_SUMMARY}"
+
+      - name: Remove raw issue context
+        if: always()
+        shell: bash
+        env:
+          AUTOMATION_INPUT_DIRECTORY: ${{ runner.temp }}/oxideterm-maintenance/input
+        run: rm -rf "${AUTOMATION_INPUT_DIRECTORY}"
+
+      - name: Upload sanitized shadow report
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: >-
+            maintenance-shadow-${{
+              github.event.issue.number
+              || inputs.issue_number
+            }}
+          path: ${{ runner.temp }}/oxideterm-maintenance/report.json
+          if-no-files-found: error
+          retention-days: 14

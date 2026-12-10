@@ -14,6 +14,7 @@ import sys
 import tarfile
 import time
 import zipfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -658,9 +659,28 @@ def macos_bundle_version_fields(version: str) -> dict[str, str]:
     }
 
 
+MACOS_BUNDLE_LOCALIZATIONS = (
+    "en",
+    "zh-Hans",
+    "zh-Hant",
+    "ja",
+    "ko",
+    "fr",
+    "de",
+    "es",
+    "it",
+    "pt-BR",
+    "vi",
+)
+
+
 def build_macos_info_plist(version: str, identity: ReleaseIdentity) -> dict:
     plist = {
         "CFBundleDevelopmentRegion": "en",
+        # Declare supported localizations so AppKit panels (NSOpenPanel / NSSavePanel)
+        # and native menus follow the user's macOS language instead of falling back to English.
+        "CFBundleLocalizations": list(MACOS_BUNDLE_LOCALIZATIONS),
+        "CFBundleAllowMixedLocalizations": True,
         "CFBundleDisplayName": identity.app_name,
         "CFBundleExecutable": APP_BIN,
         "CFBundleIconFile": "icon.icns",
@@ -1585,8 +1605,13 @@ def linux_gnu_multiarch_triplet(target: str) -> str:
     return mapping[target]
 
 
-def linux_deb_dependencies(binary: Path, scratch_dir: Path, target: str | None = None) -> str:
-    """Resolve Debian runtime dependencies from the final linked executable."""
+def linux_deb_dependencies(
+    binaries: Path | Sequence[Path], scratch_dir: Path, target: str | None = None
+) -> str:
+    """Resolve Debian runtime dependencies from all packaged executables."""
+    binary_list = [binaries] if isinstance(binaries, Path) else list(binaries)
+    if not binary_list:
+        raise RuntimeError("at least one executable is required for dpkg-shlibdeps")
     dpkg_shlibdeps = require_tool("dpkg-shlibdeps")
     debian_dir = scratch_dir / "debian"
     debian_dir.mkdir(parents=True, exist_ok=True)
@@ -1601,7 +1626,8 @@ def linux_deb_dependencies(binary: Path, scratch_dir: Path, target: str | None =
         multiarch_dir = Path("/usr/lib") / linux_gnu_multiarch_triplet(target)
         if multiarch_dir.is_dir():
             command.append(f"-l{multiarch_dir}")
-    command.extend(["-e", str(binary)])
+    for binary in binary_list:
+        command.extend(["-e", str(binary)])
     output = subprocess.check_output(
         command,
         cwd=scratch_dir,
@@ -1949,7 +1975,11 @@ def create_linux_deb(
     control_dir = deb_root / "DEBIAN"
     control_dir.mkdir(parents=True)
     shlibdeps_dir = deb_root / "shlibdeps"
-    dependencies = linux_deb_dependencies(app_binary, shlibdeps_dir, target)
+    deb_binaries = [app_binary]
+    cli_binary = app_root / "resources" / "cli-bin" / target / "oxideterm"
+    if cli_binary.is_file():
+        deb_binaries.append(cli_binary)
+    dependencies = linux_deb_dependencies(deb_binaries, shlibdeps_dir, target)
     shutil.rmtree(shlibdeps_dir)
     control = f"""Package: {identity.linux_package_name}
 Version: {linux_deb_version(version)}

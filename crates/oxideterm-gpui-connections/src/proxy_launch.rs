@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use gpui::Context;
-use oxideterm_connections::{ConnectionStore, SaveConnectionRequest};
+use oxideterm_connections::{ConnectionStore, SaveConnectionWithSftpPolicy};
 use oxideterm_i18n::I18n;
 use oxideterm_ssh::{
     NativeSessionTreeConnectAction, NativeSessionTreeConnectEndpoint, NativeSessionTreeConnectPlan,
@@ -23,18 +23,19 @@ pub struct ProxyExpansion {
     endpoints: Vec<NativeSessionTreeConnectEndpoint>,
     title: String,
     intent: SshConnectionIntent,
-    save_after_open: Option<SaveConnectionRequest>,
+    save_after_open: Option<SaveConnectionWithSftpPolicy>,
     upstream_proxy: Option<UpstreamProxyConfig>,
 }
 
 pub struct ReadyProxyTerminal {
+    pub origin: crate::form_state::TerminalLaunchOrigin,
     pub node_id: NodeId,
     pub config: SshConfig,
     pub title: String,
     pub saved_id: Option<String>,
     pub options: Option<SshTerminalConnectionOptions>,
-    pub save_after_open: Option<SaveConnectionRequest>,
-    pub open_sftp: bool,
+    pub save_after_open: Option<SaveConnectionWithSftpPolicy>,
+    pub force_open_sftp: bool,
 }
 
 impl ProxyExpansion {
@@ -42,7 +43,7 @@ impl ProxyExpansion {
         config: &mut SshConfig,
         title: String,
         intent: SshConnectionIntent,
-        save_after_open: Option<SaveConnectionRequest>,
+        save_after_open: Option<SaveConnectionWithSftpPolicy>,
     ) -> Self {
         Self {
             endpoints: proxy_session_tree_endpoints(config),
@@ -112,7 +113,7 @@ impl ConnectionFlowEntity {
         target_node_id: NodeId,
         title: String,
         intent: SshConnectionIntent,
-        save_after_open: &mut Option<SaveConnectionRequest>,
+        save_after_open: &mut Option<SaveConnectionWithSftpPolicy>,
         chain_locked: bool,
         nodes_locked: impl FnOnce(&[NodeId]) -> bool,
         endpoint: impl Fn(&NodeId) -> Option<NativeSessionTreeConnectEndpoint>,
@@ -214,31 +215,34 @@ impl ConnectionFlowEntity {
                         .map(|state| state.config)
                     {
                         let mut saved_id = None;
-                        let (options, open_sftp, save_after_open) = match run.intent {
+                        let (origin, options, force_open_sftp, save_after_open) = match run.intent {
                             SshConnectionIntent::Connect(options) => {
-                                let open_sftp = options.open_sftp_on_connect;
-                                (Some(options), open_sftp, run.save_after_open)
+                                (options.origin, Some(options), false, run.save_after_open)
                             }
                             SshConnectionIntent::ConnectSaved {
                                 id,
                                 open_sftp_on_connect,
+                                origin,
                                 ..
                             } => {
                                 let options =
                                     store
                                         .get(&id)
                                         .map(|connection| SshTerminalConnectionOptions {
+                                            origin,
                                             terminal: connection.options.terminal.clone(),
                                             dedicated_new_terminal_connection: connection
                                                 .options
                                                 .dedicated_new_terminal_connection,
-                                            open_sftp_on_connect,
+                                            sftp_on_connect_policy: connection
+                                                .options
+                                                .sftp_on_connect_policy(),
                                             ssh_channel_strategy: connection
                                                 .options
                                                 .ssh_channel_strategy,
                                         });
                                 saved_id = Some(id);
-                                (options, open_sftp_on_connect, None)
+                                (origin, options, open_sftp_on_connect, None)
                             }
                             _ => {
                                 return Some(Request::FinishProxyChain {
@@ -252,13 +256,14 @@ impl ConnectionFlowEntity {
                             self.clear_form_after_submit(cx);
                         }
                         Some(ReadyProxyTerminal {
+                            origin,
                             node_id: target_node_id,
                             config,
                             title: run.title,
                             saved_id,
                             options,
                             save_after_open,
-                            open_sftp,
+                            force_open_sftp,
                         })
                     } else {
                         report = Some("target node was not materialized".to_owned());

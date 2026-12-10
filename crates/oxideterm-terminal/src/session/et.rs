@@ -35,6 +35,7 @@ pub struct EtTerminalConfig {
     pub reverse_tunnels: Vec<EtTunnelSpec>,
     pub env: std::collections::HashMap<String, String>,
     pub post_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
     /// The workspace runtime stays alive long enough to detach and reap the helper.
     pub task_runtime: Arc<Runtime>,
 }
@@ -51,6 +52,7 @@ pub struct EtTerminalSession {
     events: crate::backpressure::ByteBoundedReceiver<EtSessionEvent>,
     deferred: Option<crate::backpressure::ByteBoundedItem<EtSessionEvent>>,
     post_connect_command: Option<zeroize::Zeroizing<String>>,
+    default_project_directory: Option<String>,
 }
 
 impl EtTerminalSession {
@@ -73,6 +75,7 @@ impl EtTerminalSession {
             graphics_options,
             scrollback_lines,
             config.post_connect_command.take(),
+            config.default_project_directory.take(),
         );
         session.startup_cancellation = cancellation;
         let runtime = config.task_runtime.clone();
@@ -89,6 +92,7 @@ impl EtTerminalSession {
         graphics_options: GraphicsOptions,
         scrollback_lines: usize,
         post_connect_command: Option<String>,
+        default_project_directory: Option<String>,
     ) -> (
         Self,
         tokio::sync::mpsc::Receiver<SshTransportCommand>,
@@ -107,7 +111,7 @@ impl EtTerminalSession {
             None,
         );
         let (tx, commands) = tokio::sync::mpsc::channel(32);
-        parser_state.command_tx = Some(tx);
+        parser_state.command_tx = Some(tx.into());
         parser_state.set_recording_context(audit.as_ref());
         let (event_tx, events) = crate::backpressure::byte_bounded_channel_with_activity(
             crate::backpressure::TRANSPORT_OUTPUT_BACKLOG_BYTES,
@@ -139,6 +143,7 @@ impl EtTerminalSession {
                 events,
                 deferred: None,
                 post_connect_command: post_connect_command.map(zeroize::Zeroizing::new),
+                default_project_directory,
             },
             commands,
             event_tx,
@@ -148,10 +153,9 @@ impl EtTerminalSession {
     }
 
     fn send_post_connect_command(&mut self) {
-        let Some(command) = self.post_connect_command.take() else {
-            return;
-        };
-        match normalize_post_connect_command(Some(command.as_str())) {
+        let directory = self.default_project_directory.take();
+        let command = self.post_connect_command.take();
+        match terminal_startup_input(directory.as_deref(), command.as_ref().map(|s| s.as_str())) {
             Ok(Some(bytes)) => {
                 let _ = self
                     .parser_state
@@ -213,6 +217,7 @@ impl EtTerminalSession {
         });
         self.parser_state.retire_transport();
         self.post_connect_command.take();
+        self.default_project_directory.take();
         self.status.connection = EtConnectionStatus::Interrupted;
         self.status.round_trip_ms = None;
         for tunnel in self.status.tunnels.values_mut() {
@@ -573,6 +578,13 @@ impl TerminalSessionBackend for EtTerminalSession {
         ))
     }
 
+    fn try_memory_bytes_into(
+        &self,
+        seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        self.parser_state.try_memory_bytes_into(seen_image_buffers)
+    }
+
     fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
         crate::selection::set_term_selection(
             &mut self.parser_state.display_term().lock(),
@@ -734,6 +746,7 @@ impl TerminalSessionBackend for EtTerminalSession {
         self.parser_state.interrupt_recording();
         self.parser_state.retire_transport();
         self.post_connect_command.take();
+        self.default_project_directory.take();
         self.observe_exit(oxideterm_audit::AuditOutcome::Cancelled);
         self.lifecycle = TerminalLifecycle::Closed;
     }
@@ -818,6 +831,12 @@ async fn run_et_terminal_worker(
                         activity.notify();
                         let result = match command {
                             Some(SshTransportCommand::Data(bytes)) => client.send_input(bytes).await,
+                            Some(SshTransportCommand::TrackedData { mut bytes, guard: None, completed }) => {
+                                let result = client.send_input(std::mem::take(&mut *bytes)).await;
+                                completed(if result.is_ok() { oxideterm_ssh::SshTrackedWriteOutcome::Completed } else { oxideterm_ssh::SshTrackedWriteOutcome::Rejected });
+                                result
+                            }
+                            Some(SshTransportCommand::TrackedData { completed, .. }) => { completed(oxideterm_ssh::SshTrackedWriteOutcome::Rejected); continue; }
                             Some(SshTransportCommand::Resize { cols, rows }) => client.resize(cols, rows).await,
                             Some(SshTransportCommand::Close) | None => return true,
                         };
@@ -886,6 +905,7 @@ mod et_terminal_tests {
             GraphicsOptions::default(),
             100,
             Some("cd /srv\r\npwd".into()),
+            Some("/project".into()),
         );
         let output = |bytes: &[u8]| Output(Zeroizing::new(bytes.to_vec()));
         assert!(
@@ -917,7 +937,7 @@ mod et_terminal_tests {
         let SshTransportCommand::Data(input) = commands.try_recv().unwrap() else {
             panic!("expected normalized shell input");
         };
-        assert_eq!(input, b"cd /srv\rpwd\r");
+        assert_eq!(input, b"cd '/project'\rcd /srv\rpwd\r");
         let status = session.et_status().unwrap();
         assert_eq!(status.round_trip_ms, Some(48));
         assert_eq!(status.tunnels[&1].active_connections, 2);

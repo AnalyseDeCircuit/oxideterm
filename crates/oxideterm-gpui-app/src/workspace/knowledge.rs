@@ -496,10 +496,16 @@ impl WorkspaceApp {
                     move |code, window, cx| {
                         let owner = owner.clone();
                         window.defer(cx, move |_window, cx| {
-                            let _ = owner.update(cx, |app, cx| {
-                                app.knowledge_workspace.view.update(cx, |view, cx| {
-                                    view.open_runbook_command(code, cx);
-                                });
+                            // Clone the view handle before updating it so WorkspaceApp is not
+                            // mutably leased when open_runbook_command reads run_targets(cx).
+                            let Some(view) = owner
+                                .upgrade()
+                                .map(|entity| entity.read(cx).knowledge_workspace.view.clone())
+                            else {
+                                return;
+                            };
+                            view.update(cx, |view, cx| {
+                                view.open_runbook_command(code, cx);
                             });
                         });
                     }
@@ -560,12 +566,19 @@ impl WorkspaceApp {
         command: String,
         cx: &mut App,
     ) -> gpui::Task<KnowledgeRunResult> {
+        struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+        impl<T> Drop for AbortOnDrop<T> {
+            fn drop(&mut self) {
+                self.0.abort();
+            }
+        }
+
         const RUNBOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
         const RUNBOOK_MAX_OUTPUT_BYTES: usize = 256 * 1024;
 
         match target {
             KnowledgeRunTarget::LocalShell => cx.spawn(async move |_| {
-                let join = runtime.spawn(async move {
+                let mut join = AbortOnDrop(runtime.spawn(async move {
                     #[cfg(windows)]
                     let mut cmd = {
                         let mut c = tokio::process::Command::new("powershell");
@@ -614,16 +627,18 @@ impl WorkspaceApp {
                             ..KnowledgeRunResult::default()
                         },
                     }
-                });
-                join.await.unwrap_or_else(|error| KnowledgeRunResult {
-                    error: Some(error.to_string()),
-                    ..KnowledgeRunResult::default()
-                })
+                }));
+                (&mut join.0)
+                    .await
+                    .unwrap_or_else(|error| KnowledgeRunResult {
+                        error: Some(error.to_string()),
+                        ..KnowledgeRunResult::default()
+                    })
             }),
             KnowledgeRunTarget::ConnectedSsh { .. } | KnowledgeRunTarget::SavedSsh { .. } => cx
                 .spawn(async move |_| match ssh_handle {
                     Some(handle) => {
-                        let join = runtime.spawn(async move {
+                        let mut join = AbortOnDrop(runtime.spawn(async move {
                             match handle
                                 .run_command_capture(
                                     &command,
@@ -644,11 +659,13 @@ impl WorkspaceApp {
                                     ..KnowledgeRunResult::default()
                                 },
                             }
-                        });
-                        join.await.unwrap_or_else(|error| KnowledgeRunResult {
-                            error: Some(error.to_string()),
-                            ..KnowledgeRunResult::default()
-                        })
+                        }));
+                        (&mut join.0)
+                            .await
+                            .unwrap_or_else(|error| KnowledgeRunResult {
+                                error: Some(error.to_string()),
+                                ..KnowledgeRunResult::default()
+                            })
                     }
                     None => KnowledgeRunResult {
                         error: Some(i18n.t("ai.knowledge.runbook.connect_first")),

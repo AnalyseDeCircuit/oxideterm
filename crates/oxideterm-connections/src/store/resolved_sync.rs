@@ -286,6 +286,8 @@ impl ConnectionStore {
         }
         next.telnet_profiles = incoming.telnet;
         for profile in &mut incoming.mosh {
+            profile.default_project_directory =
+                normalize_optional_text(profile.default_project_directory.take());
             profile.validate()?;
             profile.auth = portable_mosh_auth(&profile.auth);
             for hop in &mut profile.proxy_chain {

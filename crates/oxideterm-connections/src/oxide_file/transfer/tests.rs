@@ -486,8 +486,10 @@ mod tests {
                 x11_forwarding: crate::ConnectionX11ForwardingOptions::default(),
                 dedicated_new_terminal_connection: false,
                 open_sftp_on_connect: false,
+                disable_sftp_on_connect: false,
                 ssh_channel_strategy: crate::SshChannelStrategy::default(),
                 post_connect_command: None,
+                default_project_directory: None,
                 pre_connect_command: None,
                 terminal: ConnectionTerminalOptions::default(),
             },
@@ -1411,6 +1413,7 @@ mod tests {
         let profile = source
             .upsert_mosh_profile(SaveMoshProfileRequest {
                 pre_connect_command: None,
+                default_project_directory: Some("  ~/field notes  ".into()),
                 id: Some("mosh-1".to_string()),
                 name: "Roaming shell".to_string(),
                 group: Some("Mobile".to_string()),
@@ -1478,6 +1481,12 @@ mod tests {
         .unwrap();
         assert_eq!(imported.imported_mosh_profiles, 1);
         assert_eq!(target.mosh_profiles()[0].id, profile.id);
+        assert_eq!(
+            target.mosh_profiles()[0]
+                .default_project_directory
+                .as_deref(),
+            Some("~/field notes")
+        );
         assert_eq!(
             target.mosh_profiles()[0].notes.as_deref(),
             Some("Intermittent link")
@@ -2952,7 +2961,7 @@ mod tests {
     }
 
     #[test]
-    fn merge_options_preserves_open_sftp_on_connect() {
+    fn merge_options_preserves_sftp_policy_and_project_directory() {
         let imported = ConnectionOptions {
             open_sftp_on_connect: true,
             ..Default::default()
@@ -2961,8 +2970,25 @@ mod tests {
 
         let existing = ConnectionOptions {
             open_sftp_on_connect: true,
+            default_project_directory: Some("/old".into()),
             ..Default::default()
         };
-        assert!(merge_options(existing, ConnectionOptions::default(), false).open_sftp_on_connect);
+        assert!(
+            merge_options(existing.clone(), ConnectionOptions::default(), false)
+                .open_sftp_on_connect
+        );
+
+        let disabled = ConnectionOptions {
+            disable_sftp_on_connect: true,
+            default_project_directory: Some("/new".into()),
+            ..Default::default()
+        };
+        let merged = merge_options(existing, disabled, false);
+        let merged = merge_options(merged, ConnectionOptions::default(), false);
+        assert_eq!(merged.default_project_directory.as_deref(), Some("/new"));
+        assert_eq!(
+            merged.sftp_on_connect_policy(),
+            crate::ConnectionSftpOnConnectPolicy::Disabled
+        );
     }
 }

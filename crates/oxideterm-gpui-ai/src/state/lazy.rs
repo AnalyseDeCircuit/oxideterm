@@ -9,31 +9,43 @@ use oxideterm_settings::default_settings_path;
 pub(super) struct LazyAiRagStore {
     data_dir: PathBuf,
     store: Arc<OnceLock<Arc<oxideterm_ai::RagStore>>>,
+    accessed: async_channel::Sender<()>,
 }
 
 impl LazyAiRagStore {
-    pub(super) fn release_idle_index(&self) {
-        if let Some(store) = self.store.get()
-            && let Err(error) = store.release_idle_hnsw(std::time::Duration::from_secs(60))
-        {
-            tracing::warn!("Could not release idle knowledge index: {error}");
-        }
-    }
-    pub(super) fn new(data_dir: PathBuf) -> Self {
-        Self {
-            data_dir,
-            store: Arc::new(OnceLock::new()),
+    /// Returns whether a busy index still needs a later cleanup pass.
+    pub(super) fn release_idle_index(&self) -> bool {
+        let Some(store) = self.store.get() else {
+            return false;
+        };
+        match store.release_idle_hnsw(std::time::Duration::from_secs(60)) {
+            Ok(true) => false,
+            Ok(false) => matches!(
+                store.hnsw_status(),
+                oxideterm_ai::HnswIndexStatus::Loading
+                    | oxideterm_ai::HnswIndexStatus::Ready { .. }
+            ),
+            Err(error) => {
+                tracing::warn!("Could not release idle knowledge index: {error}");
+                false
+            }
         }
     }
 
-    pub(super) fn default() -> Self {
-        Self::new(default_rag_data_dir())
+    pub(super) fn new(accessed: async_channel::Sender<()>) -> Self {
+        Self {
+            data_dir: default_rag_data_dir(),
+            store: Arc::new(OnceLock::new()),
+            accessed,
+        }
     }
 
     pub(super) fn get(&self) -> Arc<oxideterm_ai::RagStore> {
-        self.store
-            .get_or_init(|| open_rag_store_or_fallback(&self.data_dir))
-            .clone()
+        let store = self
+            .store
+            .get_or_init(|| open_rag_store_or_fallback(&self.data_dir));
+        let _ = self.accessed.try_send(());
+        store.clone()
     }
 }
 

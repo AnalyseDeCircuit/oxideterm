@@ -122,7 +122,7 @@ use oxideterm_connections::{
     ConnectionStore, ConnectionTerminalBellPolicy, ConnectionTerminalOptions,
     ConnectionTerminalSessionLogPolicy, MoshIpFamily as SavedMoshIpFamily, MoshPredictionMode,
     MoshUdpPortSelection as SavedMoshUdpPortSelection, PrivilegePromptType, PrivilegeResponseMode,
-    SaveConnectionRequest, SavedPrivilegeCredential, SshConfigSyncService,
+    SaveConnectionWithSftpPolicy, SavedPrivilegeCredential, SshConfigSyncService,
 };
 use oxideterm_forwarding::{
     ForwardEventDeliverySender, ForwardStatus, ForwardingRegistry, SavedForwardStore,
@@ -146,10 +146,11 @@ use oxideterm_gpui_terminal::{
     TerminalHistoryStore, TerminalInputBroadcaster, TerminalInputInterceptor,
     TerminalInputInterceptorResult, TerminalKittyFileTransmissionLabels, TerminalModemLabels,
     TerminalNotice, TerminalNoticeVariant, TerminalOutputProcessor, TerminalPane,
-    TerminalPaneEvent, TerminalPasteLabels, TerminalRecordingState, TerminalRecordingStatus,
-    TerminalSearchStatus, TerminalSerialControlLabels, TerminalSessionLogContext,
-    TerminalSessionLogLabels, TerminalSessionLogOptions, TerminalSessionLogState,
-    TerminalSessionLogStatus, TerminalTmuxLabels, TerminalToolbarActionSpec, TerminalTrzszLabels,
+    TerminalPaneEvent, TerminalPasteLabels, TerminalPerformanceOverlayLabels,
+    TerminalRecordingState, TerminalRecordingStatus, TerminalSearchStatus,
+    TerminalSerialControlLabels, TerminalSessionLogContext, TerminalSessionLogLabels,
+    TerminalSessionLogOptions, TerminalSessionLogState, TerminalSessionLogStatus,
+    TerminalTmuxLabels, TerminalToolbarActionSpec, TerminalTrzszLabels,
     TerminalUiPreferenceOverrides, TerminalUiPreferences, TerminalUiTheme,
     TerminalWorkingDirectorySource, detect_custom_privilege_prompt, prune_terminal_session_logs,
     resolved_terminal_semantic_scheme,
@@ -267,6 +268,7 @@ use crate::{
     TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen, ToggleSidebar, ZenMode,
 };
 use crate::{assets::LucideIcon, bundled_fonts};
+use oxideterm_gpui_connections::form_state::TerminalLaunchOrigin;
 use oxideterm_gpui_file_manager::FileManagerViews;
 use oxideterm_gpui_markdown::{
     MarkdownCodeBlockActions, MarkdownMermaidZoomHandler, MarkdownOptions,

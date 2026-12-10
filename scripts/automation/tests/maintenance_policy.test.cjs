@@ -157,14 +157,14 @@ test('managed comments are created once and updated in place when routing change
 
 test('blocks automation control files and isolates sensitive product paths', () => {
   const result = policy.classifyChangedPaths([
-    '.github/workflows/maintenance-automation.yml',
+    '.github/workflows/issue-automation.yml',
     'scripts/automation/maintenance_policy.cjs',
     'crates/oxideterm-secret-store/src/lib.rs',
     'crates/oxideterm-gpui-terminal/src/app.rs',
   ]);
 
   assert.deepEqual(result.protected, [
-    '.github/workflows/maintenance-automation.yml',
+    '.github/workflows/issue-automation.yml',
     'scripts/automation/maintenance_policy.cjs',
   ]);
   assert.deepEqual(result.humanReview, [

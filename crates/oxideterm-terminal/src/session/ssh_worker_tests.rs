@@ -97,6 +97,129 @@ fn wait_until(mut ready: impl FnMut() -> bool) {
 }
 
 #[test]
+fn public_mcp_observed_ssh_input_cannot_follow_a_tui_back_to_the_shell() {
+    let mut fixture = Fixture::new();
+    fixture.send(b"\x1b[?1049hEditor");
+    wait_until(|| fixture.terminal.mode().contains(TermMode::ALT_SCREEN));
+    let screen = || {
+        fixture
+            .terminal
+            .search_source()
+            .unwrap()
+            .history_identity_and_switches()
+    };
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    let (id, editor_switch) = screen();
+    fixture.send(b"\x1b[?1049lshell> ");
+    wait_until(|| fixture.terminal.buffer_text().contains("shell>"));
+    let (current_id, shell_switch) = screen();
+    let input_version = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let stale = fixture
+        .terminal
+        .write_observed_input(
+            b"\x03",
+            false,
+            (0, id, editor_switch),
+            input_version.clone(),
+            cancellation.clone(),
+        )
+        .unwrap();
+    assert_eq!(
+        stale.blocking_recv().unwrap(),
+        crate::ObservedInputOutcome::Rejected
+    );
+    fixture.send(b"\r\n[sudo] password for fixture: ");
+    wait_until(|| {
+        fixture
+            .terminal
+            .buffer_text()
+            .contains("password for fixture:")
+    });
+    let stale = fixture
+        .terminal
+        .write_observed_input(
+            b"stale",
+            true,
+            (0, current_id, shell_switch),
+            input_version.clone(),
+            cancellation.clone(),
+        )
+        .unwrap();
+    assert_eq!(
+        stale.blocking_recv().unwrap(),
+        crate::ObservedInputOutcome::Rejected
+    );
+    let version = fixture.terminal.automatic_input_count();
+    // Stall the ordered writer so revocation happens after the second message is queued.
+    let (blocked, wait) = std::sync::mpsc::sync_channel(0);
+    let (release, resume) = std::sync::mpsc::sync_channel(0);
+    fixture
+        .terminal
+        .shared
+        .core
+        .lock()
+        .parser_state
+        .send_command(SshTransportCommand::TrackedData {
+            bytes: Zeroizing::new(b"barrier".to_vec()),
+            guard: None,
+            completed: Box::new(move |_| {
+                blocked.send(()).unwrap();
+                resume.recv().unwrap();
+            }),
+        })
+        .unwrap();
+    wait.recv_timeout(Duration::from_secs(5)).unwrap();
+    let cancelled = fixture
+        .terminal
+        .write_observed_input(
+            b"revoked",
+            true,
+            (version, current_id, shell_switch),
+            input_version.clone(),
+            cancellation.clone(),
+        )
+        .unwrap();
+    cancellation.cancel();
+    release.send(()).unwrap();
+    assert_eq!(
+        cancelled.blocking_recv().unwrap(),
+        crate::ObservedInputOutcome::Rejected
+    );
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"barrier"
+    );
+    let receipt = fixture
+        .terminal
+        .write_observed_input(
+            b"current",
+            true,
+            (version, current_id, shell_switch),
+            input_version.clone(),
+            Default::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        receipt.blocking_recv().unwrap(),
+        crate::ObservedInputOutcome::Accepted
+    );
+    // SSH orders channel input. An incorrectly retained interrupt would arrive
+    // first or share this delivery with the valid input.
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"current"
+    );
+}
+
+#[test]
 fn closed_shell_reconnect_preserves_output_and_shared_transport_after_failure() {
     let graphics = GraphicsOptions::default();
     let control = graphics.kitty_file_transmission.clone();
@@ -930,6 +1053,145 @@ fn ssh_close_during_authentication_releases_the_startup_consumer() {
 }
 
 #[test]
+fn public_mcp_ssh_readiness_reports_refused_pty_and_shell() {
+    for request in ["pty", "shell"] {
+        let mut peer = ssh_peer::SshPeer::with_requests(Duration::ZERO, Some(request));
+        let config = SshSessionConfig::from(peer.config.take().unwrap())
+            .with_runtime(peer.runtime.clone())
+            .with_deferred_pty(true);
+        let mut term = SshPtySession::new(
+            config,
+            80,
+            24,
+            Default::default(),
+            TerminalEncoding::Utf8,
+            100,
+        );
+        let mut readiness = term.ssh_shell_readiness().unwrap();
+        wait_until(|| term.is_interactive());
+        assert_eq!(*readiness.borrow_and_update(), SshShellReadiness::Opening);
+        term.resize_with_cell_size(TerminalResize::new(100, 30, 8, 16))
+            .unwrap();
+        peer.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(5), readiness.changed())
+                .await
+                .unwrap()
+                .unwrap();
+        });
+        assert_eq!(*readiness.borrow(), SshShellReadiness::Closed, "{request}");
+        assert!(peer.ready.try_recv().is_err());
+        term.shutdown();
+        wait_until(|| term.shared.finished.load(Ordering::Acquire));
+    }
+}
+
+#[test]
+fn observed_ssh_write_reports_partial_delivery_and_rejects_an_exhausted_window() {
+    use oxideterm_ssh::SshTrackedWriteOutcome;
+    // With a one-byte window russh's half-window threshold never grants more credit.
+    let mut peer = ssh_peer::SshPeer::with_server_config(
+        Duration::ZERO,
+        None,
+        server::Config {
+            window_size: 1,
+            ..Default::default()
+        },
+    );
+    let client = oxideterm_ssh::SshTransportClient::new(peer.config.take().unwrap());
+    let handle = peer
+        .runtime
+        .block_on(client.connect_shell_with_registry(
+            peer.registry.clone(),
+            ConnectionConsumer::Terminal("one-byte-window".into()),
+        ))
+        .unwrap();
+    let send = |bytes: &[u8], token: tokio_util::sync::CancellationToken| {
+        let (reply, received) = std::sync::mpsc::channel();
+        handle
+            .command_tx
+            .try_send(SshTransportCommand::TrackedData {
+                bytes: Zeroizing::new(bytes.to_vec()),
+                guard: Some((
+                    token,
+                    Box::new(|write| {
+                        write();
+                        true
+                    }),
+                )),
+                completed: Box::new(move |outcome| {
+                    let _ = reply.send(outcome);
+                }),
+            })
+            .unwrap();
+        received
+    };
+    let timeout = Duration::from_secs(5);
+    let token = tokio_util::sync::CancellationToken::new();
+    let partial = send(b"abc", token.clone());
+    assert_eq!(peer.input.recv_timeout(timeout).unwrap().0, b"a");
+    token.cancel();
+    assert_eq!(
+        partial.recv_timeout(timeout).unwrap(),
+        SshTrackedWriteOutcome::PartiallyDelivered(1)
+    );
+    let rejected = send(b"new", Default::default());
+    assert_eq!(
+        rejected.recv_timeout(timeout).unwrap(),
+        SshTrackedWriteOutcome::Rejected
+    );
+}
+
+#[test]
+fn ssh_deferred_consumer_close_during_pty_ack_preserves_the_pooled_shell() {
+    let mut fixture = Fixture::new();
+    let connection = fixture.terminal.ssh_connection_handle().unwrap();
+    fixture.runtime.block_on(async {
+        let pending = oxideterm_ssh::SshTransportClient::connect_shell_on_existing_connection(
+            fixture.registry.clone(),
+            connection.connection_id().to_string(),
+            ConnectionConsumer::Terminal("pending".into()),
+            0,
+            0,
+        )
+        .await
+        .unwrap();
+        let (gate, wait) = tokio::sync::oneshot::channel();
+        fixture.server.hold_pty.send(gate).unwrap();
+        pending
+            .command_tx
+            .send(SshTransportCommand::Resize { cols: 80, rows: 24 })
+            .await
+            .unwrap();
+        let resume = tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .unwrap()
+            .unwrap();
+        drop(pending);
+        resume.send(()).unwrap();
+    });
+    // The server processes requests for the abandoned channel before its close.
+    let closed = fixture
+        .server
+        .closed
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert_ne!(closed, fixture.channel);
+    assert!(
+        fixture.server.ready.is_empty(),
+        "the cancelled channel requested a shell"
+    );
+    fixture.terminal.write_text("survived").unwrap();
+    assert_eq!(
+        fixture
+            .input
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .0,
+        b"survived"
+    );
+}
+
+#[test]
 fn ssh_deferred_shell_starts_after_layout_and_closes_without_stale_events() {
     let mut peer = ssh_peer::SshPeer::new();
     let mut config = peer.config.take().unwrap();
@@ -945,12 +1207,21 @@ fn ssh_deferred_shell_starts_after_layout_and_closes_without_stale_events() {
         TerminalEncoding::Utf8,
         100,
     );
+    let mut readiness = terminal.ssh_shell_readiness().unwrap();
     wait_until(|| terminal.is_interactive());
+    assert_eq!(*readiness.borrow_and_update(), SshShellReadiness::Opening);
     assert!(peer.ready.recv_timeout(Duration::from_millis(30)).is_err());
     terminal
         .resize_with_cell_size(TerminalResize::new(100, 30, 8, 16))
         .unwrap();
     peer.ready.recv_timeout(Duration::from_secs(5)).unwrap();
+    peer.runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), readiness.changed())
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    assert_eq!(*readiness.borrow(), SshShellReadiness::Ready);
     assert_eq!(
         peer.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
         b"after-layout\r"
@@ -968,6 +1239,13 @@ fn ssh_deferred_shell_starts_after_layout_and_closes_without_stale_events() {
         b"manual-input"
     );
     terminal.shutdown();
+    peer.runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), readiness.changed())
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    assert_eq!(*readiness.borrow(), SshShellReadiness::Closed);
     wait_until(|| terminal.shared.finished.load(Ordering::Acquire));
     assert!(terminal.take_events().is_empty());
     reap_workers();

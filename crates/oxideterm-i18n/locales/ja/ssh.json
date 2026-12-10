@@ -171,6 +171,8 @@
       "gssapi_server_identity_hint": "空欄では host/<SSH ホスト> を使用します。別名やロードバランサー経由では完全な ID を指定します。",
       "gssapi_delegate_credentials": "Kerberos 資格情報をこのサーバーへ委任",
       "gssapi_delegation_warning": "信頼できるサーバーにのみ委任してください。リモートホストは委任された資格情報で他の Kerberos サービスへアクセスできます。",
+      "default_project_directory": "デフォルトのプロジェクトディレクトリ",
+      "default_project_directory_placeholder": "/srv/app",
       "post_connect_command": "接続後に実行",
       "post_connect_command_hint": "任意。対話型シェルが開いた後に 1 回実行されます。",
       "pre_connect_command": "接続前に実行（このデバイスのみ）",
@@ -221,6 +223,9 @@
       "save_and_connect": "保存して接続",
       "runtime_node_missing": "実行中の SSH ノードは利用できません",
       "open_sftp_on_connect": "接続時に SFTP パネルを開く",
+      "open_sftp_on_connect_inherit": "全体設定に従う",
+      "open_sftp_on_connect_always": "常に開く",
+      "open_sftp_on_connect_never": "開かない",
       "open_sftp_on_connect_hint": "この接続でターミナルを開くときに SFTP ブラウザーも開きます。Ctrl を押しながら「接続」または「新しいターミナル」をクリックすると、今回だけ強制的に開きます。"
     },
     "auth": {

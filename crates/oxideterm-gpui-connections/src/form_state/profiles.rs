@@ -145,6 +145,10 @@ pub fn form_from_mosh_profile(profile: &MoshProfile, ungrouped_label: String) ->
         .collect();
     form.proxy_chain_expanded = !form.proxy_hops.is_empty();
     form.mosh_server_executable = profile.server_executable.clone();
+    form.default_project_directory = profile
+        .default_project_directory
+        .clone()
+        .unwrap_or_default();
     form.mosh_udp_host = profile.udp_host_override.clone().unwrap_or_default();
     form.mosh_udp_port = match profile.udp_port {
         MoshUdpPortSelection::Automatic => String::new(),
@@ -220,6 +224,10 @@ pub fn form_from_et_profile(
         .collect();
     form.proxy_chain_expanded = !form.proxy_hops.is_empty();
     form.post_connect_command = profile.post_connect_command.clone().unwrap_or_default();
+    form.default_project_directory = profile
+        .default_project_directory
+        .clone()
+        .unwrap_or_default();
     form.et_port = profile.et_port.to_string();
     form.et_host_override = profile.et_host_override.clone().unwrap_or_default();
     form.et_server_executable = profile.server_executable.clone();

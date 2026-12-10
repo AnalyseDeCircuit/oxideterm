@@ -545,6 +545,9 @@ fn write_connection_secret(
         }
     };
     let post_connect_command = connection.post_connect_command().map(ToOwned::to_owned);
+    let default_project_directory = connection
+        .default_project_directory()
+        .map(ToOwned::to_owned);
     let pre_connect_command = connection.options.pre_connect_command.clone();
     store
         .upsert(SaveConnectionRequest {
@@ -578,6 +581,7 @@ fn write_connection_secret(
             ssh_channel_strategy: connection.options.ssh_channel_strategy,
             x11_forwarding: connection.options.x11_forwarding,
             post_connect_command,
+            default_project_directory,
             terminal: connection.options.terminal,
         })
         .map_err(|error| runtime_error(error, json))?;

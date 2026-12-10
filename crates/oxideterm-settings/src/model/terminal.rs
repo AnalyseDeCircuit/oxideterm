@@ -100,6 +100,8 @@ pub struct TerminalAutosuggestSettings {
     pub enabled: bool,
     pub local_shell_history: bool,
     #[serde(default)]
+    pub ssh_client_side_history_fallback: bool,
+    #[serde(default)]
     pub save_history: bool,
     #[serde(default = "default_history_retention_days")]
     pub history_retention_days: u32,
@@ -112,6 +114,7 @@ impl Default for TerminalAutosuggestSettings {
         Self {
             enabled: default_terminal_autosuggest_enabled(),
             local_shell_history: true,
+            ssh_client_side_history_fallback: false,
             save_history: false,
             history_retention_days: default_history_retention_days(),
             extra: ExtraFields::new(),

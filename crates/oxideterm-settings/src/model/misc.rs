@@ -48,6 +48,10 @@ impl LocalTerminalSettings {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpSettings {
+    #[serde(default)]
+    pub auto_open_on_connect: bool,
+    #[serde(default)]
+    pub follow_terminal_directory: bool,
     // The default keeps existing installations neutral until the user chooses a surface.
     #[serde(default)]
     pub presentation: SftpPresentationPreference,
@@ -73,6 +77,8 @@ pub struct SftpSettings {
 impl Default for SftpSettings {
     fn default() -> Self {
         Self {
+            auto_open_on_connect: false,
+            follow_terminal_directory: false,
             presentation: SftpPresentationPreference::Ask,
             sidebar_view_mode: SftpSidebarViewMode::Flat,
             sidebar_session_fraction: default_sftp_sidebar_session_fraction(),

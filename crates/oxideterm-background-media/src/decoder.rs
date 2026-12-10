@@ -115,11 +115,16 @@ impl Decoder {
                 let mut decoder = image_webp::WebPDecoder::new(BufReader::new(File::open(path)?))?;
                 let (width, height) = decoder.dimensions();
                 let bytes = pixel_bytes(width, height)?;
-                // Includes the composite canvas, patch, output and codec working storage.
-                let work_bytes = bytes.checked_mul(12).ok_or(MediaError::ResourceExhausted)?;
+                let animated = decoder.num_frames() > 1;
+                // Animated WebP keeps a composite canvas plus patch buffers; static
+                // single-frame WebP only needs the decoded frame and codec scratch.
+                let multiplier = if animated { 12 } else { 4 };
+                let work_bytes = bytes
+                    .checked_mul(multiplier)
+                    .ok_or(MediaError::ResourceExhausted)?;
                 let lease = budget.reserve(work_bytes)?;
                 decoder.set_memory_limit(work_bytes);
-                if decoder.is_animated() {
+                if animated {
                     decoder.set_background_color([0, 0, 0, 0])?;
                 }
                 let loops = match decoder.loop_count() {
@@ -129,7 +134,7 @@ impl Decoder {
                 let info = MediaInfo {
                     width,
                     height,
-                    animated: decoder.num_frames() > 1,
+                    animated,
                     frame_count: Some(decoder.num_frames().max(1)),
                     loops,
                 };

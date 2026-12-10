@@ -10,8 +10,8 @@ use gpui::{
 };
 use oxideterm_settings::TerminalRightClickAction;
 use oxideterm_terminal::{
-    TermMode, TerminalEditorApplication, TerminalEditorClipboardOperation, TerminalRow,
-    TerminalSearchMatch, TerminalSnapshot,
+    ObservedInputOutcome, TermMode, TerminalEditorApplication, TerminalEditorClipboardOperation,
+    TerminalRow, TerminalSearchMatch, TerminalSnapshot,
 };
 use oxideterm_terminal_unicode::visual_line_for_row;
 use unicode_segmentation::UnicodeSegmentation;
@@ -462,7 +462,8 @@ impl TerminalPane {
                     return false;
                 };
                 let command = Zeroizing::new(candidate.command.clone());
-                self.fill_terminal_autosuggest_command(&command, true, cx);
+                let append_enter = !self.ssh_client_side_history_fallback_active();
+                self.fill_terminal_autosuggest_command(&command, append_enter, cx);
                 // Failed validation must not turn suggestion acceptance into a plain Enter.
                 self.autosuggest_selected_index = None;
                 cx.notify();
@@ -793,6 +794,93 @@ impl TerminalPane {
 
     pub fn visible_text_snapshot(&self) -> String {
         self.snapshot_text()
+    }
+
+    pub fn public_mcp_input_stamp(&self) -> Option<[u64; 4]> {
+        let terminal = self.terminal.lock();
+        if !terminal.kind().supports_observed_input()
+            || !self.terminal_accepts_input_with_interactive_state(terminal.is_interactive())
+        {
+            return None;
+        }
+        let (input, backend, screen) = terminal.interaction_version()?;
+        Some([input, backend, screen, self.privilege_prompt_generation()])
+    }
+
+    pub fn public_mcp_live_screen(&self) -> (TerminalSnapshot, bool, Option<[u64; 4]>) {
+        // The render cache may predate the last keystroke. Only bind an input
+        // observation to a viewport read from the same backend and screen.
+        let terminal = self.terminal.lock();
+        let before = terminal.interaction_version();
+        let screen = terminal.snapshot();
+        let alternate = terminal.mode().contains(TermMode::ALT_SCREEN);
+        let stamp = before
+            .filter(|v| {
+                terminal.kind().supports_observed_input()
+                    && self.terminal_accepts_input_with_interactive_state(terminal.is_interactive())
+                    && Some(*v) == terminal.interaction_version()
+            })
+            .map(|(input, backend, buffer)| {
+                [input, backend, buffer, self.privilege_prompt_generation()]
+            });
+        (screen, alternate, stamp)
+    }
+
+    pub fn public_mcp_screen_text(snapshot: &TerminalSnapshot) -> String {
+        snapshot_text_from_rows(&snapshot.lines)
+    }
+
+    pub fn send_approved_mcp_input(
+        &mut self,
+        input: &[u8],
+        is_text: bool,
+        expected: Option<[u64; 4]>,
+        cancellation: tokio_util::sync::CancellationToken,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<ObservedInputOutcome> {
+        use ObservedInputOutcome::{Accepted, Rejected};
+        if cancellation.is_cancelled() || input.is_empty() || !self.terminal_accepts_input() {
+            return gpui::Task::ready(Rejected);
+        }
+        let mut terminal = self.terminal.lock();
+        if !terminal.kind().supports_observed_input()
+            || !terminal.is_interactive()
+            || expected.is_some_and(|[input, backend, screen, prompt]| {
+                self.privilege_prompt_generation() != prompt
+                    || terminal.interaction_version() != Some((input, backend, screen))
+            })
+        {
+            return gpui::Task::ready(Rejected);
+        }
+        let Some(version) = expected
+            .map(|[input, backend, screen, _]| (input, backend, screen))
+            .or_else(|| terminal.interaction_version())
+        else {
+            return gpui::Task::ready(Rejected);
+        };
+        // Approval covers these exact bytes, not plugin replacement or broadcast.
+        let Ok(receipt) = terminal.write_observed_input(input, is_text, version, cancellation)
+        else {
+            return gpui::Task::ready(Rejected);
+        };
+        drop(terminal);
+        let input = Zeroizing::new(input.to_vec());
+        cx.spawn(async move |pane, cx| {
+            let outcome = receipt.await.unwrap_or(Rejected);
+            if outcome == Accepted {
+                let _ = pane.update(cx, |pane, cx| pane.observe_accepted_mcp_input(&input, cx));
+            }
+            outcome
+        })
+    }
+
+    fn observe_accepted_mcp_input(&mut self, input: &[u8], cx: &mut Context<Self>) {
+        let now = Instant::now();
+        self.observe_privilege_input("mcp", input, now, cx);
+        self.last_terminal_input = now;
+        self.reset_cursor_blink();
+        self.restore_live_output_after_user_input();
+        cx.notify();
     }
 
     pub fn privilege_prompt_text_snapshot(&self) -> String {
@@ -3718,6 +3806,162 @@ mod tests {
         fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
             div()
         }
+    }
+
+    fn ssh_history_pane(
+        preferences: TerminalUiPreferences,
+        window: &mut Window,
+        cx: &mut Context<TerminalPane>,
+    ) -> TerminalPane {
+        let mut pane =
+            TerminalPane::new_recording_playback(24, 8, preferences, window, cx).unwrap();
+        pane.session_kind = oxideterm_terminal::TerminalSessionKind::SshPty;
+        pane.test_accepts_input = true;
+        pane
+    }
+
+    #[gpui::test]
+    fn ssh_fallback_records_to_host_history_and_inserts_selected_suggestions(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let host = SharedTerminalCommandHistory::from_commands(vec!["journalctl -b".into()]);
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                ssh_history_pane(
+                    TerminalUiPreferences {
+                        command_history: host.clone(),
+                        command_marks_enabled: true,
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            })
+        });
+        pane.update(cx, |pane, cx| {
+            pane.terminal.lock().feed_recording_output(b"$ journal");
+            pane.snapshot = pane.terminal.lock().snapshot();
+            pane.send_user_protocol_bytes(b"journal", cx);
+            assert!(pane.terminal_autosuggest_candidates().is_empty());
+            pane.send_user_protocol_bytes(b"\r", cx);
+            assert!(pane.autosuggest_command_records().is_empty());
+
+            let mut preferences = pane.preferences.clone();
+            preferences.ssh_client_side_history_fallback = true;
+            pane.set_preferences(preferences, cx);
+            let command = "journalctl -u sshd --since today";
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\r\nuser@host:~$ ");
+            pane.send_user_protocol_bytes(command.as_bytes(), cx);
+            pane.terminal
+                .lock()
+                .feed_recording_output(command.as_bytes());
+            pane.send_user_protocol_bytes(b"\r", cx);
+            assert_eq!(
+                host.records()
+                    .iter()
+                    .map(|r| r.command.as_str())
+                    .collect::<Vec<_>>(),
+                ["journalctl -b", command]
+            );
+            assert!(pane.command_marks().is_empty());
+            assert!(pane.command_facts().is_empty());
+            assert!(pane.ai_command_records().is_empty());
+            assert_eq!(
+                pane.autosuggest_command_records()
+                    .iter()
+                    .map(|r| r.command.as_str())
+                    .collect::<Vec<_>>(),
+                [command]
+            );
+
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\r\n$ journalctl -u");
+            pane.snapshot = pane.terminal.lock().snapshot();
+            pane.send_user_protocol_bytes(b"journalctl -u", cx);
+            assert_eq!(
+                pane.terminal_autosuggest_candidates()
+                    .iter()
+                    .map(|c| c.command.as_str())
+                    .collect::<Vec<_>>(),
+                [command]
+            );
+            for key in ["alt-down", "enter"] {
+                assert!(
+                    pane.handle_terminal_autosuggest_key(&gpui::Keystroke::parse(key).unwrap(), cx)
+                );
+            }
+            assert_eq!(pane.autosuggest_input_state().value, command);
+
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\x1b]133;C\x07\r\nwaiting");
+            pane.tick(cx);
+            pane.send_user_protocol_bytes(b"waiting\r", cx);
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\x1b]133;A\x07$ \x1b]133;B\x07");
+            pane.tick(cx);
+            pane.send_user_protocol_bytes(b"pwd\r", cx);
+            assert_eq!(
+                host.records()
+                    .iter()
+                    .map(|r| r.command.as_str())
+                    .collect::<Vec<_>>(),
+                ["journalctl -b", command, "pwd"]
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn ssh_fallback_drops_private_unechoed_and_alternate_screen_input(cx: &mut TestAppContext) {
+        let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                ssh_history_pane(
+                    TerminalUiPreferences {
+                        ssh_client_side_history_fallback: true,
+                        ..Default::default()
+                    },
+                    window,
+                    cx,
+                )
+            })
+        });
+        pane.update(cx, |pane, cx| {
+            for (screen, input) in [
+                ("$  private command", " private command"),
+                ("$ old hidden-answer\r\n$ ", "hidden-answer"),
+                ("Password: sample", "sample"),
+                ("Passphrase for key: test", "test"),
+                ("Enter PIN:\r\n1234", "1234"),
+                ("OTP: 123456", "123456"),
+                ("\x1b[?1049hfullscreen", "fullscreen"),
+            ] {
+                pane.terminal.lock().feed_recording_output(b"\r\n");
+                pane.terminal
+                    .lock()
+                    .feed_recording_output(screen.as_bytes());
+                pane.send_user_protocol_bytes(input.as_bytes(), cx);
+                pane.send_user_protocol_bytes(b"\r", cx);
+                assert!(pane.history_command_records().is_empty(), "{screen:?}");
+                assert!(pane.autosuggest_command_records().is_empty(), "{screen:?}");
+            }
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\x1b[?1049l\r\n$ whoami");
+            pane.send_user_protocol_bytes(b"whoami\r", cx);
+            assert_eq!(
+                pane.history_command_records()
+                    .iter()
+                    .map(|r| r.command.as_str())
+                    .collect::<Vec<_>>(),
+                ["whoami"]
+            );
+        });
     }
 
     #[test]

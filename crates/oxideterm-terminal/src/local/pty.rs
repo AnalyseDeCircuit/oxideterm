@@ -2,6 +2,7 @@ pub struct LocalPtySession {
     pub(crate) audit: Option<oxideterm_audit::AuditContext>,
     term: Arc<FairMutex<Term<LocalEventListener>>>,
     notifier: LocalGraphicsNotifier,
+    prompt_changes: Arc<std::sync::atomic::AtomicU64>,
     shell_release: Option<tokio::sync::watch::Receiver<bool>>,
     event_rx: LocalEventReceiver,
     graphics_rx: Receiver<TerminalGraphicsEvent>,
@@ -298,6 +299,7 @@ impl LocalPtySession {
             ),
         )
         .context("failed to create terminal event loop")?;
+        let prompt_changes = event_loop.prompt_changes.clone();
         let pty_tx = event_loop.channel();
         let notifier = LocalGraphicsNotifier(pty_tx);
         if let Some(previous) = previous {
@@ -312,6 +314,7 @@ impl LocalPtySession {
             audit,
             term,
             notifier,
+            prompt_changes,
             shell_release: None,
             event_rx,
             graphics_rx,
@@ -1065,6 +1068,22 @@ impl LocalPtySession {
 
     pub fn search_source(&self) -> TerminalSearchSource {
         TerminalSearchSource::new(self.display_term(), self.size.cols)
+    }
+
+    /// Best-effort non-blocking estimate of outer grid, graphics, and tmux pane memory.
+    pub fn try_memory_bytes_into(
+        &self,
+        seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        let grid_bytes = self.term.try_lock_unfair()?.memory_bytes();
+        let tmux_bytes = self
+            .tmux_display
+            .try_memory_bytes_into(seen_image_buffers)?;
+        Some(
+            grid_bytes
+                .saturating_add(self.graphics.memory_bytes_into(seen_image_buffers))
+                .saturating_add(tmux_bytes),
+        )
     }
 
     pub fn clear_buffer(&mut self) {

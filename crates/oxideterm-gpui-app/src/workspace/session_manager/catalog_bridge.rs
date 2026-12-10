@@ -204,7 +204,7 @@ impl WorkspaceApp {
                     // this exact saved route. The password modal cannot be
                     // batch-opened, so members without a live terminal are
                     // reported instead.
-                    if !self.reuse_saved_connection_terminal_with_sftp(
+                    if !self.try_reuse_active_saved_connection_terminal(
                         &id,
                         &connection,
                         open_sftp_on_connect,
@@ -267,6 +267,9 @@ impl WorkspaceApp {
             } => {
                 self.start_saved_connection_flow(
                     id,
+                    // A group click is a manual user action, matching a
+                    // single-row Connect.
+                    TerminalLaunchOrigin::Manual,
                     config,
                     title,
                     None,

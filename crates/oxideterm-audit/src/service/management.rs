@@ -106,7 +106,7 @@ impl ManagementOperation {
         let sender = self.client.sender.clone();
         // The reader can wait for queue capacity; the writer never waits on a live reader request.
         // Owner shutdown closes this sender, waking a pending completion immediately.
-        let _ = sender.send_blocking(Request::ExportCompleted(self, result, reply));
+        let _ = sender.send_blocking(Box::new(Request::ExportCompleted(self, result, reply)));
     }
 }
 

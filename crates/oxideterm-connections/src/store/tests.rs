@@ -8,6 +8,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sftp_on_connect_policy_preserves_legacy_json_and_resolves_global_default() {
+        use ConnectionSftpOnConnectPolicy::{Disabled, Enabled, Inherit};
+
+        for (json, policy, expected) in [
+            (r#"{}"#, Inherit, [false, true]),
+            (r#"{"open_sftp_on_connect":false}"#, Inherit, [false, true]),
+            (r#"{"open_sftp_on_connect":true}"#, Enabled, [true, true]),
+            (
+                r#"{"disable_sftp_on_connect":true}"#,
+                Disabled,
+                [false, false],
+            ),
+            (
+                r#"{"open_sftp_on_connect":true,"disable_sftp_on_connect":true}"#,
+                Enabled,
+                [true, true],
+            ),
+        ] {
+            let mut options: ConnectionOptions = serde_json::from_str(json).unwrap();
+            assert_eq!(options.sftp_on_connect_policy(), policy, "{json}");
+            assert_eq!(
+                [false, true].map(|global| options.resolves_open_sftp_on_connect(global)),
+                expected,
+                "{json}",
+            );
+
+            options.set_sftp_on_connect_policy(policy);
+            let saved = serde_json::to_value(options).unwrap();
+            assert_eq!(
+                saved.get("open_sftp_on_connect"),
+                (policy == Enabled).then_some(&serde_json::Value::Bool(true))
+            );
+            assert_eq!(
+                saved.get("disable_sftp_on_connect"),
+                (policy == Disabled).then_some(&serde_json::Value::Bool(true))
+            );
+            let restored: ConnectionOptions = serde_json::from_value(saved).unwrap();
+            assert_eq!(restored.sftp_on_connect_policy(), policy, "{json}");
+        }
+    }
+
+    #[test]
     fn legacy_store_loads_without_et_and_reopens_saved_et_transport_settings() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("connections.json");
@@ -58,6 +100,7 @@ mod tests {
                 terminal: Default::default(),
                 pre_connect_command: None,
                 post_connect_command: Some("cd /srv".into()),
+                default_project_directory: Some("  /srv/project  ".into()),
             })
             .unwrap();
         assert!(store.mark_et_profile_used("shell-et").unwrap());
@@ -76,12 +119,24 @@ mod tests {
         assert_eq!(profile.group.as_deref(), Some("Servers"));
         assert_eq!(profile.post_connect_command.as_deref(), Some("cd /srv"));
         assert_eq!(
+            profile.default_project_directory.as_deref(),
+            Some("/srv/project")
+        );
+        assert_eq!(
             profile.reverse_tunnels[0].destination,
             SavedEtTunnelEndpoint::Unix {
                 path: "/tmp/service.sock".into(),
             }
         );
         assert!(profile.last_used_at.is_some());
+
+        let mut update = reloaded.export_et_profiles_snapshot().unwrap();
+        update.records[0].default_project_directory = None;
+        reloaded.apply_et_profiles_snapshot(update).unwrap();
+        let updated = reloaded.get_et_profile("shell-et").unwrap();
+        assert_eq!(updated.default_project_directory, None);
+        assert_eq!(updated.post_connect_command.as_deref(), Some("cd /srv"));
+
         assert!(reloaded.delete_et_profile("shell-et").unwrap());
         let snapshot = reloaded.export_et_profiles_snapshot().unwrap();
         assert_eq!(snapshot.tombstones[0].id, "shell-et");
@@ -126,6 +181,7 @@ mod tests {
             open_sftp_on_connect: false,
             ssh_channel_strategy: SshChannelStrategy::default(),
             post_connect_command: None,
+            default_project_directory: None,
             terminal: ConnectionTerminalOptions::default(),
         }
     }
@@ -418,6 +474,7 @@ mod tests {
     fn mosh_request(id: &str, auth: SavedAuth) -> SaveMoshProfileRequest {
         SaveMoshProfileRequest {
             pre_connect_command: None,
+            default_project_directory: None,
             id: Some(id.to_string()),
             name: "Mobile shell".to_string(),
             group: None,
@@ -3772,8 +3829,10 @@ mod tests {
             },
             dedicated_new_terminal_connection: true,
             open_sftp_on_connect: false,
+            disable_sftp_on_connect: true,
             ssh_channel_strategy: SshChannelStrategy::DedicatedPerConsumer,
             post_connect_command: Some("uname -a".to_string()),
+            default_project_directory: Some("/srv/application".into()),
             pre_connect_command: None,
             terminal: ConnectionTerminalOptions::default(),
         };
@@ -3814,8 +3873,16 @@ mod tests {
         );
         assert!(imported.options.dedicated_new_terminal_connection);
         assert_eq!(
+            imported.options.sftp_on_connect_policy(),
+            ConnectionSftpOnConnectPolicy::Disabled
+        );
+        assert_eq!(
             imported.options.post_connect_command.as_deref(),
             Some("uname -a")
+        );
+        assert_eq!(
+            imported.default_project_directory(),
+            Some("/srv/application")
         );
         let SavedUpstreamProxyPolicy::Custom { proxy } = &imported.upstream_proxy else {
             panic!("custom upstream proxy should survive sync");

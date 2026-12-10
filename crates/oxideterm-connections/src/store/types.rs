@@ -436,6 +436,8 @@ pub struct ConnectionOptions {
     /// Open SFTP alongside the terminal when this connection is opened.
     #[serde(default, skip_serializing_if = "is_false")]
     pub open_sftp_on_connect: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub disable_sftp_on_connect: bool,
     /// Single-channel appliances require every concurrent consumer to use its own transport.
     #[serde(default, skip_serializing_if = "SshChannelStrategy::is_default")]
     pub ssh_channel_strategy: SshChannelStrategy,
@@ -447,6 +449,8 @@ pub struct ConnectionOptions {
     pub x11_forwarding: ConnectionX11ForwardingOptions,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     /// Local command that must succeed before this profile opens a transport.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
@@ -477,7 +481,51 @@ impl SshChannelStrategy {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ConnectionSftpOnConnectPolicy {
+    #[default]
+    Inherit,
+    Enabled,
+    Disabled,
+}
+
+impl ConnectionSftpOnConnectPolicy {
+    pub fn from_flags(open: bool, disable: bool) -> Self {
+        if open {
+            Self::Enabled
+        } else if disable {
+            Self::Disabled
+        } else {
+            Self::Inherit
+        }
+    }
+
+    pub fn resolve(self, global_default: bool) -> bool {
+        match self {
+            Self::Inherit => global_default,
+            Self::Enabled => true,
+            Self::Disabled => false,
+        }
+    }
+}
+
 impl ConnectionOptions {
+    pub fn sftp_on_connect_policy(&self) -> ConnectionSftpOnConnectPolicy {
+        ConnectionSftpOnConnectPolicy::from_flags(
+            self.open_sftp_on_connect,
+            self.disable_sftp_on_connect,
+        )
+    }
+
+    pub fn set_sftp_on_connect_policy(&mut self, policy: ConnectionSftpOnConnectPolicy) {
+        self.open_sftp_on_connect = policy == ConnectionSftpOnConnectPolicy::Enabled;
+        self.disable_sftp_on_connect = policy == ConnectionSftpOnConnectPolicy::Disabled;
+    }
+
+    pub fn resolves_open_sftp_on_connect(&self, global_default: bool) -> bool {
+        self.sftp_on_connect_policy().resolve(global_default)
+    }
+
     pub fn effective_connect_timeout_seconds(&self) -> u64 {
         self.connect_timeout_seconds
             .filter(|seconds| *seconds > 0)
@@ -953,6 +1001,10 @@ impl SavedConnection {
             .as_deref()
             .or(self.options.post_connect_command.as_deref())
     }
+
+    pub fn default_project_directory(&self) -> Option<&str> {
+        self.options.default_project_directory.as_deref()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1003,6 +1055,8 @@ pub struct ConnectionInfo {
     pub ssh_algorithms: SshAlgorithmPreferences,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
 }
@@ -1130,6 +1184,7 @@ impl From<&SavedConnection> for ConnectionInfo {
             legacy_ssh_compatibility: conn.options.legacy_ssh_compatibility,
             ssh_algorithms: conn.options.ssh_algorithms.clone(),
             post_connect_command: conn.post_connect_command().map(ToOwned::to_owned),
+            default_project_directory: conn.default_project_directory().map(ToOwned::to_owned),
             pre_connect_command: conn.options.pre_connect_command.clone(),
         }
     }
@@ -1666,6 +1721,8 @@ pub struct MoshProfile {
     /// Local command that must succeed before the SSH bootstrap starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pre_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1701,6 +1758,7 @@ pub struct SaveMoshProfileRequest {
     pub ssh_algorithms: SshAlgorithmPreferences,
     pub terminal: ConnectionTerminalOptions,
     pub pre_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
 }
 
 /// Carries a newly saved Mosh auth secret directly into one bootstrap attempt.
@@ -1817,6 +1875,8 @@ pub struct SavedEtProfile {
     pub pre_connect_command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_connect_command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_directory: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1856,6 +1916,7 @@ pub struct SaveEtProfileRequest {
     pub terminal: ConnectionTerminalOptions,
     pub pre_connect_command: Option<String>,
     pub post_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
 }
 
 /// Carries ET authentication secrets directly into one bootstrap attempt.
@@ -2438,6 +2499,7 @@ impl MoshProfile {
             ssh_algorithms: SshAlgorithmPreferences::default(),
             terminal: ConnectionTerminalOptions::default(),
             pre_connect_command: None,
+            default_project_directory: None,
             created_at: now,
             updated_at: now,
             last_used_at: None,
@@ -2556,6 +2618,7 @@ impl SavedEtProfile {
             terminal: ConnectionTerminalOptions::default(),
             pre_connect_command: None,
             post_connect_command: None,
+            default_project_directory: None,
             created_at: now,
             updated_at: now,
             last_used_at: None,
@@ -2806,7 +2869,7 @@ fn is_true(value: &bool) -> bool {
 }
 
 #[derive(Clone, Debug)]
-pub struct SaveConnectionRequest {
+pub struct SaveConnectionRequest<Sftp = bool> {
     pub totp_credential_id: Option<String>,
     pub id: Option<String>,
     pub name: String,
@@ -2832,12 +2895,41 @@ pub struct SaveConnectionRequest {
     pub legacy_ssh_compatibility: bool,
     pub ssh_algorithms: SshAlgorithmPreferences,
     pub dedicated_new_terminal_connection: bool,
-    pub open_sftp_on_connect: bool,
+    pub open_sftp_on_connect: Sftp,
     pub ssh_channel_strategy: SshChannelStrategy,
     pub x11_forwarding: ConnectionX11ForwardingOptions,
     pub post_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
     pub pre_connect_command: Option<String>,
     pub terminal: ConnectionTerminalOptions,
+}
+
+pub type SaveConnectionWithSftpPolicy = SaveConnectionRequest<ConnectionSftpOnConnectPolicy>;
+
+/// Legacy editors only know the enable flag; editing another field must preserve Never.
+pub trait SftpOnConnectUpdate {
+    fn policy_on_save(
+        self,
+        existing: ConnectionSftpOnConnectPolicy,
+    ) -> ConnectionSftpOnConnectPolicy;
+}
+
+impl SftpOnConnectUpdate for bool {
+    fn policy_on_save(
+        self,
+        existing: ConnectionSftpOnConnectPolicy,
+    ) -> ConnectionSftpOnConnectPolicy {
+        ConnectionSftpOnConnectPolicy::from_flags(
+            self,
+            existing == ConnectionSftpOnConnectPolicy::Disabled,
+        )
+    }
+}
+
+impl SftpOnConnectUpdate for ConnectionSftpOnConnectPolicy {
+    fn policy_on_save(self, _existing: Self) -> Self {
+        self
+    }
 }
 
 /// Returns the original plaintext allocations after persistence for one runtime handoff.

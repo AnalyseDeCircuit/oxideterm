@@ -59,11 +59,70 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         for result in results {
+            if let SshConnectionWorkerResult::Preflight { config, status, .. } = &result
+                && let Some(origin) = &config.discovery_origin
+            {
+                // A late host-key response must never replace a newer user's prompt.
+                if !origin.can_handshake() {
+                    continue;
+                }
+                if let Some(op) = self
+                    .public_mcp
+                    .discovery_open_for_instance(&origin.instance_id)
+                {
+                    if op.is_finished() {
+                        continue;
+                    }
+                    if matches!(
+                        status,
+                        HostKeyStatus::Unknown { .. } | HostKeyStatus::Changed { .. }
+                    ) && self.public_discovery_prompt_busy(window, Some(&origin.instance_id), cx)
+                    {
+                        op.fail("The workspace is busy with another prompt");
+                        continue;
+                    }
+                    if matches!(status, HostKeyStatus::Error { .. }) {
+                        op.fail("The discovery SSH host key could not be verified");
+                        continue;
+                    }
+                }
+            }
+            let discovery_prompt = match &result {
+                SshConnectionWorkerResult::KeyboardInteractivePrompt {
+                    discovery_instance, ..
+                }
+                | SshConnectionWorkerResult::SecurityKeyPrompt {
+                    discovery_instance, ..
+                }
+                | SshConnectionWorkerResult::PasswordPrompt {
+                    discovery_instance, ..
+                } => discovery_instance.clone(),
+                _ => None,
+            };
+            if let Some(instance) = &discovery_prompt {
+                // A late challenge carries its original operation identity even after revocation.
+                let Some(op) = self.public_mcp.discovery_open_for_instance(instance) else {
+                    continue;
+                };
+                if op.is_finished() || !op.target.is_current() {
+                    continue;
+                }
+                if self.public_discovery_prompt_busy(window, Some(instance), cx) {
+                    op.fail("The workspace is busy with another prompt");
+                    continue;
+                }
+                op.set_stage("waiting_for_user");
+            }
             let request = self.connections.flow.update(cx, |flow, cx| {
                 flow.apply_ssh_worker_result(result, &self.i18n, cx)
             });
             if let Some(request) = request {
                 self.dispatch_connections_request(request, Some(window), cx);
+                if let Some(instance) = discovery_prompt {
+                    self.connections.flow.update(cx, |flow, _| {
+                        flow.set_keyboard_interactive_discovery_instance(instance);
+                    });
+                }
             }
         }
     }
@@ -122,7 +181,7 @@ impl WorkspaceApp {
         mut config: SshConfig,
         title: String,
         intent: SshConnectionIntent,
-        save: Option<SaveConnectionRequest>,
+        save: Option<SaveConnectionWithSftpPolicy>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -172,7 +231,7 @@ impl WorkspaceApp {
         mut config: SshConfig,
         title: String,
         intent: SshConnectionIntent,
-        save: Option<SaveConnectionRequest>,
+        save: Option<SaveConnectionWithSftpPolicy>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -209,7 +268,7 @@ impl WorkspaceApp {
         target: NodeId,
         title: String,
         intent: SshConnectionIntent,
-        save: &mut Option<SaveConnectionRequest>,
+        save: &mut Option<SaveConnectionWithSftpPolicy>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -280,6 +339,13 @@ impl WorkspaceApp {
             self.sync_session_retention(cx);
             return;
         };
+        let open_sftp = terminal.force_open_sftp
+            || terminal
+                .options
+                .as_ref()
+                .map(|options| options.sftp_on_connect_policy)
+                .unwrap_or_default()
+                .resolve(self.settings_store.settings().sftp.auto_open_on_connect);
         if let Some(options) = terminal.options
             && let Some(node) = self.ssh_nodes.get_mut(&terminal.node_id)
         {
@@ -291,6 +357,7 @@ impl WorkspaceApp {
             self.set_connection_status(None, cx);
         }
         let _ = self.queue_ssh_terminal_tab_for_node_with_mark_used(
+            terminal.origin,
             terminal.node_id,
             terminal.config.post_connect_command.clone(),
             terminal.config,
@@ -298,7 +365,7 @@ impl WorkspaceApp {
             terminal.saved_id.clone(),
             terminal.saved_id,
             terminal.save_after_open,
-            terminal.open_sftp,
+            open_sftp,
             window,
             cx,
         );
@@ -488,6 +555,7 @@ impl WorkspaceApp {
                 self.open_verified_manual_ssh(config, title, connection_options, window, cx);
             }
             SshConnectionIntent::ConnectSaved {
+                origin,
                 id,
                 auth_save_target,
                 open_sftp_on_connect,
@@ -495,6 +563,7 @@ impl WorkspaceApp {
                 self.connections.finish_verified_saved_form(cx);
                 let _ = self.open_or_create_saved_ssh_terminal_tab(
                     id,
+                    origin,
                     config,
                     title,
                     auth_save_target,
@@ -540,6 +609,7 @@ impl WorkspaceApp {
                 }
                 self.connections.finish_verified_saved_form(cx);
 
+                let origin = options.origin;
                 let launch = options.into_verified_terminal(config);
                 let bootstrap_context = MoshBootstrapContext {
                     registry: self.ssh_registry.clone(),
@@ -571,6 +641,11 @@ impl WorkspaceApp {
                     cx,
                 ) {
                     Ok(session_id) => {
+                        if origin == crate::workspace::TerminalLaunchOrigin::Manual
+                            && public_mcp_open_token.is_none()
+                        {
+                            self.mark_manual_terminal_created(session_id, cx);
+                        }
                         if let Some(saved_profile_id) = launch.saved_profile_id {
                             self.register_terminal_saved_connection(
                                 session_id,
@@ -661,6 +736,7 @@ impl WorkspaceApp {
                 let attempt = attempt.to_owned();
                 self.connections.finish_verified_saved_form(cx);
 
+                let origin = options.origin;
                 let launch = options.into_verified_terminal(config);
                 let bootstrap_context = EtBootstrapContext {
                     registry: self.ssh_registry.clone(),
@@ -682,6 +758,7 @@ impl WorkspaceApp {
                     reverse_tunnels: launch.reverse_tunnels,
                     env: Default::default(),
                     post_connect_command: launch.post_connect_command,
+                    default_project_directory: launch.default_project_directory,
                     task_runtime: self.workspace_runtime.read(cx).task_runtime(),
                 };
                 match self.create_et_terminal_tab_for_connection(
@@ -693,6 +770,11 @@ impl WorkspaceApp {
                     cx,
                 ) {
                     Ok(session_id) => {
+                        if origin == crate::workspace::TerminalLaunchOrigin::Manual
+                            && launch.public_mcp_open_token.is_none()
+                        {
+                            self.mark_manual_terminal_created(session_id, cx);
+                        }
                         if let Some(saved_profile_id) = launch.saved_profile_id {
                             self.register_terminal_saved_connection(
                                 session_id,
@@ -850,6 +932,7 @@ impl WorkspaceApp {
         let discovery = config.discovery_origin.is_some();
         let post_connect_command = config.post_connect_command.clone();
         if let Err(error) = self.queue_ssh_terminal_tab_for_node_with_mark_used(
+            options.origin,
             node_id,
             post_connect_command,
             config,
@@ -857,7 +940,9 @@ impl WorkspaceApp {
             None,
             None,
             None,
-            options.open_sftp_on_connect,
+            options
+                .sftp_on_connect_policy
+                .resolve(self.settings_store.settings().sftp.auto_open_on_connect),
             window,
             cx,
         ) && discovery

@@ -47,6 +47,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const MAX_INSTANCE_BUFFER_SIZE: u64 = 256 * 1024 * 1024;
+const DEFAULT_INSTANCE_DATA_SIZE: u64 = 256 * 1024;
 
 const INSTANCE_TEXTURE_TEXEL_SIZE: u64 = 16;
 
@@ -742,6 +743,13 @@ enum InstanceData {
     },
 }
 
+#[derive(Default)]
+struct InstanceCursor {
+    offset: u64,
+    // Earlier bindings keep their allocations alive if this frame outgrows one.
+    previous_bytes: u64,
+}
+
 /// GPU resources that must be dropped together during device recovery.
 struct WgpuResources {
     device: Arc<wgpu::Device>,
@@ -758,6 +766,7 @@ struct WgpuResources {
     globals_bind_group: wgpu::BindGroup,
     path_globals_bind_group: wgpu::BindGroup,
     instance_data: InstanceData,
+    intermediate_texture_size: Option<Size<DevicePixels>>,
     path_intermediate_texture: Option<wgpu::Texture>,
     path_intermediate_view: Option<wgpu::TextureView>,
     path_msaa_texture: Option<wgpu::Texture>,
@@ -788,22 +797,49 @@ struct CachedTextureBindGroup {
 
 impl WgpuResources {
     fn invalidate_intermediate_textures(&mut self) {
+        self.intermediate_texture_size = None;
+        self.release_path_textures();
+        self.release_blur_textures();
+        self.group_textures.clear();
+        self.group_views.clear();
+    }
+
+    fn release_path_textures(&mut self) {
         self.path_intermediate_texture = None;
         self.path_intermediate_view = None;
         self.path_msaa_texture = None;
         self.path_msaa_view = None;
+    }
+
+    fn release_blur_textures(&mut self) {
         self.scene_color_texture = None;
         self.scene_color_view = None;
         self.blur_ping_texture = None;
         self.blur_ping_view = None;
         self.blur_pong_texture = None;
         self.blur_pong_view = None;
-        self.group_textures.clear();
-        self.group_views.clear();
     }
 }
 
 const MAX_FILTER_DEPTH: usize = 2;
+
+fn filter_group_depth(boundaries: &[FilterBoundary]) -> usize {
+    let mut depth = 0usize;
+    let mut peak = 0;
+    for boundary in boundaries {
+        if boundary.is_start {
+            depth += 1;
+            if depth == MAX_FILTER_DEPTH {
+                return depth;
+            }
+            peak = peak.max(depth);
+        } else {
+            depth = depth.saturating_sub(1);
+        }
+    }
+    peak
+}
+
 const BLUR_PARAMS_SLOTS: u64 = 256;
 
 struct WgpuRendererCore {
@@ -816,6 +852,9 @@ struct WgpuRendererCore {
     path_globals_offset: u64,
     gamma_offset: u64,
     instance_data_capacity: u64,
+    initial_instance_capacity: u64,
+    low_usage_frames: u32,
+    low_usage_peak: u64,
     max_instance_data_size: u64,
     instance_data_alignment: u64,
     uses_webgl_instance_data: bool,
@@ -1979,45 +2018,28 @@ impl WgpuRendererCore {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let (
-            instance_data,
-            instance_data_capacity,
-            max_instance_data_size,
-            instance_data_alignment,
-        ) = if uses_webgl_instance_data {
+        let (max_instance_data_size, instance_data_alignment) = if uses_webgl_instance_data {
             let max_texture_dimension = device.limits().max_texture_dimension_2d;
             let max_instance_data_size = (u64::from(max_texture_dimension).pow(2)
                 * INSTANCE_TEXTURE_TEXEL_SIZE)
                 .min(MAX_INSTANCE_BUFFER_SIZE);
-            let initial_capacity = (2 * 1024 * 1024).min(max_instance_data_size);
-            let (instance_data, capacity) =
-                Self::create_instance_texture(&device, initial_capacity, max_texture_dimension);
-            (
-                instance_data,
-                capacity,
-                max_instance_data_size,
-                INSTANCE_TEXTURE_TEXEL_SIZE,
-            )
+            (max_instance_data_size, INSTANCE_TEXTURE_TEXEL_SIZE)
         } else {
             let max_buffer_size = device
                 .limits()
                 .max_buffer_size
                 .min(device.limits().max_storage_buffer_binding_size)
                 .min(MAX_INSTANCE_BUFFER_SIZE);
-            let initial_capacity = (2 * 1024 * 1024).min(max_buffer_size);
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("instance_buffer"),
-                size: initial_capacity,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
             (
-                InstanceData::Storage(buffer),
-                initial_capacity,
                 max_buffer_size,
                 device.limits().min_storage_buffer_offset_alignment as u64,
             )
         };
+        let (instance_data, instance_data_capacity) = Self::create_instance_data(
+            &device,
+            uses_webgl_instance_data,
+            DEFAULT_INSTANCE_DATA_SIZE.min(max_instance_data_size),
+        );
         let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals_bind_group"),
             layout: &bind_group_layouts.globals,
@@ -2098,6 +2120,7 @@ impl WgpuRendererCore {
                 globals_bind_group,
                 path_globals_bind_group,
                 instance_data,
+                intermediate_texture_size: None,
                 path_intermediate_texture: None,
                 path_intermediate_view: None,
                 path_msaa_texture: None,
@@ -2122,6 +2145,9 @@ impl WgpuRendererCore {
             path_globals_offset,
             gamma_offset,
             instance_data_capacity,
+            initial_instance_capacity: instance_data_capacity,
+            low_usage_frames: 0,
+            low_usage_peak: 0,
             max_instance_data_size,
             instance_data_alignment,
             uses_webgl_instance_data,
@@ -2142,21 +2168,12 @@ impl WgpuRendererCore {
         &mut self.resources
     }
 
-    /// Path rendering goes through an intermediate texture that must match the frame
-    /// target's dimensions, so the textures are keyed by size and rebuilt on mismatch.
-    fn ensure_intermediate_textures(&mut self, size: Size<DevicePixels>) {
-        let width = size.width.0 as u32;
-        let height = size.height.0 as u32;
-        if self
-            .resources
-            .path_intermediate_texture
-            .as_ref()
-            .is_some_and(|texture| texture.width() == width && texture.height() == height)
-        {
+    fn ensure_path_intermediate_textures(&mut self, size: Size<DevicePixels>) {
+        if self.resources.path_intermediate_texture.is_some() {
             return;
         }
-
-        self.resources.invalidate_intermediate_textures();
+        let width = size.width.0 as u32;
+        let height = size.height.0 as u32;
         let format = self.target_format;
         let path_sample_count = self.rendering_params.path_sample_count;
         let resources = &mut self.resources;
@@ -2200,9 +2217,25 @@ impl WgpuRendererCore {
 
         self.frame_size = size;
         self.atlas.before_frame();
-        self.ensure_intermediate_textures(size);
+        if self.resources.intermediate_texture_size != Some(size) {
+            self.resources.invalidate_intermediate_textures();
+            self.resources.intermediate_texture_size = Some(size);
+        }
+        if scene.paths.is_empty() {
+            self.resources.release_path_textures();
+        } else {
+            self.ensure_path_intermediate_textures(size);
+        }
         if !scene.backdrop_filters.is_empty() || !scene.filter_boundaries.is_empty() {
             self.ensure_blur_textures();
+        } else {
+            self.resources.release_blur_textures();
+        }
+        if scene.filter_boundaries.is_empty() {
+            self.resources.group_textures.clear();
+            self.resources.group_views.clear();
+        } else {
+            self.ensure_filter_group_textures(filter_group_depth(&scene.filter_boundaries));
         }
 
         let gamma_params = GammaParams {
@@ -2250,15 +2283,13 @@ impl WgpuRendererCore {
         frame_view: &wgpu::TextureView,
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
-        let mut instance_offset: u64 = 0;
+        let mut cursor = InstanceCursor::default();
         // Reset the blur-params bump cursor each (re)render of the scene.
         self.blur_params_slot.set(0);
-        let instance_bindings = self.write_instances(scene, &mut instance_offset)?;
+        let instance_bindings = self.write_instances(scene, &mut cursor)?;
         self.prepare_texture_bind_groups(scene);
         #[cfg(any(target_os = "linux", target_os = "freebsd"))]
         let surface_bindings = self.surface_bindings(scene)?;
-        let use_offscreen =
-            !scene.backdrop_filters.is_empty() || !scene.filter_boundaries.is_empty();
 
         let mut encoder =
             self.resources()
@@ -2267,21 +2298,7 @@ impl WgpuRendererCore {
                     label: Some("main_encoder"),
                 });
 
-        // When the scene contains blur filters, render into the offscreen scene texture (so
-        // filters can sample already-painted content mid-frame) and blit to the swapchain at
-        // the end; otherwise render straight to the swapchain. `use_offscreen` and the blur
-        // textures were computed/allocated above.
-        let scene_color_view = if use_offscreen {
-            Some(
-                self.resources()
-                    .scene_color_view
-                    .as_ref()
-                    .expect("scene_color_view allocated by ensure_blur_textures")
-                    .clone(),
-            )
-        } else {
-            None
-        };
+        let scene_color_view = self.resources().scene_color_view.clone();
         // The active render target. While inside a content-filter (`filter`) group it points
         // at a group texture so the group renders in isolation.
         let mut current_target = match &scene_color_view {
@@ -2289,11 +2306,7 @@ impl WgpuRendererCore {
             None => frame_view.clone(),
         };
         // One group texture per nesting depth; empty when not blurring.
-        let group_views = if use_offscreen {
-            self.resources().group_views.clone()
-        } else {
-            Vec::new()
-        };
+        let group_views = self.resources().group_views.clone();
         // (boundary, parent target to composite back into, whether this level is isolated).
         let mut filter_stack: Vec<(FilterBoundary, wgpu::TextureView, bool)> = Vec::new();
 
@@ -2338,11 +2351,8 @@ impl WgpuRendererCore {
                         }
 
                         drop(pass);
-                        let rasterized = self.draw_paths_to_intermediate(
-                            &mut encoder,
-                            paths,
-                            &mut instance_offset,
-                        )?;
+                        let rasterized =
+                            self.draw_paths_to_intermediate(&mut encoder, paths, &mut cursor)?;
 
                         pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("main_pass_continued"),
@@ -2360,11 +2370,7 @@ impl WgpuRendererCore {
                         });
 
                         if rasterized {
-                            self.draw_paths_from_intermediate(
-                                paths,
-                                &mut instance_offset,
-                                &mut pass,
-                            )?;
+                            self.draw_paths_from_intermediate(paths, &mut cursor, &mut pass)?;
                         }
                     }
                     PrimitiveBatch::Underlines(range) => {
@@ -2552,6 +2558,7 @@ impl WgpuRendererCore {
             #[cfg(target_family = "wasm")]
             let _ = self.resources().device.poll(wgpu::PollType::Poll);
         }
+        self.record_frame_usage(cursor.previous_bytes + cursor.offset);
         Ok(index)
     }
 
@@ -2639,8 +2646,16 @@ impl WgpuRendererCore {
             Self::create_path_intermediate(&resources.device, format, blur_width, blur_height);
         resources.blur_pong_texture = Some(t);
         resources.blur_pong_view = Some(v);
+    }
 
-        for _ in 0..MAX_FILTER_DEPTH {
+    fn ensure_filter_group_textures(&mut self, needed_depth: usize) {
+        let format = self.target_format;
+        let width = self.frame_size.width.0 as u32;
+        let height = self.frame_size.height.0 as u32;
+        let resources = self.resources_mut();
+        resources.group_textures.truncate(needed_depth);
+        resources.group_views.truncate(needed_depth);
+        while resources.group_textures.len() < needed_depth {
             let (t, v) = Self::create_path_intermediate(&resources.device, format, width, height);
             resources.group_textures.push(t);
             resources.group_views.push(v);
@@ -3043,7 +3058,7 @@ impl WgpuRendererCore {
     fn write_instances(
         &mut self,
         scene: &Scene,
-        instance_offset: &mut u64,
+        cursor: &mut InstanceCursor,
     ) -> Result<InstanceBindings> {
         let mut scratch = std::mem::take(&mut self.instance_scratch);
         scratch.quads.clear();
@@ -3073,34 +3088,30 @@ impl WgpuRendererCore {
         );
         let result = (|| {
             Ok(InstanceBindings {
-                quads: self.write_instance_binding(
-                    "quads_bind_group",
-                    instance_offset,
-                    &scratch.quads,
-                )?,
+                quads: self.write_instance_binding("quads_bind_group", cursor, &scratch.quads)?,
                 shadows: self.write_instance_binding(
                     "shadows_bind_group",
-                    instance_offset,
+                    cursor,
                     &scratch.shadows,
                 )?,
                 underlines: self.write_instance_binding(
                     "underlines_bind_group",
-                    instance_offset,
+                    cursor,
                     &scratch.underlines,
                 )?,
                 monochrome_sprites: self.write_instance_binding(
                     "monochrome_sprites_bind_group",
-                    instance_offset,
+                    cursor,
                     &scratch.monochrome_sprites,
                 )?,
                 subpixel_sprites: self.write_instance_binding(
                     "subpixel_sprites_bind_group",
-                    instance_offset,
+                    cursor,
                     &scratch.subpixel_sprites,
                 )?,
                 polychrome_sprites: self.write_instance_binding(
                     "polychrome_sprites_bind_group",
-                    instance_offset,
+                    cursor,
                     &scratch.polychrome_sprites,
                 )?,
             })
@@ -3230,7 +3241,7 @@ impl WgpuRendererCore {
     fn draw_paths_from_intermediate(
         &mut self,
         paths: &[Path<ScaledPixels>],
-        instance_offset: &mut u64,
+        cursor: &mut InstanceCursor,
         pass: &mut wgpu::RenderPass<'_>,
     ) -> Result<()> {
         let Some(path_intermediate_view) = self.resources().path_intermediate_view.clone() else {
@@ -3253,8 +3264,7 @@ impl WgpuRendererCore {
             });
         }
         let count = sprites.len() as u32;
-        let instances =
-            self.write_instance_binding("path_sprites_bind_group", instance_offset, &sprites);
+        let instances = self.write_instance_binding("path_sprites_bind_group", cursor, &sprites);
         self.instance_scratch.path_sprites = sprites;
         let instances = instances?;
         let texture = self.create_texture_bind_group(
@@ -3277,7 +3287,7 @@ impl WgpuRendererCore {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         paths: &[Path<ScaledPixels>],
-        instance_offset: &mut u64,
+        cursor: &mut InstanceCursor,
     ) -> Result<bool> {
         let mut vertices = std::mem::take(&mut self.instance_scratch.path_vertices);
         vertices.clear();
@@ -3297,11 +3307,8 @@ impl WgpuRendererCore {
         }
 
         let count = vertices.len() as u32;
-        let vertex_binding = self.write_instance_binding(
-            "path_rasterization_bind_group",
-            instance_offset,
-            &vertices,
-        );
+        let vertex_binding =
+            self.write_instance_binding("path_rasterization_bind_group", cursor, &vertices);
         self.instance_scratch.path_vertices = vertices;
         let vertex_binding = vertex_binding?;
 
@@ -3350,7 +3357,7 @@ impl WgpuRendererCore {
     fn write_instance_binding<T: Pod>(
         &mut self,
         label: &str,
-        instance_offset: &mut u64,
+        cursor: &mut InstanceCursor,
         instances: &[T],
     ) -> Result<InstanceBinding> {
         let data = bytemuck::cast_slice(instances);
@@ -3371,12 +3378,13 @@ impl WgpuRendererCore {
         } else {
             (self.instance_data_alignment.max(1), size)
         };
-        let mut offset = (*instance_offset).next_multiple_of(alignment);
+        let mut offset = cursor.offset.next_multiple_of(alignment);
         if offset + allocation_size > self.instance_data_capacity {
             self.grow_instance_data(allocation_size)?;
+            cursor.previous_bytes += cursor.offset;
             offset = 0;
         }
-        *instance_offset = offset + allocation_size;
+        cursor.offset = offset + allocation_size;
 
         let first_instance = if self.uses_webgl_instance_data {
             u32::try_from(offset / stride).context("instance index exceeds u32 range")?
@@ -3526,25 +3534,61 @@ impl WgpuRendererCore {
         // Bind groups created earlier in the frame keep the previous buffer or
         // texture alive, so allocations written before the grow remain valid;
         // only subsequent writes land in the new allocation.
-        let uses_webgl_instance_data = self.uses_webgl_instance_data;
-        let resources = self.resources_mut();
-        if uses_webgl_instance_data {
-            let max_texture_dimension = resources.device.limits().max_texture_dimension_2d;
-            let (instance_data, actual_capacity) =
-                Self::create_instance_texture(&resources.device, capacity, max_texture_dimension);
-            resources.instance_data = instance_data;
-            self.instance_data_capacity = actual_capacity;
-        } else {
-            resources.instance_data =
-                InstanceData::Storage(resources.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("instance_buffer"),
-                    size: capacity,
-                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }));
-            self.instance_data_capacity = capacity;
-        }
+        self.resize_instance_data(capacity);
         Ok(())
+    }
+
+    fn record_frame_usage(&mut self, used_bytes: u64) {
+        if self.instance_data_capacity > self.initial_instance_capacity
+            && used_bytes <= self.instance_data_capacity / 4
+        {
+            self.low_usage_frames += 1;
+            self.low_usage_peak = self.low_usage_peak.max(used_bytes);
+            if self.low_usage_frames >= 4 {
+                // The current frame's command buffer is already submitted and retains its
+                // own bind groups, so shrinking here frees oversized memory before idling.
+                let target = self.low_usage_peak.saturating_mul(2).next_power_of_two();
+                self.resize_instance_data(
+                    target
+                        .min(self.instance_data_capacity / 2)
+                        .max(self.initial_instance_capacity),
+                );
+            }
+        } else {
+            self.low_usage_frames = 0;
+            self.low_usage_peak = 0;
+        }
+    }
+
+    fn resize_instance_data(&mut self, capacity: u64) {
+        (self.resources.instance_data, self.instance_data_capacity) = Self::create_instance_data(
+            &self.resources.device,
+            self.uses_webgl_instance_data,
+            capacity,
+        );
+        self.low_usage_frames = 0;
+        self.low_usage_peak = 0;
+    }
+
+    fn create_instance_data(
+        device: &wgpu::Device,
+        uses_webgl_instance_data: bool,
+        capacity: u64,
+    ) -> (InstanceData, u64) {
+        if uses_webgl_instance_data {
+            return Self::create_instance_texture(
+                device,
+                capacity,
+                device.limits().max_texture_dimension_2d,
+            );
+        }
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instance_buffer"),
+            size: capacity,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        (InstanceData::Storage(buffer), capacity)
     }
 }
 
@@ -4234,6 +4278,44 @@ mod upstream_tests {
         let image = renderer.render_scene_to_image(&Scene::default(), device_size(13, 7))?;
         assert_eq!(image.dimensions(), (13, 7));
         assert!(image.pixels().all(|pixel| pixel.0 == BLACK));
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn backdrop_only_frames_reuse_then_release_blur_targets() -> Result<()> {
+        let mut renderer = WgpuHeadlessRenderer::new()?;
+        let size = device_size(16, 16);
+        let bounds = Bounds::new(
+            Point::default(),
+            gpui::size(ScaledPixels(16.0), ScaledPixels(16.0)),
+        );
+        let mut scene = Scene::default();
+        scene.insert_primitive(BackdropFilter {
+            order: 0,
+            bounds,
+            content_mask: ContentMask { bounds },
+            corner_radii: Default::default(),
+            corner_shape: 0,
+            filters: vec![ScaledFilter::Blur(ScaledPixels(2.0))].into(),
+            opacity: 1.0,
+        });
+        scene.finish();
+        renderer.render_scene(&scene, size)?;
+        let color = renderer.core.resources.scene_color_texture.clone().unwrap();
+        renderer.render_scene(&scene, size)?;
+        let resources = &renderer.core.resources;
+        assert_eq!(resources.scene_color_texture.as_ref(), Some(&color));
+        assert!(resources.blur_ping_view.is_some() && resources.blur_pong_view.is_some());
+        assert!(resources.path_intermediate_texture.is_none());
+        assert!(resources.group_textures.is_empty() && resources.group_views.is_empty());
+        drop(color);
+
+        renderer.render_scene(&Scene::default(), size)?;
+        let resources = &renderer.core.resources;
+        assert!(resources.scene_color_texture.is_none() && resources.scene_color_view.is_none());
+        assert!(resources.blur_ping_texture.is_none() && resources.blur_ping_view.is_none());
+        assert!(resources.blur_pong_texture.is_none() && resources.blur_pong_view.is_none());
         Ok(())
     }
 

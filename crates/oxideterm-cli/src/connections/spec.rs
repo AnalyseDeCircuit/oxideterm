@@ -37,6 +37,7 @@ pub(super) struct ConnectionSpec {
     legacy_ssh_compatibility: Option<bool>,
     ssh_channel_strategy: Option<SshChannelStrategy>,
     post_connect_command: Option<Option<String>>,
+    default_project_directory: Option<Option<String>>,
     pre_connect_command: Option<Option<String>>,
 }
 
@@ -125,6 +126,7 @@ pub(super) fn connection_spec_from_direct_args(
         legacy_ssh_compatibility: args.legacy_ssh_compatibility,
         ssh_channel_strategy: None,
         post_connect_command: args.post_connect_command.map(Some),
+        default_project_directory: args.default_project_directory.map(Some),
         pre_connect_command: args.pre_connect_command.map(Some),
     }))
 }
@@ -266,6 +268,9 @@ pub(super) fn connection_request_from_spec(
             .unwrap_or_default(),
         post_connect_command: spec.post_connect_command.unwrap_or_else(|| {
             existing.and_then(|connection| connection.post_connect_command().map(ToOwned::to_owned))
+        }),
+        default_project_directory: spec.default_project_directory.unwrap_or_else(|| {
+            existing.and_then(|connection| connection.options.default_project_directory.clone())
         }),
         pre_connect_command: spec.pre_connect_command.unwrap_or_else(|| {
             existing.and_then(|connection| connection.options.pre_connect_command.clone())
@@ -562,6 +567,7 @@ impl ConnectionDirectArgs {
             || self.agent_forwarding.is_some()
             || self.legacy_ssh_compatibility.is_some()
             || self.post_connect_command.is_some()
+            || self.default_project_directory.is_some()
             || self.pre_connect_command.is_some()
     }
 }

@@ -497,6 +497,7 @@ pub struct SftpWorkspaceEntity {
     pub current_surface_id: Option<SftpSurfaceId>,
     pub current_remote_id: Option<SftpRemoteId>,
     pub pair_primary_remote_id: Option<SftpRemoteId>,
+    pub sync_browsing: bool,
     pub pair_primary_loading: bool,
     pub local_path_by_remote: HashMap<SftpRemoteId, String>,
     pub(crate) remote_path_by_remote: HashMap<SftpRemoteId, String>,
@@ -641,6 +642,7 @@ impl SftpWorkspaceEntity {
             current_surface_id: None,
             current_remote_id: None,
             pair_primary_remote_id: None,
+            sync_browsing: false,
             pair_primary_loading: false,
             local_path_by_remote: HashMap::new(),
             remote_path_by_remote: HashMap::new(),
@@ -908,14 +910,7 @@ impl SftpWorkspaceEntity {
             let _ = entity.update(cx, |sftp, cx| {
                 sftp.folder_picker_task = None;
                 if let Some(path) = selected_path {
-                    if let Some(remote_id) = sftp.current_remote_id.clone() {
-                        sftp.local_path_by_remote.insert(remote_id, path.clone());
-                    }
-                    let _ = audit.run(path, |path| {
-                        sftp.set_input_focus(None, cx);
-                        sftp.apply_local_path(path)
-                    });
-                    cx.notify();
+                    sftp.open_picked_local_folder(path, audit, cx);
                 }
             });
         }));

@@ -51,6 +51,7 @@ impl WorkspaceApp {
             AiSidebarKey::Pass => return false,
             AiSidebarKey::Handled => {}
             AiSidebarKey::ClearComposition => self.ime_marked_text = None,
+            AiSidebarKey::CompletedAutocomplete => self.finish_ai_chat_autocomplete(cx),
             AiSidebarKey::BackspaceComposition(input) => {
                 if self.ime_marked_text.take().is_some() {
                     self.notify_ime_target(sidebar_input_target(input), cx);

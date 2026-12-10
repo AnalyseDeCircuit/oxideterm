@@ -337,6 +337,7 @@ impl EtDraftSettings {
             None
         };
         let options = EtConnectionOptions {
+            origin: form.terminal_origin,
             saved_profile_id: form.et_profile_id.clone(),
             et_port: self.et_port,
             et_host_override: trimmed_option(&form.et_host_override),
@@ -348,6 +349,7 @@ impl EtDraftSettings {
             tunnels: self.tunnels.iter().map(runtime_et_tunnel).collect(),
             reverse_tunnels: self.reverse_tunnels.iter().map(runtime_et_tunnel).collect(),
             post_connect_command: trimmed_option(&form.post_connect_command),
+            default_project_directory: form.normalized_project_directory(),
             terminal: form.terminal.clone(),
             public_mcp_open_token: None,
             runtime_connection_attempt_id: None,
@@ -415,6 +417,7 @@ impl EtDraftSettings {
             terminal: form.terminal.clone(),
             pre_connect_command: trimmed_option(&form.pre_connect_command),
             post_connect_command: trimmed_option(&form.post_connect_command),
+            default_project_directory: form.normalized_project_directory(),
         }
     }
 }

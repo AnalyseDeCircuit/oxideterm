@@ -38,6 +38,7 @@ sha2.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+async-channel.workspace = true
 oxideterm-acp-host-tools = { path = "../oxideterm-acp-host-tools" }
 oxideterm-audit = { path = "../oxideterm-audit" }
 oxideterm-gpui-connections = { path = "../oxideterm-gpui-connections" }

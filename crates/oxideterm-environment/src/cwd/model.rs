@@ -162,6 +162,9 @@ pub fn current_directory_shell_path_argument(path: &str) -> Option<String> {
 
 /// Build the visible shell command that changes the active terminal directory.
 pub fn current_directory_cd_command(path: &str) -> Option<String> {
+    if path.chars().any(char::is_control) {
+        return None;
+    }
     Some(format!(
         "cd {}",
         current_directory_shell_path_argument(path)?

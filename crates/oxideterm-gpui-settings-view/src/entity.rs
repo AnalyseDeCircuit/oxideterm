@@ -421,6 +421,7 @@ pub struct SettingsWorkspaceEntity {
     pub managed_key_file_picker_task: Option<Task<()>>,
     pub public_mcp_client_editor: Option<String>,
     pub new_mcp_client_mode: oxideterm_public_mcp::ClientApprovalMode,
+    pub new_mcp_client_include_user_terminals: bool,
     pub network_proxy_password: Zeroizing<String>,
     pub network_proxy_password_status: Option<String>,
     pub network_proxy_test_host: String,
@@ -639,6 +640,7 @@ impl SettingsWorkspaceEntity {
             managed_key_file_picker_task: None,
             public_mcp_client_editor: None,
             new_mcp_client_mode: oxideterm_public_mcp::ClientApprovalMode::Standard,
+            new_mcp_client_include_user_terminals: false,
             network_proxy_password: Zeroizing::new(String::new()),
             network_proxy_password_status: None,
             network_proxy_test_host: String::new(),
@@ -740,8 +742,18 @@ impl SettingsWorkspaceEntity {
     }
 
     pub fn set_active_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) -> bool {
+        let previous_tab = self.route_snapshot().active_tab;
         if !self.route.set_active_tab(tab) {
             return false;
+        }
+        if previous_tab == SettingsTab::Appearance {
+            for preview in [
+                &self.theme_background_preview,
+                &self.background_preview,
+                &self.editor_background_preview,
+            ] {
+                preview.update(cx, |preview, cx| preview.set_preferences(None, cx));
+            }
         }
         self.dismiss_vault_password_dialog(cx);
         self.dismiss_release_history_dialog(cx);

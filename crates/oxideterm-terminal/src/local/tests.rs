@@ -104,8 +104,14 @@ mod tests {
         session.write_input(b"probe\n").unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            if std::fs::read(&received).is_ok_and(|bytes| bytes == b"probe") { break; }
-            assert!(std::time::Instant::now() < deadline, "unexpected PTY input: {:?}", std::fs::read(&received));
+            if std::fs::read(&received).is_ok_and(|bytes| bytes == b"probe") {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "unexpected PTY input: {:?}",
+                std::fs::read(&received)
+            );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(session.tmux_state().is_none());
@@ -160,6 +166,110 @@ mod tests {
         session.shutdown();
         assert_eq!(unlocked, Ok(true), "preprocessing ran with the grid locked");
         assert!(rendered, "the grid did not receive the transformed output");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn public_mcp_observed_local_pty_input_is_checked_after_pending_output_is_parsed() {
+        use std::time::Duration;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let timeout = Duration::from_secs(5);
+        for (transition, may_send) in [
+            (r"\033[?1049hEditor", false),
+            (r"\r\n[sudo] password for fixture: ", false),
+            (r"\r\nordinary log line\r\n", true),
+        ] {
+            let config = LocalPtyConfig {
+                shell: Some(ShellInfo::new("fixture", "Fixture", "/bin/sh").with_args(vec![
+                    "-c".into(),
+                    r#"stty -echo; printf 'READY\r\n'; IFS= read -r go; printf '%b' "$1"; IFS= read -r received; printf '\r\nRECEIVED=%s\r\n' "$received"; IFS= read -r stay"#.into(),
+                    "fixture".into(), transition.into(),
+                ])),
+                load_profile: false,
+                ..Default::default()
+            };
+            let mut session = TerminalSession::local_with_config_graphics_and_encoding(
+                80,
+                8,
+                config,
+                Default::default(),
+                Default::default(),
+                100,
+            )
+            .unwrap();
+            let wait_for = |session: &TerminalSession, text: &str| {
+                let deadline = std::time::Instant::now() + timeout;
+                while !session.snapshot().lines.iter().any(|row| {
+                    row.cells
+                        .iter()
+                        .map(|cell| cell.ch)
+                        .collect::<String>()
+                        .contains(text)
+                }) {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "PTY did not show {text}"
+                    );
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            };
+            wait_for(&session, "READY");
+            let (parsing, started) = crossbeam_channel::bounded(1);
+            let (resume, paused) = crossbeam_channel::bounded(1);
+            let first = std::sync::atomic::AtomicBool::new(true);
+            session.set_output_processor(Some(Arc::new(move |output| {
+                if first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    parsing.send(()).unwrap();
+                    let _ = paused.recv_timeout(timeout);
+                }
+                output.to_vec()
+            })));
+            session.write_input(b"go\n").unwrap();
+            started.recv_timeout(timeout).unwrap();
+            let observed = session.interaction_version().unwrap();
+            let receipt = session
+                .write_observed_input(b"probe\n", true, observed, Default::default())
+                .unwrap();
+            resume.send(()).unwrap();
+            let delivered =
+                |receipt: tokio::sync::oneshot::Receiver<crate::ObservedInputOutcome>| {
+                    runtime.block_on(async {
+                        tokio::time::timeout(timeout, receipt)
+                            .await
+                            .unwrap()
+                            .unwrap()
+                            == crate::ObservedInputOutcome::Accepted
+                    })
+                };
+            assert_eq!(delivered(receipt), may_send, "{transition}");
+            if may_send {
+                wait_for(&session, "RECEIVED=probe");
+            } else {
+                let current = session.interaction_version().unwrap();
+                assert!(delivered(
+                    session
+                        .write_observed_input(b"fresh\n", true, current, Default::default(),)
+                        .unwrap()
+                ));
+                wait_for(&session, "RECEIVED=fresh");
+            }
+            session.write_input(b"done\n").unwrap();
+            let deadline = std::time::Instant::now() + timeout;
+            while session.is_interactive() {
+                session.read_pending();
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(session.interaction_version(), None);
+            wait_for(
+                &session,
+                if may_send {
+                    "RECEIVED=probe"
+                } else {
+                    "RECEIVED=fresh"
+                },
+            );
+        }
     }
 
     #[cfg(unix)]
@@ -800,7 +910,9 @@ wait"#;
         // Reflow may move the beginning of the logical line into scrollback.
         let contents = session.snapshot_with_display_offset(
             next.scrollback_lines,
-            next.rows + next.scrollback_lines, None);
+            next.rows + next.scrollback_lines,
+            None,
+        );
         session.shutdown();
         assert_eq!(
             contents.lines[0]
@@ -1330,7 +1442,9 @@ wait"#;
             &TerminalGraphicsState::default(),
             &TerminalPalette::default(),
             1,
-            4, None);
+            4,
+            None,
+        );
 
         assert_eq!(snapshot.display_offset, 1);
         assert_eq!(snapshot.rows, 3);
@@ -2136,5 +2250,4 @@ wait"#;
             } if cwd == "C:/Users/alice" && host == "desktop"
         )));
     }
-
 }

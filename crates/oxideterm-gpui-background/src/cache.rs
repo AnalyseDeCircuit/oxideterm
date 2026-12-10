@@ -105,7 +105,10 @@ struct BackgroundImageCacheKey {
 
 impl BackgroundImageRenderCache {
     pub fn set_byte_limit(&mut self, byte_limit: usize) {
-        self.byte_limit = byte_limit;
+        if self.byte_limit != byte_limit {
+            self.byte_limit = byte_limit;
+            self.failed = None;
+        }
         self.evict_over_budget();
     }
 
@@ -115,6 +118,23 @@ impl BackgroundImageRenderCache {
 
     pub(crate) fn take_all_images(&mut self) -> Vec<Arc<RenderImage>> {
         self.cancelled.store(true, Ordering::Release);
+        let mut images = self.take_retired_images();
+        images.extend(self.entries.drain().map(|(_, entry)| entry.image));
+        images
+    }
+
+    /// Releases decoded background images and invalidates in-flight decodes while
+    /// the owning pane is hidden; the next visible render decodes on demand.
+    pub fn suspend(&mut self) -> Vec<Arc<RenderImage>> {
+        self.cancelled.store(true, Ordering::Release);
+        self.cancelled = Arc::new(AtomicBool::new(false));
+        let (sender, receiver) = mpsc::channel();
+        self.sender = sender;
+        self.receiver = receiver;
+        self.pending.clear();
+        self.order.clear();
+        self.failed = None;
+        self.bytes = 0;
         let mut images = self.take_retired_images();
         images.extend(self.entries.drain().map(|(_, entry)| entry.image));
         images
@@ -136,6 +156,7 @@ impl BackgroundImageRenderCache {
             return None;
         }
 
+        let target = fit_target_to_byte_limit(target, self.byte_limit);
         let key = self.cached_key_for_background(background, target);
         if self.entries.contains_key(&key) {
             self.touch(&key);
@@ -150,6 +171,7 @@ impl BackgroundImageRenderCache {
             let background = background.clone();
             let cancelled = self.cancelled.clone();
             let load_key = key.clone();
+            let byte_limit = self.byte_limit;
             std::thread::spawn(move || {
                 let key = load_key;
                 let _decode = BACKGROUND_DECODE_LOCK
@@ -158,10 +180,13 @@ impl BackgroundImageRenderCache {
                 if cancelled.load(Ordering::Acquire) {
                     return;
                 }
-                let result = match load_background_image(key.clone(), &background, target) {
-                    Some((image, bytes)) => BackgroundImageLoadResult::Loaded { key, image, bytes },
-                    None => BackgroundImageLoadResult::Failed { key },
-                };
+                let result =
+                    match load_background_image(key.clone(), &background, target, byte_limit) {
+                        Some((image, bytes)) => {
+                            BackgroundImageLoadResult::Loaded { key, image, bytes }
+                        }
+                        None => BackgroundImageLoadResult::Failed { key },
+                    };
                 let _ = sender.send(result);
             });
         }
@@ -337,25 +362,84 @@ impl BackgroundImageCacheKey {
     }
 }
 
+fn fit_target_to_byte_limit(
+    target: BackgroundImageTargetSize,
+    byte_limit: usize,
+) -> BackgroundImageTargetSize {
+    if byte_limit == 0 {
+        return target;
+    }
+    let bytes = u64::from(target.width) * u64::from(target.height) * 4;
+    if bytes <= byte_limit as u64 {
+        return target;
+    }
+    let scale = (byte_limit as f64 / bytes as f64).sqrt();
+    BackgroundImageTargetSize {
+        width: ((target.width as f64 * scale).floor() as u32).max(1),
+        height: ((target.height as f64 * scale).floor() as u32).max(1),
+    }
+}
+
+fn clamp_output_limits_to_byte_limit(
+    path: &std::path::Path,
+    params: &mut oxideterm_background_media::OutputParams,
+    byte_limit: usize,
+) {
+    if byte_limit == 0 {
+        return;
+    }
+    let Ok(reader) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) else {
+        return;
+    };
+    let Ok(source) = reader.into_dimensions() else {
+        return;
+    };
+    let Ok((width, height)) = oxideterm_background_media::output_dimensions(source, *params) else {
+        return;
+    };
+    let bytes = u64::from(width) * u64::from(height) * 4;
+    if bytes <= byte_limit as u64 {
+        return;
+    }
+    // Cover mode can exceed the viewport along the non-limiting axis (for example
+    // an ultrawide wallpaper); cap max_width/max_height uniformly so the decoded
+    // frame fits the cache budget instead of being decoded and discarded.
+    let scale = (byte_limit as f64 / bytes as f64).sqrt();
+    let max_width = ((width as f64 * scale).floor() as u32).clamp(1, 8192);
+    let max_height = ((height as f64 * scale).floor() as u32).clamp(1, 8192);
+    params.limits.max_width = Some(
+        params
+            .limits
+            .max_width
+            .map_or(max_width, |existing| existing.min(max_width)),
+    );
+    params.limits.max_height = Some(
+        params
+            .limits
+            .max_height
+            .map_or(max_height, |existing| existing.min(max_height)),
+    );
+}
+
 fn load_background_image(
     key: BackgroundImageCacheKey,
     background: &TerminalBackgroundPreferences,
     target: BackgroundImageTargetSize,
+    byte_limit: usize,
 ) -> Option<(Arc<RenderImage>, usize)> {
     if key != BackgroundImageCacheKey::new(background, target) {
         return None;
     }
-    let (_, mut frame) = oxideterm_background_media::decode_poster(
-        &background.path,
-        oxideterm_background_media::OutputParams {
-            width: target.width,
-            height: target.height,
-            fit: background.fit,
-            blur: background.blur,
-            limits: background.limits,
-        },
-    )
-    .ok()?;
+    let mut params = oxideterm_background_media::OutputParams {
+        width: target.width,
+        height: target.height,
+        fit: background.fit,
+        blur: background.blur,
+        limits: background.limits,
+    };
+    clamp_output_limits_to_byte_limit(&background.path, &mut params, byte_limit);
+    let (_, mut frame) =
+        oxideterm_background_media::decode_poster(&background.path, params).ok()?;
     let bytes = frame.pixels.len();
     let pixels =
         image::RgbaImage::from_raw(frame.width, frame.height, std::mem::take(&mut frame.pixels))?;
@@ -493,7 +577,25 @@ mod performance_probe {
         }
         assert_eq!(cache.pending.len(), 1);
         assert_eq!(cache.pending.iter().next().unwrap().target, first);
-        // Dropping the cache cancels this worker before it acquires the decode lock.
+        let stale_sender = cache.sender.clone();
+        let retired = cache.suspend();
+        assert_eq!(retired.len(), 1);
+        assert!(Arc::ptr_eq(&retired[0], &image));
+        assert_eq!(cache.bytes, 0);
+        assert!(cache.entries.is_empty());
+        assert!(!cache.has_pending());
+        // A late decode completing after suspend targets the dropped channel and cannot repopulate.
+        assert!(
+            stale_sender
+                .send(BackgroundImageLoadResult::Loaded {
+                    key: BackgroundImageCacheKey::new(&background, first),
+                    image,
+                    bytes: 4,
+                })
+                .is_err()
+        );
+        assert!(!cache.drain_completed());
+        assert!(cache.entries.is_empty());
     }
 
     #[test]
@@ -534,6 +636,7 @@ mod performance_probe {
                 BackgroundImageCacheKey::new(&background, target),
                 &background,
                 target,
+                DEFAULT_BACKGROUND_IMAGE_CACHE_BYTES,
             )
             .unwrap();
             assert_eq!(image.frame_count(), 1, "blur={blur}");
@@ -541,5 +644,52 @@ mod performance_probe {
             assert_eq!(&image.as_bytes(0).unwrap()[..4], &[0, 0, 255, 255]);
             assert_eq!(image.delay(0).numer_denom_ms(), (0, 1));
         }
+    }
+
+    #[test]
+    fn low_power_budget_scales_4k_background_instead_of_failing_admission() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("4k-wide.png");
+        RgbaImage::from_pixel(3840, 2160, image::Rgba([30, 60, 90, 255]))
+            .save(&path)
+            .unwrap();
+        let background = TerminalBackgroundPreferences {
+            path,
+            opacity: 1.0,
+            blur: 0.0,
+            fit: TerminalBackgroundFit::Cover,
+            alignment: (0.5, 0.5),
+            effect: None,
+            readability: None,
+            limits: Default::default(),
+            scene: Default::default(),
+            on_failure: None,
+        };
+        let mut cache = BackgroundImageRenderCache::default();
+        // Matches EffectiveRenderPolicy::low_power().image_cache_bytes (24 MiB),
+        // which is smaller than a raw 4K RGBA frame (~31.64 MiB).
+        let low_power_limit = 24 * 1024 * 1024;
+        cache.set_byte_limit(low_power_limit);
+        let target = BackgroundImageTargetSize {
+            width: 3840,
+            height: 2176,
+        };
+        assert!(cache.render_background_image(&background, target).is_none());
+        let result = cache
+            .receiver
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        match &result {
+            BackgroundImageLoadResult::Loaded { bytes, .. } => {
+                assert!(*bytes > 0 && *bytes <= low_power_limit);
+            }
+            BackgroundImageLoadResult::Failed { .. } => {
+                panic!("4K background should downscale to fit the 24 MiB low-power cache budget")
+            }
+        }
+        cache.sender.send(result).unwrap();
+        assert!(cache.render_background_image(&background, target).is_some());
+        assert!(cache.failed.is_none());
+        assert!(cache.bytes <= low_power_limit);
     }
 }

@@ -66,11 +66,12 @@ enum WorkspaceRuntimeLifecycle {
 
 #[derive(Debug)]
 pub(in crate::workspace) struct PendingSshTerminalOpen {
+    pub(in crate::workspace) origin: TerminalLaunchOrigin,
     pub(in crate::workspace) node_id: NodeId,
     pub(in crate::workspace) reconnect_session_id: Option<TerminalSessionId>,
     pub(in crate::workspace) post_connect_command: Option<String>,
     pub(in crate::workspace) mark_used_connection_id: Option<String>,
-    pub(in crate::workspace) save_after_open: Option<SaveConnectionRequest>,
+    pub(in crate::workspace) save_after_open: Option<SaveConnectionWithSftpPolicy>,
     pub(in crate::workspace) cleanup_node_id: Option<NodeId>,
     pub(in crate::workspace) title: String,
     pub(in crate::workspace) open_sftp_on_connect: bool,
@@ -1101,6 +1102,7 @@ impl WorkspaceRuntimeEntity {
         let worker_connection_id = connection_id.clone();
         let prompt_handler = Arc::new(
             NativeSshPromptHandler::new(self.ssh_worker_tx.clone())
+                .for_discovery_open(config.discovery_origin.as_ref())
                 .for_node(node_id.clone())
                 .for_connection(connection_id.clone()),
         );
@@ -3292,6 +3294,7 @@ impl WorkspaceRuntimeEntity {
                     {
                         self.queue_ssh_terminal_open(
                             PendingSshTerminalOpen {
+                                origin: TerminalLaunchOrigin::Other,
                                 node_id: node_id.clone(),
                                 title: title.clone(),
                                 reconnect_session_id: None,
@@ -4704,6 +4707,7 @@ mod tests {
         entity.update(cx, |entity, cx| {
             let first = entity.queue_ssh_terminal_open(
                 PendingSshTerminalOpen {
+                    origin: TerminalLaunchOrigin::Other,
                     node_id: node_id.clone(),
                     reconnect_session_id: None,
                     post_connect_command: None,
@@ -4717,6 +4721,7 @@ mod tests {
             );
             let second = entity.queue_ssh_terminal_open(
                 PendingSshTerminalOpen {
+                    origin: TerminalLaunchOrigin::Other,
                     node_id: node_id.clone(),
                     reconnect_session_id: None,
                     post_connect_command: Some("pwd".to_string()),
@@ -4747,6 +4752,7 @@ mod tests {
                 entity.register_ssh_terminal_session(session_id, node_id.clone());
                 entity.queue_ssh_terminal_open(
                     PendingSshTerminalOpen {
+                        origin: TerminalLaunchOrigin::Other,
                         node_id: node_id.clone(),
                         reconnect_session_id: Some(session_id),
                         post_connect_command: None,
@@ -4803,6 +4809,7 @@ mod tests {
             // node-only lookup would stamp the cleanup marker onto the reconnect.
             entity.queue_ssh_terminal_open(
                 PendingSshTerminalOpen {
+                    origin: TerminalLaunchOrigin::Other,
                     node_id: node_id.clone(),
                     reconnect_session_id: Some(session_id),
                     post_connect_command: None,
@@ -4816,6 +4823,7 @@ mod tests {
             );
             entity.queue_ssh_terminal_open(
                 PendingSshTerminalOpen {
+                    origin: TerminalLaunchOrigin::Other,
                     node_id: node_id.clone(),
                     reconnect_session_id: None,
                     post_connect_command: None,

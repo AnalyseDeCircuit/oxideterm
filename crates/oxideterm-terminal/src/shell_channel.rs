@@ -14,7 +14,7 @@ pub type ShellChannelAcquisition = oneshot::Receiver<anyhow::Result<ShellChannel
 
 #[derive(Clone)]
 enum ShellWriter {
-    Ssh(mpsc::Sender<SshTransportCommand>),
+    Ssh(oxideterm_ssh::SshCommandSender),
     Local(LocalGraphicsEventLoopSender),
 }
 
@@ -241,9 +241,9 @@ impl Drop for ShellChannelSink {
 }
 
 pub(crate) fn channel(
-    writer: mpsc::Sender<SshTransportCommand>,
+    writer: impl Into<oxideterm_ssh::SshCommandSender>,
 ) -> (ShellChannel, ShellChannelSink) {
-    new_channel(ShellWriter::Ssh(writer))
+    new_channel(ShellWriter::Ssh(writer.into()))
 }
 
 pub(crate) fn local_channel(

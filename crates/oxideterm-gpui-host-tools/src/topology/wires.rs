@@ -46,6 +46,15 @@ pub fn forward_wire_color(
     }
 }
 
+fn side_normal(side: CanvasSide) -> (f32, f32) {
+    match side {
+        CanvasSide::Left => (-1.0, 0.0),
+        CanvasSide::Right => (1.0, 0.0),
+        CanvasSide::Top => (0.0, -1.0),
+        CanvasSide::Bottom => (0.0, 1.0),
+    }
+}
+
 fn wire_control_points(
     wire: &CanvasWire,
     scale: f32,
@@ -64,20 +73,19 @@ fn wire_control_points(
 
     let horiz = (to_x - from_x).abs();
     let vert = (to_y - from_y).abs();
-    let pull = (horiz * 0.42 + vert * 0.05).max(40.0 * scale);
+    let (primary, secondary) = if wire.from_side.is_vertical() {
+        (vert, horiz)
+    } else {
+        (horiz, vert)
+    };
+    let pull = (primary * 0.45 + secondary * 0.08).clamp(18.0 * scale, 140.0 * scale);
 
-    let from_sign = match wire.from_side {
-        CanvasSide::Left => -1.0,
-        CanvasSide::Right => 1.0,
-    };
-    let to_sign = match wire.to_side {
-        CanvasSide::Left => -1.0,
-        CanvasSide::Right => 1.0,
-    };
+    let (from_nx, from_ny) = side_normal(wire.from_side);
+    let (to_nx, to_ny) = side_normal(wire.to_side);
 
     let p0 = point(px(from_x), px(from_y));
-    let c1 = point(px(from_x + from_sign * pull), px(from_y));
-    let c2 = point(px(to_x + to_sign * pull), px(to_y));
+    let c1 = point(px(from_x + from_nx * pull), px(from_y + from_ny * pull));
+    let c2 = point(px(to_x + to_nx * pull), px(to_y + to_ny * pull));
     let p3 = point(px(to_x), px(to_y));
     (p0, c1, c2, p3)
 }
@@ -105,22 +113,82 @@ fn eval_cubic_bezier(
     point(px(x), px(y))
 }
 
-fn paint_anchor_square(
+fn wire_phase_offset(wire_id: &str) -> f32 {
+    let mut hash: u32 = 2166136261;
+    for byte in wire_id.as_bytes() {
+        hash ^= u32::from(*byte);
+        hash = hash.wrapping_mul(16777619);
+    }
+    (hash % 1000) as f32 / 1000.0
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_soft_wire_pulse(
+    window: &mut Window,
+    p0: gpui::Point<gpui::Pixels>,
+    c1: gpui::Point<gpui::Pixels>,
+    c2: gpui::Point<gpui::Pixels>,
+    p3: gpui::Point<gpui::Pixels>,
+    base_phase: f32,
+    wire_id: &str,
+    color: u32,
+    k: f32,
+) {
+    let head_t = (base_phase + wire_phase_offset(wire_id)).fract();
+    // Soft fading trail + glowing head; sin(pi * t) eases visibility at both endpoints.
+    for (lag, radius, halo_max, core_max) in [
+        (0.068_f32, 2.2_f32, 0x18_u32, 0x42_u32),
+        (0.034_f32, 2.8_f32, 0x26_u32, 0x80_u32),
+        (0.0_f32, 3.8_f32, 0x44_u32, 0xe8_u32),
+    ] {
+        let t = head_t - lag;
+        if !(0.01..=0.99).contains(&t) {
+            continue;
+        }
+        let fade = (t * std::f32::consts::PI).sin().powf(0.85);
+        let halo_alpha = ((halo_max as f32) * fade).round() as u32;
+        let core_alpha = ((core_max as f32) * fade).round() as u32;
+        if core_alpha == 0 {
+            continue;
+        }
+        let pos = eval_cubic_bezier(p0, c1, c2, p3, t);
+        paint_anchor_dot(
+            window,
+            pos,
+            radius * k,
+            rgba((color << 8) | halo_alpha),
+            rgba((color << 8) | core_alpha),
+        );
+    }
+}
+
+fn paint_anchor_dot(
     window: &mut Window,
     center: gpui::Point<gpui::Pixels>,
-    half_size: f32,
     radius: f32,
-    color: gpui::Rgba,
+    ring_color: gpui::Rgba,
+    core_color: gpui::Rgba,
 ) {
-    let s = px(half_size);
-    let bounds = gpui::Bounds {
-        origin: point(center.x - s, center.y - s),
-        size: gpui::size(s * 2.0, s * 2.0),
-    };
+    let outer = px(radius);
     window.paint_quad(gpui::quad(
-        bounds,
-        px(radius),
-        color,
+        gpui::Bounds {
+            origin: point(center.x - outer, center.y - outer),
+            size: gpui::size(outer * 2.0, outer * 2.0),
+        },
+        outer,
+        ring_color,
+        gpui::Edges::default(),
+        gpui::transparent_black(),
+        gpui::BorderStyle::default(),
+    ));
+    let inner = px((radius * 0.62).max(1.2));
+    window.paint_quad(gpui::quad(
+        gpui::Bounds {
+            origin: point(center.x - inner, center.y - inner),
+            size: gpui::size(inner * 2.0, inner * 2.0),
+        },
+        inner,
+        core_color,
         gpui::Edges::default(),
         gpui::transparent_black(),
         gpui::BorderStyle::default(),
@@ -198,18 +266,7 @@ pub fn runtime_canvas_backdrop_and_wires(
                 gy += step;
             }
 
-            let has_active_traffic_pulse = pulse_phase.is_some()
-                && motion_enabled
-                && wires.iter().any(|w| {
-                    matches!(
-                        w.kind,
-                        CanvasWireKind::Forward {
-                            state: CanvasForwardState::Active,
-                            active_connections,
-                            ..
-                        } if active_connections > 0
-                    )
-                });
+            let mut needs_pulse_frame = false;
 
             let offset_x = origin_x + transform.x;
             let offset_y = origin_y + transform.y;
@@ -223,11 +280,13 @@ pub fn runtime_canvas_backdrop_and_wires(
                         hovered_fwd.as_deref() == Some(forward_id.as_str())
                             || selected.as_deref() == Some(wire.to_node_id.as_str())
                             || hovered_node.as_deref() == Some(wire.to_node_id.as_str())
+                            || hovered_node.as_deref() == Some(wire.from_node_id.as_str())
                     }
                     CanvasWireKind::SshTunnel { .. } => {
                         selected.as_deref() == Some(wire.to_node_id.as_str())
                             || hovered_node.as_deref() == Some(wire.to_node_id.as_str())
                             || selected.as_deref() == Some(wire.from_node_id.as_str())
+                            || hovered_node.as_deref() == Some(wire.from_node_id.as_str())
                     }
                 };
 
@@ -260,33 +319,30 @@ pub fn runtime_canvas_backdrop_and_wires(
                                 window.paint_path(path, rgba((base_color << 8) | 0xeb));
                             }
 
-                            paint_anchor_square(
+                            let ring_color = rgba((theme.bg_elevated << 8) | 0xff);
+                            paint_anchor_dot(
                                 window,
                                 p0,
-                                2.8 * k,
-                                1.5 * k,
+                                4.0 * k,
+                                ring_color,
                                 rgba((base_color << 8) | 0xff),
                             );
-                            paint_anchor_square(
+                            paint_anchor_dot(
                                 window,
                                 p3,
-                                2.8 * k,
-                                1.5 * k,
+                                4.0 * k,
+                                ring_color,
                                 rgba((base_color << 8) | 0xff),
                             );
 
                             if let Some(phase) = pulse_phase
                                 && motion_enabled
-                                && *active_connections > 0
+                                && (*active_connections > 0 || is_wire_focused)
                             {
-                                let bead = eval_cubic_bezier(p0, c1, c2, p3, phase);
-                                paint_anchor_square(
-                                    window,
-                                    bead,
-                                    3.2 * k,
-                                    3.2 * k,
-                                    rgba((base_color << 8) | 0xff),
+                                paint_soft_wire_pulse(
+                                    window, p0, c1, c2, p3, phase, &wire.id, base_color, k,
                                 );
+                                needs_pulse_frame = true;
                             }
                         } else {
                             let (stroke_color, alpha) = match state {
@@ -301,18 +357,19 @@ pub fn runtime_canvas_backdrop_and_wires(
                             if let Ok(path) = dashed.build() {
                                 window.paint_path(path, rgba((stroke_color << 8) | alpha));
                             }
-                            paint_anchor_square(
+                            let ring_color = rgba((theme.bg_elevated << 8) | 0xff);
+                            paint_anchor_dot(
                                 window,
                                 p0,
-                                2.2 * k,
-                                1.0 * k,
+                                3.4 * k,
+                                ring_color,
                                 rgba((stroke_color << 8) | 0xc8),
                             );
-                            paint_anchor_square(
+                            paint_anchor_dot(
                                 window,
                                 p3,
-                                2.2 * k,
-                                1.0 * k,
+                                3.4 * k,
+                                ring_color,
                                 rgba((stroke_color << 8) | 0xc8),
                             );
                         }
@@ -332,7 +389,7 @@ pub fn runtime_canvas_backdrop_and_wires(
                                 window.paint_path(path, rgba((color << 8) | 0xd0));
                             }
                         } else {
-                            let halo_alpha = if is_wire_focused { 0x26 } else { 0x14 };
+                            let halo_alpha = if is_wire_focused { 0x2a } else { 0x14 };
                             let mut halo = PathBuilder::stroke(px(5.5 * k));
                             halo.move_to(p0);
                             halo.cubic_bezier_to(p3, c1, c2);
@@ -346,25 +403,36 @@ pub fn runtime_canvas_backdrop_and_wires(
                                 window.paint_path(path, rgba((color << 8) | 0xdc));
                             }
                         }
-                        paint_anchor_square(
+                        let ring_color = rgba((theme.bg_elevated << 8) | 0xff);
+                        paint_anchor_dot(
                             window,
                             p0,
-                            2.5 * k,
-                            1.0 * k,
-                            rgba((color << 8) | 0xe6),
+                            3.8 * k,
+                            ring_color,
+                            rgba((color << 8) | 0xf0),
                         );
-                        paint_anchor_square(
+                        paint_anchor_dot(
                             window,
                             p3,
-                            2.5 * k,
-                            1.0 * k,
-                            rgba((color << 8) | 0xe6),
+                            3.8 * k,
+                            ring_color,
+                            rgba((color << 8) | 0xf0),
                         );
+                        if let Some(phase) = pulse_phase
+                            && motion_enabled
+                            && status.is_connected()
+                            && is_wire_focused
+                        {
+                            paint_soft_wire_pulse(
+                                window, p0, c1, c2, p3, phase, &wire.id, color, k,
+                            );
+                            needs_pulse_frame = true;
+                        }
                     }
                 }
             }
 
-            if has_active_traffic_pulse {
+            if needs_pulse_frame {
                 window.request_animation_frame();
             }
         },

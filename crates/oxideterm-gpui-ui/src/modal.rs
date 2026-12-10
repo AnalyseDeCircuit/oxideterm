@@ -249,14 +249,30 @@ pub fn popover_backdrop() -> Div {
         .on_scroll(|_, _, cx| cx.stop_propagation())
 }
 
+pub fn viewport_popover_backdrop(viewport: gpui::Size<gpui::Pixels>) -> Div {
+    // Deferred window-anchored overlays lay out against their mount parent
+    // before moving to window origin, so `absolute().inset_0()` would stay
+    // clipped to narrow sidebars. Size the backdrop explicitly to the viewport
+    // so outside pointer and wheel input is occluded across the entire window.
+    let role = OverlayDismissPolicy::DismissiblePopover.backdrop_role();
+    div()
+        .relative()
+        .w(viewport.width)
+        .h(viewport.height)
+        .bg(backdrop_color(role))
+        .occlude()
+        .on_scroll(|_, _, cx| cx.stop_propagation())
+}
+
 pub fn overlay_content_boundary<E>(content: E) -> E
 where
     E: InteractiveElement,
 {
     // Browser/Radix overlay content is an event island: pointer and wheel input
-    // inside the panel must not bubble to the outside-dismiss layer or scroll
-    // the terminal/page behind it.
+    // inside the panel must not bubble to the outside-dismiss layer or pass
+    // through to sibling panes (such as a terminal) behind it.
     content
+        .occlude()
         .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
             cx.stop_propagation();
         })

@@ -1,4 +1,7 @@
 pub struct TerminalSession {
+    input_version: Arc<std::sync::atomic::AtomicU64>,
+    backend_generation: u64,
+    backend_lifetime: tokio_util::sync::CancellationToken,
     audit: Option<oxideterm_audit::AuditContext>,
     backend: Box<dyn TerminalSessionBackend>,
     // The session owns the capability so resource access follows the backend
@@ -8,6 +11,7 @@ pub struct TerminalSession {
 
 impl Drop for TerminalSession {
     fn drop(&mut self) {
+        self.backend_lifetime.cancel();
         if let Some(control) = &self.kitty_file_transmission {
             control.close_session();
         }
@@ -71,7 +75,20 @@ impl TelnetSessionConfig {
 
 impl TerminalSession {
     pub fn reconnect_ssh(&mut self, config: SshSessionConfig) -> Result<()> {
-        self.backend.reconnect_ssh(config)
+        self.backend.reconnect_ssh(config)?;
+        self.backend_lifetime.cancel();
+        self.backend_lifetime = Default::default();
+        self.backend_generation = self.backend_generation.wrapping_add(1);
+        Ok(())
+    }
+
+    /// Reconnect replaces the transport without replacing this session or its pane.
+    pub fn backend_lifetime(&self) -> tokio_util::sync::CancellationToken {
+        self.backend_lifetime.child_token()
+    }
+
+    pub fn backend_generation(&self) -> u64 {
+        self.backend_generation
     }
 
     pub fn local_default(cols: usize, rows: usize) -> Result<Self> {
@@ -120,6 +137,9 @@ impl TerminalSession {
         let backend = backend?;
         Ok(Self {
             audit,
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(backend),
             kitty_file_transmission,
         })
@@ -196,6 +216,9 @@ impl TerminalSession {
         let backend = backend?;
         Ok(Self {
             audit,
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(backend),
             kitty_file_transmission,
         })
@@ -209,6 +232,9 @@ impl TerminalSession {
     ) -> Self {
         Self {
             audit: None,
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(PlaybackTerminalSession::new(
                 cols,
                 rows,
@@ -253,6 +279,9 @@ impl TerminalSession {
         let audit = config.audit_context().map(|context| context.consumer());
         Self {
             audit: audit.clone(),
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(SshPtySession::new_with_audit(
                 config,
                 audit,
@@ -304,6 +333,9 @@ impl TerminalSession {
         }
         Self {
             audit: audit.clone(),
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(TelnetSession::new_with_login(
                 config,
                 login,
@@ -341,6 +373,9 @@ impl TerminalSession {
         }
         Self {
             audit: audit.clone(),
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(MoshTerminalSession::new(
                 config,
                 audit,
@@ -375,6 +410,9 @@ impl TerminalSession {
         }
         Self {
             audit: audit.clone(),
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(EtTerminalSession::new(
                 config,
                 audit,
@@ -421,6 +459,9 @@ impl TerminalSession {
         }
         Ok(Self {
             audit,
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(result?),
             kitty_file_transmission: None,
         })
@@ -440,6 +481,9 @@ impl TerminalSession {
         let audit = terminal_audit_context("ble", &config.endpoint_label());
         Self {
             audit: audit.clone(),
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(BleSession::new(
                 config,
                 adapter_guard,
@@ -468,6 +512,9 @@ impl TerminalSession {
         let audit = terminal_audit_context("container-exec", &config.endpoint_label());
         Self {
             audit: audit.clone(),
+            input_version: Default::default(),
+            backend_generation: 0,
+            backend_lifetime: Default::default(),
             backend: Box::new(DockerExecSession::new_with_encoding(
                 config,
                 audit,
@@ -535,12 +582,45 @@ impl TerminalSession {
         self.backend.take_events()
     }
 
+    /// A read-authorized action must still target the same grid and accepted input history.
+    pub fn interaction_version(&self) -> Option<(u64, u64, u64)> {
+        if self.backend_lifetime.is_cancelled()
+            || !self.is_interactive()
+            || self.backend.shell_channel_owned()
+            || (self.kind() == TerminalSessionKind::SshPty && !self.ssh_shell_started())
+        {
+            return None;
+        }
+        let (identity, switches) = self
+            .backend
+            .search_source()?
+            .history_identity_and_switches();
+        Some((
+            self.input_version
+                .load(std::sync::atomic::Ordering::Acquire)
+                .wrapping_add(self.backend.automatic_input_count()),
+            identity,
+            switches,
+        ))
+    }
+
+    fn accepted_input(&mut self, has_input: bool) {
+        if has_input {
+            self.input_version
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+
     pub fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
-        self.backend.write_input(bytes)
+        self.backend.write_input(bytes)?;
+        self.accepted_input(!bytes.is_empty());
+        Ok(())
     }
 
     pub fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
-        self.backend.write_protocol_bytes(bytes)
+        self.backend.write_protocol_bytes(bytes)?;
+        self.accepted_input(!bytes.is_empty());
+        Ok(())
     }
 
     /// Screen-only display channel: renders bytes like device output but keeps
@@ -550,15 +630,21 @@ impl TerminalSession {
     }
 
     pub fn write_text(&mut self, text: &str) -> Result<()> {
-        self.backend.write_text(text)
+        self.backend.write_text(text)?;
+        self.accepted_input(!text.is_empty());
+        Ok(())
     }
 
     pub fn paste_text(&mut self, text: &str) -> Result<()> {
-        self.backend.paste_text(text)
+        self.backend.paste_text(text)?;
+        self.accepted_input(!text.is_empty());
+        Ok(())
     }
 
     pub fn paste_line(&mut self, text: &str) -> Result<()> {
-        self.backend.paste_line(text)
+        self.backend.paste_line(text)?;
+        self.accepted_input(!text.is_empty());
+        Ok(())
     }
 
     pub fn set_encoding(&mut self, encoding: TerminalEncoding) {
@@ -586,7 +672,27 @@ impl TerminalSession {
     }
 
     pub fn acquire_shell_channel(&mut self) -> Result<crate::ShellChannelAcquisition> {
-        self.backend.acquire_shell_channel()
+        let lease = self.backend.acquire_shell_channel()?;
+        // An exclusive IDE writer can change a prompt without echo. A prior
+        // observation must stay invalid even after the lease is released.
+        self.accepted_input(true);
+        Ok(lease)
+    }
+
+    pub fn write_observed_input(
+        &mut self,
+        input: &[u8],
+        text: bool,
+        observed: (u64, u64, u64),
+        cancelled: tokio_util::sync::CancellationToken,
+    ) -> Result<tokio::sync::oneshot::Receiver<crate::ObservedInputOutcome>> {
+        self.backend.write_observed_input(
+            input,
+            text,
+            observed,
+            self.input_version.clone(),
+            cancelled,
+        )
     }
 
     /// Live link state for BLE terminals; `None` for every other backend.
@@ -616,7 +722,8 @@ impl TerminalSession {
         &mut self,
         rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,
     ) {
-        self.backend.set_trigger_rules(rules.filter(|rules| rules.has_output_triggers()));
+        self.backend
+            .set_trigger_rules(rules.filter(|rules| rules.has_output_triggers()));
     }
 
     pub fn serial_runtime_options(&self) -> Option<SerialRuntimeOptions> {
@@ -659,6 +766,7 @@ impl TerminalSession {
             Some(&format!("{line:?}={asserted}")),
         );
         let result = self.backend.set_serial_control_line(line, asserted);
+        self.accepted_input(result.is_ok());
         audit.finish(
             if result.is_ok() {
                 oxideterm_audit::AuditOutcome::Sent
@@ -680,6 +788,7 @@ impl TerminalSession {
             Some("break"),
         );
         let result = self.backend.send_serial_break();
+        self.accepted_input(result.is_ok());
         audit.finish(
             if result.is_ok() {
                 oxideterm_audit::AuditOutcome::Sent
@@ -701,6 +810,7 @@ impl TerminalSession {
             Some(&format!("{command:?}")),
         );
         let result = self.backend.send_telnet_control(command);
+        self.accepted_input(result.is_ok());
         audit.finish(
             if result.is_ok() {
                 oxideterm_audit::AuditOutcome::Sent
@@ -744,6 +854,7 @@ impl TerminalSession {
         } else {
             Err(anyhow::anyhow!("Serial session is not running"))
         };
+        self.accepted_input(result.is_ok() && byte_count != 0);
         operation.finish(
             if result.is_ok() {
                 oxideterm_audit::AuditOutcome::Sent
@@ -807,6 +918,13 @@ impl TerminalSession {
     pub fn is_interactive(&self) -> bool {
         self.backend.is_interactive()
     }
+    pub fn ssh_shell_readiness(&self) -> Option<tokio::sync::watch::Receiver<SshShellReadiness>> {
+        self.backend.ssh_shell_readiness()
+    }
+
+    pub fn ssh_shell_started(&self) -> bool {
+        self.backend.ssh_shell_started()
+    }
 
     pub fn process_info(&self) -> TerminalProcessInfo {
         self.backend.process_info()
@@ -841,11 +959,15 @@ impl TerminalSession {
     }
 
     pub fn terminate_active_task(&mut self) -> Result<()> {
-        self.backend.terminate_active_task()
+        self.backend.terminate_active_task()?;
+        self.accepted_input(true);
+        Ok(())
     }
 
     pub fn kill_active_task(&mut self) -> Result<()> {
-        self.backend.kill_active_task()
+        self.backend.kill_active_task()?;
+        self.accepted_input(true);
+        Ok(())
     }
 
     pub fn mode(&self) -> TermMode {
@@ -853,7 +975,9 @@ impl TerminalSession {
     }
 
     pub fn begin_tmux_pane_selection(&mut self, col: usize, row: usize) -> Result<Option<bool>> {
-        self.backend.begin_tmux_pane_selection(col, row)
+        let result = self.backend.begin_tmux_pane_selection(col, row)?;
+        self.accepted_input(result != Some(false));
+        Ok(result)
     }
 
     pub fn tmux_local_point(&self, col: usize, row: usize) -> (usize, usize) {
@@ -872,7 +996,9 @@ impl TerminalSession {
             "tmux_control",
             Some(&tmux_action_audit_detail(&action)),
         );
-        self.backend.tmux_action(action, audit)
+        let result = self.backend.tmux_action(action, audit)?;
+        self.accepted_input(result);
+        Ok(result)
     }
 
     pub fn tmux_separator_at(&self, col: usize, row: usize) -> Option<crate::TmuxSeparator> {
@@ -884,7 +1010,9 @@ impl TerminalSession {
         separator: crate::TmuxSeparator,
         delta: i32,
     ) -> Result<bool> {
-        self.backend.resize_tmux_separator(separator, delta)
+        let result = self.backend.resize_tmux_separator(separator, delta)?;
+        self.accepted_input(result);
+        Ok(result)
     }
 
     pub fn set_focused(&mut self, focused: bool) -> Result<()> {
@@ -955,6 +1083,15 @@ impl TerminalSession {
         self.backend.search_source()
     }
 
+    /// Best-effort non-blocking estimate of grid, graphics, and tmux bytes for this terminal,
+    /// deduplicating source image buffers into `seen_image_buffers`.
+    pub fn try_memory_bytes_into(
+        &self,
+        seen_image_buffers: &mut std::collections::HashSet<usize>,
+    ) -> Option<usize> {
+        self.backend.try_memory_bytes_into(seen_image_buffers)
+    }
+
     pub fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
         self.backend.set_selection(selection);
     }
@@ -1021,6 +1158,7 @@ impl TerminalSession {
     }
 
     pub fn shutdown(&mut self) {
+        self.backend_lifetime.cancel();
         if let Some(control) = &self.kitty_file_transmission {
             control.close_session();
         }

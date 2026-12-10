@@ -179,7 +179,8 @@ impl WorkspaceApp {
             return;
         }
         self.settings_workspace.update(cx, |settings, cx| {
-            settings.schedule_automatic_native_update_check(cx);
+            settings
+                .schedule_automatic_native_update_check(self.settings_store.path().to_owned(), cx);
         });
     }
 

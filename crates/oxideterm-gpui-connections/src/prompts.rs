@@ -92,6 +92,7 @@ impl NativeSshPromptSender {
     }
 }
 pub struct KeyboardInteractiveChallenge {
+    pub discovery_instance: Option<String>,
     pub presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub request: KeyboardInteractivePromptRequest,
     pub responses: KeyboardInteractiveResponses,
@@ -144,6 +145,7 @@ impl KeyboardInteractiveChallenge {
             presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             request,
             responses,
+            discovery_instance: None,
             focused_prompt: 0,
             remember_password: false,
             external_wait: false,

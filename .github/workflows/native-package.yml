@@ -522,13 +522,13 @@ jobs:
               });
             }
 
-  # ── Linux LoongArch64 (New World) cross-build in Debian testing (forky) ─
+  # ── Linux LoongArch64 (New World) cross-build in Deepin 25 (crimson) ───
   package-linux-loong64:
     name: Package linux-loong64
     needs: validate-release-request
     runs-on: ubuntu-latest
     container:
-      image: debian:testing
+      image: linuxdeepin/deepin:crimson-amd64-v1.6.0
     permissions:
       actions: write
       contents: read
@@ -562,7 +562,7 @@ jobs:
         id: rust_cache
         uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
-          key: native-package-forky-loongarch64-unknown-linux-gnu
+          key: native-package-crimson-loongarch64-unknown-linux-gnu
           cache-on-failure: true
 
       - name: Package native app (loongarch64)
@@ -604,7 +604,7 @@ jobs:
         continue-on-error: true
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          CACHE_KEY_FRAGMENT: native-package-forky-loongarch64-unknown-linux-gnu
+          CACHE_KEY_FRAGMENT: native-package-crimson-loongarch64-unknown-linux-gnu
         with:
           script: |
             const caches = await github.paginate(

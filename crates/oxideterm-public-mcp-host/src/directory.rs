@@ -135,6 +135,12 @@ impl PublicMcpHost {
             return command.name;
         }
         let connection_target = target.split_whitespace().next().unwrap_or(target);
+        if let Ok(target_ref) =
+            connection_target.parse::<oxideterm_public_mcp::DiscoveryTargetRef>()
+            && let Some(entry) = self.resolve_discovery_target(client_ref, &target_ref)
+        {
+            return format!("{} · {}", entry.source_name, entry.label);
+        }
         if let Ok(connection_ref) = connection_target.parse::<ConnectionRef>()
             && let Some((owner, connection_key)) = self.connection_ids.get(&connection_ref)
             && owner == client_ref
@@ -201,7 +207,7 @@ impl PublicMcpHost {
             }
         }
         if let Ok(terminal_ref) = connection_target.parse::<TerminalRef>()
-            && let Some(record) = self.terminal(client_ref, &terminal_ref)
+            && let Some(record) = self.observable_terminal(client_ref, &terminal_ref)
             && &record.client_ref == client_ref
         {
             let action = target
@@ -319,19 +325,28 @@ impl PublicMcpHost {
         &mut self,
         background: &PublicMcpBackground,
         store: &ConnectionStore,
+        discovery: &Arc<oxideterm_discovery::DiscoveryService>,
         request: DomainRequest,
     ) {
         let snapshot_or_key = match &request.call {
-            PublicToolCall::BrowseConnections(_) => {
-                self.sync_connection_refs(&request.client_ref, store);
-                Ok(ConnectionDirectorySnapshot {
-                    refs: self
-                        .connection_refs
-                        .iter()
-                        .filter(|((client, _), _)| client == &request.client_ref)
-                        .map(|((_, key), reference)| (key.clone(), reference.clone()))
-                        .collect(),
-                })
+            PublicToolCall::BrowseConnections(args) => {
+                if args.origin
+                    == Some(oxideterm_public_mcp::calls::ConnectionDirectoryOrigin::Discovered)
+                {
+                    Ok(ConnectionDirectorySnapshot {
+                        refs: HashMap::new(),
+                    })
+                } else {
+                    self.sync_connection_refs(&request.client_ref, store);
+                    Ok(ConnectionDirectorySnapshot {
+                        refs: self
+                            .connection_refs
+                            .iter()
+                            .filter(|((client, _), _)| client == &request.client_ref)
+                            .map(|((_, key), reference)| (key.clone(), reference.clone()))
+                            .collect(),
+                    })
+                }
             }
             PublicToolCall::DescribeConnection(args) => {
                 let Some(key) =
@@ -345,6 +360,17 @@ impl PublicMcpHost {
             _ => unreachable!(),
         };
         let store = store.clone();
+        let discovery = discovery.clone();
+        let directory = match &request.call {
+            PublicToolCall::BrowseConnections(args) if args.origin.is_some() => Some(
+                self.discovery_directories
+                    .lock()
+                    .entry(request.client_ref.clone())
+                    .or_default()
+                    .clone(),
+            ),
+            _ => None,
+        };
         let admission = background.admission.clone();
         background.forwarding_runtime.spawn_blocking(move || {
             if request.is_cancelled() {
@@ -352,10 +378,26 @@ impl PublicMcpHost {
             }
             let result = match (&request.call, snapshot_or_key) {
                 (PublicToolCall::BrowseConnections(args), Ok(snapshot)) => {
-                    Ok(snapshot.browse(&store, args))
+                    use oxideterm_public_mcp::calls::ConnectionDirectoryOrigin;
+                    let saved = if args.origin == Some(ConnectionDirectoryOrigin::Discovered) {
+                        Vec::new()
+                    } else {
+                        snapshot.browse(&store, args)
+                    };
+                    if let (Some(handles), Some(origin)) = (&directory, args.origin) {
+                        let sources = if origin == ConnectionDirectoryOrigin::Saved {
+                            Vec::new()
+                        } else {
+                            discovery.ensure_visible();
+                            discovery.directory_snapshot()
+                        };
+                        crate::discovered_directory::page(handles, args, saved, sources)
+                    } else {
+                        Ok(json!({ "connections": saved }))
+                    }
                 }
                 (PublicToolCall::DescribeConnection(args), Err(key)) => {
-                    describe_connection(&store, &args.connection_ref, &key)
+                    describe_connection(&store, &args.connection_ref, &key).map_err(str::to_owned)
                 }
                 _ => unreachable!(),
             };
@@ -412,7 +454,7 @@ impl ConnectionDirectorySnapshot {
         &self,
         store: &ConnectionStore,
         args: &oxideterm_public_mcp::calls::BrowseConnectionsArgs,
-    ) -> serde_json::Value {
+    ) -> Vec<PublicConnectionDirectoryEntry> {
         let query = args
             .query
             .as_deref()
@@ -537,7 +579,7 @@ impl ConnectionDirectorySnapshot {
                 ));
             }
         }
-        json!({ "connections": connections })
+        connections
     }
 }
 
@@ -629,6 +671,7 @@ fn describe_connection(
                 "username": profile.username,
                 "auth": connections::auth_projection(&profile.auth),
                 "server_executable": profile.server_executable,
+                "default_project_directory": profile.default_project_directory,
                 "udp_host_override": profile.udp_host_override,
                 "udp_port": profile.udp_port,
                 "ip_family": profile.ip_family,
@@ -673,6 +716,7 @@ fn describe_connection(
                 "et_port": profile.et_port,
                 "et_host_override": profile.et_host_override,
                 "server_executable": profile.server_executable,
+                "default_project_directory": profile.default_project_directory,
                 "server_fifo": profile.server_fifo,
                 "ip_family": profile.ip_family,
                 "disconnect_timeout_secs": profile.disconnect_timeout_secs,

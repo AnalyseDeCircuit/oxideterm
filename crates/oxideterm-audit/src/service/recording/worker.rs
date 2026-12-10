@@ -9,7 +9,8 @@ use std::{
 pub(in crate::service) enum RecordingRequest {
     Frame(RecordingMessage),
     Tick,
-    Attach(AuditStore, Sender<Result<(), AuditError>>),
+    // Box the infrequent attach payload so 400 bounded frame slots stay compact.
+    Attach(Box<AuditStore>, Sender<Result<(), AuditError>>),
     Flush(Sender<Result<(), AuditError>>),
     RefreshPolicy(Sender<Result<(), AuditError>>),
 }
@@ -58,7 +59,6 @@ impl RecordingWorker {
         receiver: Receiver<RecordingRequest>,
         health: Arc<Mutex<HealthState>>,
         stop_at: Arc<Mutex<Option<Instant>>>,
-        tick_pending: Arc<AtomicBool>,
         path: PathBuf,
     ) -> Result<Self, AuditError> {
         let (done_tx, done) = std::sync::mpsc::channel();
@@ -116,7 +116,7 @@ impl RecordingWorker {
                     }
                     match request {
                         RecordingRequest::Attach(writer, reply) => {
-                            store = Ok(writer);
+                            store = Ok(*writer);
                             let writer = store.as_mut().unwrap();
                             let result = writer
                                 .recover_abandoned_recordings(&path)
@@ -136,7 +136,9 @@ impl RecordingWorker {
                             recorder.handle_queued(message, &mut store);
                         }
                         RecordingRequest::Tick => {
-                            tick_pending.store(false, Ordering::Release);
+                            worker_runtime.tick_pending.store(false, Ordering::Release);
+                            #[cfg(test)]
+                            worker_runtime.tick_count.fetch_add(1, Ordering::AcqRel);
                             recorder.tick(&mut store);
                             recorder.wake_waiters();
                         }
@@ -168,7 +170,7 @@ impl RecordingWorker {
     }
 
     pub fn attach(&self, store: &AuditStore, path: &Path) -> Result<(), AuditError> {
-        let writer = store.recording_writer(path)?;
+        let writer = Box::new(store.recording_writer(path)?);
         self.barrier(|reply| RecordingRequest::Attach(writer, reply))
     }
 

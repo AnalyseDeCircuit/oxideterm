@@ -493,6 +493,13 @@ pub fn set_autosuggest_local_history(settings: &mut PersistedSettings, value: bo
     settings.terminal.autosuggest.local_shell_history = value;
 }
 
+pub fn set_autosuggest_ssh_fallback(settings: &mut PersistedSettings, value: bool) {
+    settings
+        .terminal
+        .autosuggest
+        .ssh_client_side_history_fallback = value;
+}
+
 pub fn set_save_command_history(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.autosuggest.save_history = value;
 }

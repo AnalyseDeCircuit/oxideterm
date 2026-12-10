@@ -796,6 +796,13 @@ pub(super) fn render_section(
                     cx,
                 ),
                 c.bool_row(
+                    "settings_view.terminal.autosuggest_ssh_fallback",
+                    "settings_view.terminal.autosuggest_ssh_fallback_hint",
+                    s.autosuggest.ssh_client_side_history_fallback,
+                    crate::options::set_autosuggest_ssh_fallback,
+                    cx,
+                ),
+                c.bool_row(
                     "terminal.history.save",
                     "terminal.history.save_hint",
                     s.autosuggest.save_history,

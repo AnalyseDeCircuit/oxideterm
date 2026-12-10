@@ -103,6 +103,14 @@ impl ImageRenderCache {
         self.evict_over_budget(None);
     }
 
+    /// Source image payloads retained by live cache entries, for deduplicated
+    /// memory accounting with backend graphics storage.
+    pub(crate) fn retained_source_images(
+        &self,
+    ) -> impl Iterator<Item = &Arc<oxideterm_terminal::TerminalImageData>> {
+        self.entries.values().map(|entry| &entry.source)
+    }
+
     pub(crate) fn take_retired_images(&mut self) -> Vec<Arc<RenderImage>> {
         std::mem::take(&mut self.retired_images)
     }

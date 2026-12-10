@@ -133,9 +133,11 @@ pub struct ConnectionDraft {
     pub ssh_algorithms: SshAlgorithmPreferences,
     pub dedicated_new_terminal_connection: bool,
     pub open_sftp_on_connect: bool,
+    pub disable_sftp_on_connect: bool,
     pub ssh_channel_strategy: crate::SshChannelStrategy,
     pub x11_forwarding: crate::ConnectionX11ForwardingOptions,
     pub post_connect_command: String,
+    pub default_project_directory: Option<String>,
     pub pre_connect_command: String,
     pub terminal: ConnectionTerminalOptions,
 }
@@ -280,7 +282,7 @@ pub fn save_request_from_draft(
     draft: ConnectionDraft,
     id: Option<String>,
     existing_auth: Option<&SavedAuth>,
-) -> Result<SaveConnectionRequest> {
+) -> Result<crate::SaveConnectionWithSftpPolicy> {
     let port = draft.port.trim().parse::<u16>().unwrap_or(22);
     Ok(SaveConnectionRequest {
         pre_connect_command: (!draft.pre_connect_command.trim().is_empty())
@@ -315,11 +317,17 @@ pub fn save_request_from_draft(
         legacy_ssh_compatibility: draft.legacy_ssh_compatibility,
         ssh_algorithms: draft.ssh_algorithms,
         dedicated_new_terminal_connection: draft.dedicated_new_terminal_connection,
-        open_sftp_on_connect: draft.open_sftp_on_connect,
+        open_sftp_on_connect: crate::ConnectionSftpOnConnectPolicy::from_flags(
+            draft.open_sftp_on_connect,
+            draft.disable_sftp_on_connect,
+        ),
         ssh_channel_strategy: draft.ssh_channel_strategy,
         x11_forwarding: draft.x11_forwarding,
         post_connect_command: (!draft.post_connect_command.trim().is_empty())
             .then(|| draft.post_connect_command.trim().to_string()),
+        default_project_directory: crate::store::normalize_optional_text(
+            draft.default_project_directory,
+        ),
         terminal: draft.terminal,
     })
 }
@@ -774,8 +782,10 @@ mod tests {
             x11_forwarding: crate::ConnectionX11ForwardingOptions::default(),
             dedicated_new_terminal_connection: false,
             open_sftp_on_connect: false,
+            disable_sftp_on_connect: false,
             ssh_channel_strategy: crate::SshChannelStrategy::default(),
             post_connect_command: String::new(),
+            default_project_directory: None,
             pre_connect_command: String::new(),
             terminal: ConnectionTerminalOptions::default(),
         };

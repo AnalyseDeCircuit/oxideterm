@@ -9,6 +9,24 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+pub trait DiscoveryOpenObserver: Send + Sync {
+    fn abandoned(&self);
+    fn prompt_busy(&self);
+}
+
+struct OpenRequest {
+    _owner: Arc<()>,
+    observer: Option<Arc<dyn DiscoveryOpenObserver>>,
+}
+
+impl Drop for OpenRequest {
+    fn drop(&mut self) {
+        if let Some(observer) = &self.observer {
+            observer.abandoned();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct DiscoveryOrigin {
     pub source_id: String,
@@ -21,7 +39,7 @@ pub struct DiscoveryOrigin {
     directory_generation: Option<std::sync::Weak<()>>,
     directory_issuer: Option<CancellationToken>,
     allow_reuse_on_open: bool,
-    open_request: Arc<std::sync::Mutex<Option<Arc<()>>>>,
+    open_request: Arc<std::sync::Mutex<Option<OpenRequest>>>,
     endpoint: Option<(String, u16, Option<String>)>,
     validity: CancellationToken,
     source_authority: CancellationToken,
@@ -175,9 +193,27 @@ impl DiscoveryOrigin {
         self.asset_session && self.consumer_authority_current()
     }
 
-    pub fn with_open_request(self, request: Arc<()>) -> Self {
-        *self.open_request.lock().unwrap() = Some(request);
+    pub fn with_open_request(
+        self,
+        request: Arc<()>,
+        observer: Option<Arc<dyn DiscoveryOpenObserver>>,
+    ) -> Self {
+        *self.open_request.lock().unwrap() = Some(OpenRequest {
+            _owner: request,
+            observer,
+        });
         self
+    }
+
+    pub fn open_observer(&self) -> Option<Arc<dyn DiscoveryOpenObserver>> {
+        self.open_request.lock().unwrap().as_ref()?.observer.clone()
+    }
+
+    /// The new terminal consumer now owns channel setup and reports its outcome.
+    pub fn hand_off_open_request(&self) {
+        if let Some(mut request) = self.open_request.lock().unwrap().take() {
+            request.observer.take();
+        }
     }
 
     pub fn finish_open_request(&self) {

@@ -277,6 +277,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if let Some(detached) = self.detached_local_terminals.remove(&session_id) {
+            self.release_public_mcp_terminal_for_closed_session(session_id, cx);
             self.close_plugin_connection_terminal(&detached.session, cx);
             detached.session.lock().shutdown();
         }

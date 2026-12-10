@@ -854,6 +854,8 @@ impl WorkspaceApp {
         let Some(connection) = self.connection_store.get(resource_ref.id()).cloned() else {
             return snapshot.saved_connection_removed();
         };
+        let open_sftp_on_connect =
+            self.resolve_open_sftp_on_connect(Some(resource_ref.id()), false);
         let Some(config) = oxideterm_session_adapter::ssh_config_from_saved_connection(
             &self.connection_store,
             self.settings_store.settings(),
@@ -862,6 +864,7 @@ impl WorkspaceApp {
             if self.try_reuse_active_saved_connection_terminal(
                 resource_ref.id(),
                 &connection,
+                open_sftp_on_connect,
                 window,
                 cx,
             ) {
@@ -876,10 +879,11 @@ impl WorkspaceApp {
         );
         self.start_saved_connection_flow(
             resource_ref.id().to_string(),
+            TerminalLaunchOrigin::Other,
             config,
             title,
             None,
-            connection.options.open_sftp_on_connect,
+            open_sftp_on_connect,
             window,
             cx,
         );
@@ -1298,7 +1302,7 @@ impl WorkspaceApp {
         };
         match &planned {
             AiAppSurface::LocalTerminal(_) => {
-                if let Err(error) = self.create_local_terminal_tab(window, cx) {
+                if let Err(error) = self.create_agent_local_terminal_tab(window, cx) {
                     return snapshot.fail(
                         "Failed to open local terminal.",
                         "open_local_terminal_failed",

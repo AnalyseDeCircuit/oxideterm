@@ -5,8 +5,7 @@
 //!
 //! MapleMono faces are embedded as independent Zstd frames and decompressed
 //! only when registered. GPUI/font-kit still receives the original SFNT bytes.
-//! Registration stays lazy: startup and terminal-open paths load only the
-//! selected font's critical faces, matching Tauri's fontLoader strategy.
+//! UI startup registers only borrowed faces; terminals also register their CJK fallback.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -84,20 +83,27 @@ impl BundledTerminalFace {
         }
     }
 
-    pub(crate) fn load(self) -> Result<Vec<u8>> {
-        let bytes = self.embedded_bytes();
-        if matches!(
+    fn is_maple(self) -> bool {
+        matches!(
             self,
             Self::MapleRegular | Self::MapleBold | Self::MapleItalic | Self::MapleBoldItalic
-        ) {
+        )
+    }
+
+    pub(crate) fn load(self) -> Result<Cow<'static, [u8]>> {
+        let bytes = self.embedded_bytes();
+        if self.is_maple() {
             // The build script writes frames with their original length, allowing one allocation.
             let size = zstd::zstd_safe::get_frame_content_size(bytes)
                 .map_err(|error| anyhow::anyhow!("invalid bundled font {self:?}: {error}"))?
                 .context("bundled font frame has no content size")?;
             zstd::bulk::decompress(bytes, usize::try_from(size)?)
                 .with_context(|| format!("failed to decompress bundled font {self:?}"))
+                .map(Cow::Owned)
         } else {
-            Ok(bytes.to_vec())
+            // Uncompressed faces stay borrowed from static rodata so macOS/Linux
+            // font loaders avoid retaining duplicate heap copies.
+            Ok(Cow::Borrowed(bytes))
         }
     }
 }
@@ -120,6 +126,19 @@ const ALL_TERMINAL_FACES: &[BundledTerminalFace] = &[
 
 static LOADED_TERMINAL_FACES: LazyLock<Mutex<HashSet<BundledTerminalFace>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn ui_startup_faces(settings: &PersistedSettings) -> Vec<BundledTerminalFace> {
+    let mut faces = critical_faces_for_settings(settings);
+    faces.retain(|face| !face.is_maple());
+    faces
+}
+
+pub(crate) fn load_ui_startup_fonts(
+    settings: &PersistedSettings,
+    text_system: &TextSystem,
+) -> Result<()> {
+    register_faces(text_system, &ui_startup_faces(settings))
+}
 
 pub(crate) fn load_terminal_font_open_critical(
     settings: &PersistedSettings,
@@ -204,8 +223,7 @@ fn secondary_faces_for_explicit_settings(settings: &PersistedSettings) -> Vec<Bu
         return Vec::new();
     }
 
-    // These CJK faces are large, so idle startup loads only regular fallback.
-    // Explicit Maple settings can pay the cost to keep bold and italic text faithful.
+    // Only explicit Maple selections need the larger, style-specific faces.
     vec![
         BundledTerminalFace::MapleBold,
         BundledTerminalFace::MapleItalic,
@@ -224,7 +242,7 @@ fn register_faces(text_system: &TextSystem, faces: &[BundledTerminalFace]) -> Re
             if loaded.contains(face) || inserted_faces.contains(face) {
                 continue;
             }
-            fonts.push(Cow::Owned(face.load()?));
+            fonts.push(face.load()?);
             inserted_faces.push(*face);
         }
         // A decode failure must leave every face retryable, including earlier faces in this batch.
@@ -264,7 +282,7 @@ mod tests {
             let original = std::fs::read(path).unwrap();
             let decoded = face.load().unwrap();
             assert!(
-                decoded == original,
+                decoded.as_ref() == original.as_slice(),
                 "{face:?} must preserve every original byte"
             );
             assert!(
@@ -308,6 +326,25 @@ mod tests {
                     .all(|family| family == expected_family),
                 "{face:?} declares conflicting runtime family names: {runtime_family_names:?}"
             );
+        }
+    }
+
+    #[test]
+    fn maple_is_deferred_until_terminal_open_for_either_font_setting() {
+        use BundledTerminalFace::{JetBrainsRegular, MapleRegular, MesloBold, MesloRegular};
+        for (family, cjk, startup) in [
+            (FontFamily::Maple, "", vec![JetBrainsRegular]),
+            (
+                FontFamily::Meslo,
+                oxideterm_settings::MAPLE_MONO_SUBSET_FAMILY,
+                vec![JetBrainsRegular, MesloRegular, MesloBold],
+            ),
+        ] {
+            let mut settings = PersistedSettings::default();
+            settings.terminal.font_family = family;
+            settings.terminal.cjk_font_family = cjk.into();
+            assert_eq!(ui_startup_faces(&settings), startup);
+            assert!(critical_faces_for_settings(&settings).contains(&MapleRegular));
         }
     }
 

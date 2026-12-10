@@ -71,13 +71,14 @@ pub fn output_dimensions(
     ))
 }
 
-pub(crate) fn process(
+pub(crate) fn process_poster(
     image: DynamicImage,
+    source_lease: PixelLease,
     output: OutputParams,
     budget: &MemoryBudget,
     bgra: bool,
 ) -> Result<(Vec<u8>, PixelLease, (u32, u32)), MediaError> {
-    Processor::default().process(image, output, budget, bgra)
+    Processor::default().process_with_lease(image, Some(source_lease), output, budget, bgra, false)
 }
 
 impl Processor {
@@ -87,6 +88,18 @@ impl Processor {
         output: OutputParams,
         budget: &MemoryBudget,
         bgra: bool,
+    ) -> Result<(Vec<u8>, PixelLease, (u32, u32)), MediaError> {
+        self.process_with_lease(image, None, output, budget, bgra, true)
+    }
+
+    fn process_with_lease(
+        &mut self,
+        image: DynamicImage,
+        mut source_lease: Option<PixelLease>,
+        output: OutputParams,
+        budget: &MemoryBudget,
+        bgra: bool,
+        retain_scratch: bool,
     ) -> Result<(Vec<u8>, PixelLease, (u32, u32)), MediaError> {
         let dimensions = output_dimensions(image.dimensions(), output)?;
         let bytes = pixel_bytes(dimensions.0, dimensions.1)?;
@@ -111,12 +124,20 @@ impl Processor {
         };
         let (mut pixels, result_lease) = match reused {
             Some(buffer) => buffer,
+            None if !resizing => {
+                // When the decoded image already matches the output size, adopt
+                // its existing lease instead of double-counting the same buffer.
+                let lease = match source_lease.take() {
+                    Some(lease) => lease,
+                    None => budget.reserve(bytes)?,
+                };
+                (Vec::new(), lease)
+            }
             None => {
                 let lease = budget.reserve(bytes)?;
-                (if resizing { vec![0; bytes] } else { Vec::new() }, lease)
+                (vec![0; bytes], lease)
             }
         };
-        let _blur_scratch = budget.reserve(if output.blur > 0.01 { bytes * 4 } else { 0 })?;
         let image = if resizing {
             if self.scratch.is_none() {
                 // Opaque video skips the full-size alpha buffer. U8x4 convolution runs
@@ -148,6 +169,14 @@ impl Processor {
                         )),
                 )
                 .map_err(|error| MediaError::Decode(error.to_string()))?;
+            drop(image);
+            drop(source_lease);
+            if !retain_scratch {
+                // Poster processing is one-shot; release resize working memory
+                // before reserving blur scratch so large 4K frames do not overlap.
+                self.resizer.reset_internal_buffers();
+                self.scratch = None;
+            }
             DynamicImage::ImageRgba8(
                 image::RgbaImage::from_raw(dimensions.0, dimensions.1, pixels)
                     .expect("validated frame dimensions"),
@@ -157,6 +186,7 @@ impl Processor {
             drop(pixels);
             image
         };
+        let _blur_scratch = budget.reserve(if output.blur > 0.01 { bytes * 4 } else { 0 })?;
         let image = if output.blur > 0.01 && bgra {
             // Video is opaque; the box-filter approximation avoids a radius-dependent convolution cost.
             image.fast_blur(output.blur)

@@ -1401,8 +1401,10 @@ fn build_saved_connection_from_sync_payload(
             legacy_ssh_compatibility: payload.legacy_ssh_compatibility,
             ssh_algorithms: payload.ssh_algorithms.clone(),
             post_connect_command: payload.post_connect_command.clone(),
+            default_project_directory: payload.default_project_directory.clone(),
             ..Default::default()
         });
+    options.default_project_directory = normalize_optional_text(options.default_project_directory);
     // A remote snapshot can update metadata, never authorize a local process.
     options.pre_connect_command = existing
         .filter(|connection| connection.id == payload.id)
@@ -1615,6 +1617,8 @@ fn build_telnet_profiles_sync_snapshot(
 }
 
 pub(crate) fn make_mosh_profile_portable(profile: &mut MoshProfile) {
+    profile.default_project_directory =
+        normalize_optional_text(profile.default_project_directory.take());
     profile.pre_connect_command = None;
     for auth in profile.ssh_auths_mut() {
         *auth = portable_mosh_auth(auth);
@@ -1683,6 +1687,8 @@ fn build_et_profiles_sync_snapshot(data: &ConnectionStoreData) -> Result<EtProfi
 }
 
 pub(crate) fn make_et_profile_portable(profile: &mut SavedEtProfile) {
+    profile.default_project_directory =
+        normalize_optional_text(profile.default_project_directory.take());
     profile.pre_connect_command = None;
     profile.post_connect_command = None;
     profile.auth = portable_mosh_auth(&profile.auth);
@@ -2454,6 +2460,7 @@ mod mosh_tests {
         });
         let mut incoming = local.clone();
         incoming.name = "Renamed mobile shell".to_string();
+        incoming.default_project_directory = Some("/srv/mobile".into());
         incoming.updated_at = local.updated_at + chrono::Duration::seconds(1);
         incoming.auth = SavedAuth::with_kerberos_preferred(
             portable_mosh_auth(&incoming.auth),
@@ -2481,6 +2488,10 @@ mod mosh_tests {
         assert_eq!(applied, 1);
         let profile = &store.mosh_profiles()[0];
         assert_eq!(profile.name, "Renamed mobile shell");
+        assert_eq!(
+            profile.default_project_directory.as_deref(),
+            Some("/srv/mobile")
+        );
         assert!(matches!(
                     &profile.auth,
                     SavedAuth::KerberosPreferred {

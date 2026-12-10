@@ -23,7 +23,7 @@ impl WorkspaceApp {
             FormKeyAction::CloseForm if self.ssh_tunnels.form.is_some() => {
                 self.close_ssh_tunnel_form(window, cx)
             }
-            FormKeyAction::CloseForm => self.close_new_connection_form(window, cx),
+            FormKeyAction::CloseForm => self.cancel_new_connection_form(window, cx),
             FormKeyAction::Submit if self.ssh_tunnels.form.is_some() => {
                 self.save_ssh_tunnel(true, window, cx)
             }

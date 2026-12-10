@@ -19,10 +19,11 @@ use crate::NewConnectionForm;
 
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub struct SshTerminalConnectionOptions {
+    pub origin: crate::form_state::TerminalLaunchOrigin,
     pub terminal: ConnectionTerminalOptions,
     pub dedicated_new_terminal_connection: bool,
     /// One-shot/per-connection intent to open SFTP alongside the first terminal.
-    pub open_sftp_on_connect: bool,
+    pub sftp_on_connect_policy: oxideterm_connections::ConnectionSftpOnConnectPolicy,
     pub ssh_channel_strategy: SshChannelStrategy,
 }
 
@@ -30,9 +31,10 @@ impl SshTerminalConnectionOptions {
     pub fn from_form(form: &NewConnectionForm) -> Self {
         // Keep the SSH session ownership policy separate from terminal protocol overrides.
         Self {
+            origin: form.terminal_origin,
             terminal: form.terminal.clone(),
             dedicated_new_terminal_connection: form.dedicated_new_terminal_connection,
-            open_sftp_on_connect: form.open_sftp_on_connect,
+            sftp_on_connect_policy: form.sftp_on_connect_policy,
             ssh_channel_strategy: form.ssh_channel_strategy,
         }
     }
@@ -45,6 +47,7 @@ pub enum SshConnectionIntent {
     Connect(SshTerminalConnectionOptions),
     ConnectTemporary,
     ConnectSaved {
+        origin: crate::form_state::TerminalLaunchOrigin,
         id: String,
         auth_save_target: Option<super::saved_auth::SavedAuthSaveTarget>,
         open_sftp_on_connect: bool,
@@ -111,8 +114,10 @@ pub struct PendingStandaloneSftpPairLaunch {
 /// Non-secret Mosh launch settings travel through SSH host-key preflight.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MoshConnectionOptions {
+    pub origin: crate::form_state::TerminalLaunchOrigin,
     pub saved_profile_id: Option<String>,
     pub server_executable: String,
+    pub default_project_directory: Option<String>,
     pub udp_host_override: Option<String>,
     pub udp_port: SavedMoshUdpPortSelection,
     pub ip_family: SavedMoshIpFamily,
@@ -129,6 +134,7 @@ impl MoshConnectionOptions {
     pub fn into_verified_terminal(self, ssh: SshConfig) -> VerifiedMoshTerminal {
         let mut bootstrap = oxideterm_mosh::MoshBootstrapConfig::new("pending", ssh);
         bootstrap.server_executable = self.server_executable;
+        bootstrap.default_project_directory = self.default_project_directory;
         bootstrap.udp_host_override = self.udp_host_override;
         bootstrap.udp_port = match self.udp_port {
             SavedMoshUdpPortSelection::Automatic => oxideterm_mosh::MoshUdpPortSelection::Automatic,
@@ -208,6 +214,7 @@ impl std::fmt::Debug for EtJumphostConnectionOptions {
 
 #[derive(Clone, Eq, PartialEq)]
 pub struct EtConnectionOptions {
+    pub origin: crate::form_state::TerminalLaunchOrigin,
     pub saved_profile_id: Option<String>,
     pub et_port: u16,
     pub et_host_override: Option<String>,
@@ -219,6 +226,7 @@ pub struct EtConnectionOptions {
     pub tunnels: Vec<oxideterm_et::EtTunnelSpec>,
     pub reverse_tunnels: Vec<oxideterm_et::EtTunnelSpec>,
     pub post_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
     pub terminal: ConnectionTerminalOptions,
     pub public_mcp_open_token: Option<String>,
     pub runtime_connection_attempt_id: Option<String>,
@@ -262,6 +270,7 @@ impl EtConnectionOptions {
             tunnels: self.tunnels,
             reverse_tunnels: self.reverse_tunnels,
             post_connect_command: self.post_connect_command,
+            default_project_directory: self.default_project_directory,
             terminal: self.terminal,
             saved_profile_id: self.saved_profile_id,
             public_mcp_open_token: self.public_mcp_open_token,
@@ -276,6 +285,7 @@ pub struct VerifiedEtTerminal {
     pub tunnels: Vec<oxideterm_et::EtTunnelSpec>,
     pub reverse_tunnels: Vec<oxideterm_et::EtTunnelSpec>,
     pub post_connect_command: Option<String>,
+    pub default_project_directory: Option<String>,
     pub terminal: ConnectionTerminalOptions,
     pub saved_profile_id: Option<String>,
     pub public_mcp_open_token: Option<String>,
@@ -326,6 +336,7 @@ pub enum SshConnectionWorkerResult {
         >,
     },
     KeyboardInteractivePrompt {
+        discovery_instance: Option<String>,
         request: KeyboardInteractivePromptRequest,
         response_tx: oneshot::Sender<Result<KeyboardInteractiveResponses, SshPromptError>>,
     },
@@ -333,6 +344,7 @@ pub enum SshConnectionWorkerResult {
         response_tx: oneshot::Sender<Result<Arc<oxideterm_ssh::SecurityKeyProvider>, String>>,
     },
     SecurityKeyPrompt {
+        discovery_instance: Option<String>,
         flow_id: String,
         touch: bool,
         retry: bool,
@@ -343,6 +355,7 @@ pub enum SshConnectionWorkerResult {
         response_tx: oneshot::Sender<String>,
     },
     PasswordPrompt {
+        discovery_instance: Option<String>,
         node_id: Option<NodeId>,
         prompt: oxideterm_ssh::SshPasswordPrompt,
         response_tx: oneshot::Sender<Result<oxideterm_ssh::SshPasswordResponse, SshPromptError>>,
@@ -363,6 +376,7 @@ pub struct NativeSshPromptHandler {
     tx: ActiveDeliverySender<SshConnectionWorkerResult>,
     node_id: Option<NodeId>,
     connection_id: Option<String>,
+    discovery: Option<(String, Arc<dyn oxideterm_discovery::DiscoveryOpenObserver>)>,
 }
 
 impl NativeSshPromptHandler {
@@ -371,12 +385,37 @@ impl NativeSshPromptHandler {
             tx,
             node_id: None,
             connection_id: None,
+            discovery: None,
         }
     }
 
     pub fn for_node(mut self, node_id: NodeId) -> Self {
         self.node_id = Some(node_id);
         self
+    }
+
+    pub fn for_discovery_open(
+        mut self,
+        origin: Option<&oxideterm_discovery::DiscoveryOrigin>,
+    ) -> Self {
+        self.discovery =
+            origin.and_then(|origin| Some((origin.instance_id.clone(), origin.open_observer()?)));
+        self
+    }
+
+    fn discovery_instance(&self) -> Option<String> {
+        self.discovery.as_ref().map(|(id, _)| id.clone())
+    }
+
+    async fn reserve_prompt(&self) -> Result<tokio::sync::MutexGuard<'static, ()>, SshPromptError> {
+        if let Some((_, observer)) = &self.discovery {
+            NATIVE_SSH_PROMPT.try_lock().map_err(|_| {
+                observer.prompt_busy();
+                SshPromptError::Cancelled
+            })
+        } else {
+            Ok(NATIVE_SSH_PROMPT.lock().await)
+        }
     }
 
     pub fn for_connection(mut self, connection_id: String) -> Self {
@@ -435,9 +474,15 @@ impl SshPromptHandler for NativeSshPromptHandler {
         >,
     > {
         Box::pin(async move {
+            let _guard = if self.discovery.is_some() {
+                Some(self.reserve_prompt().await?)
+            } else {
+                None
+            };
             let (response_tx, response_rx) = oneshot::channel();
             self.tx
                 .send(SshConnectionWorkerResult::PasswordPrompt {
+                    discovery_instance: self.discovery_instance(),
                     node_id: self.node_id.clone(),
                     prompt,
                     response_tx,
@@ -458,12 +503,11 @@ impl SshPromptHandler for NativeSshPromptHandler {
         Box<dyn Future<Output = Result<KeyboardInteractiveResponses, SshPromptError>> + Send + '_>,
     > {
         Box::pin(async move {
-            // The application has one protected SSH prompt surface. Keep other
-            // authentication attempts waiting instead of cancelling their challenges.
-            let _prompt_guard = NATIVE_SSH_PROMPT.lock().await;
+            let _prompt_guard = self.reserve_prompt().await?;
             let (response_tx, response_rx) = oneshot::channel();
             self.tx
                 .send(SshConnectionWorkerResult::KeyboardInteractivePrompt {
+                    discovery_instance: self.discovery_instance(),
                     request,
                     response_tx,
                 })
@@ -490,11 +534,16 @@ impl NativeSecurityKeyInteraction {
         touch: bool,
         retry: bool,
     ) -> Result<KeyboardInteractiveResponses, oxideterm_ssh::SecurityKeyError> {
-        let _guard = NATIVE_SSH_PROMPT.lock().await;
+        let _guard = self
+            .handler
+            .reserve_prompt()
+            .await
+            .map_err(|_| oxideterm_ssh::SecurityKeyError::Cancelled)?;
         let (response_tx, response_rx) = oneshot::channel();
         self.handler
             .tx
             .send(SshConnectionWorkerResult::SecurityKeyPrompt {
+                discovery_instance: self.handler.discovery_instance(),
                 flow_id: self.flow_id.clone(),
                 touch,
                 retry,
@@ -552,5 +601,70 @@ impl oxideterm_ssh::SecurityKeyInteraction for NativeSecurityKeyInteraction {
             }
             response_rx.await.unwrap_or_else(|_| error.to_string())
         })
+    }
+}
+
+#[cfg(test)]
+mod discovery_prompt_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[tokio::test]
+    async fn public_mcp_discovery_auth_rejects_busy_prompt_without_disturbing_its_owner() {
+        struct Observer(AtomicBool);
+        impl oxideterm_discovery::DiscoveryOpenObserver for Observer {
+            fn abandoned(&self) {}
+            fn prompt_busy(&self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let observer = Arc::new(Observer(AtomicBool::new(false)));
+        let (tx, rx) = ActiveDeliverySender::channel();
+        let manual = NativeSshPromptHandler::new(tx.clone());
+        let origin = oxideterm_discovery::DiscoveryOrigin::new(
+            "inventory".into(),
+            "target".into(),
+            uuid::Uuid::new_v4(),
+        )
+        .with_open_request(Arc::new(()), Some(observer.clone()));
+        let discovered = NativeSshPromptHandler::new(tx).for_discovery_open(Some(&origin));
+        let request = |id: &str| KeyboardInteractivePromptRequest {
+            flow_id: id.into(),
+            name: String::new(),
+            instructions: String::new(),
+            prompts: Vec::new(),
+            chained: false,
+        };
+        let mut pending = manual.keyboard_interactive(request("existing"));
+        tokio::select! {
+            biased;
+            _ = &mut pending => panic!("the existing challenge ended without an answer"),
+            _ = std::future::ready(()) => {},
+        }
+        let SshConnectionWorkerResult::KeyboardInteractivePrompt {
+            response_tx,
+            request: original,
+            ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("expected a keyboard-interactive challenge")
+        };
+        assert_eq!(original.flow_id, "existing");
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            discovered.keyboard_interactive(request("discovery")),
+        )
+        .await
+        .expect("the discovery challenge queued");
+        assert!(matches!(result, Err(SshPromptError::Cancelled)));
+        assert!(observer.0.load(Ordering::Acquire));
+        assert!(matches!(
+            rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
+        response_tx
+            .send(Ok(KeyboardInteractiveResponses::new(vec!["answer".into()])))
+            .unwrap();
+        assert_eq!(pending.await.unwrap().as_slice(), ["answer"]);
     }
 }

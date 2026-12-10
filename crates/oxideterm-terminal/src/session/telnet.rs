@@ -26,11 +26,14 @@ const TELNET_URI_LOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_
 const TELNET_URI_PROMPT_TAIL_LIMIT: usize = 256;
 
 pub struct TelnetSession {
+    shutdown_token: tokio_util::sync::CancellationToken,
     audit: Option<oxideterm_audit::AuditContext>,
     recording_sink: Option<oxideterm_audit::RecordingSink>,
     recording_pending: Option<crate::recording_output::RecordingOutput>,
     connect_audit: Option<oxideterm_audit::AuditOperation>,
     connected: bool,
+    parsed_output: Arc<std::sync::atomic::AtomicU64>,
+    login_input_count: Option<Arc<std::sync::atomic::AtomicU64>>,
     config: TelnetSessionConfig,
     term: Arc<FairMutex<Term<LocalEventListener>>>,
     parser: Processor,
@@ -59,11 +62,19 @@ pub struct TelnetSession {
     shell_integration: TerminalShellIntegration,
 }
 
-#[derive(Debug)]
 enum TelnetCommand {
     Data(Vec<u8>),
+    Observed {
+        bytes: zeroize::Zeroizing<Vec<u8>>,
+        claim: Box<dyn FnOnce(u64, &mut dyn FnMut() -> bool) -> bool + Send>,
+        cancelled: tokio_util::sync::CancellationToken,
+        reply: tokio::sync::oneshot::Sender<ObservedInputOutcome>,
+    },
     Control(TelnetControlCommand),
-    Resize { cols: u16, rows: u16 },
+    Resize {
+        cols: u16,
+        rows: u16,
+    },
     Close,
 }
 
@@ -268,6 +279,10 @@ impl TelnetSession {
             pending
         });
 
+        let login =
+            login.map(|credentials| (credentials, Arc::new(std::sync::atomic::AtomicU64::new(0))));
+        let login_input_count = login.as_ref().map(|(_, count)| count.clone());
+        let shutdown_token = tokio_util::sync::CancellationToken::new();
         let runtime = Runtime::new().ok();
         if let Some(runtime) = runtime.as_ref() {
             let worker_config = config.clone();
@@ -278,6 +293,7 @@ impl TelnetSession {
                 encoding,
                 resize,
                 command_rx,
+                shutdown_token.clone(),
                 worker_tx,
             ));
         } else {
@@ -287,11 +303,14 @@ impl TelnetSession {
         }
 
         Self {
+            shutdown_token,
             audit,
             recording_sink,
             recording_pending,
             connect_audit,
             connected: false,
+            parsed_output: Default::default(),
+            login_input_count,
             config,
             term,
             parser: Processor::new(),
@@ -439,6 +458,8 @@ impl TelnetSession {
                     report.events_drained += 1;
                     let processing_started = budget.collect_performance_metrics.then(Instant::now);
                     self.feed_transport_output(&bytes);
+                    self.parsed_output
+                        .fetch_add(1, std::sync::atomic::Ordering::Release);
                     report.record_data_chunk(
                         bytes.len(),
                         processing_started.map_or(Duration::ZERO, |started| started.elapsed()),
@@ -747,6 +768,12 @@ impl Drop for TelnetSession {
 }
 
 impl TerminalSessionBackend for TelnetSession {
+    fn automatic_input_count(&self) -> u64 {
+        self.login_input_count
+            .as_ref()
+            .map_or(0, |count| count.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
     fn kind(&self) -> TerminalSessionKind {
         TerminalSessionKind::Telnet
     }
@@ -819,6 +846,71 @@ impl TerminalSessionBackend for TelnetSession {
             ));
             self.write_protocol_bytes(&bytes)
         }
+    }
+
+    fn write_observed_input(
+        &mut self,
+        bytes: &[u8],
+        text: bool,
+        (version, identity, switches): (u64, u64, u64),
+        input_version: Arc<std::sync::atomic::AtomicU64>,
+        cancelled: tokio_util::sync::CancellationToken,
+    ) -> Result<tokio::sync::oneshot::Receiver<crate::ObservedInputOutcome>> {
+        anyhow::ensure!(
+            self.connected
+                && self.lifecycle.is_running()
+                && self.modem_consumer.active_transfer().is_none(),
+            "Telnet terminal is unavailable"
+        );
+        let bytes = if text {
+            let encoded = zeroize::Zeroizing::new(
+                self.input_encoder
+                    .encode_text(std::str::from_utf8(bytes)?)
+                    .into_owned(),
+            );
+            encode_text_line_endings(&encoded, self.config.line_endings.input)
+        } else {
+            bytes.to_vec()
+        };
+        let login = self.login_input_count.clone();
+        let term = Arc::downgrade(&self.term);
+        let parsed_output = self.parsed_output.clone();
+        let claim_token = cancelled.clone();
+        let claim = Box::new(move |received_output, write: &mut dyn FnMut() -> bool| {
+            use std::sync::atomic::Ordering::{AcqRel, Acquire};
+            let Some(term) = term.upgrade() else {
+                return false;
+            };
+            let term = term.lock();
+            let expected =
+                version.wrapping_sub(login.as_ref().map_or(0, |count| count.load(Acquire)));
+            if claim_token.is_cancelled()
+                || parsed_output.load(Acquire) != received_output
+                || (term.history_identity(), term.history_switches()) != (identity, switches)
+                || input_version
+                    .compare_exchange(expected, expected.wrapping_add(1), AcqRel, Acquire)
+                    .is_err()
+            {
+                return false;
+            }
+            if !write() {
+                let _ = input_version.compare_exchange(
+                    expected.wrapping_add(1),
+                    expected,
+                    AcqRel,
+                    Acquire,
+                );
+            }
+            true
+        });
+        let (reply, receipt) = tokio::sync::oneshot::channel();
+        self.send_command(TelnetCommand::Observed {
+            bytes: zeroize::Zeroizing::new(bytes),
+            claim,
+            cancelled,
+            reply,
+        })?;
+        Ok(receipt)
     }
 
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
@@ -1145,6 +1237,7 @@ impl TerminalSessionBackend for TelnetSession {
     }
 
     fn shutdown(&mut self) {
+        self.shutdown_token.cancel();
         if matches!(self.lifecycle, TerminalLifecycle::Closed) {
             return;
         }
@@ -1285,13 +1378,55 @@ fn login_line(value: &[u8]) -> zeroize::Zeroizing<Vec<u8>> {
     line
 }
 
+// A session can drop its private runtime while a short socket write is suspended.
+struct PartialTelnetWrite(Option<tokio::sync::oneshot::Sender<ObservedInputOutcome>>);
+
+impl Drop for PartialTelnetWrite {
+    fn drop(&mut self) {
+        if let Some(reply) = self.0.take() {
+            let _ = reply.send(ObservedInputOutcome::PartiallyDelivered);
+        }
+    }
+}
+
+async fn finish_observed_telnet_write(
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+    bytes: &[u8],
+    mut offset: usize,
+    cancelled: &tokio_util::sync::CancellationToken,
+    shutdown: &tokio_util::sync::CancellationToken,
+    reply: tokio::sync::oneshot::Sender<ObservedInputOutcome>,
+) -> std::io::Result<()> {
+    let mut receipt = PartialTelnetWrite(Some(reply));
+    while offset < bytes.len() {
+        let result = tokio::select! {
+            biased;
+            _ = cancelled.cancelled() => return Ok(()),
+            _ = shutdown.cancelled() => return Ok(()),
+            _ = receipt.0.as_mut().unwrap().closed() => return Ok(()),
+            result = writer.write(&bytes[offset..]) => result,
+        };
+        match result? {
+            0 => return Err(std::io::ErrorKind::WriteZero.into()),
+            n => offset += n,
+        }
+    }
+    let _ = receipt
+        .0
+        .take()
+        .unwrap()
+        .send(ObservedInputOutcome::Accepted);
+    Ok(())
+}
+
 async fn run_telnet_worker(
     config: TelnetSessionConfig,
-    login: Option<TelnetLoginCredentials>,
+    login: Option<(TelnetLoginCredentials, Arc<std::sync::atomic::AtomicU64>)>,
     upstream_proxy: Option<oxideterm_network_proxy::tcp::UpstreamProxyConfig>,
     encoding: TerminalEncoding,
     initial_resize: TerminalResize,
     mut command_rx: tokio::sync::mpsc::Receiver<TelnetCommand>,
+    shutdown_token: tokio_util::sync::CancellationToken,
     worker_tx: crate::backpressure::ByteBoundedSender<TelnetWorkerEvent>,
 ) {
     if let Some(command) = config.pre_connect_command.clone()
@@ -1327,15 +1462,20 @@ async fn run_telnet_worker(
     let _ = worker_tx.send_control(TelnetWorkerEvent::Connected);
     let (mut reader, mut writer) = stream.into_split();
     let mut codec = TelnetCodec::new(initial_resize.cols as u16, initial_resize.rows as u16);
-    let mut login = login
-        .map(|credentials| encode_telnet_login(credentials, encoding))
-        .map(TelnetLoginAutomation::new);
+    let mut login = login.map(|(credentials, count)| {
+        (
+            TelnetLoginAutomation::new(encode_telnet_login(credentials, encoding)),
+            count,
+        )
+    });
     let login_timeout = tokio::time::sleep(TELNET_URI_LOGIN_TIMEOUT);
     tokio::pin!(login_timeout);
     let mut buffer = zeroize::Zeroizing::new(vec![0_u8; 8192]);
     let mut pending_output: Option<std::pin::Pin<Box<_>>> = None;
+    let mut received_output = 0_u64;
     loop {
         tokio::select! {
+            _ = shutdown_token.cancelled() => break,
             sent = async {
                 match &mut pending_output {
                     Some(send) => send.await,
@@ -1359,7 +1499,7 @@ async fn run_telnet_worker(
                                 return;
                             }
                         }
-                        if let Some(automation) = login.as_mut()
+                        if let Some((automation, count)) = login.as_mut()
                             && let Some(line) = automation.observe(&data)
                         {
                             let encoded = zeroize::Zeroizing::new(codec.encode_client_data(&line));
@@ -1367,11 +1507,13 @@ async fn run_telnet_worker(
                                 let _ = worker_tx.send_control(TelnetWorkerEvent::Closed);
                                 return;
                             }
+                            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             if automation.complete() {
                                 login = None;
                             }
                         }
                         if !data.is_empty() {
+                            received_output = received_output.wrapping_add(1);
                             let data_len = data.len();
                             pending_output = Some(Box::pin(worker_tx.send_async(
                                 TelnetWorkerEvent::Output(data), data_len,
@@ -1386,6 +1528,32 @@ async fn run_telnet_worker(
             }
             command = command_rx.recv() => {
                 match command {
+                    Some(TelnetCommand::Observed { bytes, claim, cancelled, reply }) => {
+                        use ObservedInputOutcome::Rejected;
+                        let encoded = zeroize::Zeroizing::new(codec.encode_client_data(&bytes));
+                        let mut first = Ok(0);
+                        if shutdown_token.is_cancelled() || reply.is_closed()
+                            || !claim(received_output, &mut || {
+                                if shutdown_token.is_cancelled() || reply.is_closed() { return false; }
+                                first = writer.try_write(&encoded);
+                                matches!(first, Ok(n) if n > 0)
+                            }) {
+                            let _ = reply.send(Rejected);
+                            continue;
+                        }
+                        let failed = match first {
+                            Ok(0) => { let _ = reply.send(Rejected); false }
+                            Ok(n) => finish_observed_telnet_write(&mut writer, &encoded, n, &cancelled, &shutdown_token, reply).await.is_err(),
+                            Err(error) => {
+                                let _ = reply.send(Rejected);
+                                error.kind() != std::io::ErrorKind::WouldBlock
+                            }
+                        };
+                        if failed {
+                            let _ = worker_tx.send_control(TelnetWorkerEvent::Closed);
+                            break;
+                        }
+                    }
                     Some(TelnetCommand::Data(bytes)) => {
                         let encoded = codec.encode_client_data(&bytes);
                         if writer.write_all(&encoded).await.is_err() {
@@ -1453,6 +1621,144 @@ mod telnet_tests {
         ) -> std::result::Result<zeroize::Zeroizing<Vec<u8>>, oxideterm_audit::AuditError> {
             self.load(id)
         }
+    }
+
+    #[tokio::test]
+    async fn observed_telnet_short_write_drops_the_remainder_on_cancellation() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut writer, mut peer) = tokio::io::duplex(3);
+        let input = b"abcdef";
+        let n = writer.write(input).await.unwrap();
+        assert_eq!(n, 3);
+        let token = tokio_util::sync::CancellationToken::new();
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let (reply, receipt) = tokio::sync::oneshot::channel();
+        let mut resume = Box::pin(finish_observed_telnet_write(
+            &mut writer,
+            input,
+            n,
+            &token,
+            &shutdown,
+            reply,
+        ));
+        tokio::select! {
+            biased;
+            _ = &mut resume => panic!("full socket accepted the remainder"),
+            _ = std::future::ready(()) => {}
+        }
+        token.cancel();
+        resume.await.unwrap();
+        assert_eq!(
+            receipt.await.unwrap(),
+            ObservedInputOutcome::PartiallyDelivered
+        );
+        drop(writer);
+        let mut received = Vec::new();
+        peer.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, b"abc");
+    }
+
+    #[test]
+    fn public_mcp_telnet_writer_rechecks_revocation_before_sending_escaped_data() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut session = TelnetSession::new_with_login(
+            TelnetSessionConfig {
+                pre_connect_command: None,
+                line_endings: Default::default(),
+                host: "127.0.0.1".into(),
+                port,
+            },
+            None,
+            None,
+            None,
+            80,
+            24,
+            Default::default(),
+            TerminalEncoding::Utf8,
+            100,
+        );
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        peer.write_all(b"prompt").unwrap();
+        let until = Instant::now() + Duration::from_secs(3);
+        while !session.buffer_text().contains("prompt") {
+            assert!(Instant::now() < until);
+            session.read_pending();
+        }
+        let term = session.term.clone();
+        let grid = term.lock();
+        let observed = (0, grid.history_identity(), grid.history_switches());
+        let version = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let token = tokio_util::sync::CancellationToken::new();
+        let stale = session
+            .write_observed_input(b"stale", false, observed, version.clone(), token.clone())
+            .unwrap();
+        token.cancel();
+        drop(grid);
+        assert_eq!(
+            stale.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::Rejected
+        );
+        // Hold the request between enqueue and delivery so the parser can catch up with a log line.
+        let (staged, mut queued) = tokio::sync::mpsc::channel(1);
+        let transport = std::mem::replace(&mut session.command_tx, staged);
+        let receipt = session
+            .write_observed_input(
+                &[255, b'!'],
+                false,
+                observed,
+                version.clone(),
+                Default::default(),
+            )
+            .unwrap();
+        session.command_tx = transport;
+        peer.write_all(b"\r\nordinary log\r\n").unwrap();
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            if let Ok(event) = session.worker_rx.try_recv() {
+                let is_output = matches!(event.value(), TelnetWorkerEvent::Output(_));
+                session.output_queue.push_back(event);
+                if is_output {
+                    break;
+                }
+            }
+            assert!(Instant::now() < until);
+            std::thread::yield_now();
+        }
+        let unread = session
+            .write_observed_input(
+                b"unread",
+                false,
+                observed,
+                version.clone(),
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(
+            unread.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::Rejected
+        );
+        while !session.buffer_text().contains("ordinary log") {
+            assert!(Instant::now() < until);
+            session.read_pending();
+        }
+        session.send_command(queued.try_recv().unwrap()).unwrap();
+        assert_eq!(
+            receipt.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::Accepted
+        );
+        let mut received = [0; 3];
+        peer.read_exact(&mut received).unwrap();
+        assert_eq!(received, [255, 255, b'!']);
+        let stale = session
+            .write_observed_input(b"duplicate", true, observed, version, Default::default())
+            .unwrap();
+        assert_eq!(
+            stale.blocking_recv().unwrap(),
+            crate::ObservedInputOutcome::Rejected
+        );
     }
 
     #[test]
@@ -1524,6 +1830,7 @@ mod telnet_tests {
         }
         peer.join().unwrap();
         assert!(matches!(session.lifecycle, TerminalLifecycle::Exited(None)));
+        assert_eq!(session.automatic_input_count(), 2);
         let page = runtime
             .block_on(client.query(AuditQuery {
                 limit: 20,

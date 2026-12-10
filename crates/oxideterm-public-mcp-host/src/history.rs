@@ -13,7 +13,23 @@ impl PublicMcpBackground {
         session: Option<(TerminalSessionId, PublicMcpTerminalSession)>,
     ) {
         // Waiting on another request must not keep a closed pane's transport alive.
-        let session = session.map(|(id, session)| (id, Arc::downgrade(&session)));
+        let session = session.and_then(|(id, session)| {
+            let PublicToolCall::TerminalHistory(args) = &request.call else {
+                return None;
+            };
+            let HistoryRequest::Snapshot { terminal_ref, .. } = &args.request else {
+                return None;
+            };
+            let records = self.terminals.lock();
+            let record = records
+                .get(terminal_ref)
+                .filter(|r| r.client_ref == request.client_ref && r.session_id == id)?;
+            Some((
+                id,
+                Arc::downgrade(&session),
+                record.backend_lifetime.clone(),
+            ))
+        });
         let backend = self.clone();
         self.forwarding_runtime.spawn(async move {
             backend.run_terminal_history(request, session).await;
@@ -30,19 +46,39 @@ impl PublicMcpBackground {
                 .is_some_and(|c| c.enabled && c.tool_groups.contains(&ToolGroup::TerminalObserve))
     }
 
-    fn history_target_live(&self, client: &ClientRef, target: &HistoryTarget) -> bool {
+    fn history_target_live(
+        &self,
+        client: &ClientRef,
+        target: &HistoryTarget,
+        session: Option<&Weak<Mutex<TerminalSession>>>,
+    ) -> bool {
         self.terminals
             .lock()
             .get(&target.terminal)
             .is_some_and(|r| {
-                &r.client_ref == client && r.session_id.0.to_string() == target.session
+                !r.backend_lifetime.is_cancelled()
+                    && &r.client_ref == client
+                    && r.session_id.0.to_string() == target.session
+                    && r.borrowed_backend.as_ref().is_none_or(|bound| {
+                        bound.strong_count() > 0
+                            && session.is_none_or(|live| live.ptr_eq(bound))
+                            && self
+                                .state
+                                .clients
+                                .get(client)
+                                .is_some_and(|c| c.include_user_terminals)
+                    })
             })
     }
 
     async fn run_terminal_history(
         self,
         request: DomainRequest,
-        session: Option<(TerminalSessionId, Weak<Mutex<TerminalSession>>)>,
+        session: Option<(
+            TerminalSessionId,
+            Weak<Mutex<TerminalSession>>,
+            CancellationToken,
+        )>,
     ) {
         let PublicToolCall::TerminalHistory(args) = &request.call else {
             return;
@@ -99,7 +135,7 @@ impl PublicMcpBackground {
                 HistoryRequest::Page { cursor } => cache
                     .target(&request.client_ref, cursor)
                     .and_then(|target| {
-                        if !self.history_target_live(&request.client_ref, &target) {
+                        if !self.history_target_live(&request.client_ref, &target, None) {
                             cache.revoke_terminal(&target.terminal, true);
                             return Err(HistoryError::SnapshotUnavailable);
                         }
@@ -121,9 +157,9 @@ impl PublicMcpBackground {
             }
             return;
         };
-        let Some((session_id, session)) =
-            session.and_then(|(id, session)| session.upgrade().map(|session| (id, session)))
-        else {
+        let Some((session_id, session, lifetime)) = session.and_then(|(id, session, lifetime)| {
+            session.upgrade().map(|session| (id, session, lifetime))
+        }) else {
             request.finish(HistoryError::TerminalUnavailable.envelope());
             return;
         };
@@ -131,11 +167,13 @@ impl PublicMcpBackground {
             terminal: terminal_ref.clone(),
             session: session_id.0.to_string(),
         };
+        let binding = Arc::downgrade(&session);
         let reservation = {
             let suspended = self.admission.lock();
             let mut cache = self.history.lock();
             if !self.history_authorized(&request, *suspended)
-                || !self.history_target_live(&request.client_ref, &target)
+                || lifetime.is_cancelled()
+                || !self.history_target_live(&request.client_ref, &target, Some(&binding))
             {
                 request.finish(HistoryError::TerminalUnavailable.envelope());
                 return;
@@ -166,6 +204,7 @@ impl PublicMcpBackground {
             evicted: s.evicted,
         });
         let id = reservation.id_for_cleanup();
+        let capture_lifetime = lifetime.clone();
         let captured =
             self.forwarding_runtime
                 .spawn_blocking(move || {
@@ -175,7 +214,7 @@ impl PublicMcpBackground {
                         screen,
                         previous.as_ref(),
                         HISTORY_SNAPSHOT_BYTES - 8192,
-                        &|| cancellation.is_cancelled(),
+                        &|| cancellation.is_cancelled() || capture_lifetime.is_cancelled(),
                     );
                     // A revision may expire while waiting for the backend lock. Freeze full
                     // content in that case instead of returning an expired unchanged token.
@@ -187,7 +226,7 @@ impl PublicMcpBackground {
                             screen,
                             None,
                             HISTORY_SNAPSHOT_BYTES - 8192,
-                            &|| cancellation.is_cancelled(),
+                            &|| cancellation.is_cancelled() || capture_lifetime.is_cancelled(),
                         );
                     }
                     (
@@ -229,7 +268,8 @@ impl PublicMcpBackground {
             return;
         };
         if !self.history_authorized(&request, *suspended)
-            || !self.history_target_live(&request.client_ref, &target)
+            || lifetime.is_cancelled()
+            || !self.history_target_live(&request.client_ref, &target, Some(&binding))
         {
             // Erase a completed freeze before releasing its budget.
             drop(captured);

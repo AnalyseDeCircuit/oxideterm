@@ -194,6 +194,9 @@ impl ModemIo for ModemTransfer {
                 .wait_timeout(state, remaining)
                 .expect("modem transfer state");
             state = new_state;
+            if let Some(byte) = state.remote_output.pop_front() {
+                return Ok(byte);
+            }
             if timeout.timed_out() {
                 return Err(ModemTransferError::Timeout);
             }

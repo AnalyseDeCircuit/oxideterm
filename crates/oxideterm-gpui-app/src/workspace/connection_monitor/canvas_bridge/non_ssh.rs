@@ -260,9 +260,25 @@ impl WorkspaceApp {
             self.rails.section = SidebarSection::Sessions;
             cx.notify();
         } else if let Some(endpoint) = non_ssh_id
-            .strip_prefix("ftp:")
+            .strip_prefix("standalone-sftp:")
+            .or_else(|| non_ssh_id.strip_prefix("ftp:"))
             .or_else(|| non_ssh_id.strip_prefix("container:"))
         {
+            // Activate an existing standalone/dual-pane SFTP tab directly without
+            // re-initializing its view state.
+            if let Some(tab_id) = self
+                .standalone_sftp_tabs
+                .iter()
+                .find(|(_, binding)| binding.contains_endpoint(endpoint))
+                .map(|(tab_id, _)| *tab_id)
+            {
+                if !self.focus_detached_tab_window(tab_id, cx) {
+                    self.set_main_window_active_tab(Some(tab_id), cx);
+                    self.active_surface = ActiveSurface::Terminal;
+                    self.reveal_active_tab(window, cx);
+                }
+                return;
+            }
             let title = self.background_transfer_host_label(non_ssh_id);
             self.open_standalone_sftp_tab_surface(endpoint.to_owned(), title, None, cx);
         }
@@ -276,12 +292,52 @@ impl WorkspaceApp {
     ) {
         if let Some(id) = non_ssh_id.strip_prefix("standalone:") {
             self.remove_standalone_connection(id, window, cx);
+        } else if let Some(endpoint) = non_ssh_id.strip_prefix("standalone-sftp:") {
+            let tab_ids: Vec<TabId> = self
+                .standalone_sftp_tabs
+                .iter()
+                .filter(|(_, binding)| binding.contains_endpoint(endpoint))
+                .map(|(tab_id, _)| *tab_id)
+                .collect();
+            for tab_id in tab_ids {
+                self.close_tab_by_id(tab_id, window, cx);
+            }
+            if let Some(runtime) = self.standalone_sftp_sessions.remove(endpoint) {
+                // Release only the standalone SFTP consumer so any shared SSH node stays alive.
+                self.ssh_registry
+                    .release(&runtime.connection_id, &runtime.consumer);
+            }
+            cx.notify();
         } else if let Some(endpoint) = non_ssh_id.strip_prefix("ftp:") {
+            if let Some(runtime) = self.ftp_sessions.get(endpoint) {
+                runtime.cancel.cancel();
+            }
+            let tab_ids: Vec<TabId> = self
+                .standalone_sftp_tabs
+                .iter()
+                .filter(|(_, binding)| binding.contains_endpoint(endpoint))
+                .map(|(tab_id, _)| *tab_id)
+                .collect();
+            for tab_id in tab_ids {
+                self.close_tab_by_id(tab_id, window, cx);
+            }
             if let Some(runtime) = self.ftp_sessions.remove(endpoint) {
                 runtime.cancel.cancel();
             }
             cx.notify();
         } else if let Some(endpoint) = non_ssh_id.strip_prefix("container:") {
+            if let Some(runtime) = self.container_file_sessions.get(endpoint) {
+                runtime.cancel.cancel();
+            }
+            let tab_ids: Vec<TabId> = self
+                .standalone_sftp_tabs
+                .iter()
+                .filter(|(_, binding)| binding.contains_endpoint(endpoint))
+                .map(|(tab_id, _)| *tab_id)
+                .collect();
+            for tab_id in tab_ids {
+                self.close_tab_by_id(tab_id, window, cx);
+            }
             if let Some(runtime) = self.container_file_sessions.remove(endpoint) {
                 runtime.cancel.cancel();
             }

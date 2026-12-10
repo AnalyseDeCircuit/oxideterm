@@ -2,11 +2,11 @@
 
 mod catalog;
 mod origin;
-pub use origin::DiscoveryOrigin;
+pub use origin::{DiscoveryOpenObserver, DiscoveryOrigin};
 
 pub use catalog::{
-    CatalogEntry, CatalogSnapshot, DiscoveryLease, DiscoveryPendingOpen, DiscoveryService,
-    ProviderAvailability,
+    CatalogEntry, CatalogSnapshot, DirectorySourceSnapshot, DiscoveredTargetBinding,
+    DiscoveryLease, DiscoveryPendingOpen, DiscoveryService, ProviderAvailability,
 };
 pub use oxideterm_plugin_protocol::discovery::{
     DiscoveryGroupSegment, DiscoveryPage, DiscoveryTarget,

@@ -15,7 +15,7 @@ use super::{
 };
 use crate::launch::PendingStandaloneSftpPairLaunch;
 use gpui::{Context, EventEmitter, Task};
-use oxideterm_connections::{SaveConnectionRequest, SecretString};
+use oxideterm_connections::{SaveConnectionWithSftpPolicy, SecretString};
 use oxideterm_editor_core::utf16::replace_utf16;
 use oxideterm_ssh::{
     HostKeyStatus, KeyboardInteractivePromptRequest, NativeSessionTreeConnectAction,
@@ -30,7 +30,7 @@ pub struct NativeProxyConnectRun {
     pub plan: NativeSessionTreeConnectPlan,
     pub title: String,
     pub intent: SshConnectionIntent,
-    pub save_after_open: Option<SaveConnectionRequest>,
+    pub save_after_open: Option<SaveConnectionWithSftpPolicy>,
     pub upstream_proxy: Option<UpstreamProxyConfig>,
 }
 
@@ -586,6 +586,33 @@ impl ConnectionFlowEntity {
         self.pending_sftp_pair_launches.remove(token)
     }
 
+    pub fn dismiss_discovery_form(
+        &mut self,
+        discovery_instance: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self
+            .form
+            .form
+            .as_ref()
+            .and_then(|form| form.discovery_origin.as_ref())
+            .is_some_and(|origin| origin.instance_id == discovery_instance)
+        {
+            return false;
+        }
+        self.form.close_select();
+        self.password_load_task = None;
+        self.connection_form_exit_task = None;
+        self.jump_server_exit_task = None;
+        self.path_picker_task = None;
+        // Dropping this draft zeroizes its secrets; unrelated challenges keep their owners.
+        self.form.clear();
+        self.form.presence.reopen();
+        cx.emit(ConnectionFlowEvent::ConnectionFormClosed);
+        cx.notify();
+        true
+    }
+
     pub fn begin_connection_form_exit(&mut self, delay: Duration, cx: &mut Context<Self>) -> bool {
         let Some(generation) = self.form.presence.begin_exit() else {
             return false;
@@ -678,7 +705,7 @@ impl ConnectionFlowEntity {
     pub fn start_path_picker(
         &mut self,
         field: NewConnectionField,
-        selection: impl std::future::Future<Output = Option<String>> + 'static,
+        selection: impl std::future::Future<Output = Result<Option<String>, String>> + 'static,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.path_picker_task.is_some() {
@@ -686,18 +713,30 @@ impl ConnectionFlowEntity {
         }
         // Retain picker completion with the form owner so it cannot update a released root.
         self.path_picker_task = Some(cx.spawn(async move |connection_flow, cx| {
-            let selected_path = selection.await;
+            let outcome = selection.await;
             let _ = connection_flow.update(cx, |connection_flow, cx| {
                 connection_flow.path_picker_task = None;
-                let Some(path) = selected_path else {
-                    return;
-                };
                 let Some(form) = connection_flow.form.form.as_mut() else {
                     return;
+                };
+                let path = match outcome {
+                    Ok(Some(path)) => path,
+                    Ok(None) => return,
+                    Err(message) => {
+                        form.error = Some(message);
+                        cx.notify();
+                        return;
+                    }
                 };
                 match field {
                     NewConnectionField::KeyPath => form.key_path = path,
                     NewConnectionField::CertPath => form.cert_path = path,
+                    NewConnectionField::StandaloneSftpSecondaryKeyPath => {
+                        form.standalone_sftp_secondary.key_path = path;
+                    }
+                    NewConnectionField::StandaloneSftpSecondaryCertPath => {
+                        form.standalone_sftp_secondary.cert_path = path;
+                    }
                     NewConnectionField::JumpKeyPath => {
                         let Some(jump_form) = form.jump_server_form.as_mut() else {
                             return;
@@ -857,6 +896,15 @@ impl ConnectionFlowEntity {
         self.host_key_challenge.is_some()
     }
 
+    pub fn host_key_discovery_instance(&self) -> Option<&str> {
+        self.host_key_challenge
+            .as_ref()?
+            .config
+            .discovery_origin
+            .as_ref()
+            .map(|origin| origin.instance_id.as_str())
+    }
+
     pub fn host_key_challenge_intent(&self) -> Option<SshConnectionIntent> {
         self.host_key_challenge
             .as_ref()
@@ -947,6 +995,12 @@ impl ConnectionFlowEntity {
 
     pub fn keyboard_interactive_challenge(&self) -> Option<&KeyboardInteractiveChallenge> {
         self.keyboard_interactive_challenge.as_ref()
+    }
+
+    pub fn set_keyboard_interactive_discovery_instance(&mut self, id: String) {
+        if let Some(challenge) = &mut self.keyboard_interactive_challenge {
+            challenge.discovery_instance = Some(id);
+        }
     }
 
     pub fn focused_keyboard_interactive_prompt(&self) -> Option<usize> {

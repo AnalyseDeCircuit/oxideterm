@@ -379,7 +379,7 @@ async fn local_pty_ide_returns_the_unsupported_shell_to_its_user() {
     let fs =
         NodeAgentIdeFileSystem::new(NodeRouter::new(Default::default()), NodeAgentMode::Disabled);
     let error = fs
-        .from_shell_channel(channel, RemoteAccess::Commands, None)
+        .from_shell_channel(channel, RemoteAccess::Commands, None, None)
         .await
         .err()
         .expect("the active shell reports Darwin");
@@ -445,7 +445,12 @@ async fn local_pty_ide_reads_and_restores_the_native_ssh_shell() {
     let base =
         NodeAgentIdeFileSystem::new(NodeRouter::new(Default::default()), NodeAgentMode::Disabled);
     let (fs, cwd) = base
-        .from_shell_channel(channel, RemoteAccess::Commands, None)
+        .from_shell_channel(
+            channel,
+            RemoteAccess::Commands,
+            Some("/other-project".into()),
+            None,
+        )
         .await
         .unwrap();
     let remote_home = if cfg!(target_os = "linux") {

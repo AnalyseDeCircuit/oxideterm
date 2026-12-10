@@ -22,36 +22,61 @@ mod addons;
 mod cloud_sync;
 mod connections;
 pub(in crate::workspace) mod desktops;
+mod discovery;
 mod forward_port;
 mod history;
 mod quick_commands;
 mod recordings;
+mod terminal_directory;
 pub(in crate::workspace) mod terminals;
 
 pub(in crate::workspace) struct PublicMcpWorkspaceBridge {
     host: PublicMcpHost,
+    // Entries outlive client revocation until the actual UI session closes.
+    terminal_creators: std::collections::HashMap<
+        oxideterm_workspace::TerminalSessionId,
+        (Option<ClientRef>, String),
+    >,
     delivery_task: Option<Task<()>>,
     background_pump: Option<tokio::task::JoinHandle<()>>,
-    background: Option<PublicMcpBackground>,
+    background: PublicMcpBackground,
+    pending_delivery: Option<(
+        oxideterm_public_mcp::DomainRequestReceiver,
+        tokio::sync::mpsc::UnboundedReceiver<PublicMcpHostEffect>,
+    )>,
 }
 
 impl PublicMcpWorkspaceBridge {
     pub(in crate::workspace) fn start(
         settings_path: &Path,
         runtime: &tokio::runtime::Handle,
+        node_router: oxideterm_ssh::NodeRouter,
+        transfers: Arc<oxideterm_sftp::SftpTransferManager>,
+        forwards: Arc<dyn oxideterm_public_mcp_host::PublicMcpForwardPort>,
     ) -> Self {
+        let mut host = PublicMcpHost::start(settings_path, runtime);
+        let (effects, effect_rx) = tokio::sync::mpsc::unbounded_channel();
+        let background = PublicMcpBackground::new(
+            &host,
+            node_router,
+            transfers,
+            runtime.clone(),
+            forwards,
+            effects,
+        );
+        let pending_delivery = host.take_receiver().map(|receiver| (receiver, effect_rx));
         Self {
-            host: PublicMcpHost::start(settings_path, runtime),
+            host,
+            terminal_creators: Default::default(),
             delivery_task: None,
             background_pump: None,
-            background: None,
+            background,
+            pending_delivery,
         }
     }
 
     fn background(&self) -> &PublicMcpBackground {
-        self.background
-            .as_ref()
-            .expect("Public MCP delivery is initialized with the workspace")
+        &self.background
     }
 
     pub(in crate::workspace) fn rebind_node_leases(
@@ -59,8 +84,8 @@ impl PublicMcpWorkspaceBridge {
         node: &oxideterm_ssh::NodeId,
         connection_id: &str,
     ) {
-        if let Some(background) = &self.background {
-            background.rebind_node_leases(node, connection_id);
+        if self.is_running() {
+            self.background.rebind_node_leases(node, connection_id);
         }
     }
 
@@ -68,9 +93,11 @@ impl PublicMcpWorkspaceBridge {
         &self,
         nodes: &[oxideterm_ssh::NodeId],
     ) -> usize {
-        self.background.as_ref().map_or(0, |background| {
-            background.invalidate_disconnected_nodes(nodes)
-        })
+        if self.is_running() {
+            self.background.invalidate_disconnected_nodes(nodes)
+        } else {
+            0
+        }
     }
 }
 
@@ -111,22 +138,21 @@ impl PublicMcpNodeWindowEffect {
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn start_public_mcp_delivery(&mut self, cx: &mut Context<Self>) {
-        let Some(receiver) = self.public_mcp.take_receiver() else {
+        if !self.public_mcp.is_running() {
+            return;
+        }
+        self.start_public_mcp_delivery_pump(cx);
+    }
+
+    pub(in crate::workspace::public_mcp) fn start_public_mcp_delivery_pump(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((receiver, mut effect_rx)) = self.public_mcp.pending_delivery.take() else {
             return;
         };
-        let runtime = self.forwarding_runtime.handle();
-        let (effects, mut effect_rx) = tokio::sync::mpsc::unbounded_channel();
-        let background = PublicMcpBackground::new(
-            &self.public_mcp,
-            self.node_router.clone(),
-            self.sftp_transfer_manager.clone(),
-            runtime.clone(),
-            Arc::new(self.forwarding_service.clone()),
-            effects,
-        );
         self.public_mcp.set_suspended(self.app_lock.locked);
-        let (task, mut window_rx) = background.start_delivery(receiver);
-        self.public_mcp.background = Some(background);
+        let (task, mut window_rx) = self.public_mcp.background().start_delivery(receiver);
         self.public_mcp.background_pump = Some(task);
         self.public_mcp.delivery_task = Some(cx.spawn(async move |workspace, cx| {
             loop {
@@ -195,7 +221,11 @@ impl WorkspaceApp {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
-        self.change_public_mcp_client(client, PublicMcpClientChange::Enabled(enabled), cx)
+        self.change_public_mcp_client(client, PublicMcpClientChange::Enabled(enabled), cx)?;
+        if enabled {
+            self.start_public_mcp_delivery(cx);
+        }
+        Ok(())
     }
 
     pub(in crate::workspace) fn set_public_mcp_client_approval_mode(
@@ -205,6 +235,19 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         self.change_public_mcp_client(client, PublicMcpClientChange::ApprovalMode(mode), cx)
+    }
+
+    pub(in crate::workspace) fn set_public_mcp_include_user_terminals(
+        &mut self,
+        client: &ClientRef,
+        include: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        self.change_public_mcp_client(
+            client,
+            PublicMcpClientChange::IncludeUserTerminals(include),
+            cx,
+        )
     }
 
     pub(in crate::workspace) fn set_public_mcp_client_tool_group(
@@ -250,7 +293,11 @@ impl WorkspaceApp {
             match effect {
                 RevokeRecordings => self.stop_public_mcp_recordings(client, None, true, cx),
                 StopRecordings => self.stop_public_mcp_recordings(client, None, false, cx),
-                CloseTerminals => self.revoke_public_mcp_client_terminals(client, cx),
+                CloseTerminals => self.revoke_public_mcp_client_terminals(client, None, cx),
+                CloseNodeTerminals(ids) => {
+                    self.revoke_public_mcp_client_terminals(client, Some(ids), cx)
+                }
+                ReleaseBorrowedTerminals => self.release_public_mcp_borrowed_terminals(client),
                 CloseDesktops => self.revoke_public_mcp_client_desktops(client, cx),
                 SetDesktopObservation(enabled) => {
                     self.set_public_mcp_client_desktop_observation(client, enabled, cx)
@@ -269,6 +316,9 @@ impl WorkspaceApp {
         target: &str,
         cx: &App,
     ) -> String {
+        if let Some(label) = self.public_mcp_visible_terminal_label(client_ref, target, cx) {
+            return label;
+        }
         let plugin_registry = self.plugin_entity.read(cx).registry_snapshot();
         self.public_mcp.target_label(
             client_ref,
@@ -364,6 +414,12 @@ impl WorkspaceApp {
                 PublicToolCall::OpenTerminal(_) => {
                     self.handle_public_mcp_terminal_open(request, cx)
                 }
+                PublicToolCall::BrowseTerminals(_) => {
+                    self.handle_public_mcp_terminal_browse(request, cx)
+                }
+                PublicToolCall::ReleaseTerminal(_) => {
+                    self.handle_public_mcp_terminal_release(request)
+                }
                 PublicToolCall::TerminalState(_) => {
                     self.handle_public_mcp_terminal_state(request, cx)
                 }
@@ -375,6 +431,43 @@ impl WorkspaceApp {
                 }
                 PublicToolCall::FindTerminal(_) => {
                     self.handle_public_mcp_terminal_find(request, cx)
+                }
+                PublicToolCall::CheckDiscoveryTarget { target_ref } => {
+                    let available = self
+                        .public_mcp
+                        .resolve_discovery_target(&request.client_ref, target_ref)
+                        .is_some();
+                    if available {
+                        finish_serialized(request, serde_json::Value::Bool(true));
+                    } else {
+                        request.finish(ToolEnvelope::failed(
+                            "The discovery target changed or is unavailable",
+                        ));
+                    }
+                }
+                PublicToolCall::CheckTerminalInput {
+                    terminal_ref,
+                    input_state,
+                    control,
+                } => {
+                    match self.public_mcp_terminal_input_check(
+                        &request.client_ref,
+                        terminal_ref,
+                        input_state.as_ref(),
+                        *control,
+                        cx,
+                    ) {
+                        Ok(confirm) => {
+                            let mut result = ToolEnvelope::completed(confirm)
+                                .expect("booleans are serializable");
+                            result.terminal_backend = self
+                                .public_mcp
+                                .observable_terminal(&request.client_ref, terminal_ref)
+                                .map(|record| record.backend_lifetime);
+                            request.finish(result);
+                        }
+                        Err(reason) => request.finish(ToolEnvelope::failed(reason)),
+                    }
                 }
                 PublicToolCall::SubmitTerminal(_) => {
                     self.handle_public_mcp_terminal_submit(request, cx)

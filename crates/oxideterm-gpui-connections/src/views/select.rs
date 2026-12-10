@@ -51,6 +51,7 @@ pub enum NewConnectionSelect {
     BleDisplayMode,
     TerminalSemanticScheme,
     TerminalHighlightRuleSet,
+    SftpOnConnect,
     TerminalSessionLogPolicy,
     TerminalBellPolicy,
     X11ForwardingMode,
@@ -160,6 +161,7 @@ pub fn select_anchor_id(select_id: NewConnectionSelect) -> SelectAnchorId {
         NewConnectionSelect::TerminalHighlightRuleSet => {
             SelectAnchorId::NewConnectionTerminalHighlightRuleSet
         }
+        NewConnectionSelect::SftpOnConnect => SelectAnchorId::NewConnectionSftpOnConnect,
         NewConnectionSelect::TerminalSessionLogPolicy => {
             SelectAnchorId::NewConnectionTerminalSessionLogPolicy
         }

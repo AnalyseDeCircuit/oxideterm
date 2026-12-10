@@ -297,4 +297,45 @@ mod tests {
         assert_eq!(cycle(true, false, ids[0]), Some(ids[1]));
         assert_eq!(cycle(false, false, ids[2]), Some(ids[1]));
     }
+
+    #[test]
+    fn close_tab_shortcut_is_allowed_in_active_terminals_on_all_platforms() {
+        use super::{
+            KeyCombo, KeybindingSide, action_allowed_by_terminal_behavior, workspace_definitions,
+        };
+        let definitions = workspace_definitions();
+        let close_tab = definitions
+            .iter()
+            .find(|definition| definition.id == "app.closeTab")
+            .expect("app.closeTab definition");
+        let close_panel = definitions
+            .iter()
+            .find(|definition| definition.id == "terminal.closePanel")
+            .expect("terminal.closePanel definition");
+
+        for (side, combo) in [
+            (KeybindingSide::Mac, KeyCombo::cmd("w")),
+            (KeybindingSide::Other, KeyCombo::ctrl("w")),
+            (KeybindingSide::Other, KeyCombo::ctrl_shift("w")),
+        ] {
+            assert!(
+                action_allowed_by_terminal_behavior(side, close_tab, &combo, true, false),
+                "app.closeTab must work in terminal tabs for {side:?} {combo:?}"
+            );
+        }
+        assert!(!action_allowed_by_terminal_behavior(
+            KeybindingSide::Other,
+            close_panel,
+            &KeyCombo::plain("escape"),
+            true,
+            false,
+        ));
+        assert!(action_allowed_by_terminal_behavior(
+            KeybindingSide::Other,
+            close_panel,
+            &KeyCombo::plain("escape"),
+            true,
+            true,
+        ));
+    }
 }

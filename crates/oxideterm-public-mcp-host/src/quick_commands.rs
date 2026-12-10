@@ -387,6 +387,7 @@ impl PublicMcpHost {
             };
             request.finish(ToolEnvelope {
                 outcome: oxideterm_public_mcp::ToolOutcome::Completed,
+                terminal_backend: None,
                 prepared_quick_command: Some((frozen, confirmation_required)),
                 data: None,
                 error: None,

@@ -426,6 +426,7 @@ impl WorkspaceApp {
                 self.handle_sftp_terminal_clipboard_image_paste(pane_id, session_id, image, cx);
             }
             TerminalPaneEvent::CurrentDirectoryChanged => {
+                self.maybe_auto_follow_sftp_terminal_directory(Some(pane_id), cx);
                 if self.active_pane_id(cx) == Some(pane_id) {
                     self.sync_active_terminal_metadata_context(cx);
                 }
@@ -703,7 +704,12 @@ impl WorkspaceApp {
     pub(super) fn close_terminal_pane(&mut self, pane_id: &PaneId, cx: &mut Context<Self>) {
         if let Some(pane) = self.unmount_terminal_pane(pane_id, cx) {
             self.close_plugin_connection_terminal(&pane.read(cx).shared_session(), cx);
-            pane.update(cx, |pane, _| pane.shutdown());
+            pane.update(cx, |pane, cx| {
+                // Unmounted panes leave tab_host.panes before sync_terminal_render_caches
+                // runs, so suspend their GPU atlas images explicitly on close.
+                pane.set_render_cache_visible(false, cx);
+                pane.shutdown();
+            });
         }
     }
 
@@ -959,12 +965,16 @@ impl WorkspaceApp {
             });
             self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
-            self.activate_embedded_sftp_sidebar_if_visible(cx);
+            self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
+            self.sync_sftp_sidebar_on_pane_selection(cx);
             self.needs_active_pane_focus = true;
             pane.update(cx, |pane, cx| pane.focus(window, cx));
             cx.notify();
         } else {
-            let _ = pane.update(cx, |pane, _cx| pane.shutdown());
+            let _ = pane.update(cx, |pane, cx| {
+                pane.set_render_cache_visible(false, cx);
+                pane.shutdown();
+            });
         }
     }
 
@@ -994,7 +1004,8 @@ impl WorkspaceApp {
         });
         if mounted {
             self.bind_terminal_location(target.tab_id, pane_id, session_id, cx);
-            self.activate_embedded_sftp_sidebar_if_visible(cx);
+            self.mark_manual_terminal_split(target.active_pane_id, session_id, cx);
+            self.sync_sftp_sidebar_on_pane_selection(cx);
             self.needs_active_pane_focus = true;
             self.focus_active_pane(window, cx);
             cx.notify();
@@ -1054,6 +1065,16 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.remove_terminal_pane_in_tab(tab_id, active_pane_id, Some(window), cx);
+    }
+
+    pub(in crate::workspace) fn remove_terminal_pane_in_tab(
+        &mut self,
+        tab_id: TabId,
+        active_pane_id: PaneId,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some((_, surface)) = self
             .ide_workspace
             .read(cx)
@@ -1072,7 +1093,15 @@ impl WorkspaceApp {
             return;
         };
         if root.pane_count() == 1 {
-            self.close_tab_by_id(tab_id, window, cx);
+            if let Some(window) = window {
+                self.close_tab_by_id(tab_id, window, cx);
+            } else if let Some(index) = self.tabs(cx).iter().position(|tab| tab.id == tab_id)
+                && let Some(transition) = self
+                    .tab_host
+                    .update(cx, |host, _| host.remove_tab_at(index))
+            {
+                self.finish_tab_removal(transition, None, None, cx);
+            }
             return;
         }
         let session_id = Some(session_id);
@@ -1102,7 +1131,9 @@ impl WorkspaceApp {
             if self.active_tab_id(cx) == Some(tab_id) {
                 self.sync_active_tab_surface(cx);
             }
-            if self.active_tab_id(cx) == Some(tab_id) || self.tab_host.read(cx).is_detached(tab_id)
+            if let Some(window) = window
+                && (self.active_tab_id(cx) == Some(tab_id)
+                    || self.tab_host.read(cx).is_detached(tab_id))
             {
                 self.focus_tab_terminal(tab_id, window, cx);
             }
@@ -1434,8 +1465,8 @@ impl PaneHost for WorkspaceApp {
                     self.sync_active_terminal_metadata_context(cx);
                     self.sync_active_terminal_recording_elapsed_tick(cx);
                     self.sync_active_privilege_prompt_inline_hint(cx);
-                } else {
-                    self.remember_ssh_terminal_pane(pane_id, cx);
+                } else if self.remember_ssh_terminal_pane(pane_id, cx) {
+                    self.maybe_auto_follow_sftp_terminal_directory(Some(pane_id), cx);
                 }
                 if let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() {
                     pane.update(cx, |pane, cx| pane.focus(window, cx));

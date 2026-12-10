@@ -4,7 +4,7 @@
 #[cfg(test)]
 use oxideterm_connections::SavedMoshProfileRuntimeSecrets;
 use oxideterm_connections::{
-    ConnectionStore, SaveConnectionRequest, SavedAuth, SavedConnection, SavedProxyCommand,
+    ConnectionStore, SaveConnectionWithSftpPolicy, SavedAuth, SavedConnection, SavedProxyCommand,
     SavedProxyHop, SavedUpstreamProxyAuth, SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy,
     SecretString, StandaloneSftpEndpoint,
 };
@@ -708,6 +708,7 @@ pub fn et_options_from_profile(profile: &SavedEtProfile) -> anyhow::Result<EtCon
             .collect()
     }
     Ok(EtConnectionOptions {
+        origin: crate::form_state::TerminalLaunchOrigin::Manual,
         saved_profile_id: Some(profile.id.clone()),
         et_port: profile.et_port,
         et_host_override: profile.et_host_override.clone(),
@@ -719,6 +720,7 @@ pub fn et_options_from_profile(profile: &SavedEtProfile) -> anyhow::Result<EtCon
         tunnels: rules(&profile.tunnels, false)?,
         reverse_tunnels: rules(&profile.reverse_tunnels, true)?,
         post_connect_command: profile.post_connect_command.clone(),
+        default_project_directory: profile.default_project_directory.clone(),
         terminal: profile.terminal.clone(),
         public_mcp_open_token: None,
         runtime_connection_attempt_id: None,
@@ -729,8 +731,10 @@ pub fn mosh_options_from_profile(
     profile: &oxideterm_connections::MoshProfile,
 ) -> MoshConnectionOptions {
     MoshConnectionOptions {
+        origin: crate::form_state::TerminalLaunchOrigin::Manual,
         saved_profile_id: Some(profile.id.clone()),
         server_executable: profile.server_executable.clone(),
+        default_project_directory: profile.default_project_directory.clone(),
         udp_host_override: profile.udp_host_override.clone(),
         udp_port: profile.udp_port,
         ip_family: profile.ip_family,
@@ -767,7 +771,7 @@ pub fn saved_proxy_hop_auth_copies(
 }
 
 pub fn apply_saved_proxy_hop_auth_copies(
-    request: &mut SaveConnectionRequest,
+    request: &mut SaveConnectionWithSftpPolicy,
     runtime_proxy_hop_count: usize,
     auth_copies: Vec<Option<SavedAuth>>,
 ) {
@@ -1034,7 +1038,10 @@ pub fn prepare_saved_ssh_open(
     open_sftp_override: bool,
 ) -> Option<(SavedSshOpen, bool)> {
     let connection = store.get(id)?;
-    let open_sftp = open_sftp_override || connection.options.open_sftp_on_connect;
+    let open_sftp = open_sftp_override
+        || connection
+            .options
+            .resolves_open_sftp_on_connect(settings.sftp.auto_open_on_connect);
     let config =
         oxideterm_session_adapter::ssh_config_from_saved_connection(store, settings, connection);
     let plan = match config {

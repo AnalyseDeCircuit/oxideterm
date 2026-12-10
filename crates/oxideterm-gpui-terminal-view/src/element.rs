@@ -445,9 +445,10 @@ where
 {
     fn new(capacity: usize) -> Self {
         let capacity = capacity.max(1);
+        // Grow on demand (matching `clear()`) so idle panes do not pre-reserve full cache tables.
         Self {
-            entries: FastHashMap::with_capacity(capacity),
-            insertion_order: VecDeque::with_capacity(capacity),
+            entries: FastHashMap::new(),
+            insertion_order: VecDeque::new(),
             capacity,
         }
     }

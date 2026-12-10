@@ -329,7 +329,7 @@ impl WorkspaceApp {
             .map(|(tab_id, kind, _)| self.render_tab_window_modals(*tab_id, kind, window, cx))
             .unwrap_or_default();
         // Sidebar dialogs are main-window portals even when no tab is open.
-        let sidebar_sftp_modal = self.sftp_sidebar_can_mount_dialog(cx).then(|| {
+        let sidebar_sftp_modal = self.embedded_sftp_sidebar_is_visible(cx).then(|| {
             let _scope = self.enter_sftp_surface(sftp::SftpSurfaceId::Sidebar);
             self.mount_sftp_dialog(false, cx)
         });
@@ -943,6 +943,9 @@ impl WorkspaceApp {
             }))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 this.request_close_active_tab(window, cx);
+                // GPUI dispatches the action before the raw key event. Stop here so
+                // workspace keybinding capture does not close a second tab.
+                cx.stop_propagation();
             }))
             .on_action(cx.listener(|this, _: &CloseOtherTabs, window, cx| {
                 this.request_close_other_tabs_or_active_pane(window, cx);

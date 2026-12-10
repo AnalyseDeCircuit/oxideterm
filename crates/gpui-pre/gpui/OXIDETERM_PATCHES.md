@@ -57,6 +57,14 @@ The inventory below describes the required semantics, not a claim that a source
 merge has already passed platform validation. Review the final diff for each
 category and record any upstream-equivalent replacement explicitly.
 
+### Window prompt ownership
+
+`Window::has_pending_prompt` includes platform-native prompts until the platform
+answers, even if the original caller stops waiting. A rendered prompt restores
+focus and closes only if its own view still occupies the window's prompt slot.
+This lets a cancelled discovery request dismiss its account picker without
+interrupting another interaction in the same window.
+
 ### 0.3.12 integration
 
 - Apple text shaping moved from `gpui_macos/src/text_system.rs` to
@@ -674,10 +682,15 @@ evidence and an explicit patch.
 ### Linux file picker without a desktop portal
 
 `gpui_linux/src/linux/platform.rs` keeps the XDG FileChooser portal first. A
-missing portal or a D-Bus transport/activation failure falls back to Zenity,
-KDialog, then YAD, in the active graphical session. A cancelled or dismissed
-dialog ends the request. KDialog is skipped for multiple-folder selection
-because its directory picker returns only one path.
+missing portal, missing FileChooser interface/backend (common on minimal window
+managers such as i3 under `xdg-desktop-portal` 1.18+), or a D-Bus
+transport/activation failure falls back to Zenity, KDialog, then YAD, in the
+active graphical session, continuing to the next tool if an installed fallback
+fails to launch or exits with an error. Zenity receives the prompt via `--title`
+rather than `--ok-label` because `--file-selection` rejects `--ok-label`, and
+both portals and fallbacks omit hardcoded English titles when no prompt is
+supplied so dialogs follow the active system locale. A cancelled or dismissed dialog ends the request. KDialog is skipped for
+multiple-folder selection because its directory picker returns only one path.
 
 ### Linux fonts on minimal desktops
 

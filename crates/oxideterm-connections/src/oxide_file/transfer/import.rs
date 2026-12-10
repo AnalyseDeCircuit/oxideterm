@@ -1146,6 +1146,8 @@ fn encrypted_connection_to_saved(
     let credential_connection_id = id.clone();
     let forward_records = import_forwards(&id, conn.forwards);
     let mut options = conn.options;
+    options.default_project_directory =
+        crate::store::normalize_optional_text(options.default_project_directory);
     // Imported files cannot opt in to local command execution.
     options.pre_connect_command = None;
     options.jump_host = None;
@@ -1839,6 +1841,10 @@ fn merge_options(
     imported: ConnectionOptions,
     imported_has_proxy_chain: bool,
 ) -> ConnectionOptions {
+    let policy = imported.sftp_on_connect_policy();
+    if policy != crate::ConnectionSftpOnConnectPolicy::Inherit {
+        existing.set_sftp_on_connect_policy(policy);
+    }
     if imported.connect_timeout_seconds.is_some() {
         existing.connect_timeout_seconds = imported.connect_timeout_seconds;
     }
@@ -1861,7 +1867,7 @@ fn merge_options(
     }
     existing.legacy_ssh_compatibility |= imported.legacy_ssh_compatibility;
     existing.dedicated_new_terminal_connection |= imported.dedicated_new_terminal_connection;
-    existing.open_sftp_on_connect |= imported.open_sftp_on_connect;
+
     if imported.ssh_channel_strategy.requires_dedicated_consumers() {
         existing.ssh_channel_strategy = imported.ssh_channel_strategy;
     }
@@ -1872,6 +1878,9 @@ fn merge_options(
     existing.post_connect_command = imported
         .post_connect_command
         .or(existing.post_connect_command);
+    existing.default_project_directory = imported
+        .default_project_directory
+        .or(existing.default_project_directory);
     if !imported.terminal.inherits_application_defaults() {
         // Explicit imported host overrides replace the destination defaults as one unit.
         existing.terminal = imported.terminal;

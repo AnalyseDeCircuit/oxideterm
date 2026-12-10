@@ -1,4 +1,5 @@
 use super::*;
+mod discovery;
 use oxideterm_forwarding::{ForwardRule, ForwardStats, ForwardUpdate, PortDetectionSnapshot};
 use oxideterm_ssh::{ConnectionPoolConfig, SshConnectionRegistry};
 
@@ -520,8 +521,13 @@ fn dispatch_fixture(
     let path = tempfile::tempdir().unwrap();
     let runtime = tokio::runtime::Handle::current();
     let mut host = PublicMcpHost::start(&path.path().join("settings.json"), &runtime);
-    host.create_client("fixture".into(), ClientApprovalMode::Standard)
-        .unwrap();
+    host.create_client(
+        &runtime,
+        "fixture".into(),
+        ClientApprovalMode::Standard,
+        false,
+    )
+    .unwrap();
     let client = host.clients().pop().unwrap().client_ref;
     host.set_client_groups(
         &client,
@@ -564,6 +570,37 @@ async fn queued_request(
             return (*request, response);
         }
     }
+}
+
+#[tokio::test]
+async fn listener_starts_on_first_enabled_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let runtime = tokio::runtime::Handle::current();
+    let mut host = PublicMcpHost::start(&path, &runtime);
+    assert_eq!(host.endpoint_url(), None);
+    host.create_client(
+        &runtime,
+        "local".into(),
+        ClientApprovalMode::Standard,
+        false,
+    )
+    .unwrap();
+    let port = host.server.as_ref().unwrap().port();
+    tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .unwrap();
+    let client = host.clients().pop().unwrap().client_ref;
+    host.set_client_enabled(&runtime, &client, false).unwrap();
+    drop(host);
+    let mut host = PublicMcpHost::start(&path, &runtime);
+    assert_eq!(host.endpoint_url(), None);
+    assert!(host.handle_cleanup.is_none());
+    host.set_client_enabled(&runtime, &client, true).unwrap();
+    let port = host.server.as_ref().unwrap().port();
+    tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -948,6 +985,10 @@ async fn history_pages_and_release_are_served_without_a_window() {
     host.register_terminal(
         terminal.clone(),
         PublicMcpTerminalRecord {
+            backend_lifetime: Default::default(),
+            borrowed_backend: None,
+            input_state: None,
+            discovered: false,
             client_ref: client.clone(),
             session_id: TerminalSessionId(42),
             title: "fixture".into(),
@@ -1170,7 +1211,10 @@ async fn revoking_observation_cancels_only_calls_requiring_that_group() {
             PublicMcpClientChange::ToolGroup(ToolGroup::TerminalObserve, false),
         )
         .unwrap();
-    assert!(effects.is_empty());
+    assert!(matches!(
+        effects.as_slice(),
+        [PublicMcpClientEffect::ReleaseBorrowedTerminals]
+    ));
     assert!(request.is_cancelled());
     assert!(!other.is_cancelled());
     let retained = host.state.clients.get(&client).unwrap().tool_groups;
@@ -1204,14 +1248,22 @@ async fn terminal_read_preserves_unchanged_cursor_and_bounds_whole_lines() {
             }),
         )
         .await;
-        finish_terminal_read(request, 4, (80, 24), 2, true, || {
-            assert_eq!(
-                cursor,
-                Some(3),
-                "an unchanged cursor must not read terminal text"
-            );
-            format!("outside tail\nselected\n{}", "界".repeat(100_000))
-        });
+        finish_terminal_read(
+            request,
+            4,
+            (80, 24),
+            2,
+            true,
+            || panic!("historical viewport must not issue an input token"),
+            || {
+                assert_eq!(
+                    cursor,
+                    Some(3),
+                    "an unchanged cursor must not read terminal text"
+                );
+                format!("outside tail\nselected\n{}", "界".repeat(100_000))
+            },
+        );
         let data = response.await.unwrap().data.unwrap();
         if cursor == Some(4) {
             assert_eq!(
@@ -1941,4 +1993,227 @@ async fn local_path_directory_transfer_streams_tar_archive_both_directions() {
     );
 
     server.abort();
+}
+
+#[tokio::test]
+async fn borrowed_terminal_references_follow_client_scope_and_survive_another_clients_release() {
+    use oxideterm_public_mcp::calls::BrowseTerminalsArgs;
+    let groups = [ToolGroup::TerminalObserve, ToolGroup::TerminalInput];
+    let (_dir, mut host, _, first, _) = dispatch_fixture(&groups);
+    let second = host
+        .state
+        .clients
+        .register("second", ClientApprovalMode::Unattended, true, groups)
+        .unwrap()
+        .projection
+        .client_ref;
+    let backend = Arc::new(Mutex::new(
+        oxideterm_terminal::TerminalSession::recording_playback(10, 3, Default::default(), 10),
+    ));
+    let rows = || {
+        vec![
+            VisibleTerminal {
+                session_id: TerminalSessionId(17),
+                session: backend.clone(),
+                title: "gateway".into(),
+                transport: "ssh",
+                window: 2,
+                tab: 3,
+                pane: 1,
+                creator: None,
+            },
+            // The owning client's public handle has already been revoked, but the pane is still closing.
+            VisibleTerminal {
+                session_id: TerminalSessionId(19),
+                session: backend.clone(),
+                title: "gateway".into(),
+                transport: "ssh",
+                window: 2,
+                tab: 4,
+                pane: 1,
+                creator: Some(second.clone()),
+            },
+        ]
+    };
+    let args = BrowseTerminalsArgs {
+        query: Some(" GATEWAY ".into()),
+        limit: None,
+        cursor: None,
+    };
+    assert_eq!(
+        host.browse_visible_terminals(&first, &args, rows())
+            .unwrap(),
+        json!({"scope":"client_only","terminals":[],"next_cursor":null})
+    );
+    host.set_client_include_user_terminals(&first, true)
+        .unwrap();
+    let browse = |host: &mut PublicMcpHost, client: &ClientRef| {
+        let result = host
+            .browse_visible_terminals(client, &args, rows())
+            .unwrap();
+        let id: TerminalRef =
+            serde_json::from_value(result["terminals"][0]["terminal_ref"].clone()).unwrap();
+        assert_eq!(
+            result,
+            json!({"scope":"client_and_user","terminals":[{"terminal_ref":id,
+            "name":"gateway","origin":"user","window":2,"tab":3,"pane":1,"transport":"ssh"}],"next_cursor":null})
+        );
+        id
+    };
+    let a = browse(&mut host, &first);
+    assert_eq!(browse(&mut host, &first), a);
+    let b = browse(&mut host, &second);
+    assert_ne!(a, b);
+    assert!(host.observable_terminal(&second, &a).is_none());
+    assert!(
+        host.terminal(&first, &a).is_none(),
+        "borrowed reference cannot manage a pane"
+    );
+    let stamp = [3, 4, 5, 6];
+    let observed = host.terminal_input_observation(&first, &a, stamp).unwrap();
+    host.release_borrowed_terminal(&first, &a).unwrap();
+    assert!(host.observable_terminal(&first, &a).is_none());
+    assert_eq!(
+        host.observable_terminal(&second, &b).unwrap().session_id,
+        TerminalSessionId(17)
+    );
+    let next = browse(&mut host, &first);
+    assert_ne!(next, a);
+    assert_ne!(
+        host.terminal_input_observation(&first, &next, stamp)
+            .unwrap(),
+        observed
+    );
+}
+
+#[tokio::test]
+async fn terminal_find_never_publishes_a_replaced_owned_backend_under_its_stable_reference() {
+    use oxideterm_public_mcp::calls::FindTerminalArgs;
+    use oxideterm_public_mcp::history::{
+        HistoryArgs, HistoryBuffer, HistoryRequest, HistorySelection,
+    };
+    let (_dir, host, background, client, mut requests) =
+        dispatch_fixture(&[ToolGroup::TerminalObserve]);
+    let terminal_ref = TerminalRef::new();
+    let session_id = TerminalSessionId(21);
+    let make_session = |text: &[u8]| {
+        let mut session =
+            oxideterm_terminal::TerminalSession::recording_playback(40, 5, Default::default(), 20);
+        session.feed_recording_output(text);
+        Arc::new(Mutex::new(session))
+    };
+    let old = make_session(b"ERR old transport");
+    let lifetime = old.lock().backend_lifetime();
+    host.register_terminal(
+        terminal_ref.clone(),
+        PublicMcpTerminalRecord {
+            backend_lifetime: lifetime.clone(),
+            borrowed_backend: None,
+            discovered: true,
+            input_state: None,
+            client_ref: client.clone(),
+            session_id,
+            transport: "ssh",
+            title: "discovered".into(),
+            node_ref: None,
+        },
+    );
+    let find = || {
+        PublicToolCall::FindTerminal(FindTerminalArgs {
+            terminal_ref: terminal_ref.clone(),
+            query: "ERR".into(),
+            limit: 1,
+            buffer: None,
+            context_lines: Some(0),
+        })
+    };
+    // A snapshot queued before reconnect must keep the old backend even if its slot is still busy.
+    let gate = host.history.lock().gate(&client, 0);
+    let slot = gate.lock().await;
+    let snapshot = PublicToolCall::TerminalHistory(HistoryArgs {
+        request: HistoryRequest::Snapshot {
+            terminal_ref: terminal_ref.clone(),
+            buffer: HistoryBuffer::Primary,
+            selection: HistorySelection::All {},
+            slot: 0,
+            after_revision: None,
+        },
+        line_limit: None,
+        byte_limit: None,
+    });
+    let (req, history) = queued_request(&host, &mut requests, &client, snapshot).await;
+    background.terminal_history(req, Some((session_id, old.clone())));
+    let (req, answer) = queued_request(&host, &mut requests, &client, find()).await;
+    let guard = old.lock();
+    background.find_terminal(req, session_id, lifetime, old.clone());
+    host.replace_terminal_backend(&terminal_ref);
+    drop(guard);
+    let rejected = answer.await.unwrap();
+    assert!(matches!(rejected.outcome, ToolOutcome::Failed) && rejected.data.is_none());
+    let fresh = make_session(b"ERR new transport");
+    let record = host
+        .bind_replacement_backend(&terminal_ref, fresh.lock().backend_lifetime())
+        .unwrap();
+    drop(slot);
+    let rejected = history.await.unwrap();
+    assert!(matches!(rejected.outcome, ToolOutcome::Failed));
+    assert_eq!(rejected.data.unwrap()["reason"], "terminal_unavailable");
+    let (req, answer) = queued_request(&host, &mut requests, &client, find()).await;
+    // The pane owns the replacement session while its background search holds a weak reference.
+    background.find_terminal(req, session_id, record.backend_lifetime, fresh.clone());
+    assert_eq!(
+        answer.await.unwrap().data.unwrap()["context"][0]["text"],
+        "ERR new transport"
+    );
+}
+
+#[tokio::test]
+async fn terminal_find_limits_the_serialized_page_including_coordinates_and_context() {
+    let (_dir, host, background, client, mut requests) =
+        dispatch_fixture(&[ToolGroup::TerminalObserve]);
+    let reference = TerminalRef::new();
+    let session_id = TerminalSessionId(37);
+    let mut term =
+        oxideterm_terminal::TerminalSession::recording_playback(10, 8, Default::default(), 10000);
+    let block = "ERR\r\n".to_owned() + &"ctx\r\n".repeat(16);
+    term.feed_recording_output(block.repeat(499).as_bytes());
+    term.feed_recording_output(b"final ERR");
+    let lifetime = term.backend_lifetime();
+    let term = Arc::new(Mutex::new(term));
+    host.register_terminal(
+        reference.clone(),
+        PublicMcpTerminalRecord {
+            backend_lifetime: lifetime.clone(),
+            borrowed_backend: None,
+            discovered: false,
+            input_state: None,
+            client_ref: client.clone(),
+            session_id,
+            transport: "ssh",
+            title: "fixture".into(),
+            node_ref: None,
+        },
+    );
+    let (req, answer) = queued_request(
+        &host,
+        &mut requests,
+        &client,
+        PublicToolCall::FindTerminal(oxideterm_public_mcp::calls::FindTerminalArgs {
+            terminal_ref: reference,
+            query: "ERR".into(),
+            limit: 500,
+            buffer: None,
+            context_lines: Some(8),
+        }),
+    )
+    .await;
+    background.find_terminal(req, session_id, lifetime, term.clone());
+    let page = answer.await.unwrap().data.unwrap();
+    assert_eq!(page["truncated"], true);
+    assert_eq!(page["matches"][0]["ranges"][0]["start_col"], 6);
+    assert_eq!(
+        page["context"].as_array().unwrap().last().unwrap()["text"],
+        "final ERR"
+    );
+    assert!(serde_json::to_vec(&page).unwrap().len() <= 512 * 1024);
 }

@@ -188,6 +188,11 @@ impl WorkspaceApp {
             remote_title,
             pair_primary_title,
             terminal_directory: self.sftp_terminal_directory(cx),
+            follow_terminal_directory: self
+                .settings_store
+                .settings()
+                .sftp
+                .follow_terminal_directory,
             reveal_terminal_key,
             can_sync_terminal: self.sftp_terminal_target_pane(cx).is_some(),
             has_background,
@@ -263,6 +268,13 @@ impl WorkspaceApp {
             SftpBrowserRequest::BrowseFolder => self.browse_sftp_local_folder(cx),
             SftpBrowserRequest::ResizeCaptureChanged => cx.notify(),
             SftpBrowserRequest::RevealTerminalDirectory => self.reveal_sftp_terminal_directory(cx),
+            SftpBrowserRequest::ToggleFollowTerminalDirectory => self.edit_settings(
+                |settings| {
+                    settings.sftp.follow_terminal_directory =
+                        !settings.sftp.follow_terminal_directory;
+                },
+                cx,
+            ),
             SftpBrowserRequest::SyncTerminalDirectory(path) => {
                 if let Some(window) = window {
                     self.sync_sftp_directory_to_terminal(path, window, cx);
@@ -293,6 +305,12 @@ impl WorkspaceApp {
             }
             SftpBrowserRequest::Extract(file) => self.extract_remote_sftp_archive(file, cx),
             SftpBrowserRequest::SaveBookmark => self.save_current_sftp_bookmark(cx),
+            SftpBrowserRequest::ToggleBookmarkSyncBrowsing(id) => {
+                let result = self
+                    .sftp_bookmarks
+                    .update(cx, |bookmarks, cx| bookmarks.toggle_sync_browsing(&id, cx));
+                self.sftp_bookmark_write_result(result, cx);
+            }
             SftpBrowserRequest::RemoveBookmark(id) => {
                 let result = self
                     .sftp_bookmarks
@@ -340,9 +358,17 @@ impl WorkspaceApp {
             view.remote_path.trim().to_owned(),
         );
         let remote_key = self.sftp_bookmark_key_for_remote(remote);
+        let sync_browsing = view.sync_browsing;
         let template = self.i18n.t("sftp.bookmarks.default_name");
         match self.sftp_bookmarks.update(cx, |bookmarks, cx| {
-            bookmarks.save_paths(remote_key, local_path, remote_path, &template, cx)
+            bookmarks.save_paths(
+                remote_key,
+                local_path,
+                remote_path,
+                sync_browsing,
+                &template,
+                cx,
+            )
         }) {
             Ok(true) => self.push_sftp_toast(
                 self.i18n.t("sftp.bookmarks.saved"),

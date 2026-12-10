@@ -740,6 +740,48 @@ impl WorkspaceApp {
             .map(|snapshot| snapshot.path().to_string())
     }
 
+    pub(in crate::workspace) fn pane_default_project_directory(
+        &self,
+        pane_id: PaneId,
+        cx: &App,
+    ) -> Option<String> {
+        use super::standalone_connections::{
+            StandaloneConnectionLaunch as Launch, StandaloneConnectionSurface,
+        };
+        let session_id = self.session_id_for_pane(pane_id, cx)?;
+        if let Some(node_id) = self
+            .workspace_runtime
+            .read(cx)
+            .ssh_terminal_node_id(session_id)
+        {
+            return self.ssh_node_default_project_directory(&node_id);
+        }
+        let record = self
+            .standalone_connections
+            .records()
+            .iter()
+            .find(|record| {
+                record.surface == Some(StandaloneConnectionSurface::Terminal(session_id))
+            })?;
+        match &record.launch {
+            Launch::SavedMosh { profile_id } => self
+                .connection_store
+                .get_mosh_profile(profile_id)?
+                .default_project_directory
+                .clone(),
+            Launch::SavedEt { profile_id } => self
+                .connection_store
+                .get_et_profile(profile_id)?
+                .default_project_directory
+                .clone(),
+            Launch::RestoredMosh { profile } => profile.default_project_directory.clone(),
+            Launch::RestoredEt { profile } => profile.default_project_directory.clone(),
+            Launch::MoshPreflight { options, .. } => options.default_project_directory.clone(),
+            Launch::EtPreflight { options, .. } => options.default_project_directory.clone(),
+            _ => None,
+        }
+    }
+
     pub(in crate::workspace) fn active_ssh_terminal_cwd_path_for_node(
         &self,
         node_id: &NodeId,
@@ -791,7 +833,7 @@ impl WorkspaceApp {
         Some((scope, pane_id))
     }
 
-    fn terminal_cwd_snapshot_for_pane(
+    pub(in crate::workspace) fn terminal_cwd_snapshot_for_pane(
         &self,
         scope: CurrentDirectoryScope,
         pane_id: PaneId,

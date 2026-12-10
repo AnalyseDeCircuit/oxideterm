@@ -1,30 +1,26 @@
 <div align="center">
 
-<img src="../../docs/media/oxideterm-native-hero.png" alt="OxideTerm：サーバー管理をひとつのワークスペースに" width="920">
+<img src="../../docs/media/readme-header/ja.png" alt="OxideTerm — リモートサーバーでの作業に使える、無料のネイティブ SSH クライアント。" width="920">
 
-# ⚡ OxideTerm
-
-**リモートサーバーでの作業に使える、無料のネイティブ SSH クライアント。**
-
-SSH · Mosh · Eternal Terminal · SFTP · Docker · シリアル · Telnet · BLE · RDP/VNC/SPICE · SSH トンネル · 内蔵 IDE · AI/MCP
-
-Rust + GPUI。GC なし。WebView 不使用。アカウント不要。サブスクリプションなし。テレメトリーなし。
+---
 
 [![最新リリース](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![ダウンロード数](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![対応プラットフォーム](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![ライセンス](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![LINUX DO コミュニティ](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
+[![WeChat コミュニティ](https://img.shields.io/badge/WeChat-Join-07C160?logo=wechat&logoColor=white)](https://github.com/AnalyseDeCircuit/oxideterm/issues/752)
+[![OxideTerm Mobile](https://img.shields.io/badge/OxideTerm%20Mobile-iOS%20%26%20Android-E26722?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTguNSAyaDdsMS44IDEuOC00LjEgNC4xSDkuOEw2LjIgNC4zIDguNSAyem0xMC4yIDMuMkwyMC41IDd2OC41bC00LjItMi40VjguNWwyLjQtMy4zek0zLjUgOC41bDQuMiAyLjR2NC42bC0yLjQgMy4zTDMuNSAxN1Y4LjV6bTE0LjMgMTEuMkwxNS41IDIyaC03bC0xLjgtMS44IDQuMS00LjFoMy40bDMuNiAzLjZ6Ii8%2BPC9zdmc%2B)](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 [![スター](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**ダウンロード**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**ドキュメント**](https://oxideterm.app) ·
 [**変更履歴**](../../.github/release-notes/stable-changelog.md) ·
-[**問題を報告**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
-[**WeChat 交流グループ**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**OxideTerm モバイル版**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
+[**問題を報告**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+
+<img src="../../docs/screenshots/dashboard.png" alt="ローカル接続プールの統計と稼働中の SSH・Mosh・RDP ノードを表示するダッシュボード" width="920">
 
 </div>
 
@@ -32,15 +28,17 @@ Rust + GPUI。GC なし。WebView 不使用。アカウント不要。サブス�
 
 ## OxideTerm とは
 
-OxideTerm は macOS、Windows、Linux 向けの SSH クライアントです。サーバーごとにワークスペースを持ち、ターミナル、ファイル管理、ポート転送、コード編集、ホスト監視、任意の AI アシスタントを一つのウィンドウで使えます。GPL-3.0 の無料オープンソースソフトウェアです。
+OxideTerm は、macOS、Windows、Linux に対応した無料・オープンソースのネイティブ SSH クライアントです。サーバーを扱うには、たいていいくつものツールを同時に開くことになります。ターミナルは Tera Term、ファイル転送は WinSCP、設定ファイルの編集は VS Code、さらに負荷を見るための別ツール。ウィンドウを行き来するたびに、メモリも膨らんでいきます。OxideTerm はこれらをひとつのウィンドウにまとめます。サーバーに接続すれば、ターミナル、ファイル、ポートフォワード、コードエディター、ホスト監視がすぐに使え、必要なときは AI アシスタントも手伝います。GPU でネイティブ描画され、アイドル時のメモリは 100 MB 未満。起動も切り替えもスクロールも軽快です。
 
 ## OxideTerm を選ぶ理由
 
-- **一度の接続で各ツールを利用。** 同じサーバーのターミナル、SFTP、ポート転送、エディターは標準で SSH 接続を共有するため、ツールを開くたびに再認証する必要はありません。
-- **短い通信断にも対応。** 接続が応答しなくなると、置き換える前に 30 秒間元の接続を確認し続け、vim や htop などの全画面プログラムが元の状態から再開できるようにします。
-- **少ないメモリーで動作。** Zed の UI フレームワーク [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) で GPU に直接描画します。アイドル時は macOS で約 81 MB、Windows で約 24 MB です。
-- **AI は自分で選択。** OxideSens は選んだプロバイダーと API キーを使用します。OxideTerm 専用クレジットの購入は不要です。
-- **Rust 製の SSH。** russh と aws-lc-rs を使用し、OpenSSL や libssh2 に依存しません。
+- **ホストをそのまま移行。** `~/.ssh/config` のほか、SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell、XTerminal からインポートでき、保存前にプレビューできます。
+- **活発なメンテナンス、1 年近い実績。** 1 年近い継続開発、3,000 以上のコミット、170 以上のリリース。
+- **省メモリ。** Zed の基盤でもある [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) で GPU 描画。Electron も WebView も GC もありません。スクロールバックを圧縮し、アイドル時は macOS で約 81 MB、Windows で約 24 MB。
+- **好みに合わせて。** アプリとターミナルで別々のテーマ、内蔵テーマエディター、すりガラス、画像・動画の背景、1 タブあたり最大 16 の分割ペイン。
+- **どこでも動き、何にでもつながる。** macOS、Windows、Linux の x64、ARM64、RISC-V、LoongArch64 に対応。SSH、Mosh、Eternal Terminal、SFTP、Docker、シリアル、Telnet、BLE、RDP/VNC/SPICE をサポートし、古い OpenSSH サーバーから耐量子 KEX、SM2/SM3/SM4（GMSSL）まで接続できます。
+- **オフライン対応、AI は任意。** スイッチひとつ、または `--offline` フラグで、更新チェック、バージョン履歴、プラグインマーケットプレイスへのリクエストを停止。ローカルやイントラネットへの接続はそのまま使えるので、隔離ネットワークにも向いています。AI は自分でオンにするまで無効のまま。どちらの場合もアカウント不要、テレメトリーもありません。
+- **コーディングエージェントのために。** Claude Code と Codex は ACP で接続し、その他のエージェント CLI はワンクリックで起動。MCP を通じて、エージェントは開いているターミナルを読み取り、ホストに接続できます。権限はいつでも取り消せます。`SKILL.md` スキルと内蔵リモート IDE も付属。
 
 <details>
 <summary><b>OxideTerm 1.x とのメモリー比較</b></summary>

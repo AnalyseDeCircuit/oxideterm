@@ -9,6 +9,8 @@ pub(super) struct EmbeddedSftp {
     requested: Option<(String, Option<String>)>,
     opened: Option<String>,
     pinned: bool,
+    follow_focus: Option<TerminalSessionId>,
+    follow_enabled: bool,
     pub(super) split_bounds: Rc<std::cell::Cell<Option<(f32, f32)>>>,
     drag: Option<f32>,
     // Hidden views retain their own navigation and unsaved editor, never the SSH transport.
@@ -266,20 +268,29 @@ impl Workspace {
         let opened = self.files.as_ref()?.embedded.opened.clone()?;
         let pinned = self.files.as_ref()?.embedded.pinned;
         let active_tab = self.focused_tab().is_some_and(|t| t.kind == TabKind::Sftp);
-        let target = oxideterm_gpui_sftp::sidebar_sftp_target(
-            Some(&opened.as_str()),
-            pinned,
-            self.focused_ssh_node(),
-        );
+        let focused_node = self.focused_ssh_node();
+        let target =
+            oxideterm_gpui_sftp::sidebar_sftp_target(Some(&opened.as_str()), pinned, focused_node);
+        let focus = self
+            .active_session()
+            .filter(|_| target.is_some() && target == focused_node);
+        let settings = self.settings.read(cx).settings(cx);
         let frame = SidebarFrame {
             has_target: target.is_some(),
             pinned,
             active_tab,
-            tree: self.settings.read(cx).settings(cx).sftp.sidebar_view_mode
-                == SftpSidebarViewMode::Tree,
+            tree: settings.sftp.sidebar_view_mode == SftpSidebarViewMode::Tree,
+            follow_terminal_directory: settings.sftp.follow_terminal_directory,
         };
         let node = target.unwrap_or(&opened).to_owned();
         let f = self.files.as_mut()?;
+        let follow = frame.has_target
+            && !active_tab
+            && frame.follow_terminal_directory
+            && (!f.embedded.follow_enabled
+                || (focus.is_some() && focus != f.embedded.follow_focus));
+        f.embedded.follow_focus = focus;
+        f.embedded.follow_enabled = frame.follow_terminal_directory;
         let view = f.embedded.views.entry(node.clone()).or_insert_with(|| {
             let title = self
                 .catalog_data
@@ -293,7 +304,7 @@ impl Workspace {
                 Browser::new(
                     &f.drives,
                     SftpTarget {
-                        id: node,
+                        id: node.clone(),
                         profile: None,
                     },
                     SftpSurfaceId::Sidebar,
@@ -307,8 +318,38 @@ impl Workspace {
                 )
             })
         });
+        let view = view.clone();
         view.update(cx, |v, cx| v.set_sidebar(frame, cx));
-        Some(view.clone())
+        if follow && let Some((_, path)) = self.reported_file_directory(&node, cx) {
+            view.update(cx, |v, cx| v.follow_terminal_directory(path, cx));
+        }
+        Some(view)
+    }
+
+    fn reported_file_directory(&self, node: &str, cx: &App) -> Option<(TerminalSessionId, &str)> {
+        let settings = self.settings.read(cx).settings(cx);
+        if !settings.sftp.follow_terminal_directory
+            || !settings.terminal.command_bar.current_directory_awareness
+        {
+            return None;
+        }
+        self.file_terminal(node)
+    }
+
+    pub(crate) fn follow_reported_file_directory(&self, session: TerminalSessionId, cx: &mut App) {
+        let Some(s) = self.sessions.get(&session) else {
+            return;
+        };
+        if self.shows_files_for_node(&s.node, cx)
+            && let Some((bound, path)) = self.reported_file_directory(&s.node, cx)
+            && session == bound
+            && let Some(view) = self
+                .files
+                .as_ref()
+                .and_then(|f| f.embedded.views.get(&s.node))
+        {
+            view.update(cx, |v, cx| v.follow_terminal_directory(path, cx));
+        }
     }
 
     pub(crate) fn files_own_keys(&self, window: &Window, cx: &App) -> bool {

@@ -7385,7 +7385,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-cli"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "chrono",
  "clap",
@@ -7688,6 +7688,7 @@ name = "oxideterm-gpui-ai"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "async-trait",
  "base64 0.22.1",
  "chrono",
@@ -7727,7 +7728,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-app"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8174,6 +8175,7 @@ dependencies = [
  "chrono",
  "gpui-pre",
  "oxideterm-ai",
+ "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-background-media",
  "oxideterm-connections",
@@ -8209,6 +8211,7 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "tracing",
  "uuid",
  "zeroize",
 ]
@@ -8308,6 +8311,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
  "unicode-segmentation",
  "unicode-width",
@@ -8348,7 +8352,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-web"
-version = "2.5.1"
+version = "2.5.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8510,6 +8514,7 @@ name = "oxideterm-mosh"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "oxideterm-environment",
  "oxideterm-ssh",
  "serde",
  "serde_json",
@@ -8737,6 +8742,7 @@ dependencies = [
  "oxideterm-cloud-sync",
  "oxideterm-connection-monitor",
  "oxideterm-connections",
+ "oxideterm-discovery",
  "oxideterm-editor-core",
  "oxideterm-forwarding",
  "oxideterm-ide-core",
@@ -8977,6 +8983,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
+ "tokio-util",
  "tracing",
  "uuid",
  "windows 0.61.3",

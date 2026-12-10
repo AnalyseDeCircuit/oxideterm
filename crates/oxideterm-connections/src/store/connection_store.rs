@@ -296,14 +296,17 @@ impl ConnectionStore {
             || privilege_count != self.data.pending_privilege_keychain_cleanup.len()
     }
 
-    pub fn upsert(&mut self, request: SaveConnectionRequest) -> Result<ConnectionInfo> {
+    pub fn upsert(
+        &mut self,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
+    ) -> Result<ConnectionInfo> {
         self.upsert_with_runtime_secrets(request)
             .map(|(connection, _secrets)| connection)
     }
 
     pub fn upsert_with_runtime_secrets(
         &mut self,
-        request: SaveConnectionRequest,
+        request: SaveConnectionRequest<impl SftpOnConnectUpdate>,
     ) -> Result<(ConnectionInfo, SavedConnectionRuntimeSecrets)> {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
@@ -370,7 +373,10 @@ impl ConnectionStore {
             options.ssh_algorithms = request.ssh_algorithms;
             options.totp_credential_id = request.totp_credential_id;
             options.dedicated_new_terminal_connection = request.dedicated_new_terminal_connection;
-            options.open_sftp_on_connect = request.open_sftp_on_connect;
+            let policy = request
+                .open_sftp_on_connect
+                .policy_on_save(options.sftp_on_connect_policy());
+            options.set_sftp_on_connect_policy(policy);
             options.ssh_channel_strategy = request.ssh_channel_strategy;
             options.x11_forwarding = request.x11_forwarding;
             if options.ssh_channel_strategy.requires_dedicated_consumers() {
@@ -417,6 +423,8 @@ impl ConnectionStore {
             // readable for old native plaintext stores but is no longer emitted.
             options.post_connect_command = post_connect_command;
             options.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            options.default_project_directory =
+                normalize_optional_text(request.default_project_directory);
             let connection = SavedConnection {
                 id: id.clone(),
                 version: existing
@@ -2182,6 +2190,8 @@ impl ConnectionStore {
             profile.legacy_ssh_compatibility = request.legacy_ssh_compatibility;
             profile.terminal = request.terminal;
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
+            profile.default_project_directory =
+                normalize_optional_text(request.default_project_directory);
             profile.updated_at = now;
             profile.validate()?;
 
@@ -2504,6 +2514,8 @@ impl ConnectionStore {
             profile.terminal = request.terminal;
             profile.pre_connect_command = normalize_optional_text(request.pre_connect_command);
             profile.post_connect_command = normalize_optional_text(request.post_connect_command);
+            profile.default_project_directory =
+                normalize_optional_text(request.default_project_directory);
             profile.updated_at = now;
             profile.validate()?;
             let prior_auth = existing

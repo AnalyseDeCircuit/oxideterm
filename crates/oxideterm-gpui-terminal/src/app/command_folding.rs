@@ -55,6 +55,10 @@ pub(super) struct CommandFolding {
 }
 
 impl CommandFolding {
+    pub(super) fn snapshot(&self) -> Option<&TerminalSnapshot> {
+        self.snapshot.as_ref()
+    }
+
     pub(super) fn visible_line(&self, physical: usize) -> usize {
         let mut removed = 0;
         for fold in &self.ranges {
@@ -581,6 +585,7 @@ impl TerminalPane {
         if self.command_fold_action(id).is_none() {
             return;
         }
+        self.memory_stats_dirty = true;
         let anchor = self.displayed_absolute_line(0);
         let now = Instant::now();
         let was_collapsed = self.command_folding.collapsed.contains(id);

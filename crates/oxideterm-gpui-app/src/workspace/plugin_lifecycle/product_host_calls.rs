@@ -91,6 +91,8 @@ impl WorkspaceApp {
                             }
                             self.prepare_modal_interaction_boundary(cx);
                             let mut form = super::super::NewConnectionForm::default();
+                            form.terminal_origin =
+                                oxideterm_gpui_connections::form_state::TerminalLaunchOrigin::Other;
                             form.name = host.name;
                             form.host = host.host;
                             form.port = host.port.to_string();
@@ -119,7 +121,13 @@ impl WorkspaceApp {
                     }
                     ("connections", "connect") => {
                         if let Some(connection_id) = string_arg(&effect.args, "connectionId") {
-                            self.open_saved_connection(connection_id, window, cx);
+                            self.open_saved_connection_with_sftp(
+                                connection_id,
+                                false,
+                                oxideterm_gpui_connections::form_state::TerminalLaunchOrigin::Other,
+                                window,
+                                cx,
+                            );
                         }
                     }
                     ("connections", "reconnect") => {

@@ -63,14 +63,17 @@ impl ConnectionCanvasView {
             .clone()
             .map(CanvasWindowRequest::NavigateSession)
             .or_else(|| non_ssh_id.clone().map(CanvasWindowRequest::FocusNonSsh));
-        let mut actions = div().py(px(4.0)).child(self.render_topology_menu_action(
-            LucideIcon::ExternalLink,
-            theme.accent,
-            frame.i18n.t("topology.menu.navigate_session"),
-            frame,
-            move |_| navigate.clone(),
-            cx,
-        ));
+        let mut actions = div().py(px(4.0));
+        if let Some(navigate) = navigate {
+            actions = actions.child(self.render_topology_menu_action(
+                LucideIcon::ExternalLink,
+                theme.accent,
+                frame.i18n.t("topology.menu.navigate_session"),
+                frame,
+                move |_| Some(navigate.clone()),
+                cx,
+            ));
+        }
 
         if let Some(node_id) = node_id.as_ref().filter(|_| is_connected) {
             actions = actions.child(self.render_topology_menu_action(
@@ -120,16 +123,6 @@ impl ConnectionCanvasView {
                     ));
                 }
             }
-        } else if is_connected {
-            // Non-SSH nodes previously show this inert row when connected.
-            actions = actions.child(self.render_topology_menu_action(
-                LucideIcon::Terminal,
-                MONITOR_EMERALD_DARK,
-                frame.i18n.t("topology.menu.new_terminal"),
-                frame,
-                |_| None,
-                cx,
-            ));
         }
 
         if let Some(request) = node_id
@@ -187,6 +180,8 @@ impl ConnectionCanvasView {
                 )
                 .child(
                     div()
+                        .w_full()
+                        .truncate()
                         .font_family(frame.mono_font.clone())
                         .text_size(px(10.0))
                         .text_color(rgb(theme.text_muted))

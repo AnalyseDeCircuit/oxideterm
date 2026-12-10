@@ -19,6 +19,7 @@ pub struct DomainBroker {
 
 struct ActiveDomainRequest {
     client_ref: ClientRef,
+    uses_node: bool,
     required_groups: Vec<ToolGroup>,
     cancellation: CancellationToken,
 }
@@ -45,6 +46,7 @@ pub struct DomainRequest {
     pub call: PublicToolCall,
     pub audit_context: Option<oxideterm_audit::AuditContext>,
     approval_mode: ClientApprovalMode,
+    approved_in_app: bool,
     response: oneshot::Sender<ToolEnvelope>,
     cancellation: CancellationToken,
 }
@@ -75,6 +77,10 @@ impl DomainRequest {
 
     pub fn requires_standard_approval(&self) -> bool {
         self.approval_mode == ClientApprovalMode::Standard
+    }
+
+    pub fn was_approved_in_app(&self) -> bool {
+        self.approved_in_app
     }
 
     /// Retargets a protocol-level alias while preserving the original response and cancellation.
@@ -130,6 +136,26 @@ impl DomainBroker {
         call: PublicToolCall,
         audit_context: Option<oxideterm_audit::AuditContext>,
     ) -> Result<ToolEnvelope, BrokerError> {
+        self.dispatch(
+            clients,
+            expected_approval_mode,
+            client_ref,
+            call,
+            audit_context,
+            false,
+        )
+        .await
+    }
+
+    pub(crate) async fn dispatch(
+        &self,
+        clients: &ClientRegistry,
+        expected_approval_mode: ClientApprovalMode,
+        client_ref: ClientRef,
+        call: PublicToolCall,
+        audit_context: Option<oxideterm_audit::AuditContext>,
+        approved_in_app: bool,
+    ) -> Result<ToolEnvelope, BrokerError> {
         let required_groups = std::iter::once(call.required_group())
             .chain(call.additional_required_groups().iter().copied())
             .collect::<Vec<_>>();
@@ -146,11 +172,18 @@ impl DomainBroker {
             DOMAIN_REQUEST_TIMEOUT
         };
         let (response, receiver) = oneshot::channel();
-        let cancellation = CancellationToken::new();
+        let cancellation = call
+            .checked_terminal_backend()
+            .map(CancellationToken::child_token)
+            .unwrap_or_default();
+        if cancellation.is_cancelled() {
+            return Err(BrokerError::AuthorizationChanged);
+        }
         let cancellation_guard = cancellation.clone().drop_guard();
         let active_request_guard = self.track_active_request(
             client_ref.clone(),
             required_groups.clone(),
+            call.uses_node_resources(),
             cancellation.clone(),
         );
         let authorized = clients.get(&client_ref).is_some_and(|client| {
@@ -169,6 +202,7 @@ impl DomainBroker {
                 call,
                 audit_context,
                 approval_mode: expected_approval_mode,
+                approved_in_app,
                 response,
                 cancellation,
             })))
@@ -189,7 +223,9 @@ impl DomainBroker {
 
     pub fn cancel_client_tool_group(&self, client_ref: &ClientRef, tool_group: ToolGroup) -> usize {
         self.cancel_matching_requests(|request| {
-            &request.client_ref == client_ref && request.required_groups.contains(&tool_group)
+            &request.client_ref == client_ref
+                && (request.required_groups.contains(&tool_group)
+                    || (tool_group == ToolGroup::NodeSession && request.uses_node))
         })
     }
 
@@ -201,6 +237,7 @@ impl DomainBroker {
         &self,
         client_ref: ClientRef,
         required_groups: Vec<ToolGroup>,
+        uses_node: bool,
         cancellation: CancellationToken,
     ) -> ActiveDomainRequestGuard {
         let request_id = Uuid::new_v4();
@@ -209,6 +246,7 @@ impl DomainBroker {
             ActiveDomainRequest {
                 client_ref,
                 required_groups,
+                uses_node,
                 cancellation,
             },
         );

@@ -522,7 +522,7 @@ fn keyboard_interactive_challenge_handles_competition_abandonment_expiry_and_can
 #[gpui::test]
 fn closing_form_cancels_entity_owned_picker_task(cx: &mut TestAppContext) {
     let entity = cx.new(ConnectionFlowEntity::new);
-    let (_path_tx, path_rx) = oneshot::channel::<Option<String>>();
+    let (_path_tx, path_rx) = oneshot::channel::<Result<Option<String>, String>>();
 
     entity.update(cx, |entity, cx| {
         entity
@@ -530,7 +530,7 @@ fn closing_form_cancels_entity_owned_picker_task(cx: &mut TestAppContext) {
             .replace_with_new_form(NewConnectionForm::default());
         assert!(entity.start_path_picker(
             NewConnectionField::KeyPath,
-            async move { path_rx.await.ok().flatten() },
+            async move { path_rx.await.unwrap_or(Ok(None)) },
             cx,
         ));
         assert!(entity.path_picker_task.is_some());
@@ -538,6 +538,47 @@ fn closing_form_cancels_entity_owned_picker_task(cx: &mut TestAppContext) {
         assert!(entity.begin_connection_form_exit(Duration::ZERO, cx));
         assert!(entity.path_picker_task.is_none());
         assert!(entity.form.form.is_none());
+    });
+}
+
+#[gpui::test]
+fn path_picker_surfaces_errors_and_applies_secondary_sftp_key(cx: &mut TestAppContext) {
+    let entity = cx.new(ConnectionFlowEntity::new);
+
+    entity.update(cx, |entity, cx| {
+        entity
+            .form
+            .replace_with_new_form(NewConnectionForm::default());
+        assert!(entity.start_path_picker(
+            NewConnectionField::KeyPath,
+            async { Err("No compatible file picker is available.".to_string()) },
+            cx,
+        ));
+    });
+    cx.run_until_parked();
+
+    entity.update(cx, |entity, cx| {
+        assert!(entity.path_picker_task.is_none());
+        let form = entity.form.form.as_ref().expect("open form");
+        assert_eq!(
+            form.error.as_deref(),
+            Some("No compatible file picker is available.")
+        );
+        assert!(entity.start_path_picker(
+            NewConnectionField::StandaloneSftpSecondaryKeyPath,
+            async { Ok(Some("/home/alice/.ssh/id_ed25519".to_string())) },
+            cx,
+        ));
+    });
+    cx.run_until_parked();
+
+    entity.read_with(cx, |entity, _| {
+        let form = entity.form.form.as_ref().expect("open form");
+        assert_eq!(
+            form.standalone_sftp_secondary.key_path,
+            "/home/alice/.ssh/id_ed25519"
+        );
+        assert_eq!(form.error, None);
     });
 }
 

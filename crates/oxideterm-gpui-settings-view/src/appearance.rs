@@ -217,7 +217,6 @@ pub fn settings_appearance_theme_preview(
     settings: &PersistedSettings,
     application_name: String,
     terminal_name: String,
-    description: String,
     i18n: &I18n,
     page: ThemePreviewPage,
     background: Option<AnyElement>,
@@ -300,11 +299,7 @@ pub fn settings_appearance_theme_preview(
                 .py(px(tokens.spacing.two))
                 .border_b_1()
                 .border_color(rgb(ui.border))
-                .flex()
-                .flex_col()
-                .gap(px(tokens.spacing.one))
-                .child(div().min_w_0().truncate().child(application_name))
-                .child(div().text_color(rgb(ui.text_muted)).child(description)),
+                .child(div().min_w_0().truncate().child(application_name)),
         )
         .child(
             div()

@@ -3,6 +3,90 @@
 Stable releases are listed newest first. The release workflow uses each versioned
 section as the detailed changelog attached to the corresponding GitHub Release.
 
+## 2.5.2
+
+### 中文
+
+OxideTerm 2.5.2 带来可复用 SSH 登录凭据、外部 MCP 终端借用与发现主机连接，以及空载与 GPU 离屏内存深度优化，同时补齐 SFTP 自动化工作流并集中修复多平台交互与兼容性问题。
+
+#### 🔐 SSH 凭据管理、终端历史与 SFTP 工作流
+
+- **可复用 SSH 登录凭据**：新增全局可复用的 SSH 登录凭据条目（支持密码与密钥引用），多个 SSH 主机可共享同一凭据并在更新时集中生效，同步保护加密导入导出与云同步边界（PR [#907](https://github.com/AnalyseDeCircuit/oxideterm/pull/907)）。
+- **无 Shell 集成时的 SSH 客户端命令历史回退**：**设置 → 终端 → 命令栏**新增默认关闭的 opt-in 开关，开启后在未安装远程 Shell Integration 的 SSH 会话中自动按主机记录客户端可见回显命令并提供仅插入式内联补全（检测到远程 Shell Integration 时自动优先让位）；内置主屏幕限定、密码/口令/PIN/OTP 提示抑制、屏幕可见回显（`ECHO=0`）校验与忽略前导空格等防护，且与命令标记、审计与 AI 上下文完全隔离（[#896](https://github.com/AnalyseDeCircuit/oxideterm/issues/896)）。
+- **SFTP 全局「连接 SSH 时自动打开」偏好与单连接三态覆盖**：**设置 → 文件传输**新增「连接 SSH 时默认自动打开 SFTP」开关（默认关闭），开启后新建与未单独覆盖的 SSH 连接在建立会话后按当前「SFTP 打开位置」（标签页或主侧栏）自动打开 SFTP；Connection Studio 同步升级单连接设置为「跟随全局 / 开启 / 关闭」三态并保持旧版配置兼容（[#912](https://github.com/AnalyseDeCircuit/oxideterm/issues/912)）。
+- **SFTP 侧边栏可选自动跟随 SSH 终端当前目录**：在 SFTP 侧边栏工具栏与 **设置 → 文件传输** 新增「跟随终端目录」开关（默认关闭）；开启后当绑定的 SSH 终端通过 OSC 7 / Shell 集成上报目录变化或在同节点切换终端窗格时，侧边栏在不抢占终端键盘焦点的前提下自动切换至对应目录，正在输入路径/过滤、打开弹窗/菜单、拖拽或侧边栏固定在其他节点时自动暂停跟随且不影响独立 SFTP 标签页（[#913](https://github.com/AnalyseDeCircuit/oxideterm/issues/913)）。
+
+#### 🤖 外部 MCP 控制与 AI / MCP 稳定性
+
+- **外部 MCP 支持查看已打开终端并连接发现主机**：在显式客户端授权范围内，支持外部编码 Agent 浏览与借用用户已打开的终端窗格、检索终端保留输出，并向受取消守卫保护的传输（本地 PTY / SSH / Telnet）发送经审批的输入；支持通过可取消操作连接动态发现主机，完整保留提供方认证、SSH 节点所有权与撤销/重连生命周期（PR [#910](https://github.com/AnalyseDeCircuit/oxideterm/pull/910)）。
+- **修复 Windows 下手动连接/刷新/断开本地 MCP Server 导致主线程崩溃**：将 `DesktopMcp` 的 `connect`、`refresh`、`disconnect`、`remove` 统一调度至 Tokio runtime 执行并安全处理取消状态，彻底解决在设置页手动操作本地 Stdio MCP Server 时触发 `there is no reactor running` 崩溃的问题（[#911](https://github.com/AnalyseDeCircuit/oxideterm/issues/911)）。
+- **修复 AI 侧边栏输入 `@` / `/` / `#` 补全确认后光标停留在符号后**：键盘 `Enter` / `Tab` 与鼠标点击确认补全后，同步将输入框光标移至补全内容的 UTF-16 末尾并刷新光标显示（[#920](https://github.com/AnalyseDeCircuit/oxideterm/issues/920)）。
+- **修复知识库 Markdown 预览代码块点击「运行」发生崩溃**：修复 `open_runbook_command` 在持有 `WorkspaceApp` 可变借用期间重入读取 `run_targets(cx)` 导致的 GPUI 实体借用 panic，同时为 Runbook 后台执行任务补齐丢弃即中止（`AbortOnDrop`）以便点击停止或关闭抽屉时立即终止子进程与 SSH 远端命令（[#873](https://github.com/AnalyseDeCircuit/oxideterm/discussions/873)）。
+
+#### ⚡ 内存深度优化与性能 HUD
+
+- **可折叠终端性能诊断 HUD 与去重内存显示**：将终端性能诊断浮层重构为可折叠的紧凑 HUD，并在 HUD 中展示去重后的终端真实内存占用。
+- **终端、GPU 离屏纹理与空载内存大幅压缩**：
+  - 关闭终端窗格或清空/缩减回滚历史时主动释放 GPU 图集纹理与外部行槽容量；未压缩内置字体改用只读段借用（零堆拷贝）；延迟初始化审计录屏协程、命令历史 SQLite 线程与 HTTP 客户端，并收紧 VTE 解析缓冲。
+  - GPUI Metal / wgpu 离屏滤镜与路径纹理改为按需拆分与干净帧即时回收，避免弹出 Toast / 弹窗遮罩或绘制路径后多张全屏离屏纹理长期驻留；实例缓冲起步大小从 `2 MiB` 降至 `256 KiB`，连续 4 帧低负载后自动缩容并限制空闲池上限。
+  - `oxideterm-i18n` 改为编译期静态排序表（运行期堆占用 0 B）；7.5 MB `MapleMono` 延后至首次打开终端时再解压；自动更新检查持久化 24 小时冷却，避免 24 小时内重启 8 秒后无条件拉起 TLS 与系统根证书栈；Public MCP 在零启用客户端时不提前绑定监听与投递协程；RAG 闲置清理改为按需唤醒，切离外观设置页即释放 3 个背景预览缓存。
+
+#### 🖼️ 壁纸渲染、外观与 Linux 龙芯兼容
+
+- **修复 4K 背景图（含静态 WebP）解码超预算无法加载**：将单帧静态 WebP 解码工作内存预估从 12× 修正为 4×，在模糊阶段前及时释放解码与缩放临时租约，并按当前缓存预算缩放目标尺寸，4K 背景图可稳定加载。
+- **龙芯 LoongArch64 发行包切换至 Deepin 25 `crimson`（glibc 2.38）基线**：消除 `GLIBC_2.39` 的 `pidfd` 符号绑定与 `libglib2.0-0t64` / `libasound2t64` 依赖不满足问题，同时覆盖 Deepin 25 与 Debian 13/Forky；并将内嵌 CLI 与更新助手纳入 glibc 2.38 打包校验。
+- **修复 Linux 精简窗口管理器（如 Fedora + i3）下新建连接点击“浏览”密钥文件无反应**：补全 `xdg-desktop-portal` 缺少 `FileChooser` 接口/后端（`UnknownMethod` / `UnknownInterface` / `UnknownObject` / `PortalError::NotFound` 等）时的回退判定；移除 `zenity --file-selection` 不支持的 `--ok-label` 参数（改用 `--title`）并在单个回退工具启动失败时继续尝试 `kdialog` / `yad`；新建连接表单不再静默吞掉文件选择器错误（并补齐独立 SFTP 副连接密钥/证书路径回填）（[#917](https://github.com/AnalyseDeCircuit/oxideterm/issues/917)）。
+- **界面与仪表盘细节打磨**：清理仪表盘连接菜单与独立 SFTP 生命周期边界；移除应用主题选择器和预览卡片中多余的背景/强调色描述副标题。
+- **修复三端原生文件选择对话框默认英文界面**：macOS 打包 `Info.plist` 补全全部 11 种语言的 `CFBundleLocalizations` 与 `CFBundleAllowMixedLocalizations`，使系统打开/保存面板与原生菜单跟随系统语言；Linux 去除 Portal 与 `zenity` / `kdialog` / `yad` 回退中硬编码的英文 `"Open File"` / `"Open Folder"` / `"Save File"` 标题；Windows 保存对话框去除硬编码英文 `"All files"` 筛选标签。
+- **修复 Windows / Linux 终端标签页无法使用 `Ctrl+W` 或自定义快捷键关闭标签页**：将 `app.closeTab` 的终端拦截策略调整为 `TerminalBehavior::Always`（与 `Ctrl+T` / `Ctrl+N` / `Ctrl+K` 保持一致），并在 `CloseTab` action 处理中阻止重复传播（[#919](https://github.com/AnalyseDeCircuit/oxideterm/issues/919)）。
+
+#### 👥 贡献者
+
+感谢以下外部贡献者参与本次更新：
+
+- @BilityLeu：新增可复用 SSH 登录凭据（PR [#907](https://github.com/AnalyseDeCircuit/oxideterm/pull/907)），以及外部 MCP 查看已打开终端与连接发现主机（PR [#910](https://github.com/AnalyseDeCircuit/oxideterm/pull/910)）。
+
+### English
+
+OxideTerm 2.5.2 introduces reusable SSH login credentials, External MCP open-terminal inspection and discovered-host connections, and deep idle and GPU offscreen memory reductions, alongside new SFTP workflow controls and cross-platform interaction and compatibility fixes.
+
+#### 🔐 SSH Credentials, Terminal History & SFTP Workflow
+
+- **Reusable SSH login credentials**: Added shared SSH login credentials that can be referenced across multiple SSH profiles and updated centrally, with full protection across encrypted imports/exports and Cloud Sync (PR [#907](https://github.com/AnalyseDeCircuit/oxideterm/pull/907)).
+- **Opt-in client-side SSH command history fallback without Shell Integration**: Added an opt-in toggle (off by default) under **Settings → Terminal → Command Bar** that records visibly echoed normal-screen SSH commands per host and offers insert-only inline autosuggestions when remote Shell Integration is absent (automatically yielding whenever Shell Integration is detected). Includes normal-screen-only gating, password/passphrase/PIN/OTP prompt suppression, visible screen-echo (`ECHO=0`) verification, leading-space exclusion, and full isolation from command marks, audit logs, and AI context ([#896](https://github.com/AnalyseDeCircuit/oxideterm/issues/896)).
+- **Global "Auto-open SFTP on SSH connect" preference with per-connection override**: Added a global toggle under **Settings → File Transfer** (off by default) so SSH connections automatically open SFTP in your chosen surface (tab or primary sidebar); Connection Studio upgrades the per-connection setting to a 3-state override (Follow Global / On / Off) while staying fully compatible with existing profiles ([#912](https://github.com/AnalyseDeCircuit/oxideterm/issues/912)).
+- **Optional automatic SFTP sidebar directory following for SSH terminals**: Added a "Follow terminal directory" toggle (off by default) in both the SFTP sidebar toolbar and **Settings → File Transfer**. When enabled, the embedded SFTP sidebar automatically follows directory updates reported by the bound SSH terminal via OSC 7 / Shell Integration (and active SSH pane switches on the same node) without stealing terminal keyboard focus, while suspending auto-follow during path/filter editing, dialogs, menus, drags, or when pinned to a different node, and leaving standalone SFTP tabs untouched ([#913](https://github.com/AnalyseDeCircuit/oxideterm/issues/913)).
+
+#### 🤖 External MCP Control & AI/MCP Stability
+
+- **Inspect open terminals and connect to discovered hosts via External MCP**: Within an explicit client scope, external coding agents can browse and borrow user-opened terminal panes, search retained output, and send approved input to transports with writer-side cancellation guards (local PTY, SSH, Telnet), as well as connect to discovered hosts through cancellable operations preserving provider auth, SSH ownership, and revocation lifecycles (PR [#910](https://github.com/AnalyseDeCircuit/oxideterm/pull/910)).
+- **Fixed main-thread crash when connecting/refreshing/disconnecting local MCP servers on Windows**: Dispatched `DesktopMcp` `connect`, `refresh`, `disconnect`, and `remove` onto the Tokio runtime with non-panicking join-error handling, fixing `there is no reactor running` panics when manually managing stdio MCP servers from Settings ([#911](https://github.com/AnalyseDeCircuit/oxideterm/issues/911)).
+- **Fixed AI sidebar caret staying after `@` / `/` / `#` on autocomplete acceptance**: Both keyboard (`Enter`/`Tab`) and mouse autocomplete acceptance now advance the composer IME caret to the UTF-16 end of the inserted token and refresh caret visibility ([#920](https://github.com/AnalyseDeCircuit/oxideterm/issues/920)).
+- **Fixed crash when clicking Run on Knowledge Base Markdown code blocks**: Released the `WorkspaceApp` handle before updating `KnowledgeWorkspaceView::open_runbook_command` so reading `run_targets(cx)` no longer triggers a re-entrant GPUI entity borrow panic, and added an `AbortOnDrop` guard to runbook tasks so stopping or closing the drawer cancels the Tokio task and child process immediately ([#873](https://github.com/AnalyseDeCircuit/oxideterm/discussions/873)).
+
+#### ⚡ Memory Optimization & Performance HUD
+
+- **Collapsible performance diagnostics HUD with deduplicated terminal memory**: Redesigned the terminal performance overlay as a collapsible HUD showing deduplicated terminal memory usage.
+- **Substantial terminal, GPU offscreen, and idle memory reductions**:
+  - Explicitly release GPU atlas render caches on pane close and shrink terminal scrollback outer slot capacity on purge/limit reduction; keep uncompressed bundled fonts borrowed from read-only rodata; defer audit recording workers, command-history SQLite threads, and HTTP client initialization; tighten VTE buffers.
+  - Split and immediately release GPUI Metal/wgpu offscreen filter and path textures so backdrop-only blurs (toasts/modals) allocate zero group textures and clean frames release offscreen targets instead of holding them indefinitely; lowered initial instance buffers from `2 MiB` to `256 KiB` with automatic shrinking after 4 quiet frames and bounded idle pooling.
+  - Switched `oxideterm-i18n` to compile-time sorted static tables (0 B runtime heap); deferred 7.5 MB `MapleMono` decompression until the first terminal opens; persisted a 24-hour cooldown for automatic update checks so restarts within 24h do not wake TLS/root-CA stacks at 8s; lazy-started the Public MCP HTTP listener and delivery tasks when zero enabled clients exist; parked RAG idle cleanup until first access and released all three `BackgroundPreview` caches when leaving Appearance settings.
+
+#### 🖼️ Backgrounds, UI Polish & Linux LoongArch64 Compatibility
+
+- **Fixed 4K background images (including static WebP) failing to load**: Lowered single-frame static WebP working-memory reservation from 12× to 4×, released decode/resize leases prior to blur, and scaled decode targets to the active cache byte limit so 4K stills load reliably within the 192 MiB budget.
+- **Switched LoongArch64 packages to a Deepin 25 `crimson` (glibc 2.38) baseline**: Eliminated `GLIBC_2.39` `pidfd` symbol bindings and `libglib2.0-0t64` / `libasound2t64` dependency mismatches across Deepin 25 and Debian 13/Forky, and extended glibc 2.38 verification to all shipped CLI and update helper ELFs.
+- **Fixed Browse key-file button appearing unresponsive on minimal Linux WMs (e.g. Fedora + i3)**: Extended `xdg-desktop-portal` fallback detection to cover missing `FileChooser` interfaces/backends (`UnknownMethod`, `UnknownInterface`, `UnknownObject`, `PortalError::NotFound`, `NoResponse`, and missing D-Bus addresses); replaced the unsupported `--ok-label` flag on `zenity --file-selection` with `--title` and continued across fallback pickers (`kdialog`, `yad`) on non-cancel failures; surfaced file-picker errors inline in the Connection Studio form instead of silently dropping them (and wired standalone SFTP secondary key/cert browse results) ([#917](https://github.com/AnalyseDeCircuit/oxideterm/issues/917)).
+- **Dashboard & Settings UI polish**: Cleaned up dashboard connection menus and standalone SFTP lifecycles; removed redundant background/accent description subtitles from application theme pickers and previews.
+- **Fixed native file dialogs defaulting to English across macOS, Linux, and Windows**: Declared all 11 supported languages in macOS `Info.plist` (`CFBundleLocalizations` + `CFBundleAllowMixedLocalizations`) so AppKit open/save panels and native menus follow the macOS system language; removed hardcoded English `"Open File"` / `"Open Folder"` / `"Save File"` titles from Linux portal and fallback pickers; replaced the hardcoded `"All files"` filter label in Windows save dialogs with neutral `"*.*"`.
+- **Fixed `Ctrl+W` and rebound Close Tab shortcuts not closing terminal tabs on Windows/Linux**: Updated `app.closeTab` to `TerminalBehavior::Always` (consistent with `Ctrl+T` / `Ctrl+N` / `Ctrl+K`) and stopped action propagation on `CloseTab` to prevent double-closing ([#919](https://github.com/AnalyseDeCircuit/oxideterm/issues/919)).
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @BilityLeu: Added reusable SSH login credentials (PR [#907](https://github.com/AnalyseDeCircuit/oxideterm/pull/907)) and External MCP open-terminal inspection and discovered-host connections (PR [#910](https://github.com/AnalyseDeCircuit/oxideterm/pull/910)).
+
 ## 2.5.1
 
 ### 中文

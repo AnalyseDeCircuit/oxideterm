@@ -959,6 +959,7 @@ fn connectable_group_paths_skips_tunnel_rows_and_covers_ancestors() {
 fn mosh_member(id: &str, name: &str, host: &str, group: &str) -> SaveMoshProfileRequest {
     SaveMoshProfileRequest {
         pre_connect_command: None,
+        default_project_directory: None,
         id: Some(id.to_owned()),
         name: name.to_owned(),
         group: Some(group.to_owned()),
@@ -986,6 +987,7 @@ fn mosh_member(id: &str, name: &str, host: &str, group: &str) -> SaveMoshProfile
 
 fn et_member(id: &str, name: &str, host: &str, group: &str) -> SaveEtProfileRequest {
     SaveEtProfileRequest {
+        default_project_directory: None,
         id: Some(id.to_owned()),
         name: name.to_owned(),
         group: Some(group.to_owned()),

@@ -77,6 +77,19 @@ async fn authenticate_with_interactive_signer<S: RusshSigner + Send>(
     }
 }
 
+#[derive(Debug)]
+enum AgentSignerError {
+    Send(russh::SendError),
+    EndpointUnavailable,
+    SignFailed(russh::keys::Error),
+}
+
+impl From<russh::SendError> for AgentSignerError {
+    fn from(error: russh::SendError) -> Self {
+        Self::Send(error)
+    }
+}
+
 /// Send-safe wrapper around russh's agent client.
 ///
 /// Tauri keeps the same wrapper because russh's blanket `Signer` impl for
@@ -84,12 +97,18 @@ async fn authenticate_with_interactive_signer<S: RusshSigner + Send>(
 /// is not general enough once the SSH connect flow is spawned onto a Send
 /// runtime. Native terminal startup has the same Send boundary, so keep the
 /// owned-key clone here instead of passing `AgentClient` directly.
+///
+/// Open a fresh agent connection for each signing request instead of reusing
+/// the identity-listing stream across keys: some SSH agents close the stream
+/// after listing identities, refusing a sign request, or completing one
+/// exchange, which would otherwise fail every subsequent identity locally on
+/// the closed socket.
 struct AgentSigner<'a> {
-    agent: &'a mut NativeAgentClient,
+    endpoint: &'a SshAgentEndpoint,
 }
 
 impl RusshSigner for AgentSigner<'_> {
-    type Error = AgentAuthError;
+    type Error = AgentSignerError;
 
     fn auth_sign(
         &mut self,
@@ -97,12 +116,16 @@ impl RusshSigner for AgentSigner<'_> {
         hash_alg: Option<HashAlg>,
         to_sign: Vec<u8>,
     ) -> impl std::future::Future<Output = Result<Vec<u8>, Self::Error>> + Send {
+        let endpoint = self.endpoint.clone();
         let key_owned = key.clone();
         async move {
-            self.agent
+            let mut agent = connect_agent_endpoint(&endpoint)
+                .await
+                .map_err(|_| AgentSignerError::EndpointUnavailable)?;
+            agent
                 .sign_request(&key_owned, hash_alg, to_sign)
                 .await
-                .map_err(Into::into)
+                .map_err(AgentSignerError::SignFailed)
         }
     }
 }

@@ -241,6 +241,7 @@ pub enum NewConnectionField {
     StandaloneSftpSecondaryUpstreamProxyUsername,
     StandaloneSftpSecondaryUpstreamProxyPassword,
     PostConnectCommand,
+    DefaultProjectDirectory,
     PreConnectCommand,
     ProxyCommand,
     Color,
@@ -907,7 +908,16 @@ pub enum ConnectionFormDrawer {
     StandaloneSftpSecondary,
 }
 
+/// An asynchronous launch retains the initiator even after its UI or plugin request returns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TerminalLaunchOrigin {
+    Manual,
+    #[default]
+    Other,
+}
+
 pub struct NewConnectionForm {
+    pub terminal_origin: TerminalLaunchOrigin,
     #[cfg(not(target_family = "wasm"))]
     pub discovery_origin: Option<oxideterm_discovery::DiscoveryOrigin>,
     #[cfg(not(target_family = "wasm"))]
@@ -982,6 +992,7 @@ pub struct NewConnectionForm {
     pub notes: String,
     pub sftp_initial_remote_path: String,
     pub post_connect_command: String,
+    pub default_project_directory: String,
     pub pre_connect_command: String,
     pub proxy_command_enabled: bool,
     pub proxy_command: FormSecret,
@@ -1049,7 +1060,7 @@ pub struct NewConnectionForm {
     pub keep_alive_count_max: u32,
     pub keep_alive_count_max_text: String,
     pub dedicated_new_terminal_connection: bool,
-    pub open_sftp_on_connect: bool,
+    pub sftp_on_connect_policy: form_model::ConnectionSftpOnConnectPolicy,
     pub ssh_channel_strategy: SshChannelStrategy,
     pub x11_forwarding: ConnectionX11ForwardingOptions,
     pub terminal: ConnectionTerminalOptions,
@@ -1504,6 +1515,7 @@ impl fmt::Debug for NewConnectionForm {
             .field("notes_present", &!self.notes.is_empty())
             .field("sftp_initial_remote_path", &self.sftp_initial_remote_path)
             .field("post_connect_command", &self.post_connect_command)
+            .field("default_project_directory", &self.default_project_directory)
             .field(
                 "pre_connect_command_configured",
                 &!self.pre_connect_command.is_empty(),
@@ -1630,6 +1642,7 @@ impl fmt::Debug for NewConnectionForm {
 impl Default for NewConnectionForm {
     fn default() -> Self {
         Self {
+            terminal_origin: TerminalLaunchOrigin::Manual,
             tunnel_target_host: String::new(),
             tunnel_target_port: String::new(),
             shared_credential_id: None,
@@ -1689,6 +1702,7 @@ impl Default for NewConnectionForm {
             notes: String::new(),
             sftp_initial_remote_path: String::new(),
             post_connect_command: String::new(),
+            default_project_directory: String::new(),
             pre_connect_command: String::new(),
             proxy_command_enabled: false,
             proxy_command: FormSecret::default(),
@@ -1747,7 +1761,7 @@ impl Default for NewConnectionForm {
             keep_alive_count_max: DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,
             keep_alive_count_max_text: DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX.to_string(),
             dedicated_new_terminal_connection: false,
-            open_sftp_on_connect: false,
+            sftp_on_connect_policy: Default::default(),
             ssh_channel_strategy: SshChannelStrategy::default(),
             x11_forwarding: ConnectionX11ForwardingOptions::default(),
             terminal: ConnectionTerminalOptions::default(),
@@ -1806,6 +1820,11 @@ impl Default for NewConnectionForm {
 }
 
 impl NewConnectionForm {
+    pub(crate) fn normalized_project_directory(&self) -> Option<String> {
+        let path = self.default_project_directory.trim();
+        (!path.is_empty()).then(|| path.to_owned())
+    }
+
     pub fn select_login_credential(&mut self, id: Option<String>) {
         if self.shared_credential_id == id {
             return;

@@ -222,9 +222,7 @@ fn main() {
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
         }
         app_icon::install_runtime_app_icon(startup_settings.appearance.app_icon);
-        if let Err(error) =
-            bundled_fonts::load_terminal_font_open_critical(&startup_settings, &cx.text_system())
-        {
+        if let Err(error) = bundled_fonts::load_ui_startup_fonts(&startup_settings, &cx.text_system()) {
             tracing::warn!(
                 error = %format!("{error:#}"),
                 "failed to load selected bundled terminal font; falling back to system fonts"

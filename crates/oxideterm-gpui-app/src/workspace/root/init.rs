@@ -384,10 +384,6 @@ impl WorkspaceApp {
                 workspace.enqueue_runtime_window_effect(*event, cx);
             },
         );
-        let public_mcp = public_mcp::PublicMcpWorkspaceBridge::start(
-            settings_store.path(),
-            forwarding_runtime.handle(),
-        );
         let (forwarding_worker_tx, forwarding_worker_rx) =
             delivery::ActiveDeliverySender::channel_with_wake(forwarding_delivery_wake);
         let forwarding = cx.new(|cx| {
@@ -516,6 +512,13 @@ impl WorkspaceApp {
             },
         );
         let sftp_transfer_manager = Arc::new(SftpTransferManager::new());
+        let public_mcp = public_mcp::PublicMcpWorkspaceBridge::start(
+            settings_store.path(),
+            forwarding_runtime.handle(),
+            node_router.clone(),
+            sftp_transfer_manager.clone(),
+            Arc::new(forwarding_service.clone()),
+        );
         sftp_transfer_manager.apply_settings(sftp_runtime_settings_from_settings(&settings));
         let background_transfer_observation =
             Self::observe_background_transfers(sftp_transfer_manager.clone(), cx);
@@ -1374,7 +1377,13 @@ impl WorkspaceApp {
     ) -> TerminalUiPreferences {
         // The large CJK fallback is terminal-only, so keep an empty workspace
         // lean and register it immediately before the first terminal is built.
-        let cjk_font_family = &self.settings_store.settings().terminal.cjk_font_family;
+        let settings = self.settings_store.settings();
+        if let Err(error) =
+            bundled_fonts::load_terminal_font_open_critical(settings, &cx.text_system())
+        {
+            tracing::warn!(%error, "failed to load selected bundled terminal font");
+        }
+        let cjk_font_family = &settings.terminal.cjk_font_family;
         if let Err(error) =
             bundled_fonts::load_terminal_cjk_fallback_regular(&cx.text_system(), cjk_font_family)
         {
@@ -1663,6 +1672,7 @@ impl WorkspaceApp {
             selection_requires_shift: terminal.selection_requires_shift,
             free_type_mode: terminal.free_type_mode,
             autosuggest_enabled: terminal.autosuggest.enabled,
+            ssh_client_side_history_fallback: terminal.autosuggest.ssh_client_side_history_fallback,
             backspace_sequence: terminal.backspace_sequence,
             delete_sequence: terminal.delete_sequence,
             bidi_enabled: terminal.unicode.bidi_enabled,
@@ -1675,6 +1685,48 @@ impl WorkspaceApp {
             command_history: SharedTerminalCommandHistory::default(),
             terminal_encoding: session_terminal_encoding(terminal.terminal_encoding),
             show_performance_overlay: terminal.show_fps_overlay,
+            performance_overlay_labels: TerminalPerformanceOverlayLabels {
+                tier_boost: self.i18n.t("terminal.performance_overlay.tier_boost"),
+                tier_normal: self.i18n.t("terminal.performance_overlay.tier_normal"),
+                tier_idle: self.i18n.t("terminal.performance_overlay.tier_idle"),
+                backend_local: self.i18n.t("terminal.performance_overlay.backend_local"),
+                backend_ssh: self.i18n.t("terminal.performance_overlay.backend_ssh"),
+                backend_telnet: self.i18n.t("terminal.performance_overlay.backend_telnet"),
+                backend_mosh: self.i18n.t("terminal.performance_overlay.backend_mosh"),
+                backend_et: self.i18n.t("terminal.performance_overlay.backend_et"),
+                backend_serial: self.i18n.t("terminal.performance_overlay.backend_serial"),
+                backend_ble: self.i18n.t("terminal.performance_overlay.backend_ble"),
+                backend_container: self
+                    .i18n
+                    .t("terminal.performance_overlay.backend_container"),
+                expand: self.i18n.t("terminal.performance_overlay.expand"),
+                collapse: self.i18n.t("terminal.performance_overlay.collapse"),
+                copy: self.i18n.t("terminal.performance_overlay.copy"),
+                copied: self.i18n.t("terminal.performance_overlay.copied"),
+                section_render: self.i18n.t("terminal.performance_overlay.section_render"),
+                section_input: self.i18n.t("terminal.performance_overlay.section_input"),
+                section_io: self.i18n.t("terminal.performance_overlay.section_io"),
+                section_activity: self.i18n.t("terminal.performance_overlay.section_activity"),
+                frame: self.i18n.t("terminal.performance_overlay.frame"),
+                snapshot: self.i18n.t("terminal.performance_overlay.snapshot"),
+                layout: self.i18n.t("terminal.performance_overlay.layout"),
+                paint: self.i18n.t("terminal.performance_overlay.paint"),
+                cache_hit: self.i18n.t("terminal.performance_overlay.cache_hit"),
+                scrollback: self.i18n.t("terminal.performance_overlay.scrollback"),
+                memory: self.i18n.t("terminal.performance_overlay.memory"),
+                writes_per_sec: self.i18n.t("terminal.performance_overlay.writes_per_sec"),
+                pending: self.i18n.t("terminal.performance_overlay.pending"),
+                drained: self.i18n.t("terminal.performance_overlay.drained"),
+                max_chunk: self.i18n.t("terminal.performance_overlay.max_chunk"),
+                drain: self.i18n.t("terminal.performance_overlay.drain"),
+                drain_p95: self.i18n.t("terminal.performance_overlay.drain_p95"),
+                processing: self.i18n.t("terminal.performance_overlay.processing"),
+                lock_wait: self.i18n.t("terminal.performance_overlay.lock_wait"),
+                scroll_snapshot: self.i18n.t("terminal.performance_overlay.scroll_snapshot"),
+                search: self.i18n.t("terminal.performance_overlay.search"),
+                image_prepare: self.i18n.t("terminal.performance_overlay.image_prepare"),
+                lines_unit: self.i18n.t("terminal.performance_overlay.lines_unit"),
+            },
             render_policy: self.render_policy,
             background: self.terminal_background_preferences(background_key).map(
                 |mut background| {

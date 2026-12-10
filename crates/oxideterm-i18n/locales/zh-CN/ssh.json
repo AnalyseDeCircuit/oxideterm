@@ -116,6 +116,8 @@
       "legacy_ssh_compatibility_hint": "默认关闭。仅为此连接启用较旧算法，例如 SHA-1 DH、CBC 加密和 SHA-1 MAC。",
       "save_connection": "保存连接以便将来使用",
       "save_connection_hint": "首次使用默认关闭，之后将记住您的选择。",
+      "default_project_directory": "默认项目目录",
+      "default_project_directory_placeholder": "/srv/app",
       "post_connect_command": "连接后执行",
       "post_connect_command_placeholder": "cd /srv/app",
       "post_connect_command_hint": "可选。交互式 Shell 打开后自动执行一次。",
@@ -221,6 +223,9 @@
       "save_and_connect": "保存并连接",
       "runtime_node_missing": "运行中的 SSH 节点已不可用",
       "open_sftp_on_connect": "连接时同时打开 SFTP 面板",
+      "open_sftp_on_connect_inherit": "跟随全局设置",
+      "open_sftp_on_connect_always": "始终打开",
+      "open_sftp_on_connect_never": "从不打开",
       "open_sftp_on_connect_hint": "为此连接打开终端时同时打开 SFTP 浏览器。按住 Ctrl 点击“连接”或“新建终端”可仅对本次强制打开。"
     },
     "auth": {

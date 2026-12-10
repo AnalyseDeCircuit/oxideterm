@@ -2495,6 +2495,7 @@ mod session_retention_tests {
                 ws.workspace_runtime.update(cx, |runtime, cx| {
                     runtime.queue_ssh_terminal_open(
                         runtime_entity::PendingSshTerminalOpen {
+                            origin: TerminalLaunchOrigin::Other,
                             node_id: node_c.clone(),
                             reconnect_session_id: Some(queued_session),
                             post_connect_command: None,

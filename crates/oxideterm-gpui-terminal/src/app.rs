@@ -662,6 +662,9 @@ pub struct TerminalPane {
     process_info_refresh_in_flight: bool,
     last_process_info_refresh_requested: Instant,
     render_stats: TerminalRenderStats,
+    performance_overlay_expanded: bool,
+    memory_stats_dirty: bool,
+    last_memory_sample_at: Option<Instant>,
     #[cfg(feature = "bench")]
     benchmark_performance_metrics_enabled: bool,
     #[cfg(feature = "bench")]
@@ -853,6 +856,63 @@ fn privilege_prompt_input_tracking_available(mode: TermMode) -> bool {
 
 fn shell_history_input_mode(mode: TermMode) -> bool {
     !mode.intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE | TermMode::FOCUS_IN_OUT)
+}
+
+fn ssh_history_secret_prompt(prompt: &str) -> bool {
+    let prompt = Zeroizing::new(prompt.trim_end().to_ascii_lowercase());
+    oxideterm_terminal::detect_terminal_privilege_prompt(&prompt).is_some()
+        || prompt
+            .split(|ch: char| !ch.is_alphanumeric())
+            .any(|word| matches!(word, "password" | "passphrase" | "pin" | "otp" | "totp"))
+        || prompt.contains("verification code")
+        || prompt.contains("one-time code")
+}
+
+fn ssh_history_input_echoed(snapshot: &TerminalSnapshot, input: &str) -> bool {
+    if snapshot.display_offset != 0 || input.is_empty() || input.starts_with([' ', '\t']) {
+        return false;
+    }
+    let Some(row) = snapshot.lines.get(snapshot.cursor_row) else {
+        return false;
+    };
+    if !row.active_input {
+        return false;
+    }
+    let mut first = snapshot.cursor_row;
+    while first > 0 && snapshot.lines[first - 1].wrapped {
+        first -= 1;
+    }
+    let mut line = Zeroizing::new(String::new());
+    for (index, row) in snapshot.lines[first..=snapshot.cursor_row]
+        .iter()
+        .enumerate()
+    {
+        let mut end = row.cells.len();
+        if first + index == snapshot.cursor_row {
+            end = snapshot.cursor_col.min(end);
+            // With a pending wrap the cursor stays on the last printed cell.
+            if end + 1 == row.cells.len() && row.cells[end].ch != ' ' {
+                end += 1;
+            }
+        }
+        let mut column = 0;
+        while column < end {
+            let cell = &row.cells[column];
+            line.push(cell.ch);
+            line.push_str(cell.zerowidth());
+            column += if cell.wide { 2 } else { 1 };
+        }
+    }
+    let Some(prompt) = line.strip_suffix(input) else {
+        return false;
+    };
+    if ssh_history_secret_prompt(prompt) {
+        return false;
+    }
+    // Some challenges place the answer on a line of its own.
+    !prompt.trim().is_empty()
+        || first == 0
+        || !ssh_history_secret_prompt(&Zeroizing::new(snapshot.lines[first - 1].text()))
 }
 
 fn take_snapshot_line_id(next_line_id: &mut u64) -> u64 {
@@ -1539,6 +1599,9 @@ impl TerminalPane {
                 .checked_sub(ACTIVE_PROCESS_INFO_REFRESH_INTERVAL)
                 .unwrap_or_else(Instant::now),
             render_stats: TerminalRenderStats::default(),
+            performance_overlay_expanded: false,
+            memory_stats_dirty: true,
+            last_memory_sample_at: None,
             #[cfg(feature = "bench")]
             benchmark_performance_metrics_enabled: false,
             #[cfg(feature = "bench")]
@@ -1588,6 +1651,19 @@ impl TerminalPane {
             _subscriptions: vec![focus_in, focus_out, window_activation, window_visibility],
         };
         pane.sync_terminal_output_events_enabled();
+        cx.on_release(|pane, cx| {
+            // Drop any remaining atlas textures if the pane entity is released
+            // without first transitioning through hidden-tab suspension.
+            let images = pane.suspend_render_caches();
+            if !images.is_empty() {
+                cx.defer(move |cx| {
+                    for image in images {
+                        cx.drop_image(image, None);
+                    }
+                });
+            }
+        })
+        .detach();
         Ok(pane)
     }
 
@@ -1665,6 +1741,17 @@ impl TerminalPane {
         self.render_cache_visible
     }
 
+    fn suspend_render_caches(&mut self) -> Vec<Arc<gpui::RenderImage>> {
+        // Protocol pixels and animation clocks survive; display resources can be rebuilt.
+        self.layout_cache.borrow_mut().clear();
+        let mut images = self.image_cache.suspend();
+        images.extend(self.background_image_cache.suspend());
+        if !images.is_empty() {
+            self.memory_stats_dirty = true;
+        }
+        images
+    }
+
     pub fn set_render_cache_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.render_cache_visible == visible {
             return;
@@ -1673,15 +1760,15 @@ impl TerminalPane {
         if visible {
             cx.notify();
         } else {
-            // Protocol pixels and animation clocks survive; display resources can be rebuilt.
-            self.layout_cache.borrow_mut().clear();
-            let images = self.image_cache.suspend();
-            // Defer until the current window is back in App.windows too.
-            cx.defer(move |cx| {
-                for image in images {
-                    cx.drop_image(image, None);
-                }
-            });
+            let images = self.suspend_render_caches();
+            if !images.is_empty() {
+                // Defer until the current window is back in App.windows too.
+                cx.defer(move |cx| {
+                    for image in images {
+                        cx.drop_image(image, None);
+                    }
+                });
+            }
         }
     }
 
@@ -1983,6 +2070,12 @@ impl TerminalPane {
         cx.notify();
     }
 
+    fn ssh_client_side_history_fallback_active(&self) -> bool {
+        self.session_kind == TerminalSessionKind::SshPty
+            && self.preferences.ssh_client_side_history_fallback
+            && !self.shell_integration_status.detected
+    }
+
     fn history_input_available(&self, mode: TermMode) -> bool {
         // Serial and BLE consoles share runtime options; an opaque send or
         // display mode cannot be reconstructed as history text input.
@@ -2010,13 +2103,16 @@ impl TerminalPane {
             {
                 !self.shell_integration_status.detected || self.autosuggest_prompt_active
             }
-            None => self.autosuggest_prompt_active,
+            None => {
+                self.autosuggest_prompt_active || self.ssh_client_side_history_fallback_active()
+            }
         };
         prompt_available
             && shell_history_input_mode(mode)
             && !self.modem_prompt_active
             && self.modem_transfer.is_none()
             && !self.trzsz_prompt_active
+            && self.privilege_prompt_inline_hint.is_none()
             && !self.ai_waiting_for_secret()
     }
 
@@ -2030,6 +2126,7 @@ impl TerminalPane {
             || (self.input_tracker.recovered_from_screen && self.autosuggest_input_start.is_none())
             || (!self.autosuggest_prompt_active
                 && !self.is_serial_transport()
+                && !self.ssh_client_side_history_fallback_active()
                 && !matches!(
                     self.session_kind,
                     TerminalSessionKind::Telnet
@@ -2055,6 +2152,11 @@ impl TerminalPane {
         };
         if !self.history_input_available(mode)
             || !self.terminal_accepts_input_with_interactive_state(terminal_interactive)
+        {
+            return Vec::new();
+        }
+        if self.ssh_client_side_history_fallback_active()
+            && !ssh_history_input_echoed(&self.snapshot, &self.input_tracker.value)
         {
             return Vec::new();
         }
@@ -2113,6 +2215,15 @@ impl TerminalPane {
     ) -> bool {
         if self.input_tracker.untracked {
             return false;
+        }
+        if self.ssh_client_side_history_fallback_active() {
+            let terminal = self.terminal.lock();
+            if command.chars().any(char::is_control)
+                || !self.history_input_available(terminal.mode())
+                || !ssh_history_input_echoed(&terminal.snapshot(), &self.input_tracker.value)
+            {
+                return false;
+            }
         }
         let state = self.input_tracker.state();
         if self.input_tracker.recovered_from_screen {
@@ -2290,7 +2401,16 @@ impl TerminalPane {
         self.clear_terminal_hover(cx);
         let mut preferences = preferences;
         self.preference_overrides.apply_to(&mut preferences);
-        if self.preferences.autosuggest_enabled != preferences.autosuggest_enabled {
+        let fallback_changed = self.session_kind == TerminalSessionKind::SshPty
+            && !self.shell_integration_status.detected
+            && self.preferences.ssh_client_side_history_fallback
+                != preferences.ssh_client_side_history_fallback;
+        if fallback_changed {
+            self.input_tracker.reset();
+        }
+        if fallback_changed
+            || self.preferences.autosuggest_enabled != preferences.autosuggest_enabled
+        {
             self.autosuggest_selected_index = None;
             self.autosuggest_dismissed_query = None;
         }
@@ -2366,10 +2486,17 @@ impl TerminalPane {
         self.settings = next_settings;
         self.apply_theme_transition(preferences.theme.clone(), cx);
         self.command_history = preferences.command_history.clone();
+        let image_budget_changed = self.preferences.render_policy.image_cache_bytes
+            != preferences.render_policy.image_cache_bytes;
+        let overlay_enabled_now =
+            !self.preferences.show_performance_overlay && preferences.show_performance_overlay;
         self.image_cache
             .set_byte_limit(preferences.render_policy.image_cache_bytes);
         self.background_image_cache
             .set_byte_limit(preferences.render_policy.image_cache_bytes);
+        if image_budget_changed || overlay_enabled_now {
+            self.memory_stats_dirty = true;
+        }
         self.preferences = preferences;
         self.refresh_paste_editor(cx);
         // Font resolution is stable across output frames and changes only with typography
@@ -3124,6 +3251,7 @@ impl TerminalPane {
     fn mark_terminal_content_changed(&mut self, cx: &mut Context<Self>) {
         self.clear_terminal_interactions(cx);
         self.selection_highlight_cache = None;
+        self.memory_stats_dirty = true;
         self.terminal_content_revision = self.terminal_content_revision.wrapping_add(1).max(1);
         self.search_cache = None;
         self.schedule_search_refresh(cx);
@@ -4090,7 +4218,7 @@ impl TerminalPane {
             EDITOR_INTEGRATION_HEARTBEAT_TIMEOUT
                 .saturating_sub(now.saturating_duration_since(integration.last_seen))
         });
-        terminal_maintenance_interval(
+        let base_interval = terminal_maintenance_interval(
             !self.terminal_exited && (self.last_pty_resize.is_none() || ssh_still_connecting),
             self.last_drain_budget_exhausted,
             if self.session_kind == TerminalSessionKind::SshPty {
@@ -4104,7 +4232,25 @@ impl TerminalPane {
             pending_cwd_remaining,
             editor_expiry_remaining,
             pending_output_flush_delay,
-        )
+        );
+        // When a visible diagnostics HUD has a pending memory sample inside the 500 ms
+        // throttle window or after a contended lock, schedule one bounded wakeup so idle
+        // bursts never leave stale memory numbers behind.
+        let memory_refresh_remaining = (self.preferences.show_performance_overlay
+            && self.render_cache_visible
+            && self.memory_stats_dirty)
+            .then(|| {
+                self.last_memory_sample_at
+                    .map_or(Duration::from_millis(50), |last| {
+                        Duration::from_millis(500)
+                            .saturating_sub(now.saturating_duration_since(last))
+                            .max(Duration::from_millis(50))
+                    })
+            });
+        match (base_interval, memory_refresh_remaining) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     pub(super) fn wake_terminal_scheduler(&self) {
@@ -4299,7 +4445,11 @@ impl TerminalPane {
         } else {
             self.render_stats.drain_p95_micros
         };
+        if report.changed || report.drained_bytes > 0 {
+            self.memory_stats_dirty = true;
+        }
         let latency_percentiles = terminal_latency_percentiles(&self.input_latency_samples_micros);
+        let sampled_memory_bytes = self.try_sample_memory_if_due(now, false);
         Self::apply_render_stats_sample(
             &mut self.render_stats,
             tier,
@@ -4307,6 +4457,91 @@ impl TerminalPane {
             drain_p95_micros,
             latency_percentiles,
             published_writes_per_sec,
+            sampled_memory_bytes,
+        )
+    }
+
+    /// Samples terminal memory when dirty and outside the 500 ms throttle window.
+    /// Contended locks keep the dirty flag set so the next tick or paint retries
+    /// immediately without scheduling a self-triggered redraw loop.
+    fn try_sample_memory_if_due(&mut self, now: Instant, force: bool) -> Option<usize> {
+        if !self.preferences.show_performance_overlay {
+            return None;
+        }
+        if !force && !self.memory_stats_dirty && self.render_stats.memory_bytes > 0 {
+            return None;
+        }
+        if !force
+            && self.last_memory_sample_at.is_some_and(|last| {
+                now.saturating_duration_since(last) < Duration::from_millis(500)
+            })
+        {
+            return None;
+        }
+        let sampled = self.sample_terminal_memory_bytes()?;
+        self.memory_stats_dirty = false;
+        self.last_memory_sample_at = Some(now);
+        Some(sampled)
+    }
+
+    pub(super) fn refresh_terminal_memory_stats_if_due(&mut self, now: Instant, force: bool) {
+        if let Some(sampled) = self.try_sample_memory_if_due(now, force) {
+            self.render_stats.memory_bytes = sampled;
+        }
+    }
+
+    pub(super) fn sample_terminal_memory_bytes(&self) -> Option<usize> {
+        let mut seen_image_buffers = std::collections::HashSet::new();
+        let backend_bytes = self
+            .terminal
+            .try_lock()
+            .and_then(|t| t.try_memory_bytes_into(&mut seen_image_buffers))?;
+        let mut seen_cell_buffers = std::collections::HashSet::new();
+        let mut snapshot_bytes = 0usize;
+        let mut retained_image_bytes = 0usize;
+        let snapshots = [
+            Some(&self.snapshot),
+            self.command_folding.snapshot(),
+            self.smooth_scroll_snapshot_cache
+                .as_ref()
+                .map(|cache| &cache.snapshot),
+        ];
+        for snapshot in snapshots.into_iter().flatten() {
+            snapshot_bytes = snapshot_bytes.saturating_add(
+                snapshot.lines.capacity() * std::mem::size_of::<oxideterm_terminal::TerminalRow>(),
+            );
+            for row in &snapshot.lines {
+                // Share-deduplicate Arc<Vec<TerminalCell>> across primary, folded, and smooth-scroll snapshots.
+                let ptr = Arc::as_ptr(&row.cells) as usize;
+                if seen_cell_buffers.insert(ptr) {
+                    snapshot_bytes = snapshot_bytes.saturating_add(
+                        row.cells.capacity()
+                            * std::mem::size_of::<oxideterm_terminal::TerminalCell>(),
+                    );
+                }
+            }
+            for image in &snapshot.images {
+                if let Some(data) = &image.data {
+                    retained_image_bytes = retained_image_bytes.saturating_add(
+                        oxideterm_terminal::terminal_image_data_bytes(
+                            data,
+                            &mut seen_image_buffers,
+                        ),
+                    );
+                }
+            }
+        }
+        // Include source image payloads still retained by the render cache after
+        // backend deletion, without double-counting shared RGBA buffers.
+        for source in self.image_cache.retained_source_images() {
+            retained_image_bytes = retained_image_bytes.saturating_add(
+                oxideterm_terminal::terminal_image_data_bytes(source, &mut seen_image_buffers),
+            );
+        }
+        Some(
+            backend_bytes
+                .saturating_add(snapshot_bytes)
+                .saturating_add(retained_image_bytes),
         )
     }
 
@@ -4317,6 +4552,7 @@ impl TerminalPane {
         drain_p95_micros: u64,
         latency_percentiles: (u64, u64, u64),
         published_writes_per_sec: Option<u32>,
+        sampled_memory_bytes: Option<usize>,
     ) -> bool {
         let previous_stats = *stats;
         stats.tier = tier;
@@ -4338,6 +4574,9 @@ impl TerminalPane {
         stats.input_latency_p99_micros = latency_percentiles.2;
         if let Some(writes_per_sec) = published_writes_per_sec {
             stats.writes_per_sec = writes_per_sec;
+        }
+        if let Some(memory_bytes) = sampled_memory_bytes {
+            stats.memory_bytes = memory_bytes;
         }
         // The diagnostics overlay must never create a redraw loop merely to observe itself.
         *stats != previous_stats
@@ -4643,7 +4882,9 @@ impl TerminalPane {
                     }
                     _ => None,
                 };
-                if event.kind == oxideterm_terminal::ShellIntegrationEventKind::PromptStart {
+                if self.ssh_client_side_history_fallback_active()
+                    || event.kind == oxideterm_terminal::ShellIntegrationEventKind::PromptStart
+                {
                     self.input_tracker.reset();
                     self.autosuggest_selected_index = None;
                     self.autosuggest_dismissed_query = None;
@@ -4776,6 +5017,11 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::CwdChanged { cwd, host } => {
+                // Shells can repeat OSC 7 at every prompt without changing directories.
+                let changed = self.cwd.as_deref() != Some(cwd.as_str())
+                    || self.cwd_host != host
+                    || self.cwd_source != Some(TerminalWorkingDirectorySource::ShellIntegration)
+                    || self.pending_cwd.is_some();
                 self.cwd = Some(cwd);
                 self.cwd_source = Some(TerminalWorkingDirectorySource::ShellIntegration);
                 // OSC 7 is also emitted by inline TUIs. It must not override a known
@@ -4795,7 +5041,9 @@ impl TerminalPane {
                 self.cwd_shell_integration_status = TerminalCwdShellIntegrationStatus::Active;
                 self.pending_cwd = None;
                 self.cwd_host = host;
-                cx.emit(TerminalPaneEvent::CurrentDirectoryChanged);
+                if changed {
+                    cx.emit(TerminalPaneEvent::CurrentDirectoryChanged);
+                }
                 TerminalEventEffect::notify()
             }
             TerminalEvent::ClipboardStore(text) => {
@@ -5092,7 +5340,7 @@ impl TerminalPane {
         &mut self,
         bytes: &[u8],
         _cx: &mut Context<Self>,
-    ) -> Option<String> {
+    ) -> Option<Zeroizing<String>> {
         if !self.history_input_available(self.terminal.lock().mode()) {
             self.input_tracker.reset();
             self.autosuggest_prompt_active = false;
@@ -5100,25 +5348,32 @@ impl TerminalPane {
             self.autosuggest_dismissed_query = None;
             return None;
         }
-        let previous_state = self.input_tracker.state();
+        let previous_value = Zeroizing::new(self.input_tracker.value.clone());
+        let previous_cursor = self.input_tracker.cursor_index;
         let command = self.input_tracker.apply_bytes(bytes);
         // History navigation and completion invalidate the reconstructed command,
         // but Enter still transfers input ownership away from the shell prompt.
         if bytes.contains(&b'\r') || bytes.contains(&b'\n') {
             self.autosuggest_prompt_active = false;
         }
-        let next_state = self.input_tracker.state();
-        if next_state != previous_state {
+        if self.input_tracker.value != *previous_value
+            || self.input_tracker.cursor_index != previous_cursor
+        {
             self.autosuggest_scroll.scroll_to_top_of_item(0);
             self.autosuggest_selected_index = None;
             self.autosuggest_dismissed_query = None;
         }
-        let command = command?;
+        let command = Zeroizing::new(command?);
         self.autosuggest_prompt_active = false;
+        let fallback = self.ssh_client_side_history_fallback_active();
+        if fallback && !ssh_history_input_echoed(&self.terminal.lock().snapshot(), &command) {
+            return None;
+        }
         self.command_fact_ledger
             .record_runtime_autosuggest_command(&command);
         self.command_history.record(&command);
-        Some(command)
+        // A fallback entry belongs only to history, not directory tracking, marks, audit or AI.
+        (!fallback).then_some(command)
     }
 
     fn observe_current_directory_submitted_command(

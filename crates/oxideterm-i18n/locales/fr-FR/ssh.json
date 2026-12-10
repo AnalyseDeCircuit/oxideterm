@@ -171,6 +171,8 @@
       "gssapi_server_identity_hint": "Laissez vide pour utiliser host/<hôte SSH>. Indiquez l’identité complète via un alias ou un répartiteur de charge.",
       "gssapi_delegate_credentials": "Déléguer les identifiants Kerberos à ce serveur",
       "gssapi_delegation_warning": "Déléguez uniquement à un serveur de confiance. L’hôte distant peut utiliser les identifiants délégués pour accéder à d’autres services Kerberos.",
+      "default_project_directory": "Répertoire de projet par défaut",
+      "default_project_directory_placeholder": "/srv/app",
       "post_connect_command": "Exécuter après la connexion",
       "post_connect_command_hint": "Facultatif. S’exécute une fois après l’ouverture du shell interactif.",
       "pre_connect_command": "Exécuter avant la connexion (sur cet appareil uniquement)",
@@ -221,6 +223,9 @@
       "save_and_connect": "Enregistrer et se connecter",
       "runtime_node_missing": "Le nœud SSH en cours n’est plus disponible",
       "open_sftp_on_connect": "Ouvrir le panneau SFTP avec la connexion",
+      "open_sftp_on_connect_inherit": "Utiliser le réglage global",
+      "open_sftp_on_connect_always": "Toujours",
+      "open_sftp_on_connect_never": "Jamais",
       "open_sftp_on_connect_hint": "Ouvre l'explorateur SFTP lorsqu'un terminal de cette connexion est ouvert. Ctrl-clic sur « Connexion » ou « Nouveau terminal » pour le forcer une fois."
     },
     "auth": {

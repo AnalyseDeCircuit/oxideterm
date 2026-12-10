@@ -821,6 +821,39 @@ impl ConnectionFormView {
                     ));
                 }
             }
+            NewConnectionSelect::SftpOnConnect => {
+                use crate::form_model::ConnectionSftpOnConnectPolicy::{
+                    Disabled, Enabled, Inherit,
+                };
+                let selected = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .map(|form| form.sftp_on_connect_policy)
+                    .unwrap_or_default();
+                for policy in [Inherit, Enabled, Disabled] {
+                    popup = popup.child(select_option_action(
+                        select_option(
+                            &self.tokens,
+                            self.sftp_on_connect_label(policy),
+                            selected == policy,
+                        ),
+                        false,
+                        false,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.close_new_connection_select(cx);
+                            this.update_connection_form_state(cx, |state| {
+                                if let Some(form) = state.form.as_mut() {
+                                    form.sftp_on_connect_policy = policy;
+                                    form.error = None;
+                                }
+                            });
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ));
+                }
+            }
             NewConnectionSelect::TerminalSessionLogPolicy => {
                 let selected = self
                     .connection_form_state(cx)

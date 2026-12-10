@@ -23,6 +23,7 @@ impl WorkspaceApp {
                 .open_saved_connection_with_sftp(
                     &connection_id,
                     open_sftp_on_connect_override,
+                    TerminalLaunchOrigin::Manual,
                     window,
                     cx,
                 ),

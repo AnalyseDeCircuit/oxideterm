@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# install-linux-loong64-deps.sh — Install Debian multiarch cross-compilation
-# toolchain and loong64 system libraries on an x86_64 Debian testing (forky)
-# container for OxideTerm LoongArch64 New World release builds.
+# install-linux-loong64-deps.sh — Install Deepin 25 (crimson) multiarch
+# cross-compilation toolchain and loong64 system libraries on an x86_64
+# Deepin crimson container (glibc 2.38 New World baseline) for OxideTerm
+# LoongArch64 release builds.
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -72,8 +73,32 @@ fi
 
 echo "Installing host packages: ${HOST_PACKAGES[*]}"
 echo "Installing loong64 target packages: ${TARGET_PACKAGES[*]}"
-"${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" install -y --no-install-recommends \
+# Deepin crimson's Multi-Arch: same amd64/loong64 packages can carry differing
+# changelog.gz timestamps (e.g. linux-libc-dev), which official Debian Docker
+# images avoid via path-exclude. Skip /usr/share/doc/* on this ephemeral build
+# container without relaxing real header/library overwrite checks.
+"${SUDO[@]}" apt-get "${APT_GET_OPTIONS[@]}" \
+  -o Dpkg::Options::="--path-exclude=/usr/share/doc/*" \
+  install -y --no-install-recommends \
   "${HOST_PACKAGES[@]}" \
   "${TARGET_PACKAGES[@]}"
+
+# Fail fast if the target sysroot silently drifted past the glibc 2.38 baseline
+# or if the cross-linker cannot produce a valid LP64D loong64 binary.
+dpkg-query -W -f='${Package}:${Architecture} ${Version}\n' \
+  libc6:loong64 libglib2.0-0:loong64 libasound2:loong64
+LIBC_VERSION="$(dpkg-query -W -f='${Version}' libc6:loong64)"
+if dpkg --compare-versions "${LIBC_VERSION}" ge "2.39~"; then
+  echo "error: libc6:loong64 ${LIBC_VERSION} exceeds the supported 2.38 baseline" >&2
+  exit 1
+fi
+PKG_CONFIG_ALLOW_CROSS=1 \
+  PKG_CONFIG_LIBDIR="/usr/lib/loongarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig" \
+  pkg-config --modversion gstreamer-1.0 gstreamer-video-1.0 dbus-1 xcb xkbcommon-x11 krb5-gssapi
+PROBE_DIR="$(mktemp -d)"
+trap 'rm -rf "${PROBE_DIR}"' EXIT
+printf 'int main(void) { return 0; }\n' > "${PROBE_DIR}/probe.c"
+loongarch64-linux-gnu-gcc "${PROBE_DIR}/probe.c" -o "${PROBE_DIR}/probe"
+file "${PROBE_DIR}/probe"
 
 echo "::endgroup::"

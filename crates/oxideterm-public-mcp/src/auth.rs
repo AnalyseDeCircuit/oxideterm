@@ -144,6 +144,7 @@ pub struct ClientProjection {
     pub label: String,
     pub enabled: bool,
     pub approval_mode: ClientApprovalMode,
+    pub include_user_terminals: bool,
     pub tool_groups: BTreeSet<ToolGroup>,
 }
 
@@ -212,6 +213,8 @@ struct PersistedClientRecord {
     enabled: bool,
     #[serde(default)]
     approval_mode: ClientApprovalMode,
+    #[serde(default)]
+    include_user_terminals: bool,
     tool_groups: BTreeSet<ToolGroup>,
     credential_digest: String,
 }
@@ -250,6 +253,7 @@ impl ClientRegistry {
                             label: record.label,
                             enabled: record.enabled,
                             approval_mode: record.approval_mode,
+                            include_user_terminals: record.include_user_terminals,
                             tool_groups,
                         },
                         credential_digest: decode_digest(&record.credential_digest)?,
@@ -269,6 +273,7 @@ impl ClientRegistry {
         &self,
         label: impl Into<String>,
         approval_mode: ClientApprovalMode,
+        include_user_terminals: bool,
         tool_groups: impl IntoIterator<Item = ToolGroup>,
     ) -> Result<RegisteredClient, ClientRegistryError> {
         let mut credential_text = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
@@ -283,6 +288,7 @@ impl ClientRegistry {
             label: label.into(),
             enabled: true,
             approval_mode,
+            include_user_terminals,
             tool_groups,
         };
         let mut state = self.state.write();
@@ -383,6 +389,26 @@ impl ClientRegistry {
         Ok(())
     }
 
+    pub fn set_include_user_terminals(
+        &self,
+        client_ref: &ClientRef,
+        include: bool,
+    ) -> Result<(), ClientRegistryError> {
+        let mut state = self.state.write();
+        let index = state
+            .clients
+            .iter()
+            .position(|record| &record.projection.client_ref == client_ref)
+            .ok_or(ClientRegistryError::NotFound)?;
+        let previous = state.clients[index].projection.include_user_terminals;
+        state.clients[index].projection.include_user_terminals = include;
+        if let Err(error) = self.persist(&state) {
+            state.clients[index].projection.include_user_terminals = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub fn set_enabled(
         &self,
         client_ref: &ClientRef,
@@ -468,6 +494,7 @@ impl ClientRegistry {
                     label: record.projection.label.clone(),
                     enabled: record.projection.enabled,
                     approval_mode: record.projection.approval_mode,
+                    include_user_terminals: record.projection.include_user_terminals,
                     tool_groups: record.projection.tool_groups.clone(),
                     credential_digest: encode_digest(&record.credential_digest),
                 })
@@ -513,8 +540,9 @@ mod tests {
         let registered = registry
             .register(
                 "integration client",
-                ClientApprovalMode::Standard,
-                [ToolGroup::Basic],
+                ClientApprovalMode::Unattended,
+                true,
+                [ToolGroup::TerminalObserve, ToolGroup::TerminalInput],
             )
             .expect("register client");
         let credential = Zeroizing::new(registered.credential.expose().to_owned());
@@ -534,6 +562,35 @@ mod tests {
             .authenticate_bearer(&authorization)
             .expect("authenticate persisted digest");
         assert_eq!(authenticated.client_ref, registered.projection.client_ref);
+        assert!(authenticated.include_user_terminals);
+
+        reopened
+            .set_include_user_terminals(&authenticated.client_ref, false)
+            .expect("narrow terminal scope");
+        let narrowed = ClientRegistry::open(&registry_path)
+            .unwrap()
+            .authenticate_bearer(&authorization)
+            .unwrap();
+        assert!(!narrowed.include_user_terminals);
+        assert_eq!(narrowed.tool_groups, authenticated.tool_groups);
+
+        let mut previous_format = persisted_json;
+        previous_format["clients"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("include_user_terminals");
+        fs::write(
+            &registry_path,
+            serde_json::to_vec(&previous_format).unwrap(),
+        )
+        .unwrap();
+        let upgraded = ClientRegistry::open(&registry_path)
+            .unwrap()
+            .authenticate_bearer(&authorization)
+            .unwrap();
+        assert!(!upgraded.include_user_terminals);
+        assert_eq!(upgraded.approval_mode, ClientApprovalMode::Unattended);
+        assert!(upgraded.tool_groups.contains(&ToolGroup::TerminalInput));
 
         let legacy_client_ref = ClientRef::new();
         let legacy_token = Zeroizing::new("legacy-high-entropy-test-token".to_owned());

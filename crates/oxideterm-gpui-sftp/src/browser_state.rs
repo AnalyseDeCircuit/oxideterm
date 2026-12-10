@@ -46,19 +46,24 @@ impl SftpWorkspaceEntity {
     }
 
     pub fn apply_local_path(&mut self, path: String) -> Result<usize, String> {
+        let listing = self.local_host.list(&path);
+        let outcome = listing.as_ref().map(Vec::len).map_err(ToString::to_string);
+        let files = local_files_or_error(&path, listing);
+        self.apply_local_listing(path, files);
+        outcome
+    }
+
+    pub(crate) fn apply_local_listing(&mut self, path: String, files: Vec<SftpFileEntry>) {
         self.local_path_completion.dismiss();
         // Preserve the horizontal breadcrumb position when navigating through a long path.
         self.local_path = path.clone();
         self.local_path_input.clone_from(&path);
         self.editing_local_path = false;
-        let listing = self.local_host.list(&path);
-        let outcome = listing.as_ref().map(Vec::len).map_err(ToString::to_string);
-        self.local_files = local_files_or_error(&path, listing);
+        self.local_files = files;
         self.local_selected.clear();
         self.local_last_selected = None;
         self.focused_input = None;
         self.clear_context_menu_immediately();
-        outcome
     }
 
     pub fn apply_pair_primary_path(&mut self, path: String) {

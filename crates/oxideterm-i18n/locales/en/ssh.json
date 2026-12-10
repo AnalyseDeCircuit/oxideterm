@@ -116,6 +116,8 @@
       "legacy_ssh_compatibility_hint": "Off by default. Enables older algorithms such as SHA-1 DH, CBC ciphers, and SHA-1 MACs only for this connection.",
       "save_connection": "Save connection for future use",
       "save_connection_hint": "Off by default the first time; your choice will be remembered after that.",
+      "default_project_directory": "Default project directory",
+      "default_project_directory_placeholder": "/srv/app",
       "post_connect_command": "Run after connect",
       "post_connect_command_placeholder": "cd /srv/app",
       "post_connect_command_hint": "Optional. Runs once after the interactive shell opens.",
@@ -221,6 +223,9 @@
       "save_and_connect": "Save & Connect",
       "runtime_node_missing": "Runtime SSH node is no longer available",
       "open_sftp_on_connect": "Open SFTP panel with the connection",
+      "open_sftp_on_connect_inherit": "Follow global setting",
+      "open_sftp_on_connect_always": "Always",
+      "open_sftp_on_connect_never": "Never",
       "open_sftp_on_connect_hint": "Automatically opens the SFTP browser for this connection. Ctrl-click Connect or New Terminal to force it for one session."
     },
     "auth": {

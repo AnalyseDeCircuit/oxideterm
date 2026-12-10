@@ -253,7 +253,7 @@ impl HostToolsEntity {
             return None;
         }
         let secs = self.runtime_canvas.pulse_epoch.elapsed().as_secs_f32();
-        Some((secs / 1.8).fract())
+        Some((secs / 2.8).fract())
     }
 
     pub fn begin_canvas_node_drag(
@@ -487,7 +487,11 @@ impl HostToolsEntity {
             (f32::from(viewport.width), f32::from(viewport.height))
         });
         let menu_w = 228.0_f32;
-        let menu_h = 280.0_f32;
+        let menu_h = if host.node_id.is_some() {
+            280.0_f32
+        } else {
+            148.0_f32
+        };
         let local_x = f32::from(event.position.x) - origin_x;
         let local_y = f32::from(event.position.y) - origin_y;
         let menu_max_x = (vp_w - menu_w - 12.0).max(8.0);

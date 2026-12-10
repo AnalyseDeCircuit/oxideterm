@@ -15,19 +15,39 @@ pub(super) fn pick_path(
         )),
     });
     let selection = async move {
-        let Ok(Ok(Some(paths))) = receiver.await else {
-            return None;
-        };
-        let Some(path) = paths.into_iter().next() else {
-            return None;
-        };
-        Some(path.to_string_lossy().to_string())
+        match receiver.await {
+            Ok(Ok(Some(paths))) => Ok(paths
+                .into_iter()
+                .next()
+                .map(|path| path.to_string_lossy().to_string())),
+            Ok(Ok(None)) | Err(_) => Ok(None),
+            Ok(Err(error)) => {
+                tracing::warn!(%error, ?field, "connection file picker failed");
+                Err(error.to_string())
+            }
+        }
     };
     flow.update(cx, |connection_flow, cx| {
         connection_flow.start_path_picker(field, selection, cx);
     });
 }
 impl ConnectionFormView {
+    fn set_picker_error(
+        &mut self,
+        presence: oxideterm_gpui_ui::motion::ExitPresence,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_connection_form_state(cx, |state| {
+            if state.presence == presence
+                && let Some(form) = state.form.as_mut()
+            {
+                form.error = Some(message);
+            }
+        });
+        cx.notify();
+    }
+
     pub(super) fn pick_rdp_shared_folder(&mut self, cx: &mut Context<Self>) {
         let presence = self.connection_form_state(cx).presence;
         let picker = cx.prompt_for_paths(PathPromptOptions {
@@ -37,8 +57,17 @@ impl ConnectionFormView {
             prompt: Some(self.i18n.t("modals.new_connection.rdp_share_folder").into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picker.await else {
-                return;
+            let paths = match picker.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "rdp shared folder picker failed");
+                    let message = error.to_string();
+                    let _ = this.update(cx, |this, cx| {
+                        this.set_picker_error(presence, message, cx);
+                    });
+                    return;
+                }
             };
             let _ = this.update(cx, |this, cx| {
                 this.update_connection_form_state(cx, |state| {
@@ -69,8 +98,17 @@ impl ConnectionFormView {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picker.await else {
-                return;
+            let paths = match picker.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "rdp import file picker failed");
+                    let message = error.to_string();
+                    let _ = this.update(cx, |this, cx| {
+                        this.set_picker_error(presence, message, cx);
+                    });
+                    return;
+                }
             };
             let Some(path) = paths.into_iter().next() else {
                 return;
@@ -140,8 +178,17 @@ impl ConnectionFormView {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picker.await else {
-                return;
+            let paths = match picker.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "spice vv file picker failed");
+                    let message = error.to_string();
+                    let _ = this.update(cx, |this, cx| {
+                        this.set_picker_error(presence, message, cx);
+                    });
+                    return;
+                }
             };
             let Some(path) = paths.into_iter().next() else {
                 return;
@@ -213,8 +260,17 @@ impl ConnectionFormView {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picker.await else {
-                return;
+            let paths = match picker.await {
+                Ok(Ok(Some(paths))) => paths,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "spice ca certificate picker failed");
+                    let message = error.to_string();
+                    let _ = this.update(cx, |this, cx| {
+                        this.set_picker_error(presence, message, cx);
+                    });
+                    return;
+                }
             };
             let Some(path) = paths.into_iter().next() else {
                 return;

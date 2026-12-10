@@ -6,5 +6,6 @@ name = "oxideterm-i18n"
 edition.workspace = true
 license.workspace = true
 version = "0.1.0"
-[dependencies]
+
+[build-dependencies]
 serde_json.workspace = true

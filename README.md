@@ -1,30 +1,26 @@
 <div align="center">
 
-<img src="docs/media/oxideterm-native-hero.png" alt="OxideTerm: your servers, one workspace" width="920">
+<img src="docs/media/readme-header/en.png" alt="OxideTerm — A free, native SSH client for working on remote servers." width="920">
 
-# ⚡ OxideTerm
-
-**A free, native SSH client for working on remote servers.**
-
-SSH · Mosh · Eternal Terminal · SFTP · Docker · Serial · Telnet · BLE · RDP/VNC/SPICE · SSH tunnels · built-in IDE · AI/MCP
-
-Rust + GPUI. No GC. No WebView. No account. No subscription. No telemetry.
+---
 
 [![Latest release](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![Platforms](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![LINUX DO community](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
+[![WeChat](https://img.shields.io/badge/WeChat-Join-07C160?logo=wechat&logoColor=white)](https://github.com/AnalyseDeCircuit/oxideterm/issues/752)
+[![OxideTerm Mobile](https://img.shields.io/badge/OxideTerm%20Mobile-iOS%20%26%20Android-E26722?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTguNSAyaDdsMS44IDEuOC00LjEgNC4xSDkuOEw2LjIgNC4zIDguNSAyem0xMC4yIDMuMkwyMC41IDd2OC41bC00LjItMi40VjguNWwyLjQtMy4zek0zLjUgOC41bDQuMiAyLjR2NC42bC0yLjQgMy4zTDMuNSAxN1Y4LjV6bTE0LjMgMTEuMkwxNS41IDIyaC03bC0xLjgtMS44IDQuMS00LjFoMy40bDMuNiAzLjZ6Ii8%2BPC9zdmc%2B)](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 [![Stars](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**Download**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**Documentation**](https://oxideterm.app) ·
 [**Changelog**](.github/release-notes/stable-changelog.md) ·
-[**Report an issue**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
-[**WeChat community**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**OxideTerm Mobile**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
+[**Report an issue**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](README.md) | [简体中文](docs/readme/README.zh-Hans.md) | [繁體中文](docs/readme/README.zh-Hant.md) | [日本語](docs/readme/README.ja.md) | [한국어](docs/readme/README.ko.md) | [Français](docs/readme/README.fr.md) | [Deutsch](docs/readme/README.de.md) | [Español](docs/readme/README.es.md) | [Italiano](docs/readme/README.it.md) | [Português](docs/readme/README.pt-BR.md) | [Tiếng Việt](docs/readme/README.vi.md)
+
+<img src="docs/screenshots/dashboard.png" alt="Live connection topology dashboard showing local pool stats and active SSH, Mosh and RDP nodes" width="920">
 
 </div>
 
@@ -32,15 +28,17 @@ Rust + GPUI. No GC. No WebView. No account. No subscription. No telemetry.
 
 ## What is OxideTerm
 
-OxideTerm is an SSH client for macOS, Windows and Linux. Each server you connect to gets its own workspace in one window: terminals, a file manager, port forwards, a code editor, host monitoring and an optional AI assistant. OxideTerm is free and open source under GPL-3.0.
+OxideTerm is a free, open-source native SSH client for macOS, Windows and Linux. Working on a server usually means juggling several apps: PuTTY or Xshell for the terminal, WinSCP for files, VS Code for config edits and something else to watch the load. That's a lot of switching, and a lot of memory. OxideTerm puts it all in one window. Connect to a server and its terminals, files, port forwards, code editor and host monitoring are all there, with an AI assistant when you want one. It's drawn natively on the GPU, stays under 100 MB at idle, and is fast to open, switch and scroll.
 
 ## Why OxideTerm
 
-- **Connect once, use everything.** Terminals, SFTP, port forwards and the editor for a server share one SSH connection by default, so opening another tool doesn't sign you in again.
-- **Survives short network drops.** When a connection stops responding, OxideTerm keeps probing it for 30 seconds before replacing it, so vim, htop and other full-screen programs can pick up where they were.
-- **Light on memory.** The interface is drawn on the GPU with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), the framework behind the Zed editor. At idle it uses about 81 MB on macOS and 24 MB on Windows.
-- **Bring your own AI.** The OxideSens assistant runs on the provider and API key you choose. There are no OxideTerm credits to buy.
-- **Pure-Rust SSH.** The SSH stack is built on russh and aws-lc-rs, without OpenSSL or libssh2.
+- **Bring your hosts with you.** Import from `~/.ssh/config` or from SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell and XTerminal. You preview everything before it's saved.
+- **Actively maintained, a year of daily use behind it.** Nearly a year of continuous development, 3,000+ commits and 170+ releases.
+- **Light on memory.** Drawn on the GPU with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), the framework behind Zed. No Electron, no WebView, no GC. About 81 MB idle on macOS and 24 MB on Windows, with compressed scrollback.
+- **Make it yours.** Separate app and terminal themes, a built-in theme editor, frosted glass, image and video backgrounds, and up to 16 split panes in one tab.
+- **Runs everywhere, connects to anything.** macOS, Windows and Linux on x64, ARM64, RISC-V and LoongArch64. SSH, Mosh, Eternal Terminal, SFTP, Docker, Serial, Telnet, BLE and RDP/VNC/SPICE, from legacy OpenSSH servers to post-quantum KEX and SM2/SM3/SM4 (GMSSL).
+- **Offline-ready, AI optional.** One switch, or the `--offline` flag, turns off update checks, version history and plugin marketplace requests, while local and intranet connections keep working, so it fits air-gapped networks. AI stays off until you turn it on. No account and no telemetry either way.
+- **Built for coding agents.** Claude Code and Codex connect over ACP, other agent CLIs launch in one click, and MCP lets agents read your open terminals and connect to hosts, with permissions you can revoke. `SKILL.md` skills and a built-in remote IDE come with it.
 
 <details>
 <summary><b>Memory compared with OxideTerm 1.x</b></summary>

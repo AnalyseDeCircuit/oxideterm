@@ -37,7 +37,10 @@ pub fn preflight(
                 .proxy_chain
                 .as_ref()
                 .is_some_and(|chain| !chain.is_empty()));
-    let prompt_handler = Arc::new(NativeSshPromptHandler::new(tx.clone()));
+    let prompt_handler = Arc::new(
+        NativeSshPromptHandler::new(tx.clone())
+            .for_discovery_open(worker_config.discovery_origin.as_ref()),
+    );
     std::thread::spawn(move || {
         let mut worker_config = worker_config;
         if let Some(command) = worker_config.pre_connect_command.as_deref().filter(|_| {

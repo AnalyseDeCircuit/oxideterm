@@ -282,8 +282,20 @@ impl Workspace {
         );
         self.sync_active_scope(cx);
         let sftp_node = (self.demo
-            && open_sftp
-                .unwrap_or_else(|| self.profile_details.get(&node).is_some_and(|p| p.open_sftp)))
+            && !is_local
+            && open_sftp.unwrap_or_else(|| {
+                self.profile_details
+                    .get(&node)
+                    .map(|profile| profile.sftp_on_connect_policy())
+                    .unwrap_or_default()
+                    .resolve(
+                        self.settings
+                            .read(cx)
+                            .settings(cx)
+                            .sftp
+                            .auto_open_on_connect,
+                    )
+            }))
         .then(|| node.clone());
         self.send(
             GatewayRequest::Open {
@@ -658,6 +670,7 @@ impl Workspace {
                 }
             }
             GatewayEvent::DemoDirectoryChanged { session } => {
+                self.follow_reported_file_directory(TerminalSessionId(session), cx);
                 if let Some(s) = self.sessions.get(&TerminalSessionId(session))
                     && let Some(f) = &self.files
                 {

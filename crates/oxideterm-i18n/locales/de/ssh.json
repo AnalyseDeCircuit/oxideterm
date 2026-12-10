@@ -171,6 +171,8 @@
       "gssapi_server_identity_hint": "Leer lassen, um host/<SSH-Host> zu verwenden. Bei Alias oder Lastverteiler die vollständige Identität angeben.",
       "gssapi_delegate_credentials": "Kerberos-Anmeldedaten an diesen Server delegieren",
       "gssapi_delegation_warning": "Nur an vertrauenswürdige Server delegieren. Der entfernte Host kann die delegierten Anmeldedaten für andere Kerberos-Dienste verwenden.",
+      "default_project_directory": "Standard-Projektverzeichnis",
+      "default_project_directory_placeholder": "/srv/app",
       "post_connect_command": "Nach Verbindung ausführen",
       "post_connect_command_hint": "Optional. Wird einmal ausgeführt, nachdem die interaktive Shell geöffnet wurde.",
       "pre_connect_command": "Vor dem Verbinden ausführen (nur auf diesem Gerät)",
@@ -221,6 +223,9 @@
       "save_and_connect": "Speichern und verbinden",
       "runtime_node_missing": "Der laufende SSH-Knoten ist nicht mehr verfügbar",
       "open_sftp_on_connect": "SFTP-Panel mit der Verbindung öffnen",
+      "open_sftp_on_connect_inherit": "Globale Einstellung verwenden",
+      "open_sftp_on_connect_always": "Immer",
+      "open_sftp_on_connect_never": "Nie",
       "open_sftp_on_connect_hint": "Öffnet beim Öffnen eines Terminals für diese Verbindung auch den SFTP-Browser. Strg-Klick auf „Verbinden“ oder „Neues Terminal“ erzwingt dies für eine Sitzung."
     },
     "auth": {

@@ -591,6 +591,9 @@ impl WorkspaceApp {
         let renamed = self
             .tab_host
             .update(cx, |tab_host, _cx| tab_host.rename_tab(tab_id, &draft));
+        if renamed {
+            self.remember_manual_terminal_rename(tab_id, &draft, cx);
+        }
         // Renaming changes display metadata only; existing mounts and sessions stay live.
         // If an asynchronous tab close won the race, dismiss the stale dialog as well.
         self.tab_rename_dialog = None;
@@ -2491,6 +2494,7 @@ mod tests {
                         ssh_channel_strategy: Default::default(),
                         x11_forwarding: Default::default(),
                         post_connect_command: None,
+                        default_project_directory: None,
                         pre_connect_command: None,
                         terminal: Default::default(),
                     })

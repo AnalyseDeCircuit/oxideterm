@@ -8,11 +8,49 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const AUTOMATIC_NATIVE_UPDATE_DELAY: Duration = Duration::from_secs(8);
 const AUTOMATIC_NATIVE_UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCheckTimestamp {
+    last_checked_unix_secs: u64,
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn update_check_cooldown(settings_path: &Path, now: u64) -> Duration {
+    std::fs::read(settings_path.with_file_name("native-update-check.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<UpdateCheckTimestamp>(&bytes).ok())
+        .and_then(|stamp| now.checked_sub(stamp.last_checked_unix_secs))
+        .map(|elapsed| {
+            AUTOMATIC_NATIVE_UPDATE_INTERVAL.saturating_sub(Duration::from_secs(elapsed))
+        })
+        .unwrap_or_default()
+}
+
+fn record_update_check(settings_path: &Path, now: u64) -> std::io::Result<()> {
+    let bytes = serde_json::to_vec(&UpdateCheckTimestamp {
+        last_checked_unix_secs: now,
+    })?;
+    oxideterm_atomic_file::durable_write(
+        &settings_path.with_file_name("native-update-check.json"),
+        &bytes,
+    )
+}
+
+fn initial_update_check_delay(settings_path: &Path, now: u64) -> Duration {
+    update_check_cooldown(settings_path, now).max(AUTOMATIC_NATIVE_UPDATE_DELAY)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NativeUpdateCheckKind {
@@ -99,6 +137,7 @@ pub struct NativeUpdateEnvironment<'a> {
 
 pub struct NativeUpdateCheckRequest {
     pub kind: NativeUpdateCheckKind,
+    pub settings_path: PathBuf,
     pub channel: UpdateChannel,
     pub source: UpdateSource,
     pub current_version: String,
@@ -189,6 +228,7 @@ impl SettingsWorkspaceEntity {
                 self.start_native_update_check(
                     NativeUpdateCheckRequest {
                         kind,
+                        settings_path: environment.settings_path.to_owned(),
                         channel: environment.general.update_channel,
                         source: environment.general.update_source,
                         current_version: environment.current_version.to_owned(),
@@ -300,19 +340,24 @@ impl SettingsWorkspaceEntity {
         }
     }
 
-    pub fn schedule_automatic_native_update_check(&mut self, cx: &mut Context<Self>) {
+    pub fn schedule_automatic_native_update_check(
+        &mut self,
+        settings_path: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         if self.native_update.automatic_check_task.is_some() {
             return;
         }
 
-        // Delay manifest traffic until session restoration and the first frame settle,
-        // then recheck once every 24 hours for long-running terminal sessions.
-        // Ownership stays on SettingsWorkspaceEntity so dropping the entity cancels the loop.
+        let mut delay = initial_update_check_delay(&settings_path, unix_seconds());
         self.native_update.automatic_check_task = Some(cx.spawn(async move |settings, cx| {
-            cx.background_executor()
-                .timer(AUTOMATIC_NATIVE_UPDATE_DELAY)
-                .await;
             loop {
+                cx.background_executor().timer(delay).await;
+                // A manual check or another window may have renewed the cooldown.
+                delay = update_check_cooldown(&settings_path, unix_seconds());
+                if !delay.is_zero() {
+                    continue;
+                }
                 let alive = settings
                     .update(cx, |settings, cx| {
                         if matches!(
@@ -326,9 +371,7 @@ impl SettingsWorkspaceEntity {
                 if !alive {
                     break;
                 }
-                cx.background_executor()
-                    .timer(AUTOMATIC_NATIVE_UPDATE_INTERVAL)
-                    .await;
+                delay = AUTOMATIC_NATIVE_UPDATE_INTERVAL;
             }
         }));
     }
@@ -428,6 +471,15 @@ impl SettingsWorkspaceEntity {
                             .await
                     }
                     .await;
+                    if matches!(
+                        result,
+                        Ok(oxideterm_update::NativeUpdateStatus::UpToDate
+                            | oxideterm_update::NativeUpdateStatus::Available(_))
+                    ) && let Err(error) =
+                        record_update_check(&request.settings_path, unix_seconds())
+                    {
+                        tracing::warn!(%error, "failed to persist native update check timestamp");
+                    }
                     audit.finish(
                         if result.is_ok() {
                             oxideterm_audit::AuditOutcome::Succeeded
@@ -813,4 +865,26 @@ fn native_update_format_bytes(bytes: u64) -> String {
         }
     }
     format!("{:.1} TB", value / 1024.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_check_resumes_the_persisted_cooldown() {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = dir.path().join("settings.json");
+        let delay = |now| initial_update_check_delay(&settings, now);
+        assert_eq!(delay(100), Duration::from_secs(8));
+        record_update_check(&settings, 100).unwrap();
+        let bytes = std::fs::read(dir.path().join("native-update-check.json")).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            serde_json::json!({"lastCheckedUnixSecs": 100})
+        );
+        assert_eq!(delay(3_700), Duration::from_secs(23 * 3_600));
+        assert_eq!(delay(86_499), Duration::from_secs(8));
+        assert_eq!(delay(86_501), Duration::from_secs(8));
+    }
 }

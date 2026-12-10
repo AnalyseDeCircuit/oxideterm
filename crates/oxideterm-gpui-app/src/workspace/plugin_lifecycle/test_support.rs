@@ -210,6 +210,7 @@ pub(super) fn test_connection_store_with_agent_connection(
             ssh_channel_strategy: oxideterm_connections::SshChannelStrategy::default(),
             x11_forwarding: oxideterm_connections::ConnectionX11ForwardingOptions::default(),
             post_connect_command: None,
+            default_project_directory: None,
             terminal: oxideterm_connections::ConnectionTerminalOptions::default(),
         })
         .unwrap();

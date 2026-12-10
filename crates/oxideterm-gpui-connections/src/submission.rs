@@ -48,6 +48,7 @@ use crate::{
 };
 
 pub struct SavedPromptLaunch {
+    pub origin: crate::form_state::TerminalLaunchOrigin,
     pub id: String,
     pub config: SshConfig,
     pub title: String,
@@ -220,6 +221,7 @@ impl ConnectionFlowEntity {
         store: &ConnectionStore,
         id: &str,
         prompt: Option<crate::SavedConnectionPromptAction>,
+        origin: crate::form_state::TerminalLaunchOrigin,
         error: Option<String>,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -227,6 +229,7 @@ impl ConnectionFlowEntity {
             return false;
         };
         let mut form = crate::configuration::form_from_saved_connection(connection, error);
+        form.terminal_origin = origin;
         form.saved_identity = store.saved_ssh_identity(id);
         if prompt.is_some() {
             // Prompt answers belong to this attempt and must never change the shared owner.
@@ -252,7 +255,10 @@ impl ConnectionFlowEntity {
         let action = self.form.saved_connection_prompt_action?;
         let id = self.form.editing_saved_connection_id.clone()?;
         let form = self.form.form.as_mut()?;
-        let open_sftp = form.open_sftp_on_connect;
+        let origin = form.terminal_origin;
+        let open_sftp = form
+            .sftp_on_connect_policy
+            .resolve(settings.sftp.auto_open_on_connect);
         let connection = store.get(&id);
         if connection.is_some_and(|connection| {
             crate::profiles::saved_ssh_login_credential_missing(store, connection)
@@ -320,6 +326,7 @@ impl ConnectionFlowEntity {
             Test => Default::default(),
         };
         Some(SavedPromptLaunch {
+            origin,
             id,
             config,
             title,
@@ -388,6 +395,12 @@ impl ConnectionFlowEntity {
             handoff.auth_override,
         )
         .ok_or_else(missing)?;
+        let origin = self
+            .form
+            .form
+            .as_ref()
+            .map(|f| f.terminal_origin)
+            .unwrap_or_default();
         let intent = if let Some((parent_id, prefix_count)) = parent {
             if prefix_count > 0 {
                 let chain = config
@@ -405,19 +418,23 @@ impl ConnectionFlowEntity {
                 parent_id,
                 saved_connection_id: Some(connection.id.clone()),
                 terminal_options: SshTerminalConnectionOptions {
+                    origin,
                     terminal: connection.options.terminal.clone(),
                     dedicated_new_terminal_connection: connection
                         .options
                         .dedicated_new_terminal_connection,
-                    open_sftp_on_connect: connection.options.open_sftp_on_connect,
+                    sftp_on_connect_policy: connection.options.sftp_on_connect_policy(),
                     ssh_channel_strategy: connection.options.ssh_channel_strategy,
                 },
             }
         } else {
             SshConnectionIntent::ConnectSaved {
+                origin,
                 id: connection.id.clone(),
                 auth_save_target: None,
-                open_sftp_on_connect: connection.options.open_sftp_on_connect,
+                open_sftp_on_connect: connection
+                    .options
+                    .resolves_open_sftp_on_connect(settings.sftp.auto_open_on_connect),
             }
         };
         if let Some(form) = self.form.form.as_mut() {
@@ -1082,7 +1099,7 @@ pub fn prepare_ssh_profile_update(
     source_id: &str,
     duplicate: bool,
     i18n: &I18n,
-) -> anyhow::Result<oxideterm_connections::SaveConnectionRequest> {
+) -> anyhow::Result<oxideterm_connections::SaveConnectionWithSftpPolicy> {
     let source = store
         .get(source_id)
         .ok_or_else(|| anyhow::anyhow!("Source connection is no longer available"))?;
@@ -1597,11 +1614,13 @@ pub fn prepare_mosh_form(
         form.name.trim().to_string()
     };
     let options = MoshConnectionOptions {
+        origin: form.terminal_origin,
         saved_profile_id: form
             .standalone_connection_id
             .as_ref()
             .and(form.mosh_profile_id.clone()),
         server_executable: server_executable.clone(),
+        default_project_directory: form.normalized_project_directory(),
         udp_host_override: (!form.mosh_udp_host.trim().is_empty())
             .then(|| form.mosh_udp_host.trim().to_string()),
         udp_port,
@@ -1720,6 +1739,7 @@ pub fn prepare_mosh_form(
         auth,
         proxy_chain,
         server_executable,
+        default_project_directory: options.default_project_directory,
         udp_host_override: options.udp_host_override,
         udp_port,
         ip_family: options.ip_family,

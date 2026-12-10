@@ -249,9 +249,25 @@ impl<T: GridCell> Row<T> {
             tail_len,
         }
     }
+    /// Columns after this prefix repeat the final stored cell.
+    pub fn stored_columns(&self) -> usize {
+        self.packed
+            .as_ref()
+            .map_or(self.inner.len(), |packed| packed.len())
+    }
+
     /// Exact ASCII columns when available; the last byte repeats through the logical tail.
     pub fn ascii_prefix(&self) -> Option<&str> {
         self.packed.as_ref()?.ascii_prefix()
+    }
+    /// Heap bytes owned by this row outside the inline `Row<T>` slot itself.
+    pub(super) fn heap_bytes(&self) -> usize {
+        self.inner.capacity() * std::mem::size_of::<T>()
+            + self.packed.as_ref().map_or(0, |packed| {
+                packed
+                    .bytes()
+                    .saturating_sub(std::mem::size_of::<T::History>())
+            })
     }
     pub fn is_clear(&self) -> bool
     where

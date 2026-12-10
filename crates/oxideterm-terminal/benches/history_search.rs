@@ -43,7 +43,71 @@ unsafe impl GlobalAlloc for TrackedAllocator {
 #[global_allocator]
 static ALLOCATOR: TrackedAllocator = TrackedAllocator;
 
+fn compare_public_terminal_find() {
+    let mut terminal =
+        TerminalSession::recording_playback(120, 24, GraphicsOptions::default(), 12_000);
+    terminal.feed_recording_output("build ERROR at step 17\r\n".repeat(10_000).as_bytes());
+    let source = terminal.search_source().unwrap();
+    println!("mode,sample,elapsed_us,peak_bytes,matches");
+    for sample in 0..4 {
+        for legacy in [true, false] {
+            let before = LIVE.load(Relaxed);
+            PEAK.store(before, Relaxed);
+            let start = Instant::now();
+            let count = if legacy {
+                let mut all = terminal.search_matches("ERROR");
+                all.truncate(500);
+                black_box(all).len()
+            } else {
+                black_box(
+                    source
+                        .find_literal("ERROR", false, None, 500, 256 * 1024, &|| false)
+                        .unwrap(),
+                )
+                .matches
+                .len()
+            };
+            let elapsed = start.elapsed().as_micros();
+            let peak = PEAK.load(Relaxed).saturating_sub(before);
+            assert_eq!(count, 500);
+            if sample > 0 {
+                println!(
+                    "{},{sample},{elapsed},{peak},{count}",
+                    if legacy { "legacy" } else { "bounded" }
+                );
+            }
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--public-find-budget") {
+        for (case, input) in [
+            ("long-history", ("x".repeat(119) + "\r\n").repeat(10_000)),
+            ("long-wrap", "x".repeat(1_200_000)),
+        ] {
+            let mut term = TerminalSession::recording_playback(120, 24, Default::default(), 12_000);
+            term.feed_recording_output(input.as_bytes());
+            let source = term.search_source().unwrap();
+            for sample in 1..=3 {
+                let start = Instant::now();
+                let result = source
+                    .find_literal("absent", true, Some(1), 500, 256 * 1024, &|| false)
+                    .unwrap();
+                println!(
+                    "{case},{sample},{} us,{} hits,truncated={}",
+                    start.elapsed().as_micros(),
+                    result.matches.len(),
+                    result.truncated
+                );
+            }
+        }
+        return;
+    }
+    if std::env::args().any(|arg| arg == "--public-find") {
+        return compare_public_terminal_find();
+    }
+
     println!(
         "case,sample,mode,search_us,resolve_us,peak_bytes,result_bytes,resolved_bytes,matches"
     );

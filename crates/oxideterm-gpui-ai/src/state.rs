@@ -1212,7 +1212,8 @@ impl AiWorkspaceEntity {
         cx: &mut Context<Self>,
     ) -> Self {
         let mcp_registry = oxideterm_ai::McpRegistry::new(key_store.clone());
-        let rag_store = LazyAiRagStore::default();
+        let (accessed, accesses) = async_channel::bounded(1);
+        let rag_store = LazyAiRagStore::new(accessed);
         let knowledge_page = cx.new(|_| {
             let store = rag_store.clone();
             KnowledgePage::new(
@@ -1228,14 +1229,20 @@ impl AiWorkspaceEntity {
         );
         let store = rag_store.clone();
         let cleanup = cx.spawn(async move |_, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(60))
-                    .await;
-                let store = store.clone();
-                cx.background_executor()
-                    .spawn(async move { store.release_idle_index() })
-                    .await;
+            while accesses.recv().await.is_ok() {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(60))
+                        .await;
+                    let store = store.clone();
+                    if !cx
+                        .background_executor()
+                        .spawn(async move { store.release_idle_index() })
+                        .await
+                    {
+                        break;
+                    }
+                }
             }
         });
         let desktop = DesktopWorkspace {

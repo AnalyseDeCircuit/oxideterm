@@ -4,6 +4,8 @@ pub enum PublicMcpClientEffect {
     RevokeRecordings,
     StopRecordings,
     CloseTerminals,
+    CloseNodeTerminals(Vec<TerminalRef>),
+    ReleaseBorrowedTerminals,
     CloseDesktops,
     SetDesktopObservation(bool),
     ReleaseDesktopInputs,
@@ -13,6 +15,7 @@ pub enum PublicMcpClientEffect {
 pub enum PublicMcpClientChange {
     Enabled(bool),
     ApprovalMode(ClientApprovalMode),
+    IncludeUserTerminals(bool),
     ToolGroup(ToolGroup, bool),
     Remove,
 }
@@ -28,7 +31,7 @@ impl PublicMcpHost {
         let mut effects = Vec::new();
         match change {
             PublicMcpClientChange::Enabled(enabled) => {
-                self.set_client_enabled(client, enabled)?;
+                self.set_client_enabled(&background.forwarding_runtime, client, enabled)?;
                 if !enabled {
                     self.revoke_client_policy(background, client, &mut effects);
                     self.remove_client_directory_refs(client);
@@ -37,6 +40,12 @@ impl PublicMcpHost {
             PublicMcpClientChange::ApprovalMode(mode) => {
                 self.set_client_approval_mode(client, mode)?;
                 self.revoke_client_policy(background, client, &mut effects);
+            }
+            PublicMcpClientChange::IncludeUserTerminals(include) => {
+                self.set_client_include_user_terminals(client, include)?;
+                if !include {
+                    effects.push(PublicMcpClientEffect::ReleaseBorrowedTerminals);
+                }
             }
             PublicMcpClientChange::ToolGroup(group, enabled) => {
                 self.set_client_tool_group(client, group, enabled)?;
@@ -103,6 +112,7 @@ impl PublicMcpHost {
     }
 
     fn remove_client_directory_refs(&mut self, client: &ClientRef) {
+        self.terminal_pages.remove(client);
         self.remove_client_connection_refs(client);
         self.remove_client_quick_command_refs(client);
         self.remove_client_addon_refs(client);
@@ -115,9 +125,16 @@ impl PublicMcpHost {
         effects: &mut Vec<PublicMcpClientEffect>,
     ) {
         use PublicMcpClientEffect::*;
+        self.discovery_directories.lock().remove(client);
+        self.revoke_discovery_opens(client, false);
         self.state.broker.cancel_client(client);
         self.history.lock().revoke_client(client);
-        effects.extend([RevokeRecordings, CloseDesktops, CloseTerminals]);
+        effects.extend([
+            RevokeRecordings,
+            CloseDesktops,
+            ReleaseBorrowedTerminals,
+            CloseTerminals,
+        ]);
         background.revoke_public_mcp_client_forwards(client);
         background.revoke_public_mcp_client_transfers(client);
         background.revoke_public_mcp_client_file_sessions(client);
@@ -151,15 +168,38 @@ impl PublicMcpHost {
             .broker
             .cancel_client_tool_group(client, tool_group);
         match tool_group {
-            ToolGroup::NodeSession => self.revoke_client_policy(background, client, effects),
-            ToolGroup::TerminalSession => effects.push(CloseTerminals),
+            ToolGroup::NodeSession => {
+                self.revoke_discovery_opens(client, true);
+                background.revoke_public_mcp_client_forwards(client);
+                background.revoke_public_mcp_client_file_sessions(client);
+                self.revoke_client_commands(client);
+                self.runtime_handles
+                    .lock()
+                    .nodes
+                    .retain(|_, node| &node.client_ref != client);
+                let ids = self
+                    .terminals
+                    .lock()
+                    .iter()
+                    .filter(|(_, r)| &r.client_ref == client && r.requires_node_session())
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                effects.push(CloseNodeTerminals(ids));
+            }
+            ToolGroup::TerminalSession => {
+                self.revoke_discovery_opens(client, false);
+                effects.push(CloseTerminals);
+            }
             ToolGroup::RecordingControl => effects.push(StopRecordings),
             ToolGroup::RecordingContent => self.revoke_public_mcp_client_recording_content(client),
             ToolGroup::DesktopSession => effects.push(CloseDesktops),
             ToolGroup::DesktopObserve => effects.push(SetDesktopObservation(false)),
             ToolGroup::DesktopInput => effects.push(ReleaseDesktopInputs),
             ToolGroup::DesktopClipboard => effects.push(ClearDesktopClipboard),
-            ToolGroup::TerminalObserve => self.history.lock().revoke_client(client),
+            ToolGroup::TerminalObserve => {
+                self.history.lock().revoke_client(client);
+                effects.push(ReleaseBorrowedTerminals);
+            }
             ToolGroup::CommandExecute => self.revoke_client_commands(client),
             ToolGroup::QuickCommandExecute => {
                 self.revoke_client_commands_for_group(client, ToolGroup::QuickCommandExecute)
@@ -177,12 +217,14 @@ impl PublicMcpHost {
             ToolGroup::WorkspaceRead => background.revoke_public_mcp_client_workspaces(client),
             ToolGroup::WorkspaceEdit => background.cancel_public_mcp_client_workspace_edits(client),
             ToolGroup::CloudSync => self.revoke_client_sync_handles(client),
+            ToolGroup::ConnectionDirectory => {
+                self.discovery_directories.lock().remove(client);
+            }
+            ToolGroup::TerminalInput => self.clear_borrowed_input_states(client),
             ToolGroup::Basic
-            | ToolGroup::ConnectionDirectory
             | ToolGroup::ConnectionRead
             | ToolGroup::ConnectionManage
             | ToolGroup::CredentialManage
-            | ToolGroup::TerminalInput
             | ToolGroup::CommandObserve
             | ToolGroup::AuditRead
             | ToolGroup::HostToolsObserve

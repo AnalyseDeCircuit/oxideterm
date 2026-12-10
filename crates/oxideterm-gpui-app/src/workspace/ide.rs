@@ -650,7 +650,9 @@ impl WorkspaceApp {
         if !self.node_allows_session_tools(&node_id) {
             return;
         }
-        let initial_path = self.active_ssh_terminal_cwd_path_for_node(&node_id, cx);
+        let initial_path = self
+            .ssh_node_default_project_directory(&node_id)
+            .or_else(|| self.active_ssh_terminal_cwd_path_for_node(&node_id, cx));
         if self.ide_workspace.read(cx).tab_for_node(&node_id).is_some() {
             self.open_ide_folder_picker_tab_with_initial_path(
                 node_id,
@@ -667,7 +669,7 @@ impl WorkspaceApp {
             ChoiceDialog {
                 title: labels.access_title.clone(),
                 description: None,
-                choices: labels.access_modes.clone(),
+                choices: labels.access_modes.to_vec(),
                 cancel: labels.cancel.clone(),
                 confirm: labels.confirm.clone(),
             },
@@ -686,7 +688,7 @@ impl WorkspaceApp {
                                 ChoiceDialog {
                                     title: labels.access_modes[1].clone(),
                                     description: Some(labels.agent_choice_hint.clone()),
-                                    choices: labels.agent_choices.clone(),
+                                    choices: labels.agent_choices.to_vec(),
                                     cancel: labels.cancel.clone(),
                                     confirm: labels.confirm.clone(),
                                 },

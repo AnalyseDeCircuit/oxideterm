@@ -1,30 +1,26 @@
 <div align="center">
 
-<img src="../../docs/media/oxideterm-native-hero.png" alt="OxideTerm：在一个工作区里管理你的服务器" width="920">
+<img src="../../docs/media/readme-header/zh-Hans.png" alt="OxideTerm — 免费、原生的 SSH 客户端，专为远程服务器工作打造。" width="920">
 
-# ⚡ OxideTerm
-
-**免费、原生的 SSH 客户端，专为远程服务器工作打造。**
-
-SSH · Mosh · Eternal Terminal · SFTP · Docker · 串口 · Telnet · BLE · RDP/VNC/SPICE · SSH 隧道 · 内置 IDE · AI/MCP
-
-Rust + GPUI 原生构建。无 GC。无 WebView。无需账号。无需订阅。没有遥测。
+---
 
 [![最新版本](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![平台](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![许可证](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![LINUX DO 社区](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
+[![微信交流群](https://img.shields.io/badge/WeChat-Join-07C160?logo=wechat&logoColor=white)](https://github.com/AnalyseDeCircuit/oxideterm/issues/752)
+[![OxideTerm 移动版](https://img.shields.io/badge/OxideTerm%20Mobile-iOS%20%26%20Android-E26722?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZmZmZiIgZD0iTTguNSAyaDdsMS44IDEuOC00LjEgNC4xSDkuOEw2LjIgNC4zIDguNSAyem0xMC4yIDMuMkwyMC41IDd2OC41bC00LjItMi40VjguNWwyLjQtMy4zek0zLjUgOC41bDQuMiAyLjR2NC42bC0yLjQgMy4zTDMuNSAxN1Y4LjV6bTE0LjMgMTEuMkwxNS41IDIyaC03bC0xLjgtMS44IDQuMS00LjFoMy40bDMuNiAzLjZ6Ii8%2BPC9zdmc%2B)](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
 [![Stars](https://img.shields.io/github/stars/AnalyseDeCircuit/oxideterm?style=social)](https://github.com/AnalyseDeCircuit/oxideterm/stargazers)
 
 [**下载**](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest) ·
 [**文档**](https://oxideterm.app) ·
 [**更新日志**](../../.github/release-notes/stable-changelog.md) ·
-[**报告问题**](https://github.com/AnalyseDeCircuit/oxideterm/issues) ·
-[**微信交流群**](https://github.com/AnalyseDeCircuit/oxideterm/issues/752) ·
-[**OxideTerm 移动版**](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)
+[**报告问题**](https://github.com/AnalyseDeCircuit/oxideterm/issues)
 
 [English](../../README.md) | [简体中文](README.zh-Hans.md) | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Italiano](README.it.md) | [Português](README.pt-BR.md) | [Tiếng Việt](README.vi.md)
+
+<img src="../../docs/screenshots/dashboard.png" alt="展示本地连接池统计和活跃 SSH、Mosh 与 RDP 节点的实时连接拓扑仪表盘" width="920">
 
 </div>
 
@@ -32,15 +28,17 @@ Rust + GPUI 原生构建。无 GC。无 WebView。无需账号。无需订阅。
 
 ## OxideTerm 是什么
 
-OxideTerm 是一款适用于 macOS、Windows 和 Linux 的 SSH 客户端。你连接的每台服务器都有自己的工作区：终端、文件管理器、端口转发、代码编辑器、主机监控和可选的 AI 助手，都在同一个窗口里。OxideTerm 免费开源，采用 GPL-3.0 许可证。
+OxideTerm 是一款免费开源的原生 SSH 客户端，支持 macOS、Windows 和 Linux。管一台服务器，往往要同时开好几个工具：终端用 Xshell，传文件用 WinSCP，改配置开 VS Code，再加一个监控面板。几个窗口来回切，内存也跟着一路涨。OxideTerm 把这些放进同一个窗口：连上服务器，终端、文件、端口转发、代码编辑器和主机监控都已就绪，需要时还有 AI 助手帮忙。整个应用在 GPU 上原生绘制，空闲时内存不到 100 MB，打开、切换、滚动都很跟手。
 
 ## 为什么选择 OxideTerm
 
-- **连接一次，处处可用。** 同一台服务器的终端、SFTP、端口转发和编辑器默认共用一条 SSH 连接，打开其他工具时不用再登录一遍。
-- **扛得住短暂断网。** 连接失去响应时，OxideTerm 会先持续探测原连接 30 秒，再决定是否替换，vim、htop 等全屏程序因此能接着原来的状态运行。
-- **内存占用低。** 界面由 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed 编辑器背后的界面框架）直接在 GPU 上绘制。空闲时在 macOS 上约占 81 MB 内存，在 Windows 上约占 24 MB。
-- **AI 用你自己的。** OxideSens 助手使用你选择的服务商和 API 密钥，没有需要另外购买的 OxideTerm 额度。
-- **纯 Rust SSH。** SSH 协议栈基于 russh 和 aws-lc-rs，不依赖 OpenSSL 或 libssh2。
+- **老工具一键迁移。** 支持导入 `~/.ssh/config`，以及 SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell 和 XTerminal 的会话，保存前可预览。
+- **持续维护，近一年日常打磨。** 近一年持续开发，3,000+ 次提交，170+ 个版本。
+- **省内存。** 基于 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed 编辑器背后的框架）在 GPU 上绘制，无 Electron、无 WebView、无 GC。配合终端回滚压缩，空闲时 macOS 约 81 MB、Windows 约 24 MB。
+- **随心定制。** 应用与终端主题分开设置，内置主题编辑器，支持毛玻璃、图片与视频背景，单个标签页最多 16 个分屏。
+- **全平台，全协议。** macOS、Windows 和 Linux，覆盖 x64、ARM64、RISC-V 和 LoongArch64。支持 SSH、Mosh、Eternal Terminal、SFTP、Docker、串口、Telnet、BLE 和 RDP/VNC/SPICE，从老旧 OpenSSH 服务器到后量子密钥交换和 SM2/SM3/SM4 国密算法都能连。
+- **能离线，AI 可选。** 一个开关（或 `--offline` 参数）关掉更新检查、在线历史版本和插件市场请求，本地和内网连接照常工作，适合隔离网络。AI 默认关闭，不手动打开就完全不会用到。无论哪种情况，都不需要账号，也没有任何遥测。
+- **为编程 Agent 而生。** Claude Code 和 Codex 通过 ACP 接入，其他 Agent CLI 一键启动；通过 MCP，Agent 可以读取已打开的终端并连接主机，权限随时可撤回。另附 `SKILL.md` 技能和内置远程 IDE。
 
 <details>
 <summary><b>与 OxideTerm 1.x 的内存对比</b></summary>

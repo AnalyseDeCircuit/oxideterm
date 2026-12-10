@@ -316,6 +316,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.command_bar_current_directory_awareness",
                 "settings_view.terminal.autosuggest_local_history",
                 "settings_view.terminal.autosuggest_local_history_hint",
+                "settings_view.terminal.autosuggest_ssh_fallback",
+                "settings_view.terminal.autosuggest_ssh_fallback_hint",
                 "terminal.history.save",
                 "terminal.history.save_hint",
                 "terminal.history.retention",
@@ -653,6 +655,10 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             SettingsSectionId::SftpOpening,
             "settings_view.sftp.opening",
             &[
+                "settings_view.sftp.auto_open_on_connect",
+                "settings_view.sftp.auto_open_on_connect_hint",
+                "settings_view.sftp.follow_terminal_directory",
+                "settings_view.sftp.follow_terminal_directory_hint",
                 "settings_view.sftp.presentation",
                 "settings_view.sftp.presentation_hint",
                 "settings_view.sftp.protocol",
@@ -1135,6 +1141,12 @@ mod settings_search_tests {
         let i18n = I18n::new(oxideterm_i18n::Locale::En);
         for (query, tab, terminal_page, section) in [
             (
+                "SFTP follow terminal directory",
+                SettingsTab::Sftp,
+                None,
+                SettingsSectionId::SftpOpening,
+            ),
+            (
                 "SSH login credentials",
                 SettingsTab::Privilege,
                 None,
@@ -1145,6 +1157,12 @@ mod settings_search_tests {
                 SettingsTab::Terminal,
                 Some(TerminalSettingsPage::Input),
                 SettingsSectionId::TerminalInputKeyboard,
+            ),
+            (
+                "SSH client-side command history fallback",
+                SettingsTab::Terminal,
+                Some(TerminalSettingsPage::CommandBar),
+                SettingsSectionId::TerminalCommandBarControls,
             ),
             (
                 "OSC 52 Clipboard Read Access",
@@ -1187,10 +1205,14 @@ mod settings_search_tests {
                 "{query}"
             );
         }
-        for query in ["Memory Diagnostics", "Custom Environment Variables"] {
+        // Removed controls must not reappear as entries even when a live control's
+        // hint mentions overlapping terms such as terminal memory and diagnostics.
+        for removed_label in ["Memory Diagnostics", "Custom Environment Variables"] {
             assert!(
-                settings_search_results(&i18n, query).is_empty(),
-                "unexpected unavailable setting: {query}"
+                !settings_search_results(&i18n, removed_label)
+                    .iter()
+                    .any(|result| result.label == removed_label),
+                "unexpected unavailable setting: {removed_label}"
             );
         }
     }
