@@ -100,6 +100,9 @@ pub fn entity_list_row(
     )
     .w_full()
     .min_w_0()
+    // Keep vertical scroll lists from shrinking multi-line entity rows down to
+    // `min_h` and overlapping adjacent rows when results exceed viewport height.
+    .flex_shrink_0()
     .min_h(px(min_height))
     .flex()
     .items_center()

@@ -11,7 +11,7 @@ use crate::{
         menu_indicator_icon, menu_item_chrome, menu_item_hover_bg, menu_item_with_icon,
         menu_separator, menu_shortcut, menu_submenu_chevron, menu_surface_chrome,
     },
-    modal::popover_backdrop,
+    modal::{popover_backdrop, viewport_popover_backdrop},
 };
 
 const CONTEXT_MENU_DISABLED_OPACITY: f32 = 0.5;
@@ -90,6 +90,12 @@ pub fn context_menu_backdrop() -> Div {
     // popover, but naming the role keeps file/tree/table menus separate from
     // generic floating panels when we audit dismissal and focus restoration.
     popover_backdrop()
+}
+
+pub fn context_menu_viewport_backdrop(viewport: gpui::Size<gpui::Pixels>) -> Div {
+    // Full-viewport variant for context menus mounted inside clipped sidebars
+    // or sub-panes whose backdrop must defer to the top window layer.
+    viewport_popover_backdrop(viewport)
 }
 
 pub fn context_menu_item_is_actionable(disabled: bool, loading: bool) -> bool {
@@ -172,12 +178,13 @@ pub fn context_menu_event_boundary(menu: Div) -> Div {
 pub fn context_menu_pointer_event_boundary(menu: Div) -> Div {
     // Scrollable menu-like popovers need nested scroll surfaces to receive
     // wheel input, but pointer input should still stay inside the menu island.
-    menu.on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-        cx.stop_propagation();
-    })
-    .on_mouse_down(MouseButton::Right, |_event, _window, cx| {
-        cx.stop_propagation();
-    })
+    menu.occlude()
+        .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+            cx.stop_propagation();
+        })
+        .on_mouse_down(MouseButton::Right, |_event, _window, cx| {
+            cx.stop_propagation();
+        })
 }
 
 pub fn context_menu_content(tokens: &ThemeTokens) -> Div {

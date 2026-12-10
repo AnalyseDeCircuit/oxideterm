@@ -15,8 +15,8 @@ use oxideterm_gpui_ui::{
         toolbar_action_button,
     },
     context_menu::{
-        ContextMenuActionableStyle, context_menu_action, context_menu_actionable_row,
-        context_menu_backdrop, context_menu_event_boundary,
+        BrowserOverlayPlacement, ContextMenuActionableStyle, context_menu_action,
+        context_menu_actionable_row, context_menu_event_boundary, context_menu_viewport_backdrop,
     },
     icons::LucideIcon,
     modal::overlay_content_boundary,
@@ -289,25 +289,47 @@ impl SftpBrowserView {
 
     fn workspace_context_menu_backdrop(
         &self,
+        viewport: gpui::Size<gpui::Pixels>,
+        placement: BrowserOverlayPlacement,
         menu: impl IntoElement,
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        context_menu_backdrop()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    this.send(SftpBrowserRequest::DismissOutside, Some(window), cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _, window, cx| {
-                    this.send(SftpBrowserRequest::DismissOutside, Some(window), cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .child(menu)
+    ) -> AnyElement {
+        // Defer the full-viewport backdrop together with the popup at popover
+        // priority so sidebar `overflow_hidden` clipping and sibling pane paint
+        // order (e.g. the terminal pane beside embedded sidebar SFTP) cannot
+        // let pointer events pass through the menu or outside-dismiss layer.
+        deferred(
+            anchored()
+                .anchor(Corner::TopLeft)
+                .position(gpui::point(px(0.0), px(0.0)))
+                .position_mode(AnchoredPositionMode::Window)
+                .child(
+                    context_menu_viewport_backdrop(viewport)
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.send(SftpBrowserRequest::DismissOutside, Some(window), cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, _, window, cx| {
+                                this.send(SftpBrowserRequest::DismissOutside, Some(window), cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(placement.x))
+                                .top(px(placement.y))
+                                .child(menu),
+                        ),
+                ),
+        )
+        .with_priority(oxideterm_gpui_ui::modal::TAURI_POPOVER_LAYER_PRIORITY)
+        .into_any_element()
     }
 
     fn workspace_context_menu_persistent_styled_action(
