@@ -60,7 +60,11 @@ mod drag_tests {
         let (shell, cx) = cx.add_window_view(|window, cx| {
             let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
             workspace.update(cx, |workspace, cx| {
-                workspace.open_sftp_tab_surface(NodeId::new("drag-fixture"), None, cx);
+                let drag_node = NodeId::new("drag-fixture");
+                workspace
+                    .node_router
+                    .upsert_node(drag_node.clone(), oxideterm_ssh::SshConfig::default());
+                workspace.open_sftp_tab_surface(drag_node, None, cx);
             });
             WorkspaceWindowShell::new(workspace, window, cx)
         });
@@ -207,7 +211,11 @@ mod drag_tests {
         workspace.update(cx, |workspace, cx| {
             workspace.edit_settings(|settings| settings.appearance.ui_font_size = 21, cx);
             workspace.set_main_window_active_tab(None, cx);
-            workspace.open_sftp_sidebar_surface(NodeId::new("tree-fixture"), None, cx);
+            let tree_node = NodeId::new("tree-fixture");
+            workspace
+                .node_router
+                .upsert_node(tree_node.clone(), oxideterm_ssh::SshConfig::default());
+            workspace.open_sftp_sidebar_surface(tree_node, None, cx);
         });
         cx.run_until_parked();
         workspace.update(cx, |workspace, cx| {
