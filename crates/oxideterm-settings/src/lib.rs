@@ -31,3 +31,5 @@ pub use store::{
     SettingsStoreCheckpoint, check_data_directory, data_directory_info, default_settings_path,
     reset_data_directory, save_settings_to_path, set_data_directory,
 };
+
+pub use oxideterm_terminal_model::CharacterWidthMode;

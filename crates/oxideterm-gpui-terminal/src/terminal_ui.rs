@@ -87,6 +87,7 @@ pub struct TerminalUiPreferences {
     pub padding_vertical: f32,
     pub cursor_shape: TerminalCursorShape,
     pub cursor_blink: bool,
+    pub width_mode: oxideterm_settings::CharacterWidthMode,
     pub scrollback_lines: usize,
     pub smooth_scroll: bool,
     pub optical_bloom: bool,
@@ -155,6 +156,7 @@ pub struct TerminalUiPreferences {
 
 #[derive(Clone, Default)]
 pub struct TerminalUiPreferenceOverrides {
+    pub width_mode: Option<oxideterm_settings::CharacterWidthMode>,
     pub terminal_encoding: Option<TerminalEncoding>,
     pub backspace_sequence: Option<TerminalBackspaceSequence>,
     pub delete_sequence: Option<TerminalDeleteSequence>,
@@ -176,6 +178,9 @@ impl TerminalUiPreferenceOverrides {
         // These protocol-facing values belong to the terminal session. Apply
         // them after application defaults so later settings refreshes cannot
         // erase a saved host's explicit behavior.
+        if let Some(mode) = self.width_mode {
+            preferences.width_mode = mode;
+        }
         if let Some(terminal_encoding) = self.terminal_encoding {
             preferences.terminal_encoding = terminal_encoding;
         }
@@ -212,6 +217,13 @@ impl TerminalUiPreferenceOverrides {
 }
 
 impl TerminalUiPreferences {
+    pub fn grid_options(&self) -> oxideterm_terminal::TerminalGridOptions {
+        oxideterm_terminal::TerminalGridOptions {
+            scrollback_lines: self.scrollback_lines,
+            width_mode: self.width_mode,
+        }
+    }
+
     /// Resolves the effective visual bell style by applying any per-connection
     /// bell policy override on top of the global terminal bell style.
     pub fn effective_bell_style(&self) -> TerminalBellStyle {
@@ -240,6 +252,7 @@ impl Default for TerminalUiPreferences {
             padding_vertical: oxideterm_settings::DEFAULT_TERMINAL_PADDING_VERTICAL as f32,
             cursor_shape: TerminalCursorShape::Block,
             cursor_blink: true,
+            width_mode: Default::default(),
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
             smooth_scroll: true,
             optical_bloom: false,
@@ -997,6 +1010,7 @@ mod tests {
         let original_font_family = preferences.font_family.clone();
 
         TerminalUiPreferenceOverrides {
+            width_mode: Some(oxideterm_settings::CharacterWidthMode::Codepoint),
             terminal_encoding: Some(TerminalEncoding::Gb18030),
             backspace_sequence: Some(TerminalBackspaceSequence::ControlH),
             delete_sequence: Some(TerminalDeleteSequence::Delete),
@@ -1004,6 +1018,10 @@ mod tests {
         }
         .apply_to(&mut preferences);
 
+        assert_eq!(
+            preferences.grid_options().width_mode,
+            oxideterm_settings::CharacterWidthMode::Codepoint
+        );
         assert_eq!(preferences.terminal_encoding, TerminalEncoding::Gb18030);
         assert_eq!(
             preferences.backspace_sequence,

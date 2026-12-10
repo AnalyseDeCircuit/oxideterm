@@ -4,7 +4,6 @@ use gpui::{Bounds, Pixels, point, px, rgba, size};
 use oxideterm_terminal_emulator::{TerminalSearchMatch, TerminalSnapshot};
 use oxideterm_terminal_unicode::visual_line_for_row_if_bidi;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 use crate::element::{TerminalHorizontalScrollbar, TerminalRect, TerminalScrollbar};
 use crate::metrics::*;
@@ -247,7 +246,11 @@ pub fn terminal_content_bounds_for_rows(
 /// IME ranges are UTF-16 offsets, while the preedit is painted on the terminal
 /// grid. An offset inside a grapheme advances to its trailing edge, never splitting
 /// surrogate pairs, combining marks, or joined emoji into separate cells.
-pub fn marked_text_cells_before_utf16(text: &str, utf16_offset: usize) -> usize {
+pub fn marked_text_cells_before_utf16(
+    mode: oxideterm_terminal_emulator::CharacterWidthMode,
+    text: &str,
+    utf16_offset: usize,
+) -> usize {
     let mut utf16_position = 0;
     let mut cells = 0;
     for grapheme in text.graphemes(true) {
@@ -255,7 +258,7 @@ pub fn marked_text_cells_before_utf16(text: &str, utf16_offset: usize) -> usize 
             break;
         }
         utf16_position += grapheme.encode_utf16().count();
-        cells += grapheme.width();
+        cells += mode.cluster_width(grapheme);
     }
     cells
 }

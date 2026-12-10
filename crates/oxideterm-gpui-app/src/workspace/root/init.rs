@@ -1637,6 +1637,7 @@ impl WorkspaceApp {
                 SettingsCursorStyle::Bar => TerminalCursorShape::Bar,
             },
             cursor_blink: terminal.cursor_blink,
+            width_mode: terminal.unicode.width_mode,
             scrollback_lines: terminal.scrollback.clamp(
                 oxideterm_settings::TERMINAL_SCROLLBACK_MIN,
                 oxideterm_settings::TERMINAL_SCROLLBACK_MAX,
@@ -2139,6 +2140,7 @@ pub(in crate::workspace) fn terminal_preference_overrides(
     let highlight_rules =
         highlight_rule_set.map(|rule_set| terminal_highlight_rules(&rule_set.rules));
     TerminalUiPreferenceOverrides {
+        width_mode: options.width_mode,
         terminal_encoding: options.encoding.map(terminal_encoding_from_connection),
         backspace_sequence: options
             .backspace_sequence

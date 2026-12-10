@@ -166,9 +166,26 @@ fn desktop_graphics_state() -> TerminalGraphicsState {
     )
 }
 
-fn interactive_terminal_config(scrollback_lines: usize) -> Config {
+#[derive(Clone, Copy, Debug)]
+pub struct TerminalGridOptions {
+    pub scrollback_lines: usize,
+    pub width_mode: oxideterm_terminal_emulator::CharacterWidthMode,
+}
+
+impl From<usize> for TerminalGridOptions {
+    fn from(scrollback_lines: usize) -> Self {
+        Self {
+            scrollback_lines,
+            width_mode: Default::default(),
+        }
+    }
+}
+
+fn interactive_terminal_config(options: impl Into<TerminalGridOptions>) -> Config {
+    let options = options.into();
     let mut config = Config::default();
-    config.scrolling_history = scrollback_lines;
+    config.scrolling_history = options.scrollback_lines;
+    config.width_mode = options.width_mode;
     config.kitty_keyboard = true;
     // Parse OSC 52 queries for interactive sessions; the GPUI permission gate decides whether
     // local clipboard contents are returned to the requesting process.

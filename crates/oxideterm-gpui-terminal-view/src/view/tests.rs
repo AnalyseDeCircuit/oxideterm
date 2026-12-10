@@ -177,9 +177,17 @@ fn shift_click_copies_across_pages_without_moving_the_viewport(cx: &mut TestAppC
     view.update(cx, |view, cx| {
         view.feed_bytes(b"aa\r\nbb\r\ncc\r\ndd\r\nee", cx)
     });
-    cx.simulate_click(point(px(12.0), px(15.0)), Modifiers::default());
+    let anchor = point(px(14.0), px(15.0));
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_click(anchor, Modifiers::default());
+    view.read_with(cx, |view, _| assert!(view.focused));
+    cx.update(|window, app| window.blur(app));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert!(!view.focused));
+    cx.simulate_click(anchor, Modifiers::shift());
+    view.read_with(cx, |view, _| assert_eq!(view.selected_text(), None));
     cx.simulate_keystrokes("shift-home");
-    cx.simulate_click(point(px(12.0), px(5.0)), Modifiers::shift());
+    cx.simulate_click(point(px(10.0), px(5.0)), Modifiers::shift());
     view.update(cx, |view, cx| {
         assert_eq!(view.selected_text().as_deref(), Some("a\nbb\ncc\ndd\nee"));
         view.feed_bytes(b"!", cx);

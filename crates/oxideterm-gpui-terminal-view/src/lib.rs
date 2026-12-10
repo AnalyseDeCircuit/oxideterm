@@ -23,7 +23,7 @@ pub use host::{TerminalCanvasHost, TerminalElementInput};
 pub use metrics::TerminalMetrics;
 pub use theme::TerminalUiTheme;
 pub use timestamps::TerminalRowTimestampStore;
-pub use view::{TerminalView, TerminalViewEvent, TerminalViewPreferences};
+pub use view::{TerminalView, TerminalViewEvent, TerminalViewPreferences, WidthPreview};
 
 #[cfg(test)]
 mod tests;

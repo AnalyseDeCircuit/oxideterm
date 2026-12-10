@@ -371,7 +371,10 @@ fn save_profile(
                 // ConnectionManage does not authorize writing a host-local command.
                 pre_connect_command: existing
                     .and_then(|connection| connection.options.pre_connect_command.clone()),
-                terminal: terminal_options(&profile.terminal),
+                terminal: terminal_options(
+                    &profile.terminal,
+                    existing.map(|saved| &saved.options.terminal),
+                ),
             };
             let saved = store.upsert(request).map_err(public_store_error)?;
             Ok(format!("{CONNECTION_KEY_SSH_PREFIX}{}", saved.id))
@@ -379,10 +382,11 @@ fn save_profile(
         PublicSavedConnectionProfile::Serial(profile) => {
             let existing_id =
                 typed_existing_id(existing_key, CONNECTION_KEY_SERIAL_PREFIX, "serial")?;
+            let existing = existing_id
+                .and_then(|id| store.serial_profiles().iter().find(|saved| saved.id == id));
             let saved = store
                 .upsert_serial_profile(SaveSerialProfileRequest {
-                    pre_connect_command: existing_id
-                        .and_then(|id| store.serial_profiles().iter().find(|saved| saved.id == id))
+                    pre_connect_command: existing
                         .and_then(|saved| saved.pre_connect_command.clone()),
                     id: existing_id.map(ToOwned::to_owned),
                     name: profile.name.clone(),
@@ -407,7 +411,10 @@ fn save_profile(
                     }),
                     input_line_ending: None,
                     output_line_ending: None,
-                    terminal: terminal_options(&profile.terminal),
+                    terminal: terminal_options(
+                        &profile.terminal,
+                        existing.map(|saved| &saved.terminal),
+                    ),
                     connect_on_open: Some(profile.connect_on_open),
                 })
                 .map_err(public_store_error)?;
@@ -416,10 +423,11 @@ fn save_profile(
         PublicSavedConnectionProfile::Telnet(profile) => {
             let existing_id =
                 typed_existing_id(existing_key, CONNECTION_KEY_TELNET_PREFIX, "telnet")?;
+            let existing = existing_id
+                .and_then(|id| store.telnet_profiles().iter().find(|saved| saved.id == id));
             let saved = store
                 .upsert_telnet_profile(SaveTelnetProfileRequest {
-                    pre_connect_command: existing_id
-                        .and_then(|id| store.telnet_profiles().iter().find(|saved| saved.id == id))
+                    pre_connect_command: existing
                         .and_then(|saved| saved.pre_connect_command.clone()),
                     input_line_ending: None,
                     output_line_ending: None,
@@ -433,7 +441,10 @@ fn save_profile(
                     icon_background_color: profile.icon_background_color.clone(),
                     host: profile.host.clone(),
                     port: profile.port,
-                    terminal: terminal_options(&profile.terminal),
+                    terminal: terminal_options(
+                        &profile.terminal,
+                        existing.map(|saved| &saved.terminal),
+                    ),
                     connect_on_open: Some(profile.connect_on_open),
                 })
                 .map_err(public_store_error)?;
@@ -492,7 +503,10 @@ fn save_profile(
                     ssh_algorithms: existing
                         .map(|profile| profile.ssh_algorithms.clone())
                         .unwrap_or_default(),
-                    terminal: terminal_options(&profile.terminal),
+                    terminal: terminal_options(
+                        &profile.terminal,
+                        existing.map(|saved| &saved.terminal),
+                    ),
                 })
                 .map_err(public_store_error)?;
             Ok(format!("{CONNECTION_KEY_MOSH_PREFIX}{}", saved.id))
@@ -574,7 +588,10 @@ fn save_profile(
                     ssh_algorithms: existing
                         .map(|saved| saved.ssh_algorithms.clone())
                         .unwrap_or_default(),
-                    terminal: terminal_options(&profile.terminal),
+                    terminal: terminal_options(
+                        &profile.terminal,
+                        existing.map(|saved| &saved.terminal),
+                    ),
                     pre_connect_command: existing
                         .and_then(|saved| saved.pre_connect_command.clone()),
                     post_connect_command: existing
@@ -855,8 +872,12 @@ fn saved_upstream_proxy(
     }
 }
 
-fn terminal_options(options: &PublicTerminalOptions) -> ConnectionTerminalOptions {
+fn terminal_options(
+    options: &PublicTerminalOptions,
+    existing: Option<&ConnectionTerminalOptions>,
+) -> ConnectionTerminalOptions {
     ConnectionTerminalOptions {
+        width_mode: existing.and_then(|saved| saved.width_mode),
         encoding: options.encoding.map(|encoding| match encoding {
             PublicTerminalEncoding::Utf8 => ConnectionTerminalEncoding::Utf8,
             PublicTerminalEncoding::Gbk => ConnectionTerminalEncoding::Gbk,

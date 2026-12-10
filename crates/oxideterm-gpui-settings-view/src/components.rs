@@ -4,7 +4,7 @@ use oxideterm_settings::PersistedSettings;
 use oxideterm_theme::ThemeTokens;
 
 mod terminal_display;
-pub use terminal_display::TerminalPreviewFont;
+pub use terminal_display::{TerminalPreviewFont, connection_width_preview};
 mod controls;
 mod multiline;
 pub mod ssh_auth;

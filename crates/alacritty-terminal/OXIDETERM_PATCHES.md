@@ -18,6 +18,22 @@ source.
 The original `LICENSE-APACHE`, `.cargo_vcs_info.json`, normalized manifest, and
 source files are retained from the published package.
 
+## Character width
+
+Each grid receives its width mode at creation. By default, extended grapheme
+clusters use Unicode segmentation and string width, with up to two cells per
+cluster. The code point mode advances independently for each printable scalar.
+Cursor control sequences continue to address grid columns in both modes.
+
+The application resolves a saved connection’s override against the global
+Font and Typography setting before feeding the grid its first bytes. The editor
+uses a separate preview grid for the current selection. Existing grids keep
+their mode for their lifetime, including subsequent font and viewport changes.
+
+The parser retains the final printable cluster across transport reads. Its head
+stores the text and its wide spacer reserves the second column. Snapshots carry
+the grid’s mode so text overlays and pointer positioning use the same advances.
+
 ## Local Patch Inventory
 
 - `rustfmt.toml` prevents workspace formatting from rewriting the imported

@@ -175,6 +175,7 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.cjk_font_family",
                 "settings_view.terminal.font_ligatures",
                 "settings_view.terminal.font_size",
+                "settings_view.terminal.width_mode",
                 "settings_view.terminal.character_spacing",
                 "settings_view.terminal.line_height",
             ],

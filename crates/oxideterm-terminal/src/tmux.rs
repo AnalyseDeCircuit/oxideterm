@@ -543,6 +543,8 @@ impl TmuxDisplay {
             .map(|row| blank_snapshot_row(size, 0, row, blank.clone()))
             .collect::<Vec<_>>();
         let mut cursor_col = 0;
+        let mut width_mode = Default::default();
+        let mut input_cursor_col = 0;
         let mut cursor_row = 0;
         let mut cursor_shape = crate::TerminalCursorShape::Block;
         let mut display_offset = 0;
@@ -586,6 +588,9 @@ impl TmuxDisplay {
                 let target_col = usize::from(cell.x);
                 let available = size.cols.saturating_sub(target_col);
                 let copy_len = source.cells.len().min(available);
+                if target_col == 0 && source.cells.len() == size.cols {
+                    target.wide_wrap_padding = source.wide_wrap_padding;
+                }
                 let target_cells = target.cells_mut();
                 for (target, source) in target_cells[target_col..target_col + copy_len]
                     .iter_mut()
@@ -600,6 +605,9 @@ impl TmuxDisplay {
             if active {
                 cursor_col = usize::from(cell.x).saturating_add(pane_snapshot.cursor_col);
                 cursor_row = usize::from(cell.y).saturating_add(pane_snapshot.cursor_row);
+                input_cursor_col =
+                    usize::from(cell.x).saturating_add(pane_snapshot.input_cursor_col);
+                width_mode = pane_snapshot.width_mode;
                 cursor_shape = pane_snapshot.cursor_shape;
                 display_offset = pane_snapshot.display_offset;
                 scrollback_lines = pane_snapshot.scrollback_lines;
@@ -663,6 +671,8 @@ impl TmuxDisplay {
             cols: size.cols,
             rows: size.rows,
             cursor_col,
+            width_mode,
+            input_cursor_col,
             cursor_row,
             cursor_shape,
             display_offset,
@@ -940,7 +950,7 @@ pub(crate) struct TmuxController {
     active_reply: Option<BootstrapReply>,
     size: TerminalSize,
     encoding: TerminalEncoding,
-    scrollback_lines: usize,
+    grid_options: crate::TerminalGridOptions,
     graphics_options: GraphicsOptions,
 }
 
@@ -970,7 +980,7 @@ impl TmuxController {
         listener: LocalEventListener,
         size: TerminalSize,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         graphics_options: GraphicsOptions,
     ) -> Self {
         Self {
@@ -992,7 +1002,7 @@ impl TmuxController {
             active_reply: None,
             size,
             encoding,
-            scrollback_lines,
+            grid_options: grid_options.into(),
             graphics_options,
         }
     }
@@ -1635,7 +1645,7 @@ impl TmuxController {
 
     fn ensure_pane(&mut self, pane: PaneId, cols: usize, rows: usize) -> &mut TmuxPane {
         let encoding = self.encoding;
-        let scrollback_lines = self.scrollback_lines;
+        let grid_options = self.grid_options;
         let cell_width = self.size.cell_width;
         let cell_height = self.size.cell_height;
         let graphics_options = self.graphics_options.clone();
@@ -1649,7 +1659,7 @@ impl TmuxController {
             };
             TmuxPane {
                 term: Arc::new(FairMutex::new(Term::new(
-                    interactive_terminal_config(scrollback_lines),
+                    interactive_terminal_config(grid_options),
                     &size,
                     pane_listener.clone(),
                 ))),
@@ -1833,7 +1843,7 @@ impl TmuxController {
             }
         };
         pane_state.term = Arc::new(FairMutex::new(Term::new(
-            interactive_terminal_config(self.scrollback_lines),
+            interactive_terminal_config(self.grid_options),
             &size,
             pane_state.listener.clone(),
         )));

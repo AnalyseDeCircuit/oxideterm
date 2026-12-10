@@ -142,7 +142,11 @@ impl EntityInputHandler for TerminalView {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let mut bounds = ime_cursor_bounds_for_snapshot(&self.snapshot, &self.metrics)?;
-        let cells = marked_text_cells_before_utf16(&self.composition.text, range.start);
+        let cells = marked_text_cells_before_utf16(
+            self.snapshot.width_mode,
+            &self.composition.text,
+            range.start,
+        );
         bounds.origin +=
             content.origin + point(px(cells as f32 * self.metrics.cell_width_f32()), px(0.0));
         Some(bounds)

@@ -6,6 +6,7 @@ use crate::{
 use futures::{StreamExt, channel::mpsc};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_terminal_view::*;
+use oxideterm_settings::CharacterWidthMode;
 use oxideterm_workspace::*;
 use zeroize::Zeroizing;
 
@@ -102,12 +103,24 @@ impl Workspace {
             })
     }
 
-    fn terminal_view(&self, kind: &TabKind, w: &Window, cx: &mut App) -> Entity<TerminalView> {
+    fn terminal_view(
+        &self,
+        width_mode: Option<CharacterWidthMode>,
+        kind: &TabKind,
+        w: &Window,
+        cx: &mut App,
+    ) -> Entity<TerminalView> {
         let metrics = self.metrics(w, cx);
-        let prefs = TerminalViewPreferences::from(&self.settings.read(cx).settings(cx).terminal);
+        let terminal = &self.settings.read(cx).settings(cx).terminal;
+        let prefs = TerminalViewPreferences::from(terminal);
+        let width_mode = width_mode.unwrap_or(terminal.unicode.width_mode);
         cx.new(|cx| {
-            let mut view =
-                TerminalView::new(TerminalUiTheme::from_tokens(self.tokens), metrics, cx);
+            let mut view = TerminalView::new_with_width_mode(
+                TerminalUiTheme::from_tokens(self.tokens),
+                metrics,
+                width_mode,
+                cx,
+            );
             view.set_background_alpha(self.terminal_background_alpha(kind), cx);
             view.apply_preferences(prefs, cx);
             view
@@ -154,11 +167,24 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let width_mode = self.profile_details.get(&node).and_then(|p| p.width_mode);
+        self.open_terminal(node, split, open_sftp, width_mode, w, cx);
+    }
+
+    pub(crate) fn open_terminal(
+        &mut self,
+        node: String,
+        split: Option<SplitDirection>,
+        open_sftp: Option<bool>,
+        width_mode: Option<CharacterWidthMode>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if is_ble_node(&node) {
             if split.is_some() {
                 self.notice("remote_desktop.capability_unsupported", cx);
             } else if let Some(profile) = self.ble_profiles.get(&node).cloned() {
-                self.open_ble_terminal(node, profile, w, cx);
+                self.open_ble_terminal(node, profile, width_mode, w, cx);
             } else {
                 self.notice("sessionManager.toast.connection_not_found", cx);
             }
@@ -220,7 +246,7 @@ impl Workspace {
                 active_pane_id: Some(pane),
             });
         }
-        let view = self.terminal_view(&kind, w, cx);
+        let view = self.terminal_view(width_mode, &kind, w, cx);
         let events = cx.subscribe_in(&view, w, move |h, _, event, window, cx| match event {
             TerminalViewEvent::ReviewPaste(text) => {
                 h.review_paste(session, text.clone(), window, cx)
@@ -320,6 +346,7 @@ impl Workspace {
         &mut self,
         node: String,
         profile: BleProfile,
+        width_mode: Option<CharacterWidthMode>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -340,7 +367,7 @@ impl Workspace {
             root_pane: Some(PaneNode::leaf(pane, session)),
             active_pane_id: Some(pane),
         });
-        let view = self.terminal_view(&TabKind::LocalTerminal, w, cx);
+        let view = self.terminal_view(width_mode, &TabKind::LocalTerminal, w, cx);
         let banner = format!("\x1b[36m[BLE]\x1b[0m Connecting to {title}...\r\n");
         view.update(cx, |v, cx| v.feed_bytes(banner.as_bytes(), cx));
         let events = cx.subscribe_in(&view, w, move |h, _, event, window, cx| match event {

@@ -366,6 +366,7 @@ impl TerminalPane {
                 row.line_id = 0;
                 row.source_id = 0;
                 row.wrapped = false;
+                row.wide_wrap_padding = false;
                 row.active_input = false;
                 row.absolute_line = visible as i64 - history as i64;
                 row.refresh_signature();

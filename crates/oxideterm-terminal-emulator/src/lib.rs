@@ -25,3 +25,5 @@ pub use snapshot::{
     TerminalLogicalMember, TerminalRow, TerminalSnapshot, TerminalSnapshotRowReuse,
     TerminalStyleOrigin, TerminalUnderlineStyle,
 };
+
+pub use oxideterm_terminal_model::CharacterWidthMode;

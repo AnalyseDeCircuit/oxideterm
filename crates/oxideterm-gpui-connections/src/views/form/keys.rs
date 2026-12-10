@@ -73,6 +73,9 @@ impl ConnectionFormState {
         let Some(form) = self.form.as_mut() else {
             return (FormKeyAction::NotHandled, false);
         };
+        if key == "tab" && tunnel_fields.is_some_and(<[_]>::is_empty) {
+            return (FormKeyAction::Handled, false);
+        }
         if !form.field_focused {
             return match key {
                 "escape" if form.transport_picker_open || form.appearance_popover_open => {
@@ -237,7 +240,6 @@ impl ConnectionFormState {
             "escape" => (FormKeyAction::CloseForm, false),
             "enter" if form.jump_server_form.is_some() => (FormKeyAction::AddJumpServer, false),
             "enter" => (FormKeyAction::Submit, false),
-            "tab" if tunnel_fields.is_some_and(<[_]>::is_empty) => (FormKeyAction::Handled, false),
             "tab" => {
                 form.focused_field = if let Some(fields) = tunnel_fields {
                     let index = fields

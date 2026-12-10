@@ -244,6 +244,7 @@ fn edit_properties_preserves_transport_policy_and_terminal_overrides() {
     saved_connection.options.open_sftp_on_connect = true;
 
     saved_connection.options.terminal = ConnectionTerminalOptions {
+        width_mode: None,
         encoding: Some(oxideterm_connections::ConnectionTerminalEncoding::Gb18030),
         backspace_sequence: Some(
             oxideterm_connections::ConnectionTerminalBackspaceSequence::ControlH,

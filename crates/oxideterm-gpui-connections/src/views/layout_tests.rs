@@ -38,7 +38,29 @@ fn browser_studio_switches_between_available_protocols(cx: &mut gpui::TestAppCon
                 .is_none()
         );
         assert!(window.debug_bounds("ssh-summary-Route").is_none());
-        assert!(window.debug_bounds("ssh-summary-Terminal").is_none());
+        let options = window.debug_bounds("ssh-summary-Terminal").unwrap();
+        window.simulate_click(options.center(), gpui::Modifiers::default());
+        for (option, expected) in [
+            (
+                "width-mode-Codepoint",
+                Some(oxideterm_settings::CharacterWidthMode::Codepoint),
+            ),
+            ("width-mode-inherit", None),
+        ] {
+            window.update(|w, app| w.draw(app).clear(app));
+            let trigger = window
+                .debug_bounds("connection-select-TerminalWidthMode")
+                .unwrap();
+            window.simulate_click(trigger.center(), gpui::Modifiers::default());
+            window.update(|w, app| w.draw(app).clear(app));
+            let choice = window.debug_bounds(option).unwrap();
+            window.simulate_click(choice.center(), gpui::Modifiers::default());
+            view.read_with(window, |v, app| {
+                assert_eq!(v.form(app).unwrap().terminal.width_mode, expected)
+            });
+        }
+        window.simulate_keystrokes("escape");
+        window.update(|w, app| w.draw(app).clear(app));
         assert!(window.debug_bounds("ssh-summary-Notes").is_some());
         let options = window.debug_bounds("ssh-summary-SshSecurity").unwrap();
         window.simulate_click(options.center(), gpui::Modifiers::default());

@@ -20,7 +20,7 @@ use crate::{
     metrics::TERMINAL_CONTENT_PADDING,
     selection::{
         TerminalPoint, TerminalSelection, TerminalSelectionMode, grid_point_for_viewport_point,
-        line_selection_at_point, word_selection_at_point,
+        hit_test_column, line_selection_at_point, word_selection_at_point,
     },
 };
 
@@ -192,20 +192,27 @@ impl TerminalView {
     }
 
     fn point_at(&self, position: Point<Pixels>) -> Option<TerminalPoint> {
+        self.cell_hit_at(position).map(|(point, _)| point)
+    }
+
+    fn cell_hit_at(&self, position: Point<Pixels>) -> Option<(TerminalPoint, bool)> {
         let (bounds, _) = self.viewport?;
         let local = position
             - bounds.origin
             - point(px(TERMINAL_CONTENT_PADDING), px(TERMINAL_CONTENT_PADDING));
         let row = ((local.y / self.metrics.line_height) as usize).min(self.size.rows - 1);
-        let visual = ((local.x / self.metrics.cell_width) as usize).min(self.size.cols - 1);
-        let col = self
+        let visual_line = self
             .snapshot
             .lines
             .get(row)
             .filter(|_| self.options.bidi)
-            .and_then(visual_line_for_row_if_bidi)
-            .map_or(visual, |line| line.logical_col_for_visual_col(visual));
-        Some(TerminalPoint { row, col })
+            .and_then(visual_line_for_row_if_bidi);
+        let (col, after) = hit_test_column(
+            local.x / self.metrics.cell_width,
+            self.size.cols,
+            visual_line.as_ref(),
+        );
+        Some((TerminalPoint { row, col }, after))
     }
 
     fn link_at(&self, point: TerminalPoint) -> Option<TerminalLinkRange> {
@@ -228,7 +235,7 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
-        let Some(point) = self.point_at(event.position) else {
+        let Some((point, after)) = self.cell_hit_at(event.position) else {
             return;
         };
         let mode = self.mode();
@@ -268,18 +275,26 @@ impl TerminalView {
             };
             self.pointer.selecting = event.click_count <= 1;
             let selection = match event.click_count {
-                0 | 1 if m.shift && self.selection.is_some() => self
-                    .selection
-                    .map(|s| TerminalSelection { head: grid, ..s }),
-                0 | 1 => Some(TerminalSelection {
-                    anchor: grid,
-                    head: grid,
-                    mode: if m.alt {
-                        TerminalSelectionMode::Block
-                    } else {
-                        TerminalSelectionMode::Simple
-                    },
+                0 | 1 if m.shift && self.selection.is_some() => self.selection.map(|s| {
+                    s.with_drag_head(
+                        grid,
+                        &mut self.selection_anchor_after,
+                        after,
+                        self.snapshot.cols,
+                    )
                 }),
+                0 | 1 => {
+                    self.selection_anchor_after = after;
+                    Some(TerminalSelection {
+                        anchor: grid,
+                        head: grid,
+                        mode: if m.alt {
+                            TerminalSelectionMode::Block
+                        } else {
+                            TerminalSelectionMode::Caret
+                        },
+                    })
+                }
                 2 => word_selection_at_point(&self.snapshot, point),
                 _ => line_selection_at_point(&self.snapshot, point),
             };
@@ -299,12 +314,18 @@ impl TerminalView {
         }
     }
 
-    fn drag_to(&mut self, point: TerminalPoint, cx: &mut Context<Self>) {
+    fn drag_to(&mut self, point: TerminalPoint, after: bool, cx: &mut Context<Self>) {
         if let Some(s) = self.selection
             && let Some(head) = grid_point_for_viewport_point(&self.snapshot, point)
-            && s.head != head
+            && let next = s.with_drag_head(
+                head,
+                &mut self.selection_anchor_after,
+                after,
+                self.snapshot.cols,
+            )
+            && s != next
         {
-            self.set_selection(Some(TerminalSelection { head, ..s }));
+            self.set_selection(Some(next));
             cx.notify();
         }
     }
@@ -315,12 +336,12 @@ impl TerminalView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(point) = self.point_at(event.position) else {
+        let Some((point, after)) = self.cell_hit_at(event.position) else {
             return;
         };
         let mode = self.mode();
         if self.pointer.selecting && event.pressed_button == Some(MouseButton::Left) {
-            self.drag_to(point, cx);
+            self.drag_to(point, after, cx);
         } else if mouse_mode(mode, event.modifiers.shift) {
             if self.pointer.last_report != Some(point)
                 && let Some(bytes) =
@@ -347,7 +368,7 @@ impl TerminalView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(point) = self.point_at(event.position) else {
+        let Some((point, after)) = self.cell_hit_at(event.position) else {
             return;
         };
         if self.pointer.reported_button == Some(event.button) {
@@ -359,7 +380,7 @@ impl TerminalView {
                 cx.emit(TerminalViewEvent::SendBytes(bytes));
             }
         } else if event.button == MouseButton::Left && self.pointer.selecting {
-            self.drag_to(point, cx);
+            self.drag_to(point, after, cx);
             self.pointer.selecting = false;
             self.copy_finished_selection(cx);
         }

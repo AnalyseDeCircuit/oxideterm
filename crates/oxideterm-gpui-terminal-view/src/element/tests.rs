@@ -49,6 +49,7 @@ fn row_with_text_and_cursor(absolute_line: i64, text: &str, cursor_col: usize) -
         absolute_line,
         cells: Arc::new(cells),
         wrapped: false,
+        wide_wrap_padding: false,
         active_input: true,
         signature: 0,
     };
@@ -64,6 +65,8 @@ fn snapshot(display_offset: usize, lines: Vec<TerminalRow>) -> TerminalSnapshot 
         cols: 1,
         rows: lines.len(),
         cursor_col: 0,
+        width_mode: oxideterm_terminal_emulator::CharacterWidthMode::Codepoint,
+        input_cursor_col: 0,
         cursor_row: 0,
         cursor_shape: TerminalCursorShape::Block,
         display_offset,
@@ -720,7 +723,7 @@ fn selection_uses_theme_color_and_refreshes_cached_rows() {
         );
         assert_eq!(rects[0].color, Hsla::from(expected), "{color}");
     }
-    for (start, end, expected) in [(0, 1, (0, 3)), (2, 5, (2, 4))] {
+    for (start, end, expected) in [(0, 1, (0, 3)), (2, 5, (1, 5))] {
         selected.selection = Some(TerminalSelection {
             anchor: TerminalGridPoint {
                 line: 0,

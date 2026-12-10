@@ -18,6 +18,9 @@ pub struct TerminalSnapshot {
     pub cols: usize,
     pub rows: usize,
     pub cursor_col: usize,
+    pub width_mode: crate::CharacterWidthMode,
+    /// Input boundary before glyph alignment, including the pending wrap at the right margin.
+    pub input_cursor_col: usize,
     pub cursor_row: usize,
     pub cursor_shape: TerminalCursorShape,
     pub display_offset: usize,
@@ -198,6 +201,7 @@ mod tests {
             absolute_line: 0,
             cells: Arc::new(vec![test_cell('a')]),
             wrapped: false,
+            wide_wrap_padding: false,
             active_input: false,
             signature: 0,
         };
@@ -210,6 +214,8 @@ mod tests {
             cols: 1,
             rows: 1,
             cursor_col: 0,
+            width_mode: crate::CharacterWidthMode::Codepoint,
+            input_cursor_col: 0,
             cursor_row: 0,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
@@ -244,6 +250,7 @@ mod tests {
             absolute_line: -1,
             cells: Arc::new(vec![test_cell('a')]),
             wrapped: false,
+            wide_wrap_padding: false,
             active_input: false,
             signature: 0,
         };
@@ -254,6 +261,7 @@ mod tests {
             absolute_line: 0,
             cells: Arc::new(vec![test_cell('b')]),
             wrapped: false,
+            wide_wrap_padding: false,
             active_input: false,
             signature: 0,
         };
@@ -265,6 +273,8 @@ mod tests {
             cols: 1,
             rows: 2,
             cursor_col: 0,
+            width_mode: crate::CharacterWidthMode::Codepoint,
+            input_cursor_col: 0,
             cursor_row: 1,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 1,
@@ -279,6 +289,7 @@ mod tests {
             absolute_line: -1,
             cells: Arc::new(vec![test_cell('b')]),
             wrapped: false,
+            wide_wrap_padding: false,
             active_input: false,
             signature: 0,
         };
@@ -289,6 +300,7 @@ mod tests {
             absolute_line: 1,
             cells: Arc::new(vec![test_cell('c')]),
             wrapped: false,
+            wide_wrap_padding: false,
             active_input: false,
             signature: 0,
         };
@@ -300,6 +312,8 @@ mod tests {
             cols: 1,
             rows: 2,
             cursor_col: 0,
+            width_mode: crate::CharacterWidthMode::Codepoint,
+            input_cursor_col: 0,
             cursor_row: 1,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,

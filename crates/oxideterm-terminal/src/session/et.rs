@@ -62,7 +62,7 @@ impl EtTerminalSession {
         cols: usize,
         rows: usize,
         graphics_options: GraphicsOptions,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         let resize = TerminalResize::new(cols, rows, 0, 0);
         // ET owns only its helper. The bootstrap owns and releases its separate SSH connection.
@@ -73,7 +73,7 @@ impl EtTerminalSession {
             audit,
             resize,
             graphics_options,
-            scrollback_lines,
+            grid_options,
             config.post_connect_command.take(),
             config.default_project_directory.take(),
         );
@@ -90,7 +90,7 @@ impl EtTerminalSession {
         audit: Option<oxideterm_audit::AuditContext>,
         resize: TerminalResize,
         graphics_options: GraphicsOptions,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         post_connect_command: Option<String>,
         default_project_directory: Option<String>,
     ) -> (
@@ -107,7 +107,7 @@ impl EtTerminalSession {
             resize,
             graphics_options,
             TerminalEncoding::Utf8,
-            scrollback_lines,
+            grid_options,
             None,
         );
         let (tx, commands) = tokio::sync::mpsc::channel(32);

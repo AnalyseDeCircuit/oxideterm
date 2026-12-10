@@ -512,7 +512,7 @@ impl BleSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         i18n: oxideterm_i18n::I18n,
     ) -> Self {
         let resize = TerminalResize::new(cols, rows, 0, 0);
@@ -539,7 +539,7 @@ impl BleSession {
             config.device_address.clone(),
         ));
         let close_token = tokio_util::sync::CancellationToken::new();
-        let term_config = interactive_terminal_config(scrollback_lines);
+        let term_config = interactive_terminal_config(grid_options);
         let term = Arc::new(FairMutex::new(Term::new(term_config, &size, listener)));
         let connect_audit = Some(oxideterm_audit::AuditOperation::in_context(
             audit.as_ref(),

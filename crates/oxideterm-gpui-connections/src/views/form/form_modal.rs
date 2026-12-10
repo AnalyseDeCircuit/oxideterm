@@ -1695,7 +1695,7 @@ impl ConnectionFormView {
                                                 ConnectionFormDrawer::SshSecurity,
                                                 cx,
                                             ))
-                                            .when(!demo_ssh, |row| row.child(self.form_hairline())
+                                            .child(self.form_hairline())
                                             .child(self.render_connection_disclosure_row(
                                                 "ssh-summary-Terminal",
                                                 LucideIcon::Terminal,
@@ -1704,7 +1704,7 @@ impl ConnectionFormView {
                                                 form.terminal_customized,
                                                 ConnectionFormDrawer::Terminal,
                                                 cx,
-                                            )))
+                                            ))
                                             .child(self.form_hairline())
                                             .child(self.render_connection_disclosure_row(
                                                 "ssh-summary-Notes",
@@ -1862,6 +1862,14 @@ impl ConnectionFormView {
                                             Some(ConnectionFormDrawer::SshAlgorithms) => {
                                                 Some(self.render_ssh_algorithms_page(cx))
                                             }
+                                            Some(ConnectionFormDrawer::Terminal) if demo_ssh => Some(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(self.tokens.metrics.modal_section_gap))
+                                                    .children(self.connection_width_controls(cx))
+                                                    .into_any_element(),
+                                            ),
                                             Some(ConnectionFormDrawer::Terminal) => Some(
                                                 div()
                                                     .flex()

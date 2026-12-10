@@ -82,6 +82,12 @@ features = [
 ]
 optional = true
 
+[dependencies.oxideterm-terminal-model]
+path = "../oxideterm-terminal-model"
+
+[dependencies.unicode-segmentation]
+version = "1.12"
+
 [dependencies.unicode-width]
 version = "0.2.0"
 

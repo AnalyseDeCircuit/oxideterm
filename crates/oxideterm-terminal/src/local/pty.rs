@@ -60,7 +60,7 @@ impl LocalPtySession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Result<Self> {
         Self::spawn_with_config_graphics_and_encoding(
             cols,
@@ -68,7 +68,7 @@ impl LocalPtySession {
             LocalPtyConfig::default(),
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
         )
     }
 
@@ -78,7 +78,7 @@ impl LocalPtySession {
         local_config: LocalPtyConfig,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Result<Self> {
         Self::spawn_with_config_graphics_encoding_and_audit(
             cols,
@@ -86,7 +86,7 @@ impl LocalPtySession {
             local_config,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
             None,
         )
     }
@@ -97,7 +97,7 @@ impl LocalPtySession {
         local_config: LocalPtyConfig,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         audit: Option<oxideterm_audit::AuditContext>,
     ) -> Result<Self> {
         Self::spawn_with_previous_pty(
@@ -106,7 +106,7 @@ impl LocalPtySession {
             local_config,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
             audit,
             None,
         )
@@ -118,7 +118,7 @@ impl LocalPtySession {
         local_config: LocalPtyConfig,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         audit: Option<oxideterm_audit::AuditContext>,
         previous: Option<&Self>,
     ) -> Result<Self> {
@@ -195,7 +195,8 @@ impl LocalPtySession {
         let (terminal_event_tx, terminal_event_rx) = unbounded();
         let (stats_tx, stats_rx) = unbounded();
 
-        let terminal_config = interactive_terminal_config(scrollback_lines);
+        let grid_options = grid_options.into();
+        let terminal_config = interactive_terminal_config(grid_options);
 
         let term = Arc::new(FairMutex::new(Term::new(
             terminal_config,
@@ -294,7 +295,7 @@ impl LocalPtySession {
                 listener,
                 size,
                 encoding,
-                scrollback_lines,
+                grid_options,
                 tmux_graphics_options,
             ),
         )

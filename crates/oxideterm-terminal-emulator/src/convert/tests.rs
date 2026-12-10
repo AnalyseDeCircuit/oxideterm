@@ -6,6 +6,176 @@ use crate::TerminalColor;
 use alacritty_terminal::term::Config;
 
 #[test]
+fn unicode_stream_extends_clusters_across_reads_and_wraps_by_grid_mode() {
+    use crate::{CharacterWidthMode, TerminalEmulator};
+    let size = TerminalSize {
+        cols: 4,
+        rows: 3,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    // U+201C with variation selector 2 grows from one cell to two at the margin.
+    let stream = "abc\u{201c}\u{fe01}X\r\n\u{1100}\u{1161}\u{11a8}!";
+    for chunk in [1, 3, stream.len()] {
+        let mut grid = TerminalEmulator::new(size, Default::default());
+        for packet in stream.as_bytes().chunks(chunk) {
+            let _ = grid.feed_bytes(packet);
+            let _ = grid.snapshot();
+        }
+        let snapshot = grid.snapshot();
+        assert_eq!(snapshot.width_mode, CharacterWidthMode::Grapheme);
+        assert!(snapshot.lines[0].wide_wrap_padding);
+        let wrapped = &snapshot.lines[1].cells;
+        assert_eq!(
+            (
+                wrapped[0].ch,
+                wrapped[0].zerowidth(),
+                wrapped[0].wide,
+                wrapped[2].ch
+            ),
+            ('\u{201c}', "\u{fe01}", true, 'X'),
+            "chunk {chunk}"
+        );
+        let composed = &snapshot.lines[2].cells;
+        assert_eq!(
+            (
+                composed[0].ch,
+                composed[0].zerowidth(),
+                composed[2].ch,
+                snapshot.input_cursor_col
+            ),
+            ('\u{1100}', "\u{1161}\u{11a8}", '!', 3)
+        );
+    }
+}
+
+#[test]
+fn unicode_stream_narrowing_reclaims_the_margin_and_preserves_displaced_text() {
+    use crate::TerminalEmulator;
+    let size = TerminalSize {
+        cols: 4,
+        rows: 2,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    for history in [0, 1, 5] {
+        let mut grid = TerminalEmulator::new(size, Default::default());
+        grid.set_scrollback_limit(history);
+        let _ = grid.feed_bytes(b"old\r\nKEEP\r\nend");
+        let _ = grid.feed_bytes("♈".as_bytes());
+        let _ = grid.snapshot();
+        let _ = grid.feed_bytes("\u{fe0e}".as_bytes());
+        let frame = grid.snapshot();
+        assert_eq!(frame.lines[0].text(), "KEEP", "history {history}");
+        assert_eq!(frame.lines[1].text(), "end♈\u{fe0e}");
+        assert_eq!(
+            (
+                frame.cursor_row,
+                frame.input_cursor_col,
+                frame.scrollback_lines
+            ),
+            (1, 4, history.min(1))
+        );
+        if history != 0 {
+            let _ = grid.scroll_display(1);
+            assert_eq!(grid.snapshot().lines[0].text().trim_end(), "old");
+        }
+    }
+    for insert in [false, true] {
+        let mut grid = TerminalEmulator::new(size, Default::default());
+        let _ = grid.feed_bytes(b"abcd\r");
+        if insert {
+            let _ = grid.feed_bytes(b"\x1b[4h");
+        }
+        let _ = grid.feed_bytes("♈".as_bytes());
+        let _ = grid.feed_bytes("\u{fe0e}".as_bytes());
+        assert_eq!(
+            grid.snapshot().lines[0].text(),
+            if insert {
+                "♈\u{fe0e}abc"
+            } else {
+                "♈\u{fe0e}bcd"
+            }
+        );
+    }
+}
+
+#[test]
+fn unicode_stream_uses_grid_columns_for_wrap_cursor_reports_and_overwrite() {
+    use crate::{TerminalEmulator, TerminalEmulatorEvent};
+
+    let stream = concat!(
+        "ABC❤️B\u{301}\x1b[6n\r\n",
+        "ABC中B\x1b[6n\r\n",
+        "🇨🇳'\x1b[2DX\r\n",
+        "👩‍💻!\x1b[6n\r\n",
+        "A中B\x1b[2D\x1b[A\x1b[6n\x1b[B\x1b[6nX",
+    );
+    for packet_size in [1, 7, stream.len()] {
+        let size = TerminalSize {
+            cols: 5,
+            rows: 6,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let mut terminal = TerminalEmulator::new_with_width_mode(
+            size,
+            Default::default(),
+            crate::CharacterWidthMode::Codepoint,
+        );
+        let mut replies = Vec::new();
+        for packet in stream.as_bytes().chunks(packet_size) {
+            for event in terminal.feed_bytes(packet) {
+                if let TerminalEmulatorEvent::PtyWrite(bytes) = event {
+                    replies.extend_from_slice(&bytes);
+                }
+            }
+        }
+        assert_eq!(
+            replies, b"\x1b[1;5R\x1b[3;2R\x1b[5;5R\x1b[5;3R\x1b[6;3R",
+            "packet size {packet_size}"
+        );
+        let snapshot = terminal.snapshot();
+        assert_eq!((snapshot.cursor_row, snapshot.cursor_col), (5, 3));
+        let rows = &snapshot.lines;
+        assert_eq!(rows[0].cells[3].ch, '❤');
+        assert_eq!(rows[0].cells[3].zerowidth(), "\u{fe0f}");
+        assert_eq!(rows[0].cells[4].ch, 'B');
+        assert_eq!(rows[0].cells[4].zerowidth(), "\u{301}");
+        assert!(!rows[0].wrapped);
+        assert!(rows[1].wrapped);
+        assert_eq!((rows[1].cells[3].ch, rows[1].cells[3].wide), ('中', true));
+        assert_eq!(rows[2].cells[0].ch, 'B');
+        assert_eq!(
+            (
+                rows[3].cells[0].ch,
+                rows[3].cells[1].ch,
+                rows[3].cells[2].ch
+            ),
+            ('🇨', 'X', '\'')
+        );
+        assert_eq!(rows[4].cells[0].zerowidth(), "\u{200d}");
+        assert_eq!(
+            (
+                rows[4].cells[0].ch,
+                rows[4].cells[2].ch,
+                rows[4].cells[4].ch
+            ),
+            ('👩', '💻', '!')
+        );
+        assert_eq!(
+            (
+                rows[5].cells[1].ch,
+                rows[5].cells[1].wide,
+                rows[5].cells[2].ch,
+                rows[5].cells[3].ch
+            ),
+            (' ', false, 'X', 'B')
+        );
+    }
+}
+
+#[test]
 fn snapshot_keeps_wrap_on_a_wide_spacer_before_the_default_tail() {
     let size = TerminalSize {
         cols: 8,

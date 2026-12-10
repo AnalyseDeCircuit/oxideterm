@@ -9,14 +9,72 @@ pub struct TerminalPreviewFont {
     pub letter_spacing: Option<gpui::Pixels>,
 }
 
+fn width_preview(
+    settings: &oxideterm_settings::TerminalSettings,
+    mode: oxideterm_settings::CharacterWidthMode,
+    font: gpui::Font,
+    tokens: &ThemeTokens,
+) -> AnyElement {
+    oxideterm_gpui_terminal_view::WidthPreview {
+        font,
+        font_size: px(settings.font_size as f32),
+        line_height: settings.line_height as f32,
+        character_spacing: if cfg!(target_family = "wasm") {
+            (settings.character_spacing
+                * oxideterm_settings::TERMINAL_CHARACTER_SPACING_BASELINE_SCALE) as f32
+        } else {
+            settings.character_spacing as f32
+        },
+        theme: oxideterm_gpui_terminal_view::TerminalUiTheme::from_tokens(*tokens),
+        mode,
+    }
+    .into_any_element()
+}
+
+pub fn connection_width_preview(
+    settings: &oxideterm_settings::TerminalSettings,
+    mode: oxideterm_settings::CharacterWidthMode,
+    tokens: &ThemeTokens,
+    cx: &App,
+) -> AnyElement {
+    #[cfg(not(target_family = "wasm"))]
+    let font = oxideterm_gpui_terminal_view::metrics::resolve_terminal_font(
+        cx.text_system(),
+        &settings
+            .font_family
+            .terminal_family_name(&settings.custom_font_family),
+        Some(settings.cjk_font_family.trim()),
+        settings.font_ligatures,
+        settings.font_weight as f32,
+    )
+    .font;
+    #[cfg(target_family = "wasm")]
+    let font = oxideterm_gpui_terminal_view::metrics::resolve_portable_terminal_font(
+        cx.text_system(),
+        settings,
+    )
+    .font;
+    width_preview(settings, mode, font, tokens)
+}
+
 impl SettingsComponents<'_> {
-    pub fn terminal_preview(&self, resolved: TerminalPreviewFont) -> AnyElement {
+    pub fn terminal_preview(
+        &self,
+        resolved: TerminalPreviewFont,
+        settings: &oxideterm_settings::TerminalSettings,
+    ) -> AnyElement {
         let unavailable_message = (!resolved.unavailable_families.is_empty()).then(|| {
             self.i18n
                 .t("settings_view.terminal.font_unavailable")
                 .replace("{{fonts}}", &resolved.unavailable_families.join(", "))
                 .replace("{{font}}", &resolved.font.family)
         });
+        let grid = width_preview(
+            settings,
+            settings.unicode.width_mode,
+            resolved.font.clone(),
+            self.tokens,
+        );
         div()
             .w_full()
             .rounded(px(self.tokens.radii.md))
@@ -84,6 +142,7 @@ impl SettingsComponents<'_> {
                             .child("       󰊤  "),
                     ),
             )
+            .child(grid)
             .into_any_element()
     }
 }

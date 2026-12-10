@@ -796,6 +796,40 @@ fn align_han_layout(
     }))
 }
 
+fn paint_fitted_text(
+    text: SharedString,
+    style: &TextRun,
+    bounds: Bounds<Pixels>,
+    metrics: &TerminalMetrics,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let style = std::slice::from_ref(style);
+    let system = window.text_system();
+    let mut shaped = system.shape_line(text.clone(), metrics.font_size, style, None);
+    if shaped.width > bounds.size.width {
+        let size = metrics.font_size * (bounds.size.width / shaped.width);
+        shaped = system.shape_line(text, size, style, None);
+    }
+    let y = aligned_run_position_y(
+        bounds.origin.y,
+        metrics.primary_ascent,
+        metrics.primary_descent,
+        shaped.ascent,
+        shaped.descent,
+    );
+    window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        let _ = shaped.paint(
+            point(bounds.origin.x, y),
+            metrics.line_height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    });
+}
+
 fn paint_text_run_parts(
     run: TerminalPaintRun<'_>,
     origin: gpui::Point<Pixels>,
@@ -804,6 +838,32 @@ fn paint_text_run_parts(
     window: &mut Window,
     cx: &mut App,
 ) {
+    // A presentation sequence or an unpaired regional indicator can exceed its grid cell.
+    if (run.cells == 1
+        && run.text.len() > 1
+        && (run.text.width() > 1 || matches!(run.text.chars().next(), Some('🇦'..='🇿'))))
+        || (run.cells <= 2
+            && run.text.chars().nth(1).is_some()
+            && run.text.graphemes(true).nth(1).is_none())
+    {
+        let bounds = Bounds::new(
+            origin
+                + point(
+                    metrics.cell_width * run.col as f32,
+                    metrics.line_height * run.row as f32,
+                ),
+            size(metrics.cell_width * run.cells as f32, metrics.line_height),
+        );
+        let style = TextRun {
+            color: run.color,
+            ..run.style.clone()
+        };
+        paint_fitted_text(run.text.clone(), &style, bounds, metrics, window, cx);
+        if let Some(custom) = run.custom_underline {
+            paint_custom_underline(custom, &run, origin, metrics, window);
+        }
+        return;
+    }
     if paint_cell_drawing_run(&run, origin, metrics, window) {
         if let Some(custom) = run.custom_underline {
             paint_custom_underline(custom, &run, origin, metrics, window);
@@ -1221,6 +1281,7 @@ pub struct TerminalGhostTextSegment {
 
 /// Paints overlay text such as ghost text or an IME preedit with grapheme grid advances.
 pub(crate) fn paint_grid_text_run(
+    mode: oxideterm_terminal_emulator::CharacterWidthMode,
     run: &BatchedTextRun,
     origin: gpui::Point<Pixels>,
     metrics: &TerminalMetrics,
@@ -1233,7 +1294,7 @@ pub(crate) fn paint_grid_text_run(
             run.row, run.col, run.cells, color, None, origin, metrics, window,
         );
     }
-    for segment in ghost_text_grid_segments(&run.text) {
+    for segment in ghost_text_grid_segments(mode, &run.text) {
         let mut position = origin
             + point(
                 px((run.col + segment.col_offset) as f32 * metrics.cell_width_f32()),
@@ -1241,6 +1302,24 @@ pub(crate) fn paint_grid_text_run(
             );
         let mut style = run.style.clone();
         style.len = segment.text.len();
+        if segment.cells == segment.cell_stride && segment.text.len() > 1 {
+            let bounds = Bounds::new(
+                position,
+                size(
+                    metrics.cell_width * segment.cells as f32,
+                    metrics.line_height,
+                ),
+            );
+            paint_fitted_text(
+                SharedString::from(segment.text),
+                &style,
+                bounds,
+                metrics,
+                window,
+                cx,
+            );
+            continue;
+        }
         let shaped = window.text_system().shape_line(
             SharedString::from(segment.text),
             metrics.font_size,
@@ -1265,54 +1344,41 @@ pub(crate) fn paint_grid_text_run(
     }
 }
 
-pub fn ghost_text_grid_segments(text: &str) -> Vec<TerminalGhostTextSegment> {
-    // GPUI can force one glyph advance for a shaped line, but terminal ghost
-    // text needs mixed advances: ASCII at one cell and CJK at two cells.
-    // Segmenting keeps every run on the terminal grid without touching normal
-    // terminal-buffer text rendering.
-    let mut segments = Vec::new();
-    let mut current_text = String::new();
-    let mut current_cells = 0;
-    let mut current_col_offset = 0;
-    let mut current_cell_stride = None;
+pub fn ghost_text_grid_segments(
+    mode: oxideterm_terminal_emulator::CharacterWidthMode,
+    text: &str,
+) -> Vec<TerminalGhostTextSegment> {
+    let mut segments: Vec<TerminalGhostTextSegment> = Vec::new();
     let mut col_offset = 0;
-
+    let mut batchable = false;
     for grapheme in text.graphemes(true) {
-        let cell_stride = grapheme.width();
-        if cell_stride == 0 {
-            current_text.push_str(grapheme);
+        let cells = mode.cluster_width(grapheme);
+        if cells == 0 {
+            if let Some(last) = segments.last_mut() {
+                last.text.push_str(grapheme);
+            }
             continue;
         }
-
-        if current_cell_stride.is_none() {
-            current_col_offset = col_offset;
-            current_cell_stride = Some(cell_stride);
-        } else if current_cell_stride != Some(cell_stride) {
-            if !current_text.is_empty() {
-                segments.push(TerminalGhostTextSegment {
-                    col_offset: current_col_offset,
-                    text: std::mem::take(&mut current_text),
-                    cells: current_cells,
-                    cell_stride: current_cell_stride.unwrap_or(1),
-                });
-            }
-            current_col_offset = col_offset;
-            current_cell_stride = Some(cell_stride);
-            current_cells = 0;
+        // Shape multi-codepoint clusters independently. Font fallback can produce
+        // several glyphs, but the next origin must still be the next grid column.
+        let simple = grapheme.chars().nth(1).is_none();
+        if simple
+            && batchable
+            && let Some(last) = segments.last_mut()
+            && last.cell_stride == cells
+        {
+            last.text.push_str(grapheme);
+            last.cells += cells;
+        } else {
+            segments.push(TerminalGhostTextSegment {
+                col_offset,
+                text: grapheme.to_owned(),
+                cells,
+                cell_stride: cells,
+            });
         }
-
-        current_text.push_str(grapheme);
-        current_cells += cell_stride;
-        col_offset += cell_stride;
-    }
-
-    if !current_text.is_empty() {
-        segments.push(TerminalGhostTextSegment {
-            col_offset: current_col_offset,
-            text: current_text,
-            cells: current_cells,
-            cell_stride: current_cell_stride.unwrap_or(1),
-        });
+        batchable = simple;
+        col_offset += cells;
     }
 
     segments

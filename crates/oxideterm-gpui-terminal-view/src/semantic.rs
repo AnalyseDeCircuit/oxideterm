@@ -344,6 +344,7 @@ mod tests {
                     .collect(),
             ),
             wrapped: false,
+            wide_wrap_padding: false,
             active_input: false,
             signature: 0,
         };
@@ -355,6 +356,8 @@ mod tests {
             cols: text.chars().count(),
             rows: 1,
             cursor_col: 0,
+            width_mode: oxideterm_terminal_emulator::CharacterWidthMode::Codepoint,
+            input_cursor_col: 0,
             cursor_row: 0,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,

@@ -12,6 +12,47 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum CharacterWidthMode {
+    #[default]
+    Grapheme,
+    Codepoint,
+}
+
+impl CharacterWidthMode {
+    /// Advance of printable text before wrapping or cursor controls.
+    pub fn text_width(self, text: &str) -> usize {
+        use unicode_segmentation::UnicodeSegmentation;
+        match self {
+            Self::Grapheme => text
+                .graphemes(true)
+                .map(|cluster| self.cluster_width(cluster))
+                .sum(),
+            Self::Codepoint => Self::scalar_columns(text),
+        }
+    }
+
+    /// Columns for one already segmented extended grapheme cluster.
+    pub fn cluster_width(self, cluster: &str) -> usize {
+        use unicode_width::UnicodeWidthStr;
+        match self {
+            Self::Grapheme => cluster.width().min(2),
+            Self::Codepoint => Self::scalar_columns(cluster),
+        }
+    }
+
+    fn scalar_columns(text: &str) -> usize {
+        use unicode_width::UnicodeWidthChar;
+        text.chars()
+            .filter_map(UnicodeWidthChar::width)
+            .map(|w| w.min(2))
+            .sum()
+    }
+}
+
 // Adjacent snapshots must agree on a seed; render cache signatures stay process-local.
 static ROW_SIGNATURE_HASHER: LazyLock<foldhash::quality::RandomState> =
     LazyLock::new(foldhash::quality::RandomState::default);
@@ -292,6 +333,8 @@ pub struct TerminalRow {
     pub absolute_line: i64,
     pub cells: Arc<Vec<TerminalCell>>,
     pub wrapped: bool,
+    /// The rightmost column was skipped to wrap a double-width glyph.
+    pub wide_wrap_padding: bool,
     pub active_input: bool,
     pub signature: u64,
 }
@@ -318,6 +361,7 @@ impl TerminalRow {
 
     pub fn compute_signature(&self) -> u64 {
         let mut hasher = ROW_SIGNATURE_HASHER.build_hasher();
+        self.wide_wrap_padding.hash(&mut hasher);
         self.wrapped.hash(&mut hasher);
         self.active_input.hash(&mut hasher);
         self.cells.hash(&mut hasher);
@@ -332,6 +376,7 @@ impl TerminalRow {
         };
         if self.signature != previous.signature
             || !same_line
+            || self.wide_wrap_padding != previous.wide_wrap_padding
             || self.wrapped != previous.wrapped
             || self.active_input != previous.active_input
             || self.cells.as_ref() != previous.cells.as_ref()
@@ -444,6 +489,7 @@ mod tests {
             absolute_line: 0,
             cells: Arc::new(vec![test_cell('a')]),
             wrapped: false,
+            wide_wrap_padding: false,
             active_input: false,
             signature: 0,
         };

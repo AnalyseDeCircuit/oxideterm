@@ -10,6 +10,8 @@ pub(super) fn test_snapshot(display_offset: usize, scrollback_lines: usize) -> T
         cols: 80,
         rows: 10,
         cursor_col: 0,
+        width_mode: oxideterm_settings::CharacterWidthMode::Codepoint,
+        input_cursor_col: 0,
         cursor_row: 0,
         cursor_shape: TerminalCursorShape::Block,
         display_offset,
@@ -51,6 +53,7 @@ pub(super) fn row_from_text(text: &str, cols: usize) -> TerminalRow {
         absolute_line: 0,
         cells: Arc::new(cells),
         wrapped: false,
+        wide_wrap_padding: false,
         active_input: false,
         signature: 0,
     };
@@ -109,6 +112,7 @@ pub(super) fn row_from_text_with_wide_spacers(text: &str) -> TerminalRow {
         absolute_line: 0,
         cells: Arc::new(cells),
         wrapped: false,
+        wide_wrap_padding: false,
         active_input: false,
         signature: 0,
     };

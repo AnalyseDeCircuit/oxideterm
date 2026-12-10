@@ -151,6 +151,15 @@ pub struct Grid<T: GridCell> {
     history_cleared: u64,
 }
 
+/// Data discarded by one provisional wide-glyph wrap. History itself stays in the ring.
+pub(crate) struct SingleScroll<T: GridCell> {
+    region: Range<Line>,
+    history: usize,
+    evicted: Option<Row<T>>,
+    display_offset: usize,
+    scrolled_out: usize,
+}
+
 impl<T: GridCell + Default> Grid<T> {
     pub fn new(lines: usize, columns: usize, max_scroll_limit: usize) -> Grid<T> {
         Grid {
@@ -275,6 +284,59 @@ impl<T: GridCell + Default> Grid<T> {
                 self.raw[line].reset(&self.cursor.template);
             }
         }
+    }
+
+    pub(crate) fn remember_single_scroll(&self, region: Range<Line>) -> SingleScroll<T> {
+        let history = self.history_size().min(self.max_scroll_limit);
+        let evicted = if region.start != 0 {
+            Some(self.raw[region.start].retained_copy())
+        } else if history == self.max_scroll_limit {
+            Some(self.raw[Line(-(history as i32))].retained_copy())
+        } else {
+            None
+        };
+        SingleScroll {
+            region,
+            history,
+            evicted,
+            display_offset: self.display_offset,
+            scrolled_out: self
+                .scrolled_out_lines
+                .wrapping_add(self.history_size() - history),
+        }
+    }
+
+    pub(crate) fn retract_single_scroll(&mut self, saved: SingleScroll<T>) {
+        // The user may have scrolled the viewport between the two writes.
+        let projected_offset = if saved.display_offset == 0 {
+            0
+        } else {
+            (saved.display_offset + 1).min(self.max_scroll_limit.max(self.history_size()))
+        };
+        let offset = if self.display_offset == projected_offset {
+            saved.display_offset
+        } else {
+            self.display_offset.saturating_sub(1)
+        };
+        let region = saved.region;
+        if region.start == 0 {
+            for line in (region.end.0..self.lines as i32).map(Line) {
+                self.raw.swap(line, line - 1);
+            }
+            self.raw.rotate_down(1);
+            self.decrease_scroll_limit(self.history_size().saturating_sub(saved.history));
+            if let Some(oldest) = saved.evicted {
+                self.raw[Line(-(saved.history as i32))] = oldest;
+            }
+        } else {
+            for line in (region.start.0..region.end.0 - 1).rev().map(Line) {
+                self.raw.swap(line, line + 1);
+            }
+            self.raw[region.start] = saved.evicted.expect("partial scroll retains its top row");
+        }
+        self.scrolled_out_lines = saved.scrolled_out;
+        self.display_offset = offset.min(self.history_size());
+        self.history_revision = self.history_revision.wrapping_add(1);
     }
 
     /// Move lines at the bottom toward the top.

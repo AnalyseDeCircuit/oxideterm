@@ -8,6 +8,68 @@ use crate::{TransientCommandHighlight, element::*, selection::*, theme::*};
 use oxideterm_terminal_emulator::TerminalSearchMatch;
 
 #[test]
+fn unicode_redraw_keeps_closing_quotes_at_their_grid_columns() {
+    use oxideterm_terminal_emulator::{TerminalEmulator, TerminalSize};
+
+    let size = TerminalSize {
+        cols: 8,
+        rows: 5,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let mut terminal = TerminalEmulator::new_with_width_mode(
+        size,
+        Default::default(),
+        oxideterm_settings::CharacterWidthMode::Codepoint,
+    );
+    // Replace both delimiters using cell-relative motion, then leave the cursor off the text.
+    let redraw = concat!(
+        "!🇨🇳?\x1b[4D'🇨🇳'\r\n",
+        "!❤️?\x1b[3D'❤️'\r\n",
+        "!✈️?\x1b[3D'✈️'\r\n",
+        "!é?\x1b[3D'é'\r\n",
+    );
+    let _ = terminal.feed_bytes(redraw.as_bytes());
+
+    let snapshot = terminal.snapshot();
+    let selected = selected_text_for_selection(
+        &snapshot,
+        TerminalSelection {
+            anchor: TerminalGridPoint { line: 0, col: 0 },
+            head: TerminalGridPoint {
+                line: 3,
+                col: snapshot.cols - 1,
+            },
+            mode: TerminalSelectionMode::Lines,
+        },
+    );
+    assert_eq!(selected.as_deref(), Some("'🇨🇳'\n'❤️'\n'✈️'\n'é'\n"));
+    assert_eq!(snapshot.lines[3].cells[2].ch, '\'');
+    let layout = TerminalElement::new(
+        snapshot,
+        None,
+        test_metrics(),
+        true,
+        None,
+        None,
+        Vec::new(),
+        None,
+        None,
+        None,
+    )
+    .layout();
+    for (row, quote_col) in [(0, 3), (1, 2), (2, 2)] {
+        assert!(
+            layout
+                .text_runs
+                .iter()
+                .any(|run| run.row == row && run.col == quote_col && run.text == "'"),
+            "missing closing quote after the emoji on row {row}"
+        );
+    }
+}
+
+#[test]
 fn terminal_element_batches_adjacent_cells_with_same_style() {
     let snapshot = selection_snapshot("abc");
     let layout = TerminalElement::new(
@@ -35,9 +97,9 @@ fn terminal_ghost_text_respects_cursor_width_and_ime_composition() {
         ("git", 40, 3, None, " status", Some((" status", 0, 3, 7))),
         ("Password:", 12, 9, None, "按Enter", Some(("按E", 0, 9, 3))),
         ("git", 40, 3, Some("あ"), " status", None),
-        ("git", 6, 3, None, "👨‍👩‍👧‍👦a", Some(("👨‍👩‍👧‍👦a", 0, 3, 3))),
-        ("git", 5, 3, None, "👨‍👩‍👧‍👦a", Some(("👨‍👩‍👧‍👦", 0, 3, 2))),
-        ("git", 4, 3, None, "👨‍👩‍👧‍👦a", None),
+        ("git", 12, 3, None, "👨‍👩‍👧‍👦a", Some(("👨‍👩‍👧‍👦a", 0, 3, 9))),
+        ("git", 11, 3, None, "👨‍👩‍👧‍👦a", Some(("👨‍👩‍👧‍👦", 0, 3, 8))),
+        ("git", 10, 3, None, "👨‍👩‍👧‍👦a", None),
     ] {
         let mut snapshot = selection_snapshot(text);
         snapshot.cols = cols;
@@ -83,6 +145,15 @@ fn terminal_ghost_text_respects_cursor_width_and_ime_composition() {
 
 #[test]
 fn terminal_element_segments_mixed_width_ghost_text_for_grid_painting() {
+    let segments =
+        ghost_text_grid_segments(oxideterm_settings::CharacterWidthMode::Grapheme, "👩🏽‍💻a");
+    assert_eq!(
+        segments
+            .iter()
+            .map(|s| (s.text.as_str(), s.col_offset, s.cells))
+            .collect::<Vec<_>>(),
+        [("👩🏽‍💻", 0, 2), ("a", 2, 1)]
+    );
     for (text, expected) in [
         (
             "按Enter 填充已保存的提权密码",
@@ -92,13 +163,15 @@ fn terminal_element_segments_mixed_width_ghost_text_for_grid_painting() {
                 ("填充已保存的提权密码", 8, 2, 20),
             ],
         ),
+        ("❤️a", vec![("❤️", 0, 1, 1), ("a", 1, 1, 1)]),
         ("🦀a", vec![("🦀", 0, 2, 2), ("a", 2, 1, 1)]),
-        ("👨‍👩‍👧‍👦a", vec![("👨‍👩‍👧‍👦", 0, 2, 2), ("a", 2, 1, 1)]),
-        ("👩🏽‍💻a", vec![("👩🏽‍💻", 0, 2, 2), ("a", 2, 1, 1)]),
+        ("👨‍👩‍👧‍👦a", vec![("👨‍👩‍👧‍👦", 0, 8, 8), ("a", 8, 1, 1)]),
+        ("👩🏽‍💻a", vec![("👩🏽‍💻", 0, 6, 6), ("a", 6, 1, 1)]),
         ("🇨🇳a", vec![("🇨🇳", 0, 2, 2), ("a", 2, 1, 1)]),
-        ("e\u{301}a", vec![("e\u{301}a", 0, 1, 2)]),
+        ("e\u{301}a", vec![("e\u{301}", 0, 1, 1), ("a", 1, 1, 1)]),
     ] {
-        let segments = ghost_text_grid_segments(text);
+        let segments =
+            ghost_text_grid_segments(oxideterm_settings::CharacterWidthMode::Codepoint, text);
         assert_eq!(
             segments
                 .iter()
@@ -154,12 +227,12 @@ fn terminal_element_moves_cursor_to_ime_caret_during_composition() {
         ("你hao", None, 5, 8),
         ("🦀a", Some(1), 3, 5),
         ("🦀a", Some(2), 3, 5),
-        ("👨‍👩‍👧‍👦a", Some(0), 3, 3),
-        ("👨‍👩‍👧‍👦a", Some(2), 3, 5),
-        ("👨‍👩‍👧‍👦a", Some(11), 3, 5),
-        ("👨‍👩‍👧‍👦a", None, 3, 6),
-        ("👩🏽‍💻a", Some(7), 3, 5),
-        ("👩🏽‍💻a", Some(8), 3, 6),
+        ("👨‍👩‍👧‍👦a", Some(0), 9, 3),
+        ("👨‍👩‍👧‍👦a", Some(2), 9, 11),
+        ("👨‍👩‍👧‍👦a", Some(11), 9, 11),
+        ("👨‍👩‍👧‍👦a", None, 9, 12),
+        ("👩🏽‍💻a", Some(7), 7, 9),
+        ("👩🏽‍💻a", Some(8), 7, 10),
         ("🇨🇳a", Some(4), 3, 5),
         ("e\u{301}a", Some(1), 2, 4),
     ] {
@@ -181,6 +254,40 @@ fn terminal_element_moves_cursor_to_ime_caret_during_composition() {
 
 #[test]
 fn terminal_element_shapes_combining_marks_and_wide_grapheme_clusters() {
+    use oxideterm_terminal_emulator::{CharacterWidthMode, TerminalEmulator, TerminalSize};
+    let size = TerminalSize {
+        cols: 6,
+        rows: 2,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    for (mode, next_column) in [
+        (CharacterWidthMode::Grapheme, 2),
+        (CharacterWidthMode::Codepoint, 1),
+    ] {
+        let mut grid = TerminalEmulator::new_with_width_mode(size, Default::default(), mode);
+        let _ = grid.feed_bytes("“\u{fe01}X".as_bytes());
+        let layout = TerminalElement::new(
+            grid.snapshot(),
+            None,
+            test_metrics(),
+            false,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .layout();
+        let runs: Vec<_> = layout
+            .text_runs
+            .iter()
+            .filter(|run| run.row == 0)
+            .map(|run| (run.col, run.cells, run.text.as_str()))
+            .collect();
+        assert_eq!(runs, [(0, next_column, "“\u{fe01}"), (next_column, 1, "X")]);
+    }
     for (base, marks, wide, expected, cells) in [
         ('e', "\u{301}", false, "e\u{301}", 1),
         ('👨', "\u{200d}👩\u{200d}👧\u{200d}👦", true, "👨‍👩‍👧‍👦", 2),
@@ -218,10 +325,59 @@ fn terminal_element_shapes_combining_marks_and_wide_grapheme_clusters() {
 }
 
 #[test]
-fn bidi_text_runs_preserve_content_start_and_wide_cell_geometry() {
+fn terminal_text_runs_preserve_content_start_and_cell_geometry() {
     let mut mixed = selection_snapshot("");
     mixed.lines = vec![row_from_text_with_wide_spacers("中文a\u{05fc}")];
+    let flags_with_cursor = |text: &str, col: usize| {
+        let mut snapshot = selection_snapshot(text);
+        snapshot.cursor_col = col;
+        snapshot.lines[0].cells_mut()[col].cursor = true;
+        snapshot.lines[0].refresh_signature();
+        snapshot
+    };
+    let mut narrow = selection_snapshot("'❤✈1'");
+    for (col, suffix) in [(1, "\u{fe0f}"), (2, "\u{fe0f}"), (3, "\u{fe0f}\u{20e3}")] {
+        narrow.lines[0].cells_mut()[col].set_zerowidth(suffix.to_owned());
+    }
+    narrow.lines[0].refresh_signature();
     for (case, snapshot, expected) in [
+        (
+            "cursor on the first indicator",
+            flags_with_cursor("🇨🇳🇬🇧'", 0),
+            vec![(0, "🇨🇳", 2), (2, "🇬🇧", 2), (4, "'", 1)],
+        ),
+        (
+            "cursor inside a flag on a bidirectional row",
+            flags_with_cursor("🇨🇳🇬🇧' אב", 1),
+            vec![(0, "🇨🇳", 2), (2, "🇬🇧", 2), (4, "'", 1), (6, "בא", 2)],
+        ),
+        (
+            "wide presentation glyphs in a scalar-width grid",
+            narrow,
+            vec![
+                (0, "'", 1),
+                (1, "❤️", 1),
+                (2, "✈️", 1),
+                (3, "1️⃣", 1),
+                (4, "'", 1),
+            ],
+        ),
+        (
+            "quoted flag",
+            selection_snapshot("'🇨🇳'"),
+            vec![(0, "'", 1), (1, "🇨🇳", 2), (3, "'", 1)],
+        ),
+        (
+            "adjacent flags in bidirectional text",
+            selection_snapshot("x'🇳🇬🇨🇳', אב"),
+            vec![
+                (0, "x'", 2),
+                (2, "🇳🇬", 2),
+                (4, "🇨🇳", 2),
+                (6, "',", 2),
+                (9, "בא", 2),
+            ],
+        ),
         (
             "Arabic",
             selection_snapshot("السلام عليكم"),
@@ -729,6 +885,7 @@ fn cursor_snapshot() -> TerminalSnapshot {
         source_id: 0,
         absolute_line: 0,
         wrapped: false,
+        wide_wrap_padding: false,
         active_input: false,
         signature: 0,
         cells: Arc::new(vec![
@@ -850,6 +1007,71 @@ fn marked_text_is_laid_out_at_terminal_cursor() {
             Some(rgb(background).into())
         );
         assert!(layout.ime_cursor_bounds.is_some());
+    }
+}
+
+#[test]
+fn selection_copies_and_highlights_only_the_occupied_cells_across_a_wide_wrap() {
+    use oxideterm_terminal_emulator::{TerminalEmulator, TerminalSize};
+
+    for (input, start, end, expected_text, expected_rects) in [
+        ("abc中", (0, 0), (1, 1), "abc中", vec![(0, 0, 3), (1, 0, 2)]),
+        (
+            "abc 中",
+            (0, 0),
+            (1, 1),
+            "abc 中",
+            vec![(0, 0, 4), (1, 0, 2)],
+        ),
+        ("A中B", (0, 1), (0, 1), "中", vec![(0, 1, 2)]),
+        ("A中B", (0, 2), (0, 2), "中", vec![(0, 1, 2)]),
+    ] {
+        let mut terminal = TerminalEmulator::new(
+            TerminalSize {
+                cols: 4,
+                rows: 2,
+                cell_width: 8,
+                cell_height: 16,
+            },
+            Default::default(),
+        );
+        let _ = terminal.feed_bytes(input.as_bytes());
+        let snapshot = terminal.snapshot();
+        let selection = TerminalSelection {
+            anchor: TerminalGridPoint {
+                line: start.0,
+                col: start.1,
+            },
+            head: TerminalGridPoint {
+                line: end.0,
+                col: end.1,
+            },
+            mode: TerminalSelectionMode::Simple,
+        };
+        assert_eq!(
+            selected_text_for_selection(&snapshot, selection).as_deref(),
+            Some(expected_text),
+            "{input}, {start:?}"
+        );
+        let layout = TerminalElement::new(
+            snapshot,
+            Some(selection),
+            test_metrics(),
+            true,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .layout();
+        let rects: Vec<_> = layout
+            .selections
+            .iter()
+            .map(|r| (r.row, r.col, r.cells))
+            .collect();
+        assert_eq!(rects, expected_rects, "{input}, {start:?}");
     }
 }
 

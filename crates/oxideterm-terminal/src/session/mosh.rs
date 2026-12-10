@@ -90,7 +90,7 @@ impl MoshTerminalSession {
         cols: usize,
         rows: usize,
         graphics_options: GraphicsOptions,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         let resize = TerminalResize::new(cols, rows, 0, 0);
         let size = TerminalSize {
@@ -107,7 +107,7 @@ impl MoshTerminalSession {
         );
         let (command_tx, command_rx) = tokio::sync::mpsc::channel(MOSH_COMMAND_CHANNEL_CAPACITY);
         let term = Arc::new(FairMutex::new(Term::new(
-            interactive_terminal_config(scrollback_lines),
+            interactive_terminal_config(grid_options),
             &size,
             listener,
         )));

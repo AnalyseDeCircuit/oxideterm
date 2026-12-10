@@ -1177,6 +1177,7 @@ mod tests {
             dedicated_new_terminal_connection: true,
             ssh_channel_strategy: SshChannelStrategy::DedicatedPerConsumer,
             terminal: ConnectionTerminalOptions {
+                width_mode: Some(crate::CharacterWidthMode::Codepoint),
                 encoding: Some(ConnectionTerminalEncoding::Utf8),
                 backspace_sequence: Some(ConnectionTerminalBackspaceSequence::ControlH),
                 delete_sequence: Some(ConnectionTerminalDeleteSequence::Delete),
@@ -1188,6 +1189,7 @@ mod tests {
             ..ConnectionOptions::default()
         };
         let serialized = serde_json::to_value(&options).unwrap();
+        assert_eq!(serialized["terminal"]["widthMode"], "codepoint");
         assert_eq!(serialized["terminal"]["encoding"], "utf-8");
         assert_eq!(serialized["terminal"]["backspaceSequence"], "controlH");
         assert_eq!(serialized["terminal"]["deleteSequence"], "delete");

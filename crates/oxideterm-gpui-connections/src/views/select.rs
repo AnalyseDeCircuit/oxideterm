@@ -37,6 +37,7 @@ pub enum NewConnectionSelect {
     SerialStopBits,
     SerialParity,
     SerialFlowControl,
+    TerminalWidthMode,
     TerminalEncoding,
     TerminalBackspaceSequence,
     TerminalDeleteSequence,
@@ -136,6 +137,7 @@ pub fn select_anchor_id(select_id: NewConnectionSelect) -> SelectAnchorId {
         NewConnectionSelect::SerialStopBits => SelectAnchorId::NewConnectionSerialStopBits,
         NewConnectionSelect::SerialParity => SelectAnchorId::NewConnectionSerialParity,
         NewConnectionSelect::SerialFlowControl => SelectAnchorId::NewConnectionSerialFlowControl,
+        NewConnectionSelect::TerminalWidthMode => SelectAnchorId::NewConnectionTerminalWidthMode,
         NewConnectionSelect::TerminalEncoding => SelectAnchorId::NewConnectionTerminalEncoding,
         NewConnectionSelect::TerminalBackspaceSequence => {
             SelectAnchorId::NewConnectionTerminalBackspaceSequence

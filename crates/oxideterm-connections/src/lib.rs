@@ -94,3 +94,5 @@ pub use store::{
     SaveEtProfileRequest, SavedEtJumphost, SavedEtProfile, SavedEtProfileRuntimeSecrets,
     SavedEtTunnel, SavedEtTunnelEndpoint,
 };
+
+pub use oxideterm_terminal_model::CharacterWidthMode;

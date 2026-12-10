@@ -23,10 +23,15 @@ impl<H: 'static> TerminalElement<H> {
         let mut current_background: Option<TerminalRowRect> = None;
         let mut current_selection: Option<TerminalRowRect> = None;
         let mut current_run: Option<PendingTerminalRowTextRun> = None;
-        let mut current_run_is_drawing = false;
+        let mut current_run_kind = CellRunKind::Text;
         let mut current_run_style_key: Option<CellTextRunStyleKey> = None;
         let visual_line = visual_line_for_row_with_bidi(row, self.bidi_enabled);
         let transition_colors = self.transition_colors.as_ref();
+
+        let selected_columns = self.selection.map_or(0..0, |selection| {
+            let line = row_index as i32 - self.snapshot.display_offset as i32;
+            selection.glyph_columns_on_line(line, row, self.snapshot.cols)
+        });
 
         for (col_index, cell) in row.cells.iter().enumerate() {
             let paint_col = visual_line
@@ -96,9 +101,7 @@ impl<H: 'static> TerminalElement<H> {
                 backgrounds.push(rect);
             }
 
-            if self.selection.is_some_and(|selection| {
-                selection.contains_viewport_cell(row_index, col_index, self.snapshot.display_offset)
-            }) {
+            if selected_columns.contains(&col_index) {
                 let (sel_color, sel_key) = match transition_colors {
                     Some(transition) => (
                         transition.target_selection_background,
@@ -163,8 +166,7 @@ impl<H: 'static> TerminalElement<H> {
                     );
                 let style_key = CellTextRunStyleKey::for_cell(cell, fg, link, &self.metrics.font);
                 let custom_underline = custom_underline_for_cell(cell, fg, link);
-                let is_drawing =
-                    cell.zerowidth().is_empty() && cell_drawing::is_cell_drawing(cell.ch);
+                let kind = CellRunKind::for_cell(cell, self.snapshot.width_mode);
                 if cell.zerowidth().is_empty() && powerline_separator(cell.ch).is_some() {
                     if let Some(run) = current_run.take() {
                         text_runs.push(run);
@@ -188,10 +190,13 @@ impl<H: 'static> TerminalElement<H> {
                 if let Some(run) = &mut current_run
                     && run.simple_han == simple_han
                     && run.col + run.cells == col_index
-                    && current_run_style_key == Some(style_key)
-                    && run.custom_underline == custom_underline
-                    && run.transition_key == fg_key
-                    && current_run_is_drawing == is_drawing
+                    && current_run_kind.can_append(
+                        kind,
+                        run.cells,
+                        current_run_style_key == Some(style_key)
+                            && run.custom_underline == custom_underline
+                            && run.transition_key == fg_key,
+                    )
                 {
                     // Append directly to the existing run so ordinary rows do not
                     // allocate a temporary String or clone Font/Fallbacks per cell.
@@ -204,7 +209,7 @@ impl<H: 'static> TerminalElement<H> {
                 if let Some(run) = current_run.take() {
                     text_runs.push(run);
                 }
-                current_run_is_drawing = is_drawing;
+                current_run_kind = kind;
                 current_run_style_key = Some(style_key);
                 current_run = Some(PendingTerminalRowTextRun {
                     col: col_index,
@@ -234,6 +239,7 @@ impl<H: 'static> TerminalElement<H> {
                 &self.metrics,
                 self.grid_cursor_visible(),
                 self.snapshot.cursor_shape,
+                self.snapshot.width_mode,
                 terminal_background,
                 transition_colors,
                 self.transparent_background,
@@ -309,6 +315,7 @@ impl<H: 'static> TerminalElement<H> {
         self.transparent_background.hash(&mut hasher);
         self.bidi_enabled.hash(&mut hasher);
         self.detect_file_paths_as_links.hash(&mut hasher);
+        self.snapshot.width_mode.hash(&mut hasher);
         self.highlight_rules_signature.hash(&mut hasher);
         self.transient_command_highlight_signature.hash(&mut hasher);
         hasher
@@ -368,7 +375,8 @@ impl<H: 'static> TerminalElement<H> {
             row: self.snapshot.cursor_row,
             col: marked_col,
             text: SharedString::from(text.clone()),
-            cells: marked_text_cells_before_utf16(text, usize::MAX).max(1),
+            cells: marked_text_cells_before_utf16(self.snapshot.width_mode, text, usize::MAX)
+                .max(1),
             style: canvas_marked_text_run(text, &self.theme, &self.metrics),
             custom_underline: None,
             cache: None,
@@ -381,7 +389,9 @@ impl<H: 'static> TerminalElement<H> {
         }
         let caret_cells = self
             .marked_text_caret_utf16
-            .map(|caret| marked_text_cells_before_utf16(&marked_text.text, caret))
+            .map(|caret| {
+                marked_text_cells_before_utf16(self.snapshot.width_mode, &marked_text.text, caret)
+            })
             .unwrap_or(marked_text.cells);
         // A bar keeps preedit glyphs readable when the IME caret sits between
         // composed characters, independent of the program's grid cursor shape.
@@ -418,7 +428,8 @@ impl<H: 'static> TerminalElement<H> {
             return None;
         }
 
-        let (visible_text, visible_cells) = ghost_text_prefix_for_cells(text, remaining_cells);
+        let (visible_text, visible_cells) =
+            ghost_text_prefix_for_cells(self.snapshot.width_mode, text, remaining_cells);
         if visible_text.is_empty() {
             return None;
         }
@@ -435,13 +446,17 @@ impl<H: 'static> TerminalElement<H> {
     }
 }
 
-fn ghost_text_prefix_for_cells(text: &str, max_cells: usize) -> (String, usize) {
+fn ghost_text_prefix_for_cells(
+    mode: oxideterm_terminal_emulator::CharacterWidthMode,
+    text: &str,
+    max_cells: usize,
+) -> (String, usize) {
     // Clipping and painting must agree on complete graphemes so a viewport edge
     // cannot split a joined emoji or detach a combining mark.
     let mut prefix = String::new();
     let mut cells = 0;
     for grapheme in text.graphemes(true) {
-        let width = grapheme.width();
+        let width = mode.cluster_width(grapheme);
         if cells + width > max_cells {
             break;
         }
@@ -621,6 +636,7 @@ fn hash_selection_for_row(
     end_col.hash(hasher);
     match selection.mode {
         crate::selection::TerminalSelectionMode::Simple => 0u8,
+        crate::selection::TerminalSelectionMode::Caret => 4,
         crate::selection::TerminalSelectionMode::Block => 1,
         crate::selection::TerminalSelectionMode::Semantic => 2,
         crate::selection::TerminalSelectionMode::Lines => 3,
@@ -751,6 +767,7 @@ fn push_visual_text_runs(
     metrics: &TerminalMetrics,
     cursor_visible: bool,
     cursor_shape: TerminalCursorShape,
+    width_mode: oxideterm_settings::CharacterWidthMode,
     terminal_background: Hsla,
     transition_colors: Option<&TerminalTransitionColors>,
     transparent_background: bool,
@@ -758,7 +775,7 @@ fn push_visual_text_runs(
     text_runs: &mut Vec<PendingTerminalRowTextRun>,
 ) {
     let mut current_run: Option<PendingTerminalRowTextRun> = None;
-    let mut current_run_is_drawing = false;
+    let mut current_run_kind = CellRunKind::Text;
     let mut current_run_style_key: Option<CellTextRunStyleKey> = None;
     for cluster in &visual_line.clusters {
         let Some(cell) = row.cells.get(cluster.logical_col) else {
@@ -805,7 +822,7 @@ fn push_visual_text_runs(
             );
         let style_key = CellTextRunStyleKey::for_cell(cell, fg, link, &metrics.font);
         let custom_underline = custom_underline_for_cell(cell, fg, link);
-        let is_drawing = cell.zerowidth().is_empty() && cell_drawing::is_cell_drawing(cell.ch);
+        let kind = CellRunKind::for_cell(cell, width_mode);
         if cell.zerowidth().is_empty() && powerline_separator(cell.ch).is_some() {
             if let Some(run) = current_run.take() {
                 text_runs.push(run);
@@ -835,10 +852,13 @@ fn push_visual_text_runs(
             && let Some(run) = &mut current_run
             && run.simple_han == simple_han
             && run.col + run.cells == cluster.visual_col
-            && current_run_style_key == Some(style_key)
-            && run.custom_underline == custom_underline
-            && run.transition_key == fg_key
-            && current_run_is_drawing == is_drawing
+            && current_run_kind.can_append(
+                kind,
+                run.cells,
+                current_run_style_key == Some(style_key)
+                    && run.custom_underline == custom_underline
+                    && run.transition_key == fg_key,
+            )
         {
             run.text.push_str(&cluster.text);
             run.cells += cluster.cells;
@@ -865,7 +885,7 @@ fn push_visual_text_runs(
         if wide && !simple_han {
             text_runs.push(run);
         } else {
-            current_run_is_drawing = is_drawing;
+            current_run_kind = kind;
             current_run_style_key = Some(style_key);
             current_run = Some(run);
         }
@@ -909,6 +929,51 @@ pub(super) fn map_rects_to_visual(
         }
     }
     mapped
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CellRunKind {
+    Text,
+    Drawing,
+    RegionalIndicator,
+    Fitted,
+}
+
+impl CellRunKind {
+    fn for_cell(
+        cell: &oxideterm_terminal_emulator::TerminalCell,
+        width_mode: oxideterm_settings::CharacterWidthMode,
+    ) -> Self {
+        match cell.ch {
+            '\u{1f1e6}'..='\u{1f1ff}' if !cell.wide && cell.zerowidth().is_empty() => {
+                match width_mode {
+                    oxideterm_settings::CharacterWidthMode::Grapheme => Self::Fitted,
+                    oxideterm_settings::CharacterWidthMode::Codepoint => Self::RegionalIndicator,
+                }
+            }
+            ch if cell_drawing::is_cell_drawing(ch) && cell.zerowidth().is_empty() => Self::Drawing,
+            _ if !cell.zerowidth().is_empty()
+                && (width_mode == oxideterm_settings::CharacterWidthMode::Grapheme
+                    || cell.wide
+                    || cell_text(cell).width() > 1) =>
+            {
+                Self::Fitted
+            }
+            _ => Self::Text,
+        }
+    }
+
+    fn can_append(self, next: Self, cells: usize, same_style: bool) -> bool {
+        // A flag has one glyph, so its leading cell owns the text style. Cursor and
+        // highlight backgrounds still paint per cell. Splitting the pair here could
+        // join its second indicator to the first indicator of the next country.
+        self == next
+            && match self {
+                Self::RegionalIndicator => cells == 1,
+                Self::Fitted => false,
+                _ => same_style,
+            }
+    }
 }
 
 fn is_simple_han(cell: &oxideterm_terminal_emulator::TerminalCell) -> bool {

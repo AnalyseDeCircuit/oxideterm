@@ -394,6 +394,35 @@ mod tests {
     }
 
     #[test]
+    fn ssh_chunked_unicode_redraw_preserves_prompt_and_output() {
+        let (mut parser, _) = SshParser::new_stream(
+            "test".into(),
+            "test".into(),
+            TerminalResize::new(16, 2, 8, 16),
+            GraphicsOptions::default(),
+            TerminalEncoding::Utf8,
+            crate::TerminalGridOptions {
+                scrollback_lines: 64,
+                width_mode: oxideterm_terminal_emulator::CharacterWidthMode::Codepoint,
+            },
+            None,
+        );
+        // Split both UTF-8 scalars and cursor controls across transport reads.
+        let stream = "> \x1b[7m!🇨🇳❤️✈️é?\x1b[0m\x1b[7D'🇨🇳❤️✈️é'\r\n'✈️'";
+        for chunk in stream.as_bytes().chunks(1) {
+            parser.feed_transport_output(chunk);
+        }
+        let term = parser.term.lock();
+        assert_eq!(
+            term.bounds_to_string(
+                Point::new(Line(0), Column(0)),
+                Point::new(Line(1), Column(15))
+            ),
+            "> '🇨🇳❤️✈️é'\n'✈️'",
+        );
+    }
+
+    #[test]
     fn interactive_terminal_config_emits_osc52_clipboard_queries() {
         let size = TerminalSize {
             cols: 12,

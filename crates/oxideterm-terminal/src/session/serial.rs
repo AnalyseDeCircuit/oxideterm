@@ -291,7 +291,7 @@ impl SerialSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Result<Self, SerialError> {
         config.validate()?;
         ensure_serial_port_exists(&config.port_path)?;
@@ -311,7 +311,7 @@ impl SerialSession {
             listener.activity_sender(),
         );
         let (command_tx, command_rx) = crossbeam_channel::bounded(256);
-        let term_config = interactive_terminal_config(scrollback_lines);
+        let term_config = interactive_terminal_config(grid_options);
         let term = Arc::new(FairMutex::new(Term::new(term_config, &size, listener)));
 
         // Tauri owns serial handles in a registry; native mirrors that by

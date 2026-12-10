@@ -135,7 +135,6 @@ impl SettingsControls<'_> {
                         settings.terminal.font_weight.to_string(),
                         cx,
                     ),
-                    self.terminal_preview(preview),
                     self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.font_ligatures",
@@ -162,6 +161,16 @@ impl SettingsControls<'_> {
                         compact_decimal(settings.terminal.line_height),
                         cx,
                     ),
+                    self.card_separator(),
+                    self.select_setting_row(
+                        "settings_view.terminal.width_mode",
+                        "settings_view.terminal.width_mode_hint",
+                        SettingsSelect::TerminalWidthMode,
+                        terminal_width_mode_label(settings.terminal.unicode.width_mode, &self.i18n),
+                        self.tokens.metrics.settings_select_width,
+                        cx,
+                    ),
+                    self.terminal_preview(preview, &settings.terminal),
                 ]);
                 self.settings_card(
                     "settings_view.terminal.font",

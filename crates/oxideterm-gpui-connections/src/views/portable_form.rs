@@ -560,7 +560,9 @@ impl PortableConnectionFormView {
                         NewConnectionTransport::Ssh | NewConnectionTransport::StandaloneSftp,
                         Some(Drawer::Notes),
                     ) => vec![Color, IconBackgroundColor, Notes],
-                    (NewConnectionTransport::Ssh, Some(Drawer::SshSecurity)) => vec![],
+                    (NewConnectionTransport::Ssh, Some(Drawer::SshSecurity | Drawer::Terminal)) => {
+                        vec![]
+                    }
                     _ => return None,
                 })
             });

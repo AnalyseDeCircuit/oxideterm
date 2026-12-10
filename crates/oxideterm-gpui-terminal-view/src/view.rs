@@ -60,6 +60,7 @@ pub struct TerminalView {
     layout: Rc<RefCell<TerminalLayoutCache>>,
     viewport: Option<(Bounds<Pixels>, f32)>,
     selection: Option<TerminalSelection>,
+    selection_anchor_after: bool,
     search: Option<search::PaneSearch>,
     pointer: interactions::PointerState,
     composition: ime::Composition,
@@ -84,6 +85,15 @@ impl Focusable for TerminalView {
 
 impl TerminalView {
     pub fn new(theme: TerminalUiTheme, metrics: TerminalMetrics, cx: &mut Context<Self>) -> Self {
+        Self::new_with_width_mode(theme, metrics, Default::default(), cx)
+    }
+
+    pub fn new_with_width_mode(
+        theme: TerminalUiTheme,
+        metrics: TerminalMetrics,
+        width_mode: oxideterm_terminal_emulator::CharacterWidthMode,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // A host can feed output before the first paint supplies measured viewport bounds.
         let size = canvas::grid_size(80, 24, &metrics, 1.0);
         // Do not advertise bitmap protocols to the peer without an image renderer.
@@ -91,7 +101,7 @@ impl TerminalView {
             enabled: false,
             ..Default::default()
         };
-        let mut emulator = TerminalEmulator::new(size, graphics);
+        let mut emulator = TerminalEmulator::new_with_width_mode(size, graphics, width_mode);
         emulator.set_palette(theme.palette());
         let snapshot = Arc::new(emulator.snapshot());
         Self {
@@ -106,6 +116,7 @@ impl TerminalView {
             layout: Default::default(),
             viewport: None,
             selection: None,
+            selection_anchor_after: false,
             search: None,
             pointer: Default::default(),
             composition: Default::default(),
@@ -277,5 +288,54 @@ impl TerminalView {
         let events = self.emulator.get_mut().scroll_display(rows);
         self.route_events(events, cx);
         self.publish_snapshot(false, cx);
+    }
+}
+
+/// Uses the same grid and font measurements as a terminal without opening a session.
+#[derive(gpui::IntoElement)]
+pub struct WidthPreview {
+    pub font: gpui::Font,
+    pub font_size: Pixels,
+    pub line_height: f32,
+    pub character_spacing: f32,
+    pub theme: TerminalUiTheme,
+    pub mode: oxideterm_settings::CharacterWidthMode,
+}
+
+impl gpui::RenderOnce for WidthPreview {
+    fn render(self, window: &mut gpui::Window, _: &mut App) -> impl gpui::IntoElement {
+        use gpui::prelude::*;
+        let metrics = TerminalMetrics::measure(
+            window,
+            self.font,
+            self.font_size,
+            self.line_height,
+            self.character_spacing,
+        );
+        let height = metrics.line_height + gpui::px(2.0 * crate::metrics::TERMINAL_CONTENT_PADDING);
+        let size = canvas::grid_size(48, 2, &metrics, window.scale_factor());
+        let mut grid = TerminalEmulator::new_with_width_mode(size, Default::default(), self.mode);
+        grid.set_palette(self.theme.palette());
+        let _ = grid.feed_bytes("A | ✈️ | é | 👍🏻 | 界 | 👩‍💻 | Z".as_bytes());
+        let element = crate::TerminalElement::<TerminalView>::new_with_images(
+            grid.snapshot(),
+            Vec::new(),
+            None,
+            metrics,
+            self.theme,
+            false,
+            None,
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .scrollbar_visible(false);
+        gpui::div()
+            .w_full()
+            .h(height)
+            .overflow_hidden()
+            .child(element)
     }
 }

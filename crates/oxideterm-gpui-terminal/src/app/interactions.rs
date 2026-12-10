@@ -13,9 +13,8 @@ use oxideterm_terminal::{
     ObservedInputOutcome, TermMode, TerminalEditorApplication, TerminalEditorClipboardOperation,
     TerminalRow, TerminalSearchMatch, TerminalSnapshot,
 };
-use oxideterm_terminal_unicode::visual_line_for_row;
+use oxideterm_terminal_unicode::visual_line_for_row_if_bidi;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 use zeroize::Zeroizing;
 
 use super::{
@@ -906,20 +905,15 @@ impl TerminalPane {
         self.terminal.lock().mode().contains(TermMode::ALT_SCREEN)
     }
 
-    fn copy_text(&self) -> String {
-        self.selected_text()
-            .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| self.snapshot_text())
-    }
-
     pub(super) fn copy_current_selection_or_snapshot(&mut self, cx: &mut Context<Self>) {
-        let had_selection = self
+        if self
             .selection
-            .is_some_and(|selection| !selection.is_empty());
-        cx.write_to_clipboard(ClipboardItem::new_string(self.copy_text()));
-        if had_selection && !self.settings.keep_selection_on_copy {
-            self.set_selection(None);
-            cx.notify();
+            .is_some_and(|selection| !selection.is_empty())
+        {
+            // A selection can outlive its scrollback rows. Only copy its own text.
+            self.copy_selection_to_clipboard_if_present(cx);
+        } else {
+            cx.write_to_clipboard(ClipboardItem::new_string(self.snapshot_text()));
         }
     }
 
@@ -1239,12 +1233,14 @@ impl TerminalPane {
         &self,
         position: gpui::Point<Pixels>,
     ) -> TerminalPoint {
+        self.terminal_cell_hit(position).0
+    }
+
+    fn terminal_cell_hit(&self, position: gpui::Point<Pixels>) -> (TerminalPoint, bool) {
         let origin = self.content_origin();
-        let col = ((f32::from(position.x - origin.x) - self.terminal_content_padding_x()
+        let x_in_cells = (f32::from(position.x - origin.x) - self.terminal_content_padding_x()
             + f32::from(self.horizontal_scroll_offset_px))
-            / self.metrics.cell_width_f32())
-        .floor()
-        .max(0.0) as usize;
+            / self.metrics.cell_width_f32();
         let smooth_scroll_y_offset = if self.settings.smooth_scroll {
             f32::from(self.smooth_scroll_offset_px)
         } else {
@@ -1256,19 +1252,14 @@ impl TerminalPane {
             self.metrics.line_height_f32(),
             self.snapshot.rows,
         );
-        let logical_col = self
+        let visual_line = self
             .displayed_snapshot()
             .lines
             .get(row)
-            .map(visual_line_for_row)
-            .filter(|line| line.has_bidi)
-            .map(|line| line.logical_col_for_visual_col(col))
-            .unwrap_or(col);
-
-        TerminalPoint {
-            row,
-            col: logical_col.min(self.snapshot.cols.saturating_sub(1)),
-        }
+            .filter(|_| self.settings.bidi_enabled)
+            .and_then(visual_line_for_row_if_bidi);
+        let (col, after) = hit_test_column(x_in_cells, self.snapshot.cols, visual_line.as_ref());
+        (TerminalPoint { row, col }, after)
     }
 
     fn tmux_local_point(&self, point: TerminalPoint) -> TerminalPoint {
@@ -1473,10 +1464,11 @@ impl TerminalPane {
         mode: TerminalSelectionMode,
         cx: &mut Context<Self>,
     ) {
-        let point = self.terminal_point_for_position(position);
+        let (point, after) = self.terminal_cell_hit(position);
         let Some(point) = self.physical_grid_point(point) else {
             return;
         };
+        self.selection_anchor_after = after;
         self.set_selection(Some(TerminalSelection {
             anchor: point,
             head: point,
@@ -1496,7 +1488,7 @@ impl TerminalPane {
             self.selecting = false;
             cx.notify();
         } else {
-            self.start_selection(position, TerminalSelectionMode::Simple, cx);
+            self.start_selection(position, TerminalSelectionMode::Caret, cx);
         }
     }
 
@@ -1525,7 +1517,7 @@ impl TerminalPane {
             self.selecting = false;
             cx.notify();
         } else {
-            self.start_selection(position, TerminalSelectionMode::Simple, cx);
+            self.start_selection(position, TerminalSelectionMode::Caret, cx);
         }
     }
 
@@ -1534,14 +1526,18 @@ impl TerminalPane {
             return;
         }
 
-        let point = self.terminal_point_for_position(position);
-        let point = self.physical_grid_point(point);
-        if let Some(selection) = &mut self.selection {
-            if let Some(point) = point {
-                selection.head = point;
-            }
+        let (point, after) = self.terminal_cell_hit(position);
+        if let Some(head) = self.physical_grid_point(point)
+            && let Some(selection) = self.selection
+        {
+            let next = selection.with_drag_head(
+                head,
+                &mut self.selection_anchor_after,
+                after,
+                self.snapshot.cols,
+            );
+            self.set_selection(Some(next));
         }
-        self.set_selection(self.selection);
         cx.notify();
     }
 
@@ -1900,7 +1896,7 @@ impl TerminalPane {
                     if event.modifiers.alt {
                         TerminalSelectionMode::Block
                     } else {
-                        TerminalSelectionMode::Simple
+                        TerminalSelectionMode::Caret
                     },
                     cx,
                 ),
@@ -2411,47 +2407,17 @@ impl TerminalPane {
         let Some(target) = self.physical_terminal_point(target) else {
             return false;
         };
-        let input_state = self.input_tracker.tracked_state();
-        if input_state.is_none()
-            && let Some(range) = history_search_command_range(&self.snapshot)
-        {
-            let Some(bytes) = history_search_click_bytes(&self.snapshot, target, range, mode)
-            else {
-                return false;
-            };
-            self.set_selection(None);
-            self.selecting = false;
-            self.selection_autoscroll_position = None;
-            self.send_user_protocol_bytes(&bytes, cx);
-            return true;
-        }
-        let Some(cursor_move) =
-            active_input_cursor_move(&self.snapshot, target, input_state.as_ref())
+        let Some(bytes) = free_type_click_bytes(&self.snapshot, target, &self.input_tracker, mode)
         else {
-            log_free_type_terminal(format_args!(
-                "click rejected: target outside active input row={} col={}",
-                target.row, target.col
-            ));
             return false;
         };
-        let Some(bytes) = free_type_cursor_move_bytes(cursor_move, mode) else {
-            log_free_type_terminal(format_args!(
-                "click accepted: already at target row={} col={}",
-                target.row, target.col
-            ));
+        if bytes.is_empty() {
             return true;
-        };
+        }
 
-        // The remote shell is still the source of truth. Send regular cursor
-        // keys so readline, zsh, and other line editors can apply their own
-        // boundaries instead of letting the client mutate terminal state.
         self.set_selection(None);
         self.selecting = false;
         self.selection_autoscroll_position = None;
-        log_free_type_terminal(format_args!(
-            "click accepted: cursor_delta={}",
-            cursor_move.delta
-        ));
         self.send_user_protocol_bytes(&bytes, cx);
         true
     }
@@ -2902,6 +2868,7 @@ fn free_type_drag_distance_exceeded(
 fn selection_contains_grid_point(selection: TerminalSelection, point: TerminalGridPoint) -> bool {
     let (start, end) = selection.normalized();
     match selection.mode {
+        TerminalSelectionMode::Caret => false,
         TerminalSelectionMode::Block => {
             let line_start = start.line.min(end.line);
             let line_end = start.line.max(end.line);
@@ -2930,6 +2897,136 @@ fn selection_contains_grid_point(selection: TerminalSelection, point: TerminalGr
     }
 }
 
+/// The observed insertion point before a line editor takes ownership of the input.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct FreeTypeInputOrigin {
+    source_id: usize,
+    cols: usize,
+    col: usize,
+    prefix_hash: u64,
+}
+
+impl FreeTypeInputOrigin {
+    pub(super) fn at_empty_input(snapshot: &TerminalSnapshot) -> Option<Self> {
+        let row = snapshot.lines.get(snapshot.cursor_row)?;
+        let col = snapshot.input_cursor_col;
+        if snapshot.display_offset != 0
+            || !row.active_input
+            || row.wrapped
+            || row
+                .cells
+                .get(col..)?
+                .iter()
+                .any(|cell| cell.ch != ' ' || !cell.zerowidth().is_empty())
+        {
+            return None;
+        }
+        Self::at(snapshot, snapshot.cursor_row, col)
+    }
+
+    fn at(snapshot: &TerminalSnapshot, row_index: usize, col: usize) -> Option<Self> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let row = snapshot.lines.get(row_index)?;
+        if row.source_id == 0 || col >= snapshot.cols {
+            return None;
+        }
+        let mut hash = DefaultHasher::new();
+        for cell in row.cells.get(..col)? {
+            (cell.ch, cell.zerowidth(), cell.wide).hash(&mut hash);
+        }
+        Some(Self {
+            source_id: row.source_id,
+            cols: snapshot.cols,
+            col,
+            prefix_hash: hash.finish(),
+        })
+    }
+
+    fn motion_to_target(
+        self,
+        snapshot: &TerminalSnapshot,
+        target: TerminalPoint,
+        cursor: usize,
+        mode: TermMode,
+    ) -> Option<Vec<u8>> {
+        let last_row = cursor.checked_sub(1)? / self.cols;
+        if snapshot.display_offset != 0
+            || target.row >= last_row
+            || target.col < self.col
+            || target.col >= self.cols
+            || Self::at(snapshot, target.row, self.col)? != self
+        {
+            return None;
+        }
+        let rows = snapshot.lines.get(target.row..=last_row)?;
+        if !rows.iter().all(|row| row.active_input)
+            || !rows.windows(2).any(|pair| {
+                let row = &pair[0];
+                row.wrapped
+                    && !row.wide_wrap_padding
+                    && row
+                        .cells
+                        .last()
+                        .is_some_and(|cell| cell.ch == ' ' && cell.zerowidth().is_empty())
+                    && row.cells.iter().rev().nth(1).is_none_or(|cell| !cell.wide)
+                    && pair[1].cells.first().is_some_and(|cell| cell.wide)
+            })
+        {
+            return None;
+        }
+
+        // A printed margin space may be input or editor padding. Left arrows stop at the
+        // input boundary in either case. Count forward on the target row from that boundary.
+        let origin = target.row * self.cols + self.col;
+        let rewind = visible_input_cursor_delta(snapshot, cursor, origin);
+        let advance =
+            visible_input_cursor_delta(snapshot, origin, target.row * self.cols + target.col);
+        if rewind.unsigned_abs() + advance.unsigned_abs() > TERMINAL_FREE_TYPE_MAX_CURSOR_STEPS {
+            return None;
+        }
+        let mut bytes = cursor_motion_bytes(rewind, mode)?;
+        if let Some(forward) = cursor_motion_bytes(advance, mode) {
+            bytes.extend(forward);
+        }
+        Some(bytes)
+    }
+}
+
+fn free_type_click_bytes(
+    snapshot: &TerminalSnapshot,
+    target: TerminalPoint,
+    tracker: &super::TerminalInputTracker,
+    mode: TermMode,
+) -> Option<Vec<u8>> {
+    let input = tracker.tracked_state();
+    if input.is_none() {
+        if let Some(range) = history_search_command_range(snapshot) {
+            return history_search_click_bytes(
+                snapshot,
+                target,
+                range,
+                tracker.free_type_origin,
+                mode,
+            );
+        }
+        if let Some(bytes) = tracker.free_type_origin.and_then(|origin| {
+            origin.motion_to_target(
+                snapshot,
+                target,
+                snapshot.cursor_row * snapshot.cols + snapshot.input_cursor_col,
+                mode,
+            )
+        }) {
+            return Some(bytes);
+        }
+    }
+    let movement = active_input_cursor_move(snapshot, target, input.as_ref())?;
+    if movement.delta == 0 {
+        return Some(Vec::new());
+    }
+    free_type_cursor_move_bytes(movement, mode)
+}
+
 #[cfg(test)]
 fn active_input_cursor_delta(
     snapshot: &TerminalSnapshot,
@@ -2951,8 +3048,6 @@ fn active_input_cursor_move(
     }
 
     let width = snapshot.cols.max(1);
-    let cursor_col = snapshot.cursor_col.min(width.saturating_sub(1));
-    let target_col = target.col.min(width.saturating_sub(1));
     if let Some(state) = input_state
         && let Some(target_index) = active_input_command_target_index(snapshot, target, state)
     {
@@ -2968,22 +3063,10 @@ fn active_input_cursor_move(
         return None;
     }
 
-    let cursor_offset = grid_offset_from_block_start(snapshot.cursor_row, cursor_col, start, width);
-    let raw_target_offset = grid_offset_from_block_start(target.row, target_col, start, width);
-    if let Some(state) = input_state
-        && let Some(range) =
-            active_command_visible_range(Some(state), cursor_offset, start, end, width)
-    {
-        let target_offset = raw_target_offset.clamp(range.start, range.end);
-        return tracked_command_cursor_move(state, target_offset, range.start);
-    }
-
+    let cursor_offset = snapshot.cursor_row * width + snapshot.input_cursor_col.min(width);
+    let target_offset = target.row * width + target.col.min(width - 1);
     Some(FreeTypeCursorMove::new(
-        visible_input_cursor_delta(
-            snapshot,
-            cursor_offset + start * width,
-            raw_target_offset + start * width,
-        ),
+        visible_input_cursor_delta(snapshot, cursor_offset, target_offset),
         FreeTypeCursorBoundary::None,
     ))
 }
@@ -2994,17 +3077,7 @@ fn visible_input_cursor_delta(snapshot: &TerminalSnapshot, from: usize, to: usiz
         .filter(|offset| {
             let col = offset % width;
             let row = &snapshot.lines[offset / width];
-            // Readline can paint a margin space before wrapping a wide glyph;
-            // neither that padding nor a wide glyph's second cell is a key step.
-            let wide_wrap_padding = col + 1 == width
-                && row.wrapped
-                && row.cells.get(col).is_some_and(|cell| cell.ch == ' ')
-                && snapshot
-                    .lines
-                    .get(offset / width + 1)
-                    .and_then(|next| next.cells.first())
-                    .is_some_and(|cell| cell.wide);
-            !wide_wrap_padding
+            !(col + 1 == width && row.wide_wrap_padding)
                 && (col == 0 || !row.cells.get(col - 1).is_some_and(|cell| cell.wide))
         })
         .count() as isize;
@@ -3068,6 +3141,7 @@ fn history_search_click_bytes(
     snapshot: &TerminalSnapshot,
     target: TerminalPoint,
     range: std::ops::Range<usize>,
+    origin: Option<FreeTypeInputOrigin>,
     mode: TermMode,
 ) -> Option<Vec<u8>> {
     let width = snapshot.cols.max(1);
@@ -3078,15 +3152,24 @@ fn history_search_click_bytes(
     if range.is_empty() || target_offset < range.start || target.row > (range.end - 1) / width {
         return None;
     }
-    let delta = visible_input_cursor_delta(snapshot, range.end, target_offset.min(range.end));
-    if delta.unsigned_abs() > TERMINAL_FREE_TYPE_MAX_CURSOR_STEPS {
-        return None;
-    }
-    // End-of-line accepts incremental search in Readline and ZLE without
-    // executing the result. Its stable endpoint avoids the search-prompt cursor.
+    // Accepting search moves the editor cursor to the end of the recalled input.
     let mut bytes = vec![0x05];
-    if let Some(motion) = cursor_motion_bytes(delta, mode) {
-        bytes.extend_from_slice(&motion);
+    // An inline search prompt exposes the command start directly. A separate
+    // search status line leaves the original prompt on the command row.
+    let origin = if range.start % width != 0 {
+        FreeTypeInputOrigin::at(snapshot, range.start / width, range.start % width)
+    } else {
+        origin
+    };
+    if let Some(motion) =
+        origin.and_then(|origin| origin.motion_to_target(snapshot, target, range.end, mode))
+    {
+        bytes.extend(motion);
+    } else {
+        let delta = visible_input_cursor_delta(snapshot, range.end, target_offset.min(range.end));
+        if delta != 0 {
+            bytes.extend(cursor_motion_bytes(delta, mode)?);
+        }
     }
     Some(bytes)
 }
@@ -3096,44 +3179,27 @@ fn active_input_command_target_index(
     target: TerminalPoint,
     input_state: &TerminalAutosuggestInputState,
 ) -> Option<usize> {
-    let cursor_row = snapshot.lines.get(snapshot.cursor_row)?;
-    if !cursor_row.active_input {
+    if !snapshot.lines.get(snapshot.cursor_row)?.active_input {
         return None;
     }
+    let range = active_command_visible_range(snapshot, input_state)?;
     let width = snapshot.cols.max(1);
-    let cursor_col = snapshot.cursor_col.min(width.saturating_sub(1));
-    let target_col = target.col.min(width.saturating_sub(1));
-    if let Some(range) =
-        active_command_visible_range_from_viewport_cursor(snapshot, input_state, cursor_col, width)
-        && viewport_offset_is_inside_range_row(target.row, range, width)
-    {
-        let raw_target_offset = viewport_grid_offset(target.row, target_col, width);
-        let target_offset = raw_target_offset.clamp(range.start, range.end);
-        return Some(command_cursor_index_for_cell(
-            &input_state.value,
-            target_offset.saturating_sub(range.start),
-        ));
+    let row_start = input_cell_offset(snapshot, target.row, 0)?;
+    let row_last = row_start + width - 1;
+    if row_start > range.end || row_last < range.start {
+        let (first, last) = active_input_block_bounds(snapshot)?;
+        if !(first..=last).contains(&target.row)
+            || range.start < input_cell_offset(snapshot, first, 0)?
+            || range.end > input_cell_offset(snapshot, last, width)?
+        {
+            return None;
+        }
     }
-
-    let (block_start, block_end) = active_input_block_bounds(snapshot)?;
-    if !(block_start..=block_end).contains(&target.row) {
-        return None;
-    }
-    let cursor_offset =
-        grid_offset_from_block_start(snapshot.cursor_row, cursor_col, block_start, width);
-    let range = active_command_visible_range(
-        Some(input_state),
-        cursor_offset,
-        block_start,
-        block_end,
-        width,
-    )?;
-    let raw_target_offset =
-        grid_offset_from_block_start(target.row, target_col, block_start, width);
-    let target_offset = raw_target_offset.clamp(range.start, range.end);
+    let offset = row_start + target.col.min(width - 1);
     Some(command_cursor_index_for_cell(
+        snapshot.width_mode,
         &input_state.value,
-        target_offset.saturating_sub(range.start),
+        offset.clamp(range.start, range.end) - range.start,
     ))
 }
 
@@ -3166,88 +3232,33 @@ fn active_input_block_bounds(snapshot: &TerminalSnapshot) -> Option<(usize, usiz
     Some((start, end))
 }
 
-fn active_command_visible_range_from_viewport_cursor(
-    snapshot: &TerminalSnapshot,
-    input_state: &TerminalAutosuggestInputState,
-    cursor_col: usize,
-    width: usize,
-) -> Option<ActiveCommandVisibleRange> {
-    // The input tracker can prove the command span even when the terminal
-    // snapshot only marks the cursor row as active input.
-    if input_state.cursor_index > input_state.value.len()
-        || !input_state.value.is_char_boundary(input_state.cursor_index)
-    {
-        return None;
-    }
-
-    let cursor_offset = viewport_grid_offset(snapshot.cursor_row, cursor_col, width);
-    let prefix_width = terminal_text_display_width(&input_state.value[..input_state.cursor_index]);
-    let command_width = terminal_text_display_width(&input_state.value);
-    let start = cursor_offset.checked_sub(prefix_width)?;
-    let end = start.saturating_add(command_width);
-    let viewport_cell_count = snapshot.rows.saturating_mul(width);
-    if end > viewport_cell_count {
-        return None;
-    }
-
-    Some(ActiveCommandVisibleRange { start, end })
-}
-
-fn viewport_grid_offset(row: usize, col: usize, width: usize) -> usize {
-    row.saturating_mul(width).saturating_add(col)
-}
-
-fn viewport_offset_is_inside_range_row(
-    row: usize,
-    range: ActiveCommandVisibleRange,
-    width: usize,
-) -> bool {
-    let row_start = row.saturating_mul(width);
-    let row_end = row_start.saturating_add(width.saturating_sub(1));
-    row_start <= range.end && row_end >= range.start
-}
-
-fn grid_offset_from_block_start(row: usize, col: usize, start: usize, width: usize) -> usize {
-    row.saturating_sub(start)
-        .saturating_mul(width)
-        .saturating_add(col)
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ActiveCommandVisibleRange {
-    start: usize,
-    end: usize,
+/// A boundary in the visible input, excluding columns skipped by wide-glyph wrapping.
+/// The boundary after a row and the beginning of the next row have the same offset.
+fn input_cell_offset(snapshot: &TerminalSnapshot, row: usize, col: usize) -> Option<usize> {
+    let line = snapshot.lines.get(row)?;
+    let width = snapshot.cols.max(1);
+    let skipped = snapshot.lines[..row]
+        .iter()
+        .filter(|r| r.wide_wrap_padding)
+        .count();
+    let used = width - usize::from(line.wide_wrap_padding);
+    Some(row * width - skipped + col.min(used))
 }
 
 fn active_command_visible_range(
-    input_state: Option<&TerminalAutosuggestInputState>,
-    cursor_offset: usize,
-    block_start: usize,
-    block_end: usize,
-    width: usize,
-) -> Option<ActiveCommandVisibleRange> {
-    let state = input_state?;
-    if state.cursor_index > state.value.len() || !state.value.is_char_boundary(state.cursor_index) {
-        return None;
-    }
-
-    let prefix_width = terminal_text_display_width(&state.value[..state.cursor_index]);
-    let command_width = terminal_text_display_width(&state.value);
-    let start = cursor_offset.checked_sub(prefix_width)?;
-    let end = start.saturating_add(command_width);
-    let block_cell_count = block_end
-        .saturating_sub(block_start)
-        .saturating_add(1)
-        .saturating_mul(width);
-    if end > block_cell_count {
-        return None;
-    }
-
-    Some(ActiveCommandVisibleRange { start, end })
-}
-
-fn terminal_text_display_width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
+    snapshot: &TerminalSnapshot,
+    state: &TerminalAutosuggestInputState,
+) -> Option<std::ops::Range<usize>> {
+    let prefix = state.value.get(..state.cursor_index)?;
+    let cursor = input_cell_offset(snapshot, snapshot.cursor_row, snapshot.input_cursor_col)?;
+    let start = cursor.checked_sub(snapshot.width_mode.text_width(prefix))?;
+    let end = cursor.checked_add(
+        snapshot
+            .width_mode
+            .text_width(&state.value[state.cursor_index..]),
+    )?;
+    let last_row = snapshot.lines.len().checked_sub(1)?;
+    (end <= input_cell_offset(snapshot, last_row, snapshot.cols)?).then_some(start..end)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3269,19 +3280,6 @@ enum FreeTypeCursorBoundary {
     CommandEnd,
 }
 
-fn tracked_command_cursor_move(
-    state: &TerminalAutosuggestInputState,
-    target_offset: usize,
-    command_start_offset: usize,
-) -> Option<FreeTypeCursorMove> {
-    // Arrow keys move through the remote line editor by logical characters, not
-    // terminal cells. Convert the clicked cell back to a command string boundary
-    // before deciding how many key presses to send.
-    let target_cell = target_offset.saturating_sub(command_start_offset);
-    let target_index = command_cursor_index_for_cell(&state.value, target_cell);
-    command_cursor_move_to_index(state, target_index)
-}
-
 fn command_cursor_move_to_index(
     input_state: &TerminalAutosuggestInputState,
     target_index: usize,
@@ -3299,14 +3297,18 @@ fn command_cursor_move_to_index(
     Some(FreeTypeCursorMove::new(delta, boundary))
 }
 
-fn command_cursor_index_for_cell(text: &str, target_cell: usize) -> usize {
+fn command_cursor_index_for_cell(
+    mode: oxideterm_settings::CharacterWidthMode,
+    text: &str,
+    target_cell: usize,
+) -> usize {
     let mut cell_cursor = 0usize;
     for (byte_index, grapheme) in text.grapheme_indices(true) {
         if target_cell <= cell_cursor {
             return byte_index;
         }
 
-        let width = UnicodeWidthStr::width(grapheme);
+        let width = mode.cluster_width(grapheme);
         let next_cell_cursor = cell_cursor.saturating_add(width);
         if target_cell < next_cell_cursor {
             // Wide cells and composed graphemes do not have a legal cursor stop
@@ -3491,7 +3493,7 @@ pub(super) fn terminal_prompt_input(
                 .first()
                 .is_some_and(|cell| cell.wide)
         {
-            // The paint snapshot cannot distinguish a wide-wrap spacer from a typed space.
+            // Screen recovery cannot verify a line editor's own padding against its input buffer.
             return None;
         }
         let begin = if index == first_row { start.column } else { 0 };
@@ -3602,53 +3604,44 @@ fn free_type_selection_command_range(
         return None;
     }
 
-    let (block_start, block_end) = active_input_block_bounds(snapshot)?;
-    let width = snapshot.cols.max(1);
-    let cursor_col = snapshot.cursor_col.min(width.saturating_sub(1));
-    let cursor_offset =
-        grid_offset_from_block_start(snapshot.cursor_row, cursor_col, block_start, width);
-    let command_range = active_command_visible_range(
-        Some(input_state),
-        cursor_offset,
-        block_start,
-        block_end,
-        width,
-    )?;
+    let (first, last) = active_input_block_bounds(snapshot)?;
+    let command_range = active_command_visible_range(snapshot, input_state)?;
+    if command_range.start < input_cell_offset(snapshot, first, 0)?
+        || command_range.end > input_cell_offset(snapshot, last, snapshot.cols)?
+    {
+        return None;
+    }
     let (selection_start, selection_end) = selection.normalized();
-    let start_offset = selection_point_offset(snapshot, selection_start, block_start, width)?;
-    let end_offset =
-        selection_point_offset(snapshot, selection_end, block_start, width)?.saturating_add(1);
+    let start_offset = selection_point_offset(snapshot, selection_start, false)?;
+    let end_offset = selection_point_offset(snapshot, selection_end, true)?;
     let start_offset = start_offset.clamp(command_range.start, command_range.end);
     let end_offset = end_offset.clamp(command_range.start, command_range.end);
     if start_offset >= end_offset {
         return None;
     }
 
-    let start_index =
-        command_cursor_index_for_cell(&input_state.value, start_offset - command_range.start);
-    let end_index =
-        command_cursor_index_for_cell(&input_state.value, end_offset - command_range.start);
+    let start_index = command_cursor_index_for_cell(
+        snapshot.width_mode,
+        &input_state.value,
+        start_offset - command_range.start,
+    );
+    let end_index = command_cursor_index_for_cell(
+        snapshot.width_mode,
+        &input_state.value,
+        end_offset - command_range.start,
+    );
     Some((start_index.min(end_index), start_index.max(end_index)))
 }
 
 fn selection_point_offset(
     snapshot: &TerminalSnapshot,
     point: TerminalGridPoint,
-    block_start: usize,
-    width: usize,
+    after: bool,
 ) -> Option<usize> {
     let row = viewport_row_for_selection_line(snapshot, point.line)?;
-    snapshot
-        .lines
-        .get(row)
-        .is_some_and(|row| row.active_input)
-        .then_some(())?;
-    Some(grid_offset_from_block_start(
-        row,
-        point.col.min(width.saturating_sub(1)),
-        block_start,
-        width,
-    ))
+    snapshot.lines.get(row)?.active_input.then_some(())?;
+    let col = point.col.min(snapshot.cols.saturating_sub(1)) + usize::from(after);
+    input_cell_offset(snapshot, row, col)
 }
 
 fn viewport_row_for_selection_line(snapshot: &TerminalSnapshot, line: i32) -> Option<usize> {
@@ -5093,7 +5086,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn shift_click_extends_selection_across_scrollback(cx: &mut TestAppContext) {
+    fn mouse_selection_handles_single_cells_and_shift_click_across_scrollback(
+        cx: &mut TestAppContext,
+    ) {
         let (_, cx) = cx.add_window_view(|_window, _cx| TerminalScrollTestRoot);
         let pane = cx.update(|window, cx| {
             cx.new(|cx| {
@@ -5120,24 +5115,23 @@ mod tests {
             pane.terminal
                 .lock()
                 .feed_recording_output(lines.join("\r\n").as_bytes());
-            let position = |pane: &TerminalPane, row: usize, col: usize| {
+            let position = |pane: &TerminalPane, row: usize, col: f32| {
                 let origin = pane.content_origin();
                 point(
                     origin.x
-                        + px(pane.terminal_content_padding_x()
-                            + (col as f32 + 0.5) * pane.metrics.cell_width_f32()),
+                        + px(
+                            pane.terminal_content_padding_x() + col * pane.metrics.cell_width_f32()
+                        ),
                     origin.y
                         + px(TERMINAL_CONTENT_PADDING
                             + (row as f32 + 0.5) * pane.metrics.line_height_f32()),
                 )
             };
-            let gesture = |pane: &mut TerminalPane,
-                           start: (usize, usize),
-                           end: (usize, usize),
-                           shift,
-                           cx: &mut Context<TerminalPane>| {
-                let start_position = position(pane, start.0, start.1);
-                let end_position = position(pane, end.0, end.1);
+            let drag = |pane: &mut TerminalPane,
+                        start_position,
+                        end_position,
+                        shift,
+                        cx: &mut Context<TerminalPane>| {
                 let modifiers = gpui::Modifiers {
                     shift,
                     ..Default::default()
@@ -5162,6 +5156,19 @@ mod tests {
                     cx,
                 );
             };
+            let gesture = |pane: &mut TerminalPane,
+                           start: (usize, f32),
+                           end: (usize, f32),
+                           shift,
+                           cx: &mut Context<TerminalPane>| {
+                drag(
+                    pane,
+                    position(pane, start.0, start.1),
+                    position(pane, end.0, end.1),
+                    shift,
+                    cx,
+                );
+            };
             for require_shift in [false, true] {
                 pane.settings.selection_requires_shift = require_shift;
                 pane.set_selection(None);
@@ -5171,7 +5178,7 @@ mod tests {
                     terminal.snapshot()
                 };
                 pane.snapshot = pane.stamp_snapshot(snapshot);
-                gesture(pane, (0, 0), (0, 3), true, cx);
+                gesture(pane, (0, 0.25), (0, 3.75), true, cx);
                 assert_eq!(pane.selected_text_snapshot().as_deref(), Some("line"));
                 let snapshot = {
                     let mut terminal = pane.terminal.lock();
@@ -5179,18 +5186,70 @@ mod tests {
                     terminal.snapshot()
                 };
                 pane.snapshot = pane.stamp_snapshot(snapshot);
-                gesture(pane, (2, 6), (2, 6), true, cx);
+                gesture(pane, (2, 6.75), (2, 6.75), true, cx);
                 assert_eq!(pane.selected_text_snapshot(), Some(lines[..11].join("\n")));
-                gesture(pane, (1, 6), (1, 6), true, cx);
+                gesture(pane, (1, 6.75), (1, 6.75), true, cx);
                 assert_eq!(pane.selected_text_snapshot(), Some(lines[..10].join("\n")));
             }
             pane.settings.selection_requires_shift = false;
-            gesture(pane, (3, 2), (3, 2), false, cx);
+            gesture(pane, (3, 2.25), (3, 2.25), false, cx);
             assert!(pane.selected_text_snapshot().is_none());
-            gesture(pane, (2, 6), (1, 0), false, cx);
+            gesture(pane, (2, 6.75), (1, 0.25), false, cx);
             assert_eq!(pane.selected_text_snapshot(), Some(lines[9..11].join("\n")));
-            gesture(pane, (0, 0), (0, 0), true, cx);
+            gesture(pane, (0, 0.25), (0, 0.25), true, cx);
             assert_eq!(pane.selected_text_snapshot(), Some(lines[8..11].join("\n")));
+
+            pane.terminal
+                .lock()
+                .feed_recording_output("\rab'c d界".as_bytes());
+            let snapshot = pane.terminal.lock().snapshot();
+            pane.snapshot = pane.stamp_snapshot(snapshot);
+            for (from, to, expected) in [
+                (1.25, 1.75, "b"),
+                (2.75, 2.25, "'"),
+                (1.25, 2.0, "b"),
+                (3.0, 2.0, "'"),
+                (4.0, 5.0, " "),
+                (7.0, 8.0, "界"),
+            ] {
+                let start = position(pane, 3, from);
+                let end = position(pane, 3, to);
+                drag(pane, start, end, false, cx);
+                assert_eq!(pane.selected_text_snapshot().as_deref(), Some(expected));
+                pane.copy_to_clipboard(cx);
+                assert_eq!(
+                    cx.read_from_clipboard()
+                        .and_then(|item| item.text())
+                        .as_deref(),
+                    Some(expected)
+                );
+                drag(pane, start, start, false, cx);
+                assert_eq!(pane.selected_text_snapshot(), None);
+            }
+            // Copy can race with the selected rows being evicted from scrollback.
+            let snapshot = {
+                let mut terminal = pane.terminal.lock();
+                terminal.scroll_to_display_offset(usize::MAX);
+                terminal.snapshot()
+            };
+            pane.snapshot = pane.stamp_snapshot(snapshot);
+            gesture(pane, (0, 0.0), (0, 4.0), false, cx);
+            assert_eq!(pane.selected_text_snapshot().as_deref(), Some("line"));
+            let snapshot = {
+                let mut terminal = pane.terminal.lock();
+                terminal.scroll_to_display_offset(0);
+                terminal.snapshot()
+            };
+            pane.snapshot = pane.stamp_snapshot(snapshot);
+            pane.terminal.lock().feed_recording_output(b"\x1b[3J");
+            cx.write_to_clipboard(ClipboardItem::new_string("previous text".into()));
+            pane.copy_to_clipboard(cx);
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("previous text")
+            );
         });
     }
 
@@ -5283,6 +5342,7 @@ mod tests {
             absolute_line: 0,
             cells: Arc::new(cells),
             wrapped: false,
+            wide_wrap_padding: false,
             active_input,
             signature: 0,
         };
@@ -5307,6 +5367,8 @@ mod tests {
             cols,
             rows: lines.len(),
             cursor_col,
+            width_mode: oxideterm_settings::CharacterWidthMode::Codepoint,
+            input_cursor_col: cursor_col,
             cursor_row,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
@@ -5820,12 +5882,22 @@ mod tests {
             for (argument, query, target_char, result) in [
                 ("alpha_bravo_charlie", "bravo", 'c', "alpha_bravo_Xcharlie"),
                 ("alpha_你好世界_tail", "tail", '你', "alpha_X你好世界_tail"),
+                (
+                    "'alpha你好世 界_tail'",
+                    "tail",
+                    '你',
+                    "alphaX你好世 界_tail",
+                ),
             ] {
                 for accept_first in [false, true] {
                     let prefix = format!("OT_S{cols}_{}:", u8::from(accept_first));
                     let command = format!("printf '{prefix}%s\\n' {argument}");
                     submit_real_pty_command(session, &command, &[])?;
-                    wait_for_real_pty_text(session, &format!("{prefix}{argument}"))?;
+                    let printed_argument = argument.trim_matches('\'');
+                    let mut tracker = super::super::TerminalInputTracker::default();
+                    // Observe the empty prompt before history replaces it, as the pane does.
+                    wait_for_real_pty_text(session, &format!("{prefix}{printed_argument}\nOT>"))?;
+                    tracker.observe_untracked_bytes(b"\x12", &session.snapshot());
                     session
                         .write_protocol_bytes(b"\x12")
                         .map_err(|e| e.to_string())?;
@@ -5855,23 +5927,8 @@ mod tests {
                                 .map(|col| TerminalPoint { row, col })
                         })
                         .ok_or("history result target is not visible")?;
-                    let bytes = if accept_first {
-                        free_type_cursor_move_bytes(
-                            active_input_cursor_move(&snapshot, target, None)
-                                .ok_or("accepted history result is not editable")?,
-                            session.mode(),
-                        )
-                        .unwrap_or_default()
-                    } else {
-                        history_search_click_bytes(
-                            &snapshot,
-                            target,
-                            history_search_command_range(&snapshot)
-                                .ok_or("missing history search range")?,
-                            session.mode(),
-                        )
-                        .ok_or("search click rejected")?
-                    };
+                    let bytes = free_type_click_bytes(&snapshot, target, &tracker, session.mode())
+                        .ok_or("history click rejected")?;
                     session
                         .write_protocol_bytes(&bytes)
                         .map_err(|e| e.to_string())?;
@@ -6334,7 +6391,10 @@ mod tests {
     #[test]
     fn free_type_click_after_history_search_uses_the_displayed_command() {
         let mut tracker = super::super::TerminalInputTracker::default();
-        tracker.apply_bytes(b"\x12bravo\x05");
+        tracker.observe_bytes(
+            b"\x12bravo\x05",
+            &test_snapshot(vec![test_row("$ ", true)], 0),
+        );
         let snapshot = test_snapshot_with_cursor(
             vec![test_row("$ echo alpha bravo charlie", true)],
             0,
@@ -6379,7 +6439,8 @@ mod tests {
             let range = history_search_command_range(&snapshot).unwrap();
             for mode in [TermMode::default(), TermMode::APP_CURSOR] {
                 let bytes =
-                    history_search_click_bytes(&snapshot, target, range.clone(), mode).unwrap();
+                    history_search_click_bytes(&snapshot, target, range.clone(), None, mode)
+                        .unwrap();
                 let mut expected = vec![0x05];
                 expected.extend(cursor_motion_bytes(-expected_steps, mode).unwrap());
                 assert_eq!(bytes, expected);
@@ -6389,6 +6450,7 @@ mod tests {
                     &snapshot,
                     TerminalPoint { row: 2, col: 0 },
                     range,
+                    None,
                     TermMode::default()
                 )
                 .is_none()
@@ -6405,6 +6467,7 @@ mod tests {
                 &snapshot,
                 TerminalPoint { row: 0, col: 30 },
                 history_search_command_range(&snapshot).unwrap(),
+                None,
                 TermMode::default()
             )
             .is_none()
@@ -6453,6 +6516,82 @@ mod tests {
             active_input_cursor_delta(&snapshot, TerminalPoint { row: 0, col: 2 }, None),
             None
         );
+    }
+
+    #[test]
+    fn free_type_click_and_selection_distinguish_wrap_padding_from_spaces() {
+        // The two commands occupy identical screen cells. Only one contains spaces at the margins.
+        for (command, first_margin, next_row, second_margin, selected) in [
+            ("abc中bcd文xy末", -8, -8, -4, "c中b"),
+            ("abc 中bcd 文xy末", -10, -9, -5, "c 中b"),
+        ] {
+            let mut terminal = oxideterm_terminal::TerminalSession::recording_playback(
+                6,
+                4,
+                Default::default(),
+                0,
+            );
+            terminal.feed_recording_output(format!("$ {command}").as_bytes());
+            let snapshot = terminal.snapshot();
+            let mut state = TerminalAutosuggestInputState {
+                value: command.to_owned(),
+                cursor_index: command.len(),
+                is_cursor_at_end: true,
+            };
+            // The final wide glyph fills the row. Its painted cursor and insertion boundary differ.
+            for tracked in [None, Some(&state)] {
+                for (row, col, expected) in [
+                    (0, 5, first_margin),
+                    (1, 0, next_row),
+                    (1, 5, second_margin),
+                    (2, 0, -4),
+                    (2, 2, -3),
+                ] {
+                    assert_eq!(
+                        active_input_cursor_delta(&snapshot, TerminalPoint { row, col }, tracked),
+                        Some(expected),
+                        "{command:?} at ({row}, {col}), tracked={}",
+                        tracked.is_some()
+                    );
+                }
+            }
+            let selection = TerminalSelection {
+                anchor: TerminalGridPoint { line: 0, col: 4 },
+                head: TerminalGridPoint { line: 1, col: 2 },
+                mode: TerminalSelectionMode::Simple,
+            };
+            assert_eq!(
+                free_type_selected_command_text(&snapshot, selection, &state).as_deref(),
+                Some(selected)
+            );
+            let margin = TerminalGridPoint { line: 0, col: 5 };
+            let selection = TerminalSelection {
+                anchor: margin,
+                head: margin,
+                ..selection
+            };
+            assert_eq!(
+                free_type_selected_command_text(&snapshot, selection, &state).as_deref(),
+                if command.contains(' ') {
+                    Some(" ")
+                } else {
+                    None
+                }
+            );
+
+            // A click below the cursor must include skips in the suffix as well as in the prefix.
+            terminal.feed_recording_output(b"\x1b[1;4H");
+            state.cursor_index = 1;
+            state.is_cursor_at_end = false;
+            assert_eq!(
+                active_input_cursor_delta(
+                    &terminal.snapshot(),
+                    TerminalPoint { row: 2, col: 0 },
+                    Some(&state)
+                ),
+                Some(if command.contains(' ') { 8 } else { 6 })
+            );
+        }
     }
 
     #[test]
@@ -6522,7 +6661,11 @@ mod tests {
             is_cursor_at_end: true,
         };
         assert_eq!(
-            command_cursor_index_for_cell(combining, 1),
+            command_cursor_index_for_cell(
+                oxideterm_settings::CharacterWidthMode::Codepoint,
+                combining,
+                1
+            ),
             "e\u{301}".len()
         );
         assert_eq!(
@@ -6535,14 +6678,40 @@ mod tests {
         );
         let family = "👨\u{200d}👩\u{200d}👧\u{200d}👦x";
         assert_eq!(
-            command_cursor_index_for_cell(family, 1),
+            command_cursor_index_for_cell(
+                oxideterm_settings::CharacterWidthMode::Codepoint,
+                family,
+                3
+            ),
+            0
+        );
+        assert_eq!(
+            command_cursor_index_for_cell(
+                oxideterm_settings::CharacterWidthMode::Codepoint,
+                family,
+                4
+            ),
             "👨\u{200d}👩\u{200d}👧\u{200d}👦".len()
         );
 
         // Zero-width characters do not consume extra cells.
         let zwsp = "a\u{200b}b";
-        assert_eq!(command_cursor_index_for_cell(zwsp, 1), "a".len());
-        assert_eq!(command_cursor_index_for_cell(zwsp, 2), zwsp.len());
+        assert_eq!(
+            command_cursor_index_for_cell(
+                oxideterm_settings::CharacterWidthMode::Codepoint,
+                zwsp,
+                1
+            ),
+            "a".len()
+        );
+        assert_eq!(
+            command_cursor_index_for_cell(
+                oxideterm_settings::CharacterWidthMode::Codepoint,
+                zwsp,
+                2
+            ),
+            zwsp.len()
+        );
         let zwsp_state = TerminalAutosuggestInputState {
             value: zwsp.to_string(),
             cursor_index: zwsp.len(),
@@ -6713,7 +6882,7 @@ mod tests {
         }
 
         let command = "a👩‍💻你b";
-        let command_width = terminal_text_display_width(command);
+        let command_width = 8;
         let emoji_snapshot = test_snapshot_with_cursor(
             vec![test_row(&format!("$ {command}"), true)],
             0,

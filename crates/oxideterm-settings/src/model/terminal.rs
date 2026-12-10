@@ -344,6 +344,8 @@ impl Default for TerminalGraphicsSettings {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalUnicodeSettings {
+    #[serde(default)]
+    pub width_mode: oxideterm_terminal_model::CharacterWidthMode,
     pub bidi_enabled: bool,
     pub rtl_debug_overlay: bool,
     #[serde(flatten)]
@@ -353,6 +355,7 @@ pub struct TerminalUnicodeSettings {
 impl Default for TerminalUnicodeSettings {
     fn default() -> Self {
         Self {
+            width_mode: Default::default(),
             bidi_enabled: true,
             rtl_debug_overlay: false,
             extra: ExtraFields::new(),

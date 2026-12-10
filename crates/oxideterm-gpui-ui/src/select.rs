@@ -157,6 +157,7 @@ pub enum SelectAnchorId {
     SettingsTerminalFontFamily,
     SettingsTerminalCjkFontFamily,
     SettingsTerminalFontSizeSlider,
+    SettingsTerminalWidthMode,
     SettingsTerminalEncoding,
     SettingsSshLatencyInterval,
     SettingsTerminalBackspaceSequence,
@@ -249,6 +250,7 @@ pub enum SelectAnchorId {
     NewConnectionSerialStopBits,
     NewConnectionSerialParity,
     NewConnectionSerialFlowControl,
+    NewConnectionTerminalWidthMode,
     NewConnectionTerminalEncoding,
     NewConnectionTerminalBackspaceSequence,
     NewConnectionTerminalDeleteSequence,
@@ -321,6 +323,7 @@ impl SelectAnchorId {
                 | Self::SettingsIdeFontFamily
                 | Self::SettingsIdeCjkFontFamily
                 | Self::SettingsTerminalCjkFontFamily
+                | Self::SettingsTerminalWidthMode
                 | Self::SettingsTerminalEncoding
                 | Self::SettingsSshLatencyInterval
                 | Self::SettingsTerminalBackspaceSequence
@@ -412,6 +415,7 @@ impl SelectAnchorId {
                 | Self::NewConnectionSerialStopBits
                 | Self::NewConnectionSerialParity
                 | Self::NewConnectionSerialFlowControl
+                | Self::NewConnectionTerminalWidthMode
                 | Self::NewConnectionTerminalEncoding
                 | Self::NewConnectionTerminalBackspaceSequence
                 | Self::NewConnectionTerminalDeleteSequence

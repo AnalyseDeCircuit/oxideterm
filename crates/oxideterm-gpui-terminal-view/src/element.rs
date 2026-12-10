@@ -1287,10 +1287,24 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     });
                 }
                 if let Some(ghost_text) = &layout.ghost_text {
-                    paint_grid_text_run(ghost_text, origin, &self.metrics, window, cx);
+                    paint_grid_text_run(
+                        self.snapshot.width_mode,
+                        ghost_text,
+                        origin,
+                        &self.metrics,
+                        window,
+                        cx,
+                    );
                 }
                 if let Some(marked_text) = &layout.marked_text {
-                    paint_grid_text_run(marked_text, origin, &self.metrics, window, cx);
+                    paint_grid_text_run(
+                        self.snapshot.width_mode,
+                        marked_text,
+                        origin,
+                        &self.metrics,
+                        window,
+                        cx,
+                    );
                 }
                 for image in layout
                     .images

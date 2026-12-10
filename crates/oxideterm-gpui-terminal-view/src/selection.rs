@@ -1,4 +1,6 @@
-use oxideterm_terminal_emulator::{TerminalCell, TerminalSnapshot};
+use std::ops::Range;
+
+use oxideterm_terminal_emulator::{TerminalCell, TerminalRow, TerminalSnapshot};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TerminalPoint {
@@ -21,6 +23,7 @@ pub struct TerminalSelection {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalSelectionMode {
+    Caret,
     Simple,
     Block,
     Semantic,
@@ -35,7 +38,48 @@ pub struct TerminalSelectionSnapshotRequest {
 
 impl TerminalSelection {
     pub fn is_empty(self) -> bool {
-        self.anchor == self.head && self.mode == TerminalSelectionMode::Simple
+        self.mode == TerminalSelectionMode::Caret
+    }
+
+    pub fn with_drag_head(
+        mut self,
+        head: TerminalGridPoint,
+        anchor_after: &mut bool,
+        head_after: bool,
+        cols: usize,
+    ) -> Self {
+        if !matches!(
+            self.mode,
+            TerminalSelectionMode::Caret | TerminalSelectionMode::Simple
+        ) {
+            self.head = head;
+            return self;
+        }
+
+        // Use boundaries for mouse input, then hand inclusive cells to the emulator
+        // so it can still rotate the selection with scrollback. Keep the fixed edge
+        // on the correct side of the inclusive anchor when the drag reverses.
+        let width = cols.max(1) as i64;
+        let boundary = |p: TerminalGridPoint, after: bool| {
+            i64::from(p.line) * width + p.col as i64 + i64::from(after)
+        };
+        let cell_at = |index: i64| TerminalGridPoint {
+            line: index.div_euclid(width) as i32,
+            col: index.rem_euclid(width) as usize,
+        };
+        let start = boundary(self.anchor, *anchor_after);
+        let end = boundary(head, head_after);
+        if start == end {
+            self.mode = TerminalSelectionMode::Caret;
+            self.head = self.anchor;
+        } else {
+            let backward = end < start;
+            self.anchor = cell_at(start - i64::from(backward));
+            self.head = cell_at(end - i64::from(!backward));
+            self.mode = TerminalSelectionMode::Simple;
+            *anchor_after = backward;
+        }
+        self
     }
 
     pub fn normalized(self) -> (TerminalGridPoint, TerminalGridPoint) {
@@ -47,18 +91,69 @@ impl TerminalSelection {
     }
 
     pub fn contains_viewport_cell(self, row: usize, col: usize, display_offset: usize) -> bool {
-        let line = grid_line_for_viewport_row(row, display_offset);
-        if self.mode == TerminalSelectionMode::Block {
-            let row_start = self.anchor.line.min(self.head.line);
-            let row_end = self.anchor.line.max(self.head.line);
-            let col_start = self.anchor.col.min(self.head.col);
-            let col_end = self.anchor.col.max(self.head.col);
-            return line >= row_start && line <= row_end && col >= col_start && col <= col_end;
-        }
-
-        let (start, end) = self.normalized();
-        (line, col) >= (start.line, start.col) && (line, col) <= (end.line, end.col)
+        self.columns_on_line(grid_line_for_viewport_row(row, display_offset))
+            .contains(&col)
     }
+
+    fn columns_on_line(self, line: i32) -> Range<usize> {
+        let (start, end) = self.normalized();
+        if self.is_empty() || line < start.line || line > end.line {
+            return 0..0;
+        }
+        if self.mode == TerminalSelectionMode::Block {
+            return start.col.min(end.col)..start.col.max(end.col).saturating_add(1);
+        }
+        let first = if line == start.line { start.col } else { 0 };
+        let last = if line == end.line {
+            end.col.saturating_add(1)
+        } else {
+            usize::MAX
+        };
+        first..last
+    }
+
+    pub(crate) fn glyph_columns_on_line(
+        self,
+        line: i32,
+        row: &TerminalRow,
+        cols: usize,
+    ) -> Range<usize> {
+        let range = self.columns_on_line(line);
+        // A wrap spacer holds no text. Both cells of a wide glyph belong to one selection.
+        let limit = cols.min(
+            row.cells
+                .len()
+                .saturating_sub(usize::from(row.wide_wrap_padding)),
+        );
+        let start = range.start.min(limit);
+        let end = range.end.min(limit);
+        if start == end {
+            return start..end;
+        }
+        let starts_on_spacer = start > 0 && row.cells[start - 1].wide;
+        let ends_on_head = end < limit && row.cells[end - 1].wide;
+        start - usize::from(starts_on_spacer)..end + usize::from(ends_on_head)
+    }
+}
+
+pub fn hit_test_column(
+    x_in_cells: f32,
+    cols: usize,
+    visual_line: Option<&oxideterm_terminal_unicode::TerminalVisualLine>,
+) -> (usize, bool) {
+    let col = (x_in_cells as usize).min(cols.saturating_sub(1));
+    let right_half = x_in_cells >= col as f32 + 0.5;
+    let Some(line) = visual_line else {
+        return (col, right_half);
+    };
+    let run = line
+        .visual_runs
+        .partition_point(|run| run.visual_col + run.cells <= col);
+    let rtl = line
+        .visual_runs
+        .get(run)
+        .is_some_and(|run| run.visual_col <= col && run.rtl);
+    (line.logical_col_for_visual_col(col), right_half != rtl)
 }
 
 pub fn grid_point_for_viewport_point(
@@ -447,31 +542,26 @@ pub fn selected_text_for_selection(
         return None;
     }
 
-    if selection.mode == TerminalSelectionMode::Block {
-        return selected_text_for_block_selection(snapshot, selection);
-    }
-
     let (start, end) = selection.normalized();
     let mut text = String::new();
     for line in start.line..=end.line {
         let row_index = snapshot_row_for_grid_line(snapshot, line)?;
         let row = snapshot.lines.get(row_index)?;
-        let line_start = if line == start.line { start.col } else { 0 };
-        let line_end = if line == end.line {
-            (end.col + 1).min(snapshot.cols)
-        } else {
-            snapshot.cols
-        };
-        let selected = text_for_cell_range(&row.cells, line_start, line_end);
-        let continues_without_newline = row.wrapped && line < end.line && line_end >= snapshot.cols;
+        let range = selection.glyph_columns_on_line(line, row, snapshot.cols);
+        let selected = text_for_cell_range(&row.cells, range);
+        let block = selection.mode == TerminalSelectionMode::Block;
+        let continues_without_newline = row.wrapped && !block && line < end.line;
 
-        if continues_without_newline {
+        if block
+            || continues_without_newline
+            || (selection.mode == TerminalSelectionMode::Simple && line == end.line)
+        {
             text.push_str(&selected);
         } else {
             text.push_str(selected.trim_end());
-            if line < end.line {
-                text.push('\n');
-            }
+        }
+        if line < end.line && !continues_without_newline {
+            text.push('\n');
         }
     }
 
@@ -486,23 +576,13 @@ pub fn selected_text_for_block_selection(
     snapshot: &TerminalSnapshot,
     selection: TerminalSelection,
 ) -> Option<String> {
-    let row_start = selection.anchor.line.min(selection.head.line);
-    let row_end = selection.anchor.line.max(selection.head.line);
-    let col_start = selection.anchor.col.min(selection.head.col);
-    let col_end = (selection.anchor.col.max(selection.head.col) + 1).min(snapshot.cols);
-    let mut text = String::new();
-
-    for line in row_start..=row_end {
-        let row_index = snapshot_row_for_grid_line(snapshot, line)?;
-        let row = snapshot.lines.get(row_index)?;
-        let selected = text_for_cell_range(&row.cells, col_start, col_end);
-        text.push_str(selected.trim_end());
-        if line < row_end {
-            text.push('\n');
-        }
-    }
-
-    Some(text)
+    selected_text_for_selection(
+        snapshot,
+        TerminalSelection {
+            mode: TerminalSelectionMode::Block,
+            ..selection
+        },
+    )
 }
 
 pub fn cell_text(cell: &TerminalCell) -> String {
@@ -512,9 +592,9 @@ pub fn cell_text(cell: &TerminalCell) -> String {
     text
 }
 
-fn text_for_cell_range(cells: &[TerminalCell], start: usize, end: usize) -> String {
+fn text_for_cell_range(cells: &[TerminalCell], range: Range<usize>) -> String {
     let mut text = String::new();
-    for index in start..end.min(cells.len()) {
+    for index in range {
         if index > 0 && cells[index - 1].wide {
             // The second grid cell of a wide glyph is layout state, not text.
             continue;

@@ -739,6 +739,7 @@ mod misc_tests {
             vec!["terminal".to_string(), "general".to_string()],
             vec!["appearance".to_string()],
         ];
+        settings.terminal.unicode.width_mode = crate::CharacterWidthMode::Codepoint;
         settings.onboarding_disclaimer_accepted = true;
 
         let serialized = settings.to_value();
@@ -747,6 +748,11 @@ mod misc_tests {
         assert_eq!(serialized["settingsNavigation"]["groups"][0][0], "terminal");
         assert_eq!(restored.settings_navigation, settings.settings_navigation);
         assert_eq!(serialized["onboardingDisclaimerAccepted"], true);
+        assert_eq!(serialized["terminal"]["unicode"]["widthMode"], "codepoint");
+        assert_eq!(
+            restored.terminal.unicode.width_mode,
+            crate::CharacterWidthMode::Codepoint
+        );
         assert!(restored.onboarding_disclaimer_accepted);
         assert!(!restored.onboarding_completed);
 
@@ -763,7 +769,15 @@ mod misc_tests {
             .unwrap()
             .remove("wrapTabSwitching");
 
+        sparse["terminal"]["unicode"]
+            .as_object_mut()
+            .unwrap()
+            .remove("widthMode");
         let defaulted: PersistedSettings = serde_json::from_value(sparse).unwrap();
+        assert_eq!(
+            defaulted.terminal.unicode.width_mode,
+            crate::CharacterWidthMode::Grapheme
+        );
         assert!(!defaulted.onboarding_disclaimer_accepted);
         assert!(defaulted.general.wrap_tab_switching);
         assert!(defaulted.appearance.show_window_titlebar);

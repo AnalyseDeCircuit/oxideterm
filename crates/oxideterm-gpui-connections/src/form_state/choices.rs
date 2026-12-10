@@ -223,6 +223,7 @@ pub enum ConnectionTerminalBellPolicy {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ConnectionTerminalOptions {
+    pub width_mode: Option<oxideterm_settings::CharacterWidthMode>,
     pub encoding: Option<ConnectionTerminalEncoding>,
     pub backspace_sequence: Option<ConnectionTerminalBackspaceSequence>,
     pub delete_sequence: Option<ConnectionTerminalDeleteSequence>,
@@ -360,7 +361,8 @@ impl SshChannelStrategy {
 
 impl ConnectionTerminalOptions {
     pub fn inherits_application_defaults(&self) -> bool {
-        self.encoding.is_none()
+        self.width_mode.is_none()
+            && self.encoding.is_none()
             && self.backspace_sequence.is_none()
             && self.delete_sequence.is_none()
             && self.semantic_scheme.is_none()

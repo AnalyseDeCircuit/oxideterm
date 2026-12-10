@@ -44,7 +44,7 @@ impl SshPtyCore {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         Self::new_inner(
             config,
@@ -53,7 +53,7 @@ impl SshPtyCore {
             rows,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
             true,
         )
     }
@@ -65,7 +65,7 @@ impl SshPtyCore {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         Self::new_inner(
             config,
@@ -74,7 +74,7 @@ impl SshPtyCore {
             rows,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
             true,
         )
     }
@@ -86,7 +86,7 @@ impl SshPtyCore {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         // State-only tests must not create a runtime or attempt a network connection.
         Self::new_inner(
@@ -96,7 +96,7 @@ impl SshPtyCore {
             rows,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
             false,
         )
     }
@@ -108,18 +108,13 @@ impl SshPtyCore {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         start_connection: bool,
     ) -> Self {
         let audit = audit.or_else(|| config.audit_context());
         let resize = TerminalResize::new(cols, rows, 0, 0);
-        let (parser_state, activity) = SshParser::new(
-            &config,
-            resize,
-            graphics_options,
-            encoding,
-            scrollback_lines,
-        );
+        let (parser_state, activity) =
+            SshParser::new(&config, resize, graphics_options, encoding, grid_options);
 
         // GPUI owns a backend runtime for SSH-adjacent work; standalone
         // terminal sessions keep this fallback runtime alive for compatibility.

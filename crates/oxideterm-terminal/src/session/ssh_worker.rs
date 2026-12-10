@@ -116,10 +116,15 @@ impl SshPtySession {
         rows: usize,
         graphics: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         Self::from_core(SshPtyCore::new(
-            config, cols, rows, graphics, encoding, scrollback,
+            config,
+            cols,
+            rows,
+            graphics,
+            encoding,
+            grid_options,
         ))
     }
 
@@ -130,11 +135,11 @@ impl SshPtySession {
         rows: usize,
         graphics: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         initial_palette: TerminalPalette,
     ) -> Self {
         let mut core =
-            SshPtyCore::new_with_audit(config, audit, cols, rows, graphics, encoding, scrollback);
+            SshPtyCore::new_with_audit(config, audit, cols, rows, graphics, encoding, grid_options);
         // Initialize before the parser worker can publish a default-colored frame.
         // Later palette changes remain queued to avoid blocking the UI on parsing.
         core.set_palette(initial_palette);

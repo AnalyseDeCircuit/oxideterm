@@ -263,6 +263,7 @@ dependencies = [
  "libc",
  "log",
  "miow",
+ "oxideterm-terminal-model",
  "parking_lot",
  "piper",
  "polling",
@@ -272,6 +273,7 @@ dependencies = [
  "serde",
  "serde_json",
  "signal-hook",
+ "unicode-segmentation",
  "unicode-width",
  "vte",
  "windows-sys 0.59.0",
@@ -7485,6 +7487,7 @@ dependencies = [
  "oxideterm-remote-desktop",
  "oxideterm-secret-store",
  "oxideterm-ssh-launch",
+ "oxideterm-terminal-model",
  "parking_lot",
  "quick-xml 0.39.4",
  "rand 0.10.2",
@@ -8314,7 +8317,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "unicode-segmentation",
- "unicode-width",
  "uuid",
  "vte",
  "zeroize",
@@ -8871,6 +8873,7 @@ dependencies = [
  "oxideterm-plugin-manifest",
  "oxideterm-portable-runtime",
  "oxideterm-render-policy",
+ "oxideterm-terminal-model",
  "oxideterm-terminal-semantic",
  "serde",
  "serde_json",
@@ -9098,6 +9101,9 @@ name = "oxideterm-terminal-model"
 version = "0.1.0"
 dependencies = [
  "foldhash 0.2.0",
+ "serde",
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

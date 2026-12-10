@@ -62,7 +62,7 @@ impl SshParser {
         resize: TerminalResize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> (Self, crate::activity::TerminalActivitySender) {
         Self::new_stream(
             format!("{}@{}", config.username(), config.host()),
@@ -70,7 +70,7 @@ impl SshParser {
             resize,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
             config.trzsz_policy(),
         )
     }
@@ -81,7 +81,7 @@ impl SshParser {
         resize: TerminalResize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         trzsz_policy: Option<TrzszTransferPolicy>,
     ) -> (Self, crate::activity::TerminalActivitySender) {
         let size = TerminalSize {
@@ -94,7 +94,8 @@ impl SshParser {
         let activity = listener.activity_sender();
         let tmux_display = Arc::new(crate::tmux::TmuxDisplay::default());
 
-        let term_config = interactive_terminal_config(scrollback_lines);
+        let grid_options = grid_options.into();
+        let term_config = interactive_terminal_config(grid_options);
         let term = Arc::new(FairMutex::new(Term::new(
             term_config,
             &size,
@@ -148,7 +149,7 @@ impl SshParser {
                     listener,
                     size,
                     encoding,
-                    scrollback_lines,
+                    grid_options,
                     tmux_graphics_options,
                 )),
                 tmux_command_queue: VecDeque::new(),

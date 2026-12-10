@@ -389,6 +389,7 @@ impl ConnectionFormView {
             ))
             .child(discovery_card)
             .child(transport_card)
+            .children(self.connection_width_controls(cx))
             .into_any_element()
     }
 }

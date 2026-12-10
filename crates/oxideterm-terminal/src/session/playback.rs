@@ -10,7 +10,7 @@ struct PlaybackTerminalSession {
     graphics: TerminalGraphicsState,
     palette: TerminalPalette,
     shell_integration: TerminalShellIntegration,
-    scrollback_lines: usize,
+    grid_options: crate::TerminalGridOptions,
 }
 
 impl PlaybackTerminalSession {
@@ -18,8 +18,9 @@ impl PlaybackTerminalSession {
         cols: usize,
         rows: usize,
         graphics_options: GraphicsOptions,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
+        let grid_options = grid_options.into();
         let (listener, event_rx) = local_event_channel();
         let size = TerminalSize {
             cols: cols.max(2),
@@ -28,7 +29,7 @@ impl PlaybackTerminalSession {
             cell_height: 0,
         };
         let term = Arc::new(FairMutex::new(Term::new(
-            playback_config(scrollback_lines),
+            playback_config(grid_options),
             &size,
             listener.clone(),
         )));
@@ -44,7 +45,7 @@ impl PlaybackTerminalSession {
             graphics: crate::desktop_graphics_state(),
             palette: TerminalPalette::default(),
             shell_integration: TerminalShellIntegration::default(),
-            scrollback_lines,
+            grid_options,
         }
     }
 
@@ -52,7 +53,7 @@ impl PlaybackTerminalSession {
         self.size.cols = cols.max(2);
         self.size.rows = rows.max(2);
         self.term = Arc::new(FairMutex::new(Term::new(
-            playback_config(self.scrollback_lines),
+            playback_config(self.grid_options),
             &self.size,
             self.listener.clone(),
         )));
@@ -414,9 +415,10 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
     fn shutdown(&mut self) {}
 }
 
-fn playback_config(scrollback_lines: usize) -> Config {
+fn playback_config(grid_options: crate::TerminalGridOptions) -> Config {
     let mut config = Config::default();
-    config.scrolling_history = scrollback_lines;
+    config.scrolling_history = grid_options.scrollback_lines;
+    config.width_mode = grid_options.width_mode;
     config.kitty_keyboard = true;
     config
 }

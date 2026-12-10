@@ -59,6 +59,8 @@ pub(crate) struct ProfileDetails {
     notes: String,
     icon: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) width_mode: Option<oxideterm_settings::CharacterWidthMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     default_project_directory: Option<String>,
     open_sftp: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -110,6 +112,7 @@ impl Workspace {
             ProfileDetails {
                 notes: draft.notes.clone(),
                 icon: draft.icon.clone(),
+                width_mode: draft.terminal.width_mode,
                 default_project_directory: draft.default_project_directory.clone(),
                 open_sftp: policy == ConnectionSftpOnConnectPolicy::Enabled,
                 disable_sftp: policy == ConnectionSftpOnConnectPolicy::Disabled,
@@ -125,6 +128,7 @@ impl Workspace {
         form.color = row.color.clone().unwrap_or_default();
         form.icon_background_color = row.icon_background_color.clone().unwrap_or_default();
         if let Some(details) = self.profile_details.get(row.id()) {
+            form.terminal.width_mode = details.width_mode;
             form.icon = details.icon.clone();
             form.notes = details.notes.clone();
             form.default_project_directory = details
@@ -206,7 +210,7 @@ impl Workspace {
                         &row.name,
                         self.catalog_data.items.iter().map(|r| r.name.as_str()),
                     );
-                let env = self.browser_form_environment();
+                let env = self.browser_form_environment(cx);
                 let form = cx.new(|cx| {
                     PortableConnectionFormView::duplicate_ssh(id.clone(), draft, env, cx)
                 });
@@ -284,8 +288,9 @@ impl Workspace {
         self.form_with_transport(None, None, Some(transport), w, cx);
     }
 
-    fn browser_form_environment(&self) -> PortableConnectionFormEnvironment {
+    fn browser_form_environment(&self, cx: &gpui::App) -> PortableConnectionFormEnvironment {
         let mut env = PortableConnectionFormEnvironment::new(self.connection_env());
+        env.form.terminal = self.settings.read(cx).settings(cx).terminal.clone();
         env.form.groups = self.catalog_data.group_paths().into_iter().collect();
         env.form.browser = Some(BrowserConnectionCapabilities {
             simulated_profiles: self.demo,
@@ -324,7 +329,7 @@ impl Workspace {
         // A simulated connection has no authentication step.
         drop(launch.password);
         draft.focused_field = oxideterm_gpui_connections::NewConnectionField::Host;
-        let env = self.browser_form_environment();
+        let env = self.browser_form_environment(cx);
         let form = cx.new(|cx| PortableConnectionFormView::from_form(draft, env, cx));
         self.show_form(form, w, cx);
     }
@@ -337,7 +342,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let env = self.browser_form_environment();
+        let env = self.browser_form_environment(cx);
         let transport = transport.unwrap_or_else(|| {
             if id.is_some_and(|id| is_ble_node(id)) {
                 NewConnectionTransport::Ble
@@ -558,7 +563,7 @@ impl Workspace {
                         }
                         h.close_form(cx);
                         if !matches!(event, Save(_)) {
-                            h.open_ble_terminal(id, profile, w, cx);
+                            h.open_ble_terminal(id, profile, d.terminal.width_mode, w, cx);
                         } else if h.demo {
                             h.open_page(TabKind::SessionManager, Action::Catalog.key(), cx);
                         }
@@ -626,7 +631,7 @@ impl Workspace {
                         if profile.is_some() {
                             h.open_sftp_target(SftpTarget { id, profile }, cx)
                         } else {
-                            h.new_terminal_with_sftp(id, None, Some(sftp), w, cx)
+                            h.open_terminal(id, None, Some(sftp), d.terminal.width_mode, w, cx)
                         }
                     } else {
                         h.open_page(TabKind::SessionManager, Action::Catalog.key(), cx);

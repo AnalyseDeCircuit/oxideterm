@@ -580,6 +580,7 @@ pub struct TerminalPane {
     command_folding: command_folding::CommandFolding,
     command_reflow_pending: bool,
     selecting: bool,
+    selection_anchor_after: bool,
     free_type_drag: Option<FreeTypeDragState>,
     last_mouse_report_point: Option<TerminalPoint>,
     mouse_paste_button: Option<gpui::MouseButton>,
@@ -1014,7 +1015,7 @@ impl TerminalPane {
                 config,
                 graphics_options_from_preferences(&preferences),
                 preferences.terminal_encoding,
-                preferences.scrollback_lines,
+                preferences.grid_options(),
             )?,
         ));
         Self::from_session(terminal, preferences, window, cx)
@@ -1051,7 +1052,7 @@ impl TerminalPane {
                 config,
                 graphics_options_from_preferences(preferences),
                 preferences.terminal_encoding,
-                preferences.scrollback_lines,
+                preferences.grid_options(),
                 previous,
             )?,
         )))
@@ -1085,7 +1086,7 @@ impl TerminalPane {
             DEFAULT_ROWS,
             graphics_options_from_preferences(preferences),
             preferences.terminal_encoding,
-            preferences.scrollback_lines,
+            preferences.grid_options(),
             preferences.theme.palette(),
         )))
     }
@@ -1115,7 +1116,7 @@ impl TerminalPane {
             DEFAULT_ROWS,
             graphics_options_from_preferences(&preferences),
             preferences.terminal_encoding,
-            preferences.scrollback_lines,
+            preferences.grid_options(),
         )));
         Self::from_session(terminal, preferences, window, cx)
     }
@@ -1133,7 +1134,7 @@ impl TerminalPane {
                 DEFAULT_ROWS,
                 graphics_options_from_preferences(&preferences),
                 preferences.terminal_encoding,
-                preferences.scrollback_lines,
+                preferences.grid_options(),
             ),
         ));
         Self::from_session(terminal, preferences, window, cx)
@@ -1152,7 +1153,7 @@ impl TerminalPane {
             DEFAULT_COLS,
             DEFAULT_ROWS,
             graphics_options_from_preferences(&preferences),
-            preferences.scrollback_lines,
+            preferences.grid_options(),
         )));
         Self::from_session(terminal, preferences, window, cx)
     }
@@ -1170,7 +1171,7 @@ impl TerminalPane {
             DEFAULT_COLS,
             DEFAULT_ROWS,
             graphics_options_from_preferences(&preferences),
-            preferences.scrollback_lines,
+            preferences.grid_options(),
         )));
         Self::from_session(terminal, preferences, window, cx)
     }
@@ -1210,7 +1211,7 @@ impl TerminalPane {
             DEFAULT_ROWS,
             graphics_options_from_preferences(&preferences),
             preferences.terminal_encoding,
-            preferences.scrollback_lines,
+            preferences.grid_options(),
             i18n,
         )));
         let mut pane = Self::from_session(terminal, preferences, window, cx)?;
@@ -1231,7 +1232,7 @@ impl TerminalPane {
                 DEFAULT_ROWS,
                 graphics_options_from_preferences(preferences),
                 preferences.terminal_encoding,
-                preferences.scrollback_lines,
+                preferences.grid_options(),
             )?,
         )))
     }
@@ -1259,7 +1260,7 @@ impl TerminalPane {
             cols,
             rows,
             graphics_options_from_preferences(&preferences),
-            preferences.scrollback_lines,
+            preferences.grid_options(),
         )));
         let mut pane = Self::from_session(terminal, preferences, window, cx)?;
         pane.command_fact_ledger.disable_audit();
@@ -1517,6 +1518,7 @@ impl TerminalPane {
             command_folding: command_folding::CommandFolding::default(),
             command_reflow_pending: false,
             selecting: false,
+            selection_anchor_after: false,
             free_type_drag: None,
             last_mouse_report_point: None,
             mouse_paste_button: None,
@@ -5341,8 +5343,14 @@ impl TerminalPane {
         bytes: &[u8],
         _cx: &mut Context<Self>,
     ) -> Option<Zeroizing<String>> {
-        if !self.history_input_available(self.terminal.lock().mode()) {
-            self.input_tracker.reset();
+        let mode = self.terminal.lock().mode();
+        if !self.history_input_available(mode) {
+            if self.settings.free_type_mode && shell_history_input_mode(mode) {
+                self.input_tracker
+                    .observe_untracked_bytes(bytes, &self.snapshot);
+            } else {
+                self.input_tracker.reset();
+            }
             self.autosuggest_prompt_active = false;
             self.autosuggest_selected_index = None;
             self.autosuggest_dismissed_query = None;
@@ -5350,7 +5358,7 @@ impl TerminalPane {
         }
         let previous_value = Zeroizing::new(self.input_tracker.value.clone());
         let previous_cursor = self.input_tracker.cursor_index;
-        let command = self.input_tracker.apply_bytes(bytes);
+        let command = self.input_tracker.observe_bytes(bytes, &self.snapshot);
         // History navigation and completion invalidate the reconstructed command,
         // but Enter still transfers input ownership away from the shell prompt.
         if bytes.contains(&b'\r') || bytes.contains(&b'\n') {
@@ -5476,9 +5484,9 @@ impl TerminalPane {
     }
 
     fn marked_text_cells_before_utf16(&self, utf16_offset: usize) -> usize {
-        self.marked_text
-            .as_deref()
-            .map_or(0, |text| marked_text_cells_before_utf16(text, utf16_offset))
+        self.marked_text.as_deref().map_or(0, |text| {
+            marked_text_cells_before_utf16(self.snapshot.width_mode, text, utf16_offset)
+        })
     }
 
     fn clear_marked_text(&mut self, cx: &mut Context<Self>) {
@@ -7760,6 +7768,7 @@ mod tests {
             absolute_line,
             cells: Arc::new(cells),
             wrapped: false,
+            wide_wrap_padding: false,
             active_input,
             signature: 0,
         };
@@ -7775,6 +7784,8 @@ mod tests {
             cols: row.cells.len().max(1),
             rows: 1,
             cursor_col: 0,
+            width_mode: oxideterm_settings::CharacterWidthMode::Codepoint,
+            input_cursor_col: 0,
             cursor_row: 0,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
@@ -7800,6 +7811,8 @@ mod tests {
             cols: 8,
             rows: 3,
             cursor_col: 0,
+            width_mode: oxideterm_settings::CharacterWidthMode::Codepoint,
+            input_cursor_col: 0,
             cursor_row: 2,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,

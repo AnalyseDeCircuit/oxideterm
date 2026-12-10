@@ -1536,6 +1536,7 @@ impl ConnectionFormView {
                     | NewConnectionSelect::SerialStopBits
                     | NewConnectionSelect::SerialParity
                     | NewConnectionSelect::SerialFlowControl
+                    | NewConnectionSelect::TerminalWidthMode
                     | NewConnectionSelect::TerminalEncoding
                     | NewConnectionSelect::TerminalBackspaceSequence
                     | NewConnectionSelect::TerminalDeleteSequence
@@ -7682,6 +7683,7 @@ impl ConnectionFormView {
     ) -> AnyElement {
         let trigger = self
             .new_connection_select_trigger(select_id, value, placeholder, disabled, cx)
+            .debug_selector(move || format!("connection-select-{select_id:?}"))
             .when(!disabled, |trigger| {
                 trigger.cursor_pointer().on_mouse_down(
                     MouseButton::Left,
@@ -7856,6 +7858,43 @@ impl ConnectionFormView {
             .into_any_element()
     }
 
+    pub(super) fn connection_width_controls(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
+        let application_defaults = &self.environment.terminal;
+        let selected = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .and_then(|form| form.terminal.width_mode);
+        let effective_mode = selected.unwrap_or(application_defaults.unicode.width_mode);
+        let mode_label = terminal_width_mode_label(effective_mode, &self.i18n);
+        let label = if selected.is_some() {
+            mode_label
+        } else {
+            self.i18n
+                .t("ssh.form.terminal_use_application_default")
+                .replace("{{value}}", &mode_label)
+        };
+        [
+            form_field(
+                &self.tokens,
+                self.i18n.t("settings_view.terminal.width_mode"),
+                self.render_new_connection_select_control(
+                    NewConnectionSelect::TerminalWidthMode,
+                    label,
+                    false,
+                    false,
+                    cx,
+                ),
+            ),
+            oxideterm_gpui_settings_view::components::connection_width_preview(
+                application_defaults,
+                effective_mode,
+                &self.tokens,
+                cx,
+            ),
+        ]
+    }
+
     pub(super) fn render_connection_terminal_options(
         &self,
         single_column: bool,
@@ -8022,7 +8061,10 @@ impl ConnectionFormView {
                 .t("settings_view.terminal.bell_style_header_strip"),
         };
 
+        let [width_control, width_preview] = self.connection_width_controls(cx);
         let mut controls: Vec<AnyElement> = vec![
+            width_control,
+            width_preview,
             form_field(
                 &self.tokens,
                 self.i18n.t("settings_view.terminal.encoding"),
@@ -8979,6 +9021,23 @@ impl ConnectionFormView {
             SerialDisplayMode::Hex => "terminal.serial_control.hex_mode",
             SerialDisplayMode::Mixed => "terminal.serial_control.mixed_mode",
         })
+    }
+
+    pub(super) fn set_new_connection_terminal_width_mode(
+        &mut self,
+        width_mode: Option<oxideterm_settings::CharacterWidthMode>,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_connection_form_state(cx, |state| {
+            if let Some(form) = state.form.as_mut() {
+                form.terminal.width_mode = width_mode;
+                form.field_focused = false;
+                clear_connection_selection(form);
+                form.error = None;
+            }
+        });
+        self.request(FormAction::ClearComposition, None, cx);
+        cx.notify();
     }
 
     pub(super) fn set_new_connection_terminal_encoding(

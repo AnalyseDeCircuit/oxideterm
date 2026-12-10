@@ -82,6 +82,7 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::IdeCjkFontFamily => SelectAnchorId::SettingsIdeCjkFontFamily,
             Self::TerminalFontFamily => SelectAnchorId::SettingsTerminalFontFamily,
             Self::TerminalCjkFontFamily => SelectAnchorId::SettingsTerminalCjkFontFamily,
+            Self::TerminalWidthMode => SelectAnchorId::SettingsTerminalWidthMode,
             Self::TerminalEncoding => SelectAnchorId::SettingsTerminalEncoding,
             Self::SshLatencyInterval => SelectAnchorId::SettingsSshLatencyInterval,
             Self::TerminalBackspaceSequence => SelectAnchorId::SettingsTerminalBackspaceSequence,

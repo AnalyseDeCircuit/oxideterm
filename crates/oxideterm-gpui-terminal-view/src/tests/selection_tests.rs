@@ -186,6 +186,22 @@ fn selected_text_preserves_selection_modes_wrapping_and_scrollback() {
             "pwd\n",
         ),
         (
+            "only the continuation cell",
+            wide_snapshot("A中B"),
+            TerminalSelectionMode::Simple,
+            (0, 2),
+            (0, 2),
+            "中",
+        ),
+        (
+            "rectangle spanning both halves",
+            wide_snapshot("A中B"),
+            TerminalSelectionMode::Block,
+            (0, 1),
+            (0, 3),
+            "中B",
+        ),
+        (
             "rectangle",
             multirow_snapshot(&["abcdef", "ghijkl", "mnopqr"]),
             TerminalSelectionMode::Block,

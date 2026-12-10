@@ -92,9 +92,18 @@ pub struct TerminalEmulator {
 
 impl TerminalEmulator {
     pub fn new(size: TerminalSize, graphics_options: GraphicsOptions) -> Self {
+        Self::new_with_width_mode(size, graphics_options, Default::default())
+    }
+
+    pub fn new_with_width_mode(
+        size: TerminalSize,
+        graphics_options: GraphicsOptions,
+        width_mode: crate::CharacterWidthMode,
+    ) -> Self {
         let size = grid_size(size);
         let listener = Listener::default();
         let config = Config {
+            width_mode,
             kitty_keyboard: true,
             ..Config::default()
         };

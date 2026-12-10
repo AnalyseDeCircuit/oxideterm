@@ -49,6 +49,7 @@ use crate::form_model::{
 use oxideterm_gpui_settings_view::{
     components::ssh_auth::{ssh_agent_status, ssh_two_factor_hints},
     terminal_backspace_sequence_label, terminal_delete_sequence_label, terminal_encoding_label,
+    terminal_width_mode_label,
 };
 use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_gpui_ui::select::BrowserFocusOrigin;

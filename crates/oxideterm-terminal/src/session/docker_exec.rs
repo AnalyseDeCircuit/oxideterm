@@ -85,7 +85,7 @@ impl DockerExecSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         let resize = TerminalResize::new(cols, rows, 0, 0);
         let size = TerminalSize {
@@ -101,7 +101,7 @@ impl DockerExecSession {
             listener.activity_sender(),
         );
         let (command_tx, command_rx) = tokio::sync::mpsc::channel(256);
-        let term_config = interactive_terminal_config(scrollback_lines);
+        let term_config = interactive_terminal_config(grid_options);
         let term = Arc::new(FairMutex::new(Term::new(term_config, &size, listener)));
         let connect_audit = Some(oxideterm_audit::AuditOperation::in_context(
             audit.as_ref(),

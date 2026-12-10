@@ -150,6 +150,13 @@ impl<T: GridCell> Clone for Row<T> {
     }
 }
 
+impl<T: GridCell> Row<T> {
+    /// Only a discarded row's replacement may retain its identity.
+    pub(super) fn retained_copy(&self) -> Self {
+        Self { identity: self.identity, revision: self.revision, ..self.clone() }
+    }
+}
+
 impl<T: GridCell> PartialEq for Row<T> {
     fn eq(&self, other: &Self) -> bool {
         self.len == other.len && self.iter().eq(other.iter())

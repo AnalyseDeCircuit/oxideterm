@@ -621,6 +621,54 @@ impl ConnectionFormView {
                     ));
                 }
             }
+            NewConnectionSelect::TerminalWidthMode => {
+                let selected = self
+                    .connection_form_state(cx)
+                    .form
+                    .as_ref()
+                    .and_then(|form| form.terminal.width_mode);
+                let default_label = self
+                    .i18n
+                    .t("ssh.form.terminal_use_application_default")
+                    .replace(
+                        "{{value}}",
+                        &terminal_width_mode_label(
+                            self.environment.terminal.unicode.width_mode,
+                            &self.i18n,
+                        ),
+                    );
+                popup = popup.child(select_option_action(
+                    select_option(&self.tokens, default_label, selected.is_none())
+                        .debug_selector(|| "width-mode-inherit".into()),
+                    false,
+                    false,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.close_new_connection_select(cx);
+                        this.set_new_connection_terminal_width_mode(None, cx);
+                        cx.stop_propagation();
+                    }),
+                ));
+                for mode in [
+                    oxideterm_settings::CharacterWidthMode::Grapheme,
+                    oxideterm_settings::CharacterWidthMode::Codepoint,
+                ] {
+                    popup = popup.child(select_option_action(
+                        select_option(
+                            &self.tokens,
+                            terminal_width_mode_label(mode, &self.i18n),
+                            selected == Some(mode),
+                        )
+                        .debug_selector(move || format!("width-mode-{mode:?}")),
+                        false,
+                        false,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.close_new_connection_select(cx);
+                            this.set_new_connection_terminal_width_mode(Some(mode), cx);
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+            }
             NewConnectionSelect::TerminalBackspaceSequence => {
                 let selected = self
                     .connection_form_state(cx)

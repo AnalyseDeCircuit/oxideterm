@@ -658,6 +658,7 @@ struct TerminalInputTracker {
     screen_recovery_allowed: bool,
     recovered_from_screen: bool,
     recovered_input_edited: bool,
+    free_type_origin: Option<interactions::FreeTypeInputOrigin>,
 }
 
 impl Drop for TerminalInputTracker {
@@ -678,6 +679,30 @@ impl TerminalInputTracker {
             value: self.value.clone(),
             cursor_index: self.cursor_index,
             is_cursor_at_end: self.cursor_index == self.value.len(),
+        }
+    }
+
+    fn observe_bytes(&mut self, bytes: &[u8], snapshot: &TerminalSnapshot) -> Option<String> {
+        let was_empty = !self.untracked && !self.recovered_from_screen && self.value.is_empty();
+        let command = self.apply_bytes(bytes);
+        if was_empty && self.untracked {
+            self.free_type_origin = interactions::FreeTypeInputOrigin::at_empty_input(snapshot);
+        }
+        command
+    }
+
+    fn observe_untracked_bytes(&mut self, bytes: &[u8], snapshot: &TerminalSnapshot) {
+        // Without a tracked prompt, keep only the screen origin for mouse navigation.
+        // Returning here must never publish input to command history or suggestions.
+        self.screen_recovery_allowed = false;
+        if bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0x03)) {
+            self.reset();
+        } else if !self.untracked {
+            let was_empty = self.value.is_empty() && !self.recovered_from_screen;
+            self.invalidate();
+            if was_empty {
+                self.free_type_origin = interactions::FreeTypeInputOrigin::at_empty_input(snapshot);
+            }
         }
     }
 
@@ -781,6 +806,7 @@ impl TerminalInputTracker {
         self.screen_recovery_allowed = false;
         self.recovered_from_screen = false;
         self.recovered_input_edited = false;
+        self.free_type_origin = None;
     }
 
     fn recover(&mut self, value: zeroize::Zeroizing<String>) {

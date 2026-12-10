@@ -114,7 +114,7 @@ impl TerminalSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Result<Self> {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
         let audit = terminal_audit_context("local", "localhost");
@@ -130,7 +130,7 @@ impl TerminalSession {
             LocalPtyConfig::default(),
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
             audit.clone(),
         );
         operation.result(&backend);
@@ -151,7 +151,7 @@ impl TerminalSession {
         config: LocalPtyConfig,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Result<Self> {
         Self::local_with_previous_pty(
             cols,
@@ -159,7 +159,7 @@ impl TerminalSession {
             config,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
             None,
         )
     }
@@ -170,7 +170,7 @@ impl TerminalSession {
         config: LocalPtyConfig,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         previous: Option<&Self>,
     ) -> Result<Self> {
         let previous = previous
@@ -208,7 +208,7 @@ impl TerminalSession {
             config,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
             audit.clone(),
             previous,
         );
@@ -228,7 +228,7 @@ impl TerminalSession {
         cols: usize,
         rows: usize,
         graphics_options: GraphicsOptions,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         Self {
             audit: None,
@@ -239,7 +239,7 @@ impl TerminalSession {
                 cols,
                 rows,
                 graphics_options,
-                scrollback_lines,
+                grid_options,
             )),
             kitty_file_transmission: None,
         }
@@ -272,7 +272,7 @@ impl TerminalSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         initial_palette: TerminalPalette,
     ) -> Self {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
@@ -289,7 +289,7 @@ impl TerminalSession {
                 rows,
                 graphics_options,
                 encoding,
-                scrollback_lines,
+                grid_options,
                 initial_palette,
             )),
             kitty_file_transmission,
@@ -302,7 +302,7 @@ impl TerminalSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         Self::telnet_with_login_and_encoding(
             config,
@@ -312,7 +312,7 @@ impl TerminalSession {
             rows,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
         )
     }
 
@@ -324,7 +324,7 @@ impl TerminalSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
         let mut audit = terminal_audit_context("telnet", &config.endpoint_label());
@@ -345,7 +345,7 @@ impl TerminalSession {
                 rows,
                 graphics_options,
                 encoding,
-                scrollback_lines,
+                grid_options,
             )),
             kitty_file_transmission,
         }
@@ -356,7 +356,7 @@ impl TerminalSession {
         cols: usize,
         rows: usize,
         graphics_options: GraphicsOptions,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
         let mut audit = terminal_audit_context(
@@ -382,7 +382,7 @@ impl TerminalSession {
                 cols,
                 rows,
                 graphics_options,
-                scrollback_lines,
+                grid_options,
             )),
             kitty_file_transmission,
         }
@@ -393,7 +393,7 @@ impl TerminalSession {
         cols: usize,
         rows: usize,
         graphics_options: GraphicsOptions,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
         let mut audit = terminal_audit_context(
@@ -419,7 +419,7 @@ impl TerminalSession {
                 cols,
                 rows,
                 graphics_options,
-                scrollback_lines,
+                grid_options,
             )),
             kitty_file_transmission,
         }
@@ -431,7 +431,7 @@ impl TerminalSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> std::result::Result<Self, SerialError> {
         let audit = terminal_audit_context("serial", &config.port_path);
         let result = SerialSession::new(
@@ -441,7 +441,7 @@ impl TerminalSession {
             rows,
             graphics_options,
             encoding,
-            scrollback_lines,
+            grid_options,
         );
         if result.is_err() {
             let operation = oxideterm_audit::AuditOperation::in_context(
@@ -475,7 +475,7 @@ impl TerminalSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
         i18n: oxideterm_i18n::I18n,
     ) -> Self {
         let audit = terminal_audit_context("ble", &config.endpoint_label());
@@ -493,7 +493,7 @@ impl TerminalSession {
                 rows,
                 graphics_options,
                 encoding,
-                scrollback_lines,
+                grid_options,
                 i18n,
             )),
             kitty_file_transmission: None,
@@ -506,7 +506,7 @@ impl TerminalSession {
         rows: usize,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
-        scrollback_lines: usize,
+        grid_options: impl Into<crate::TerminalGridOptions>,
     ) -> Self {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
         let audit = terminal_audit_context("container-exec", &config.endpoint_label());
@@ -522,7 +522,7 @@ impl TerminalSession {
                 rows,
                 graphics_options,
                 encoding,
-                scrollback_lines,
+                grid_options,
             )),
             kitty_file_transmission,
         }

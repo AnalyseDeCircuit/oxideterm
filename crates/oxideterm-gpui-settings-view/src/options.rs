@@ -674,6 +674,20 @@ pub fn terminal_encoding_label(encoding: TerminalEncoding) -> String {
     .to_string()
 }
 
+pub fn terminal_width_mode_label(
+    mode: oxideterm_settings::CharacterWidthMode,
+    i18n: &I18n,
+) -> String {
+    match mode {
+        oxideterm_settings::CharacterWidthMode::Grapheme => {
+            i18n.t("settings_view.terminal.width_grapheme")
+        }
+        oxideterm_settings::CharacterWidthMode::Codepoint => {
+            i18n.t("settings_view.terminal.width_codepoint")
+        }
+    }
+}
+
 pub fn terminal_backspace_sequence_label(sequence: TerminalBackspaceSequence) -> &'static str {
     match sequence {
         TerminalBackspaceSequence::Delete => "DEL (0x7F)",
