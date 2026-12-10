@@ -153,7 +153,15 @@ impl<H: 'static> TerminalElement<H> {
         let terminal_background = terminal_background(&self.theme);
         let cursor_row_visible = visible_rows.contains(&self.snapshot.cursor_row);
         let ime_cursor_bounds = cursor_row_visible
-            .then(|| ime_cursor_bounds_for_snapshot(&self.snapshot, &self.metrics))
+            .then(|| {
+                ime_composition_bounds(
+                    &self.snapshot,
+                    &self.metrics,
+                    self.marked_text.as_deref().unwrap_or(""),
+                    0,
+                    self.bidi_enabled,
+                )
+            })
             .flatten();
         let marked_text = self.marked_text_run(ime_cursor_bounds.is_some());
         #[cfg(feature = "bench")]
@@ -404,6 +412,8 @@ impl<H: 'static> TerminalElement<H> {
         self.snapshot.rows.hash(&mut hasher);
         self.snapshot.cursor_row.hash(&mut hasher);
         self.snapshot.cursor_col.hash(&mut hasher);
+        self.snapshot.input_cursor_col.hash(&mut hasher);
+        self.snapshot.auto_wrap.hash(&mut hasher);
         self.snapshot.cursor_shape.hash(&mut hasher);
         self.snapshot.lines.len().hash(&mut hasher);
 

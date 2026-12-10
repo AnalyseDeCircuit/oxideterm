@@ -387,6 +387,7 @@ mod tests {
                     .collect(),
             ),
             wrapped: false,
+            pane_spans: Vec::new(),
             wide_wrap_padding: false,
             active_input: false,
             signature: 0,

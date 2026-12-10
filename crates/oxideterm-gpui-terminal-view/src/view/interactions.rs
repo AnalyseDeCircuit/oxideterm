@@ -280,7 +280,7 @@ impl TerminalView {
                         grid,
                         &mut self.selection_anchor_after,
                         after,
-                        self.snapshot.cols,
+                        &self.snapshot,
                     )
                 }),
                 0 | 1 => {
@@ -321,7 +321,7 @@ impl TerminalView {
                 head,
                 &mut self.selection_anchor_after,
                 after,
-                self.snapshot.cols,
+                &self.snapshot,
             )
             && s != next
         {

@@ -768,6 +768,75 @@ fn sixel_text_erasure_preserves_surrounding_pixels_and_releases_the_last_fragmen
     assert!(pixels.upgrade().is_none());
 }
 
+#[test]
+fn sixel_survives_cross_read_narrowing_at_the_cursor_and_scroll_margin() {
+    let size = TerminalSize {
+        cols: 8,
+        rows: 4,
+        cell_width: 2,
+        cell_height: 2,
+    };
+    for (cursor, expected) in [
+        (
+            &b"\x1b[2;3H"[..],
+            vec![(0, 1, 0, 8), (1, 2, 0, 2), (1, 2, 3, 8), (2, 3, 0, 8)],
+        ),
+        (&b"\x1b[4;8H"[..], vec![(0, 3, 0, 8)]),
+    ] {
+        let term = std::cell::RefCell::new(Term::new(
+            Config {
+                scrolling_history: 0,
+                ..Default::default()
+            },
+            &size,
+            VoidListener,
+        ));
+        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
+        let mut graphics = TerminalGraphicsState::default();
+        for part in [
+            &b"\x1bP9;1q#1;2;100;0;0!16~\x1b\\"[..],
+            cursor,
+            "♈".as_bytes(),
+        ] {
+            feed_kitty_grid(&mut ingress, &term, &mut parser, &mut graphics, part, size);
+        }
+        let frame =
+            snapshot_from_term(&term.borrow(), size, &graphics, &TerminalPalette::default());
+        let mut rects: Vec<_> = frame
+            .images
+            .iter()
+            .map(|p| {
+                let s = p.sixel.as_ref().unwrap();
+                let line = p.row as i32 - p.clipped_rows as i32;
+                let col = p.col as i64 + s.column_offset;
+                (
+                    line + s.clip_top as i32,
+                    line + (p.rows - s.clip_bottom) as i32,
+                    col + s.clip_left as i64,
+                    col + (p.cols - s.clip_right) as i64,
+                )
+            })
+            .collect();
+        rects.sort_unstable();
+        let wide_frame = if cursor == b"\x1b[2;3H" {
+            vec![(0, 1, 0, 8), (1, 2, 0, 2), (1, 2, 4, 8), (2, 3, 0, 8)]
+        } else {
+            vec![(0, 2, 0, 8)]
+        };
+        assert_eq!(rects, wide_frame);
+        feed_kitty_grid(
+            &mut ingress,
+            &term,
+            &mut parser,
+            &mut graphics,
+            "\u{fe0e}".as_bytes(),
+            size,
+        );
+        assert_eq!(sixel_fragment_cells(&graphics), expected);
+    }
+}
+
 fn sixel_fragment_cells(graphics: &TerminalGraphicsState) -> Vec<(i32, i32, i64, i64)> {
     let mut rectangles = graphics
         .placements

@@ -325,6 +325,15 @@ pub trait TerminalSessionBackend: Send {
     fn select_tmux_pane_at(&mut self, _col: usize, _row: usize) -> Result<bool> {
         Ok(false)
     }
+    fn tmux_pane_history_snapshot(
+        &self,
+        _pane: u64,
+        _offset: usize,
+        _rows: usize,
+    ) -> Option<TerminalSnapshot> {
+        None
+    }
+
     fn tmux_local_point(&self, col: usize, row: usize) -> (usize, usize) {
         (col, row)
     }

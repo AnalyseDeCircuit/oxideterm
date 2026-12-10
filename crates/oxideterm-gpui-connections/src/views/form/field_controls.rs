@@ -3226,6 +3226,7 @@ impl ConnectionFormView {
                 cx,
             ))
             .child(self.form_hairline())
+            .children(self.connection_width_controls(cx))
             .child(self.render_connection_pre_connect_command(cx))
             .child(self.form_hairline())
             .child(self.render_connection_disclosure_row(
@@ -5157,7 +5158,7 @@ impl ConnectionFormView {
             flow_control,
             profile_name,
             notes,
-            pre_connect_command,
+            terminal_customized,
             appearance_customized,
         )) = self.connection_form_state(cx).form.as_ref().map(|form| {
             (
@@ -5169,7 +5170,7 @@ impl ConnectionFormView {
                 form.serial_flow_control,
                 form.serial_profile_name.clone(),
                 form.notes.clone(),
-                form.pre_connect_command.clone(),
+                !form.pre_connect_command.trim().is_empty() || form.terminal.width_mode.is_some(),
                 !form.icon.trim().is_empty()
                     || !form.color.trim().is_empty()
                     || !form.icon_background_color.trim().is_empty(),
@@ -5262,8 +5263,7 @@ impl ConnectionFormView {
             .child(baud_row)
             .child(framing_row)
             .into_any_element();
-        let pre_connect_customized = !pre_connect_command.trim().is_empty();
-        let terminal_summary = if pre_connect_customized {
+        let terminal_summary = if terminal_customized {
             self.i18n.t("ssh.form.ssh_algorithms_custom")
         } else {
             self.i18n.t("ssh.form.ssh_algorithms_default")
@@ -5284,7 +5284,13 @@ impl ConnectionFormView {
 
         use crate::form_state::ConnectionFormDrawer;
         match active_drawer {
-            Some(ConnectionFormDrawer::Terminal) => self.render_connection_pre_connect_command(cx),
+            Some(ConnectionFormDrawer::Terminal) => div()
+                .flex()
+                .flex_col()
+                .gap(px(self.tokens.metrics.modal_section_gap))
+                .children(self.connection_width_controls(cx))
+                .child(self.render_connection_pre_connect_command(cx))
+                .into_any_element(),
             Some(ConnectionFormDrawer::Notes) => div()
                 .flex()
                 .flex_col()
@@ -5324,7 +5330,7 @@ impl ConnectionFormView {
                             LucideIcon::Terminal,
                             self.i18n.t("ssh.form.terminal_options"),
                             terminal_summary,
-                            pre_connect_customized,
+                            terminal_customized,
                             ConnectionFormDrawer::Terminal,
                             cx,
                         ))

@@ -58,6 +58,7 @@ pub enum GraphicsGridChange {
 #[derive(Default)]
 struct State {
     changes: Vec<GraphicsGridChange>,
+    wide_changes: Vec<GraphicsGridChange>,
     anchors: HashMap<(bool, u64), Point>,
     dirty_rows: HashSet<(bool, i32)>,
     alternate: bool,
@@ -71,6 +72,7 @@ struct State {
 struct Events {
     state: Mutex<State>,
     placeholders: AtomicBool,
+    wide_pending: AtomicBool,
     anchored: AtomicBool,
     dirty_line: AtomicU64,
     rescan: AtomicBool,
@@ -86,6 +88,52 @@ struct Events {
 pub struct GraphicsGridEvents(Arc<Events>);
 
 impl GraphicsGridEvents {
+    pub(super) fn begin_wide_write(&self, cluster: &str) -> bool {
+        let active = self.has_placeholders()
+            || self.0.anchored.load(Ordering::Relaxed)
+            || self.0.sixel_screens.load(Ordering::Relaxed) != 0;
+        if !active {
+            return false;
+        }
+        // For a standalone two-column scalar, unicode-width can reduce its advance
+        // only through text presentation. Multi-scalar joins retain the undo boundary.
+        let mut chars = cluster.chars();
+        if let Some(base) = chars.next()
+            && chars.next().is_none()
+        {
+            let mut bytes = [0u8; 8];
+            let len = base.encode_utf8(&mut bytes).len();
+            let selector = '\u{fe0e}'.encode_utf8(&mut bytes[len..]).len();
+            let text = std::str::from_utf8(&bytes[..len + selector]).unwrap();
+            if super::CharacterWidthMode::Grapheme.cluster_width(text) == 2 {
+                return false;
+            }
+        }
+        self.0.wide_pending.store(true, Ordering::Relaxed);
+        true
+    }
+
+    pub(super) fn wide_write_pending(&self) -> bool {
+        self.0.wide_pending.load(Ordering::Relaxed)
+    }
+
+    /// A graphics command observes all text before it, including the final glyph.
+    pub fn commit_wide_write(&self) {
+        self.finish_wide_write(true);
+    }
+
+    pub(super) fn finish_wide_write(&self, commit: bool) {
+        if !self.0.wide_pending.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        let changes = std::mem::take(&mut self.0.state.lock().wide_changes);
+        if commit {
+            for change in changes {
+                self.record(change);
+            }
+        }
+    }
+
     pub fn set_sixel_screens(&self, active: [bool; 2], fixed: [bool; 2]) {
         self.0.sixel_screens.store(
             usize::from(active[0]) | (usize::from(active[1]) << 1),
@@ -280,6 +328,10 @@ impl GraphicsGridEvents {
             && !self.has_placeholders()
             && !self.0.anchored.load(Ordering::Relaxed)
         {
+            return;
+        }
+        if self.wide_write_pending() {
+            self.0.state.lock().wide_changes.push(change);
             return;
         }
         self.0.dirty_line.store(0, Ordering::Relaxed);
@@ -482,11 +534,16 @@ impl GraphicsGridEvents {
 }
 
 impl<T> super::Term<T> {
+    pub fn pending_wide_graphics(&self) -> Vec<GraphicsGridChange> {
+        self.graphics_events.as_ref().filter(|e| e.wide_write_pending())
+            .map(|e| e.0.state.lock().wide_changes.clone()).unwrap_or_default()
+    }
+
     pub fn capture_graphics_placeholders(&self) {
         let Some(events) = &self.graphics_events else {
             return;
         };
-        if !events.has_placeholders() {
+        if !events.has_placeholders() || events.wide_write_pending() {
             return;
         }
         events.0.dirty_line.store(0, Ordering::Relaxed);

@@ -198,6 +198,15 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::select_tmux_pane_at(self, col, row)
     }
 
+    fn tmux_pane_history_snapshot(
+        &self,
+        pane: u64,
+        offset: usize,
+        rows: usize,
+    ) -> Option<TerminalSnapshot> {
+        LocalPtySession::tmux_pane_history_snapshot(self, pane, offset, rows)
+    }
+
     fn tmux_local_point(&self, col: usize, row: usize) -> (usize, usize) {
         LocalPtySession::tmux_local_point(self, col, row)
     }

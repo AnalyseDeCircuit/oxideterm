@@ -336,6 +336,7 @@ pub(crate) struct TerminalShellIntegration {
     pending_osc: Option<OscCapture>,
     pending_escape: bool,
     next_command_sequence: u64,
+    committed_evictions: usize,
     saved_history_clear_detector: SavedHistoryClearDetector,
     reflow: reflow::ShellReflow,
 }
@@ -375,6 +376,7 @@ impl TerminalShellIntegration {
         emit: &mut impl FnMut(crate::TerminalEvent),
     ) -> bool {
         self.reflow_command_marks(term, &mut *emit);
+        self.apply_history_evictions(term, emit);
         let mut changed = false;
         let mut index = 0usize;
         let mut normal_start = 0usize;
@@ -482,11 +484,21 @@ impl TerminalShellIntegration {
             recordable.extend_from_slice(bytes);
         }
         let saved_history_clear_count = self.saved_history_clear_detector.advance(bytes);
-        let scrolled_out_before = term.primary_scrolled_out_lines();
         parser.advance(term, bytes);
-        let trimmed = term
-            .primary_scrolled_out_lines()
-            .wrapping_sub(scrolled_out_before);
+        self.apply_history_evictions(term, emit);
+        for _ in 0..saved_history_clear_count {
+            self.reset_command_marks_for_saved_history_clear(emit);
+        }
+    }
+
+    fn apply_history_evictions<T: EventListener>(
+        &mut self,
+        term: &Term<T>,
+        emit: &mut impl FnMut(crate::TerminalEvent),
+    ) {
+        let total = term.primary_scrolled_out_lines();
+        let trimmed = total.wrapping_sub(self.committed_evictions);
+        self.committed_evictions = total;
         if trimmed != 0 {
             self.marks.retain_mut(|mark| mark.trim_history(trimmed));
             for position in [&mut self.state.prompt_start, &mut self.state.command_start] {
@@ -505,9 +517,6 @@ impl TerminalShellIntegration {
             emit(crate::TerminalEvent::CommandMark(
                 TerminalCommandMarkEvent::HistoryTrimmed { lines: trimmed },
             ));
-        }
-        for _ in 0..saved_history_clear_count {
-            self.reset_command_marks_for_saved_history_clear(emit);
         }
     }
 
@@ -667,7 +676,7 @@ impl TerminalShellIntegration {
 
     fn handle_osc_payload<T: EventListener>(
         &mut self,
-        term: &Term<T>,
+        term: &mut Term<T>,
         payload: &[u8],
         emit: &mut impl FnMut(crate::TerminalEvent),
     ) -> bool {
@@ -734,6 +743,10 @@ impl TerminalShellIntegration {
                 .any(|field| field == "aid=oxideterm");
         let same_producer =
             self.state.integration_source == Some(source) && self.state.injected == injected;
+        if matches!(sequence, "A" | "B" | "C" | "D") {
+            term.commit_input_cluster();
+            self.apply_history_evictions(term, emit);
+        }
         let position = cursor_position(term);
         // Duplicate execution/end marks and prompt repaints cannot mutate a
         // running command. A new prompt below its output can be a nested shell.

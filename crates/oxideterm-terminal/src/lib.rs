@@ -75,8 +75,8 @@ pub use oxideterm_terminal_emulator::{
     TerminalCell, TerminalColor, TerminalCursorShape, TerminalImageAnimationState,
     TerminalImageData, TerminalImageFrame, TerminalImageId, TerminalImageProtocol,
     TerminalImageSnapshot, TerminalLogicalContext, TerminalLogicalContextRow,
-    TerminalLogicalMember, TerminalRow, TerminalSearchMatch, TerminalSearchRange, TerminalSnapshot,
-    TerminalStyleOrigin, TerminalUnderlineStyle,
+    TerminalLogicalMember, TerminalPaneViewport, TerminalRow, TerminalSearchMatch,
+    TerminalSearchRange, TerminalSnapshot, TerminalStyleOrigin, TerminalUnderlineStyle,
 };
 pub use oxideterm_terminal_encoding::command_sender::{
     TerminalSenderFrame, TerminalSenderInputMode, TerminalSenderPacing, TerminalSenderPlan,

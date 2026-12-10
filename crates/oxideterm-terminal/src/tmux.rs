@@ -519,6 +519,36 @@ impl TmuxDisplay {
         )
     }
 
+    pub(crate) fn pane_history_snapshot(
+        &self,
+        pane: u64,
+        offset: usize,
+        rows: usize,
+        size: TerminalSize,
+    ) -> Option<TerminalSnapshot> {
+        let state = self.state.read().unwrap_or_else(|e| e.into_inner());
+        let pane = state.panes.get(&PaneId(pane))?.clone();
+        drop(state);
+        let term = pane.term.lock();
+        if offset > term.history_size() || rows > offset + term.screen_lines() {
+            return None;
+        }
+        let graphics = pane.graphics.lock().unwrap_or_else(|e| e.into_inner());
+        Some(crate::snapshot_from_term_with_display_offset(
+            &term,
+            TerminalSize {
+                cols: term.columns(),
+                rows: term.screen_lines(),
+                ..size
+            },
+            &graphics,
+            &self.palette(),
+            offset,
+            rows,
+            None,
+        ))
+    }
+
     pub(crate) fn snapshot(
         &self,
         size: TerminalSize,
@@ -545,6 +575,8 @@ impl TmuxDisplay {
         let mut cursor_col = 0;
         let mut width_mode = Default::default();
         let mut input_cursor_col = 0;
+        let mut auto_wrap = true;
+        let mut active_pane = None;
         let mut cursor_row = 0;
         let mut cursor_shape = crate::TerminalCursorShape::Block;
         let mut display_offset = 0;
@@ -588,7 +620,14 @@ impl TmuxDisplay {
                 let target_col = usize::from(cell.x);
                 let available = size.cols.saturating_sub(target_col);
                 let copy_len = source.cells.len().min(available);
+                let top = usize::from(cell.y);
+                target.add_pane_span(
+                    target_col..target_col + copy_len,
+                    top..(top + pane_size.rows).min(size.rows),
+                    source,
+                );
                 if target_col == 0 && source.cells.len() == size.cols {
+                    target.wrapped = source.wrapped;
                     target.wide_wrap_padding = source.wide_wrap_padding;
                 }
                 let target_cells = target.cells_mut();
@@ -603,6 +642,12 @@ impl TmuxDisplay {
                 }
             }
             if active {
+                auto_wrap = pane_snapshot.auto_wrap;
+                active_pane = Some(oxideterm_terminal_emulator::TerminalPaneViewport {
+                    id: pane.0,
+                    columns: usize::from(cell.x)..usize::from(cell.x) + pane_size.cols,
+                    rows: usize::from(cell.y)..usize::from(cell.y) + pane_size.rows,
+                });
                 cursor_col = usize::from(cell.x).saturating_add(pane_snapshot.cursor_col);
                 cursor_row = usize::from(cell.y).saturating_add(pane_snapshot.cursor_row);
                 input_cursor_col =
@@ -673,6 +718,8 @@ impl TmuxDisplay {
             cursor_col,
             width_mode,
             input_cursor_col,
+            auto_wrap,
+            active_pane,
             cursor_row,
             cursor_shape,
             display_offset,
@@ -2228,6 +2275,77 @@ mod tests {
             p.data.as_ref().unwrap(),
             snapshot.images[0].data.as_ref().unwrap()
         )));
+    }
+
+    #[test]
+    fn composed_rows_keep_the_source_panes_wrap_and_padding() {
+        let (listener, _) = crate::local_event_channel();
+        let display = Arc::new(TmuxDisplay::default());
+        let size = TerminalSize {
+            cols: 9,
+            rows: 3,
+            cell_width: 8,
+            cell_height: 16,
+        };
+        let mut controller = TmuxController::new(
+            display.clone(),
+            listener,
+            size,
+            TerminalEncoding::Utf8,
+            100,
+            Default::default(),
+        );
+        controller.apply_pane_record(b"%1 @1 1 4 3 0 0 9x3,0,0{4x3,0,0,1,4x3,5,0,2}");
+        controller.apply_pane_record(b"%2 @1 0 4 3 0 0 9x3,0,0{4x3,0,0,1,4x3,5,0,2}");
+        controller.apply_active_record(b"$1 @1 %1");
+        controller.refresh_display();
+        for (pane, text) in [(PaneId(1), "abc中!"), (PaneId(2), "1234\r\nX")] {
+            controller.feed_pane(
+                pane,
+                text.as_bytes(),
+                false,
+                &mut |_| {},
+                &mut TmuxAdvance::new(),
+            );
+        }
+        let frame = display.snapshot(size, None).unwrap();
+        let left = frame.lines[0].pane_span(1).unwrap();
+        let right = frame.lines[0].pane_span(5).unwrap();
+        assert_eq!(
+            (&left.columns, left.wrapped, left.wide_wrap_padding),
+            (&(0..4), true, true)
+        );
+        assert_eq!(
+            (&right.columns, right.wrapped, right.wide_wrap_padding),
+            (&(5..9), false, false)
+        );
+        assert_eq!(
+            (frame.lines[1].cells[0].ch, frame.lines[1].cells[5].ch),
+            ('中', 'X')
+        );
+
+        display
+            .select_pane_command(5, 0)
+            .expect("select the right pane");
+        controller.feed_pane(
+            PaneId(2),
+            b"\x1b[Hrow0\r\nrow1\r\nrow2\r\nrow3\r\nrow4\r\nrow5",
+            false,
+            &mut |_| {},
+            &mut TmuxAdvance::new(),
+        );
+        display
+            .term()
+            .unwrap()
+            .lock()
+            .scroll_display(alacritty_terminal::grid::Scroll::Top);
+        let frame = display.snapshot(size, None).unwrap();
+        assert!(frame.cursor_row >= frame.rows);
+        let pane = frame.active_pane.unwrap();
+        assert_eq!((pane.id, pane.columns, pane.rows), (2, 5..9, 0..3));
+        let history = display.pane_history_snapshot(pane.id, 2, 5, size).unwrap();
+        let rows: Vec<_> = history.lines.iter().map(|r| r.text()).collect();
+        assert_eq!(rows, ["row1", "row2", "row3", "row4", "row5"]);
     }
 
     #[test]

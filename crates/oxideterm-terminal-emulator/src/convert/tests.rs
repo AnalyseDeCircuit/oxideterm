@@ -81,6 +81,27 @@ fn unicode_stream_narrowing_reclaims_the_margin_and_preserves_displaced_text() {
             assert_eq!(grid.snapshot().lines[0].text().trim_end(), "old");
         }
     }
+    let mut resized = TerminalEmulator::new(TerminalSize { cols: 8, ..size }, Default::default());
+    resized.set_scrollback_limit(1);
+    let _ = resized.feed_bytes(b"12345678\r\nabcdefgh\r\nend");
+    let _ = resized.resize(size);
+    let retained = resized.snapshot().scrollback_lines;
+    assert!(retained > 1);
+    let _ = resized.feed_bytes("♈".as_bytes());
+    let _ = resized.feed_bytes("\u{fe0e}".as_bytes());
+    assert_eq!(resized.snapshot().scrollback_lines, retained);
+    let _ = resized.scroll_display(retained as i32);
+    let oldest = resized.snapshot();
+    assert_eq!(oldest.lines[0].text(), "1234");
+    assert_eq!(oldest.lines[1].text(), "5678");
+
+    let mut no_wrap = TerminalEmulator::new(size, Default::default());
+    let _ = no_wrap.feed_bytes(b"\x1b[?7labc");
+    for part in ["❤", "\u{fe0f}"] {
+        let _ = no_wrap.feed_bytes(part.as_bytes());
+    }
+    assert_eq!(no_wrap.snapshot().lines[0].text(), "abc❤️");
+
     for insert in [false, true] {
         let mut grid = TerminalEmulator::new(size, Default::default());
         let _ = grid.feed_bytes(b"abcd\r");

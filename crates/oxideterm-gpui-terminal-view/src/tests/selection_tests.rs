@@ -262,6 +262,75 @@ fn selected_text_preserves_selection_modes_wrapping_and_scrollback() {
 }
 
 #[test]
+fn drag_selection_stays_in_the_starting_pane_and_uses_its_wraps() {
+    let mut snapshot = multirow_snapshot(&["abc |1234", "defg|5678"]);
+    snapshot.cols = 9;
+    for (index, row) in snapshot.lines.iter_mut().enumerate() {
+        let mut source = row.clone();
+        source.wrapped = index == 0;
+        source.wide_wrap_padding = source.wrapped;
+        row.add_pane_span(0..4, 0..2, &source);
+        source.wrapped = false;
+        source.wide_wrap_padding = false;
+        row.add_pane_span(5..9, 0..2, &source);
+    }
+    for (origin, after, head, side, expected) in [
+        ((0, 1), false, (1, 8), true, "bcdefg"),
+        ((1, 7), true, (0, 1), false, "1234\n567"),
+    ] {
+        let anchor = TerminalGridPoint {
+            line: origin.0,
+            col: origin.1,
+        };
+        let selection = TerminalSelection {
+            anchor,
+            head: anchor,
+            mode: TerminalSelectionMode::Caret,
+        };
+        let mut after = after;
+        let selection = selection.with_drag_head(
+            TerminalGridPoint {
+                line: head.0,
+                col: head.1,
+            },
+            &mut after,
+            side,
+            &snapshot,
+        );
+        assert_eq!(
+            selected_text_for_selection(&snapshot, selection).as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn bidi_drag_between_halves_of_a_wide_glyph_selects_its_text() {
+    let snapshot = wide_snapshot("א中ב");
+    let visual =
+        oxideterm_terminal_unicode::visual_line_for_row_if_bidi(&snapshot.lines[0]).unwrap();
+    let left = visual.visual_col_for_logical_col(1) as f32;
+    let (a, mut after) = hit_test_column(left + 0.25, snapshot.cols, Some(&visual));
+    let (b, end_after) = hit_test_column(left + 1.25, snapshot.cols, Some(&visual));
+    let anchor = TerminalGridPoint { line: 0, col: a };
+    let selection = TerminalSelection {
+        anchor,
+        head: anchor,
+        mode: TerminalSelectionMode::Caret,
+    }
+    .with_drag_head(
+        TerminalGridPoint { line: 0, col: b },
+        &mut after,
+        end_after,
+        &snapshot,
+    );
+    assert_eq!(
+        selected_text_for_selection(&snapshot, selection).as_deref(),
+        Some("中")
+    );
+}
+
+#[test]
 fn selection_snapshot_requests_only_ranges_outside_the_viewport() {
     let mut snapshot = multirow_snapshot(&["visible-a", "visible-b"]);
     snapshot.scrollback_lines = 4;

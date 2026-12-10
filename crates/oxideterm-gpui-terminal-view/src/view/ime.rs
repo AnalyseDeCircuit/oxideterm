@@ -2,12 +2,12 @@ use std::{mem, ops::Range};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, ElementInputHandler, Entity, EntityInputHandler,
-    InputHandler, Pixels, Point, UTF16Selection, Window, point, px,
+    InputHandler, Pixels, Point, UTF16Selection, Window,
 };
 use zeroize::Zeroizing;
 
 use super::TerminalView;
-use crate::element::{ime_cursor_bounds_for_snapshot, marked_text_cells_before_utf16};
+use crate::element::ime_composition_bounds;
 
 /// Only preedit is editable by the platform. Committed text belongs to the peer,
 /// and neither the scrollback nor an echoed password is an IME document.
@@ -141,14 +141,14 @@ impl EntityInputHandler for TerminalView {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let mut bounds = ime_cursor_bounds_for_snapshot(&self.snapshot, &self.metrics)?;
-        let cells = marked_text_cells_before_utf16(
-            self.snapshot.width_mode,
+        let mut bounds = ime_composition_bounds(
+            &self.snapshot,
+            &self.metrics,
             &self.composition.text,
             range.start,
-        );
-        bounds.origin +=
-            content.origin + point(px(cells as f32 * self.metrics.cell_width_f32()), px(0.0));
+            self.options.bidi,
+        )?;
+        bounds.origin += content.origin;
         Some(bounds)
     }
 

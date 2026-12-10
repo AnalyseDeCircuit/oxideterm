@@ -30,6 +30,7 @@ impl Default for TerminalRecordingStatus {
 
 #[derive(Clone, Debug)]
 pub struct TerminalRecordingOptions {
+    pub width_mode: oxideterm_terminal_model::CharacterWidthMode,
     pub title: Option<String>,
     pub capture_input: bool,
     pub theme: Option<TerminalRecordingTheme>,
@@ -76,6 +77,7 @@ pub struct AsciicastEvent {
 
 #[derive(Clone, Debug)]
 pub struct AsciicastRecording {
+    pub width_mode: oxideterm_terminal_model::CharacterWidthMode,
     pub file_name: String,
     pub width: usize,
     pub height: usize,
@@ -153,7 +155,14 @@ impl AsciicastRecording {
             .and_then(|value| value.as_f64())
             .unwrap_or_else(|| events.last().map(|event| event.at).unwrap_or(0.0));
 
+        let width_mode = match header.pointer("/oxideterm/width_mode") {
+            Some(value) => {
+                serde_json::from_value(value.clone()).map_err(|error| error.to_string())?
+            }
+            None => oxideterm_terminal_model::CharacterWidthMode::Codepoint,
+        };
         Ok(Self {
+            width_mode,
             file_name,
             width,
             height,
@@ -383,6 +392,7 @@ impl TerminalRecorder {
             .unwrap_or_default();
         let mut header = json!({
             "version": 2,
+            "oxideterm": { "width_mode": self.options.width_mode },
             "width": self.cols,
             "height": self.rows,
             "timestamp": timestamp,
@@ -527,6 +537,7 @@ mod tests {
             80,
             24,
             TerminalRecordingOptions {
+                width_mode: oxideterm_terminal_model::CharacterWidthMode::Grapheme,
                 title: Some("demo".into()),
                 capture_input: false,
                 theme: Some(TerminalRecordingTheme {
@@ -545,6 +556,13 @@ mod tests {
 
         let header: serde_json::Value = serde_json::from_str(cast.lines().next().unwrap()).unwrap();
         assert_eq!(header["version"], 2);
+        assert_eq!(header["oxideterm"]["width_mode"], "grapheme");
+        assert_eq!(
+            AsciicastRecording::parse("demo.cast", &cast)
+                .unwrap()
+                .width_mode,
+            oxideterm_terminal_model::CharacterWidthMode::Grapheme
+        );
         assert_eq!(header["theme"]["fg"], "#c0c0c0");
         assert_eq!(header["theme"]["bg"], "#000000");
         assert_eq!(header["theme"]["palette"], palette);
@@ -561,6 +579,10 @@ mod tests {
             "[1.0,\"r\",\"100x30\"]\n"
         );
         let recording = AsciicastRecording::parse("demo.cast", cast).unwrap();
+        assert_eq!(
+            recording.width_mode,
+            oxideterm_terminal_model::CharacterWidthMode::Codepoint
+        );
         assert_eq!(recording.file_name, "demo.cast");
         assert_eq!(recording.width, 80);
         assert_eq!(recording.height, 24);

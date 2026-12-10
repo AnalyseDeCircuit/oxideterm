@@ -560,6 +560,7 @@ impl WorkspaceApp {
         use super::super::local_sessions::{DiscoveryTerminalDisplay, LocalTerminalInstance};
         // Retain presentation metadata only; the provider launch arguments belong to this PTY.
         let instance = LocalTerminalInstance {
+            width_mode: None,
             profile_id: None,
             discovery: Some(DiscoveryTerminalDisplay {
                 source_id: source.id.clone(),
@@ -577,7 +578,7 @@ impl WorkspaceApp {
         Ok(session)
     }
 
-    fn create_terminal_tab_for_pty(
+    pub(in crate::workspace) fn create_terminal_tab_for_pty(
         &mut self,
         terminal_config: LocalPtyConfig,
         instance: super::super::local_sessions::LocalTerminalInstance,
@@ -589,8 +590,9 @@ impl WorkspaceApp {
         let tab_id = self.alloc_tab_id(cx);
         let pane_id = self.alloc_pane_id(cx);
         let session_id = self.alloc_session_id(cx);
-        let preference_overrides =
+        let mut preference_overrides =
             self.terminal_preference_overrides_for_local_shell(terminal_config.shell.as_ref());
+        preference_overrides.width_mode = instance.width_mode;
         let mut preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
         preference_overrides.apply_to(&mut preferences);

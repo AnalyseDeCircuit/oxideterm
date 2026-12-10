@@ -1675,7 +1675,12 @@ impl TerminalPane {
 
     fn set_selection(&mut self, selection: Option<TerminalSelection>) {
         let range = selection.map(|selection| {
-            let (start, end) = selection.normalized();
+            let local = self
+                .snapshot
+                .active_pane
+                .as_ref()
+                .map_or(selection, |pane| selection.relative_to_pane(pane));
+            let (start, end) = local.normalized();
             let is_block = selection.mode == TerminalSelectionMode::Block;
             oxideterm_terminal::TerminalSelectionRange {
                 start_line: start.line,
@@ -1700,6 +1705,7 @@ impl TerminalPane {
 
     fn sync_selection_from_range(
         &mut self,
+        snapshot: &TerminalSnapshot,
         range: Option<oxideterm_terminal::TerminalSelectionRange>,
     ) {
         let Some(previous) = self.selection else {
@@ -1714,6 +1720,12 @@ impl TerminalPane {
                 line: range.end_line,
                 col: range.end_col,
             };
+            if let Some(span) = &snapshot.active_pane {
+                for point in [&mut start, &mut end] {
+                    point.line += span.rows.start as i32;
+                    point.col += span.columns.start;
+                }
+            }
             let reversed = (previous.anchor.line, previous.anchor.col)
                 > (previous.head.line, previous.head.col);
             if previous.mode == TerminalSelectionMode::Block
@@ -1789,7 +1801,7 @@ impl TerminalPane {
         selection: Option<oxideterm_terminal::TerminalSelectionRange>,
     ) -> TerminalSnapshot {
         self.snapshot_deferred_since = None;
-        self.sync_selection_from_range(selection);
+        self.sync_selection_from_range(&snapshot, selection);
         let backend_reused_rows = snapshot.lines.iter().any(|row| row.line_id != 0);
         if let Some(cached) = &self.smooth_scroll_snapshot_cache {
             reconcile_snapshot_line_ids_from_sources(
@@ -5483,12 +5495,6 @@ impl TerminalPane {
         cx.notify();
     }
 
-    fn marked_text_cells_before_utf16(&self, utf16_offset: usize) -> usize {
-        self.marked_text.as_deref().map_or(0, |text| {
-            marked_text_cells_before_utf16(self.snapshot.width_mode, text, utf16_offset)
-        })
-    }
-
     fn clear_marked_text(&mut self, cx: &mut Context<Self>) {
         if self.marked_text.take().is_some() {
             cx.notify();
@@ -6204,6 +6210,7 @@ mod tests {
                 DEFAULT_COLS,
                 DEFAULT_ROWS,
                 TerminalRecordingOptions {
+                    width_mode: Default::default(),
                     capture_input: true,
                     title: None,
                     theme: None,
@@ -6748,6 +6755,7 @@ mod tests {
                 DEFAULT_COLS,
                 DEFAULT_ROWS,
                 TerminalRecordingOptions {
+                    width_mode: Default::default(),
                     capture_input: true,
                     title: None,
                     theme: None,
@@ -7768,6 +7776,7 @@ mod tests {
             absolute_line,
             cells: Arc::new(cells),
             wrapped: false,
+            pane_spans: Vec::new(),
             wide_wrap_padding: false,
             active_input,
             signature: 0,
@@ -7786,6 +7795,8 @@ mod tests {
             cursor_col: 0,
             width_mode: oxideterm_settings::CharacterWidthMode::Codepoint,
             input_cursor_col: 0,
+            auto_wrap: true,
+            active_pane: None,
             cursor_row: 0,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
@@ -7813,6 +7824,8 @@ mod tests {
             cursor_col: 0,
             width_mode: oxideterm_settings::CharacterWidthMode::Codepoint,
             input_cursor_col: 0,
+            auto_wrap: true,
+            active_pane: None,
             cursor_row: 2,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,

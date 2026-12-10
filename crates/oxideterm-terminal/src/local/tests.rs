@@ -1675,6 +1675,44 @@ wait"#;
             assert!(closed[0].is_closed);
             assert_eq!(closed[0].exit_code, Some(0));
             assert_eq!(closed[0].end_line, Some(5));
+
+            // One transport read paints a wide base at the bottom margin. Only a
+            // subsequent nonjoining character can make its history eviction final.
+            let mut trims = Vec::new();
+            for part in [&b"\x1b[4;80H"[..], "♈".as_bytes(), "\u{fe0e}".as_bytes()] {
+                integration.advance(&mut parser, &mut term, part, |event| {
+                    if let TerminalEvent::CommandMark(TerminalCommandMarkEvent::HistoryTrimmed {
+                        lines,
+                    }) = event
+                    {
+                        trims.push(lines);
+                    }
+                });
+            }
+            assert_eq!(integration.command_marks(), closed);
+            assert!(trims.is_empty());
+            integration.advance(&mut parser, &mut term, b"!", |event| {
+                if let TerminalEvent::CommandMark(TerminalCommandMarkEvent::HistoryTrimmed {
+                    lines,
+                }) = event
+                {
+                    trims.push(lines);
+                }
+            });
+            assert_eq!(trims, [1]);
+
+            integration.advance(&mut parser, &mut term, b"\x1b[4;80H", |_| {});
+            integration.advance(&mut parser, &mut term, "♈".as_bytes(), |_| {});
+            integration.advance(
+                &mut parser,
+                &mut term,
+                b"\x1b]133;B\x07ok\x1b]133;C\x07",
+                |_| {},
+            );
+            let marks = integration.command_marks();
+            let command = marks.last().unwrap();
+            assert_eq!(command.command_line, 6);
+            assert_eq!(command.command.as_deref(), Some("ok"));
         }
     }
 

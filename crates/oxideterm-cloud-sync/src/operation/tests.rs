@@ -512,6 +512,7 @@ async fn profile_credentials_upload_obeys_resource_selection_without_ssh_sync() 
 fn local_profile_cloud_merge_and_selection_preserve_independent_edits() {
     let now = Utc::now();
     let profile = oxideterm_connections::LocalTerminalProfile {
+        width_mode: None,
         id: "project".into(),
         icon: None,
         color: None,

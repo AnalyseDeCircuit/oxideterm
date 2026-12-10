@@ -5701,6 +5701,7 @@ mod tests {
             .upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
                 pre_connect_command: None,
                 id: Some("project".into()),
+                width_mode: Some(crate::CharacterWidthMode::Codepoint),
                 name: "Project".into(),
                 group: Some("Work/Code".into()),
                 shell_id: Some("zsh".into()),
@@ -5727,6 +5728,10 @@ mod tests {
             std::slice::from_ref(&profile)
         );
         let reloaded = ConnectionStore::load(target.path.clone()).unwrap();
+        assert_eq!(
+            reloaded.local_terminal_profiles()[0].width_mode,
+            Some(crate::CharacterWidthMode::Codepoint)
+        );
         assert_eq!(
             reloaded.local_terminal_profiles()[0].cwd.as_deref(),
             Some("~/work/project")

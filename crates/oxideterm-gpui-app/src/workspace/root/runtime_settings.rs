@@ -287,9 +287,11 @@ impl WorkspaceApp {
             let refreshed_overrides = local_shell_id
                 .as_deref()
                 .map(|shell_id| {
-                    self.terminal_preference_overrides_for_local_shell(Some(&ShellInfo::new(
-                        shell_id, shell_id, shell_id,
-                    )))
+                    let mut overrides = self.terminal_preference_overrides_for_local_shell(Some(
+                        &ShellInfo::new(shell_id, shell_id, shell_id),
+                    ));
+                    overrides.width_mode = retained_overrides.width_mode;
+                    overrides
                 })
                 .or_else(|| {
                     ssh_node_id

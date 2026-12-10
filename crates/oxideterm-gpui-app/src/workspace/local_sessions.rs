@@ -20,6 +20,7 @@ impl DiscoveryTerminalDisplay {
 
 #[derive(Clone)]
 pub(super) struct LocalTerminalInstance {
+    pub(super) width_mode: Option<oxideterm_settings::CharacterWidthMode>,
     pub(super) profile_id: Option<String>,
     pub(super) discovery: Option<DiscoveryTerminalDisplay>,
     pub(super) title: String,
@@ -33,6 +34,7 @@ impl LocalTerminalInstance {
     pub(super) fn new(config: &LocalPtyConfig, title: String) -> Self {
         // Retain launch identity for splits, never a copy of environment secrets.
         Self {
+            width_mode: None,
             profile_id: None,
             discovery: None,
             title,
@@ -205,6 +207,7 @@ impl WorkspaceApp {
                     .map(|shell| shell.label.as_str()),
                 || self.local_terminal_tab_title(),
             );
+            let width_mode = plan.width_mode();
             let profile_id = self.connections.flow.update(cx, |flow, cx| {
                 flow.persist_local_form(plan, &mut self.connection_store, cx)
             })?;
@@ -213,8 +216,10 @@ impl WorkspaceApp {
             }
             if let Some(config) = config {
                 let shell_id = config.shell.as_ref().map(|shell| shell.id.clone());
+                let mut instance = LocalTerminalInstance::new(&config, title);
+                instance.width_mode = width_mode;
                 let (session_id, _) =
-                    self.create_local_terminal_tab_with_owned_session(config, title, window, cx)?;
+                    self.create_terminal_tab_for_pty(config, instance, window, cx)?;
                 self.mark_manual_terminal_created(session_id, cx);
                 if let Some(id) = profile_id.as_deref() {
                     self.expanded_ssh_nodes.insert(local_profile_node_id(id));
@@ -408,7 +413,9 @@ impl WorkspaceApp {
         let result = self
             .local_profile_config(profile.shell_id.as_deref(), profile.cwd.as_deref())
             .and_then(|config| {
-                self.create_local_terminal_tab_with_owned_session(config, profile.name, window, cx)
+                let mut instance = LocalTerminalInstance::new(&config, profile.name);
+                instance.width_mode = profile.width_mode;
+                self.create_terminal_tab_for_pty(config, instance, window, cx)
             });
         match result {
             Ok((session_id, _)) => {
@@ -463,6 +470,7 @@ impl WorkspaceApp {
         form.icon = profile.icon.unwrap_or_default();
         form.color = profile.color.unwrap_or_default();
         form.icon_background_color = profile.icon_background_color.unwrap_or_default();
+        form.terminal.width_mode = profile.width_mode;
         form.local_shell_id = profile.shell_id;
         form.local_cwd = profile.cwd.unwrap_or_default();
         form.group = profile

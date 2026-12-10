@@ -258,6 +258,8 @@ pub fn scroll_snapshot_from_term<T: EventListener>(
         cursor_col: previous.cursor_col,
         width_mode: term.width_mode(),
         input_cursor_col: previous.input_cursor_col,
+        auto_wrap: previous.auto_wrap,
+        active_pane: None,
         cursor_row: mapped_cursor_row,
         cursor_shape: previous.cursor_shape,
         display_offset,
@@ -342,6 +344,8 @@ pub fn snapshot_from_term_with_display_offset<T: EventListener>(
         cursor_col: previous_cursor.map_or(0, |(_, col)| col),
         width_mode: term.width_mode(),
         input_cursor_col: 0,
+        auto_wrap: true,
+        active_pane: None,
         cursor_row: previous_cursor.map_or(usize::MAX, |(row, _)| row),
         cursor_shape: TerminalCursorShape::Hidden,
         display_offset,
@@ -518,6 +522,7 @@ fn snapshot_row_from_source<T: EventListener>(
         source_id: source.source_id,
         absolute_line: i64::from(grid_line),
         wrapped,
+        pane_spans: Vec::new(),
         wide_wrap_padding: wrapped
             && source.populated_cols == size.cols
             && terminal_row
@@ -541,6 +546,7 @@ pub fn blank_snapshot_row(
         source_id: 0,
         absolute_line: row as i64 - display_offset as i64,
         wrapped: false,
+        pane_spans: Vec::new(),
         wide_wrap_padding: false,
         active_input: false,
         signature: 0,
@@ -609,6 +615,9 @@ fn refresh_snapshot_metadata<T: EventListener>(
         snapshot.lines[cursor_row].cells_mut()[cursor_col].cursor = true;
         metadata_rows.push(cursor_row);
     }
+    snapshot.auto_wrap = content
+        .mode
+        .contains(alacritty_terminal::term::TermMode::LINE_WRAP);
     snapshot.input_cursor_col = if content
         .mode
         .contains(alacritty_terminal::term::TermMode::VI)
@@ -621,7 +630,7 @@ fn refresh_snapshot_metadata<T: EventListener>(
     snapshot.cursor_col = cursor_col;
     snapshot.cursor_row = cursor_row;
     snapshot.cursor_shape = content.cursor.shape.into();
-    snapshot.images = graphics.visible_images(display_offset, snapshot.lines.len());
+    snapshot.images = graphics.snapshot_images(term, display_offset, snapshot.lines.len());
     resolve_sixel_backgrounds(&mut snapshot.images, palette, term.colors());
     // New rows and metadata changes share a single hash pass after cursor/input flags are final.
     // Shared, unchanged rows retain their signatures without visiting their cells.

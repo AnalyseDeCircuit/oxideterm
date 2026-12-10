@@ -1781,6 +1781,7 @@ impl ConnectionFormView {
                                             .flex()
                                             .flex_col()
                                             .gap(px(2.0))
+                                            .children(self.connection_width_controls(cx))
                                             .child(self.form_hairline())
                                             .child(self.render_connection_disclosure_row(
                                                 "mosh-summary-Route",

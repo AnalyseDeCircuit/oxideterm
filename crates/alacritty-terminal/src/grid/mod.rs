@@ -155,9 +155,9 @@ pub struct Grid<T: GridCell> {
 pub(crate) struct SingleScroll<T: GridCell> {
     region: Range<Line>,
     history: usize,
-    evicted: Option<Row<T>>,
+    evicted: Vec<Row<T>>,
     display_offset: usize,
-    scrolled_out: usize,
+    pub(crate) scrolled_out: usize,
 }
 
 impl<T: GridCell + Default> Grid<T> {
@@ -287,22 +287,24 @@ impl<T: GridCell + Default> Grid<T> {
     }
 
     pub(crate) fn remember_single_scroll(&self, region: Range<Line>) -> SingleScroll<T> {
-        let history = self.history_size().min(self.max_scroll_limit);
+        let history = self.history_size();
         let evicted = if region.start != 0 {
-            Some(self.raw[region.start].retained_copy())
-        } else if history == self.max_scroll_limit {
-            Some(self.raw[Line(-(history as i32))].retained_copy())
+            vec![self.raw[region.start].retained_copy()]
+        } else if history >= self.max_scroll_limit {
+            // Reflow can temporarily retain more rows than the configured limit.
+            (self.max_scroll_limit..=history)
+                .rev()
+                .map(|i| self.raw[Line(-(i as i32))].retained_copy())
+                .collect()
         } else {
-            None
+            Vec::new()
         };
         SingleScroll {
             region,
             history,
             evicted,
             display_offset: self.display_offset,
-            scrolled_out: self
-                .scrolled_out_lines
-                .wrapping_add(self.history_size() - history),
+            scrolled_out: self.scrolled_out_lines,
         }
     }
 
@@ -325,14 +327,22 @@ impl<T: GridCell + Default> Grid<T> {
             }
             self.raw.rotate_down(1);
             self.decrease_scroll_limit(self.history_size().saturating_sub(saved.history));
-            if let Some(oldest) = saved.evicted {
-                self.raw[Line(-(saved.history as i32))] = oldest;
+            if saved.history > self.history_size() {
+                self.raw
+                    .initialize(saved.history - self.history_size(), self.columns);
+            }
+            for (offset, row) in saved.evicted.into_iter().enumerate() {
+                self.raw[Line(offset as i32 - saved.history as i32)] = row;
             }
         } else {
             for line in (region.start.0..region.end.0 - 1).rev().map(Line) {
                 self.raw.swap(line, line + 1);
             }
-            self.raw[region.start] = saved.evicted.expect("partial scroll retains its top row");
+            self.raw[region.start] = saved
+                .evicted
+                .into_iter()
+                .next()
+                .expect("partial scroll retains its top row");
         }
         self.scrolled_out_lines = saved.scrolled_out;
         self.display_offset = offset.min(self.history_size());

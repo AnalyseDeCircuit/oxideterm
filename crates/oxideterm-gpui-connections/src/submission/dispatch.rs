@@ -81,6 +81,10 @@ pub struct LocalFormSubmission {
 }
 
 impl LocalFormSubmission {
+    pub fn width_mode(&self) -> Option<oxideterm_connections::CharacterWidthMode> {
+        self.request.width_mode
+    }
+
     pub fn shell_id(&self) -> Option<&str> {
         self.request.shell_id.as_deref()
     }
@@ -122,6 +126,7 @@ impl ConnectionFlowEntity {
         }
         Some(LocalFormSubmission {
             request: oxideterm_connections::SaveLocalTerminalProfileRequest {
+                width_mode: form.terminal.width_mode,
                 id: form.local_profile_id.clone(),
                 name: name.to_owned(),
                 icon: (!form.icon.is_empty()).then(|| form.icon.clone()),

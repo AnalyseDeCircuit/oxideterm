@@ -1,9 +1,9 @@
 use std::ops::Range;
 
-use gpui::{App, Bounds, Context, Entity, InputHandler, Pixels, UTF16Selection, Window, point, px};
+use gpui::{App, Bounds, Context, Entity, InputHandler, Pixels, UTF16Selection, Window};
 
 use super::TerminalPane;
-use crate::terminal_view::ime_cursor_bounds_for_snapshot;
+use crate::terminal_view::ime_composition_bounds;
 
 impl TerminalPane {
     fn text_for_range(
@@ -63,15 +63,14 @@ impl TerminalPane {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let mut bounds = ime_cursor_bounds_for_snapshot(self.displayed_snapshot(), &self.metrics)?;
-        bounds.origin += element_bounds.origin
-            + point(
-                px(
-                    self.marked_text_cells_before_utf16(range_utf16.start) as f32
-                        * self.metrics.cell_width_f32(),
-                ),
-                px(0.0),
-            );
+        let mut bounds = ime_composition_bounds(
+            self.displayed_snapshot(),
+            &self.metrics,
+            self.marked_text.as_deref().unwrap_or(""),
+            range_utf16.start,
+            self.settings.bidi_enabled,
+        )?;
+        bounds.origin += element_bounds.origin;
         Some(bounds)
     }
 
@@ -186,7 +185,7 @@ impl InputHandler for TerminalInputHandler {
 mod tests {
     use super::*;
     use crate::TerminalUiPreferences;
-    use gpui::{AppContext, PlatformInputHandler, TestAppContext, size};
+    use gpui::{AppContext, PlatformInputHandler, TestAppContext, point, px, size};
 
     #[gpui::test]
     fn ime_candidate_position_follows_alternate_screen_after_switching_panes(

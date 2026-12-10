@@ -22,8 +22,8 @@ pub use snapshot::{
     TerminalCell, TerminalColor, TerminalCursorShape, TerminalImageAnimationState,
     TerminalImageData, TerminalImageFrame, TerminalImageId, TerminalImageProtocol,
     TerminalImageSnapshot, TerminalLogicalContext, TerminalLogicalContextRow,
-    TerminalLogicalMember, TerminalRow, TerminalSnapshot, TerminalSnapshotRowReuse,
-    TerminalStyleOrigin, TerminalUnderlineStyle,
+    TerminalLogicalMember, TerminalPaneViewport, TerminalRow, TerminalSnapshot,
+    TerminalSnapshotRowReuse, TerminalStyleOrigin, TerminalUnderlineStyle,
 };
 
 pub use oxideterm_terminal_model::CharacterWidthMode;

@@ -710,6 +710,16 @@ impl LocalPtySession {
         Ok(true)
     }
 
+    pub(crate) fn tmux_pane_history_snapshot(
+        &self,
+        pane: u64,
+        offset: usize,
+        rows: usize,
+    ) -> Option<TerminalSnapshot> {
+        self.tmux_display
+            .pane_history_snapshot(pane, offset, rows, self.size)
+    }
+
     pub fn tmux_local_point(&self, col: usize, row: usize) -> (usize, usize) {
         self.tmux_display.local_point(col, row)
     }

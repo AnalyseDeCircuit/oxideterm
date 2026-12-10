@@ -839,13 +839,13 @@ fn paint_text_run_parts(
     cx: &mut App,
 ) {
     // A presentation sequence or an unpaired regional indicator can exceed its grid cell.
-    if (run.cells == 1
+    let fitted = (run.cells == 1
         && run.text.len() > 1
         && (run.text.width() > 1 || matches!(run.text.chars().next(), Some('🇦'..='🇿'))))
         || (run.cells <= 2
             && run.text.chars().nth(1).is_some()
-            && run.text.graphemes(true).nth(1).is_none())
-    {
+            && run.text.graphemes(true).nth(1).is_none());
+    if fitted && run.cache.is_none() {
         let bounds = Bounds::new(
             origin
                 + point(
@@ -864,7 +864,7 @@ fn paint_text_run_parts(
         }
         return;
     }
-    if paint_cell_drawing_run(&run, origin, metrics, window) {
+    if !fitted && paint_cell_drawing_run(&run, origin, metrics, window) {
         if let Some(custom) = run.custom_underline {
             paint_custom_underline(custom, &run, origin, metrics, window);
         }
@@ -895,7 +895,7 @@ fn paint_text_run_parts(
         }
         return;
     }
-    if paint_powerline_separators(&run, origin, metrics, window) {
+    if !fitted && paint_powerline_separators(&run, origin, metrics, window) {
         if let Some(custom) = run.custom_underline {
             paint_custom_underline(custom, &run, origin, metrics, window);
         }
@@ -911,6 +911,22 @@ fn paint_text_run_parts(
         // Stable terminal rows retain only glyph layout; one explicit decoration avoids the
         // large inline decoration capacity carried by `ShapedLine` for every cached run.
         let layout = cache.layout.get_or_init(|| {
+            if fitted {
+                let system = window.text_system();
+                let style = std::slice::from_ref(run.style);
+                let layout = system.layout_line(run.text, metrics.font_size, style, None);
+                let width = metrics.cell_width * run.cells as f32;
+                return Some(if layout.width > width {
+                    system.layout_line(
+                        run.text,
+                        metrics.font_size * (width / layout.width),
+                        style,
+                        None,
+                    )
+                } else {
+                    layout
+                });
+            }
             let advance = if cache.double_cell {
                 metrics.cell_width * 2.0
             } else {
@@ -932,6 +948,10 @@ fn paint_text_run_parts(
             paint_han_cells(run, origin, metrics, |_, _| mode, window, cx);
             return;
         };
+        let bounds = Bounds::new(
+            position,
+            size(metrics.cell_width * run.cells as f32, metrics.line_height),
+        );
         position.y = aligned_run_position_y(
             position.y,
             metrics.primary_ascent,
@@ -953,26 +973,33 @@ fn paint_text_run_parts(
             strikethrough: run.style.strikethrough,
         };
         let decorations = std::slice::from_ref(&decoration);
-        let _ = if run.dilation_color_hint.is_some() {
-            layout.paint_cached_in_current_layer_recolored(
-                position,
-                metrics.line_height,
-                decorations,
-                &cache.paint,
-                run.dilation_color_hint,
-                window,
-                cx,
-            )
-        } else {
-            layout.paint_cached_in_current_layer(
-                position,
-                metrics.line_height,
-                decorations,
-                &cache.paint,
-                window,
-                cx,
-            )
+        let mut paint = |window: &mut Window| {
+            let _ = if run.dilation_color_hint.is_some() {
+                layout.paint_cached_in_current_layer_recolored(
+                    position,
+                    metrics.line_height,
+                    decorations,
+                    &cache.paint,
+                    run.dilation_color_hint,
+                    window,
+                    cx,
+                )
+            } else {
+                layout.paint_cached_in_current_layer(
+                    position,
+                    metrics.line_height,
+                    decorations,
+                    &cache.paint,
+                    window,
+                    cx,
+                )
+            };
         };
+        if fitted {
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), paint);
+        } else {
+            paint(window);
+        }
         if let Some(custom) = run.custom_underline {
             paint_custom_underline(custom, &run, origin, metrics, window);
         }

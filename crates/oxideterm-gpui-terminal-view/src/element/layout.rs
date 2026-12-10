@@ -263,18 +263,76 @@ pub fn marked_text_cells_before_utf16(
     cells
 }
 
+// Project a pending wrap without scrolling the grid during composition.
+pub(super) fn input_position(snapshot: &TerminalSnapshot) -> Option<(usize, usize, usize)> {
+    let row = snapshot.cursor_row;
+    if row >= snapshot.rows
+        || snapshot.cursor_col >= snapshot.cols
+        || snapshot
+            .active_pane
+            .as_ref()
+            .is_some_and(|p| !p.rows.contains(&row))
+    {
+        return None;
+    }
+    let span = snapshot.lines.get(row)?.pane_span(snapshot.cursor_col);
+    let columns = span.map_or(0..snapshot.cols, |s| s.columns.clone());
+    let bottom = span.map_or(snapshot.rows, |s| s.rows.end);
+    let col = snapshot.input_cursor_col;
+    if snapshot.auto_wrap && col == columns.end && row + 1 < bottom {
+        Some((row + 1, columns.start, columns.end))
+    } else {
+        Some((row, col, columns.end))
+    }
+}
+
 pub fn ime_cursor_bounds_for_snapshot(
     snapshot: &TerminalSnapshot,
     metrics: &TerminalMetrics,
 ) -> Option<Bounds<Pixels>> {
-    if snapshot.cursor_row >= snapshot.rows || snapshot.cursor_col >= snapshot.cols {
-        return None;
-    }
+    ime_composition_bounds(snapshot, metrics, "", 0, true)
+}
 
+pub(super) fn composition_position(
+    snapshot: &TerminalSnapshot,
+    text: &str,
+    bidi: bool,
+) -> Option<(usize, usize, usize)> {
+    let (row, col, limit) = input_position(snapshot)?;
+    let first = snapshot.active_pane.as_ref().map_or(0, |p| p.columns.start);
+    let last = limit.checked_sub(1)?;
+    let col = col.min(last);
+    let visual = snapshot
+        .lines
+        .get(row)
+        .filter(|_| bidi)
+        .and_then(visual_line_for_row_if_bidi)
+        .map_or(col, |line| line.visual_col_for_logical_col(col));
+    // Keep the preedit visible at the margin while the actual grid stays untouched.
+    let cells = marked_text_cells_before_utf16(snapshot.width_mode, text, usize::MAX).max(1);
+    Some((
+        row,
+        visual.min(limit.saturating_sub(cells)).max(first),
+        limit,
+    ))
+}
+
+pub fn ime_composition_bounds(
+    snapshot: &TerminalSnapshot,
+    metrics: &TerminalMetrics,
+    text: &str,
+    utf16: usize,
+    bidi: bool,
+) -> Option<Bounds<Pixels>> {
+    let (row, start, limit) = composition_position(snapshot, text, bidi)?;
+    let caret = marked_text_cells_before_utf16(snapshot.width_mode, text, utf16);
+    let visual_col = (start + caret).min(limit - 1);
+    let (_, col, _) = input_position(snapshot)?;
     let cell_width = snapshot
         .lines
-        .get(snapshot.cursor_row)
-        .and_then(|row| row.cells.get(snapshot.cursor_col))
+        .get(row)
+        .filter(|_| col < limit)
+        .and_then(|row| row.cells.get(col))
         .map(|cell| {
             if cell.ch.is_whitespace() {
                 1
@@ -288,22 +346,12 @@ pub fn ime_cursor_bounds_for_snapshot(
 
     Some(Bounds::new(
         point(
-            px(cursor_visual_col(snapshot) as f32 * metrics.cell_width_f32()),
-            px(snapshot.cursor_row as f32 * metrics.line_height_f32()),
+            px(visual_col as f32 * metrics.cell_width_f32()),
+            px(row as f32 * metrics.line_height_f32()),
         ),
         size(
-            px(cell_width as f32 * metrics.cell_width_f32()),
+            px(cell_width.min(limit - visual_col) as f32 * metrics.cell_width_f32()),
             metrics.line_height,
         ),
     ))
-}
-
-fn cursor_visual_col(snapshot: &TerminalSnapshot) -> usize {
-    snapshot
-        .lines
-        .get(snapshot.cursor_row)
-        // Ordinary cursor rows do not need an allocated visual mapping.
-        .and_then(visual_line_for_row_if_bidi)
-        .map(|line| line.visual_col_for_logical_col(snapshot.cursor_col))
-        .unwrap_or(snapshot.cursor_col)
 }

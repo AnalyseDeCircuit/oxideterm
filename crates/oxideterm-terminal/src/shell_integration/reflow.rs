@@ -211,6 +211,7 @@ impl TerminalShellIntegration {
             return;
         }
         let previous = self.reflow.generation.replace(generation);
+        self.committed_evictions = term.primary_scrolled_out_lines();
         if previous.is_none() && generation == 0 {
             return;
         }

@@ -826,6 +826,7 @@ fn domain_mapping_and_recovery_restore_interrupted_writes_then_keep_committed_va
     let now = chrono::Utc::now();
     let mut data = ConnectionStoreData::default();
     data.local_terminal_profiles.push(LocalTerminalProfile {
+        width_mode: None,
         id: "local-1".into(),
         name: "Original terminal".into(),
         group: None,

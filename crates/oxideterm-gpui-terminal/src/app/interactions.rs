@@ -1159,6 +1159,23 @@ impl TerminalPane {
 
     fn selected_text(&self) -> Option<String> {
         let selection = self.selection?;
+        if let Some(pane) = &self.snapshot.active_pane {
+            let visible = |point: TerminalGridPoint| {
+                usize::try_from(i64::from(point.line) + self.snapshot.display_offset as i64)
+                    .is_ok_and(|row| pane.rows.contains(&row))
+            };
+            if !(visible(selection.anchor) && visible(selection.head)) {
+                let selection = selection.relative_to_pane(pane);
+                let (start, end) = selection.normalized();
+                let offset = start.line.min(0).unsigned_abs() as usize;
+                let rows = usize::try_from(i64::from(end.line) + offset as i64 + 1).ok()?;
+                let snapshot = self
+                    .terminal
+                    .lock()
+                    .tmux_pane_history_snapshot(pane.id, offset, rows)?;
+                return selected_text_for_selection(&snapshot, selection);
+            }
+        }
         let Some(request) = snapshot_request_for_selection(&self.snapshot, selection) else {
             return selected_text_for_selection(&self.snapshot, selection);
         };
@@ -1534,7 +1551,7 @@ impl TerminalPane {
                 head,
                 &mut self.selection_anchor_after,
                 after,
-                self.snapshot.cols,
+                &self.snapshot,
             );
             self.set_selection(Some(next));
         }
@@ -1835,7 +1852,7 @@ impl TerminalPane {
         }
 
         let mut selected_tmux_pane = false;
-        if event.button == MouseButton::Left && event.click_count <= 1 {
+        if event.button == MouseButton::Left {
             let point = self.terminal_point_for_position(event.position);
             let selection = match self.completed_tmux_selection.take() {
                 Some(selected) => Ok(Some(selected)),
@@ -1863,7 +1880,8 @@ impl TerminalPane {
         }
 
         let mode = self.terminal.lock().mode();
-        if selected_tmux_pane && !mouse_mode(mode, event.modifiers.shift) {
+        if selected_tmux_pane && event.click_count <= 1 && !mouse_mode(mode, event.modifiers.shift)
+        {
             return;
         }
         if (event.button == MouseButton::Middle && self.settings.middle_click_paste)
@@ -3302,6 +3320,22 @@ fn command_cursor_index_for_cell(
     text: &str,
     target_cell: usize,
 ) -> usize {
+    command_index_for_cell(mode, text, target_cell, CellBoundary::Nearest)
+}
+
+#[derive(Clone, Copy)]
+enum CellBoundary {
+    Before,
+    After,
+    Nearest,
+}
+
+fn command_index_for_cell(
+    mode: oxideterm_settings::CharacterWidthMode,
+    text: &str,
+    target_cell: usize,
+    edge: CellBoundary,
+) -> usize {
     let mut cell_cursor = 0usize;
     for (byte_index, grapheme) in text.grapheme_indices(true) {
         if target_cell <= cell_cursor {
@@ -3316,7 +3350,9 @@ fn command_cursor_index_for_cell(
             // still moves by one remote editor step.
             let before_distance = target_cell.saturating_sub(cell_cursor);
             let after_distance = next_cell_cursor.saturating_sub(target_cell);
-            return if before_distance >= after_distance {
+            return if matches!(edge, CellBoundary::After)
+                || (matches!(edge, CellBoundary::Nearest) && before_distance >= after_distance)
+            {
                 byte_index + grapheme.len()
             } else {
                 byte_index
@@ -3620,15 +3656,17 @@ fn free_type_selection_command_range(
         return None;
     }
 
-    let start_index = command_cursor_index_for_cell(
+    let start_index = command_index_for_cell(
         snapshot.width_mode,
         &input_state.value,
         start_offset - command_range.start,
+        CellBoundary::Before,
     );
-    let end_index = command_cursor_index_for_cell(
+    let end_index = command_index_for_cell(
         snapshot.width_mode,
         &input_state.value,
         end_offset - command_range.start,
+        CellBoundary::After,
     );
     Some((start_index.min(end_index), start_index.max(end_index)))
 }
@@ -5254,6 +5292,47 @@ mod tests {
     }
 
     #[gpui::test]
+    fn selection_in_a_scrolled_right_pane_survives_snapshot_refresh(cx: &mut TestAppContext) {
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            TerminalPane::new_recording_playback(4, 2, Default::default(), window, cx).unwrap()
+        });
+        pane.update(cx, |pane, _| {
+            let mut frame = {
+                let mut session = pane.terminal.lock();
+                session.feed_recording_output(b"abcd\r\nefgh\r\nijkl\r\nmnop");
+                session.scroll_to_display_offset(2);
+                session.snapshot()
+            };
+            assert!(frame.cursor_row >= frame.rows);
+            // Compose the pane's visible rows at the right-hand offset of the layout.
+            frame.cols = 9;
+            frame.active_pane = Some(oxideterm_terminal::TerminalPaneViewport {
+                id: 2,
+                columns: 5..9,
+                rows: 0..2,
+            });
+            for row in &mut frame.lines {
+                let source = row.clone();
+                let mut cells = vec![source.cells[0].clone(); 5];
+                cells.extend_from_slice(&source.cells);
+                *row.cells_mut() = cells;
+                row.add_pane_span(5..9, 0..2, &source);
+                row.refresh_signature();
+            }
+            pane.snapshot = frame.clone();
+            pane.set_selection(Some(TerminalSelection {
+                anchor: TerminalGridPoint { line: -2, col: 6 },
+                head: TerminalGridPoint { line: -1, col: 7 },
+                mode: TerminalSelectionMode::Simple,
+            }));
+            let range = pane.terminal.lock().selection().unwrap();
+            assert_eq!((range.start_col, range.end_col), (1, 2));
+            pane.snapshot = pane.stamp_snapshot_with_selection(frame, Some(range));
+            assert_eq!(pane.selected_text().as_deref(), Some("bcd\nefg"));
+        });
+    }
+
+    #[gpui::test]
     fn touchpad_scroll_start_preserves_fractional_visual_position(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_window, _cx| TerminalScrollTestRoot);
         let pane = cx.update(|window, cx| {
@@ -5342,6 +5421,7 @@ mod tests {
             absolute_line: 0,
             cells: Arc::new(cells),
             wrapped: false,
+            pane_spans: Vec::new(),
             wide_wrap_padding: false,
             active_input,
             signature: 0,
@@ -5369,6 +5449,8 @@ mod tests {
             cursor_col,
             width_mode: oxideterm_settings::CharacterWidthMode::Codepoint,
             input_cursor_col: cursor_col,
+            auto_wrap: true,
+            active_pane: None,
             cursor_row,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
@@ -6563,6 +6645,16 @@ mod tests {
             assert_eq!(
                 free_type_selected_command_text(&snapshot, selection, &state).as_deref(),
                 Some(selected)
+            );
+            let spacer = TerminalGridPoint { line: 1, col: 1 };
+            let spacer_only = TerminalSelection {
+                anchor: spacer,
+                head: spacer,
+                ..selection
+            };
+            assert_eq!(
+                free_type_selected_command_text(&snapshot, spacer_only, &state).as_deref(),
+                Some("中")
             );
             let margin = TerminalGridPoint { line: 0, col: 5 };
             let selection = TerminalSelection {

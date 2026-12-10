@@ -9110,6 +9110,7 @@ dependencies = [
 name = "oxideterm-terminal-recording"
 version = "0.1.0"
 dependencies = [
+ "oxideterm-terminal-model",
  "serde_json",
 ]
 

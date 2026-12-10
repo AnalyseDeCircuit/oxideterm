@@ -2503,6 +2503,7 @@ mod tests {
                     .connection_store
                     .upsert_local_terminal_profile(
                         oxideterm_connections::SaveLocalTerminalProfileRequest {
+                            width_mode: None,
                             id: Some("local-prof-1".to_string()),
                             name: "Dev Shell".to_string(),
                             group: None,
@@ -2594,6 +2595,7 @@ mod tests {
                     host.local_sessions.insert(
                         local_session,
                         local_sessions::LocalTerminalInstance {
+                            width_mode: None,
                             profile_id: Some(local_profile.id.clone()),
                             discovery: None,
                             title: "Dev Shell".to_string(),

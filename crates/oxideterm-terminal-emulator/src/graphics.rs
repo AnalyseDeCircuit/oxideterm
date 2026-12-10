@@ -148,12 +148,36 @@ impl TerminalGraphicsState {
         version
     }
 
+    pub(crate) fn snapshot_images<T: EventListener>(
+        &self,
+        term: &Term<T>,
+        display_offset: usize,
+        rows: usize,
+    ) -> Vec<TerminalImageSnapshot> {
+        let changes = term.pending_wide_graphics();
+        if changes.is_empty() {
+            return self.visible_images(display_offset, rows);
+        }
+        let placements =
+            oxideterm_terminal_graphics::preview_sixel_placements(&self.placements, &changes);
+        self.images_for_placements(&placements, display_offset, rows)
+    }
+
     pub(crate) fn visible_images(
         &self,
         display_offset: usize,
         rows: usize,
     ) -> Vec<TerminalImageSnapshot> {
-        self.placements
+        self.images_for_placements(&self.placements, display_offset, rows)
+    }
+
+    fn images_for_placements(
+        &self,
+        placements: &[TerminalImagePlacement],
+        display_offset: usize,
+        rows: usize,
+    ) -> Vec<TerminalImageSnapshot> {
+        placements
             .iter()
             .filter_map(|placement| {
                 if placement.alternate_screen != self.alternate_screen {

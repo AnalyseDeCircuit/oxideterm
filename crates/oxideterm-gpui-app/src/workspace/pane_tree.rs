@@ -932,8 +932,9 @@ impl WorkspaceApp {
                 self.local_terminal_tab_title(),
             )
         });
-        let local_preference_overrides =
+        let mut local_preference_overrides =
             self.terminal_preference_overrides_for_local_shell(local_config.shell.as_ref());
+        local_preference_overrides.width_mode = instance.width_mode;
         local_preference_overrides.apply_to(&mut preferences);
         let shared_session = match TerminalPane::local_shared_session(local_config, &preferences) {
             Ok(session) => session,

@@ -324,6 +324,14 @@ impl TerminalAttrs {
     }
 }
 
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+pub struct PaneRowSpan {
+    pub columns: std::ops::Range<usize>,
+    pub rows: std::ops::Range<usize>,
+    pub wrapped: bool,
+    pub wide_wrap_padding: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct TerminalRow {
     /// Stable presentation identity assigned by the pane. Zero means unassigned.
@@ -333,6 +341,8 @@ pub struct TerminalRow {
     pub absolute_line: i64,
     pub cells: Arc<Vec<TerminalCell>>,
     pub wrapped: bool,
+    /// Source pane extents and line endings in a multiplexed viewport.
+    pub pane_spans: Vec<PaneRowSpan>,
     /// The rightmost column was skipped to wrap a double-width glyph.
     pub wide_wrap_padding: bool,
     pub active_input: bool,
@@ -349,6 +359,26 @@ impl TerminalRow {
         text
     }
 
+    pub fn pane_span(&self, column: usize) -> Option<&PaneRowSpan> {
+        self.pane_spans
+            .iter()
+            .find(|span| span.columns.contains(&column))
+    }
+
+    pub fn add_pane_span(
+        &mut self,
+        columns: std::ops::Range<usize>,
+        rows: std::ops::Range<usize>,
+        source: &Self,
+    ) {
+        self.pane_spans.push(PaneRowSpan {
+            columns,
+            rows,
+            wrapped: source.wrapped,
+            wide_wrap_padding: source.wide_wrap_padding,
+        });
+    }
+
     pub fn cells_mut(&mut self) -> &mut Vec<TerminalCell> {
         // Snapshot rows can share unchanged cell buffers across frames. Writers
         // use copy-on-write so older snapshots remain stable.
@@ -362,6 +392,9 @@ impl TerminalRow {
     pub fn compute_signature(&self) -> u64 {
         let mut hasher = ROW_SIGNATURE_HASHER.build_hasher();
         self.wide_wrap_padding.hash(&mut hasher);
+        if !self.pane_spans.is_empty() {
+            self.pane_spans.hash(&mut hasher);
+        }
         self.wrapped.hash(&mut hasher);
         self.active_input.hash(&mut hasher);
         self.cells.hash(&mut hasher);
@@ -377,6 +410,7 @@ impl TerminalRow {
         if self.signature != previous.signature
             || !same_line
             || self.wide_wrap_padding != previous.wide_wrap_padding
+            || self.pane_spans != previous.pane_spans
             || self.wrapped != previous.wrapped
             || self.active_input != previous.active_input
             || self.cells.as_ref() != previous.cells.as_ref()
@@ -489,6 +523,7 @@ mod tests {
             absolute_line: 0,
             cells: Arc::new(vec![test_cell('a')]),
             wrapped: false,
+            pane_spans: Vec::new(),
             wide_wrap_padding: false,
             active_input: false,
             signature: 0,

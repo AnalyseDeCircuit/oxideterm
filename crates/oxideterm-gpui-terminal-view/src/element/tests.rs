@@ -49,6 +49,7 @@ fn row_with_text_and_cursor(absolute_line: i64, text: &str, cursor_col: usize) -
         absolute_line,
         cells: Arc::new(cells),
         wrapped: false,
+        pane_spans: Vec::new(),
         wide_wrap_padding: false,
         active_input: true,
         signature: 0,
@@ -67,6 +68,8 @@ fn snapshot(display_offset: usize, lines: Vec<TerminalRow>) -> TerminalSnapshot 
         cursor_col: 0,
         width_mode: oxideterm_terminal_emulator::CharacterWidthMode::Codepoint,
         input_cursor_col: 0,
+        auto_wrap: true,
+        active_pane: None,
         cursor_row: 0,
         cursor_shape: TerminalCursorShape::Block,
         display_offset,
@@ -742,6 +745,39 @@ fn selection_uses_theme_color_and_refreshes_cached_rows() {
                 .collect::<Vec<_>>(),
             vec![expected]
         );
+    }
+}
+
+#[test]
+fn switching_tmux_selection_repaints_the_middle_row_in_the_starting_pane() {
+    use crate::selection::{TerminalGridPoint, TerminalSelectionMode};
+    let rows = (0..3)
+        .map(|line| {
+            let mut row = row_with_text_and_cursor(line, "abc|xyz", 6);
+            let source = row.clone();
+            row.add_pane_span(0..3, 0..3, &source);
+            row.add_pane_span(4..7, 0..3, &source);
+            row.refresh_signature();
+            row
+        })
+        .collect();
+    let mut view = element(snapshot(0, rows));
+    view.snapshot.cols = 7;
+    let mut cache = TerminalLayoutCache::default();
+    for col in [0, 4] {
+        view.selection = Some(TerminalSelection {
+            anchor: TerminalGridPoint { line: 0, col },
+            head: TerminalGridPoint { line: 2, col },
+            mode: TerminalSelectionMode::Simple,
+        });
+        let layout = view.layout_for_rows(0..3, Some(&mut cache));
+        let selected: Vec<_> = layout.cached_rows[1]
+            .layout
+            .selections
+            .iter()
+            .map(|r| (r.col, r.cells))
+            .collect();
+        assert_eq!(selected, [(col, 3)]);
     }
 }
 

@@ -1071,6 +1071,18 @@ impl TerminalSessionBackend for SshPtySession {
         Ok(None)
     }
 
+    fn tmux_pane_history_snapshot(
+        &self,
+        pane: u64,
+        offset: usize,
+        rows: usize,
+    ) -> Option<TerminalSnapshot> {
+        self.shared
+            .core
+            .lock()
+            .tmux_pane_history_snapshot(pane, offset, rows)
+    }
+
     fn tmux_local_point(&self, col: usize, row: usize) -> (usize, usize) {
         self.shared.core.lock().tmux_local_point(col, row)
     }

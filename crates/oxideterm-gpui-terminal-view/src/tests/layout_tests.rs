@@ -106,6 +106,7 @@ fn terminal_ghost_text_respects_cursor_width_and_ime_composition() {
         snapshot.lines[0].cells_mut().truncate(cols);
         snapshot.cursor_row = 0;
         snapshot.cursor_col = cursor_col;
+        snapshot.input_cursor_col = cursor_col;
         snapshot.lines[0].cells_mut()[cursor_col].cursor = true;
         snapshot.lines[0].refresh_signature();
         let layout = TerminalElement::new(
@@ -193,6 +194,7 @@ fn terminal_element_moves_cursor_to_ime_caret_during_composition() {
     let mut snapshot = selection_snapshot("git");
     snapshot.cursor_row = 0;
     snapshot.cursor_col = 3;
+    snapshot.input_cursor_col = 3;
     snapshot.cursor_shape = TerminalCursorShape::Block;
     snapshot.lines[0].cells_mut()[3].cursor = true;
     snapshot.lines[0].refresh_signature();
@@ -885,6 +887,7 @@ fn cursor_snapshot() -> TerminalSnapshot {
         source_id: 0,
         absolute_line: 0,
         wrapped: false,
+        pane_spans: Vec::new(),
         wide_wrap_padding: false,
         active_input: false,
         signature: 0,
@@ -971,6 +974,66 @@ fn ime_cursor_bounds_expand_for_wide_cursor_cell() {
 
     assert_eq!(bounds.size.width, px(16.0));
     assert_eq!(bounds.size.height, px(10.0));
+
+    let mut terminal = super::emulator(4, 2);
+    let _ = terminal.feed_bytes("ab中".as_bytes());
+    for marked in [None, Some("拼".to_owned())] {
+        let layout = TerminalElement::new(
+            terminal.snapshot(),
+            None,
+            test_metrics(),
+            true,
+            marked.clone(),
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .ghost_text(Some("xy".into()))
+        .layout();
+        let bounds = layout.ime_cursor_bounds.unwrap();
+        assert_eq!(bounds.origin, point(px(0.0), px(10.0)));
+        assert_eq!(
+            layout.marked_text.map(|run| (run.row, run.col)),
+            marked.map(|_| (1, 0))
+        );
+        assert!(layout.ghost_text.is_none());
+    }
+    for (position, expected_row) in [
+        (b"\x1b[2;1Habcd".as_slice(), 1),
+        (b"\x1b[?7l\x1b[1;1Habcd".as_slice(), 0),
+    ] {
+        let _ = terminal.feed_bytes(position);
+        let frame = terminal.snapshot();
+        let candidate =
+            crate::element::ime_composition_bounds(&frame, &test_metrics(), "拼", 1, false)
+                .unwrap();
+        let layout = TerminalElement::new(
+            frame,
+            None,
+            test_metrics(),
+            true,
+            Some("拼".into()),
+            None,
+            Vec::new(),
+            None,
+            None,
+            None,
+        )
+        .layout();
+        let run = layout.marked_text.unwrap();
+        assert_eq!(
+            (run.row, run.col, run.text.as_str()),
+            (expected_row, 2, "拼")
+        );
+        let caret = layout.cursor.unwrap();
+        assert_eq!((caret.row, caret.col), (expected_row, 3));
+        assert_eq!(
+            candidate.origin,
+            point(px(24.0), px(10.0 * expected_row as f32))
+        );
+    }
 }
 
 #[test]

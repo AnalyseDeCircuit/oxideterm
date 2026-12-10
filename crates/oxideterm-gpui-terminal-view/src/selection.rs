@@ -37,17 +37,59 @@ pub struct TerminalSelectionSnapshotRequest {
 }
 
 impl TerminalSelection {
+    pub fn relative_to_pane(
+        self,
+        pane: &oxideterm_terminal_emulator::TerminalPaneViewport,
+    ) -> Self {
+        let local = |point: TerminalGridPoint| TerminalGridPoint {
+            line: point.line - pane.rows.start as i32,
+            col: point.col.saturating_sub(pane.columns.start),
+        };
+        Self {
+            anchor: local(self.anchor),
+            head: local(self.head),
+            ..self
+        }
+    }
+
     pub fn is_empty(self) -> bool {
         self.mode == TerminalSelectionMode::Caret
     }
 
     pub fn with_drag_head(
         mut self,
-        head: TerminalGridPoint,
+        mut head: TerminalGridPoint,
         anchor_after: &mut bool,
-        head_after: bool,
-        cols: usize,
+        mut head_after: bool,
+        snapshot: &TerminalSnapshot,
     ) -> Self {
+        let pane = snapshot
+            .active_pane
+            .as_ref()
+            .map(|p| (&p.columns, &p.rows))
+            .or_else(|| {
+                snapshot_row_for_grid_line(snapshot, self.anchor.line)
+                    .and_then(|index| snapshot.lines[index].pane_span(self.anchor.col))
+                    .map(|p| (&p.columns, &p.rows))
+            });
+        let columns = pane.map_or(0..snapshot.cols.max(1), |(cols, _)| cols.clone());
+        if let Some((_, rows)) = pane {
+            let top = grid_line_for_viewport_row(rows.start, snapshot.display_offset);
+            let bottom = grid_line_for_viewport_row(rows.end - 1, snapshot.display_offset);
+            if head.line < top || head.line > bottom {
+                head_after = head.line > bottom;
+                head.col = if head_after {
+                    columns.end - 1
+                } else {
+                    columns.start
+                };
+                head.line = head.line.clamp(top, bottom);
+            }
+            if head.col < columns.start || head.col >= columns.end {
+                head_after = head.col >= columns.end;
+                head.col = head.col.clamp(columns.start, columns.end - 1);
+            }
+        }
         if !matches!(
             self.mode,
             TerminalSelectionMode::Caret | TerminalSelectionMode::Simple
@@ -59,13 +101,13 @@ impl TerminalSelection {
         // Use boundaries for mouse input, then hand inclusive cells to the emulator
         // so it can still rotate the selection with scrollback. Keep the fixed edge
         // on the correct side of the inclusive anchor when the drag reverses.
-        let width = cols.max(1) as i64;
+        let width = columns.len() as i64;
         let boundary = |p: TerminalGridPoint, after: bool| {
-            i64::from(p.line) * width + p.col as i64 + i64::from(after)
+            i64::from(p.line) * width + (p.col - columns.start) as i64 + i64::from(after)
         };
         let cell_at = |index: i64| TerminalGridPoint {
             line: index.div_euclid(width) as i32,
-            col: index.rem_euclid(width) as usize,
+            col: columns.start + index.rem_euclid(width) as usize,
         };
         let start = boundary(self.anchor, *anchor_after);
         let end = boundary(head, head_after);
@@ -120,17 +162,20 @@ impl TerminalSelection {
     ) -> Range<usize> {
         let range = self.columns_on_line(line);
         // A wrap spacer holds no text. Both cells of a wide glyph belong to one selection.
+        let pane = row.pane_span(self.anchor.col);
+        let first = pane.map_or(0, |p| p.columns.start);
         let limit = cols.min(
-            row.cells
-                .len()
-                .saturating_sub(usize::from(row.wide_wrap_padding)),
+            pane.map_or(row.cells.len(), |p| p.columns.end)
+                .saturating_sub(usize::from(
+                    pane.map_or(row.wide_wrap_padding, |p| p.wide_wrap_padding),
+                )),
         );
-        let start = range.start.min(limit);
-        let end = range.end.min(limit);
+        let start = range.start.clamp(first, limit);
+        let end = range.end.clamp(first, limit);
         if start == end {
             return start..end;
         }
-        let starts_on_spacer = start > 0 && row.cells[start - 1].wide;
+        let starts_on_spacer = start > first && row.cells[start - 1].wide;
         let ends_on_head = end < limit && row.cells[end - 1].wide;
         start - usize::from(starts_on_spacer)..end + usize::from(ends_on_head)
     }
@@ -146,14 +191,23 @@ pub fn hit_test_column(
     let Some(line) = visual_line else {
         return (col, right_half);
     };
-    let run = line
-        .visual_runs
-        .partition_point(|run| run.visual_col + run.cells <= col);
-    let rtl = line
-        .visual_runs
-        .get(run)
-        .is_some_and(|run| run.visual_col <= col && run.rtl);
-    (line.logical_col_for_visual_col(col), right_half != rtl)
+    let index = line
+        .clusters
+        .partition_point(|cell| cell.visual_col + cell.cells <= col);
+    let Some(cell) = line
+        .clusters
+        .get(index)
+        .filter(|cell| cell.visual_col <= col)
+    else {
+        return (col, right_half);
+    };
+    let offset = col - cell.visual_col;
+    let logical_offset = if cell.rtl {
+        cell.cells - 1 - offset
+    } else {
+        offset
+    };
+    (cell.logical_col + logical_offset, right_half != cell.rtl)
 }
 
 pub fn grid_point_for_viewport_point(
@@ -343,33 +397,20 @@ fn logical_line_cells(
     point: TerminalPoint,
 ) -> Option<Vec<(TerminalPoint, char)>> {
     snapshot.lines.get(point.row)?.cells.get(point.col)?;
-    let mut start_row = point.row;
-    while start_row > 0
-        && snapshot
-            .lines
-            .get(start_row - 1)
-            .is_some_and(|row| row.wrapped)
-    {
-        start_row -= 1;
+    let mut cursor = point;
+    while let Some(previous) = previous_logical_cell(snapshot, cursor) {
+        cursor = previous;
     }
-
     let mut cells = Vec::new();
-    let mut row_index = start_row;
     loop {
-        let row = snapshot.lines.get(row_index)?;
-        for (col, cell) in row.cells.iter().take(snapshot.cols).enumerate() {
-            cells.push((
-                TerminalPoint {
-                    row: row_index,
-                    col,
-                },
-                cell.ch,
-            ));
-        }
-        if !row.wrapped || row_index + 1 >= snapshot.rows {
+        cells.push((
+            cursor,
+            snapshot.lines.get(cursor.row)?.cells.get(cursor.col)?.ch,
+        ));
+        let Some(next) = next_logical_cell(snapshot, cursor) else {
             break;
-        }
-        row_index += 1;
+        };
+        cursor = next;
     }
     Some(cells)
 }
@@ -442,94 +483,84 @@ pub fn previous_logical_cell(
     snapshot: &TerminalSnapshot,
     point: TerminalPoint,
 ) -> Option<TerminalPoint> {
-    if point.col > 0 {
+    let row = snapshot.lines.get(point.row)?;
+    let pane = row.pane_span(point.col);
+    let columns = pane.map_or(0..snapshot.cols.min(row.cells.len()), |p| p.columns.clone());
+    if point.col > columns.start {
         return Some(TerminalPoint {
             row: point.row,
             col: point.col - 1,
         });
     }
-
-    if point.row > 0
-        && snapshot
-            .lines
-            .get(point.row - 1)
-            .is_some_and(|row| row.wrapped)
-    {
-        Some(TerminalPoint {
-            row: point.row - 1,
-            col: snapshot.cols.saturating_sub(1),
-        })
-    } else {
-        None
+    if point.row <= pane.map_or(0, |p| p.rows.start) {
+        return None;
     }
+    let previous = snapshot.lines.get(point.row - 1)?;
+    let part = previous.pane_span(point.col);
+    let wrapped = part.map_or(previous.wrapped, |p| p.wrapped);
+    let padding = part.map_or(previous.wide_wrap_padding, |p| p.wide_wrap_padding);
+    wrapped.then(|| TerminalPoint {
+        row: point.row - 1,
+        col: part
+            .map_or(snapshot.cols.min(previous.cells.len()), |p| p.columns.end)
+            .saturating_sub(1 + usize::from(padding)),
+    })
 }
 
 pub fn next_logical_cell(
     snapshot: &TerminalSnapshot,
     point: TerminalPoint,
 ) -> Option<TerminalPoint> {
-    if point.col + 1 < snapshot.cols {
+    let row = snapshot.lines.get(point.row)?;
+    let pane = row.pane_span(point.col);
+    let columns = pane.map_or(0..snapshot.cols.min(row.cells.len()), |p| p.columns.clone());
+    let padding = pane.map_or(row.wide_wrap_padding, |p| p.wide_wrap_padding);
+    if point.col + 1 < columns.end.saturating_sub(usize::from(padding)) {
         return Some(TerminalPoint {
             row: point.row,
             col: point.col + 1,
         });
     }
-
-    snapshot
-        .lines
-        .get(point.row)
-        .is_some_and(|row| row.wrapped && point.row + 1 < snapshot.rows)
-        .then_some(TerminalPoint {
-            row: point.row + 1,
-            col: 0,
-        })
+    (pane.map_or(row.wrapped, |p| p.wrapped)
+        && point.row + 1 < pane.map_or(snapshot.rows, |p| p.rows.end))
+    .then_some(TerminalPoint {
+        row: point.row + 1,
+        col: columns.start,
+    })
 }
 
 pub fn line_selection_at_point(
     snapshot: &TerminalSnapshot,
     point: TerminalPoint,
 ) -> Option<TerminalSelection> {
-    if point.row >= snapshot.rows {
-        return None;
+    let row = snapshot.lines.get(point.row)?;
+    let columns = row
+        .pane_span(point.col)
+        .map_or(0..snapshot.cols.min(row.cells.len()), |p| p.columns.clone());
+    let mut start = TerminalPoint {
+        row: point.row,
+        col: columns.start,
+    };
+    while let Some(previous) = previous_logical_cell(snapshot, start) {
+        start.row = previous.row;
     }
-    let mut start_row = point.row;
-    while start_row > 0
-        && snapshot
-            .lines
-            .get(start_row - 1)
-            .is_some_and(|row| row.wrapped)
+    let mut end = TerminalPoint {
+        row: point.row,
+        col: columns.end.checked_sub(1)?,
+    };
+    while let Some(next) = next_logical_cell(snapshot, end) {
+        end.row = next.row;
+    }
+    let last_row = snapshot.lines.get(end.row)?;
+    if let Some(col) = columns
+        .rev()
+        .find(|&col| last_row.cells.get(col).is_some_and(|cell| cell.ch != ' '))
     {
-        start_row -= 1;
+        end.col = col;
     }
-
-    let mut end_row = point.row;
-    while end_row + 1 < snapshot.rows && snapshot.lines.get(end_row).is_some_and(|row| row.wrapped)
-    {
-        end_row += 1;
-    }
-
-    let row = snapshot.lines.get(end_row)?;
-    let end = row
-        .cells
-        .iter()
-        .rposition(|cell| cell.ch != ' ')
-        .unwrap_or_else(|| snapshot.cols.saturating_sub(1));
-
     Some(TerminalSelection {
-        anchor: grid_point_for_viewport_point(
-            snapshot,
-            TerminalPoint {
-                row: start_row,
-                col: 0,
-            },
-        )?,
-        head: grid_point_for_viewport_point(
-            snapshot,
-            TerminalPoint {
-                row: end_row,
-                col: end.min(snapshot.cols.saturating_sub(1)),
-            },
-        )?,
+        anchor: grid_point_for_viewport_point(snapshot, start)?,
+        head: grid_point_for_viewport_point(snapshot, end)?,
         mode: TerminalSelectionMode::Lines,
     })
 }
@@ -550,7 +581,10 @@ pub fn selected_text_for_selection(
         let range = selection.glyph_columns_on_line(line, row, snapshot.cols);
         let selected = text_for_cell_range(&row.cells, range);
         let block = selection.mode == TerminalSelectionMode::Block;
-        let continues_without_newline = row.wrapped && !block && line < end.line;
+        let wrapped = row
+            .pane_span(selection.anchor.col)
+            .map_or(row.wrapped, |span| span.wrapped);
+        let continues_without_newline = wrapped && !block && line < end.line;
 
         if block
             || continues_without_newline

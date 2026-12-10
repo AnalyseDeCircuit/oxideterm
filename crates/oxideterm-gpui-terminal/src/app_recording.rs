@@ -25,6 +25,7 @@ impl TerminalPane {
             None,
         );
         let options = TerminalRecordingOptions {
+            width_mode: self.snapshot.width_mode,
             title,
             capture_input: false,
             theme: Some(TerminalRecordingTheme {

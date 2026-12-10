@@ -285,6 +285,9 @@ impl GraphicsIngress {
             ) {
                 // Apply the preceding grid changes before the command creates new
                 // resources. A queued reset must never erase that command's anchors.
+                if let Some(grid) = &self.grid_events {
+                    grid.commit_wide_write();
+                }
                 let _ = cursor();
                 self.emit_grid_changes(&mut emit);
             }

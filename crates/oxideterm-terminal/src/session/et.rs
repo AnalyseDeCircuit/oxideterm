@@ -442,6 +442,26 @@ impl TerminalSessionBackend for EtTerminalSession {
         self.parser_state.select_tmux_pane_at(col, row)
     }
 
+    fn tmux_pane_history_snapshot(
+        &self,
+        pane: u64,
+        offset: usize,
+        rows: usize,
+    ) -> Option<TerminalSnapshot> {
+        let resize = &self.parser_state.resize;
+        self.parser_state.tmux_display.pane_history_snapshot(
+            pane,
+            offset,
+            rows,
+            TerminalSize {
+                cols: resize.cols,
+                rows: resize.rows,
+                cell_width: resize.cell_width,
+                cell_height: resize.cell_height,
+            },
+        )
+    }
+
     fn tmux_local_point(&self, col: usize, row: usize) -> (usize, usize) {
         self.parser_state.tmux_local_point(col, row)
     }

@@ -1240,6 +1240,8 @@ pub enum SerialDisplayMode {
 /// A reusable launch configuration, independent of any running PTY.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LocalTerminalProfile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width_mode: Option<crate::CharacterWidthMode>,
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1265,6 +1267,7 @@ pub struct LocalTerminalProfile {
 
 #[derive(Clone, Debug, Default)]
 pub struct SaveLocalTerminalProfileRequest {
+    pub width_mode: Option<crate::CharacterWidthMode>,
     pub id: Option<String>,
     pub name: String,
     pub group: Option<String>,

@@ -13,6 +13,13 @@ pub use oxideterm_terminal_model::{
 };
 
 #[derive(Clone, Debug)]
+pub struct TerminalPaneViewport {
+    pub id: u64,
+    pub columns: std::ops::Range<usize>,
+    pub rows: std::ops::Range<usize>,
+}
+
+#[derive(Clone, Debug)]
 pub struct TerminalSnapshot {
     pub generation: u64,
     pub cols: usize,
@@ -21,6 +28,8 @@ pub struct TerminalSnapshot {
     pub width_mode: crate::CharacterWidthMode,
     /// Input boundary before glyph alignment, including the pending wrap at the right margin.
     pub input_cursor_col: usize,
+    pub auto_wrap: bool,
+    pub active_pane: Option<TerminalPaneViewport>,
     pub cursor_row: usize,
     pub cursor_shape: TerminalCursorShape,
     pub display_offset: usize,
@@ -201,6 +210,7 @@ mod tests {
             absolute_line: 0,
             cells: Arc::new(vec![test_cell('a')]),
             wrapped: false,
+            pane_spans: Vec::new(),
             wide_wrap_padding: false,
             active_input: false,
             signature: 0,
@@ -216,6 +226,8 @@ mod tests {
             cursor_col: 0,
             width_mode: crate::CharacterWidthMode::Codepoint,
             input_cursor_col: 0,
+            auto_wrap: true,
+            active_pane: None,
             cursor_row: 0,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,
@@ -250,6 +262,7 @@ mod tests {
             absolute_line: -1,
             cells: Arc::new(vec![test_cell('a')]),
             wrapped: false,
+            pane_spans: Vec::new(),
             wide_wrap_padding: false,
             active_input: false,
             signature: 0,
@@ -261,6 +274,7 @@ mod tests {
             absolute_line: 0,
             cells: Arc::new(vec![test_cell('b')]),
             wrapped: false,
+            pane_spans: Vec::new(),
             wide_wrap_padding: false,
             active_input: false,
             signature: 0,
@@ -275,6 +289,8 @@ mod tests {
             cursor_col: 0,
             width_mode: crate::CharacterWidthMode::Codepoint,
             input_cursor_col: 0,
+            auto_wrap: true,
+            active_pane: None,
             cursor_row: 1,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 1,
@@ -289,6 +305,7 @@ mod tests {
             absolute_line: -1,
             cells: Arc::new(vec![test_cell('b')]),
             wrapped: false,
+            pane_spans: Vec::new(),
             wide_wrap_padding: false,
             active_input: false,
             signature: 0,
@@ -300,6 +317,7 @@ mod tests {
             absolute_line: 1,
             cells: Arc::new(vec![test_cell('c')]),
             wrapped: false,
+            pane_spans: Vec::new(),
             wide_wrap_padding: false,
             active_input: false,
             signature: 0,
@@ -314,6 +332,8 @@ mod tests {
             cursor_col: 0,
             width_mode: crate::CharacterWidthMode::Codepoint,
             input_cursor_col: 0,
+            auto_wrap: true,
+            active_pane: None,
             cursor_row: 1,
             cursor_shape: TerminalCursorShape::Block,
             display_offset: 0,

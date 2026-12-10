@@ -1,6 +1,25 @@
 use super::*;
 
 impl<H: 'static> TerminalElement<H> {
+    fn selected_columns(
+        &self,
+        row_index: usize,
+        row: &oxideterm_terminal_emulator::TerminalRow,
+    ) -> std::ops::Range<usize> {
+        if self
+            .snapshot
+            .active_pane
+            .as_ref()
+            .is_some_and(|pane| !pane.rows.contains(&row_index))
+        {
+            return 0..0;
+        }
+        self.selection.map_or(0..0, |selection| {
+            let line = row_index as i32 - self.snapshot.display_offset as i32;
+            selection.glyph_columns_on_line(line, row, self.snapshot.cols)
+        })
+    }
+
     pub(super) fn row_layout(
         &self,
         row_index: usize,
@@ -28,10 +47,7 @@ impl<H: 'static> TerminalElement<H> {
         let visual_line = visual_line_for_row_with_bidi(row, self.bidi_enabled);
         let transition_colors = self.transition_colors.as_ref();
 
-        let selected_columns = self.selection.map_or(0..0, |selection| {
-            let line = row_index as i32 - self.snapshot.display_offset as i32;
-            selection.glyph_columns_on_line(line, row, self.snapshot.cols)
-        });
+        let selected_columns = self.selected_columns(row_index, row);
 
         for (col_index, cell) in row.cells.iter().enumerate() {
             let paint_col = visual_line
@@ -331,6 +347,7 @@ impl<H: 'static> TerminalElement<H> {
         let mut hasher = style_hasher.clone();
         if let Some(row) = self.snapshot.lines.get(row_index) {
             hash_row_content(row, &mut hasher);
+            self.selected_columns(row_index, row).hash(&mut hasher);
             let has_cursor = row.cells.iter().any(|cell| cell.cursor);
             has_cursor.hash(&mut hasher);
             if has_cursor {
@@ -347,13 +364,6 @@ impl<H: 'static> TerminalElement<H> {
         {
             hovered_link.hash(&mut hasher);
         }
-        hash_selection_for_row(
-            self.selection,
-            row_index,
-            self.snapshot.display_offset,
-            self.snapshot.cols,
-            &mut hasher,
-        );
         TerminalRowLayoutCacheKey {
             signature: hasher.finish(),
         }
@@ -364,20 +374,16 @@ impl<H: 'static> TerminalElement<H> {
             return None;
         }
         let text = self.marked_text.as_ref()?;
-        let marked_col = self
-            .snapshot
-            .lines
-            .get(self.snapshot.cursor_row)
-            .and_then(|row| visual_line_for_row_with_bidi(row, self.bidi_enabled))
-            .map(|line| line.visual_col_for_logical_col(self.snapshot.cursor_col))
-            .unwrap_or(self.snapshot.cursor_col);
+        let (row, col, limit) =
+            layout::composition_position(&self.snapshot, text, self.bidi_enabled)?;
+        let (visible_text, cells) =
+            text_prefix_for_cells(self.snapshot.width_mode, text, limit - col);
         Some(BatchedTextRun {
-            row: self.snapshot.cursor_row,
-            col: marked_col,
-            text: SharedString::from(text.clone()),
-            cells: marked_text_cells_before_utf16(self.snapshot.width_mode, text, usize::MAX)
-                .max(1),
-            style: canvas_marked_text_run(text, &self.theme, &self.metrics),
+            row,
+            col,
+            cells: cells.max(1),
+            style: canvas_marked_text_run(&visible_text, &self.theme, &self.metrics),
+            text: SharedString::from(visible_text),
             custom_underline: None,
             cache: None,
         })
@@ -397,7 +403,7 @@ impl<H: 'static> TerminalElement<H> {
         // composed characters, independent of the program's grid cursor shape.
         Some(TerminalCursor {
             row: marked_text.row,
-            col: marked_text.col + caret_cells,
+            col: (marked_text.col + caret_cells).min(layout::input_position(&self.snapshot)?.2 - 1),
             shape: TerminalCursorShape::Bar,
         })
     }
@@ -417,19 +423,23 @@ impl<H: 'static> TerminalElement<H> {
         }
 
         let text = self.ghost_text.as_deref().filter(|text| !text.is_empty())?;
-        let row = self.snapshot.lines.get(self.snapshot.cursor_row)?;
+        let (row_index, col, limit) = layout::input_position(&self.snapshot)?;
+        if row_index != self.snapshot.cursor_row || col >= limit {
+            return None;
+        }
+        let row = self.snapshot.lines.get(row_index)?;
         let visual_line = visual_line_for_row_with_bidi(row, self.bidi_enabled);
         let col = visual_line
             .as_ref()
-            .map(|line| line.visual_col_for_logical_col(self.snapshot.cursor_col))
-            .unwrap_or(self.snapshot.cursor_col);
-        let remaining_cells = self.snapshot.cols.saturating_sub(col);
+            .map(|line| line.visual_col_for_logical_col(col))
+            .unwrap_or(col);
+        let remaining_cells = limit.saturating_sub(col);
         if remaining_cells == 0 {
             return None;
         }
 
         let (visible_text, visible_cells) =
-            ghost_text_prefix_for_cells(self.snapshot.width_mode, text, remaining_cells);
+            text_prefix_for_cells(self.snapshot.width_mode, text, remaining_cells);
         if visible_text.is_empty() {
             return None;
         }
@@ -446,7 +456,7 @@ impl<H: 'static> TerminalElement<H> {
     }
 }
 
-fn ghost_text_prefix_for_cells(
+fn text_prefix_for_cells(
     mode: oxideterm_terminal_emulator::CharacterWidthMode,
     text: &str,
     max_cells: usize,
@@ -589,59 +599,6 @@ pub(super) fn hash_row_content(
         row.line_id.hash(hasher);
     }
     row.signature.hash(hasher);
-}
-
-fn hash_selection_for_row(
-    selection: Option<TerminalSelection>,
-    row: usize,
-    display_offset: usize,
-    cols: usize,
-    hasher: &mut impl Hasher,
-) {
-    let Some(selection) = selection else {
-        0u8.hash(hasher);
-        return;
-    };
-    let line = row as i32 - display_offset as i32;
-    let selected_span = if selection.mode == crate::selection::TerminalSelectionMode::Block {
-        let row_start = selection.anchor.line.min(selection.head.line);
-        let row_end = selection.anchor.line.max(selection.head.line);
-        (line >= row_start && line <= row_end).then(|| {
-            (
-                selection.anchor.col.min(selection.head.col),
-                selection.anchor.col.max(selection.head.col),
-            )
-        })
-    } else {
-        let (start, end) = selection.normalized();
-        if line < start.line || line > end.line {
-            None
-        } else {
-            Some((
-                if line == start.line { start.col } else { 0 },
-                if line == end.line {
-                    end.col
-                } else {
-                    cols.saturating_sub(1)
-                },
-            ))
-        }
-    };
-    let Some((start_col, end_col)) = selected_span else {
-        0u8.hash(hasher);
-        return;
-    };
-    1u8.hash(hasher);
-    start_col.hash(hasher);
-    end_col.hash(hasher);
-    match selection.mode {
-        crate::selection::TerminalSelectionMode::Simple => 0u8,
-        crate::selection::TerminalSelectionMode::Caret => 4,
-        crate::selection::TerminalSelectionMode::Block => 1,
-        crate::selection::TerminalSelectionMode::Semantic => 2,
-        crate::selection::TerminalSelectionMode::Lines => 3,
-    }
-    .hash(hasher);
 }
 
 fn resolve_cell_background(

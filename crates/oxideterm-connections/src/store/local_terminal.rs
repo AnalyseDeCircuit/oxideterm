@@ -21,6 +21,7 @@ impl ConnectionStore {
             .iter()
             .find(|p| p.id == id);
         let profile = LocalTerminalProfile {
+            width_mode: request.width_mode,
             id: id.clone(),
             name,
             group,

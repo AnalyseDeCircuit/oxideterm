@@ -6,6 +6,7 @@ use crate::grid::{CellView, SingleScroll};
 #[derive(Default)]
 pub(super) struct WideWrite {
     cells: Vec<(Point, Cell)>,
+    pub(super) graphics_pending: bool,
     origin: Point,
     replaces_narrow: bool,
     scroll: Option<SingleScroll<Cell>>,
@@ -14,8 +15,13 @@ pub(super) struct WideWrite {
 }
 
 impl WideWrite {
+    pub(super) fn committed_scrolled_out(&self) -> Option<usize> {
+        self.scroll.as_ref().map(|scroll| scroll.scrolled_out)
+    }
+
     pub(super) fn clear(&mut self) {
         self.cells.clear();
+        self.graphics_pending = false;
         self.scroll = None;
         self.selection_move = None;
         self.vi_move = None;
@@ -60,18 +66,33 @@ impl WideWrite {
     }
 }
 
+// The full retained context is available for RI parity and conjunct boundaries.
+fn extends_cluster(text: &str, boundary: usize) -> bool {
+    boundary != 0
+        && unicode_segmentation::GraphemeCursor::new(boundary, text.len(), true)
+            .is_boundary(text, 0)
+            == Ok(false)
+}
+
 impl<T: EventListener> Term<T> {
     pub(super) fn input_cluster_text(&mut self, text: &str) {
-        let first = text.chars().next().expect("non-ASCII text is nonempty");
-        let boundary = self.cluster.len();
-        self.cluster.push(first);
-        let joins_previous = boundary != 0 && self.cluster.graphemes(true).nth(1).is_none();
-        self.cluster.truncate(boundary);
-        if joins_previous || self.damage.graphics.is_some() || text.contains('\u{10eeee}') {
+        if self.damage.graphics.is_some() || text.contains('\u{10eeee}') {
             text.chars().for_each(|c| self.input(c));
             return;
         }
 
+        let mut text = text;
+        while let Some(c) = text.chars().next() {
+            let boundary = self.cluster.len();
+            self.cluster.push(c);
+            let joins = extends_cluster(&self.cluster, boundary);
+            self.cluster.truncate(boundary);
+            if !joins {
+                break;
+            }
+            self.input(c);
+            text = &text[c.len_utf8()..];
+        }
         let mut clusters = text.graphemes(true).peekable();
         while let Some(cluster) = clusters.next() {
             let base = cluster.chars().next().unwrap();
@@ -89,15 +110,17 @@ impl<T: EventListener> Term<T> {
         let mut text = mem::take(&mut self.cluster);
         let boundary = text.len();
         text.push(c);
-        let extends = boundary != 0 && !text.is_ascii() && text.graphemes(true).nth(1).is_none();
+        let extends = extends_cluster(&text, boundary)
+            && !(self.wide_write.graphics_pending
+                && self
+                    .graphics_events
+                    .as_ref()
+                    .is_some_and(|e| !e.wide_write_pending()));
         if !extends {
-            self.wide_write.clear();
-            self.zero_anchor = None;
+            self.forget_cluster();
             text.clear();
             text.push(c);
-        } else if text.len() > cell::MAX_ZEROWIDTH_CHARS
-            && text.chars().count() > cell::MAX_ZEROWIDTH_CHARS + 1
-        {
+        } else if self.cluster_suffixes == cell::MAX_ZEROWIDTH_CHARS {
             text.truncate(boundary);
             self.cluster = text;
             return;
@@ -108,6 +131,7 @@ impl<T: EventListener> Term<T> {
             char_width_fast(c).unwrap_or(0).min(2)
         };
         let previous = if extends { self.cluster_width } else { 0 };
+        let suffixes = self.cluster_suffixes + usize::from(extends);
         self.cluster_width = match (previous, width) {
             (_, 0) => {
                 if self.zero_anchor.is_none() {
@@ -137,6 +161,7 @@ impl<T: EventListener> Term<T> {
             _ => self.place_cluster(&text, previous, width),
         };
         self.cluster = text;
+        self.cluster_suffixes = suffixes;
     }
 
     fn place_cluster(&mut self, text: &str, previous: usize, width: usize) -> usize {
@@ -149,6 +174,12 @@ impl<T: EventListener> Term<T> {
         let insert = self.mode.contains(TermMode::INSERT);
         let mut already_inserted = previous == 1;
         if previous == 2 {
+            if self.wide_write.graphics_pending
+                && let Some(events) = &self.graphics_events
+            {
+                events.finish_wide_write(false);
+                self.wide_write.graphics_pending = false;
+            }
             already_inserted = self.wide_write.replaces_narrow;
             if let Some(scroll) = self.wide_write.scroll.take() {
                 self.grid.retract_single_scroll(scroll);
@@ -162,14 +193,6 @@ impl<T: EventListener> Term<T> {
                 {
                     self.vi_mode_cursor = before;
                 }
-                self.record_graphics_change(graphics::GraphicsGridChange::Scroll {
-                    alternate: self.mode.contains(TermMode::ALT_SCREEN),
-                    start: self.scroll_region.start.0,
-                    end: self.scroll_region.end.0,
-                    delta: 1,
-                    topmost: self.grid.topmost_line().0,
-                    history: false,
-                });
             }
             for (point, cell) in self.wide_write.cells.drain(..) {
                 *self.grid[point.line].cell_mut(point.column) = cell;
@@ -191,8 +214,19 @@ impl<T: EventListener> Term<T> {
             if origin.column == self.last_column() && !self.mode.contains(TermMode::LINE_WRAP) {
                 self.grid.cursor.input_needs_wrap = true;
                 self.wide_write = wide_write;
+                if previous == 1 {
+                    // The base still occupies the last cell even though it cannot expand.
+                    self.grid
+                        .cursor_cell()
+                        .push_zerowidth(text.chars().next_back().unwrap());
+                    self.damage_cursor();
+                }
                 return previous;
             }
+            wide_write.graphics_pending = self
+                .graphics_events
+                .as_ref()
+                .is_some_and(|events| events.begin_wide_write(text));
             wide_write.remember(
                 &self.grid,
                 self.scroll_region.clone(),

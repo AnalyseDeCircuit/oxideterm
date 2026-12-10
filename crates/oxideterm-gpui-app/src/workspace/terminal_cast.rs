@@ -29,8 +29,24 @@ impl TerminalCastPlayerState {
         })
     }
 
-    fn with_pane(mut self, pane: gpui::Entity<TerminalPane>) -> Self {
-        self.pane = Some(pane);
+    fn with_playback_pane(
+        mut self,
+        mut preferences: TerminalUiPreferences,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) -> Self {
+        let recording = self.playback.recording();
+        preferences.width_mode = recording.width_mode;
+        self.pane = Some(cx.new(|cx| {
+            TerminalPane::new_recording_playback(
+                recording.width,
+                recording.height,
+                preferences,
+                window,
+                cx,
+            )
+            .expect("recording playback terminal should not spawn a PTY")
+        }));
         self
     }
 
@@ -429,14 +445,9 @@ impl WorkspaceApp {
     ) {
         let preferences =
             self.prepare_terminal_preferences_for_tab_kind(&TabKind::LocalTerminal, cx);
-        let cols = player.playback.recording().width;
-        let rows = player.playback.recording().height;
-        let pane = cx.new(|cx| {
-            TerminalPane::new_recording_playback(cols, rows, preferences, window, cx)
-                .expect("recording playback terminal should not spawn a PTY")
-        });
+        let player = player.with_playback_pane(preferences, window, cx);
         self.terminal.update(cx, |terminal, cx| {
-            terminal.open_cast_player(player.with_pane(pane), cx);
+            terminal.open_cast_player(player, cx);
         });
     }
 
@@ -518,6 +529,45 @@ mod tests {
         );
         TerminalCastPlayerState::parse("demo.cast".to_string(), cast)
             .expect("parse terminal recording")
+    }
+
+    #[gpui::test]
+    fn cast_replay_uses_recorded_columns_after_reset(cx: &mut TestAppContext) {
+        let entity = new_terminal_entity(cx);
+        let cx = cx.add_empty_window();
+        for (extension, global_mode, expected_col) in [
+            ("", oxideterm_settings::CharacterWidthMode::Grapheme, 1),
+            (
+                r#","oxideterm":{"width_mode":"codepoint"}"#,
+                oxideterm_settings::CharacterWidthMode::Grapheme,
+                1,
+            ),
+            (
+                r#","oxideterm":{"width_mode":"grapheme"}"#,
+                oxideterm_settings::CharacterWidthMode::Codepoint,
+                2,
+            ),
+        ] {
+            let cast = format!(
+                "{{\"version\":2,\"width\":8,\"height\":2{extension}}}\n[0,\"o\",\"“\u{fe01}X\"]"
+            );
+            cx.update(|window, cx| {
+                let player = TerminalCastPlayerState::parse("sample.cast".into(), &cast)
+                    .unwrap()
+                    .with_playback_pane(
+                        TerminalUiPreferences {
+                            width_mode: global_mode,
+                            ..Default::default()
+                        },
+                        window,
+                        cx,
+                    );
+                let pane = player.pane.clone().unwrap();
+                entity.update(cx, |terminal, cx| terminal.open_cast_player(player, cx));
+                let snapshot = pane.read(cx).shared_session().lock().snapshot();
+                assert_eq!(snapshot.lines[0].cells[expected_col].ch, 'X');
+            });
+        }
     }
 
     #[gpui::test]

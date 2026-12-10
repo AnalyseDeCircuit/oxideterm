@@ -497,6 +497,7 @@ pub struct Term<T> {
     // Only the final printable cluster can be extended by a later parser batch.
     cluster: String,
     cluster_width: usize,
+    cluster_suffixes: usize,
     wide_write: cluster::WideWrite,
     zero_anchor: Option<(Point, Cell)>,
 }
@@ -653,6 +654,7 @@ impl<T> Term<T> {
             graphics_events: None,
             cluster: String::new(),
             cluster_width: 0,
+            cluster_suffixes: 0,
             wide_write: Default::default(),
             zero_anchor: None,
             config,
@@ -934,7 +936,9 @@ impl<T> Term<T> {
         if self.mode.contains(TermMode::ALT_SCREEN) {
             self.inactive_grid.scrolled_out_lines()
         } else {
-            self.grid.scrolled_out_lines()
+            self.wide_write
+                .committed_scrolled_out()
+                .unwrap_or_else(|| self.grid.scrolled_out_lines())
         }
     }
 
@@ -1383,8 +1387,19 @@ impl<T> Term<T> {
         }
     }
 
+    /// A protocol observer has recorded the current grid coordinates.
+    pub fn commit_input_cluster(&mut self) {
+        self.forget_cluster();
+    }
+
     fn forget_cluster(&mut self) {
         self.cluster.clear();
+        self.cluster_suffixes = 0;
+        if self.wide_write.graphics_pending
+            && let Some(events) = &self.graphics_events
+        {
+            events.finish_wide_write(true);
+        }
         self.wide_write.clear();
         self.zero_anchor = None;
     }
@@ -3242,8 +3257,11 @@ impl<T: EventListener> Handler for Term<T> {
         trace!("Setting scrolling region: ({start};{end})");
 
         let screen_lines = Line(self.screen_lines() as i32);
-        self.scroll_region.start = cmp::min(start, screen_lines);
-        self.scroll_region.end = cmp::min(end, screen_lines);
+        let end = cmp::min(end, screen_lines);
+        if start >= end {
+            return;
+        }
+        self.scroll_region = start..end;
         self.goto(0, 0);
     }
 
@@ -3682,6 +3700,17 @@ mod tests {
             // scroll contract, so raw line bounds need only match when no scroll occurred.
             assert_eq!(batch.damage.lines, scalar.damage.lines);
         }
+    }
+
+    #[test]
+    fn scrolling_region_requests_keep_valid_margins_and_cursor_position() {
+        let mut term = Term::new(Config::default(), &TermSize::new(8, 4), VoidListener);
+        term.set_scrolling_region(2, Some(8));
+        assert_eq!(term.scroll_region, Line(1)..Line(4));
+        term.goto(2, 3);
+        term.set_scrolling_region(7, Some(8));
+        assert_eq!(term.scroll_region, Line(1)..Line(4));
+        assert_eq!(term.grid.cursor.point, Point::new(Line(2), Column(3)));
     }
 
     #[test]
