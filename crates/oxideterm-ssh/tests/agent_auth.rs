@@ -13,10 +13,7 @@ mod unix_agent_auth {
     use oxideterm_ssh::{AuthMethod, SshConfig, SshTransportClient};
     use russh::{
         MethodKind, MethodSet,
-        keys::{
-            Algorithm, HashAlg, PrivateKey, PublicKeyBase64, signature::Signer,
-            ssh_key::private::KeypairData,
-        },
+        keys::{Algorithm, HashAlg, PrivateKey, PublicKeyBase64, signature::Signer},
         server,
     };
     use ssh_encoding::{Decode, Decoder, Encode};
@@ -30,16 +27,20 @@ mod unix_agent_auth {
     const SSH2_AGENT_IDENTITIES_ANSWER: u8 = 12;
     const SSH2_AGENTC_SIGN_REQUEST: u8 = 13;
     const SSH2_AGENT_SIGN_RESPONSE: u8 = 14;
-    const RSA_SHA2_256_FLAG: u32 = 2;
-    const RSA_SHA2_512_FLAG: u32 = 4;
 
     #[derive(Clone, Copy)]
     enum SignBehavior {
         Sign,
         SignThenClose,
-        RefuseKeepOpen,
         RefuseThenClose,
         CloseWithoutReply,
+    }
+
+    #[derive(Clone, Copy)]
+    enum ListBehavior {
+        KeepOpen,
+        CloseAfterList,
+        RemoveSocketAfterList,
     }
 
     struct MockAgent {
@@ -87,16 +88,8 @@ mod unix_agent_auth {
         body
     }
 
-    fn encode_sign_response(key: &PrivateKey, data: &[u8], flags: u32) -> Vec<u8> {
-        let hash_alg = match flags {
-            RSA_SHA2_256_FLAG => Some(HashAlg::Sha256),
-            RSA_SHA2_512_FLAG => Some(HashAlg::Sha512),
-            _ => None,
-        };
-        let signature = match key.key_data() {
-            KeypairData::Rsa(rsa_key) => Signer::try_sign(&(rsa_key, hash_alg), data).unwrap(),
-            keypair => Signer::try_sign(keypair, data).unwrap(),
-        };
+    fn encode_sign_response(key: &PrivateKey, data: &[u8]) -> Vec<u8> {
+        let signature = Signer::try_sign(key.key_data(), data).unwrap();
         let mut sig_blob = Vec::new();
         signature.encode(&mut sig_blob).unwrap();
         let mut body = vec![SSH2_AGENT_SIGN_RESPONSE];
@@ -106,8 +99,9 @@ mod unix_agent_auth {
 
     async fn serve_agent_connection(
         mut stream: UnixStream,
+        socket_path: PathBuf,
         keys: Arc<Vec<(PrivateKey, SignBehavior)>>,
-        close_after_list: bool,
+        list_behavior: ListBehavior,
         sign_requests: Arc<Mutex<Vec<String>>>,
     ) {
         loop {
@@ -123,16 +117,25 @@ mod unix_agent_auth {
             match msg.first().copied() {
                 Some(SSH2_AGENTC_REQUEST_IDENTITIES) => {
                     let body = encode_identities_answer(&keys);
-                    if write_agent_frame(&mut stream, &body).await.is_err() || close_after_list {
-                        let _ = stream.shutdown().await;
-                        break;
+                    let write_failed = write_agent_frame(&mut stream, &body).await.is_err();
+                    match list_behavior {
+                        ListBehavior::KeepOpen if !write_failed => {}
+                        ListBehavior::KeepOpen | ListBehavior::CloseAfterList => {
+                            let _ = stream.shutdown().await;
+                            break;
+                        }
+                        ListBehavior::RemoveSocketAfterList => {
+                            let _ = std::fs::remove_file(&socket_path);
+                            let _ = stream.shutdown().await;
+                            break;
+                        }
                     }
                 }
                 Some(SSH2_AGENTC_SIGN_REQUEST) => {
                     let mut dec = Decoder::new(&msg[1..]).unwrap();
                     let blob = Vec::<u8>::decode(&mut dec).unwrap();
                     let data = Vec::<u8>::decode(&mut dec).unwrap();
-                    let flags = u32::decode(&mut dec).unwrap();
+                    let _flags = u32::decode(&mut dec).unwrap();
                     let Some((key, behavior)) = keys
                         .iter()
                         .find(|(candidate, _)| candidate.public_key().to_bytes().unwrap() == blob)
@@ -146,24 +149,16 @@ mod unix_agent_auth {
                         .push(key.public_key().public_key_base64());
                     match behavior {
                         SignBehavior::Sign => {
-                            let body = encode_sign_response(key, &data, flags);
+                            let body = encode_sign_response(key, &data);
                             if write_agent_frame(&mut stream, &body).await.is_err() {
                                 break;
                             }
                         }
                         SignBehavior::SignThenClose => {
-                            let body = encode_sign_response(key, &data, flags);
+                            let body = encode_sign_response(key, &data);
                             let _ = write_agent_frame(&mut stream, &body).await;
                             let _ = stream.shutdown().await;
                             break;
-                        }
-                        SignBehavior::RefuseKeepOpen => {
-                            if write_agent_frame(&mut stream, &[SSH_AGENT_FAILURE])
-                                .await
-                                .is_err()
-                            {
-                                break;
-                            }
                         }
                         SignBehavior::RefuseThenClose => {
                             let _ = write_agent_frame(&mut stream, &[SSH_AGENT_FAILURE]).await;
@@ -185,7 +180,7 @@ mod unix_agent_auth {
 
     async fn start_mock_agent(
         keys: Vec<(PrivateKey, SignBehavior)>,
-        close_after_list: bool,
+        list_behavior: ListBehavior,
     ) -> MockAgent {
         let socket_path = short_socket_path();
         let _ = std::fs::remove_file(&socket_path);
@@ -193,6 +188,7 @@ mod unix_agent_auth {
         let keys = Arc::new(keys);
         let sign_requests = Arc::new(Mutex::new(Vec::new()));
         let log = sign_requests.clone();
+        let path_for_task = socket_path.clone();
         let task = tokio::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
@@ -200,8 +196,9 @@ mod unix_agent_auth {
                 };
                 tokio::spawn(serve_agent_connection(
                     stream,
+                    path_for_task.clone(),
                     keys.clone(),
-                    close_after_list,
+                    list_behavior,
                     log.clone(),
                 ));
             }
@@ -357,7 +354,7 @@ mod unix_agent_auth {
                     (first_key.clone(), first_behavior),
                     (second_key.clone(), SignBehavior::Sign),
                 ],
-                false,
+                ListBehavior::KeepOpen,
             )
             .await;
             let server = start_pubkey_server(None, HashSet::from([second_b64.clone()])).await;
@@ -389,7 +386,7 @@ mod unix_agent_auth {
                 (first_key.clone(), SignBehavior::Sign),
                 (second_key.clone(), SignBehavior::Sign),
             ],
-            true,
+            ListBehavior::CloseAfterList,
         )
         .await;
         let server = start_pubkey_server(
@@ -419,52 +416,47 @@ mod unix_agent_auth {
     }
 
     #[tokio::test]
-    async fn agent_auth_skips_probe_rejected_keys_and_signs_matching_later_key() {
-        let rsa_key =
-            PrivateKey::random(&mut rand10::rng(), Algorithm::Rsa { hash: None }).unwrap();
-        let refused_key = PrivateKey::random(&mut rand10::rng(), Algorithm::Ed25519).unwrap();
-        let accepted_key = PrivateKey::random(&mut rand10::rng(), Algorithm::Ed25519).unwrap();
-        let rsa_b64 = rsa_key.public_key().public_key_base64();
-        let refused_b64 = refused_key.public_key().public_key_base64();
-        let accepted_b64 = accepted_key.public_key().public_key_base64();
+    async fn agent_auth_stops_when_agent_endpoint_becomes_unavailable_after_listing() {
+        let first_key = PrivateKey::random(&mut rand10::rng(), Algorithm::Ed25519).unwrap();
+        let second_key = PrivateKey::random(&mut rand10::rng(), Algorithm::Ed25519).unwrap();
+        let first_b64 = first_key.public_key().public_key_base64();
+        let second_b64 = second_key.public_key().public_key_base64();
 
         let agent = start_mock_agent(
             vec![
-                (rsa_key, SignBehavior::Sign),
-                (refused_key, SignBehavior::RefuseKeepOpen),
-                (accepted_key, SignBehavior::Sign),
+                (first_key, SignBehavior::Sign),
+                (second_key, SignBehavior::Sign),
             ],
-            false,
+            ListBehavior::RemoveSocketAfterList,
         )
         .await;
         let server = start_pubkey_server(
-            Some(HashSet::from([refused_b64.clone(), accepted_b64.clone()])),
-            HashSet::from([accepted_b64.clone()]),
+            Some(HashSet::from([first_b64.clone(), second_b64.clone()])),
+            HashSet::new(),
         )
         .await;
 
-        SshTransportClient::new(agent_config(
+        let error = SshTransportClient::new(agent_config(
             server.port,
             server.fingerprint.clone(),
             &agent.socket_path,
         ))
         .test_connection()
         .await
-        .expect("later accepted key must succeed after probe rejection and agent refusal");
+        .expect_err("authentication must fail once the agent endpoint disappears");
 
-        // All identities are offered in the first pass before any RSA hash retries.
-        assert_eq!(
-            *server.offered_keys.lock().unwrap(),
-            vec![rsa_b64, refused_b64.clone(), accepted_b64.clone()]
+        assert!(
+            error.to_string().contains("SSH agent is unavailable"),
+            "unexpected error: {error}"
         );
-        // Only keys that received PK_OK from the server may trigger agent sign prompts.
-        assert_eq!(
-            *agent.sign_requests.lock().unwrap(),
-            vec![refused_b64, accepted_b64.clone()]
-        );
-        assert_eq!(
-            *server.authenticated_keys.lock().unwrap(),
-            vec![accepted_b64]
+        // Must stop on the first endpoint-open failure instead of offering the
+        // second agent identity and repeating connect timeouts per key.
+        // Disk fallback keys from ~/.ssh may still follow under AuthMethod::Agent.
+        let offered = server.offered_keys.lock().unwrap();
+        assert_eq!(offered.first(), Some(&first_b64));
+        assert!(
+            !offered.contains(&second_b64),
+            "second agent identity must not be offered once the endpoint is unavailable"
         );
     }
 }

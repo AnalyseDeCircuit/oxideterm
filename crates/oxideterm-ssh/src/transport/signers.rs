@@ -77,6 +77,19 @@ async fn authenticate_with_interactive_signer<S: RusshSigner + Send>(
     }
 }
 
+#[derive(Debug)]
+enum AgentSignerError {
+    Send(russh::SendError),
+    EndpointUnavailable,
+    SignFailed(russh::keys::Error),
+}
+
+impl From<russh::SendError> for AgentSignerError {
+    fn from(error: russh::SendError) -> Self {
+        Self::Send(error)
+    }
+}
+
 /// Send-safe wrapper around russh's agent client.
 ///
 /// Tauri keeps the same wrapper because russh's blanket `Signer` impl for
@@ -87,14 +100,15 @@ async fn authenticate_with_interactive_signer<S: RusshSigner + Send>(
 ///
 /// Open a fresh agent connection for each signing request instead of reusing
 /// the identity-listing stream across keys: some SSH agents close the stream
-/// after refusing a sign request, timing out, or completing one exchange, which
-/// would otherwise fail every subsequent identity locally on the closed socket.
+/// after listing identities, refusing a sign request, or completing one
+/// exchange, which would otherwise fail every subsequent identity locally on
+/// the closed socket.
 struct AgentSigner<'a> {
     endpoint: &'a SshAgentEndpoint,
 }
 
 impl RusshSigner for AgentSigner<'_> {
-    type Error = AgentAuthError;
+    type Error = AgentSignerError;
 
     fn auth_sign(
         &mut self,
@@ -105,11 +119,13 @@ impl RusshSigner for AgentSigner<'_> {
         let endpoint = self.endpoint.clone();
         let key_owned = key.clone();
         async move {
-            let mut agent = connect_agent_endpoint(&endpoint).await?;
+            let mut agent = connect_agent_endpoint(&endpoint)
+                .await
+                .map_err(|_| AgentSignerError::EndpointUnavailable)?;
             agent
                 .sign_request(&key_owned, hash_alg, to_sign)
                 .await
-                .map_err(Into::into)
+                .map_err(AgentSignerError::SignFailed)
         }
     }
 }

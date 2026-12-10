@@ -772,6 +772,11 @@ async fn authenticate_agent(
                 .await;
             match result {
                 Ok(result) if result.success() => {
+                    tracing::debug!(
+                        identity_index,
+                        outcome = "authenticated",
+                        "SSH agent authentication attempt finished"
+                    );
                     return Ok(AgentAuthenticationAttempt {
                         result: Some(client::AuthResult::Success),
                         offered_public_keys,
@@ -782,21 +787,56 @@ async fn authenticate_agent(
                     if !server_allows_more_publickey_attempts(&result) {
                         publickey_exhausted = true;
                     }
+                    tracing::debug!(
+                        identity_index,
+                        outcome = if publickey_exhausted {
+                            "publickey_exhausted"
+                        } else {
+                            "rejected"
+                        },
+                        "SSH agent authentication attempt finished"
+                    );
                     last_result = Some(result);
                     if publickey_exhausted {
                         break;
                     }
                 }
-                Err(SignedAuthError::Timeout) => return Err(SshTransportError::Timeout),
-                Err(SignedAuthError::Signer(AgentAuthError::Send(_))) => {
+                Err(SignedAuthError::Timeout) => {
+                    tracing::debug!(
+                        identity_index,
+                        outcome = "peer_timeout",
+                        "SSH agent authentication attempt finished"
+                    );
+                    return Err(SshTransportError::Timeout);
+                }
+                Err(SignedAuthError::Signer(AgentSignerError::Send(_))) => {
+                    tracing::debug!(
+                        identity_index,
+                        outcome = "session_send_failed",
+                        "SSH agent authentication attempt finished"
+                    );
                     failure_reason = Some("SSH agent communication failed".to_string());
                     publickey_exhausted = true;
                     break;
                 }
-                Err(SignedAuthError::Signer(AgentAuthError::Key(_))) => {
+                Err(SignedAuthError::Signer(AgentSignerError::EndpointUnavailable)) => {
+                    // The shared agent endpoint itself could not be opened; stop
+                    // immediately instead of repeating connect timeouts per key.
                     tracing::debug!(
                         identity_index,
-                        "SSH agent could not sign with identity, continuing with remaining keys"
+                        outcome = "agent_endpoint_unavailable",
+                        "SSH agent authentication attempt finished"
+                    );
+                    failure_reason = Some("SSH agent is unavailable".to_string());
+                    publickey_exhausted = true;
+                    break;
+                }
+                Err(SignedAuthError::Signer(AgentSignerError::SignFailed(error))) => {
+                    tracing::debug!(
+                        identity_index,
+                        outcome = "agent_sign_failed",
+                        error_kind = agent_sign_error_category(&error),
+                        "SSH agent authentication attempt finished"
                     );
                     failure_reason = Some("SSH agent could not sign with an identity".to_string());
                 }
@@ -814,6 +854,23 @@ async fn authenticate_agent(
         failure_reason: failure_reason
             .or_else(|| Some("No agent key was accepted by the server".to_string())),
     })
+}
+
+fn agent_sign_error_category(error: &russh::keys::Error) -> &'static str {
+    match error {
+        russh::keys::Error::AgentFailure => "agent_refused",
+        russh::keys::Error::AgentProtocolError => "agent_protocol",
+        russh::keys::Error::IO(io_error)
+            if io_error.kind() == std::io::ErrorKind::UnexpectedEof =>
+        {
+            "agent_eof"
+        }
+        russh::keys::Error::IO(io_error) if io_error.kind() == std::io::ErrorKind::TimedOut => {
+            "agent_timeout"
+        }
+        russh::keys::Error::IO(_) => "agent_io",
+        _ => "other",
+    }
 }
 
 async fn request_agent_identities(
