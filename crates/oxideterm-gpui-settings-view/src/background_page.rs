@@ -22,8 +22,11 @@ use std::{
 };
 
 use crate::{
-    appearance::background_tab_icon, appearance_page::AppearancePage,
-    entity::SettingsWorkspaceEntity, surface::nav::render_icon, *,
+    appearance::background_tab_icon,
+    appearance_page::AppearancePage,
+    entity::{BackgroundGalleryFilter, SettingsWorkspaceEntity},
+    surface::nav::render_icon,
+    *,
 };
 
 const SETTINGS_PERCENT_SCALE: f64 = 100.0;
@@ -889,8 +892,6 @@ impl BackgroundPage<'_> {
         let background_images = entity.background_images_snapshot();
         let image_count = background_images.len();
         let editor_open = entity.theme_editor().is_some();
-        let gallery_expanded = entity.background_gallery_expanded;
-        let can_toggle_gallery_height = image_count > BACKGROUND_GALLERY_COMPACT_THRESHOLD;
         let has_removable_gallery_images = !editor_open
             && background_images
                 .iter()
@@ -903,14 +904,6 @@ impl BackgroundPage<'_> {
             )
         } else {
             self.i18n.t("settings_view.terminal.bg_gallery")
-        };
-        let state = self.state.downgrade();
-        let expand_icon_opts = oxideterm_gpui_ui::button::IconButtonOptions {
-            hover_background: Some(rgb(self.tokens.ui.bg_hover)),
-            ..oxideterm_gpui_ui::button::IconButtonOptions::opaque_toolbar(
-                self.tokens.metrics.settings_appearance_action_height,
-                ButtonRadius::Sm,
-            )
         };
         let actions = div()
             .flex()
@@ -940,35 +933,6 @@ impl BackgroundPage<'_> {
                     .on_mouse_down(MouseButton::Left, self.request(BackgroundRequest::Clear)),
                 )
             })
-            .when(can_toggle_gallery_height, |actions| {
-                let tooltip = self.i18n.t(if gallery_expanded {
-                    "settings_view.terminal.bg_gallery_collapse"
-                } else {
-                    "settings_view.terminal.bg_gallery_expand"
-                });
-                actions.child(oxideterm_gpui_ui::button::icon_button_with_tooltip(
-                    self.tokens,
-                    if gallery_expanded {
-                        "lucide/chevron-down.svg"
-                    } else {
-                        "lucide/chevron-right.svg"
-                    },
-                    14.0,
-                    rgb(self.tokens.ui.text_secondary),
-                    expand_icon_opts,
-                    tooltip,
-                    "settings-bg-gallery-toggle-height",
-                    true,
-                    move |_, _, cx| {
-                        let _ = state.update(cx, |entity, cx| {
-                            entity.background_gallery_expanded =
-                                !entity.background_gallery_expanded;
-                            cx.notify();
-                        });
-                        cx.stop_propagation();
-                    },
-                ))
-            })
             .into_any_element();
         settings_background_gallery(
             &self.tokens,
@@ -988,21 +952,154 @@ impl BackgroundPage<'_> {
             );
         }
 
-        let scroll = (background_images.len() > BACKGROUND_GALLERY_COMPACT_THRESHOLD
-            && !entity.background_gallery_expanded)
-            .then_some(&entity.background_gallery_scroll);
-        let current = settings.terminal.background_image.as_deref();
-        let thumbnails = background_images
+        let total_count = background_images.len();
+        let can_expand = total_count > BACKGROUND_GALLERY_COMPACT_THRESHOLD;
+        let is_expanded = can_expand && entity.background_gallery_expanded;
+        let builtin_count = background_images
             .iter()
+            .filter(|path| (self.is_built_in)(Path::new(path)))
+            .count();
+        let custom_count = total_count.saturating_sub(builtin_count);
+        let show_filters = is_expanded && builtin_count > 0 && custom_count > 0;
+        let active_filter = if show_filters {
+            entity.background_gallery_filter
+        } else {
+            BackgroundGalleryFilter::All
+        };
+
+        let current = settings.terminal.background_image.as_deref();
+        let visible_paths: Vec<&str> = if is_expanded {
+            background_images
+                .iter()
+                .map(String::as_str)
+                .filter(|path| match active_filter {
+                    BackgroundGalleryFilter::All => true,
+                    BackgroundGalleryFilter::BuiltIn => (self.is_built_in)(Path::new(path)),
+                    BackgroundGalleryFilter::Custom => !(self.is_built_in)(Path::new(path)),
+                })
+                .collect()
+        } else if can_expand {
+            // Keep the first two rows stable when the active image is already
+            // visible, and surface it in slot 0 only if it sits below the fold.
+            let active_index =
+                current.and_then(|cur| background_images.iter().position(|path| path == cur));
+            if let Some(index) = active_index
+                && index >= BACKGROUND_GALLERY_COMPACT_THRESHOLD
+            {
+                let active_path = background_images[index].as_str();
+                std::iter::once(active_path)
+                    .chain(
+                        background_images
+                            .iter()
+                            .enumerate()
+                            .filter(|(idx, _)| *idx != index)
+                            .map(|(_, path)| path.as_str()),
+                    )
+                    .take(BACKGROUND_GALLERY_COMPACT_THRESHOLD)
+                    .collect()
+            } else {
+                background_images
+                    .iter()
+                    .take(BACKGROUND_GALLERY_COMPACT_THRESHOLD)
+                    .map(String::as_str)
+                    .collect()
+            }
+        } else {
+            background_images.iter().map(String::as_str).collect()
+        };
+
+        let thumbnails = visible_paths
+            .into_iter()
             .map(|image_path| {
-                self.background_thumbnail(image_path, current == Some(image_path.as_str()), cx)
+                self.background_thumbnail(image_path, current == Some(image_path), cx)
             })
             .collect();
-        settings_background_gallery_tray(
-            &self.tokens,
-            scroll,
-            settings_background_thumbnails_layout(thumbnails),
-        )
+
+        let state = self.state.downgrade();
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .when(show_filters, |container| {
+                let filters = [
+                    (
+                        BackgroundGalleryFilter::All,
+                        format!(
+                            "{} ({})",
+                            self.i18n.t("settings_view.terminal.bg_gallery_filter_all"),
+                            total_count
+                        ),
+                    ),
+                    (
+                        BackgroundGalleryFilter::BuiltIn,
+                        format!(
+                            "{} ({})",
+                            self.i18n
+                                .t("settings_view.terminal.bg_gallery_filter_builtin"),
+                            builtin_count
+                        ),
+                    ),
+                    (
+                        BackgroundGalleryFilter::Custom,
+                        format!(
+                            "{} ({})",
+                            self.i18n
+                                .t("settings_view.terminal.bg_gallery_filter_custom"),
+                            custom_count
+                        ),
+                    ),
+                ];
+                container.child(div().w_full().flex().flex_row().items_center().child(
+                    oxideterm_gpui_ui::tabs::tabs_list(&self.tokens).children(
+                        filters.into_iter().map(|(filter, label)| {
+                            let state = state.clone();
+                            oxideterm_gpui_ui::tabs::tabs_trigger(
+                                &self.tokens,
+                                label,
+                                active_filter == filter,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                move |_, _, cx| {
+                                    let _ = state.update(cx, |entity, cx| {
+                                        entity.background_gallery_filter = filter;
+                                        cx.notify();
+                                    });
+                                    cx.stop_propagation();
+                                },
+                            )
+                        }),
+                    ),
+                ))
+            })
+            .child(settings_background_thumbnails_layout(thumbnails))
+            .when(can_expand, |container| {
+                let label = if is_expanded {
+                    self.i18n.t("settings_view.terminal.bg_gallery_collapse")
+                } else {
+                    self.i18n.t_with(
+                        "settings_view.terminal.bg_gallery_expand",
+                        &[("count", &total_count.to_string())],
+                    )
+                };
+                container.child(
+                    settings_background_gallery_footer_toggle(&self.tokens, label, is_expanded)
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            let _ = state.update(cx, |entity, cx| {
+                                let next = !entity.background_gallery_expanded;
+                                entity.background_gallery_expanded = next;
+                                if !next {
+                                    entity.background_gallery_filter = BackgroundGalleryFilter::All;
+                                }
+                                cx.notify();
+                            });
+                            cx.stop_propagation();
+                        }),
+                )
+            })
+            .into_any_element()
     }
 
     fn background_thumbnail(&self, image_path: &str, active: bool, cx: &App) -> AnyElement {

@@ -263,6 +263,7 @@ fn hash_settings_section_layout(
                     .background_interactions_expanded
                     .hash(hasher);
                 settings_entity.background_gallery_expanded.hash(hasher);
+                settings_entity.background_gallery_filter.hash(hasher);
                 settings_entity
                     .background_images_snapshot()
                     .len()

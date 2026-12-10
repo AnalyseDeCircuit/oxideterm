@@ -362,6 +362,14 @@ fn is_theme_editor_input(input: SettingsInput) -> bool {
         )
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+pub enum BackgroundGalleryFilter {
+    #[default]
+    All,
+    BuiltIn,
+    Custom,
+}
+
 /// Owns settings work that must complete independently from root rendering.
 pub struct SettingsWorkspaceEntity {
     pub section_list: crate::surface::SettingsSectionList,
@@ -500,7 +508,7 @@ pub struct SettingsWorkspaceEntity {
     pub background_effects_expanded: Option<bool>,
     pub background_interactions_expanded: Option<bool>,
     pub background_gallery_expanded: bool,
-    pub background_gallery_scroll: gpui::ScrollHandle,
+    pub background_gallery_filter: BackgroundGalleryFilter,
     pub(crate) background_scope_motion: oxideterm_gpui_ui::motion::UserSegmentedControlMotionState,
     pub(crate) background_scope_task: Option<Task<()>>,
 
@@ -722,7 +730,7 @@ impl SettingsWorkspaceEntity {
             background_effects_expanded: None,
             background_interactions_expanded: None,
             background_gallery_expanded: false,
-            background_gallery_scroll: gpui::ScrollHandle::new(),
+            background_gallery_filter: BackgroundGalleryFilter::All,
             background_scope_motion: Default::default(),
             background_scope_task: None,
 

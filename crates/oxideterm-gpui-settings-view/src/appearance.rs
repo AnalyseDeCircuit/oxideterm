@@ -27,7 +27,6 @@ const THEME_EDITOR_INLINE_COLOR_INPUT_PADDING_X: f32 = 4.0;
 const BACKGROUND_THUMBNAIL_ASPECT_RATIO: f32 = 16.0 / 9.0;
 const BACKGROUND_GALLERY_COLUMNS: usize = 4;
 pub const BACKGROUND_GALLERY_COMPACT_THRESHOLD: usize = BACKGROUND_GALLERY_COLUMNS * 2;
-pub const BACKGROUND_GALLERY_SCROLL_MAX_HEIGHT: f32 = 236.0;
 pub const SETTINGS_THEME_EDITOR_INPUT_HEIGHT: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1030,43 +1029,47 @@ pub fn settings_background_thumbnails_layout(thumbnails: Vec<AnyElement>) -> Any
     rows.into_any_element()
 }
 
-pub fn settings_background_gallery_tray(
+pub fn settings_background_gallery_footer_toggle(
     tokens: &ThemeTokens,
-    scroll: Option<&gpui::ScrollHandle>,
-    content: AnyElement,
-) -> AnyElement {
-    // Frame the gallery in a recessed tray. When bounded by a scroll handle,
-    // cap height at ~2.35 rows so a partial third row signals scrollability.
-    let tray = div()
+    label: String,
+    expanded: bool,
+) -> gpui::Stateful<Div> {
+    // Full-width low-chrome toggle bar lets users expand a capped 2-row
+    // gallery without introducing a nested vertical scroll container.
+    let mut chevron = gpui::svg()
+        .path("lucide/chevron-down.svg")
+        .size(px(14.0))
+        .text_color(rgb(tokens.ui.text_muted));
+    if expanded {
+        chevron = chevron.with_transformation(gpui::Transformation::rotate(gpui::radians(
+            std::f32::consts::PI,
+        )));
+    }
+    div()
+        .id("settings-bg-gallery-footer-toggle")
         .w_full()
-        .min_w_0()
+        .h(px(30.0))
+        .px(px(12.0))
         .rounded(px(tokens.radii.md))
         .border_1()
-        .border_color(rgba((tokens.ui.border << 8) | 0x99))
-        .bg(rgba((tokens.ui.bg_sunken << 8) | 0x99))
-        .overflow_hidden();
-    if let Some(scroll) = scroll {
-        tray.relative()
-            .child(
-                div()
-                    .id("settings-background-gallery-scroll")
-                    .w_full()
-                    .min_w_0()
-                    .max_h(px(BACKGROUND_GALLERY_SCROLL_MAX_HEIGHT))
-                    .overflow_y_scroll()
-                    .track_scroll(scroll)
-                    .p(px(8.0))
-                    .pr(px(12.0))
-                    .child(content),
-            )
-            .child(oxideterm_gpui_ui::scroll::vertical_scrollbar_layer(
-                "settings-background-gallery-scrollbar",
-                scroll,
-            ))
-            .into_any_element()
-    } else {
-        tray.p(px(8.0)).child(content).into_any_element()
-    }
+        .border_color(rgba((tokens.ui.border << 8) | 0x66))
+        .bg(rgba((tokens.ui.bg_sunken << 8) | 0x4d))
+        .hover(|style| {
+            style
+                .bg(rgb(tokens.ui.bg_hover))
+                .border_color(rgb(tokens.ui.border))
+        })
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(6.0))
+        .cursor_pointer()
+        .text_size(px(tokens.metrics.ui_text_xs))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rgb(tokens.ui.text_secondary))
+        .child(label)
+        .child(chevron)
 }
 
 pub fn settings_background_gallery(
