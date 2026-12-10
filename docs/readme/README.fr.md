@@ -37,6 +37,7 @@ OxideTerm est un client SSH natif, gratuit et open source pour macOS, Windows et
 - **Léger en mémoire.** Dessiné sur le GPU avec [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), le framework de l’éditeur Zed. Sans Electron, sans WebView, sans GC. Environ 81 MB au repos sur macOS et 24 MB sur Windows, avec un historique de terminal compressé.
 - **À votre goût.** Thèmes distincts pour l’application et le terminal, éditeur de thèmes intégré, effet verre dépoli, fonds image et vidéo, et jusqu’à 16 volets divisés par onglet.
 - **Fonctionne partout, se connecte à tout.** macOS, Windows et Linux sur x64, ARM64, RISC-V et LoongArch64. SSH, Mosh, Eternal Terminal, SFTP, Docker, port série, Telnet, BLE et RDP/VNC/SPICE, des anciens serveurs OpenSSH au KEX post-quantique et à SM2/SM3/SM4 (GMSSL).
+- **Prêt pour le hors ligne, IA facultative.** Un interrupteur, ou l’option `--offline`, désactive les vérifications de mise à jour, l’historique des versions et les requêtes vers la boutique de plugins, tandis que les connexions locales et intranet continuent de fonctionner, idéal pour les réseaux isolés. L’IA reste désactivée tant que vous ne l’activez pas. Aucun compte et aucune télémétrie, dans tous les cas.
 - **Conçu pour les agents de code.** Claude Code et Codex se connectent via ACP, les autres CLI d’agents se lancent en un clic, et grâce à MCP les agents peuvent lire vos terminaux ouverts et se connecter aux hôtes, avec des autorisations révocables. Skills `SKILL.md` et IDE distant intégré inclus.
 
 <details>

@@ -37,6 +37,7 @@ OxideTerm은 macOS, Windows, Linux를 지원하는 무료 오픈 소스 네이�
 - **가벼운 메모리.** Zed의 기반인 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)로 GPU에서 그립니다. Electron, WebView, GC가 없습니다. 스크롤백 압축과 함께 유휴 상태에서 macOS 약 81 MB, Windows 약 24 MB.
 - **취향대로.** 앱과 터미널 테마를 따로 설정하고, 내장 테마 편집기, 반투명 유리 효과, 이미지·동영상 배경, 탭당 최대 16개 분할 창을 지원합니다.
 - **어디서나 실행, 무엇이든 연결.** x64, ARM64, RISC-V, LoongArch64의 macOS, Windows, Linux. SSH, Mosh, Eternal Terminal, SFTP, Docker, 시리얼, Telnet, BLE, RDP/VNC/SPICE를 지원하며, 오래된 OpenSSH 서버부터 양자 내성 KEX와 SM2/SM3/SM4(GMSSL)까지 연결합니다.
+- **오프라인 지원, AI는 선택.** 스위치 하나 또는 `--offline` 플래그로 업데이트 확인, 버전 기록, 플러그인 마켓플레이스 요청을 끕니다. 로컬 및 인트라넷 연결은 그대로 동작하므로 폐쇄망에도 적합합니다. AI는 직접 켜기 전까지 꺼져 있습니다. 어느 경우든 계정이 필요 없고 텔레메트리도 없습니다.
 - **코딩 에이전트를 위해.** Claude Code와 Codex는 ACP로 연결되고, 다른 에이전트 CLI는 클릭 한 번으로 실행됩니다. MCP를 통해 에이전트가 열린 터미널을 읽고 호스트에 연결할 수 있으며, 권한은 언제든 철회할 수 있습니다. `SKILL.md` 스킬과 내장 원격 IDE도 제공합니다.
 
 <details>

@@ -37,6 +37,7 @@ OxideTerm là một trình khách SSH gốc, miễn phí và mã nguồn mở ch
 - **Nhẹ bộ nhớ.** Vẽ trên GPU bằng [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), framework đứng sau Zed. Không Electron, không WebView, không GC. Khoảng 81 MB khi rảnh trên macOS và 24 MB trên Windows, kèm nén lịch sử cuộn.
 - **Theo ý bạn.** Chủ đề riêng cho ứng dụng và terminal, trình chỉnh sửa chủ đề tích hợp, kính mờ, hình nền ảnh và video, và tối đa 16 ngăn chia trong một thẻ.
 - **Chạy mọi nơi, kết nối mọi thứ.** macOS, Windows và Linux trên x64, ARM64, RISC-V và LoongArch64. SSH, Mosh, Eternal Terminal, SFTP, Docker, cổng nối tiếp, Telnet, BLE và RDP/VNC/SPICE, từ máy chủ OpenSSH đời cũ đến KEX hậu lượng tử và SM2/SM3/SM4 (GMSSL).
+- **Dùng được ngoại tuyến, AI tùy chọn.** Một công tắc, hoặc cờ `--offline`, tắt kiểm tra cập nhật, lịch sử phiên bản và yêu cầu tới kho plugin, trong khi kết nối cục bộ và mạng nội bộ vẫn hoạt động, phù hợp với mạng cách ly. AI luôn tắt cho đến khi bạn tự bật. Dù thế nào cũng không cần tài khoản và không có telemetry.
 - **Dành cho tác nhân lập trình.** Claude Code và Codex kết nối qua ACP, các CLI tác nhân khác mở bằng một cú nhấp, và qua MCP các tác nhân có thể đọc terminal đang mở và kết nối máy chủ, với quyền có thể thu hồi. Kèm kỹ năng `SKILL.md` và IDE từ xa tích hợp.
 
 <details>

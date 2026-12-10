@@ -37,6 +37,7 @@ OxideTerm は、macOS、Windows、Linux に対応した無料・オープンソ�
 - **省メモリ。** Zed の基盤でもある [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) で GPU 描画。Electron も WebView も GC もありません。スクロールバックを圧縮し、アイドル時は macOS で約 81 MB、Windows で約 24 MB。
 - **好みに合わせて。** アプリとターミナルで別々のテーマ、内蔵テーマエディター、すりガラス、画像・動画の背景、1 タブあたり最大 16 の分割ペイン。
 - **どこでも動き、何にでもつながる。** macOS、Windows、Linux の x64、ARM64、RISC-V、LoongArch64 に対応。SSH、Mosh、Eternal Terminal、SFTP、Docker、シリアル、Telnet、BLE、RDP/VNC/SPICE をサポートし、古い OpenSSH サーバーから耐量子 KEX、SM2/SM3/SM4（GMSSL）まで接続できます。
+- **オフライン対応、AI は任意。** スイッチひとつ、または `--offline` フラグで、更新チェック、バージョン履歴、プラグインマーケットプレイスへのリクエストを停止。ローカルやイントラネットへの接続はそのまま使えるので、隔離ネットワークにも向いています。AI は自分でオンにするまで無効のまま。どちらの場合もアカウント不要、テレメトリーもありません。
 - **コーディングエージェントのために。** Claude Code と Codex は ACP で接続し、その他のエージェント CLI はワンクリックで起動。MCP を通じて、エージェントは開いているターミナルを読み取り、ホストに接続できます。権限はいつでも取り消せます。`SKILL.md` スキルと内蔵リモート IDE も付属。
 
 <details>

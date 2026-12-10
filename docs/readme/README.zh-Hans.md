@@ -37,6 +37,7 @@ OxideTerm 是一款免费开源的原生 SSH 客户端，支持 macOS、Windows 
 - **省内存。** 基于 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed 编辑器背后的框架）在 GPU 上绘制，无 Electron、无 WebView、无 GC。配合终端回滚压缩，空闲时 macOS 约 81 MB、Windows 约 24 MB。
 - **随心定制。** 应用与终端主题分开设置，内置主题编辑器，支持毛玻璃、图片与视频背景，单个标签页最多 16 个分屏。
 - **全平台，全协议。** macOS、Windows 和 Linux，覆盖 x64、ARM64、RISC-V 和 LoongArch64。支持 SSH、Mosh、Eternal Terminal、SFTP、Docker、串口、Telnet、BLE 和 RDP/VNC/SPICE，从老旧 OpenSSH 服务器到后量子密钥交换和 SM2/SM3/SM4 国密算法都能连。
+- **能离线，AI 可选。** 一个开关（或 `--offline` 参数）关掉更新检查、在线历史版本和插件市场请求，本地和内网连接照常工作，适合隔离网络。AI 默认关闭，不手动打开就完全不会用到。无论哪种情况，都不需要账号，也没有任何遥测。
 - **为编程 Agent 而生。** Claude Code 和 Codex 通过 ACP 接入，其他 Agent CLI 一键启动；通过 MCP，Agent 可以读取已打开的终端并连接主机，权限随时可撤回。另附 `SKILL.md` 技能和内置远程 IDE。
 
 <details>
