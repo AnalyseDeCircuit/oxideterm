@@ -496,8 +496,11 @@ pub struct SettingsWorkspaceEntity {
     pub skill_scope_filter: Option<oxideterm_skills::SkillScope>,
     pub expanded_skill_paths: HashSet<PathBuf>,
     pub skill_diagnostics_expanded: bool,
+    pub background_layout_expanded: Option<bool>,
     pub background_effects_expanded: Option<bool>,
     pub background_interactions_expanded: Option<bool>,
+    pub background_gallery_expanded: bool,
+    pub background_gallery_scroll: gpui::ScrollHandle,
     pub(crate) background_scope_motion: oxideterm_gpui_ui::motion::UserSegmentedControlMotionState,
     pub(crate) background_scope_task: Option<Task<()>>,
 
@@ -715,8 +718,11 @@ impl SettingsWorkspaceEntity {
             skill_scope_filter: None,
             expanded_skill_paths: HashSet::new(),
             skill_diagnostics_expanded: false,
+            background_layout_expanded: None,
             background_effects_expanded: None,
             background_interactions_expanded: None,
+            background_gallery_expanded: false,
+            background_gallery_scroll: gpui::ScrollHandle::new(),
             background_scope_motion: Default::default(),
             background_scope_task: None,
 

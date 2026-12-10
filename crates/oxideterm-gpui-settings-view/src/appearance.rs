@@ -25,7 +25,9 @@ const THEME_EDITOR_INLINE_COLOR_INPUT_WIDTH: f32 = 60.0;
 const THEME_EDITOR_INLINE_COLOR_INPUT_HEIGHT: f32 = 20.0;
 const THEME_EDITOR_INLINE_COLOR_INPUT_PADDING_X: f32 = 4.0;
 const BACKGROUND_THUMBNAIL_ASPECT_RATIO: f32 = 16.0 / 9.0;
-const BACKGROUND_GALLERY_COLUMNS: f32 = 4.0;
+const BACKGROUND_GALLERY_COLUMNS: usize = 4;
+pub const BACKGROUND_GALLERY_COMPACT_THRESHOLD: usize = BACKGROUND_GALLERY_COLUMNS * 2;
+pub const BACKGROUND_GALLERY_SCROLL_MAX_HEIGHT: f32 = 236.0;
 pub const SETTINGS_THEME_EDITOR_INPUT_HEIGHT: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -277,7 +279,6 @@ pub fn settings_appearance_theme_preview(
         .w_full()
         .min_w_0()
         .flex_none()
-        .mt(px(tokens.metrics.settings_font_preview_margin_top))
         .rounded(px(tokens.radii.md))
         .border_1()
         .border_color(rgb(ui.border))
@@ -1001,18 +1002,71 @@ pub fn settings_theme_editor_color_cell(
 }
 
 pub fn settings_background_thumbnails_layout(thumbnails: Vec<AnyElement>) -> AnyElement {
-    // GPUI's grid row measurement can overestimate aspect-ratio children from
-    // full container width, so this mirrors Tauri's quarter-width slot manually.
-    let mut layout = div().w_full().flex().flex_row().flex_wrap().gap(px(8.0));
-    for thumbnail in thumbnails {
-        layout = layout.child(
-            div()
-                .w(relative(1.0 / BACKGROUND_GALLERY_COLUMNS))
-                .flex_none()
-                .child(thumbnail),
-        );
+    // Chunk thumbnails into fixed 4-column flex rows with trailing spacers so
+    // gaps never force early wrapping and every row spans 100% width cleanly.
+    let mut rows = div().w_full().min_w_0().flex().flex_col().gap(px(8.0));
+    let mut iter = thumbnails.into_iter().peekable();
+    while iter.peek().is_some() {
+        let mut row = div()
+            .w_full()
+            .min_w_0()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .gap(px(8.0));
+        let mut filled = 0;
+        while filled < BACKGROUND_GALLERY_COLUMNS
+            && let Some(thumbnail) = iter.next()
+        {
+            row = row.child(div().flex_1().min_w_0().child(thumbnail));
+            filled += 1;
+        }
+        while filled < BACKGROUND_GALLERY_COLUMNS {
+            row = row.child(div().flex_1().min_w_0());
+            filled += 1;
+        }
+        rows = rows.child(row);
     }
-    layout.into_any_element()
+    rows.into_any_element()
+}
+
+pub fn settings_background_gallery_tray(
+    tokens: &ThemeTokens,
+    scroll: Option<&gpui::ScrollHandle>,
+    content: AnyElement,
+) -> AnyElement {
+    // Frame the gallery in a recessed tray. When bounded by a scroll handle,
+    // cap height at ~2.35 rows so a partial third row signals scrollability.
+    let tray = div()
+        .w_full()
+        .min_w_0()
+        .rounded(px(tokens.radii.md))
+        .border_1()
+        .border_color(rgba((tokens.ui.border << 8) | 0x99))
+        .bg(rgba((tokens.ui.bg_sunken << 8) | 0x99))
+        .overflow_hidden();
+    if let Some(scroll) = scroll {
+        tray.relative()
+            .child(
+                div()
+                    .id("settings-background-gallery-scroll")
+                    .w_full()
+                    .min_w_0()
+                    .max_h(px(BACKGROUND_GALLERY_SCROLL_MAX_HEIGHT))
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
+                    .p(px(8.0))
+                    .pr(px(12.0))
+                    .child(content),
+            )
+            .child(oxideterm_gpui_ui::scroll::vertical_scrollbar_layer(
+                "settings-background-gallery-scrollbar",
+                scroll,
+            ))
+            .into_any_element()
+    } else {
+        tray.p(px(8.0)).child(content).into_any_element()
+    }
 }
 
 pub fn settings_background_gallery(
