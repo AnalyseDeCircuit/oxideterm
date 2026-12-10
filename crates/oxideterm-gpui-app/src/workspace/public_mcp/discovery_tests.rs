@@ -132,6 +132,9 @@ fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(cx: &mut TestA
             0,
         )
         .unwrap();
+        // Public MCP starts lazily when zero clients are registered, so pair the
+        // ephemeral test server with the workspace delivery pump explicitly.
+        ws.start_public_mcp_delivery_pump(cx);
         (state, server, ws.discovery.clone())
     });
     wait_for(cx, "discovery provider activation", |cx| {

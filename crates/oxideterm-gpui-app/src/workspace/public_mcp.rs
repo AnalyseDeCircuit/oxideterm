@@ -141,6 +141,13 @@ impl WorkspaceApp {
         if !self.public_mcp.is_running() {
             return;
         }
+        self.start_public_mcp_delivery_pump(cx);
+    }
+
+    pub(in crate::workspace::public_mcp) fn start_public_mcp_delivery_pump(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
         let Some((receiver, mut effect_rx)) = self.public_mcp.pending_delivery.take() else {
             return;
         };
