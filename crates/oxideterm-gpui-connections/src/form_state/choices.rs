@@ -171,6 +171,47 @@ pub enum ConnectionTerminalDeleteSequence {
     ControlH,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ConnectionSshTools {
+    #[serde(skip_serializing_if = "is_true")]
+    pub sftp: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub ide: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub port_forwarding: bool,
+    #[serde(skip_serializing_if = "is_true")]
+    pub drill_down: bool,
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
+}
+
+impl Default for ConnectionSshTools {
+    fn default() -> Self {
+        Self {
+            sftp: true,
+            ide: true,
+            port_forwarding: true,
+            drill_down: true,
+        }
+    }
+}
+
+impl ConnectionSshTools {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn disabled_count(&self) -> usize {
+        [self.sftp, self.ide, self.port_forwarding, self.drill_down]
+            .into_iter()
+            .filter(|enabled| !enabled)
+            .count()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ConnectionSftpOnConnectPolicy {
     #[default]

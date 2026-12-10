@@ -55,6 +55,12 @@ impl PublicMcpBackground {
         }
     }
 
+    fn node_allows_forwards(&self, node_id: &NodeId) -> bool {
+        self.node_router
+            .available_node_ssh_tools(node_id)
+            .is_some_and(|tools| tools.port_forwarding)
+    }
+
     pub(super) fn handle_public_mcp_forwards_list(&self, request: DomainRequest) {
         let PublicToolCall::ForwardsList(args) = &request.call else {
             return;
@@ -71,6 +77,9 @@ impl PublicMcpBackground {
         let include_stopped = args.include_stopped.unwrap_or(true);
         let mut forwards = Vec::new();
         for (node_ref, node_id) in targets {
+            if !self.node_allows_forwards(&node_id) {
+                continue;
+            }
             let rules = self.forwarding_service.public_mcp_rules_for_node(&node_id);
             sync_forward_refs(
                 &self.runtime_handles,
@@ -108,6 +117,12 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The node handle is unavailable"));
             return;
         };
+        if !self.node_allows_forwards(&lease.node_id) {
+            request.finish(ToolEnvelope::failed(
+                "Port forwarding is disabled for this SSH node",
+            ));
+            return;
+        }
         let mut rule = forward_rule_from_open_args(args);
         if let Some(description) = args.description.as_ref() {
             rule.description.clone_from(description);
@@ -230,6 +245,12 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The forward handle is unavailable"));
             return;
         };
+        if !self.node_allows_forwards(&record.node_id) {
+            request.finish(ToolEnvelope::failed(
+                "Port forwarding is disabled for this SSH node",
+            ));
+            return;
+        }
         let Some(current) = current_forward_rule(self.forwarding_service.as_ref(), &record) else {
             request.finish(ToolEnvelope::failed("The forward no longer exists"));
             return;
@@ -349,6 +370,12 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The forward handle is unavailable"));
             return;
         };
+        if !self.node_allows_forwards(&record.node_id) {
+            request.finish(ToolEnvelope::failed(
+                "Port forwarding is disabled for this SSH node",
+            ));
+            return;
+        }
         let Some(original_rule) = current_forward_rule(self.forwarding_service.as_ref(), &record)
         else {
             request.finish(ToolEnvelope::failed("The forward no longer exists"));
@@ -591,6 +618,12 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The forward handle is unavailable"));
             return;
         };
+        if !self.node_allows_forwards(&record.node_id) {
+            request.finish(ToolEnvelope::failed(
+                "Port forwarding is disabled for this SSH node",
+            ));
+            return;
+        }
         match self
             .forwarding_service
             .public_mcp_forward_stats(&record.node_id, &record.forward_id)
@@ -610,6 +643,12 @@ impl PublicMcpBackground {
             request.finish(ToolEnvelope::failed("The node handle is unavailable"));
             return;
         };
+        if !self.node_allows_forwards(&lease.node_id) {
+            request.finish(ToolEnvelope::failed(
+                "Port forwarding is disabled for this SSH node",
+            ));
+            return;
+        }
         let service = self.forwarding_service.clone();
         let audit_context = request.audit_context.clone();
         self.forwarding_runtime

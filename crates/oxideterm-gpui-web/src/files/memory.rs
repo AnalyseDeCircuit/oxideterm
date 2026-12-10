@@ -18,15 +18,24 @@ fn bookmark_storage() -> Option<web_sys::Storage> {
 
 pub struct MemoryFs {
     pub files: Files,
+    pub(super) ide_policy: Option<crate::host::SshToolPolicy>,
     pub(super) cached_image: RefCell<Option<(u64, std::sync::Weak<Image>)>>,
 }
 impl MemoryFs {
     pub fn new(files: Files) -> Self {
         Self {
             files,
+            ide_policy: None,
             cached_image: Default::default(),
         }
     }
+    pub(super) fn for_ide(files: Files, policy: crate::host::SshToolPolicy) -> Self {
+        Self {
+            ide_policy: Some(policy),
+            ..Self::new(files)
+        }
+    }
+
     pub fn bytes(&self, p: &str) -> Result<Vec<u8>, String> {
         self.files
             .borrow()

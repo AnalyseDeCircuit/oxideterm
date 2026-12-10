@@ -251,7 +251,10 @@ impl CatalogView {
                         )
                         .when_some(
                             selected_tunnels.filter(|ids| {
-                                ids.iter().any(|id| !self.ssh_tunnel_status(id).can_stop())
+                                ids.iter().any(|id| {
+                                    !self.ssh_tunnel_status(id).can_stop()
+                                        && !self.is_tunnel_policy_disabled(id)
+                                })
                             }),
                             |actions, ids| {
                                 actions.child(self.render_session_manager_button(

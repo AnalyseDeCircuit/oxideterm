@@ -44,9 +44,17 @@ pub struct CanvasFrameInput {
 pub struct CanvasTopologyFrame {
     pub snapshot: ConnectionTopologySnapshot,
     pub host_meta: HashMap<String, CanvasHostMeta>,
-    pub session_tools: HashSet<String>,
+    pub ssh_tools: HashMap<String, CanvasNodeTools>,
     pub pool_entries: Vec<CanvasPoolEntry>,
     pub telemetry: LocalGatewayTelemetry,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CanvasNodeTools {
+    pub sftp: bool,
+    pub ide: bool,
+    pub port_forwarding: bool,
+    pub drill_down: bool,
 }
 
 pub struct CanvasPoolEntry {

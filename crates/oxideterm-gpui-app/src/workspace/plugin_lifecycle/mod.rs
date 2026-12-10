@@ -389,6 +389,7 @@ impl WorkspaceApp {
                 // Apply through the Workspace owner so saved connections,
                 // tombstones, and cloud-sync dirty state advance together.
                 self.connection_store = store;
+                self.sync_saved_ssh_tools(cx);
                 self.queue_cloud_sync_dirty_refresh(cx);
                 plugin_runtime::PluginResponse::ok(request_id, json!(outcome.result))
             }
@@ -420,6 +421,7 @@ impl WorkspaceApp {
         };
 
         self.connection_store = core.store;
+        self.sync_saved_ssh_tools(cx);
         let (sidecars, _) = self.import_oxide_sidecars(
             core.envelope,
             crate::workspace::session_manager::OxideSidecarOptions {

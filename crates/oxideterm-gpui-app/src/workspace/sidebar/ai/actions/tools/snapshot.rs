@@ -58,6 +58,7 @@ impl WorkspaceApp {
             let resolved_connection = self.node_router.resolve_connection_now(node_id).ok();
             let sftp_session_id = resolved_connection
                 .as_ref()
+                .filter(|_| self.node_allows_sftp(node_id))
                 .and_then(|resolved| resolved.sftp_session_id.clone());
             targets.push(AiTargetCapture::SshNode {
                 target: AiSshNodeTargetInput {
@@ -75,7 +76,11 @@ impl WorkspaceApp {
             });
         }
 
-        for node_id in self.sftp_tab_nodes.values() {
+        for node_id in self
+            .sftp_tab_nodes
+            .values()
+            .filter(|id| self.node_allows_sftp(id))
+        {
             let Some(node) = self.ssh_nodes.get(node_id) else {
                 continue;
             };
@@ -96,6 +101,9 @@ impl WorkspaceApp {
         }
 
         for ide_target in self.ide_workspace.read(cx).target_snapshots(cx) {
+            if !self.node_allows_ide(&ide_target.node_id) {
+                continue;
+            }
             let Some(node) = self.ssh_nodes.get(&ide_target.node_id) else {
                 continue;
             };
@@ -690,6 +698,11 @@ impl WorkspaceApp {
                     raw_handle_id,
                     operation.capability(),
                 )?;
+                if !self.node_allows_ide(&node_id) {
+                    return Err(oxideterm_ai::RuntimeValidationError::new(
+                        oxideterm_ai::RuntimeValidationFailure::OwnerClosed,
+                    ));
+                }
                 let fs = self
                     .ide_workspace
                     .read(cx)
@@ -712,6 +725,11 @@ impl WorkspaceApp {
                     raw_handle_id,
                     operation.capability(),
                 )?;
+                if !self.node_allows_sftp(&owner.node_id) {
+                    return Err(oxideterm_ai::RuntimeValidationError::new(
+                        oxideterm_ai::RuntimeValidationFailure::OwnerClosed,
+                    ));
+                }
                 Ok((operation, AiLiveFileOwner::Sftp(owner)))
             }
         })();
@@ -1300,6 +1318,19 @@ impl WorkspaceApp {
             Ok(surface) => surface,
             Err(result) => return *result,
         };
+        let allowed = match &planned {
+            AiAppSurface::Sftp(node) => self.node_allows_sftp(node),
+            AiAppSurface::Ide(node) => self.node_allows_ide(node),
+            _ => true,
+        };
+        if !allowed {
+            return snapshot.fail(
+                "Application surface is unavailable.",
+                "runtime_owner_closed",
+                "This SSH profile has disabled the selected tool.",
+                "write",
+            );
+        }
         match &planned {
             AiAppSurface::LocalTerminal(_) => {
                 if let Err(error) = self.create_agent_local_terminal_tab(window, cx) {

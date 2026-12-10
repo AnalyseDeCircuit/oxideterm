@@ -471,6 +471,7 @@ mod tests {
             upstream_proxy: SavedUpstreamProxyPolicy::UseGlobal,
             proxy_command: None,
             options: ConnectionOptions {
+                ssh_tools: Default::default(),
                 totp_credential_id: None,
                 connect_timeout_seconds: Some(120),
                 keep_alive_interval: 30,
@@ -2821,6 +2822,7 @@ mod tests {
         let mut source = temp_store("forward-op-source");
         let mut source_connection = saved_connection("conn-1", "Prod");
         source_connection.options.connect_timeout_seconds = Some(imported_connect_timeout_seconds);
+        source_connection.options.ssh_tools.ide = false;
         source
             .upsert_imported_connection(source_connection)
             .unwrap();
@@ -2846,9 +2848,11 @@ mod tests {
         )
         .unwrap();
 
+        let mut existing_connection = saved_connection("existing", "Prod");
+        existing_connection.options.ssh_tools.sftp = false;
         let mut replace_target = temp_store("forward-op-replace");
         replace_target
-            .upsert_imported_connection(saved_connection("existing", "Prod"))
+            .upsert_imported_connection(existing_connection.clone())
             .unwrap();
         let replaced = apply_oxide_import(
             &mut replace_target,
@@ -2862,9 +2866,15 @@ mod tests {
             vec!["existing".to_string()]
         );
         assert!(replaced.forward_merge_owner_ids.is_empty());
+        assert_eq!(
+            replace_target.get("existing").unwrap().options.ssh_tools,
+            crate::ConnectionSshTools {
+                ide: false,
+                ..Default::default()
+            }
+        );
 
         let mut merge_target = temp_store("forward-op-merge");
-        let mut existing_connection = saved_connection("existing", "Prod");
         existing_connection.options.connect_timeout_seconds =
             Some(existing_connect_timeout_seconds);
         merge_target
@@ -2879,6 +2889,14 @@ mod tests {
         .unwrap();
         assert_eq!(merged.forward_merge_owner_ids, vec!["existing".to_string()]);
         assert!(merged.forward_replace_owner_ids.is_empty());
+        assert_eq!(
+            merge_target.get("existing").unwrap().options.ssh_tools,
+            crate::ConnectionSshTools {
+                sftp: false,
+                ide: false,
+                ..Default::default()
+            }
+        );
         assert_eq!(
             merge_target
                 .get("existing")

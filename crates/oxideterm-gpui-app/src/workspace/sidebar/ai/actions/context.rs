@@ -175,9 +175,11 @@ impl WorkspaceApp {
         let active_ide_tab = self
             .active_content_tab(cx)
             .and_then(|tab| (tab.kind == TabKind::Ide).then_some(tab.id));
-        self.ide_workspace
-            .read(cx)
-            .ai_context_snapshot(active_ide_tab, cx)
+        self.ide_workspace.read(cx).ai_context_snapshot(
+            active_ide_tab,
+            |node| self.node_allows_ide(node),
+            cx,
+        )
     }
 
     pub(in crate::workspace) fn ai_active_sftp_context(
@@ -186,6 +188,9 @@ impl WorkspaceApp {
     ) -> Option<(NodeId, String, Vec<String>)> {
         let tab_id = self.active_content_tab_id(cx)?;
         let node_id = self.sftp_tab_nodes.get(&tab_id)?.clone();
+        if !self.node_allows_sftp(&node_id) {
+            return None;
+        }
         let _scope = self.enter_sftp_surface(crate::workspace::sftp::SftpSurfaceId::Tab(tab_id));
         let sftp = self.sftp_view().read(cx);
         let remote_path = sftp.current_remote_path().trim().to_string();

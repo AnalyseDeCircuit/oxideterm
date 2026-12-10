@@ -8305,7 +8305,7 @@ impl ConnectionFormView {
         })
     }
 
-    fn render_sftp_on_connect_select(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sftp_on_connect_select(&self, disabled: bool, cx: &mut Context<Self>) -> AnyElement {
         let policy = self
             .connection_form_state(cx)
             .form
@@ -8325,10 +8325,70 @@ impl ConnectionFormView {
                 NewConnectionSelect::SftpOnConnect,
                 self.sftp_on_connect_label(policy),
                 false,
-                false,
+                disabled,
                 cx,
             ),
         )
+    }
+
+    fn render_ssh_tools_section(
+        &self,
+        ssh_tools: crate::form_model::ConnectionSshTools,
+        single_channel_mode: bool,
+        include_drill_down: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(self.render_connection_switch_row_with_help(
+                "new-connection-tool-sftp-help",
+                "new-connection-tool-sftp",
+                "ssh.form.tool_sftp",
+                "ssh.form.tool_sftp_hint",
+                ssh_tools.sftp,
+                false,
+                |form| form.ssh_tools.sftp = !form.ssh_tools.sftp,
+                cx,
+            ))
+            .child(self.form_hairline())
+            .child(self.render_connection_switch_row_with_help(
+                "new-connection-tool-ide-help",
+                "new-connection-tool-ide",
+                "ssh.form.tool_ide",
+                "ssh.form.tool_ide_hint",
+                ssh_tools.ide,
+                false,
+                |form| form.ssh_tools.ide = !form.ssh_tools.ide,
+                cx,
+            ))
+            .child(self.form_hairline())
+            .child(self.render_connection_switch_row_with_help(
+                "new-connection-tool-port-forwarding-help",
+                "new-connection-tool-port-forwarding",
+                "ssh.form.tool_port_forwarding",
+                "ssh.form.tool_port_forwarding_hint",
+                ssh_tools.port_forwarding && !single_channel_mode,
+                single_channel_mode,
+                |form| form.ssh_tools.port_forwarding = !form.ssh_tools.port_forwarding,
+                cx,
+            ))
+            .when(include_drill_down, |content| {
+                content.child(self.form_hairline()).child(
+                    self.render_connection_switch_row_with_help(
+                        "new-connection-tool-drill-down-help",
+                        "new-connection-tool-drill-down",
+                        "ssh.form.tool_drill_down",
+                        "ssh.form.tool_drill_down_hint",
+                        ssh_tools.drill_down,
+                        false,
+                        |form| form.ssh_tools.drill_down = !form.ssh_tools.drill_down,
+                        cx,
+                    ),
+                )
+            })
+            .into_any_element()
     }
 
     pub(super) fn render_connection_ssh_options(
@@ -8338,8 +8398,21 @@ impl ConnectionFormView {
         content_width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let ssh_tools = self
+            .connection_form_state(cx)
+            .form
+            .as_ref()
+            .map(|form| form.ssh_tools)
+            .unwrap_or_default();
         if self.environment.browser.is_some() {
-            return self.render_sftp_on_connect_select(cx);
+            return div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(self.render_ssh_tools_section(ssh_tools, false, false, cx))
+                .child(self.form_hairline())
+                .child(self.render_sftp_on_connect_select(!ssh_tools.sftp, cx))
+                .into_any_element();
         }
         let guomi_preset = self.capabilities.guomi_preset.clone();
         let has_guomi_preset = !guomi_preset.is_default();
@@ -8663,7 +8736,14 @@ impl ConnectionFormView {
                 cx,
             ))
             .child(self.form_hairline())
-            .child(self.render_sftp_on_connect_select(cx))
+            .child(self.render_ssh_tools_section(
+                ssh_tools,
+                ssh_channel_strategy.requires_dedicated_consumers(),
+                true,
+                cx,
+            ))
+            .child(self.form_hairline())
+            .child(self.render_sftp_on_connect_select(!ssh_tools.sftp, cx))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
                 "new-connection-agent-forwarding-help",

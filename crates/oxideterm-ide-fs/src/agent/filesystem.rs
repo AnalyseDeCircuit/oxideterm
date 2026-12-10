@@ -829,7 +829,10 @@ impl NodeAgentIdeFileSystem {
         &self,
         node_id: &NodeId,
     ) -> Result<ResolvedConnection, RouteError> {
-        if let Some(scope) = &self.scope { return scope.acquire(node_id).await; }
+        crate::node_sftp::check_node_ide_policy(&self.router, node_id)?;
+        if let Some(scope) = &self.scope {
+            return scope.acquire(node_id).await;
+        }
         let session = self.ide_session_for_node(node_id);
         session.acquire_connection().await
     }

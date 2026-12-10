@@ -287,6 +287,7 @@ pub fn build_ssh_config(
     });
     form.confirm_login_credential_endpoints();
     let config = SshConfig {
+        ssh_tools: form.ssh_tools,
         discovery_origin,
         totp: store.totp_binding(form.totp_credential_id.as_deref()),
         host: host.clone(),
@@ -574,6 +575,7 @@ pub fn form_from_runtime_config(
     form.agent_forwarding_socket = config.agent_forwarding_socket.clone();
     form.legacy_ssh_compatibility = config.legacy_ssh_compatibility;
     form.ssh_channel_strategy = config.ssh_channel_strategy;
+    form.ssh_tools = config.ssh_tools;
     form.connect_timeout_seconds = config.timeout_secs;
     form.connect_timeout_seconds_text = config.timeout_secs.to_string();
     form.keep_alive_interval_seconds = config.keep_alive_interval_secs;

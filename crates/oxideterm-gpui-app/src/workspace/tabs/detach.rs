@@ -1489,8 +1489,14 @@ impl WorkspaceApp {
         let mut terminals = Vec::new();
         if let Some(ssh) = self.ssh_node_menu_for_tab(id, cx) {
             actions.extend([NewTerminal, Disconnect]);
-            if self.node_allows_session_tools(&ssh.node_id) {
-                actions.extend([Sftp, Ide, Forwards]);
+            if self.node_allows_sftp(&ssh.node_id) {
+                actions.push(Sftp);
+            }
+            if self.node_allows_ide(&ssh.node_id) {
+                actions.push(Ide);
+            }
+            if self.node_allows_port_forwarding(&ssh.node_id) {
+                actions.push(Forwards);
             }
             if self.node_allows_drill_down(&ssh.node_id) {
                 actions.push(DrillIn);
@@ -1561,16 +1567,24 @@ impl WorkspaceApp {
                         );
                     }
                     Sftp => {
-                        self.open_sftp_tab(node, w, cx);
+                        if self.node_allows_sftp(&node) {
+                            self.open_sftp_tab(node, w, cx);
+                        }
                     }
                     Ide => {
-                        self.open_ide_folder_picker_tab(node, w, cx);
+                        if self.node_allows_ide(&node) {
+                            self.open_ide_folder_picker_tab(node, w, cx);
+                        }
                     }
                     Forwards => {
-                        self.open_forwards_tab(node, w, cx);
+                        if self.node_allows_port_forwarding(&node) {
+                            self.open_forwards_tab(node, w, cx);
+                        }
                     }
                     DrillIn => {
-                        self.open_drill_down_form(node, w, cx);
+                        if self.node_allows_drill_down(&node) {
+                            self.open_drill_down_form(node, w, cx);
+                        }
                     }
                     Disconnect => {
                         self.request_disconnect_ssh_node(&node, w, cx);

@@ -489,7 +489,7 @@ impl WorkspaceApp {
                     window,
                     cx,
                 );
-                if open_sftp_on_connect_override {
+                if open_sftp_on_connect_override && conn.options.ssh_tools.sftp {
                     self.connections
                         .flow
                         .update(cx, |flow, cx| flow.enable_prompt_sftp(cx));
@@ -714,6 +714,7 @@ impl WorkspaceApp {
         use oxideterm_gpui_connections::submission::AfterSshEdit;
         self.sync_saved_connection_node_title(&id);
         self.sync_saved_connection_x11_forwarding(&id);
+        self.sync_saved_ssh_tools(cx);
         self.apply_saved_connection_terminal_preferences(&id, cx);
         match next {
             AfterSshEdit::Reconnect {

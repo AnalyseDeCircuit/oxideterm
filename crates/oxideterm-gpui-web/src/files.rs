@@ -81,6 +81,16 @@ impl Workspace {
             self.open_page(TabKind::FileManager, "sidebar.panels.files", cx);
         }
     }
+    pub(crate) fn sftp_tab_allowed(&self, tab: TabId, cx: &App) -> bool {
+        self.files
+            .as_ref()
+            .and_then(|files| files.sftp_pages.get(&tab))
+            .is_some_and(|page| {
+                let target = &page.read(cx).target;
+                target.profile.is_some() || self.node_allows_sftp(&target.id)
+            })
+    }
+
     pub fn open_node_sftp(&mut self, id: &str, cx: &mut Context<Self>) {
         self.remember_file_terminal(cx);
         let profile = self
@@ -100,6 +110,14 @@ impl Workspace {
     }
 
     pub fn open_sftp_target(&mut self, target: SftpTarget, cx: &mut Context<Self>) {
+        let policy = if target.profile.is_none() {
+            if !self.node_allows_sftp(&target.id) {
+                return;
+            }
+            Some(self.ssh_tool_policy(&target.id))
+        } else {
+            None
+        };
         let Some(f) = &mut self.files else {
             self.notice("remote_desktop.capability_unsupported", cx);
             return;
@@ -131,6 +149,7 @@ impl Workspace {
                 sftp::Browser::new(
                     &f.drives,
                     target,
+                    policy,
                     oxideterm_gpui_sftp::SftpSurfaceId::Tab(id),
                     title,
                     self.tokens,

@@ -64,6 +64,7 @@ struct ConnectionFormModalSnapshot {
     x11_enabled: bool,
     single_channel_mode: bool,
     dedicated_new_terminal_connection: bool,
+    ssh_tools: crate::form_model::ConnectionSshTools,
     open_sftp_on_connect: bool,
     appearance_customized: bool,
     ssh_algorithms_custom_count: usize,
@@ -161,8 +162,10 @@ impl ConnectionFormModalSnapshot {
             x11_enabled: form.x11_forwarding.enabled,
             single_channel_mode: form.ssh_channel_strategy.requires_dedicated_consumers(),
             dedicated_new_terminal_connection: form.dedicated_new_terminal_connection,
-            open_sftp_on_connect: form.sftp_on_connect_policy
-                == crate::form_model::ConnectionSftpOnConnectPolicy::Enabled,
+            ssh_tools: form.ssh_tools,
+            open_sftp_on_connect: form.ssh_tools.sftp
+                && form.sftp_on_connect_policy
+                    == crate::form_model::ConnectionSftpOnConnectPolicy::Enabled,
             appearance_customized: !form.icon.trim().is_empty()
                 || !form.color.trim().is_empty()
                 || !form.icon_background_color.trim().is_empty(),
@@ -1624,6 +1627,16 @@ impl ConnectionFormView {
                                     }
                                     if form.open_sftp_on_connect {
                                         security_parts.push("SFTP".to_string());
+                                    }
+                                    if form.ssh_tools.disabled_count() > 0 {
+                                        security_parts.push(
+                                            self.i18n
+                                                .t("ssh.form.ssh_tools_disabled_count")
+                                                .replace(
+                                                    "{{count}}",
+                                                    &form.ssh_tools.disabled_count().to_string(),
+                                                ),
+                                        );
                                     }
                                     if form.legacy_ssh_compatibility {
                                         security_parts

@@ -76,6 +76,10 @@ pub enum NodeOrigin {
     },
     DrillDown {
         timestamp: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved_connection_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        saved_prefix_count: Option<usize>,
     },
     #[default]
     Direct,
@@ -119,6 +123,18 @@ impl NodeOrigin {
                 saved_connection_id,
             } => Some(saved_connection_id),
             Self::AutoRoute { .. } | Self::DrillDown { .. } | Self::Direct => None,
+        }
+    }
+
+    /// Profile settings apply to targets only, including saved drill-down targets.
+    /// Keep this separate from routing and forwarding ownership.
+    pub fn ssh_tools_profile_id(&self) -> Option<&str> {
+        match self {
+            Self::DrillDown {
+                saved_connection_id,
+                ..
+            } => saved_connection_id.as_deref(),
+            _ => self.saved_target_id(),
         }
     }
 }
@@ -328,6 +344,7 @@ pub struct NodeRuntimeSnapshot {
 /// Node metadata projection that never retains authentication or endpoint tokens.
 #[derive(Clone, Debug)]
 pub struct NodeMetadataSnapshot {
+    pub ssh_tools: oxideterm_connections::ConnectionSshTools,
     pub id: NodeId,
     pub parent_id: Option<NodeId>,
     pub children_ids: Vec<NodeId>,

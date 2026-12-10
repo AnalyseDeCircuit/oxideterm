@@ -61,8 +61,12 @@ impl WorkspaceApp {
                     "idle" | "link-down" => "disconnected",
                     state => state,
                 };
+                let allows_forwards = node["id"].as_str().is_some_and(|id| {
+                    self.node_allows_port_forwarding(&oxideterm_ssh::NodeId::new(id))
+                });
                 let forwards = node["connectionId"]
                     .as_str()
+                    .filter(|_| allows_forwards)
                     .and_then(|id| self.forwarding_service.registry().get(id))
                     .map(|manager| {
                         manager
@@ -149,13 +153,13 @@ impl WorkspaceApp {
             },
             WorkspaceDestination::Sftp { node_id } => {
                 let node_id = oxideterm_ssh::NodeId::new(node_id);
-                if self.node_router.contains_node(&node_id) {
+                if self.node_allows_sftp(&node_id) {
                     self.open_sftp_tab(node_id, window, cx);
                 }
             }
             WorkspaceDestination::Forwards { node_id } => {
                 let node_id = oxideterm_ssh::NodeId::new(node_id);
-                if self.node_router.contains_node(&node_id) {
+                if self.node_allows_port_forwarding(&node_id) {
                     self.open_forwards_tab(node_id, window, cx);
                 }
             }

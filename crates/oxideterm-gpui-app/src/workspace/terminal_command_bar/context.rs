@@ -472,36 +472,45 @@ impl WorkspaceApp {
                 ));
             }
             Some(CurrentDirectoryScope::SshNode(node_id)) => {
-                trailing.push(self.render_terminal_cwd_context_action(
-                    LucideIcon::Cloud,
-                    self.i18n.t("terminal.cwd.open_sftp"),
-                    {
-                        let node_id = NodeId::new(node_id.clone());
-                        let path = path.clone();
-                        move |this, _event, window, cx| {
-                            this.open_terminal_cwd_path_in_sftp(
-                                node_id.clone(),
-                                path.clone(),
-                                window,
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }
-                    },
-                    cx,
-                ));
-                trailing.push(self.render_terminal_cwd_context_action(
-                    LucideIcon::FileCode,
-                    self.i18n.t("terminal.cwd.open_ide"),
-                    {
-                        let node_id = NodeId::new(node_id);
-                        move |this, _event, _window, cx| {
-                            this.open_terminal_cwd_path_in_ide(node_id.clone(), path.clone(), cx);
-                            cx.stop_propagation();
-                        }
-                    },
-                    cx,
-                ));
+                let target_node = NodeId::new(node_id.clone());
+                if self.node_allows_sftp(&target_node) {
+                    trailing.push(self.render_terminal_cwd_context_action(
+                        LucideIcon::Cloud,
+                        self.i18n.t("terminal.cwd.open_sftp"),
+                        {
+                            let node_id = target_node.clone();
+                            let path = path.clone();
+                            move |this, _event, window, cx| {
+                                this.open_terminal_cwd_path_in_sftp(
+                                    node_id.clone(),
+                                    path.clone(),
+                                    window,
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            }
+                        },
+                        cx,
+                    ));
+                }
+                if self.node_allows_ide(&target_node) {
+                    trailing.push(self.render_terminal_cwd_context_action(
+                        LucideIcon::FileCode,
+                        self.i18n.t("terminal.cwd.open_ide"),
+                        {
+                            let node_id = target_node;
+                            move |this, _event, _window, cx| {
+                                this.open_terminal_cwd_path_in_ide(
+                                    node_id.clone(),
+                                    path.clone(),
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            }
+                        },
+                        cx,
+                    ));
+                }
             }
             None => {}
         }

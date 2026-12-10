@@ -240,6 +240,8 @@ mod tests {
                     auth: crate::AuthMethod::Agent,
                     ..SshConfig::default()
                 },
+                None,
+                0,
             )
             .unwrap();
 

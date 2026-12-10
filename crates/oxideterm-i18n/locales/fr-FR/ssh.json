@@ -226,7 +226,16 @@
       "open_sftp_on_connect_inherit": "Utiliser le réglage global",
       "open_sftp_on_connect_always": "Toujours",
       "open_sftp_on_connect_never": "Jamais",
-      "open_sftp_on_connect_hint": "Ouvre l'explorateur SFTP lorsqu'un terminal de cette connexion est ouvert. Ctrl-clic sur « Connexion » ou « Nouveau terminal » pour le forcer une fois."
+      "open_sftp_on_connect_hint": "Ouvre l'explorateur SFTP lorsqu'un terminal de cette connexion est ouvert. Ctrl-clic sur « Connexion » ou « Nouveau terminal » pour le forcer une fois.",
+      "tool_sftp": "Activer le navigateur de fichiers SFTP",
+      "tool_sftp_hint": "Autorise l'ouverture du panneau SFTP, du navigateur latéral et du glisser-déposer de fichiers pour cet hôte. N'affecte pas l'IDE ni les fonctions internes du shell.",
+      "tool_ide": "Activer l'IDE distant",
+      "tool_ide_hint": "Autorise l'ouverture de l'éditeur de code distant intégré pour cet hôte.",
+      "tool_port_forwarding": "Activer la redirection de ports",
+      "tool_port_forwarding_hint": "Autorise les redirections de ports gérées par l'utilisateur et les tunnels SSH enregistrés pour cet hôte. Les hôtes rebond et les tunnels de bureau à distance ne sont pas affectés.",
+      "tool_drill_down": "Autoriser le saut vers le prochain hôte",
+      "tool_drill_down_hint": "Autorise l'ouverture interactive d'un saut suivant depuis ce nœud actif. Les chaînes de rebond statiques d'autres connexions ne sont pas affectées.",
+      "ssh_tools_disabled_count": "{{count}} outils désactivés"
     },
     "auth": {
       "password": "Mot de passe",

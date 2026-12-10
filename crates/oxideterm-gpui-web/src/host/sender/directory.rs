@@ -181,8 +181,13 @@ impl WebSender {
                 }
                 Action::Copy => cx.write_to_clipboard(ClipboardItem::new_string(path)),
                 Action::Files if origin.node == "local" => h.open_file_manager_at(Some(path), cx),
-                Action::Files => h.present_files_at(&origin.node, Some(path), cx),
-                Action::Ide => h.open_node_ide_at(&origin.node, Some(&path), w, cx),
+                Action::Files if h.node_allows_sftp(&origin.node) => {
+                    h.present_files_at(&origin.node, Some(path), cx)
+                }
+                Action::Ide if h.node_allows_ide(&origin.node) => {
+                    h.open_node_ide_at(&origin.node, Some(&path), w, cx)
+                }
+                Action::Files | Action::Ide => return false,
             }
             true
         }) else {

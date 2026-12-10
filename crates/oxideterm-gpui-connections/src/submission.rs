@@ -416,6 +416,7 @@ impl ConnectionFlowEntity {
             }
             SshConnectionIntent::DrillDown {
                 parent_id,
+                saved_prefix_count: prefix_count,
                 saved_connection_id: Some(connection.id.clone()),
                 terminal_options: SshTerminalConnectionOptions {
                     origin,
@@ -424,6 +425,7 @@ impl ConnectionFlowEntity {
                         .options
                         .dedicated_new_terminal_connection,
                     sftp_on_connect_policy: connection.options.sftp_on_connect_policy(),
+                    ssh_tools: connection.options.ssh_tools,
                     ssh_channel_strategy: connection.options.ssh_channel_strategy,
                 },
             }
@@ -1316,6 +1318,7 @@ fn plan_form_submission(
             FormSubmission::Connect(match parent {
                 Some(parent_id) => SshConnectionIntent::DrillDown {
                     parent_id,
+                    saved_prefix_count: 0,
                     saved_connection_id: None,
                     terminal_options,
                 },

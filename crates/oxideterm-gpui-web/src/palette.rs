@@ -795,7 +795,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match action {
-            PaletteAction::Command(a) => self.action(a, w, cx),
+            PaletteAction::Command(a) if self.action_available(a, cx) => self.action(a, w, cx),
+            PaletteAction::Command(_) => {}
             PaletteAction::SelectScope(scope) => self.select_scope(scope, w, cx),
             PaletteAction::OpenDeviceFolder => self.pick_device_project(w, cx),
             PaletteAction::ToggleFullscreen => w.toggle_fullscreen(),

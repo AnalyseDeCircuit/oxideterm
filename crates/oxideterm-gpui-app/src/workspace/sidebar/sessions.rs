@@ -2006,7 +2006,12 @@ impl WorkspaceApp {
         // Owning a saved connection swaps "save as connection" for the
         // port-forwarding row, so it changes the option stack height.
         row.saved_connection_id.hash(&mut hasher);
-        self.node_allows_session_tools(&row.node_id)
+        (
+            self.node_allows_sftp(&row.node_id),
+            self.node_allows_ide(&row.node_id),
+            self.node_allows_port_forwarding(&row.node_id),
+            self.node_allows_drill_down(&row.node_id),
+        )
             .hash(&mut hasher);
         self.can_save_runtime_node_as_connection(&row.node_id, row.saved_connection_id.as_deref())
             .hash(&mut hasher);
@@ -2348,8 +2353,7 @@ impl WorkspaceApp {
                     variant: SessionActionVariant::Primary,
                     listener: Box::new(listener),
                 });
-                let show_tools = self.node_allows_session_tools(node_id);
-                if show_tools {
+                if self.node_allows_sftp(node_id) {
                     let listener = cx.listener({
                         let node_id = node_id.clone();
                         move |this, _event, window, cx| {
@@ -2364,6 +2368,8 @@ impl WorkspaceApp {
                         variant: SessionActionVariant::Primary,
                         listener: Box::new(listener),
                     });
+                }
+                if self.node_allows_ide(node_id) {
                     let listener = cx.listener({
                         let node_id = node_id.clone();
                         move |this, _event, window, cx| {
@@ -2378,6 +2384,8 @@ impl WorkspaceApp {
                         variant: SessionActionVariant::Primary,
                         listener: Box::new(listener),
                     });
+                }
+                if self.node_allows_port_forwarding(node_id) {
                     let listener = cx.listener({
                         let node_id = node_id.clone();
                         move |this, _event, window, cx| {
@@ -2460,6 +2468,7 @@ impl WorkspaceApp {
         }
 
         if saved_connection_id.is_some()
+            && self.node_allows_port_forwarding(node_id)
             && self
                 .node_router
                 .runtime_store()

@@ -490,19 +490,23 @@ impl IdeWorkspaceEntity {
     pub(super) fn ai_context_snapshot(
         &self,
         active_tab_id: Option<TabId>,
+        allows_ide: impl Fn(&NodeId) -> bool,
         cx: &App,
     ) -> Option<IdeAiContextSnapshot> {
         if let Some(active_tab_id) = active_tab_id
             && let Some(snapshot) = self
                 .surfaces_by_tab
                 .get(&active_tab_id.0)
+                .filter(|entry| allows_ide(&entry.node_id))
                 .and_then(|entry| entry.surface.read(cx).ai_context_snapshot())
         {
             return Some(snapshot);
         }
         self.surfaces_by_tab
             .iter()
-            .filter(|(tab_id, _)| Some(TabId(**tab_id)) != active_tab_id)
+            .filter(|(tab_id, entry)| {
+                Some(TabId(**tab_id)) != active_tab_id && allows_ide(&entry.node_id)
+            })
             .find_map(|(_, entry)| entry.surface.read(cx).ai_context_snapshot())
     }
 
@@ -647,7 +651,7 @@ impl WorkspaceApp {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_allows_session_tools(&node_id) {
+        if !self.node_allows_ide(&node_id) {
             return;
         }
         let initial_path = self
@@ -756,7 +760,7 @@ impl WorkspaceApp {
         access: Option<oxideterm_ide_fs::RemoteAccess>,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_allows_session_tools(&node_id) {
+        if !self.node_allows_ide(&node_id) {
             return;
         }
         let node_title = self
@@ -856,7 +860,7 @@ impl WorkspaceApp {
             return IdeReconnectRestoreStatus::Skipped;
         };
         let target_node_id = NodeId::new(ide_snapshot.connection_id.clone());
-        if !self.ssh_nodes.contains_key(&target_node_id) {
+        if !self.ssh_nodes.contains_key(&target_node_id) || !self.node_allows_ide(&target_node_id) {
             return IdeReconnectRestoreStatus::Skipped;
         }
         // Tauri's reconnect phase restores the IDE after SFTP has been brought
@@ -879,6 +883,9 @@ impl WorkspaceApp {
         snapshot_at: Option<SystemTime>,
         cx: &mut Context<Self>,
     ) -> IdeReconnectRestoreStatus {
+        if !self.node_allows_ide(&target_node_id) {
+            return IdeReconnectRestoreStatus::Skipped;
+        }
         let node_title = self
             .ssh_nodes
             .get(&target_node_id)
