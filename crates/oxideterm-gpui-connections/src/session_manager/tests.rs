@@ -1,11 +1,19 @@
 use super::*;
 use chrono::Utc;
 use oxideterm_connections::{
-    AuthType, ConnectionInfo, ConnectionStore, SaveRemoteDesktopProfileRequest,
-    SaveTelnetProfileRequest, SavedAuth, SavedConnection, SavedUpstreamProxyPolicy, SecretString,
-    SshConfigHost,
+    AuthType, ConnectionInfo, ConnectionStore, ConnectionTerminalOptions, EtIpFamily, FtpProfile,
+    FtpSecurity, MoshIpFamily, MoshPredictionMode, MoshUdpPortSelection, SaveBleProfileRequest,
+    SaveContainerProfileRequest, SaveEtProfileRequest, SaveFtpProfileRequest,
+    SaveLocalTerminalProfileRequest, SaveMoshProfileRequest, SaveRemoteDesktopProfileRequest,
+    SaveSerialProfileRequest, SaveStandaloneSftpProfileRequest, SaveTelnetProfileRequest,
+    SavedAuth, SavedConnection, SavedUpstreamProxyPolicy, SecretString, SshAlgorithmPreferences,
+    SshConfigHost, StandaloneSftpTransferMode,
 };
+use oxideterm_i18n::{I18n, Locale};
+use oxideterm_settings::PersistedSettings;
+use oxideterm_ssh::{KnownHostEntry, KnownHostsSnapshot};
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 #[test]
 fn portable_catalog_groups_keep_profiles_when_moved_renamed_or_deleted() {
@@ -740,63 +748,503 @@ fn session_targets_in_group_returns_nested_members_of_every_openable_type() {
     use SessionManagerOpenTarget as Open;
     let directory = tempfile::tempdir().unwrap();
     let store_path = directory.path().join("connections.json");
-    // Saved connections ride the persisted store format; other profile types go
-    // through their upsert requests so fixture fields stay compiler-checked.
+    // Saved connections and plugin profiles ride the persisted store format;
+    // other profile types go through their upsert requests so fixture fields
+    // stay compiler-checked.
     std::fs::write(
         &store_path,
         br#"{"connections":[
-            {"id":"edge-1","name":"Edge","host":"edge.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Production","created_at":"2026-01-01T00:00:00Z"},
-            {"id":"core-1","name":"Core","host":"core.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Production/Core","created_at":"2026-01-01T00:00:00Z"},
-            {"id":"sibling-1","name":"Sibling","host":"sibling.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Production-Backup","created_at":"2026-01-01T00:00:00Z"},
-            {"id":"free-1","name":"Free","host":"free.test","port":22,"username":"ops","auth":{"type":"agent"},"created_at":"2026-01-01T00:00:00Z"}
+            {"id":"ssh-core","name":"Core SSH","host":"core.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Production","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-nested","name":"Nested SSH","host":"nested.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Production/Core","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-sibling","name":"Sibling SSH","host":"sibling.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Production-Backup","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-free","name":"Free SSH","host":"free.test","port":22,"username":"ops","auth":{"type":"agent"},"created_at":"2026-01-01T00:00:00Z"}
+        ],
+        "plugin_profiles":[
+            {"id":"plugin-1","plugin_id":"hosts","type_id":"session","name":"Production Plugin","group":"Production","config":{},"credential_refs":{},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
         ]}"#,
     )
     .unwrap();
     let mut store = ConnectionStore::load(&store_path).unwrap();
     store
+        .upsert_serial_profile(SaveSerialProfileRequest {
+            id: Some("serial-1".into()),
+            name: "Production Console".into(),
+            group: Some("Production".into()),
+            port_path: "/dev/ttyUSB0".into(),
+            ..SaveSerialProfileRequest::default()
+        })
+        .unwrap();
+    store
+        .upsert_ble_profile(SaveBleProfileRequest {
+            id: Some("ble-1".into()),
+            name: "Production Radio".into(),
+            group: Some("Production".into()),
+            service_uuid: "0000ffe0-0000-1000-8000-00805f9b34fb".into(),
+            ..SaveBleProfileRequest::default()
+        })
+        .unwrap();
+    store
+        .upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
+            id: Some("local-1".into()),
+            name: "Production Shell".into(),
+            group: Some("Production".into()),
+            ..SaveLocalTerminalProfileRequest::default()
+        })
+        .unwrap();
+    store
         .upsert_telnet_profile(SaveTelnetProfileRequest {
-            id: Some("router-1".into()),
-            name: "Router".into(),
+            id: Some("telnet-1".into()),
+            name: "Production Router".into(),
             group: Some("Production".into()),
             host: "router.test".into(),
             port: 23,
             ..SaveTelnetProfileRequest::default()
         })
         .unwrap();
+    let mut ftp = FtpProfile::new(
+        "Production Files".into(),
+        "files.test".into(),
+        "ops".into(),
+        FtpSecurity::Plain,
+    );
+    ftp.group = Some("Production".into());
+    let ftp_id = store
+        .upsert_ftp_profile(SaveFtpProfileRequest {
+            profile: ftp,
+            password: None,
+            clear_password: false,
+        })
+        .unwrap()
+        .id;
+    store
+        .upsert_mosh_profile(mosh_member(
+            "mosh-1",
+            "Production Mosh",
+            "mosh.test",
+            "Production",
+        ))
+        .unwrap();
+    store
+        .upsert_et_profile(et_member("et-1", "Production Et", "et.test", "Production"))
+        .unwrap();
+    store
+        .upsert_standalone_sftp_profile(sftp_member("sftp-1", "Production Sftp", "Production"))
+        .unwrap();
     store
         .upsert_remote_desktop_profile(SaveRemoteDesktopProfileRequest {
-            id: Some("desktop-1".into()),
-            name: "Desktop".into(),
-            group: Some("Production/Core".into()),
-            protocol: oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,
+            id: Some("rdp-1".into()),
+            name: "Production Desktop".into(),
+            group: Some("Production".into()),
+            protocol: oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc,
             host: "desktop.test".into(),
-            port: 3389,
+            port: 5900,
             ..SaveRemoteDesktopProfileRequest::default()
         })
         .unwrap();
+    let container_id = store
+        .upsert_container_profile(SaveContainerProfileRequest {
+            id: Some("container-1".into()),
+            name: "Production Box".into(),
+            group: Some("Production".into()),
+            engine: oxideterm_docker::EngineTarget::DockerSocket {
+                socket_path: "/var/run/docker.sock".into(),
+            },
+            container_name: "buildkit".into(),
+            notes: None,
+            icon: None,
+            color: None,
+            icon_background_color: None,
+            namespace: None,
+            pod_container: None,
+            user: None,
+            working_dir: None,
+            launch: oxideterm_docker::ContainerLaunchMode::Shell { shell: None },
+            terminal: ConnectionTerminalOptions::default(),
+        })
+        .unwrap()
+        .id;
 
-    // Direct members, nested-subgroup members and other profile types all
-    // appear in the store's normalized order (name-sorted per profile family,
-    // families in enumeration order), while a prefix sibling group, ungrouped
-    // rows and tunnels stay out (tunnels are not enumerable from the store).
+    // Direct members, nested-subgroup members and every profile family appear
+    // in the store's normalized order (name-sorted per family, families in
+    // enumeration order), while a prefix sibling group and ungrouped rows stay
+    // out. Tunnels live in the forward store and can never be enumerated here.
     assert_eq!(
         session_targets_in_group(&store, "Production"),
         vec![
-            Open::Connection("core-1".into()),
-            Open::Connection("edge-1".into()),
-            Open::Telnet("router-1".into()),
-            Open::RemoteDesktop("desktop-1".into()),
+            Open::Connection("ssh-core".into()),
+            Open::Connection("ssh-nested".into()),
+            Open::Serial("serial-1".into()),
+            Open::Ble("ble-1".into()),
+            Open::LocalTerminal("local-1".into()),
+            Open::Telnet("telnet-1".into()),
+            Open::Ftp(ftp_id.clone()),
+            Open::Mosh("mosh-1".into()),
+            Open::Et("et-1".into()),
+            Open::StandaloneSftp("sftp-1".into()),
+            Open::RemoteDesktop("rdp-1".into()),
+            Open::Plugin("plugin-1".into()),
+            Open::Container(container_id.clone()),
         ]
     );
     assert_eq!(
         session_targets_in_group(&store, "Production/Core"),
-        vec![
-            Open::Connection("core-1".into()),
-            Open::RemoteDesktop("desktop-1".into()),
-        ]
+        vec![Open::Connection("ssh-nested".into())]
     );
     assert_eq!(
         session_targets_in_group(&store, "Production-Backup"),
-        vec![Open::Connection("sibling-1".into())]
+        vec![Open::Connection("ssh-sibling".into())]
+    );
+    assert_eq!(session_targets_in_group(&store, "Missing"), Vec::new());
+}
+
+#[test]
+fn openable_group_paths_covers_ancestors_and_skips_declared_empty_groups() {
+    let directory = tempfile::tempdir().unwrap();
+    let store_path = directory.path().join("connections.json");
+    std::fs::write(
+        &store_path,
+        br#"{"connections":[
+            {"id":"ssh-1","name":"Web SSH","host":"web.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Fleet/Web","created_at":"2026-01-01T00:00:00Z"}
+        ]}"#,
+    )
+    .unwrap();
+    let mut store = ConnectionStore::load(&store_path).unwrap();
+    store
+        .upsert_serial_profile(SaveSerialProfileRequest {
+            id: Some("serial-1".into()),
+            name: "Edge Console".into(),
+            group: Some("Edge".into()),
+            port_path: "/dev/ttyUSB0".into(),
+            ..SaveSerialProfileRequest::default()
+        })
+        .unwrap();
+    store.ensure_group("Fleet/Tunnels".into()).unwrap();
+    store.ensure_group("Empty".into()).unwrap();
+
+    // A tunnels-only or fully empty folder must not enable Connect Group, and
+    // "Fleet" qualifies only through its nested Web subgroup.
+    assert_eq!(
+        openable_group_paths(&store),
+        HashSet::from([
+            "Fleet".to_owned(),
+            "Fleet/Web".to_owned(),
+            "Edge".to_owned()
+        ])
+    );
+}
+
+#[test]
+fn connectable_group_paths_skips_tunnel_rows_and_covers_ancestors() {
+    use SessionManagerOpenTarget as Open;
+    let rows = [
+        (Open::Connection("ssh-1".into()), "Fleet/Web"),
+        (Open::Ble("ble-1".into()), "Fleet"),
+        (Open::Tunnel("tunnel-1".into()), "Fleet/Tunnels"),
+    ]
+    .into_iter()
+    .map(|(target, group)| {
+        let mut row = CatalogRow::new(target, "profile");
+        row.group = Some(group.into());
+        row
+    })
+    .collect::<Vec<_>>();
+
+    // The tunnel row must not qualify "Fleet/Tunnels" for a Connect Group.
+    assert_eq!(
+        catalog::connectable_group_paths(&rows),
+        HashSet::from(["Fleet".to_owned(), "Fleet/Web".to_owned()])
+    );
+}
+
+fn mosh_member(id: &str, name: &str, host: &str, group: &str) -> SaveMoshProfileRequest {
+    SaveMoshProfileRequest {
+        pre_connect_command: None,
+        id: Some(id.to_owned()),
+        name: name.to_owned(),
+        group: Some(group.to_owned()),
+        notes: None,
+        icon: None,
+        color: None,
+        icon_background_color: None,
+        host: host.to_owned(),
+        ssh_port: 22,
+        username: "ops".to_owned(),
+        auth: SavedAuth::Agent,
+        proxy_chain: Vec::new(),
+        server_executable: "mosh-server".to_owned(),
+        udp_host_override: None,
+        udp_port: MoshUdpPortSelection::Automatic,
+        ip_family: MoshIpFamily::Auto,
+        prediction: MoshPredictionMode::Adaptive,
+        locale: None,
+        terminal: ConnectionTerminalOptions::default(),
+        identity_agent: None,
+        legacy_ssh_compatibility: false,
+        ssh_algorithms: SshAlgorithmPreferences::default(),
+    }
+}
+
+fn et_member(id: &str, name: &str, host: &str, group: &str) -> SaveEtProfileRequest {
+    SaveEtProfileRequest {
+        id: Some(id.to_owned()),
+        name: name.to_owned(),
+        group: Some(group.to_owned()),
+        notes: None,
+        icon: None,
+        color: None,
+        icon_background_color: None,
+        host: host.to_owned(),
+        ssh_port: 22,
+        username: "ops".to_owned(),
+        // A passphrase-less key resolves without any secret lookup; agent auth
+        // would make `prepare_saved_et_open` demand credentials even for a
+        // manual click, so the fixture mirrors the connectable case.
+        auth: SavedAuth::Key {
+            key_path: "/tmp/fixture-et.key".to_owned(),
+            has_passphrase: false,
+            passphrase_keychain_id: None,
+            plaintext_passphrase: None,
+        },
+        proxy_chain: Vec::new(),
+        et_port: 2022,
+        et_host_override: None,
+        server_executable: "etterminal".to_owned(),
+        server_fifo: None,
+        ip_family: EtIpFamily::Ipv4,
+        disconnect_timeout_secs: None,
+        jumphost: None,
+        tunnels: Vec::new(),
+        reverse_tunnels: Vec::new(),
+        identity_agent: None,
+        legacy_ssh_compatibility: false,
+        ssh_algorithms: SshAlgorithmPreferences::default(),
+        terminal: ConnectionTerminalOptions::default(),
+        pre_connect_command: None,
+        post_connect_command: None,
+    }
+}
+
+fn sftp_member(id: &str, name: &str, group: &str) -> SaveStandaloneSftpProfileRequest {
+    SaveStandaloneSftpProfileRequest {
+        pre_connect_command: None,
+        id: Some(id.to_owned()),
+        name: name.to_owned(),
+        group: Some(group.to_owned()),
+        notes: None,
+        icon: None,
+        color: None,
+        icon_background_color: None,
+        host: "sftp.example.test".to_owned(),
+        port: 22,
+        username: "archive".to_owned(),
+        auth: SavedAuth::Agent,
+        connect_timeout_seconds: 30,
+        proxy_chain: Vec::new(),
+        upstream_proxy: SavedUpstreamProxyPolicy::Direct,
+        proxy_command: None,
+        identity_agent: None,
+        legacy_ssh_compatibility: false,
+        ssh_algorithms: SshAlgorithmPreferences::default(),
+        initial_remote_path: None,
+        transfer_mode: StandaloneSftpTransferMode::LocalRemote,
+        secondary_endpoint: None,
+    }
+}
+
+#[test]
+fn plan_group_connect_skips_single_slot_and_interactive_members() {
+    let directory = tempfile::tempdir().unwrap();
+    let store_path = directory.path().join("connections.json");
+    std::fs::write(
+        &store_path,
+        br#"{"ssh_login_credentials":[
+            {"id":"shared-kbi","name":"Shared interactive","revision":"r1","auth":{"type":"keyboard_interactive"}}
+        ],
+        "connections":[
+            {"id":"ssh-fresh","name":"Agent Fresh Host","host":"fresh.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-agent","name":"Agent Known Host","host":"known.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-empty","name":"Empty Password Host","host":"known.test","port":22,"username":"ops","auth":{"type":"password","empty_password":true},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-kbi","name":"Interactive Host","host":"known.test","port":22,"username":"ops","auth":{"type":"keyboard_interactive"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-missing","name":"Missing Password Host","host":"known.test","port":22,"username":"ops","auth":{"type":"password"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-routed","name":"Routed Host","host":"known.test","port":22,"username":"ops","auth":{"type":"agent"},"options":{"jump_host":"ssh-agent"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-shared","name":"Shared Interactive Host","host":"known.test","port":22,"username":"ops","auth":{"type":"shared","credential_id":"shared-kbi"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"}
+        ],
+        "plugin_profiles":[
+            {"id":"plugin-1","plugin_id":"hosts","type_id":"session","name":"Plugin Row","group":"Batch","config":{},"credential_refs":{},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
+        ]}"#,
+    )
+    .unwrap();
+    let mut store = ConnectionStore::load(&store_path).unwrap();
+    store
+        .upsert_serial_profile(SaveSerialProfileRequest {
+            id: Some("serial-1".into()),
+            name: "Serial Row".into(),
+            group: Some("Batch".into()),
+            port_path: "/dev/ttyUSB0".into(),
+            ..SaveSerialProfileRequest::default()
+        })
+        .unwrap();
+    store
+        .upsert_local_terminal_profile(SaveLocalTerminalProfileRequest {
+            id: Some("local-1".into()),
+            name: "Local Row".into(),
+            group: Some("Batch".into()),
+            ..SaveLocalTerminalProfileRequest::default()
+        })
+        .unwrap();
+    store
+        .upsert_telnet_profile(SaveTelnetProfileRequest {
+            id: Some("telnet-1".into()),
+            name: "Telnet Row".into(),
+            group: Some("Batch".into()),
+            host: "router.test".into(),
+            port: 23,
+            ..SaveTelnetProfileRequest::default()
+        })
+        .unwrap();
+    let mut ftp = FtpProfile::new(
+        "Files Row".into(),
+        "files.test".into(),
+        "ops".into(),
+        FtpSecurity::Plain,
+    );
+    ftp.group = Some("Batch".into());
+    store
+        .upsert_ftp_profile(SaveFtpProfileRequest {
+            profile: ftp,
+            password: None,
+            clear_password: false,
+        })
+        .unwrap();
+    store
+        .upsert_mosh_profile(mosh_member("mosh-1", "Mosh Row", "known.test", "Batch"))
+        .unwrap();
+    store
+        .upsert_et_profile(et_member("et-1", "Et Row", "known.test", "Batch"))
+        .unwrap();
+    store
+        .upsert_standalone_sftp_profile(sftp_member("sftp-cold", "Cold Sftp Row", "Batch"))
+        .unwrap();
+    store
+        .upsert_standalone_sftp_profile(sftp_member("sftp-live", "Live Sftp Row", "Batch"))
+        .unwrap();
+    store
+        .upsert_remote_desktop_profile(SaveRemoteDesktopProfileRequest {
+            id: Some("rdp-gateway".into()),
+            name: "Gateway Desktop".into(),
+            group: Some("Batch".into()),
+            protocol: oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc,
+            host: "gateway-desktop.test".into(),
+            port: 5900,
+            ssh_gateway_connection_id: Some("ssh-agent".into()),
+            ..SaveRemoteDesktopProfileRequest::default()
+        })
+        .unwrap();
+    store
+        .upsert_remote_desktop_profile(SaveRemoteDesktopProfileRequest {
+            id: Some("rdp-plain".into()),
+            name: "Plain Desktop".into(),
+            group: Some("Batch".into()),
+            protocol: oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc,
+            host: "plain-desktop.test".into(),
+            port: 5900,
+            ..SaveRemoteDesktopProfileRequest::default()
+        })
+        .unwrap();
+    store
+        .upsert_container_profile(SaveContainerProfileRequest {
+            id: Some("container-1".into()),
+            name: "Container Row".into(),
+            group: Some("Batch".into()),
+            engine: oxideterm_docker::EngineTarget::DockerSocket {
+                socket_path: "/var/run/docker.sock".into(),
+            },
+            container_name: "buildkit".into(),
+            notes: None,
+            icon: None,
+            color: None,
+            icon_background_color: None,
+            namespace: None,
+            pod_container: None,
+            user: None,
+            working_dir: None,
+            launch: oxideterm_docker::ContainerLaunchMode::Shell { shell: None },
+            terminal: ConnectionTerminalOptions::default(),
+        })
+        .unwrap();
+
+    // known.test is pre-trusted; fresh.test is not, so it would raise the
+    // single-slot host-key dialog.
+    let known_hosts = KnownHostsIndex::from_snapshot(Some(KnownHostsSnapshot {
+        path: PathBuf::new(),
+        exists: true,
+        entries: vec![KnownHostEntry {
+            host: "known.test".to_owned(),
+            port: Some(22),
+            key_type: "ssh-ed25519".to_owned(),
+            fingerprint: "fixture-fingerprint".to_owned(),
+            can_remove: true,
+        }],
+    }));
+    let decisions = plan_group_connect(
+        &store,
+        &PersistedSettings::default(),
+        &I18n::new(Locale::En),
+        "Batch",
+        &known_hosts,
+        &|id| id == "sftp-live",
+    );
+    let summary: Vec<String> = decisions
+        .into_iter()
+        .map(|decision| match decision {
+            GroupConnectDecision::Open(GroupConnectLaunch::Ssh { id, config, .. }) => {
+                format!("ssh-open:{id}:{}", config.host)
+            }
+            GroupConnectDecision::Open(GroupConnectLaunch::Mosh { config, .. }) => {
+                format!("mosh-open:{}", config.host)
+            }
+            GroupConnectDecision::Open(GroupConnectLaunch::Et { config, .. }) => {
+                format!("et-open:{}", config.host)
+            }
+            GroupConnectDecision::Open(GroupConnectLaunch::Desktop { profile, .. }) => {
+                format!("desktop-open:{}", profile.id)
+            }
+            GroupConnectDecision::Open(GroupConnectLaunch::SftpExisting { id, .. }) => {
+                format!("sftp-open:{id}")
+            }
+            GroupConnectDecision::Open(GroupConnectLaunch::Plain(target)) => {
+                format!("plain:{target:?}")
+            }
+            GroupConnectDecision::ReuseOrSkip { id, name, .. } => format!("reuse:{id}:{name}"),
+            GroupConnectDecision::Skip { name } => format!("skip:{name}"),
+        })
+        .collect();
+
+    // The batch-conflict contract: FTP never opens (shared form), routed and
+    // password-gated members only reuse, first-time hosts and interactive
+    // auth families are skipped by name, and prompt-free families open.
+    assert_eq!(
+        summary,
+        vec![
+            "skip:Agent Fresh Host",
+            "ssh-open:ssh-agent:known.test",
+            "ssh-open:ssh-empty:known.test",
+            "skip:Interactive Host",
+            "reuse:ssh-missing:Missing Password Host",
+            "reuse:ssh-routed:Routed Host",
+            "skip:Shared Interactive Host",
+            "plain:Serial(\"serial-1\")",
+            "plain:LocalTerminal(\"local-1\")",
+            "plain:Telnet(\"telnet-1\")",
+            "skip:Files Row",
+            "mosh-open:known.test",
+            "et-open:known.test",
+            "skip:Cold Sftp Row",
+            "sftp-open:sftp-live",
+            "skip:Gateway Desktop",
+            "desktop-open:rdp-plain",
+            "plain:Plugin(\"plugin-1\")",
+            "plain:Container(\"container-1\")",
+        ]
     );
 }

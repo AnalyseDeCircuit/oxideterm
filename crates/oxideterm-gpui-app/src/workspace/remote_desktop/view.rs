@@ -28,6 +28,9 @@ impl WorkspaceApp {
             .find(|provider| provider.protocol == protocol)
     }
 
+    /// Opens a remote desktop profile. Returns the created tab when the tab
+    /// exists synchronously; deferred paths (pre-connect commands, SSH gateway
+    /// tunnels) open their tab later and return `None`.
     pub(in crate::workspace) fn open_remote_desktop_connection_for_connection(
         &mut self,
         mut profile: RemoteDesktopConnectionProfile,
@@ -36,13 +39,13 @@ impl WorkspaceApp {
         mut connection_attempt_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<TabId> {
         if self.remote_desktop_provider(profile.protocol, cx).is_none() {
             if let Some(attempt) = connection_attempt_id.as_deref() {
                 self.standalone_connections.mark_attempt_error(attempt);
             }
             self.show_missing_remote_desktop_plugin(profile.protocol, cx);
-            return;
+            return None;
         }
         if let Some(command) = profile.pre_connect_command.take() {
             // The desktop provider must not open before the local precondition
@@ -85,7 +88,7 @@ impl WorkspaceApp {
                 });
             })
             .detach();
-            return;
+            return None;
         }
         if let Some(attempt) = connection_attempt_id.as_deref() {
             let launch = if self
@@ -108,7 +111,7 @@ impl WorkspaceApp {
             } else {
                 self.standalone_connections.mark_attempt_error(attempt);
                 self.show_missing_remote_desktop_plugin(profile.protocol, cx);
-                return;
+                return None;
             };
             self.standalone_connections.replace_launch_for_attempt(
                 attempt,
@@ -117,7 +120,7 @@ impl WorkspaceApp {
             );
         }
         let Some(ssh_gateway_connection_id) = ssh_gateway_connection_id else {
-            self.open_remote_desktop_connection_tab_for_connection(
+            return self.open_remote_desktop_connection_tab_for_connection(
                 profile,
                 password,
                 None,
@@ -126,7 +129,6 @@ impl WorkspaceApp {
                 window,
                 cx,
             );
-            return;
         };
         // Gateway transport has one route owner; never proxy the loopback tunnel again.
         profile.socks_proxy = None;
@@ -149,7 +151,7 @@ impl WorkspaceApp {
             } else {
                 let Some(provider) = self.remote_desktop_provider(profile.protocol, cx) else {
                     self.show_missing_remote_desktop_plugin(profile.protocol, cx);
-                    return;
+                    return None;
                 };
                 standalone_connections::StandaloneConnectionLaunch::RemoteDesktop {
                     profile: profile.clone(),
@@ -176,7 +178,7 @@ impl WorkspaceApp {
                         self.standalone_connections
                             .mark_attempt_error(connection_attempt_id);
                     }
-                    return;
+                    return None;
                 }
             };
         let window_handle = window.window_handle();
@@ -221,6 +223,7 @@ impl WorkspaceApp {
             }
         })
         .detach();
+        None
     }
 
     pub(in crate::workspace) fn start_remote_desktop_ssh_tunnel(
@@ -411,7 +414,7 @@ impl WorkspaceApp {
         connection_attempt_id: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<TabId> {
         let provider = match self.remote_desktop_provider(profile.protocol, cx) {
             Some(provider) => provider,
             None => {
@@ -420,12 +423,12 @@ impl WorkspaceApp {
                     self.standalone_connections
                         .mark_attempt_error(connection_attempt_id);
                 }
-                return;
+                return None;
             }
         };
         let title = profile.label.clone();
 
-        self.open_remote_desktop_tab_for_connection(
+        Some(self.open_remote_desktop_tab_for_connection(
             profile,
             provider,
             title,
@@ -435,7 +438,7 @@ impl WorkspaceApp {
             connection_attempt_id,
             window,
             cx,
-        );
+        ))
     }
 
     pub(in crate::workspace) fn open_remote_desktop_tab(

@@ -1201,6 +1201,23 @@ impl RemoteDesktopSessionEntity {
         .detach();
     }
 
+    /// Batch-opened tabs stay in the background until activation, but the
+    /// helper only launches once a viewport is measured. Seed the default
+    /// initial size so the layout probe can start the helper without a first
+    /// render; the first real canvas measurement overwrites the seed and the
+    /// session resizes to the actual viewport once connected.
+    pub fn seed_background_initial_viewport(&mut self, cx: &mut Context<Self>) {
+        if self.geometry.viewport_size().is_none()
+            && let Some(scale_factor) = self.last_viewport_scale_factor
+        {
+            self.geometry
+                .update(None, None, Some(default_remote_desktop_initial_size()), 1.0);
+            if self.schedule_viewport_resize(Some(scale_factor), cx) {
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn schedule_window_event(
         &self,
         event: DesktopWindowDelivery,

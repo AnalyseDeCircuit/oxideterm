@@ -447,20 +447,13 @@ impl WorkspaceApp {
                 );
             }
             SavedSshOpen::Authenticate(conn) => {
-                if self.try_reuse_active_saved_connection_terminal(id, &conn, window, cx) {
-                    if open_sftp_on_connect
-                        && let Some(node_id) = self.indexed_saved_ssh_node_for_connection(id, &conn)
-                        && let Some(session_id) = self
-                            .workspace_runtime
-                            .read(cx)
-                            .ssh_terminal_session_ids_for_node(&node_id)
-                            .first()
-                            .copied()
-                    {
-                        self.maybe_open_sftp_after_terminal_open(
-                            &node_id, session_id, true, window, cx,
-                        );
-                    }
+                if self.reuse_saved_connection_terminal_with_sftp(
+                    id,
+                    &conn,
+                    open_sftp_on_connect,
+                    window,
+                    cx,
+                ) {
                     return;
                 }
                 self.open_saved_connection_prompt(
@@ -489,6 +482,34 @@ impl WorkspaceApp {
                 cx,
             ),
         }
+    }
+
+    /// Focus the terminal already live for this exact saved route and reopen
+    /// its SFTP surface when the connection asks for one. Returns false when
+    /// no live terminal matches, so callers stay free to prompt or report.
+    pub(crate) fn reuse_saved_connection_terminal_with_sftp(
+        &mut self,
+        id: &str,
+        connection: &oxideterm_connections::SavedConnection,
+        open_sftp_on_connect: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.try_reuse_active_saved_connection_terminal(id, connection, window, cx) {
+            return false;
+        }
+        if open_sftp_on_connect
+            && let Some(node_id) = self.indexed_saved_ssh_node_for_connection(id, connection)
+            && let Some(session_id) = self
+                .workspace_runtime
+                .read(cx)
+                .ssh_terminal_session_ids_for_node(&node_id)
+                .first()
+                .copied()
+        {
+            self.maybe_open_sftp_after_terminal_open(&node_id, session_id, true, window, cx);
+        }
+        true
     }
 
     pub(in crate::workspace) fn open_saved_connection_prompt(

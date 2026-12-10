@@ -168,153 +168,154 @@ impl WorkspaceApp {
         }
     }
 
-    /// Opens every catalog member of `group` through its own single-row Connect
-    /// path. Families whose manual click can open an interactive form (SSH
-    /// passwords, mosh, et, remote desktop) are triaged first because a batch
-    /// must never stack modals; members that would prompt are reported once.
+    /// Executes a Connect Group click. Members are planned statically by
+    /// `plan_group_connect` so a batch never touches single-slot interactive
+    /// state (shared forms, host-key and auth dialogs, the route plan lock);
+    /// members that would prompt are reported once by name.
     pub(in crate::workspace) fn connect_session_group(
         &mut self,
         group: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use SessionManagerOpenTarget as Target;
-        use oxideterm_gpui_connections::profiles::{SavedSshOpen, prepare_saved_ssh_open};
-        use oxideterm_gpui_connections::submission::{
-            SavedDesktopOpen, SavedEtOpen, SavedMoshOpen, prepare_saved_desktop_open,
-            prepare_saved_et_open, prepare_saved_mosh_open,
-        };
-
+        // The index is loaded per click so known-hosts edits between clicks apply.
+        let known_hosts = KnownHostsIndex::load();
+        let decisions = plan_group_connect(
+            &self.connection_store,
+            self.settings_store.settings(),
+            &self.i18n,
+            group,
+            &known_hosts,
+            &|id| self.standalone_sftp_sessions.contains_key(id),
+        );
         let mut skipped: Vec<String> = Vec::new();
-        for target in session_targets_in_group(&self.connection_store, group) {
-            match &target {
-                Target::Connection(id) => match prepare_saved_ssh_open(
-                    &self.connection_store,
-                    self.settings_store.settings(),
+        for decision in decisions {
+            match decision {
+                GroupConnectDecision::Open(launch) => {
+                    self.execute_group_connect_launch(launch, window, cx);
+                }
+                GroupConnectDecision::ReuseOrSkip {
                     id,
-                    false,
-                ) {
-                    Some((SavedSshOpen::Connect { .. }, _)) => {
-                        self.open_session_manager_target_with_sftp(
-                            target.clone(),
-                            false,
-                            window,
-                            cx,
-                        );
-                    }
-                    Some((SavedSshOpen::Authenticate(conn), _)) => {
-                        // A missing password cannot be batch-prompted; an
-                        // already connected terminal is focused instead, which
-                        // is what a manual click on a live session does.
-                        if !self.try_reuse_active_saved_connection_terminal(id, &conn, window, cx) {
-                            skipped.push(conn.name.clone());
-                        }
-                    }
-                    Some((SavedSshOpen::MissingLoginCredential, _)) => {
-                        skipped.push(self.session_group_member_name(&target));
-                    }
-                    None => {} // Stale row: the store no longer knows this id.
-                },
-                Target::Mosh(id) => match prepare_saved_mosh_open(
-                    &self.connection_store,
-                    id,
-                    None,
-                    None,
-                    &self.i18n,
-                ) {
-                    SavedMoshOpen::Connect(_) => {
-                        self.open_session_manager_target_with_sftp(
-                            target.clone(),
-                            false,
-                            window,
-                            cx,
-                        );
-                    }
-                    SavedMoshOpen::SupplyCredentials(_) | SavedMoshOpen::UnavailableCredential => {
-                        skipped.push(self.session_group_member_name(&target));
-                    }
-                    SavedMoshOpen::Missing => {}
-                },
-                Target::Et(id) => {
-                    match prepare_saved_et_open(&self.connection_store, id, None, None, &self.i18n)
-                    {
-                        SavedEtOpen::Connect(_) => {
-                            self.open_session_manager_target_with_sftp(
-                                target.clone(),
-                                false,
-                                window,
-                                cx,
-                            );
-                        }
-                        SavedEtOpen::SupplyCredentials(_) | SavedEtOpen::Invalid(_) => {
-                            skipped.push(self.session_group_member_name(&target));
-                        }
-                        SavedEtOpen::Missing => {}
+                    name,
+                    connection,
+                    open_sftp_on_connect,
+                } => {
+                    // Manual-click parity: focus the terminal already owned by
+                    // this exact saved route. The password modal cannot be
+                    // batch-opened, so members without a live terminal are
+                    // reported instead.
+                    if !self.reuse_saved_connection_terminal_with_sftp(
+                        &id,
+                        &connection,
+                        open_sftp_on_connect,
+                        window,
+                        cx,
+                    ) {
+                        skipped.push(name);
                     }
                 }
-                Target::RemoteDesktop(id) => match prepare_saved_desktop_open(
-                    &self.connection_store,
-                    self.settings_store.settings(),
-                    id,
-                    &self.i18n,
-                ) {
-                    Ok(Some(SavedDesktopOpen::Launch { .. })) => {
-                        self.open_session_manager_target_with_sftp(
-                            target.clone(),
-                            false,
-                            window,
-                            cx,
-                        );
-                    }
-                    Ok(Some(SavedDesktopOpen::Prompt(_))) | Err(_) => {
-                        skipped.push(self.session_group_member_name(&target));
-                    }
-                    Ok(None) => {}
-                },
-                // Remaining families open without any interactive prompt on a
-                // manual click and need no batch triage.
-                _ => self.open_session_manager_target_with_sftp(target.clone(), false, window, cx),
+                GroupConnectDecision::Skip { name } => skipped.push(name),
             }
         }
-        if !skipped.is_empty() {
-            self.push_command_palette_toast(
-                self.i18n.t_with(
-                    "sessionManager.toast.connect_group_skipped",
-                    &[("names", skipped.join(", ").as_str())],
-                ),
-                None,
-                TerminalNoticeVariant::Warning,
-                cx,
-            );
+        if skipped.is_empty() {
+            return;
         }
+        let count = skipped.len().to_string();
+        let title = self.i18n.t_with(
+            "sessionManager.toast.connect_group_skipped",
+            &[("count", count.as_str())],
+        );
+        // Bound the name list: a wide group would overflow the toast.
+        let shown = skipped.len().min(5);
+        let preview = skipped[..shown].join(", ");
+        let description = if skipped.len() > shown {
+            let remaining = (skipped.len() - shown).to_string();
+            format!(
+                "{preview}, {}",
+                self.i18n.t_with(
+                    "sessionManager.toast.connect_group_skipped_more",
+                    &[("count", remaining.as_str())],
+                )
+            )
+        } else {
+            preview
+        };
+        self.push_command_palette_toast(
+            title,
+            Some(description),
+            TerminalNoticeVariant::Warning,
+            cx,
+        );
     }
 
-    /// Display name for a skipped group member; falls back to the id when the
-    /// triage variant carries no profile data or the row is already stale.
-    fn session_group_member_name(&self, target: &SessionManagerOpenTarget) -> String {
-        use SessionManagerOpenTarget as Target;
-        let (id, name) = match target {
-            Target::Connection(id) => (id, self.connection_store.get(id).map(|p| p.name.clone())),
-            Target::Mosh(id) => (
+    /// Runs one planned launch. The connections crate prepared every SSH
+    /// config once, so these branches must not re-read stored secrets.
+    fn execute_group_connect_launch(
+        &mut self,
+        launch: GroupConnectLaunch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use oxideterm_remote_desktop::RemoteDesktopSecret;
+
+        match launch {
+            GroupConnectLaunch::Ssh {
                 id,
-                self.connection_store
-                    .get_mosh_profile(id)
-                    .map(|p| p.name.clone()),
-            ),
-            Target::Et(id) => (
-                id,
-                self.connection_store
-                    .get_et_profile(id)
-                    .map(|p| p.name.clone()),
-            ),
-            Target::RemoteDesktop(id) => (
-                id,
-                self.connection_store
-                    .get_remote_desktop_profile(id)
-                    .map(|p| p.name.clone()),
-            ),
-            _ => return String::new(),
-        };
-        name.unwrap_or_else(|| id.clone())
+                config,
+                title,
+                open_sftp_on_connect,
+            } => {
+                self.start_saved_connection_flow(
+                    id,
+                    config,
+                    title,
+                    None,
+                    open_sftp_on_connect,
+                    window,
+                    cx,
+                );
+            }
+            GroupConnectLaunch::Mosh {
+                config,
+                title,
+                options,
+            } => {
+                self.start_ssh_preflight(config, title, SshConnectionIntent::Mosh(options), cx);
+            }
+            GroupConnectLaunch::Et {
+                config,
+                title,
+                options,
+            } => {
+                self.start_ssh_preflight(config, title, SshConnectionIntent::Et(options), cx);
+            }
+            GroupConnectLaunch::Desktop { profile, password } => {
+                let profile_id = profile.id.clone();
+                let secret =
+                    password.map(|secret| RemoteDesktopSecret::from(secret.into_zeroizing()));
+                if let Some(tab_id) = self.open_remote_desktop_connection_for_connection(
+                    profile, secret, None, None, window, cx,
+                ) {
+                    // Background tabs never render before activation, so seed
+                    // a default viewport for the layout probe; the first real
+                    // measurement overwrites it and resizes after connect.
+                    if let Some(session) = self.remote_desktop_session_entity(tab_id, cx) {
+                        session.update(cx, |session, cx| {
+                            session.seed_background_initial_viewport(cx);
+                        });
+                    }
+                }
+                let _ = self
+                    .connection_store
+                    .mark_remote_desktop_profile_used(&profile_id);
+                self.queue_cloud_sync_dirty_refresh(cx);
+            }
+            GroupConnectLaunch::SftpExisting { id, title, path } => {
+                self.open_standalone_sftp_tab_surface(id, title, path, cx);
+            }
+            GroupConnectLaunch::Plain(target) => {
+                self.open_session_manager_target_with_sftp(target, false, window, cx);
+            }
+        }
     }
 }

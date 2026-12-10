@@ -3,7 +3,7 @@ pub(crate) mod storage;
 pub(crate) use import::ConnectionImports;
 
 use crate::{
-    ble::{BleProfile, BleSessionConfig, is_ble_node, known_service_label},
+    ble::{BleProfile, BleSessionConfig, PairedWebBle, is_ble_node, known_service_label},
     demo::{Endpoint, SftpProfile, SftpTarget},
     host::{Action, Workspace},
 };
@@ -119,6 +119,17 @@ impl Workspace {
         self.restore_profile(&mut form, row);
         form
     }
+
+    /// The one device the browser paired this session, when `id` points at it.
+    /// Only such a member can batch-connect: a second requestDevice() call
+    /// would dismiss the chooser the first call opened.
+    fn paired_ble_for_profile(&self, id: &str) -> Option<&PairedWebBle> {
+        self.paired_ble.as_ref().filter(|paired| {
+            self.ble_profiles
+                .get(id)
+                .is_some_and(|profile| profile.device_id.as_deref() == Some(paired.id.as_str()))
+        })
+    }
 }
 
 impl Workspace {
@@ -162,6 +173,35 @@ impl Workspace {
                 target: SessionManagerOpenTarget::Ble(id),
                 ..
             } => self.new_terminal(id.clone(), None, w, cx),
+            ConnectGroup(targets) => {
+                // Batch policy: saved SSH connections open directly; BLE only
+                // connects an already paired device, because a second
+                // requestDevice() call dismisses the browser chooser of the
+                // first. Everything else is skipped and reported by count.
+                let mut skipped = 0_usize;
+                for target in targets {
+                    match target {
+                        SessionManagerOpenTarget::Connection(id) => {
+                            self.new_terminal_with_sftp(id, None, None, w, cx);
+                        }
+                        SessionManagerOpenTarget::Ble(id)
+                            if self.paired_ble_for_profile(&id).is_some() =>
+                        {
+                            self.new_terminal(id, None, w, cx);
+                        }
+                        _ => skipped += 1,
+                    }
+                }
+                if skipped > 0 {
+                    self.notifications_notice(
+                        self.i18n.t_with(
+                            "sessionManager.toast.connect_group_skipped",
+                            &[("count", skipped.to_string().as_str())],
+                        ),
+                        cx,
+                    );
+                }
+            }
             Edit(
                 SessionManagerOpenTarget::Connection(id)
                 | SessionManagerOpenTarget::Ble(id)
@@ -394,9 +434,7 @@ impl Workspace {
                 if let Some(mtu) = ble.config.mtu {
                     ble_draft.ble.mtu = mtu.to_string();
                 }
-                if let Some(paired) = &self.paired_ble
-                    && ble.device_id.as_deref() == Some(paired.id.as_str())
-                {
+                if let Some(paired) = self.paired_ble_for_profile(id) {
                     ble_draft.ble.web_services = paired.services.clone();
                 }
                 cx.new(|cx| PortableConnectionFormView::from_form(ble_draft, env, cx))

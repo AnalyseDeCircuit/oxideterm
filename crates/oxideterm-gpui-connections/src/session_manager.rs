@@ -11,6 +11,8 @@ mod catalog;
 #[cfg(not(target_family = "wasm"))]
 mod catalog_native;
 pub(crate) mod catalog_view;
+#[cfg(not(target_family = "wasm"))]
+mod group_connect;
 mod group_editor;
 #[cfg(not(target_family = "wasm"))]
 mod groups;
@@ -46,6 +48,10 @@ pub use catalog::{
 #[cfg(not(target_family = "wasm"))]
 pub use catalog_native::*;
 pub use catalog_view::{CatalogAction, CatalogEnvironment};
+#[cfg(not(target_family = "wasm"))]
+pub use group_connect::{
+    GroupConnectDecision, GroupConnectLaunch, KnownHostsIndex, plan_group_connect,
+};
 pub use group_editor::CatalogDeletion;
 #[cfg(not(target_family = "wasm"))]
 pub use groups::*;

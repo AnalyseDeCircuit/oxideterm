@@ -2939,6 +2939,11 @@ impl CatalogView {
         }
 
         if let SessionManagerRowActionTarget::Group(group) = &menu.target {
+            // Hide nothing, but keep the primary action inert when the folder
+            // has no openable row (for example a tunnels-only group): an empty
+            // batch must not look clickable. The environment carries this set
+            // because the content render above already took the item list.
+            let connect_disabled = !self.environment.connectable_groups.contains(group.as_str());
             let connect_group = group.clone();
             let new_connection_group = group.clone();
             let subgroup_parent = group.clone();
@@ -2950,9 +2955,9 @@ impl CatalogView {
                         "lucide/play.svg",
                         self.i18n.t("sessionManager.folder_tree.connect_group"),
                         false,
-                        false,
+                        connect_disabled,
                     ),
-                    false,
+                    connect_disabled,
                     false,
                     has_background,
                     move |this, _event, window, cx| {

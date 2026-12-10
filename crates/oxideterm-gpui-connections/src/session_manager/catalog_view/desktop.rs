@@ -22,6 +22,10 @@ impl CatalogEnvironment {
             HashMap::new()
         };
         let groups = session_group_tree(store, &tunnels);
+        // The group-manager dialog mount runs with include_items=false, and
+        // menus draw after the content render takes the item list, so Connect
+        // Group enablement must be carried independently of items.
+        let connectable_groups = crate::session_manager::groups::openable_group_paths(store);
         Self {
             items: if include_items {
                 manager.display_catalog(store, tunnels)
@@ -29,6 +33,7 @@ impl CatalogEnvironment {
                 Vec::new()
             },
             group_counts,
+            connectable_groups,
             groups,
             stored_groups: store.groups().to_vec(),
             ..Self::default()
@@ -87,6 +92,7 @@ impl CatalogView {
                         .collect(),
                     groups: frame.groups,
                     group_counts: frame.group_counts,
+                    connectable_groups: frame.connectable_groups,
                     stored_groups: frame.stored_groups,
                     ui_font: frame.ui_font,
                     chrome_divider: frame.chrome_divider,

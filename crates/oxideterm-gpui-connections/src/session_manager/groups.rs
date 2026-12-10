@@ -17,7 +17,51 @@ pub(super) fn connection_counts_by_group(
     store: &ConnectionStore,
     tunnels: &[PersistedForward],
 ) -> HashMap<String, usize> {
-    let paths = store
+    let paths = saved_member_group_paths(store).chain(tunnels.iter().filter_map(|forward| {
+        forward
+            .tunnel
+            .as_ref()
+            .and_then(|profile| profile.group.as_deref())
+    }));
+
+    // Count each saved entry toward its group and every ancestor, not just the
+    // rows that are currently visible in the catalog.
+    let mut counts = HashMap::new();
+    for mut path in paths {
+        while !path.is_empty() {
+            *counts.entry(path).or_insert(0) += 1;
+            let Some((parent, _)) = path.rsplit_once('/') else {
+                break;
+            };
+            path = parent;
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(path, count)| (path.to_owned(), count))
+        .collect()
+}
+
+/// Group paths of every saved family a Connect Group can open, including each
+/// path's ancestors: a folder whose only members sit in subgroups still
+/// counts as connectable. Tunnels are excluded on purpose — they keep their
+/// own StartTunnels batch.
+pub(super) fn openable_group_paths(store: &ConnectionStore) -> HashSet<String> {
+    let mut paths = HashSet::new();
+    for mut path in saved_member_group_paths(store) {
+        while !path.is_empty() {
+            paths.insert(path.to_owned());
+            let Some((parent, _)) = path.rsplit_once('/') else {
+                break;
+            };
+            path = parent;
+        }
+    }
+    paths
+}
+
+fn saved_member_group_paths<'a>(store: &'a ConnectionStore) -> impl Iterator<Item = &'a str> {
+    store
         .connections()
         .iter()
         .filter_map(|connection| connection.group.as_deref())
@@ -87,29 +131,6 @@ pub(super) fn connection_counts_by_group(
                 .iter()
                 .filter_map(|p| p.group.as_deref()),
         )
-        .chain(tunnels.iter().filter_map(|forward| {
-            forward
-                .tunnel
-                .as_ref()
-                .and_then(|profile| profile.group.as_deref())
-        }));
-
-    // Count each saved entry toward its group and every ancestor, not just the
-    // rows that are currently visible in the catalog.
-    let mut counts = HashMap::new();
-    for mut path in paths {
-        while !path.is_empty() {
-            *counts.entry(path).or_insert(0) += 1;
-            let Some((parent, _)) = path.rsplit_once('/') else {
-                break;
-            };
-            path = parent;
-        }
-    }
-    counts
-        .into_iter()
-        .map(|(path, count)| (path.to_owned(), count))
-        .collect()
 }
 
 pub fn session_group_tree(
