@@ -55,30 +55,19 @@ impl WorkspaceApp {
         }
     }
 
-    // Applies the sidebar_ui.expand_groups_by_default setting to the shared
-    // session-manager state: seeds every saved-host group path when enabled
-    // (same paths as the tree's Expand All action) and clears disclosure when
-    // disabled. Called once at startup and on settings changes that flip it.
+    // Applies the sidebar_ui.expand_groups_by_default policy to the shared
+    // session-manager state without wiping explicit per-group overrides.
     pub(in crate::workspace) fn apply_host_list_expand_groups_default(
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        let groups = if self
+        let expand_by_default = self
             .settings_store
             .settings()
             .sidebar_ui
-            .expand_groups_by_default
-        {
-            let (roots, children) =
-                session_group_tree(&self.connection_store, &self.saved_ssh_tunnels());
-            let mut groups = std::collections::HashSet::new();
-            collect_session_group_paths(&roots, &children, &mut groups);
-            groups
-        } else {
-            std::collections::HashSet::new()
-        };
+            .expand_groups_by_default;
         self.connections.session_manager.update(cx, |manager, cx| {
-            manager.set_saved_session_group_expansion(groups, cx);
+            manager.set_expand_groups_by_default(expand_by_default, cx);
         });
     }
 

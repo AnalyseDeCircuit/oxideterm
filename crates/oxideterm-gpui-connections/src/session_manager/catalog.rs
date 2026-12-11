@@ -579,18 +579,23 @@ pub(super) fn session_manager_tree_rows<T: CatalogEntry>(
         items,
         roots,
         children,
+        false,
         expanded_groups,
+        &HashSet::new(),
         &[],
         &HashSet::new(),
         search_active,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn session_manager_tree_with_sources<T: CatalogEntry>(
     items: &[T],
     roots: &[String],
     children: &HashMap<String, Vec<String>>,
+    expand_groups_by_default: bool,
     expanded_groups: &HashSet<String>,
+    collapsed_groups: &HashSet<String>,
     sources: &[DiscoveryCatalogGroup],
     expanded_discovery: &HashSet<Vec<String>>,
     search_active: bool,
@@ -629,7 +634,9 @@ pub(super) fn session_manager_tree_with_sources<T: CatalogEntry>(
             0,
             &grouped_items,
             children,
+            expand_groups_by_default,
             expanded_groups,
+            collapsed_groups,
             matching_groups.as_ref(),
         );
     }
@@ -774,13 +781,16 @@ pub(super) fn session_manager_grid_visible_targets<T: CatalogEntry>(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_session_manager_tree_group_rows(
     rows: &mut Vec<SessionManagerTreeRow>,
     group: &str,
     depth: usize,
     grouped_items: &HashMap<Option<&str>, Vec<usize>>,
     children: &HashMap<String, Vec<String>>,
+    expand_groups_by_default: bool,
     expanded_groups: &HashSet<String>,
+    collapsed_groups: &HashSet<String>,
     matching_groups: Option<&HashSet<&str>>,
 ) {
     // A search must not leave an empty group header behind: it would suggest
@@ -798,7 +808,12 @@ fn push_session_manager_tree_group_rows(
     let child_groups = children.get(group).map(Vec::as_slice).unwrap_or_default();
     // Matches stay reachable even when the user collapsed their group; the
     // saved disclosure state only applies while no search is active.
-    let expanded = matching_groups.is_some() || expanded_groups.contains(group);
+    let expanded = matching_groups.is_some()
+        || if expand_groups_by_default {
+            !collapsed_groups.contains(group)
+        } else {
+            expanded_groups.contains(group)
+        };
     let has_visible_child = child_groups.iter().any(|child| {
         matching_groups
             .as_ref()
@@ -821,7 +836,9 @@ fn push_session_manager_tree_group_rows(
             depth + 1,
             grouped_items,
             children,
+            expand_groups_by_default,
             expanded_groups,
+            collapsed_groups,
             matching_groups,
         );
     }

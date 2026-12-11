@@ -174,6 +174,8 @@ fn discovery_projection_routes_the_displayed_source_and_target(cx: &mut gpui::Te
         std::slice::from_ref(&item),
         &roots,
         &HashMap::new(),
+        false,
+        &HashSet::new(),
         &HashSet::new(),
         &groups,
         &expanded,
@@ -189,6 +191,8 @@ fn discovery_projection_routes_the_displayed_source_and_target(cx: &mut gpui::Te
         &rows,
         &[],
         &HashMap::new(),
+        false,
+        &HashSet::new(),
         &HashSet::new(),
         &groups,
         &expanded,
@@ -208,6 +212,8 @@ fn discovery_projection_routes_the_displayed_source_and_target(cx: &mut gpui::Te
         &rows,
         &[],
         &HashMap::new(),
+        false,
+        &HashSet::new(),
         &HashSet::new(),
         &groups[..1],
         &open,
@@ -632,7 +638,7 @@ fn session_tree_search_preserves_collapsed_groups_across_group_clicks_and_bulk_t
         state.search_query = "router".into();
         state.toggle_session_group_expanded("telnet session", cx);
         state.expand_all_session_groups(roots.iter().cloned().collect(), cx);
-        state.collapse_all_session_groups(cx);
+        state.collapse_all_session_groups(roots.iter().cloned().collect(), cx);
     });
 
     let during_search = manager.read_with(cx, |state, _| {
@@ -1270,4 +1276,86 @@ fn plan_group_connect_skips_single_slot_and_interactive_members() {
             "plain:Container(\"container-1\")",
         ]
     );
+}
+
+#[gpui::test]
+fn expand_groups_by_default_preserves_manual_overrides_and_expands_new_groups(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+
+    let entity = cx.new(|_| SessionManagerState::default());
+    let mut prod_item = CatalogRow::new(SessionManagerOpenTarget::Connection("c1".into()), "Prod");
+    prod_item.group = Some("prod".into());
+    let mut imported_item = CatalogRow::new(
+        SessionManagerOpenTarget::Connection("c2".into()),
+        "Imported",
+    );
+    imported_item.group = Some("imported".into());
+    let items = vec![prod_item, imported_item];
+    let roots = vec!["imported".to_string(), "prod".to_string()];
+    let children = HashMap::new();
+
+    let project_expanded = |state: &SessionManagerState| -> Vec<(String, bool)> {
+        session_manager_tree_with_sources(
+            &items,
+            &roots,
+            &children,
+            state.expand_groups_by_default,
+            &state.expanded_groups,
+            &state.collapsed_groups,
+            &[],
+            &HashSet::new(),
+            false,
+        )
+        .into_iter()
+        .filter_map(|row| match row {
+            SessionManagerTreeRow::Group { path, expanded, .. } => Some((path, expanded)),
+            _ => None,
+        })
+        .collect()
+    };
+
+    entity.update(cx, |state, cx| {
+        // Default off: both collapsed; manually expand "prod".
+        assert_eq!(
+            project_expanded(state),
+            vec![("imported".into(), false), ("prod".into(), false)]
+        );
+        state.toggle_session_group_expanded("prod", cx);
+        assert_eq!(
+            project_expanded(state),
+            vec![("imported".into(), false), ("prod".into(), true)]
+        );
+
+        // Enabling default expands newly introduced groups (like "imported") immediately.
+        state.set_expand_groups_by_default(true, cx);
+        assert_eq!(
+            project_expanded(state),
+            vec![("imported".into(), true), ("prod".into(), true)]
+        );
+
+        // Disabling default returns un-overridden groups to collapsed while keeping manual "prod".
+        state.set_expand_groups_by_default(false, cx);
+        assert_eq!(
+            project_expanded(state),
+            vec![("imported".into(), false), ("prod".into(), true)]
+        );
+
+        // Enabling default again and manually collapsing "imported" keeps "imported" collapsed.
+        state.set_expand_groups_by_default(true, cx);
+        state.toggle_session_group_expanded("imported", cx);
+        assert_eq!(
+            project_expanded(state),
+            vec![("imported".into(), false), ("prod".into(), true)]
+        );
+
+        // Collapse All collapses every group even when expand_groups_by_default is enabled.
+        let all = HashSet::from(["imported".to_string(), "prod".to_string()]);
+        state.collapse_all_session_groups(all, cx);
+        assert_eq!(
+            project_expanded(state),
+            vec![("imported".into(), false), ("prod".into(), false)]
+        );
+    });
 }

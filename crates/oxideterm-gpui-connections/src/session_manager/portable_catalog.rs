@@ -310,6 +310,7 @@ impl PortableCatalogView {
         self.manager.update(cx, |s, cx| {
             let has_group = |path: &String| self.data.stored_groups.binary_search(path).is_ok();
             s.expanded_groups.retain(has_group);
+            s.collapsed_groups.retain(has_group);
             if s.selected_group
                 .as_ref()
                 .is_some_and(|group| !has_group(group))
@@ -355,7 +356,12 @@ impl PortableCatalogView {
                 .drain()
                 .map(|g| renamed_session_group_path(&g, old, new).unwrap_or(g))
                 .collect();
-            expand_group_path(new, &mut state.expanded_groups);
+            state.collapsed_groups = state
+                .collapsed_groups
+                .drain()
+                .map(|g| renamed_session_group_path(&g, old, new).unwrap_or(g))
+                .collect();
+            state.expand_group_path_in_state(new);
         });
         self.set_catalog_data(data, cx);
     }
@@ -363,7 +369,7 @@ impl PortableCatalogView {
     pub fn set_group_filter(&mut self, group: Option<String>, cx: &mut Context<Self>) {
         self.manager.update(cx, |state, cx| {
             if let Some(path) = &group {
-                add_group_path_segments(path, &mut state.expanded_groups);
+                state.expand_group_path_in_state(path);
             }
             state.selected_group = group;
             cx.notify();
