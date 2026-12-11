@@ -507,10 +507,60 @@ impl ForwardingRuntimeService {
         self.registry.get(&Self::session_id_for_node(node_id))
     }
 
+    fn allows_user_forwards(&self, node_id: &NodeId) -> bool {
+        self.node_router
+            .available_node_ssh_tools(node_id)
+            .is_some_and(|tools| tools.port_forwarding)
+    }
+
+    pub(in crate::workspace) fn stop_node_forwards_for_policy(&self, node_id: NodeId) {
+        let service = self.clone();
+        self.task_runtime.spawn(async move {
+            let Some(manager) = service.manager_for_node(&node_id) else {
+                return;
+            };
+            for rule in manager.list_forwards() {
+                if !matches!(
+                    rule.status,
+                    ForwardStatus::Starting | ForwardStatus::Active | ForwardStatus::Suspended
+                ) {
+                    continue;
+                }
+                if let Err(error) = service
+                    .enforce_forward_policy(&node_id, &manager, &rule)
+                    .await
+                {
+                    tracing::warn!("{}", oxideterm_audit::redact(&error).as_str());
+                }
+            }
+        });
+    }
+
+    async fn enforce_forward_policy(
+        &self,
+        node_id: &NodeId,
+        manager: &ForwardingManager,
+        rule: &ForwardRule,
+    ) -> Result<bool, String> {
+        if self.allows_user_forwards(node_id)
+            || Self::remote_desktop_tunnel_lease_id(rule).is_some()
+        {
+            return Ok(true);
+        }
+        // Stop the listener only; its saved auto-start and startup settings are unchanged.
+        match manager.stop_forward(&rule.id).await {
+            Ok(_) | Err(oxideterm_forwarding::ForwardingError::NotFound(_)) => Ok(false),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     pub(in crate::workspace) fn public_mcp_rules_for_node(
         &self,
         node_id: &NodeId,
     ) -> Vec<ForwardRule> {
+        if !self.allows_user_forwards(node_id) {
+            return Vec::new();
+        }
         let hidden_forward_ids = self.remote_desktop_tunnel_forward_ids();
         self.manager_for_node(node_id)
             .map_or_else(Vec::new, |manager| {
@@ -534,7 +584,7 @@ impl ForwardingRuntimeService {
         target_port: u16,
     ) -> Result<RemoteDesktopEndpoint, String> {
         let (manager, _operation) = self
-            .manager_for_node_async(node_id, Some(owner_connection_id))
+            .acquire_forward_manager(node_id, Some(owner_connection_id))
             .await?;
         let mut rule = ForwardRule::local("127.0.0.1", 0, target_host, target_port);
         rule.description = format!("{REMOTE_DESKTOP_TUNNEL_DESCRIPTION_PREFIX}{lease_id}");
@@ -600,6 +650,9 @@ impl ForwardingRuntimeService {
         persist: bool,
         original: Option<&ForwardRule>,
     ) -> Result<PublicMcpForwardMutation, String> {
+        if !self.enforce_forward_policy(node_id, manager, &rule).await? {
+            return Err("Port forwarding is disabled for this SSH node".into());
+        }
         let result = {
             let state = self
                 .suppressed_restores
@@ -1205,13 +1258,24 @@ impl ForwardingRuntimeService {
             return;
         };
         let _reader = self.track_forward_restore();
+        let node_id = Self::node_id_for_session(session);
         for rule in manager.suspend_connection_forwards(Some(connection)).await {
+            if let Some(node_id) = &node_id {
+                let _ = self.enforce_forward_policy(node_id, &manager, &rule).await;
+            }
             // Suspension removes a listener while it awaits shutdown, then publishes the row again.
             let _ = self.discard_blocked_restore(&manager, &rule.id).await;
         }
     }
 
     fn node_has_restorable_rules(&self, node_id: &NodeId) -> bool {
+        if !self.allows_user_forwards(node_id) {
+            return self
+                .remote_desktop_tunnel_state()
+                .leases
+                .values()
+                .any(|lease| &lease.node_id == node_id);
+        }
         if let Some(manager) = self.manager_for_node(node_id) {
             let needs_rebind = (manager.active_forward_count() > 0
                 || manager.suspension_in_progress())
@@ -1230,12 +1294,20 @@ impl ForwardingRuntimeService {
     }
 
     async fn restore_session_for_node(&self, node_id: &NodeId) {
+        if !self.node_has_restorable_rules(node_id) {
+            return;
+        }
         let owner = self.saved_owner_for_node(node_id);
-        if let Ok((manager, _operation)) =
-            self.manager_for_node_async(node_id, owner.as_deref()).await
+        // Private desktop listeners still need rebind when user forwarding is off.
+        if let Ok((manager, _operation)) = self
+            .acquire_forward_manager(node_id, owner.as_deref())
+            .await
         {
             let _ = manager
-                .restore_saved_forwards(manager.ssh_connection_handle())
+                .restore_allowed_forwards(manager.ssh_connection_handle(), |rule| {
+                    self.allows_user_forwards(node_id)
+                        || Self::remote_desktop_tunnel_lease_id(rule).is_some()
+                })
                 .await;
             for rule in manager.list_forwards() {
                 let _ = self.discard_blocked_restore(&manager, &rule.id).await;
@@ -1277,7 +1349,12 @@ impl ForwardingRuntimeService {
                 }
                 let entry_node_id = NodeId::new(entry.node_id.clone());
                 let session_id = Self::session_id_for_node(&entry_node_id);
-                if entry.rules.is_empty() {
+                if !entry.rules.iter().any(|rule| {
+                    service.allows_user_forwards(&entry_node_id)
+                        || rule
+                            .description
+                            .starts_with(REMOTE_DESKTOP_TUNNEL_DESCRIPTION_PREFIX)
+                }) {
                     continue;
                 }
                 let lease = match service.lease_operation(&entry_node_id).await {
@@ -1321,6 +1398,11 @@ impl ForwardingRuntimeService {
                         .description
                         .strip_prefix(REMOTE_DESKTOP_TUNNEL_DESCRIPTION_PREFIX)
                         .map(ToOwned::to_owned);
+                    if remote_desktop_lease_id.is_none()
+                        && !service.allows_user_forwards(&entry_node_id)
+                    {
+                        continue;
+                    }
                     if remote_desktop_lease_id.as_deref().is_some_and(|lease_id| {
                         !service.remote_desktop_tunnel_lease_is_active(lease_id)
                     }) {
@@ -1350,6 +1432,18 @@ impl ForwardingRuntimeService {
                     };
                     match manager.create_forward_with_health_check(rule, true).await {
                         Ok(created) => {
+                            match service
+                                .enforce_forward_policy(&entry_node_id, &manager, &created)
+                                .await
+                            {
+                                Ok(true) => {}
+                                Ok(false) => continue,
+                                Err(error) => {
+                                    failures += 1;
+                                    failure_details.push(format!("{failure_label}: {error}"));
+                                    continue;
+                                }
+                            }
                             match service.discard_blocked_restore(&manager, &created.id).await {
                                 Ok(true) => continue,
                                 Ok(false) => {}
@@ -1426,6 +1520,14 @@ impl ForwardingRuntimeService {
         stop: Option<ForwardStopRequest>,
     ) -> Result<(), String> {
         let session_id = Self::session_id_for_node(&node_id);
+        if !self.allows_user_forwards(&node_id)
+            && !matches!(
+                &operation,
+                ForwardingRuntimeOperation::Stop { .. } | ForwardingRuntimeOperation::Delete { .. }
+            )
+        {
+            return Err("Port forwarding is disabled for this SSH node".into());
+        }
         // Configuration changes and stopping a listener must never acquire SSH.
         let manager = self.manager_for_node(&node_id);
         let result = match &operation {
@@ -1546,6 +1648,12 @@ impl ForwardingRuntimeService {
         };
         match result {
             Ok(rule) => {
+                if !self
+                    .enforce_forward_policy(&node_id, &manager, &rule)
+                    .await?
+                {
+                    return Err("Port forwarding is disabled for this SSH node".into());
+                }
                 let result =
                     self.persist_started_rule(&session_id, owner_connection_id, rule.clone());
                 if matches!(result, Ok(false)) {
@@ -1616,6 +1724,23 @@ impl ForwardingRuntimeService {
         node_id: &NodeId,
         owner_connection_id: Option<&str>,
     ) -> Result<(Arc<ForwardingManager>, ConnectionConsumerLease), String> {
+        if !self.allows_user_forwards(node_id) {
+            return Err("Port forwarding is disabled for this SSH node".into());
+        }
+        let result = self
+            .acquire_forward_manager(node_id, owner_connection_id)
+            .await?;
+        if !self.allows_user_forwards(node_id) {
+            return Err("Port forwarding is disabled for this SSH node".into());
+        }
+        Ok(result)
+    }
+
+    async fn acquire_forward_manager(
+        &self,
+        node_id: &NodeId,
+        owner_connection_id: Option<&str>,
+    ) -> Result<(Arc<ForwardingManager>, ConnectionConsumerLease), String> {
         if !self.registry.accepts_new_work() {
             return Err(FORWARDING_SESSION_SHUTTING_DOWN.to_string());
         }
@@ -1642,7 +1767,10 @@ impl ForwardingRuntimeService {
         }
         let (manager, restored) = self
             .registry
-            .register_or_rebind(session_id.clone(), lease.handle().clone())
+            .register_or_rebind_with_policy(session_id.clone(), lease.handle().clone(), |rule| {
+                self.allows_user_forwards(node_id)
+                    || Self::remote_desktop_tunnel_lease_id(rule).is_some()
+            })
             .await;
         if !self.registry.accepts_new_work() {
             let _ = self.registry.remove(&session_id).await;
@@ -1662,7 +1790,7 @@ impl ForwardingRuntimeService {
                 store.bind_owned_forwards_to_session(owner_connection_id, &session_id)
             });
         }
-        if manager_existed {
+        if manager_existed || !self.allows_user_forwards(node_id) {
             return Ok((manager, lease));
         }
 
@@ -1672,11 +1800,18 @@ impl ForwardingRuntimeService {
             .filter(|forward| forward.auto_start && forward.tunnel.is_none())
             .map(|forward| forward.rule)
         {
+            if !self.allows_user_forwards(node_id) {
+                break;
+            }
             if self.restore_block(&rule.id).is_some() {
                 continue;
             }
             rule.status = ForwardStatus::Starting;
-            if let Ok(started) = manager.create_forward(rule).await {
+            if let Ok(started) = manager.create_forward(rule).await
+                && self
+                    .enforce_forward_policy(node_id, &manager, &started)
+                    .await?
+            {
                 self.discard_blocked_restore(&manager, &started.id).await?;
             }
         }

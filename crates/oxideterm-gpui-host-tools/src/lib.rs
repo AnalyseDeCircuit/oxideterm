@@ -4,7 +4,7 @@ mod bridge;
 pub use bridge::*;
 mod canvas;
 pub use canvas::{
-    CanvasFrameInput, CanvasPoolEntry, CanvasTopologyFrame, CanvasViewBindings,
+    CanvasFrameInput, CanvasNodeTools, CanvasPoolEntry, CanvasTopologyFrame, CanvasViewBindings,
     CanvasWindowRequest, ConnectionCanvasView,
 };
 mod delivery;

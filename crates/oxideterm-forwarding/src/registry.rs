@@ -141,6 +141,19 @@ impl ForwardingRegistry {
         Arc<ForwardingManager>,
         Vec<Result<ForwardRule, ForwardingError>>,
     ) {
+        self.register_or_rebind_with_policy(session_id, ssh_connection, |_| true)
+            .await
+    }
+
+    pub async fn register_or_rebind_with_policy(
+        &self,
+        session_id: impl Into<String>,
+        ssh_connection: SshConnectionHandle,
+        allows: impl Fn(&ForwardRule) -> bool,
+    ) -> (
+        Arc<ForwardingManager>,
+        Vec<Result<ForwardRule, ForwardingError>>,
+    ) {
         let session_id = session_id.into();
         let existing_manager = self.get(&session_id);
         let previous_connection_id = existing_manager.as_ref().and_then(|manager| {
@@ -166,7 +179,9 @@ impl ForwardingRegistry {
         let manager = self.register(session_id.clone(), ssh_connection.clone());
         let restored = if let Some(connection) = previous_connection_id {
             self.stop_session_port_profiler(&session_id, &connection);
-            manager.restore_saved_forwards(ssh_connection).await
+            manager
+                .restore_allowed_forwards(ssh_connection, allows)
+                .await
         } else {
             Vec::new()
         };

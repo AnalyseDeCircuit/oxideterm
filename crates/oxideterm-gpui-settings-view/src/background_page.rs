@@ -22,8 +22,11 @@ use std::{
 };
 
 use crate::{
-    appearance::background_tab_icon, appearance_page::AppearancePage,
-    entity::SettingsWorkspaceEntity, surface::nav::render_icon, *,
+    appearance::background_tab_icon,
+    appearance_page::AppearancePage,
+    entity::{BackgroundGalleryFilter, SettingsWorkspaceEntity},
+    surface::nav::render_icon,
+    *,
 };
 
 const SETTINGS_PERCENT_SCALE: f64 = 100.0;
@@ -113,12 +116,12 @@ impl BackgroundPage<'_> {
     }
     pub fn render(mut self, settings: &PersistedSettings, cx: &App) -> AnyElement {
         let terminal = &settings.terminal;
-        let has_background =
-            terminal.background_image.is_some() || terminal.background_effect.is_some();
+        let has_image = terminal.background_image.is_some();
+        let has_background = has_image || terminal.background_effect.is_some();
         let animated_media = self.animated_media;
         let mut rows = Vec::new();
         if let Some(preview) = self.preview.take() {
-            rows.push(self.appearance_scheme_control("background-scheme", true, cx));
+            rows.push(self.appearance_scheme_control("background-scheme", false, cx));
             rows.push(preview);
         }
         if has_background {
@@ -126,7 +129,7 @@ impl BackgroundPage<'_> {
             rows.push(
                 self.appearance_row(
                     "settings_view.terminal.bg_enabled",
-                    "settings_view.terminal.bg_enabled_hint",
+                    "",
                     switch(&self.tokens, "background-enabled", String::new(), enabled)
                         .on_mouse_down(
                             MouseButton::Left,
@@ -137,85 +140,165 @@ impl BackgroundPage<'_> {
             );
         }
         rows.push(self.appearance_background_image_slot(settings, cx));
-        if terminal.background_image.is_some() {
-            let blur = self
-                .state
-                .read(cx)
-                .background_blur_preview(self.appearance.edit_scheme)
-                .unwrap_or(terminal.background_blur);
-            rows.extend([
+
+        // High-frequency visual controls stay directly visible beneath the
+        // gallery; low-frequency fit/alignment/decode limits tuck into a
+        // collapsed subsection below.
+        if has_background {
+            let mut primary_rows = Vec::new();
+            if has_image {
+                let blur = self
+                    .state
+                    .read(cx)
+                    .background_blur_preview(self.appearance.edit_scheme)
+                    .unwrap_or(terminal.background_blur);
+                primary_rows.extend([
+                    self.appearance_row(
+                        "settings_view.terminal.bg_opacity",
+                        "",
+                        self.appearance_slider_value_control(
+                            SettingsSlider::AppearanceBackgroundOpacity,
+                            SelectAnchorId::SettingsAppearanceBackgroundOpacitySlider,
+                            (MIN_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32,
+                            (MAX_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32,
+                            (terminal.background_opacity * SETTINGS_PERCENT_SCALE).round() as f32,
+                            "%",
+                            cx,
+                        ),
+                    ),
+                    self.appearance_row(
+                        "settings_view.terminal.bg_blur",
+                        "",
+                        self.appearance_slider_value_control(
+                            SettingsSlider::AppearanceBackgroundBlur,
+                            SelectAnchorId::SettingsAppearanceBackgroundBlurSlider,
+                            0.0,
+                            20.0,
+                            blur as f32,
+                            "px",
+                            cx,
+                        ),
+                    ),
+                ]);
+            }
+            let surface_opacity = terminal
+                .background_surface_opacity
+                .unwrap_or(self.tokens.metrics.sidebar_vibrancy_alpha);
+            primary_rows.extend([
                 self.appearance_row(
-                    "settings_view.terminal.bg_opacity",
-                    "settings_view.terminal.bg_opacity_hint",
+                    "settings_view.terminal.bg_surface_opacity",
+                    "",
                     self.appearance_slider_value_control(
-                        SettingsSlider::AppearanceBackgroundOpacity,
-                        SelectAnchorId::SettingsAppearanceBackgroundOpacitySlider,
-                        (MIN_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32,
-                        (MAX_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32,
-                        (terminal.background_opacity * SETTINGS_PERCENT_SCALE).round() as f32,
+                        SettingsSlider::BackgroundSurfaceOpacity,
+                        SelectAnchorId::SettingsBackgroundSurfaceOpacity,
+                        0.0,
+                        100.0,
+                        (surface_opacity * 100.0).round(),
                         "%",
                         cx,
                     ),
                 ),
                 self.appearance_row(
-                    "settings_view.terminal.bg_blur",
-                    "settings_view.terminal.bg_blur_hint",
+                    "settings_view.terminal.bg_readability",
+                    "",
                     self.appearance_slider_value_control(
-                        SettingsSlider::AppearanceBackgroundBlur,
-                        SelectAnchorId::SettingsAppearanceBackgroundBlurSlider,
+                        SettingsSlider::BackgroundReadability,
+                        SelectAnchorId::SettingsBackgroundReadability,
                         0.0,
-                        20.0,
-                        blur as f32,
-                        "px",
+                        100.0,
+                        terminal.background_readability * 100.0,
+                        "%",
                         cx,
                     ),
                 ),
                 self.appearance_row(
-                    "settings_view.terminal.bg_fit",
-                    "settings_view.terminal.bg_fit_hint",
-                    self.appearance_select_control(
-                        SettingsSelect::AppearanceBackgroundFit,
-                        background_fit_label(terminal.background_fit, &self.i18n),
-                        self.tokens.metrics.settings_appearance_fit_select_width,
-                        cx,
-                    ),
+                    "settings_view.terminal.bg_scope",
+                    "",
+                    self.appearance_background_scope_control(terminal.background_scope, cx),
                 ),
-                self.appearance_background_alignment_control(terminal.background_alignment, cx),
             ]);
-            for (input, key, hint, value) in [
-                (
-                    SettingsInput::BackgroundMaxWidth,
-                    "bg_max_width",
-                    "bg_dimensions_hint",
-                    terminal.background_max_width,
-                ),
-                (
-                    SettingsInput::BackgroundMaxHeight,
-                    "bg_max_height",
-                    "bg_dimensions_hint",
-                    terminal.background_max_height,
-                ),
-                (
-                    SettingsInput::BackgroundMaxFps,
-                    "bg_max_fps",
-                    "bg_media_fps_hint",
-                    terminal.background_max_fps,
-                ),
-            ]
-            .into_iter()
-            .filter(|(input, _, _, _)| animated_media || *input != SettingsInput::BackgroundMaxFps)
-            {
-                rows.push(self.appearance_row(
-                    &format!("settings_view.terminal.{key}"),
-                    &format!("settings_view.terminal.{hint}"),
-                    self.appearance_text_input_control(
-                        input,
-                        value.map(|value| value.to_string()).unwrap_or_default(),
-                        self.i18n.t("settings_view.terminal.bg_auto"),
-                        112.0,
-                        cx,
+            if terminal.background_scope == BackgroundScope::Content {
+                primary_rows.push(self.appearance_background_tabs(settings, cx));
+            }
+            rows.push(self.card_separator());
+            rows.extend(self.separated_settings_rows(primary_rows));
+        }
+
+        if has_image {
+            let layout_expanded = self
+                .state
+                .read(cx)
+                .background_layout_expanded
+                .unwrap_or(false);
+            rows.push(self.card_separator());
+            rows.push(self.appearance_collapsible_subsection_header(
+                "appearance-bg-layout-toggle",
+                "settings_view.terminal.bg_layout_and_performance",
+                Some(background_fit_label(terminal.background_fit, &self.i18n)),
+                layout_expanded,
+                {
+                    let state = self.state.downgrade();
+                    move |_, _, cx| {
+                        let _ = state.update(cx, |entity, cx| {
+                            let current = entity.background_layout_expanded.unwrap_or(false);
+                            entity.background_layout_expanded = Some(!current);
+                            cx.notify();
+                        });
+                        cx.stop_propagation();
+                    }
+                },
+            ));
+            if layout_expanded {
+                let mut layout_rows = vec![
+                    self.appearance_row(
+                        "settings_view.terminal.bg_fit",
+                        "",
+                        self.appearance_select_control(
+                            SettingsSelect::AppearanceBackgroundFit,
+                            background_fit_label(terminal.background_fit, &self.i18n),
+                            self.tokens.metrics.settings_appearance_fit_select_width,
+                            cx,
+                        ),
                     ),
-                ));
+                    self.appearance_background_alignment_control(terminal.background_alignment, cx),
+                ];
+                for (input, key, hint, value) in [
+                    (
+                        SettingsInput::BackgroundMaxWidth,
+                        "bg_max_width",
+                        "bg_dimensions_hint",
+                        terminal.background_max_width,
+                    ),
+                    (
+                        SettingsInput::BackgroundMaxHeight,
+                        "bg_max_height",
+                        "bg_dimensions_hint",
+                        terminal.background_max_height,
+                    ),
+                    (
+                        SettingsInput::BackgroundMaxFps,
+                        "bg_max_fps",
+                        "bg_media_fps_hint",
+                        terminal.background_max_fps,
+                    ),
+                ]
+                .into_iter()
+                .filter(|(input, _, _, _)| {
+                    animated_media || *input != SettingsInput::BackgroundMaxFps
+                }) {
+                    layout_rows.push(self.appearance_row(
+                        &format!("settings_view.terminal.{key}"),
+                        &format!("settings_view.terminal.{hint}"),
+                        self.appearance_text_input_control(
+                            input,
+                            value.map(|value| value.to_string()).unwrap_or_default(),
+                            self.i18n.t("settings_view.terminal.bg_auto"),
+                            112.0,
+                            cx,
+                        ),
+                    ));
+                }
+                rows.extend(self.separated_settings_rows(layout_rows));
             }
         }
         rows.push(self.card_separator());
@@ -313,44 +396,6 @@ impl BackgroundPage<'_> {
         if has_background {
             rows.push(self.card_separator());
             rows.extend(self.appearance_background_interaction_rows(settings, animated_media, cx));
-            rows.push(self.card_separator());
-            let surface_opacity = terminal
-                .background_surface_opacity
-                .unwrap_or(self.tokens.metrics.sidebar_vibrancy_alpha);
-            rows.push(self.appearance_row(
-                "settings_view.terminal.bg_surface_opacity",
-                "settings_view.terminal.bg_surface_opacity_hint",
-                self.appearance_slider_value_control(
-                    SettingsSlider::BackgroundSurfaceOpacity,
-                    SelectAnchorId::SettingsBackgroundSurfaceOpacity,
-                    0.0,
-                    100.0,
-                    (surface_opacity * 100.0).round(),
-                    "%",
-                    cx,
-                ),
-            ));
-            rows.push(self.appearance_row(
-                "settings_view.terminal.bg_readability",
-                "settings_view.terminal.bg_readability_hint",
-                self.appearance_slider_value_control(
-                    SettingsSlider::BackgroundReadability,
-                    SelectAnchorId::SettingsBackgroundReadability,
-                    0.0,
-                    100.0,
-                    terminal.background_readability * 100.0,
-                    "%",
-                    cx,
-                ),
-            ));
-            rows.push(self.appearance_row(
-                "settings_view.terminal.bg_scope",
-                "settings_view.terminal.bg_scope_hint",
-                self.appearance_background_scope_control(terminal.background_scope, cx),
-            ));
-            if terminal.background_scope == BackgroundScope::Content {
-                rows.push(self.appearance_background_tabs(settings, cx));
-            }
         }
         self.appearance_card_with_icon(
             "lucide/image.svg",
@@ -818,8 +863,10 @@ impl BackgroundPage<'_> {
         ];
         self.appearance_row(
             "settings_view.terminal.bg_alignment",
-            "settings_view.terminal.bg_alignment_hint",
+            "",
             div()
+                .w(px(216.0))
+                .flex_none()
                 .grid()
                 .grid_cols(3)
                 .gap(px(self.tokens.spacing.one))
@@ -841,17 +888,28 @@ impl BackgroundPage<'_> {
         settings: &PersistedSettings,
         cx: &App,
     ) -> AnyElement {
-        let background_images = self.state.read(cx).background_images_snapshot();
-        let editor_open = self.state.read(cx).theme_editor().is_some();
+        let entity = self.state.read(cx);
+        let background_images = entity.background_images_snapshot();
+        let image_count = background_images.len();
+        let editor_open = entity.theme_editor().is_some();
         let has_removable_gallery_images = !editor_open
             && background_images
                 .iter()
                 .any(|image_path| !(self.is_built_in)(Path::new(image_path)));
+        let title = if image_count > 0 {
+            format!(
+                "{} ({})",
+                self.i18n.t("settings_view.terminal.bg_gallery"),
+                image_count
+            )
+        } else {
+            self.i18n.t("settings_view.terminal.bg_gallery")
+        };
         let actions = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .when(!editor_open, |actions| {
                 actions
                     .child(self.appearance_action_button(
@@ -878,14 +936,15 @@ impl BackgroundPage<'_> {
             .into_any_element();
         settings_background_gallery(
             &self.tokens,
-            self.i18n.t("settings_view.terminal.bg_gallery"),
+            title,
             actions,
             self.background_image_slot_content(settings, cx),
         )
     }
 
     fn background_image_slot_content(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
-        let background_images = self.state.read(cx).background_images_snapshot();
+        let entity = self.state.read(cx);
+        let background_images = entity.background_images_snapshot();
         if background_images.is_empty() {
             return settings_background_empty_hint(
                 &self.tokens,
@@ -893,14 +952,154 @@ impl BackgroundPage<'_> {
             );
         }
 
-        let current = settings.terminal.background_image.as_deref();
-        let thumbnails = background_images
+        let total_count = background_images.len();
+        let can_expand = total_count > BACKGROUND_GALLERY_COMPACT_THRESHOLD;
+        let is_expanded = can_expand && entity.background_gallery_expanded;
+        let builtin_count = background_images
             .iter()
+            .filter(|path| (self.is_built_in)(Path::new(path)))
+            .count();
+        let custom_count = total_count.saturating_sub(builtin_count);
+        let show_filters = is_expanded && builtin_count > 0 && custom_count > 0;
+        let active_filter = if show_filters {
+            entity.background_gallery_filter
+        } else {
+            BackgroundGalleryFilter::All
+        };
+
+        let current = settings.terminal.background_image.as_deref();
+        let visible_paths: Vec<&str> = if is_expanded {
+            background_images
+                .iter()
+                .map(String::as_str)
+                .filter(|path| match active_filter {
+                    BackgroundGalleryFilter::All => true,
+                    BackgroundGalleryFilter::BuiltIn => (self.is_built_in)(Path::new(path)),
+                    BackgroundGalleryFilter::Custom => !(self.is_built_in)(Path::new(path)),
+                })
+                .collect()
+        } else if can_expand {
+            // Keep the first two rows stable when the active image is already
+            // visible, and surface it in slot 0 only if it sits below the fold.
+            let active_index =
+                current.and_then(|cur| background_images.iter().position(|path| path == cur));
+            if let Some(index) = active_index
+                && index >= BACKGROUND_GALLERY_COMPACT_THRESHOLD
+            {
+                let active_path = background_images[index].as_str();
+                std::iter::once(active_path)
+                    .chain(
+                        background_images
+                            .iter()
+                            .enumerate()
+                            .filter(|(idx, _)| *idx != index)
+                            .map(|(_, path)| path.as_str()),
+                    )
+                    .take(BACKGROUND_GALLERY_COMPACT_THRESHOLD)
+                    .collect()
+            } else {
+                background_images
+                    .iter()
+                    .take(BACKGROUND_GALLERY_COMPACT_THRESHOLD)
+                    .map(String::as_str)
+                    .collect()
+            }
+        } else {
+            background_images.iter().map(String::as_str).collect()
+        };
+
+        let thumbnails = visible_paths
+            .into_iter()
             .map(|image_path| {
-                self.background_thumbnail(image_path, current == Some(image_path.as_str()), cx)
+                self.background_thumbnail(image_path, current == Some(image_path), cx)
             })
             .collect();
-        settings_background_thumbnails_layout(thumbnails)
+
+        let state = self.state.downgrade();
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .when(show_filters, |container| {
+                let filters = [
+                    (
+                        BackgroundGalleryFilter::All,
+                        format!(
+                            "{} ({})",
+                            self.i18n.t("settings_view.terminal.bg_gallery_filter_all"),
+                            total_count
+                        ),
+                    ),
+                    (
+                        BackgroundGalleryFilter::BuiltIn,
+                        format!(
+                            "{} ({})",
+                            self.i18n
+                                .t("settings_view.terminal.bg_gallery_filter_builtin"),
+                            builtin_count
+                        ),
+                    ),
+                    (
+                        BackgroundGalleryFilter::Custom,
+                        format!(
+                            "{} ({})",
+                            self.i18n
+                                .t("settings_view.terminal.bg_gallery_filter_custom"),
+                            custom_count
+                        ),
+                    ),
+                ];
+                container.child(div().w_full().flex().flex_row().items_center().child(
+                    oxideterm_gpui_ui::tabs::tabs_list(&self.tokens).children(
+                        filters.into_iter().map(|(filter, label)| {
+                            let state = state.clone();
+                            oxideterm_gpui_ui::tabs::tabs_trigger(
+                                &self.tokens,
+                                label,
+                                active_filter == filter,
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                move |_, _, cx| {
+                                    let _ = state.update(cx, |entity, cx| {
+                                        entity.background_gallery_filter = filter;
+                                        cx.notify();
+                                    });
+                                    cx.stop_propagation();
+                                },
+                            )
+                        }),
+                    ),
+                ))
+            })
+            .child(settings_background_thumbnails_layout(thumbnails))
+            .when(can_expand, |container| {
+                let label = if is_expanded {
+                    self.i18n.t("settings_view.terminal.bg_gallery_collapse")
+                } else {
+                    self.i18n.t_with(
+                        "settings_view.terminal.bg_gallery_expand",
+                        &[("count", &total_count.to_string())],
+                    )
+                };
+                container.child(
+                    settings_background_gallery_footer_toggle(&self.tokens, label, is_expanded)
+                        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                            let _ = state.update(cx, |entity, cx| {
+                                let next = !entity.background_gallery_expanded;
+                                entity.background_gallery_expanded = next;
+                                if !next {
+                                    entity.background_gallery_filter = BackgroundGalleryFilter::All;
+                                }
+                                cx.notify();
+                            });
+                            cx.stop_propagation();
+                        }),
+                )
+            })
+            .into_any_element()
     }
 
     fn background_thumbnail(&self, image_path: &str, active: bool, cx: &App) -> AnyElement {

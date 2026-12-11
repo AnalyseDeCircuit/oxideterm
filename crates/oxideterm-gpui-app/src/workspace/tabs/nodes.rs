@@ -1092,13 +1092,16 @@ impl WorkspaceApp {
             .workspace_runtime
             .read(cx)
             .reconnect_incomplete_sftp_transfers(node_id);
-        let candidates = transfers_by_node.into_iter().flat_map(|entry| {
-            let entry_node_id = NodeId::new(entry.node_id);
-            entry
-                .transfer_ids
-                .into_iter()
-                .map(move |transfer_id| (entry_node_id.clone(), transfer_id))
-        });
+        let candidates = transfers_by_node
+            .into_iter()
+            .filter(|entry| self.node_allows_sftp(&NodeId::new(entry.node_id.clone())))
+            .flat_map(|entry| {
+                let entry_node_id = NodeId::new(entry.node_id);
+                entry
+                    .transfer_ids
+                    .into_iter()
+                    .map(move |transfer_id| (entry_node_id.clone(), transfer_id))
+            });
         let requests = self.workspace_runtime.update(cx, |runtime, _cx| {
             runtime.begin_reconnect_transfer_resumes(node_id, candidates)
         });

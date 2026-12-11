@@ -339,13 +339,12 @@ impl WorkspaceApp {
             self.sync_session_retention(cx);
             return;
         };
-        let open_sftp = terminal.force_open_sftp
-            || terminal
-                .options
-                .as_ref()
-                .map(|options| options.sftp_on_connect_policy)
-                .unwrap_or_default()
-                .resolve(self.settings_store.settings().sftp.auto_open_on_connect);
+        let global = self.settings_store.settings().sftp.auto_open_on_connect;
+        let open_sftp = self.node_allows_sftp(&terminal.node_id)
+            && (terminal.force_open_sftp
+                || terminal.options.as_ref().map_or(global, |options| {
+                    options.resolves_open_sftp_on_connect(global)
+                }));
         if let Some(options) = terminal.options
             && let Some(node) = self.ssh_nodes.get_mut(&terminal.node_id)
         {
@@ -840,16 +839,29 @@ impl WorkspaceApp {
             }
             SshConnectionIntent::DrillDown {
                 parent_id,
+                saved_prefix_count,
                 saved_connection_id,
                 terminal_options,
             } => {
                 self.connections.flow.update(cx, |connection_flow, cx| {
                     connection_flow.clear_host_key_challenge(cx);
                 });
-                let child_id = match self
-                    .node_router
-                    .drill_down_node(parent_id.clone(), config.clone())
+                if !self.node_allows_drill_down(&parent_id) {
+                    return;
+                }
+                let mut config = config;
+                if let Some(profile) = saved_connection_id
+                    .as_deref()
+                    .and_then(|id| self.connection_store.get(id))
                 {
+                    config.ssh_tools = profile.options.ssh_tools;
+                }
+                let child_id = match self.node_router.drill_down_node(
+                    parent_id.clone(),
+                    config.clone(),
+                    saved_connection_id.clone(),
+                    saved_prefix_count,
+                ) {
                     Ok(child_id) => child_id,
                     Err(error) => {
                         self.report_proxy_session_tree_error(error.to_string(), cx);
@@ -917,6 +929,9 @@ impl WorkspaceApp {
                 }
             }
         };
+        let open_sftp_on_connect = options.resolves_open_sftp_on_connect(
+            self.settings_store.settings().sftp.auto_open_on_connect,
+        );
         if let Some(node) = self.ssh_nodes.get_mut(&node_id) {
             node.terminal_options = options.terminal;
             node.dedicated_new_terminal_connection = options.dedicated_new_terminal_connection;
@@ -940,9 +955,7 @@ impl WorkspaceApp {
             None,
             None,
             None,
-            options
-                .sftp_on_connect_policy
-                .resolve(self.settings_store.settings().sftp.auto_open_on_connect),
+            open_sftp_on_connect,
             window,
             cx,
         ) && discovery

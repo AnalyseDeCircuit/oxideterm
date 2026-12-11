@@ -1898,6 +1898,7 @@ impl CatalogView {
                 let edit = id.clone();
                 let menu = id.clone();
                 let running = self.ssh_tunnel_status(&id).can_stop();
+                let start_disabled = !running && self.is_tunnel_policy_disabled(&id);
                 div()
                     .w(px(MANAGER_ROW_ACTIONS_WIDTH))
                     .flex_none()
@@ -1905,17 +1906,31 @@ impl CatalogView {
                     .items_center()
                     .justify_end()
                     .gap(px(MANAGER_ROW_ACTION_GAP))
-                    .child(self.render_row_icon_button(
+                    .child(self.workspace_icon_action_button(
                         if running {
                             LucideIcon::Square
                         } else {
                             LucideIcon::Play
                         },
-                        MANAGER_ROW_ACTION_BUTTON,
                         MANAGER_ROW_ACTION_ICON_SIZE,
-                        rgb(self.tokens.ui.accent),
-                        has_background,
+                        rgb(if start_disabled {
+                            self.tokens.ui.text_muted
+                        } else {
+                            self.tokens.ui.accent
+                        }),
+                        IconButtonOptions {
+                            disabled: start_disabled,
+                            has_background,
+                            ..IconButtonOptions::opaque_toolbar(
+                                MANAGER_ROW_ACTION_BUTTON,
+                                ButtonRadius::Sm,
+                            )
+                        },
                         move |this, _, window, cx| {
+                            if start_disabled {
+                                cx.stop_propagation();
+                                return;
+                            }
                             if running {
                                 this.action(CatalogAction::StopTunnel(id.to_owned()), None, cx);
                             } else {
@@ -2865,6 +2880,9 @@ impl CatalogView {
             let tunnel_running = tunnel_id
                 .as_deref()
                 .is_some_and(|id| self.ssh_tunnel_status(id).can_stop());
+            let tunnel_start_disabled = tunnel_id
+                .as_deref()
+                .is_some_and(|id| !tunnel_running && self.is_tunnel_policy_disabled(id));
             let open_label = if tunnel_id.is_some() {
                 self.i18n.t(if tunnel_running {
                     "sessionManager.actions.stop_tunnel"
@@ -2885,9 +2903,9 @@ impl CatalogView {
                     open_icon,
                     open_label,
                     false,
-                    false,
+                    tunnel_start_disabled,
                 ),
-                false,
+                tunnel_start_disabled,
                 false,
                 has_background,
                 move |this, _event, window, cx| {

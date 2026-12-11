@@ -30,6 +30,7 @@ pub(super) struct SidebarFrame {
 
 pub struct Browser {
     pub target: SftpTarget,
+    ssh_tool_policy: Option<crate::host::SshToolPolicy>,
     surface: SftpSurfaceId,
     sidebar: Option<SidebarFrame>,
     directory_session: Option<oxideterm_workspace::TerminalSessionId>,
@@ -83,6 +84,7 @@ impl Browser {
     pub fn new(
         drives: &DemoDrives,
         target: SftpTarget,
+        ssh_tool_policy: Option<crate::host::SshToolPolicy>,
         surface: SftpSurfaceId,
         title: String,
         tokens: ThemeTokens,
@@ -175,7 +177,7 @@ impl Browser {
                             view_generation,
                             tree_generation,
                             path,
-                        } if remote_id == browser.remote_id => {
+                        } if remote_id == browser.remote_id && browser.policy_allows_sftp() => {
                             let result = browser.right.sftp_list(&path).map(|files| {
                                 oxideterm_sftp::RemoteSftpListing {
                                     cwd: path.clone(),
@@ -216,7 +218,8 @@ impl Browser {
                 return;
             };
             let s = state.read(cx);
-            if *generation != s.preview_generation
+            if !browser.policy_allows_sftp()
+                || *generation != s.preview_generation
                 || s.preview_path.as_deref() != Some(path.as_str())
             {
                 return;
@@ -272,6 +275,7 @@ impl Browser {
             preview_revision: None,
             state,
             target,
+            ssh_tool_policy,
             surface,
             sidebar: None,
             directory_session: None,
@@ -296,6 +300,26 @@ impl Browser {
         browser.reload(SftpPane::Remote, cx);
         browser
     }
+    fn policy_allows_sftp(&self) -> bool {
+        self.ssh_tool_policy
+            .as_ref()
+            .is_none_or(|policy| policy.get().sftp)
+    }
+
+    pub(super) fn update_policy(&mut self, cx: &mut Context<Self>) {
+        if self.policy_allows_sftp() {
+            self.reload(SftpPane::Remote, cx);
+            return;
+        }
+        // Preserve transfer jobs and dirty previews when browsing is parked.
+        self.state.update(cx, |state, cx| {
+            state.remote_files.clear();
+            state.remote_selected.clear();
+            state.clear_sftp_tree_state();
+            cx.notify();
+        });
+    }
+
     fn fs(&self, pane: SftpPane) -> &MemoryFs {
         match pane {
             SftpPane::Local => &self.left,
@@ -303,6 +327,9 @@ impl Browser {
         }
     }
     fn reload(&mut self, pane: SftpPane, cx: &mut Context<Self>) {
+        if pane == SftpPane::Remote && !self.policy_allows_sftp() {
+            return;
+        }
         if pane == SftpPane::Local && self.device.folder.is_some() {
             self.reload_device(cx);
             return;
@@ -367,6 +394,9 @@ impl Browser {
         });
     }
     pub(super) fn navigate(&mut self, pane: SftpPane, path: String, cx: &mut Context<Self>) {
+        if !self.policy_allows_sftp() {
+            return;
+        }
         let load = self.state.update(cx, |s, cx| {
             s.init_error = None;
             if pane == SftpPane::Remote && s.remote_path != path {
@@ -386,6 +416,9 @@ impl Browser {
             .flatten()
     }
     fn open(&mut self, p: SftpPane, f: &SftpFileEntry, cx: &mut Context<Self>) {
+        if !self.policy_allows_sftp() {
+            return;
+        }
         if f.file_type == SftpFileType::Directory {
             return self.navigate(p, f.path.clone(), cx);
         }
@@ -523,6 +556,9 @@ impl Browser {
     }
     fn req(&mut self, r: SftpBrowserRequest, w: Option<&mut Window>, cx: &mut Context<Self>) {
         use SftpBrowserRequest::*;
+        if !self.policy_allows_sftp() && !matches!(&r, CloseSidebar(_) | Focus) {
+            return;
+        }
         match r {
             BrowseUploads => self.choose_uploads(cx),
             BrowseFolder => self.pick_local_directory(cx),
@@ -725,6 +761,9 @@ impl Browser {
     }
 
     fn dialog(&mut self, r: SftpDialogRequest, cx: &mut Context<Self>) {
+        if !self.policy_allows_sftp() {
+            return;
+        }
         match r {
             SftpDialogRequest::Accept
                 if matches!(self.state.read(cx).dialog(), Some(SftpDialog::Conflict)) =>
@@ -902,6 +941,9 @@ impl Browser {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if !self.policy_allows_sftp() {
+            return false;
+        }
         let tree = self.is_tree(cx);
         match self
             .state

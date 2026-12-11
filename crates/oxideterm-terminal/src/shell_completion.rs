@@ -245,7 +245,11 @@ impl LocalShellHistoryFile {
         } else {
             &bytes
         };
-        let content = Zeroizing::new(String::from_utf8_lossy(tail).into_owned());
+        let content = if self.format == ShellHistoryFormat::Zsh {
+            decode_zsh_history_bytes(tail)
+        } else {
+            Zeroizing::new(String::from_utf8_lossy(tail).into_owned())
+        };
         let mut commands = parse_terminal_history_file(self.format, &content);
         if commands.len() > 500 {
             for mut old in commands.drain(..commands.len() - 500) {
@@ -254,6 +258,41 @@ impl LocalShellHistoryFile {
         }
         Ok(commands)
     }
+}
+
+fn decode_zsh_history_bytes(bytes: &[u8]) -> Zeroizing<String> {
+    // Zsh writes history entries in metafied form (0x83 followed by byte ^ 0x20
+    // for 0x00, 0x83..=0x9d, 0xa0, 0xa2). Any metafied UTF-8 sequence becomes
+    // invalid UTF-8 because the extra continuation byte breaks codepoint length,
+    // so valid UTF-8 lines pass through untouched while metafied lines are decoded.
+    let mut decoded = Zeroizing::new(String::with_capacity(bytes.len()));
+    for (index, line) in bytes.split(|byte| *byte == b'\n').enumerate() {
+        if index > 0 {
+            decoded.push('\n');
+        }
+        if line.contains(&0x83) && std::str::from_utf8(line).is_err() {
+            let unmetafied = unmetafy_zsh_bytes(line);
+            decoded.push_str(&String::from_utf8_lossy(&unmetafied));
+        } else {
+            decoded.push_str(&String::from_utf8_lossy(line));
+        }
+    }
+    decoded
+}
+
+fn unmetafy_zsh_bytes(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(bytes.len()));
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == 0x83 && index + 1 < bytes.len() {
+            out.push(bytes[index + 1] ^ 0x20);
+            index += 2;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    out
 }
 
 fn parse_terminal_history_file(format: ShellHistoryFormat, content: &str) -> Vec<String> {
@@ -361,6 +400,30 @@ mod tests {
             }
             .commands(),
             ["TOKEN=value deploy", "cargo test --workspace"]
+        );
+    }
+
+    #[test]
+    fn zsh_history_decodes_metafied_utf8_and_preserves_plain_utf8() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join(".zsh_history");
+        // Metafied `echo 你好！` (0xa0 -> 0x83 0x80), metafied `echo "密码长度: ${#PW}"`
+        // (0x86/0xa0/0x95 -> 0x83 + xor 0x20), and plain UTF-8 `echo 佃好` containing 0x83.
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b": 1700000000:0;echo \xe4\xbd\x83\x80\xe5\xa5\xbd\xef\xbc\x81\n");
+        raw.extend_from_slice(
+            b": 1700000001:0;echo \"\xe5\xaf\x83\xa6\xe7\x83\x80\x81\xe9\x83\xb5\xbf\xe5\xba\xa6: ${#PW}\"\n",
+        );
+        raw.extend_from_slice(b": 1700000002:0;echo \xe4\xbd\x83\xe5\xa5\xbd\n");
+        std::fs::write(&path, raw).unwrap();
+
+        assert_eq!(
+            LocalShellHistoryFile {
+                format: ShellHistoryFormat::Zsh,
+                path,
+            }
+            .commands(),
+            ["echo 你好！", "echo \"密码长度: ${#PW}\"", "echo 佃好",]
         );
     }
 }

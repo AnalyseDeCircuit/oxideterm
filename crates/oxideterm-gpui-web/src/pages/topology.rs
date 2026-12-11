@@ -360,8 +360,8 @@ impl Workspace {
                         GraphTarget::Node(id) if key == "topology.menu.navigate_session" => {
                             h.reveal_session_node(id, w, cx)
                         }
-                        GraphTarget::Node(id) => h.open_node_sftp(id, cx),
-                        GraphTarget::Files(tab) if h.layout.tab_by_id(*tab).is_some() => {
+                        GraphTarget::Node(id) if h.node_allows_sftp(id) => h.open_node_sftp(id, cx),
+                        GraphTarget::Files(tab) if h.sftp_tab_allowed(*tab, cx) => {
                             h.activate_page(*tab, cx)
                         }
                         _ => {}

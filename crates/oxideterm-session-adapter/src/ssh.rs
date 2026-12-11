@@ -48,6 +48,7 @@ pub fn ssh_config_from_saved_connection_with_auth(
         upstream_proxy_config_from_saved_policy(store, settings, &conn.upstream_proxy).ok()?
     };
     let config = SshConfig {
+        ssh_tools: conn.options.ssh_tools,
         totp: store.totp_binding(conn.options.totp_credential_id.as_deref()),
         host: conn.host.clone(),
         port: conn.port,
@@ -152,6 +153,7 @@ pub fn ssh_config_from_saved_connection_with_runtime_secrets(
         )?
     };
     let config = SshConfig {
+        ssh_tools: conn.options.ssh_tools,
         totp: store.totp_binding(conn.options.totp_credential_id.as_deref()),
         host: conn.host.clone(),
         port: conn.port,

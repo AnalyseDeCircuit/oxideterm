@@ -305,10 +305,11 @@ impl ConnectionCanvasView {
             ));
 
         for host in &layout.hosts {
-            let allows_tools = host
+            let node_tools = host
                 .node_id
                 .as_ref()
-                .is_some_and(|id| topology.session_tools.contains(id));
+                .and_then(|id| topology.ssh_tools.get(id).copied())
+                .unwrap_or_default();
             canvas_viewport = canvas_viewport.child(render_host_matrix_card(
                 &frame.tokens,
                 has_background,
@@ -318,7 +319,8 @@ impl ConnectionCanvasView {
                 hovered_node_id.as_deref() == Some(host.connection_id.as_str()),
                 hovered_forward_id.as_deref(),
                 false,
-                allows_tools,
+                node_tools,
+                &topology.ssh_tools,
                 frame.mono_font.as_ref(),
                 &labels,
                 &frame.selectable_text,
@@ -372,7 +374,7 @@ impl ConnectionCanvasView {
             canvas_viewport = canvas_viewport.child(self.render_topology_menu_overlay(
                 menu,
                 frame,
-                &topology.session_tools,
+                &topology.ssh_tools,
                 cx,
             ));
         }

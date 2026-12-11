@@ -90,6 +90,7 @@ impl CatalogView {
                         .into_iter()
                         .map(|(id, status)| (id, status.into()))
                         .collect(),
+                    disabled_tunnels: frame.disabled_tunnels,
                     groups: frame.groups,
                     group_counts: frame.group_counts,
                     connectable_groups: frame.connectable_groups,

@@ -121,7 +121,14 @@ impl WorkspaceApp {
         let Some(page) = self.forwarding.read(cx).page_state(tab_id) else {
             return;
         };
-        if page.read(cx).pending() {
+        if page.read(cx).pending()
+            || (!self.node_allows_port_forwarding(&node_id)
+                && !matches!(
+                    &operation,
+                    ForwardingRuntimeOperation::Stop { .. }
+                        | ForwardingRuntimeOperation::Delete { .. }
+                ))
+        {
             return;
         }
         let needs_connection = matches!(
@@ -372,9 +379,11 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn node_is_ready_for_forwarding(&self, node_id: &NodeId) -> bool {
-        self.ssh_nodes
-            .get(node_id)
-            .is_some_and(|node| node.readiness == NodeReadiness::Ready)
+        self.node_allows_port_forwarding(node_id)
+            && self
+                .ssh_nodes
+                .get(node_id)
+                .is_some_and(|node| node.readiness == NodeReadiness::Ready)
             && self
                 .node_router
                 .connection_id_for_node(node_id)

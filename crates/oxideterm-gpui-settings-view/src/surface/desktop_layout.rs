@@ -257,9 +257,16 @@ fn hash_settings_section_layout(
                 // Source, effect capabilities, and collapsible background sub-panels add or
                 // hide rows; paint-only adjustments keep scroll anchoring stable.
                 let settings_entity = state;
+                settings_entity.background_layout_expanded.hash(hasher);
                 settings_entity.background_effects_expanded.hash(hasher);
                 settings_entity
                     .background_interactions_expanded
+                    .hash(hasher);
+                settings_entity.background_gallery_expanded.hash(hasher);
+                settings_entity.background_gallery_filter.hash(hasher);
+                settings_entity
+                    .background_images_snapshot()
+                    .len()
                     .hash(hasher);
                 let style = settings.terminal.background_for_scheme(Some(dark));
                 style.image.is_some().hash(hasher);

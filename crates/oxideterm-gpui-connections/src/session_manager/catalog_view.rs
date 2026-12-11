@@ -63,6 +63,7 @@ pub struct CatalogFrame<Row, Status> {
     /// content render takes before menus draw.
     pub connectable_groups: HashSet<String>,
     pub tunnel_status: HashMap<String, Status>,
+    pub disabled_tunnels: HashSet<String>,
     pub horizontal_chrome_width: f32,
     pub chrome_divider: Rgba,
     pub has_background: bool,
@@ -80,6 +81,7 @@ impl<R, S> Default for CatalogFrame<R, S> {
             group_counts: Default::default(),
             connectable_groups: Default::default(),
             tunnel_status: Default::default(),
+            disabled_tunnels: Default::default(),
             horizontal_chrome_width: 0.,
             chrome_divider: Default::default(),
             has_background: false,
@@ -357,6 +359,10 @@ impl CatalogView {
             .get(id)
             .cloned()
             .unwrap_or_default()
+    }
+
+    fn is_tunnel_policy_disabled(&self, id: &str) -> bool {
+        self.environment.disabled_tunnels.contains(id)
     }
 
     fn workspace_chrome_divider(&self) -> Rgba {

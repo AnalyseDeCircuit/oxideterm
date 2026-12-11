@@ -307,6 +307,9 @@ impl WorkspaceApp {
                 );
                 continue;
             };
+            if !host.options.ssh_tools.port_forwarding {
+                continue;
+            }
             if let Some(node) = self.indexed_saved_ssh_node_for_connection(&host_id, &host)
                 && (self.node_is_ready_for_forwarding(&node)
                     || self.node_connection_is_active_or_connecting(&node)
@@ -357,7 +360,11 @@ impl WorkspaceApp {
         config: SshConfig,
         cx: &mut Context<Self>,
     ) -> Option<NodeId> {
-        let title = self.connection_store.get(&host_id)?.name.clone();
+        let host = self.connection_store.get(&host_id)?;
+        if !host.options.ssh_tools.port_forwarding {
+            return None;
+        }
+        let title = host.name.clone();
         let node = if config
             .proxy_chain
             .as_ref()
@@ -383,6 +390,9 @@ impl WorkspaceApp {
     }
 
     fn queue_ssh_tunnel_starts(&mut self, ids: Vec<String>, node: NodeId, cx: &mut Context<Self>) {
+        if !self.node_allows_port_forwarding(&node) {
+            return;
+        }
         let queue = self
             .ssh_tunnels
             .pending_starts
@@ -421,6 +431,10 @@ impl WorkspaceApp {
                 .has_active_connection_chain()
         {
             let node = self.ssh_tunnels.waiting_connections.pop_front().unwrap();
+            if !self.node_allows_port_forwarding(&node) {
+                self.ssh_tunnels.pending_starts.remove(&node);
+                continue;
+            }
             if !self
                 .ssh_tunnels
                 .pending_starts
@@ -462,6 +476,10 @@ impl WorkspaceApp {
         readiness: &NodeReadiness,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_port_forwarding(node) {
+            self.ssh_tunnels.pending_starts.remove(node);
+            return;
+        }
         if matches!(
             readiness,
             NodeReadiness::Error | NodeReadiness::Disconnected
@@ -555,6 +573,13 @@ impl WorkspaceApp {
         if !ids.is_empty() {
             self.start_ssh_tunnels(&ids, true, window, cx);
         }
+    }
+
+    pub(in crate::workspace) fn ssh_tunnel_policy_disabled(&self, rule: &PersistedForward) -> bool {
+        rule.owner_connection_id
+            .as_deref()
+            .and_then(|id| self.connection_store.get(id))
+            .is_some_and(|profile| !profile.options.ssh_tools.port_forwarding)
     }
 
     pub(in crate::workspace) fn ssh_tunnel_status(&self, id: &str) -> ForwardStatus {

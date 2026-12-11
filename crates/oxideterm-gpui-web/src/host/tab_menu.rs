@@ -155,9 +155,12 @@ impl Workspace {
                     NewTerminal => {
                         self.new_terminal_with_sftp(node, None, mods.control.then_some(true), w, cx)
                     }
-                    Sftp => self.open_node_sftp(&node, cx),
-                    Ide => self.open_node_ide(&node, w, cx),
-                    Forwards => self.open_node_forwards(&node, cx),
+                    Sftp if self.node_allows_sftp(&node) => self.open_node_sftp(&node, cx),
+                    Ide if self.node_allows_ide(&node) => self.open_node_ide(&node, w, cx),
+                    Forwards if self.node_allows_port_forwarding(&node) => {
+                        self.open_node_forwards(&node, cx)
+                    }
+                    Sftp | Ide | Forwards => {}
                     CloseTerminals => self.request_close_terminals(Some(&node), w, cx),
                     _ => unreachable!(),
                 }

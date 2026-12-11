@@ -49,7 +49,7 @@ impl Workspace {
             .or_else(|| self.focused_file_node(cx))
     }
     pub(crate) fn open_node_forwards(&mut self, node: &str, cx: &mut Context<Self>) {
-        if !self.demo || node == "local" || crate::ble::is_ble_node(node) {
+        if !self.demo || !self.node_allows_port_forwarding(node) {
             return;
         }
         if let Some(tab) = self
@@ -136,6 +136,9 @@ impl Workspace {
                 self.activate_page(tab, cx);
                 self.changed(cx);
             }
+            return;
+        }
+        if !self.node_allows_port_forwarding(&page.node) {
             return;
         }
         let rules = &mut self

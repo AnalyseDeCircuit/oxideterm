@@ -208,6 +208,7 @@ pub fn form_from_saved_connection(
     form.keep_alive_count_max_text = form.keep_alive_count_max.to_string();
     form.dedicated_new_terminal_connection = conn.options.dedicated_new_terminal_connection;
     form.sftp_on_connect_policy = conn.options.sftp_on_connect_policy();
+    form.ssh_tools = conn.options.ssh_tools;
     form.ssh_channel_strategy = conn.options.ssh_channel_strategy;
     form.x11_forwarding = conn.options.x11_forwarding;
     if form.ssh_channel_strategy.requires_dedicated_consumers() {
@@ -625,6 +626,7 @@ fn connection_draft_from_form_with_proxy_hop_prefix(
         keep_alive_interval_seconds: form.keep_alive_interval_seconds,
         keep_alive_count_max: form.keep_alive_count_max,
         dedicated_new_terminal_connection: form.dedicated_new_terminal_connection,
+        ssh_tools: form.ssh_tools,
         open_sftp_on_connect: form.sftp_on_connect_policy
             == oxideterm_connections::ConnectionSftpOnConnectPolicy::Enabled,
         disable_sftp_on_connect: form.sftp_on_connect_policy

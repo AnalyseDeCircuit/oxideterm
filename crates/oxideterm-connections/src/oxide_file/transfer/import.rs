@@ -1842,6 +1842,11 @@ fn merge_options(
     imported_has_proxy_chain: bool,
 ) -> ConnectionOptions {
     let policy = imported.sftp_on_connect_policy();
+    // The archive omits enabled fields; merge only the explicit disables.
+    existing.ssh_tools.sftp &= imported.ssh_tools.sftp;
+    existing.ssh_tools.ide &= imported.ssh_tools.ide;
+    existing.ssh_tools.port_forwarding &= imported.ssh_tools.port_forwarding;
+    existing.ssh_tools.drill_down &= imported.ssh_tools.drill_down;
     if policy != crate::ConnectionSftpOnConnectPolicy::Inherit {
         existing.set_sftp_on_connect_policy(policy);
     }

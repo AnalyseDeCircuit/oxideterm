@@ -34,6 +34,7 @@ impl WorkspaceApp {
             || changed = true,
         );
         if changed {
+            self.sync_saved_ssh_tools(cx);
             self.queue_cloud_sync_dirty_refresh(cx);
             cx.notify();
         }

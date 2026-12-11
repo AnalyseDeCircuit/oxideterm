@@ -1400,6 +1400,9 @@ fn build_saved_connection_from_sync_payload(
             agent_forwarding: payload.agent_forwarding,
             legacy_ssh_compatibility: payload.legacy_ssh_compatibility,
             ssh_algorithms: payload.ssh_algorithms.clone(),
+            ssh_tools: existing
+                .map(|profile| profile.options.ssh_tools)
+                .unwrap_or_default(),
             post_connect_command: payload.post_connect_command.clone(),
             default_project_directory: payload.default_project_directory.clone(),
             ..Default::default()

@@ -381,7 +381,14 @@ impl WorkspaceApp {
                     cx.notify();
                     return;
                 }
-                Some(OpenCandidate::Transport(node)) if self.node_allows_session_tools(&node) => {
+                Some(OpenCandidate::Transport(node))
+                    if self
+                        .node_router
+                        .runtime_store()
+                        .discovery_origin(&node)
+                        .is_none_or(|origin| origin.allows_asset_channels()) =>
+                {
+                    // Reusing a discovered transport for a shell depends on its grant, not on companion tools.
                     if let Err(error) =
                         self.queue_ssh_terminal_tab_for_sidebar_node(node, window, cx)
                     {

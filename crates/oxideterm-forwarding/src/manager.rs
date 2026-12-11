@@ -1037,6 +1037,15 @@ impl ForwardingManager {
         &self,
         ssh_connection: SshConnectionHandle,
     ) -> Vec<Result<ForwardRule, ForwardingError>> {
+        self.restore_allowed_forwards(ssh_connection, |_| true)
+            .await
+    }
+
+    pub async fn restore_allowed_forwards(
+        &self,
+        ssh_connection: SshConnectionHandle,
+        allows: impl Fn(&ForwardRule) -> bool,
+    ) -> Vec<Result<ForwardRule, ForwardingError>> {
         // Wait until the previous transport has released its ports and published its suspended rules.
         let draining = self.suspension.lock().await;
         self.replace_ssh_connection(ssh_connection);
@@ -1045,6 +1054,9 @@ impl ForwardingManager {
         let mut restored = Vec::with_capacity(rules.len());
 
         for rule in rules {
+            if !allows(&rule) {
+                continue;
+            }
             // A racing restore or manual stop can claim the rule after the snapshot.
             let Some((_, mut restarting)) =
                 self.stopped_forwards.remove_if(&rule.id, |_, current| {
@@ -1062,6 +1074,14 @@ impl ForwardingManager {
                 suspended.status = ForwardStatus::Suspended;
                 self.stopped_forwards
                     .insert(suspended.id.clone(), suspended);
+            }
+            if let Ok(started) = &result
+                && !allows(started)
+            {
+                if let Err(error) = self.stop_forward(&started.id).await {
+                    restored.push(Err(error));
+                }
+                continue;
             }
             restored.push(result);
         }

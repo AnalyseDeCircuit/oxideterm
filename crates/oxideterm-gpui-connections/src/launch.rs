@@ -24,6 +24,7 @@ pub struct SshTerminalConnectionOptions {
     pub dedicated_new_terminal_connection: bool,
     /// One-shot/per-connection intent to open SFTP alongside the first terminal.
     pub sftp_on_connect_policy: oxideterm_connections::ConnectionSftpOnConnectPolicy,
+    pub ssh_tools: oxideterm_connections::ConnectionSshTools,
     pub ssh_channel_strategy: SshChannelStrategy,
 }
 
@@ -35,8 +36,13 @@ impl SshTerminalConnectionOptions {
             terminal: form.terminal.clone(),
             dedicated_new_terminal_connection: form.dedicated_new_terminal_connection,
             sftp_on_connect_policy: form.sftp_on_connect_policy,
+            ssh_tools: form.ssh_tools,
             ssh_channel_strategy: form.ssh_channel_strategy,
         }
+    }
+
+    pub fn resolves_open_sftp_on_connect(&self, global_default: bool) -> bool {
+        self.ssh_tools.sftp && self.sftp_on_connect_policy.resolve(global_default)
     }
 }
 
@@ -54,6 +60,7 @@ pub enum SshConnectionIntent {
     },
     DrillDown {
         parent_id: NodeId,
+        saved_prefix_count: usize,
         saved_connection_id: Option<String>,
         terminal_options: SshTerminalConnectionOptions,
     },

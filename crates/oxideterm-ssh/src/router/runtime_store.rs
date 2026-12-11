@@ -186,7 +186,13 @@ impl NodeRuntimeStore {
         Ok(())
     }
 
-    pub fn drill_down(&self, parent_id: NodeId, config: SshConfig) -> Result<NodeId, RouteError> {
+    pub fn drill_down(
+        &self,
+        parent_id: NodeId,
+        config: SshConfig,
+        saved_connection_id: Option<String>,
+        saved_prefix_count: usize,
+    ) -> Result<NodeId, RouteError> {
         let parent = self
             .nodes
             .get(&parent_id)
@@ -207,6 +213,8 @@ impl NodeRuntimeStore {
             config,
             NodeOrigin::DrillDown {
                 timestamp: now_ms() as i64 / 1000,
+                saved_prefix_count: saved_connection_id.as_ref().map(|_| saved_prefix_count),
+                saved_connection_id,
             },
         )?;
         Ok(node_id)
@@ -417,7 +425,9 @@ impl NodeRuntimeStore {
                 if route.config.discovery_origin.is_some() {
                     return None;
                 }
-                let config = if route.origin.saved_connection_id().is_some() {
+                let config = if route.origin.saved_connection_id().is_some()
+                    || route.origin.ssh_tools_profile_id().is_some()
+                {
                     None
                 } else if route.config.has_runtime_auth_secret() {
                     return None;
@@ -568,6 +578,41 @@ impl NodeRuntimeStore {
         node_id: &NodeId,
     ) -> Option<oxideterm_discovery::DiscoveryOrigin> {
         self.nodes.get(node_id)?.config.discovery_origin.clone()
+    }
+
+    pub fn ssh_tools(&self, node_id: &NodeId) -> Option<oxideterm_connections::ConnectionSshTools> {
+        Some(self.nodes.get(node_id)?.config.ssh_tools)
+    }
+
+    pub fn available_ssh_tools(
+        &self,
+        node_id: &NodeId,
+    ) -> Option<oxideterm_connections::ConnectionSshTools> {
+        let route = self.nodes.get(node_id)?;
+        let mut tools = route.config.ssh_tools;
+        if let Some(origin) = &route.config.discovery_origin {
+            let assets = origin.allows_asset_channels();
+            tools.sftp &= assets;
+            tools.ide &= assets;
+            tools.port_forwarding &= assets;
+            tools.drill_down = false;
+        }
+        Some(tools)
+    }
+
+    pub fn update_node_ssh_tools(
+        &self,
+        node_id: &NodeId,
+        tools: oxideterm_connections::ConnectionSshTools,
+    ) -> bool {
+        let Some(mut route) = self.nodes.get_mut(node_id) else {
+            return false;
+        };
+        if route.config.ssh_tools == tools {
+            return false;
+        }
+        route.config.ssh_tools = tools;
+        true
     }
 
     pub fn metadata_snapshot(&self, node_id: &NodeId) -> Option<NodeMetadataSnapshot> {
@@ -1309,6 +1354,7 @@ impl NodeRuntimeStore {
 
 fn node_metadata_snapshot(node_id: NodeId, route: &NodeRuntimeEntry) -> NodeMetadataSnapshot {
     NodeMetadataSnapshot {
+        ssh_tools: route.config.ssh_tools,
         id: node_id,
         parent_id: route.parent_id.clone(),
         children_ids: route.children_ids.clone(),

@@ -122,8 +122,11 @@ impl NodeAgentIdeFileSystem {
                 )
             })?;
         if let Some(scope) = &self.scope {
+            let node_id = NodeId::new(id);
+            crate::node_sftp::check_node_ide_policy(&self.router, &node_id)
+                .map_err(crate::node_sftp::map_route_error)?;
             scope
-                .acquire(&NodeId::new(id))
+                .acquire(&node_id)
                 .await
                 .map_err(crate::node_sftp::map_route_error)?;
         }

@@ -109,9 +109,19 @@ async fn native_plugin_sftp_result(
     args: &Value,
     transfer_manager: Option<Arc<SftpTransferManager>>,
 ) -> Result<Value, String> {
+    let node_for_operation = || {
+        let node_id = native_plugin_sftp_node_id_arg(args)?;
+        if router
+            .available_node_ssh_tools(&node_id)
+            .is_some_and(|tools| !tools.sftp)
+        {
+            return Err("SFTP is disabled for this SSH node".to_string());
+        }
+        Ok(node_id)
+    };
     match method {
         "init" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let cwd = native_plugin_with_sftp(router, &node_id, |sftp| {
                 Box::pin(async move {
                     let sftp = sftp.lock().await;
@@ -122,7 +132,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(cwd))
         }
         "listDir" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let path = native_plugin_sftp_path_arg(args, "path")?;
             let filter = native_plugin_sftp_list_filter_arg(args)?;
             let entries = native_plugin_with_sftp_retry(router, &node_id, |sftp| {
@@ -137,7 +147,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(entries))
         }
         "stat" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let path = native_plugin_sftp_path_arg(args, "path")?;
             let info = native_plugin_with_sftp_retry(router, &node_id, |sftp| {
                 let path = path.clone();
@@ -150,7 +160,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(info))
         }
         "readFile" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let path = native_plugin_sftp_path_arg(args, "path")?;
             let preview = native_plugin_with_sftp_retry(router, &node_id, |sftp| {
                 let path = path.clone();
@@ -166,7 +176,7 @@ async fn native_plugin_sftp_result(
             }
         }
         "preview" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let path = native_plugin_sftp_path_arg(args, "path")?;
             let preview = native_plugin_with_sftp_retry(router, &node_id, |sftp| {
                 let path = path.clone();
@@ -179,7 +189,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(preview))
         }
         "writeFile" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let path = native_plugin_sftp_path_arg(args, "path")?;
             let content = native_plugin_sftp_content_arg(args)?;
             native_plugin_with_sftp(router, &node_id, |sftp| {
@@ -196,7 +206,7 @@ async fn native_plugin_sftp_result(
             Ok(Value::Null)
         }
         "write" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let path = native_plugin_sftp_path_arg(args, "path")?;
             let content = native_plugin_sftp_content_arg(args)?;
             let encoding = args
@@ -224,7 +234,7 @@ async fn native_plugin_sftp_result(
             }))
         }
         "download" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let remote_path = native_plugin_sftp_path_arg(args, "remotePath")?;
             let local_path = native_plugin_sftp_local_path_arg(args, "localPath")?;
             let transfer_id = native_plugin_sftp_transfer_id_arg(args);
@@ -249,7 +259,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(byte_count))
         }
         "upload" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let local_path = native_plugin_sftp_local_path_arg(args, "localPath")?;
             let remote_path = native_plugin_sftp_path_arg(args, "remotePath")?;
             let transfer_id = native_plugin_sftp_transfer_id_arg(args);
@@ -274,7 +284,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(byte_count))
         }
         "mkdir" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let path = native_plugin_sftp_path_arg(args, "path")?;
             native_plugin_with_sftp(router, &node_id, |sftp| {
                 let path = path.clone();
@@ -287,7 +297,7 @@ async fn native_plugin_sftp_result(
             Ok(Value::Null)
         }
         "delete" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let path = native_plugin_sftp_path_arg(args, "path")?;
             native_plugin_with_sftp(router, &node_id, |sftp| {
                 let path = path.clone();
@@ -300,7 +310,7 @@ async fn native_plugin_sftp_result(
             Ok(Value::Null)
         }
         "deleteRecursive" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let path = native_plugin_sftp_path_arg(args, "path")?;
             let deleted_count = native_plugin_with_sftp(router, &node_id, |sftp| {
                 let path = path.clone();
@@ -313,7 +323,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(deleted_count))
         }
         "downloadDir" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let remote_path = native_plugin_sftp_path_arg(args, "remotePath")?;
             let local_path = native_plugin_sftp_local_path_arg(args, "localPath")?;
             let transfer_id = native_plugin_sftp_transfer_id_arg(args);
@@ -338,7 +348,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(item_count))
         }
         "uploadDir" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let local_path = native_plugin_sftp_local_path_arg(args, "localPath")?;
             let remote_path = native_plugin_sftp_path_arg(args, "remotePath")?;
             let transfer_id = native_plugin_sftp_transfer_id_arg(args);
@@ -363,7 +373,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(item_count))
         }
         "tarProbe" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let resolved = router
                 .resolve_connection(&node_id)
                 .await
@@ -371,7 +381,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(probe_tar_support(&resolved.handle).await))
         }
         "tarUpload" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let local_path = native_plugin_sftp_local_path_arg(args, "localPath")?;
             let remote_path = native_plugin_sftp_path_arg(args, "remotePath")?;
             let transfer_id = native_plugin_sftp_transfer_id_arg(args);
@@ -399,7 +409,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(result.item_count))
         }
         "tarDownload" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let remote_path = native_plugin_sftp_path_arg(args, "remotePath")?;
             let local_path = native_plugin_sftp_local_path_arg(args, "localPath")?;
             let transfer_id = native_plugin_sftp_transfer_id_arg(args);
@@ -435,7 +445,7 @@ async fn native_plugin_sftp_result(
             Ok(json!(result.item_count))
         }
         "rename" => {
-            let node_id = native_plugin_sftp_node_id_arg(args)?;
+            let node_id = node_for_operation()?;
             let old_path = native_plugin_sftp_path_arg(args, "oldPath")?;
             let new_path = native_plugin_sftp_path_arg(args, "newPath")?;
             native_plugin_with_sftp(router, &node_id, |sftp| {

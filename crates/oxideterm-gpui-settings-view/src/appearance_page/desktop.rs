@@ -83,8 +83,14 @@ impl AppearancePage<'_> {
         use oxideterm_settings_model::SettingsSectionId::*;
         match section {
             AppearanceTheme => {
-                let mut rows = self.appearance_theme_controls_with_hints(settings, true, cx);
-                rows.extend(preview);
+                // Keep the live preview above the theme selectors so palette
+                // edits reflect immediately without scrolling down the card.
+                let mut rows = Vec::new();
+                if let Some(preview) = preview {
+                    rows.push(preview);
+                }
+                let controls = self.appearance_theme_controls_with_hints(settings, false, cx);
+                rows.extend(self.separated_settings_rows(controls));
                 self.appearance_card(self.i18n.t("settings_view.appearance.theme"), None, rows)
             }
             AppearanceLayout => self.appearance_layout_card(settings, cx),

@@ -54,6 +54,10 @@ impl PublicMcpBackground {
                 request.finish(ToolEnvelope::failed("The node handle is unavailable"));
                 return;
             };
+            if !sftp_allowed(&self.node_router, &node_id) {
+                request.finish(ToolEnvelope::failed("SFTP is disabled for this SSH node"));
+                return;
+            }
             let client_count = handles
                 .file_sessions
                 .values()
@@ -106,6 +110,11 @@ impl PublicMcpBackground {
                     return;
                 }
             };
+            if !sftp_allowed(&router, &node_id) {
+                remove_file_session_reservation(&handles, &file_session_ref, &client_ref);
+                request.finish(ToolEnvelope::failed("SFTP is disabled for this SSH node"));
+                return;
+            }
             let session = match router.acquire_sftp(&node_id).await {
                 Ok(session) => session,
                 Err(_) => {
@@ -605,6 +614,12 @@ pub(super) fn take_disconnected_file_sessions(
         .collect()
 }
 
+fn sftp_allowed(router: &NodeRouter, node_id: &oxideterm_ssh::NodeId) -> bool {
+    router
+        .available_node_ssh_tools(node_id)
+        .is_some_and(|tools| tools.sftp)
+}
+
 pub(super) async fn refresh_file_session(
     router: &NodeRouter,
     handles: &Arc<parking_lot::Mutex<PublicMcpRuntimeHandles>>,
@@ -618,6 +633,9 @@ pub(super) async fn refresh_file_session(
         .filter(|record| record.client_ref == *client_ref)
         .cloned()
         .ok_or("The SFTP handle is unavailable")?;
+    if !sftp_allowed(router, &record.node_id) {
+        return Err("SFTP is disabled for this SSH node");
+    }
     if record.root.is_none() {
         return Err("The SFTP handle is still opening");
     }
@@ -642,6 +660,9 @@ pub(super) async fn refresh_file_session(
             )
         }
     };
+    if !sftp_allowed(router, &record.node_id) {
+        return Err("SFTP is disabled for this SSH node");
+    }
     let session = router
         .acquire_sftp(&record.node_id)
         .await

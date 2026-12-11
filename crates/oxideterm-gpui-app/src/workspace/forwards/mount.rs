@@ -13,7 +13,7 @@ impl WorkspaceApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_allows_session_tools(&node_id) {
+        if !self.node_allows_port_forwarding(&node_id) {
             return;
         }
         let node_title = self
