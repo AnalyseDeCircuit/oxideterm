@@ -9,7 +9,16 @@
       "server_rejected": "SSH 서버가 X11 전달을 거부했습니다. 서버의 전달 정책과 xauth 설치 여부를 확인하세요.",
       "request_timed_out": "SSH 서버가 X11 전달 요청에 제시간에 응답하지 않았습니다.",
       "channel_unavailable": "SSH 채널에서 X11 전달 협상을 완료하지 못했습니다.",
-      "windows_requirement": "Windows에는 실행 중인 로컬 X 서버가 필요합니다. DISPLAY를 해당 주소로 설정한 후 OxideTerm을 시작하세요. 원격 DISPLAY는 SSH 서버가 별도로 할당합니다."
+      "windows_requirement": "Windows에는 실행 중인 로컬 X 서버가 필요합니다. DISPLAY를 해당 주소로 설정한 후 OxideTerm을 시작하세요. 원격 DISPLAY는 SSH 서버가 별도로 할당합니다.",
+      "local_server_not_installed": "로컬 X11 서버를 찾을 수 없습니다. macOS에 XQuartz를 설치하고 필요 시 로그아웃 후 다시 로그인한 다음 X11 포워딩을 사용하세요.",
+      "macos_checking": "XQuartz 상태 확인 중…",
+      "macos_ready": "XQuartz 감지됨",
+      "macos_installed_not_running": "XQuartz가 설치되어 있으며 연결 시 백그라운드에서 자동으로 시작됩니다.",
+      "macos_not_installed": "macOS에서 X11 포워딩을 사용하려면 XQuartz가 필요합니다.",
+      "macos_download_xquartz": "XQuartz 다운로드",
+      "macos_copy_brew_command": "brew install --cask xquartz 복사",
+      "macos_copied": "복사됨",
+      "macos_recheck": "다시 확인"
     },
     "fido": {
       "touch_title": "보안 키",

@@ -9,7 +9,16 @@
       "server_rejected": "SSH 伺服器拒絕了 X11 轉送。請檢查伺服器轉送原則及是否已安裝 xauth。",
       "request_timed_out": "SSH 伺服器未在期限內回應 X11 轉送請求。",
       "channel_unavailable": "SSH 通道未能完成 X11 轉送協商。",
-      "windows_requirement": "Windows 需要執行本機 X 伺服器。請先將 DISPLAY 設為其位址，再啟動 OxideTerm。遠端 DISPLAY 由 SSH 伺服器另外分配。"
+      "windows_requirement": "Windows 需要執行本機 X 伺服器。請先將 DISPLAY 設為其位址，再啟動 OxideTerm。遠端 DISPLAY 由 SSH 伺服器另外分配。",
+      "local_server_not_installed": "未偵測到本機 X11 伺服器。請先在 macOS 上安裝 XQuartz，並在需要時登出重新登入後再使用 X11 轉送。",
+      "macos_checking": "正在偵測 XQuartz 狀態…",
+      "macos_ready": "已偵測到 XQuartz",
+      "macos_installed_not_running": "已安裝 XQuartz，連線時將在背景自動啟動。",
+      "macos_not_installed": "macOS 需要安裝 XQuartz 才能使用 X11 轉送。",
+      "macos_download_xquartz": "下載 XQuartz",
+      "macos_copy_brew_command": "複製 brew install --cask xquartz",
+      "macos_copied": "已複製",
+      "macos_recheck": "重新偵測"
     },
     "fido": {
       "touch_title": "安全金鑰",

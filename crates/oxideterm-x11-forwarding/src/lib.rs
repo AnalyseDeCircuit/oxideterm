@@ -15,6 +15,7 @@ mod display;
 mod endpoint;
 mod error;
 mod local_auth;
+mod macos_xquartz;
 mod plan;
 mod policy;
 mod prepare;
@@ -35,6 +36,10 @@ pub use display::{X11Display, X11DisplayTransport};
 pub use endpoint::X11LocalEndpoint;
 pub use error::{X11ForwardingError, X11Result};
 pub use local_auth::X11LocalAuthorityResolver;
+pub use macos_xquartz::{
+    MacOsXQuartzState, MacOsXQuartzStatus, XQUARTZ_DOWNLOAD_URL, XQUARTZ_HOMEBREW_COMMAND,
+    probe_macos_xquartz_status,
+};
 pub use plan::X11ForwardPlan;
 pub use policy::{
     DEFAULT_X11_UNTRUSTED_TIMEOUT_MILLIS, X11AuthFallbackMode, X11ForwardPolicy, X11ForwardTrust,

@@ -9,6 +9,8 @@ pub enum X11ForwardingError {
     EmptyDisplay,
     #[error("DISPLAY is not set")]
     MissingDisplay,
+    #[error("local X11 server is not installed")]
+    LocalServerNotInstalled,
     #[error("invalid DISPLAY value: {0}")]
     InvalidDisplay(String),
     #[error("X11 TCP display port is out of range for display {0}")]

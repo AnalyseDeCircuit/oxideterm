@@ -531,6 +531,51 @@ impl ConnectionFlowEntity {
         .detach();
     }
 
+    pub(crate) fn ensure_macos_xquartz_status(
+        &mut self,
+        runtime: tokio::runtime::Handle,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !cfg!(target_os = "macos") {
+            return;
+        }
+        let Some(form) = self.form.form.as_mut() else {
+            return;
+        };
+        if !form.x11_forwarding.enabled || form.macos_xquartz_check_pending {
+            return;
+        }
+        if !force && form.macos_xquartz_status.is_some() {
+            return;
+        }
+        if force {
+            form.macos_xquartz_status = None;
+            form.macos_xquartz_brew_copied = false;
+            cx.notify();
+        }
+        form.macos_xquartz_check_pending = true;
+        let instance_id = form.ble.instance_id;
+        cx.spawn(async move |flow, cx| {
+            let status = runtime
+                .spawn_blocking(oxideterm_ssh::probe_macos_xquartz_status)
+                .await
+                .ok();
+            let _ = flow.update(cx, |flow, cx| {
+                if let Some(form) = flow.form.form.as_mut()
+                    && form.ble.instance_id == instance_id
+                {
+                    form.macos_xquartz_check_pending = false;
+                    if let Some(status) = status {
+                        form.macos_xquartz_status = Some(status);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn form_input_value(&self, field: NewConnectionField) -> Option<&str> {
         crate::input::field_value(self.form.form.as_ref()?, field)
     }

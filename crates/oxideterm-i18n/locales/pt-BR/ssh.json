@@ -9,7 +9,16 @@
       "server_rejected": "O servidor SSH rejeitou o encaminhamento X11. Verifique a política de encaminhamento e a instalação do xauth no servidor.",
       "request_timed_out": "O servidor SSH não respondeu a tempo à solicitação de encaminhamento X11.",
       "channel_unavailable": "O canal SSH não conseguiu concluir a negociação do encaminhamento X11.",
-      "windows_requirement": "O Windows precisa de um servidor X local em execução. Defina DISPLAY com o endereço dele antes de iniciar o OxideTerm. O servidor SSH atribui o DISPLAY remoto separadamente."
+      "windows_requirement": "O Windows precisa de um servidor X local em execução. Defina DISPLAY com o endereço dele antes de iniciar o OxideTerm. O servidor SSH atribui o DISPLAY remoto separadamente.",
+      "local_server_not_installed": "Nenhum servidor X11 local foi encontrado. Instale o XQuartz no macOS e, se necessário, encerre a sessão e entre novamente antes de usar o encaminhamento X11.",
+      "macos_checking": "Verificando disponibilidade do XQuartz…",
+      "macos_ready": "XQuartz detectado",
+      "macos_installed_not_running": "O XQuartz está instalado e será iniciado automaticamente em segundo plano ao conectar.",
+      "macos_not_installed": "O XQuartz é necessário no macOS para o encaminhamento X11.",
+      "macos_download_xquartz": "Baixar XQuartz",
+      "macos_copy_brew_command": "Copiar brew install --cask xquartz",
+      "macos_copied": "Copiado",
+      "macos_recheck": "Verificar novamente"
     },
     "fido": {
       "touch_title": "Chave de segurança",

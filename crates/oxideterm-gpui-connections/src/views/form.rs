@@ -586,6 +586,52 @@ impl ConnectionFormView {
         }
     }
 
+    fn ensure_macos_xquartz_status(&self, _force: bool, _cx: &mut Context<Self>) {
+        #[cfg(not(target_family = "wasm"))]
+        if let (FormOwner::Desktop(flow), Some(runtime)) = (&self.flow, &self.runtime) {
+            flow.update(_cx, |flow, cx| {
+                flow.ensure_macos_xquartz_status(runtime.clone(), _force, cx)
+            });
+        }
+    }
+
+    fn copy_macos_xquartz_brew_command(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(
+            crate::form_model::XQUARTZ_HOMEBREW_COMMAND.to_string(),
+        ));
+        let instance_id = self.update_connection_form_state(cx, |state| {
+            state.form.as_mut().map(|form| {
+                form.macos_xquartz_brew_copied = true;
+                form.ble.instance_id
+            })
+        });
+        cx.notify();
+        let Some(instance_id) = instance_id else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(2))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let cleared = this.update_connection_form_state(cx, |state| {
+                    if let Some(form) = state.form.as_mut()
+                        && form.ble.instance_id == instance_id
+                        && form.macos_xquartz_brew_copied
+                    {
+                        form.macos_xquartz_brew_copied = false;
+                        return true;
+                    }
+                    false
+                });
+                if cleared {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn queue_workspace_tooltip(
         &self,
         id: &str,
