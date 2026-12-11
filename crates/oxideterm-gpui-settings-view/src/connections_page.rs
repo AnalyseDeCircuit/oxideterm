@@ -128,9 +128,7 @@ impl ConnectionPage<'_> {
                     "settings_view.connections.expand_groups_by_default",
                     "",
                     self.settings.sidebar_ui.expand_groups_by_default,
-                    |settings, enabled| {
-                        settings.sidebar_ui.expand_groups_by_default = enabled
-                    },
+                    |settings, enabled| settings.sidebar_ui.expand_groups_by_default = enabled,
                     cx,
                 )],
             ),
