@@ -5,6 +5,7 @@ mod image_budget;
 mod modem_worker;
 mod privilege_prompt;
 mod session_log;
+mod session_log_prompt;
 pub mod terminal_ui;
 mod terminal_view;
 mod trzsz_worker;
@@ -40,6 +41,7 @@ pub use session_log::{
     TerminalSessionLog, TerminalSessionLogContext, TerminalSessionLogOptions,
     TerminalSessionLogState, TerminalSessionLogStatus, prune_terminal_session_logs,
 };
+pub use session_log_prompt::{SessionLogDirectoryPrompt, prompt_session_log_directory};
 pub use terminal_ui::{
     TerminalAutosuggestLabels, TerminalBackgroundFit, TerminalBackgroundPreferences,
     TerminalBellPolicy, TerminalBellStyle, TerminalCommandSelectionLabels,

@@ -116,6 +116,10 @@ pub fn set_font_ligatures(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.font_ligatures = value;
 }
 
+pub fn set_terminal_session_log_ask_directory(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.session_log.ask_directory = value;
+}
+
 pub fn set_terminal_session_log_automatic(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.session_log.automatic = value;
 }

@@ -54,6 +54,7 @@ pub struct TerminalSessionLogOptions {
     pub directory_template: String,
     pub include_control_sequences: bool,
     pub retention_days: u64,
+    pub allow_retention_cleanup: bool,
     pub max_file_bytes: Option<u64>,
     pub file_name_template: String,
     pub content_template: String,
@@ -95,7 +96,9 @@ pub fn prune_terminal_session_logs(directory: &Path, retention_days: u64) -> io:
 impl TerminalSessionLog {
     pub fn start(options: TerminalSessionLogOptions) -> io::Result<Self> {
         fs::create_dir_all(&options.directory)?;
-        remove_expired_logs(&options.directory, options.retention_days)?;
+        if options.allow_retention_cleanup {
+            remove_expired_logs(&options.directory, options.retention_days)?;
+        }
         let directory_template =
             parse_terminal_session_log_directory_template(&options.directory_template)
                 .map_err(|_| io::Error::other("invalid terminal session log directory template"))?;
@@ -845,6 +848,7 @@ mod tests {
             directory_template: String::new(),
             include_control_sequences: false,
             retention_days: 30,
+            allow_retention_cleanup: true,
             max_file_bytes: Some(1024),
             file_name_template: "{date}_{time}_{session}.log".to_string(),
             content_template: "{text}".to_string(),
@@ -942,6 +946,36 @@ mod tests {
         assert!(!expired.exists());
         assert!(!nested_expired.exists());
         assert!(unrelated.exists());
+    }
+
+    #[test]
+    fn starting_log_without_cleanup_preserves_expired_logs() {
+        let directory = tempfile::tempdir().unwrap();
+        let nested_directory = directory.path().join("nested");
+        fs::create_dir(&nested_directory).unwrap();
+        let unrelated = directory.path().join("external.log");
+        let nested_unrelated = nested_directory.join("external.log");
+        let old_time = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+        for path in [&unrelated, &nested_unrelated] {
+            fs::write(path, b"external log").unwrap();
+            File::options()
+                .write(true)
+                .open(path)
+                .unwrap()
+                .set_times(std::fs::FileTimes::new().set_modified(old_time))
+                .unwrap();
+        }
+
+        let mut configured = options(directory.path());
+        configured.retention_days = 1;
+        configured.allow_retention_cleanup = false;
+        let mut log = TerminalSessionLog::start(configured).unwrap();
+        log.write_output(b"session output\n".to_vec()).unwrap();
+        let path = log.finish().unwrap();
+
+        assert_eq!(fs::read(&unrelated).unwrap(), b"external log");
+        assert_eq!(fs::read(&nested_unrelated).unwrap(), b"external log");
+        assert_eq!(fs::read(path).unwrap(), b"session output\n");
     }
 
     #[test]

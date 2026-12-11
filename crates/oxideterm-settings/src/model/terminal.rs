@@ -454,6 +454,8 @@ pub struct TerminalSessionLogSettings {
     pub automatic: bool,
     // None keeps logs under the active OxideTerm data directory.
     pub directory: Option<String>,
+    pub ask_directory: bool,
+    pub directory_cleanup_safe: bool,
     // This relative template is resolved safely below the configured log directory.
     pub directory_template: String,
     pub include_control_sequences: bool,
@@ -469,6 +471,8 @@ impl Default for TerminalSessionLogSettings {
         Self {
             automatic: false,
             directory: None,
+            ask_directory: true,
+            directory_cleanup_safe: true,
             directory_template: String::new(),
             include_control_sequences: false,
             retention_days: 30,

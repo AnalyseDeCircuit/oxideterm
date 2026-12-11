@@ -143,7 +143,10 @@ impl WorkspaceApp {
             let directory = selected_directory.to_string_lossy().to_string();
             let _ = workspace.update(cx, |this, cx| {
                 this.edit_settings(
-                    |settings| settings.terminal.session_log.directory = Some(directory),
+                    |settings| {
+                        settings.terminal.session_log.directory = Some(directory);
+                        settings.terminal.session_log.directory_cleanup_safe = false;
+                    },
                     cx,
                 );
             });

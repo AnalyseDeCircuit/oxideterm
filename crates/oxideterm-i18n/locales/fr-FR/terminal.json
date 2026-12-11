@@ -211,6 +211,10 @@
       "player_empty": "No playback output yet"
     },
     "session_log": {
+      "select_directory": "Choisir le dossier des journaux de session",
+      "directory_prompt_title": "Confirmer l’emplacement du journal",
+      "remember_directory": "Mémoriser cet emplacement et ne plus demander",
+      "remember_failed": "Impossible de mémoriser l’emplacement du journal",
       "title": "Journal de session",
       "started": "Journal de session démarré",
       "start_failed": "Impossible de démarrer le journal de session",

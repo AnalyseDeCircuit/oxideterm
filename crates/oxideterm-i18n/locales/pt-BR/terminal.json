@@ -211,6 +211,10 @@
       "player_empty": "No playback output yet"
     },
     "session_log": {
+      "select_directory": "Selecionar pasta do registro de sessão",
+      "directory_prompt_title": "Confirmar local do registro",
+      "remember_directory": "Lembrar este local e não perguntar novamente",
+      "remember_failed": "Não foi possível lembrar o local do registro",
       "title": "Registro de sessão",
       "started": "Registro de sessão iniciado",
       "start_failed": "Não foi possível iniciar o registro de sessão",

@@ -1,4 +1,15 @@
 impl TerminalPane {
+    pub fn begin_session_log_selection(&mut self) -> bool {
+        if self.session_log_selection_pending || !self.session_log_available() {
+            return false;
+        }
+        self.session_log_selection_pending = true;
+        true
+    }
+
+    pub fn end_session_log_selection(&mut self) {
+        self.session_log_selection_pending = false;
+    }
     pub fn session_log_available(&self) -> bool {
         self.preferences.session_log_options.is_some()
     }
@@ -14,6 +25,14 @@ impl TerminalPane {
     }
 
     pub fn start_session_log(&mut self, cx: &mut Context<Self>) -> std::result::Result<(), String> {
+        self.start_session_log_in_directory(None, cx)
+    }
+
+    pub fn start_session_log_in_directory(
+        &mut self,
+        directory: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> std::result::Result<(), String> {
         let before = self.session_log_status().state;
         let context = self.terminal.lock().audit_context();
         let audit = oxideterm_audit::AuditOperation::in_request(
@@ -32,13 +51,23 @@ impl TerminalPane {
                 self.session_log.take();
                 self.sync_terminal_output_events_enabled();
             }
-            let options = self
+            let mut options = self
                 .preferences
                 .session_log_options
                 .clone()
                 .ok_or_else(|| "terminal session log directory is unavailable".to_string())?;
-            self.session_log = Some(TerminalSessionLog::start(options).map_err(|_| {
-                // File-system details stay out of notices because paths may identify sensitive hosts.
+            if let Some(directory) = directory {
+                options.directory = directory;
+                options.allow_retention_cleanup = false;
+            }
+            self.session_log = Some(TerminalSessionLog::start(options).map_err(|error| {
+                // Only the I/O class is logged: paths may identify sensitive hosts, so neither
+                // messages nor rendered paths may reach the log or the notice.
+                tracing::warn!(
+                    kind = ?error.kind(),
+                    os_error = error.raw_os_error(),
+                    "could not start terminal session log"
+                );
                 "could not start terminal session log".to_string()
             })?);
             self.sync_terminal_output_events_enabled();

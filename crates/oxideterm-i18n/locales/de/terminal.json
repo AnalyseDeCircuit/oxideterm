@@ -211,6 +211,10 @@
       "player_empty": "No playback output yet"
     },
     "session_log": {
+      "select_directory": "Ordner für Sitzungsprotokolle auswählen",
+      "directory_prompt_title": "Speicherort des Protokolls bestätigen",
+      "remember_directory": "Diesen Speicherort merken und nicht erneut fragen",
+      "remember_failed": "Der Speicherort für Protokolle konnte nicht gespeichert werden",
       "title": "Sitzungsprotokoll",
       "started": "Sitzungsprotokollierung gestartet",
       "start_failed": "Sitzungsprotokollierung konnte nicht gestartet werden",

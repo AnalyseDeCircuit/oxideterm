@@ -211,6 +211,10 @@
       "player_empty": "No playback output yet"
     },
     "session_log": {
+      "select_directory": "세션 로그 폴더 선택",
+      "directory_prompt_title": "로그 저장 위치 확인",
+      "remember_directory": "이 위치를 기억하고 다시 묻지 않기",
+      "remember_failed": "로그 저장 위치를 기억할 수 없습니다",
       "title": "세션 로그",
       "started": "세션 로그를 시작했습니다",
       "start_failed": "세션 로그를 시작할 수 없습니다",

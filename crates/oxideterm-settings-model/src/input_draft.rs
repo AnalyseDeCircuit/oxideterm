@@ -606,8 +606,12 @@ pub fn apply_persisted_settings_input_draft(
             let directory = draft.trim();
             if directory.is_empty() {
                 settings.terminal.session_log.directory = None;
+                settings.terminal.session_log.directory_cleanup_safe = true;
                 SettingsInputDraftApply::Applied
             } else if Path::new(directory).is_absolute() {
+                if settings.terminal.session_log.directory.as_deref() != Some(directory) {
+                    settings.terminal.session_log.directory_cleanup_safe = false;
+                }
                 settings.terminal.session_log.directory = Some(directory.to_string());
                 SettingsInputDraftApply::Applied
             } else {
@@ -1432,6 +1436,31 @@ mod tests {
             SettingsInputDraftApply::Invalid
         );
         assert_eq!(settings.terminal.session_log.directory, original_directory);
+        let selected_directory = std::env::temp_dir().join("session-log-directory");
+        let selected_directory = selected_directory.to_str().unwrap();
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::TerminalSessionLogDirectory,
+                selected_directory,
+            ),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(
+            settings.terminal.session_log.directory.as_deref(),
+            Some(selected_directory)
+        );
+        assert!(!settings.terminal.session_log.directory_cleanup_safe);
+        assert_eq!(
+            apply_persisted_settings_input_draft(
+                &mut settings,
+                SettingsInput::TerminalSessionLogDirectory,
+                "",
+            ),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(settings.terminal.session_log.directory, None);
+        assert!(settings.terminal.session_log.directory_cleanup_safe);
         assert_eq!(
             settings.terminal.session_log.directory_template,
             original_directory_template

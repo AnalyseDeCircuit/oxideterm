@@ -411,7 +411,11 @@ impl SettingsControls<'_> {
                             ButtonVariant::Ghost,
                             || {
                                 SettingsWindowRequest::Edit(Box::new(|settings| {
-                                    settings.terminal.session_log.directory = None
+                                    settings.terminal.session_log.directory = None;
+                                    settings.terminal.session_log.directory_cleanup_safe = true;
+                                    // A reset forgets the remembered location, so the next
+                                    // manual start must ask for it again.
+                                    settings.terminal.session_log.ask_directory = true;
                                 }))
                             },
                         ))
@@ -426,6 +430,14 @@ impl SettingsControls<'_> {
                             "settings_view.terminal.session_log_automatic_hint",
                             settings.terminal.session_log.automatic,
                             set_terminal_session_log_automatic,
+                            cx,
+                        ),
+                        self.card_separator(),
+                        self.bool_row(
+                            "settings_view.terminal.session_log_ask_directory",
+                            "settings_view.terminal.session_log_ask_directory_hint",
+                            settings.terminal.session_log.ask_directory,
+                            set_terminal_session_log_ask_directory,
                             cx,
                         ),
                         self.card_separator(),

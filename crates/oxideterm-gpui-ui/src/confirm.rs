@@ -352,6 +352,10 @@ pub fn confirm_dialog_with_focus_motion(
                                 edge: SplitFooterButtonEdge::Left,
                             },
                         )
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("{id}-cancel")
+                        })
                         .on_mouse_down(
                             MouseButton::Left,
                             move |event, window, cx| {
@@ -379,6 +383,10 @@ pub fn confirm_dialog_with_focus_motion(
                                 edge: SplitFooterButtonEdge::Right,
                             },
                         )
+                        .debug_selector({
+                            let id = id.clone();
+                            move || format!("{id}-confirm")
+                        })
                         .on_mouse_down(MouseButton::Left, on_confirm),
                     ),
             );
