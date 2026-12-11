@@ -232,10 +232,9 @@ impl SettingsControls<'_> {
                     ),
                 ],
             ),
-            TerminalSettingsSection::Cursor => self.settings_card(
-                "settings_view.terminal.cursor",
-                "",
-                vec![
+            TerminalSettingsSection::Cursor => {
+                let trail = &settings.terminal.cursor_trail;
+                let mut rows = vec![
                     self.select_setting_row(
                         "settings_view.terminal.cursor_style",
                         "settings_view.terminal.cursor_style_hint",
@@ -252,8 +251,85 @@ impl SettingsControls<'_> {
                         set_terminal_cursor_blink,
                         cx,
                     ),
-                ],
-            ),
+                    self.card_separator(),
+                    self.bool_row(
+                        "settings_view.terminal.cursor_trail",
+                        "settings_view.terminal.cursor_trail_hint",
+                        trail.enabled,
+                        set_terminal_cursor_trail_enabled,
+                        cx,
+                    ),
+                ];
+                if trail.enabled {
+                    let parsed_color = oxideterm_settings::parse_cursor_trail_color(&trail.color);
+                    let color_control = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .size(px(22.0))
+                                .flex_none()
+                                .rounded(px(self.tokens.radii.sm))
+                                .border_1()
+                                .border_color(rgb(self.tokens.ui.border))
+                                .bg(rgb(parsed_color.unwrap_or(self.tokens.ui.accent))),
+                        )
+                        .child(
+                            self.settings_text_input_control(
+                                SettingsInput::TerminalCursorTrailColor,
+                                trail.color.clone(),
+                                self.i18n
+                                    .t("settings_view.terminal.cursor_trail_color_placeholder"),
+                                120.0,
+                                cx,
+                            ),
+                        )
+                        .into_any_element();
+                    rows.extend([
+                        self.card_separator(),
+                        self.setting_row(
+                            "settings_view.terminal.cursor_trail_color",
+                            "settings_view.terminal.cursor_trail_color_hint",
+                            color_control,
+                            cx,
+                        ),
+                        self.card_separator(),
+                        self.decimal_row(
+                            "settings_view.terminal.cursor_trail_opacity",
+                            "settings_view.terminal.cursor_trail_opacity_hint",
+                            SettingsInput::TerminalCursorTrailOpacity,
+                            compact_decimal(trail.opacity),
+                            cx,
+                        ),
+                        self.card_separator(),
+                        self.number_row(
+                            "settings_view.terminal.cursor_trail_fast_decay_ms",
+                            "settings_view.terminal.cursor_trail_fast_decay_ms_hint",
+                            SettingsInput::TerminalCursorTrailFastDecayMs,
+                            trail.fast_decay_ms,
+                            cx,
+                        ),
+                        self.card_separator(),
+                        self.number_row(
+                            "settings_view.terminal.cursor_trail_slow_decay_ms",
+                            "settings_view.terminal.cursor_trail_slow_decay_ms_hint",
+                            SettingsInput::TerminalCursorTrailSlowDecayMs,
+                            trail.slow_decay_ms,
+                            cx,
+                        ),
+                        self.card_separator(),
+                        self.number_row(
+                            "settings_view.terminal.cursor_trail_start_threshold",
+                            "settings_view.terminal.cursor_trail_start_threshold_hint",
+                            SettingsInput::TerminalCursorTrailStartThreshold,
+                            trail.start_threshold,
+                            cx,
+                        ),
+                    ]);
+                }
+                self.settings_card("settings_view.terminal.cursor", "", rows)
+            }
             TerminalSettingsSection::CommandMarks => self.settings_card(
                 "settings_view.terminal.command_marks",
                 "",

@@ -1637,6 +1637,7 @@ impl WorkspaceApp {
                 SettingsCursorStyle::Bar => TerminalCursorShape::Bar,
             },
             cursor_blink: terminal.cursor_blink,
+            cursor_trail: terminal.cursor_trail.clone(),
             scrollback_lines: terminal.scrollback.clamp(
                 oxideterm_settings::TERMINAL_SCROLLBACK_MIN,
                 oxideterm_settings::TERMINAL_SCROLLBACK_MAX,

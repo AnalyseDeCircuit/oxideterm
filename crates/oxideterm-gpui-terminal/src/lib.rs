@@ -1,6 +1,7 @@
 mod app;
 mod background_cache;
 mod command_facts;
+mod cursor_trail;
 mod image_budget;
 mod modem_worker;
 mod privilege_prompt;

@@ -18,6 +18,10 @@ pub fn set_terminal_cursor_blink(settings: &mut PersistedSettings, value: bool) 
     settings.terminal.cursor_blink = value;
 }
 
+pub fn set_terminal_cursor_trail_enabled(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.cursor_trail.enabled = value;
+}
+
 pub fn set_show_terminal_performance_overlay(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.show_fps_overlay = value;
 }
