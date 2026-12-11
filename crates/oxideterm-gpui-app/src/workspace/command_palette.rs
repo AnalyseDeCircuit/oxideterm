@@ -30,6 +30,7 @@ type RankedItem = palette::model::RankedItem<PaletteAction>;
 #[derive(Clone)]
 pub(super) enum PaletteAction {
     SelectQuickBarCategory(Option<String>),
+    RunQuickCommand(String),
     SelectTabScope(tabs::TabScope),
     BackgroundTask(background_tasks::BackgroundTaskTarget),
     Keybinding(&'static str),
@@ -81,6 +82,16 @@ pub(super) enum PaletteAction {
 }
 
 type PaletteExecution = palette::PaletteExecution<PaletteAction>;
+
+fn quick_command_category_lucide_icon(icon: quick_commands::QuickCommandIcon) -> LucideIcon {
+    match icon {
+        quick_commands::QuickCommandIcon::Terminal => LucideIcon::Terminal,
+        quick_commands::QuickCommandIcon::Server => LucideIcon::Server,
+        quick_commands::QuickCommandIcon::Folder => LucideIcon::Folder,
+        quick_commands::QuickCommandIcon::Docker => LucideIcon::Server,
+        quick_commands::QuickCommandIcon::Zap => LucideIcon::Zap,
+    }
+}
 
 #[derive(Clone)]
 struct CommandSpec {
@@ -483,6 +494,29 @@ impl WorkspaceApp {
                     cx,
                 );
                 self.needs_active_pane_focus = true;
+            }
+            PaletteAction::RunQuickCommand(command_id) => {
+                let command = self
+                    .terminal
+                    .read(cx)
+                    .quick_commands
+                    .store
+                    .commands
+                    .iter()
+                    .find(|candidate| candidate.id == command_id)
+                    .cloned();
+                if let Some(command) = command {
+                    self.run_quick_command_model(&command, window, cx);
+                    if self
+                        .terminal
+                        .read(cx)
+                        .quick_commands
+                        .pending_execution
+                        .is_none()
+                    {
+                        self.focus_active_pane(window, cx);
+                    }
+                }
             }
             PaletteAction::SelectTabScope(scope) => self.select_tab_scope(scope, window, cx),
             PaletteAction::BackgroundTask(target) => {
@@ -1092,6 +1126,7 @@ impl WorkspaceApp {
         };
         let (mode, query) = parse_command_palette_query(&raw_query);
         let command_items = self.command_palette_command_items();
+        let quick_command_items = self.command_palette_quick_command_items(mode, cx);
         let session_items = self.command_palette_session_items(cx);
         let mut connection_items = Self::command_palette_connection_items(
             &self.connection_store,
@@ -1110,6 +1145,7 @@ impl WorkspaceApp {
             self.quick_connect_item(&query),
             &self.settings_store.settings().command_palette_mru,
             command_items,
+            quick_command_items,
             session_items,
             connection_items,
             plugin_items,
@@ -1164,6 +1200,73 @@ impl WorkspaceApp {
         command_palette_specs()
             .into_iter()
             .map(|spec| self.command_palette_spec_item(spec, PaletteSection::Commands))
+            .collect()
+    }
+
+    fn command_palette_quick_command_items(
+        &self,
+        mode: oxideterm_workspace::CommandPaletteMode,
+        cx: &App,
+    ) -> Vec<PaletteItem> {
+        let target = self
+            .active_pane_id(cx)
+            .and_then(|pane_id| self.quick_command_context_for_pane(pane_id, cx));
+        // Only surface disabled quick commands when the user explicitly enters `!` mode
+        // outside a terminal tab so global search on non-terminal views stays clean.
+        if target.is_none() && mode != oxideterm_workspace::CommandPaletteMode::QuickCommands {
+            return Vec::new();
+        }
+        let store = &self.terminal.read(cx).quick_commands.store;
+        let categories_by_id = store
+            .categories
+            .iter()
+            .map(|category| {
+                (
+                    category.id.as_str(),
+                    (category.name.as_str(), category.icon),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        let text_only_badge = self.i18n.t("terminal.quick_commands.text_only_badge");
+        store
+            .commands
+            .iter()
+            .filter(|command| {
+                target.as_ref().is_none_or(|target| {
+                    oxideterm_quick_commands::quick_command_available_for_target(command, target)
+                })
+            })
+            .map(|command| {
+                let (category_name, icon) = categories_by_id
+                    .get(command.category.as_str())
+                    .copied()
+                    .map(|(name, icon)| (name, quick_command_category_lucide_icon(icon)))
+                    .unwrap_or(("", LucideIcon::Terminal));
+                let detail = command
+                    .command
+                    .replace("\r\n", " ")
+                    .replace(['\r', '\n'], " ");
+                let value = format!(
+                    "{} {} {} {}",
+                    command.name,
+                    category_name,
+                    command.description.as_deref().unwrap_or_default(),
+                    detail
+                );
+                PaletteItem {
+                    id: format!("quick_command:{}", command.id),
+                    label: command.name.clone(),
+                    section: PaletteSection::QuickCommands,
+                    icon,
+                    detail: Some(detail),
+                    shortcut: None,
+                    count: (!command.send_enter).then(|| text_only_badge.clone()),
+                    active: false,
+                    value,
+                    action: PaletteAction::RunQuickCommand(command.id.clone()),
+                    disabled: target.is_none(),
+                }
+            })
             .collect()
     }
 
@@ -1579,7 +1682,9 @@ impl WorkspaceApp {
                 }
                 matches!(
                     ranked.item.action,
-                    PaletteAction::OpenSavedConnection(_) | PaletteAction::OpenSavedProfile(_)
+                    PaletteAction::OpenSavedConnection(_)
+                        | PaletteAction::OpenSavedProfile(_)
+                        | PaletteAction::RunQuickCommand(_)
                 ) && (ranked.item.label.chars().count() > 40
                     || ranked
                         .item

@@ -413,6 +413,7 @@ impl PaletteStyle {
                 PaletteMode::Commands => ">",
                 PaletteMode::Sessions => "@",
                 PaletteMode::Connections => "#",
+                PaletteMode::QuickCommands => "!",
             })
             .into_any_element()
     }

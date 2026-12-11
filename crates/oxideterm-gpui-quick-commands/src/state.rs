@@ -91,6 +91,7 @@ pub(crate) struct QuickCommandEditorDraft {
     pub parameters: Vec<QuickCommandParameterEditorDraft>,
     pub protocols: Vec<QuickCommandTargetProtocol>,
     pub confirmation: QuickCommandConfirmationPolicy,
+    pub send_enter: bool,
     pub created_at: u64,
     pub sort_order: i64,
 }
@@ -786,6 +787,19 @@ impl TerminalQuickCommandsState {
         };
     }
 
+    pub fn highlighted_command(
+        &self,
+        target: Option<&QuickCommandTargetContext>,
+    ) -> Option<QuickCommand> {
+        let visible_commands = self.visible_commands_for_targets(target);
+        let selected_index = quick_command_highlighted_index(
+            &visible_commands,
+            self.store.highlighted_command.as_deref(),
+        )
+        .unwrap_or(0);
+        visible_commands.get(selected_index).cloned()
+    }
+
     pub fn prepare_highlighted_insertion(
         &mut self,
         target: Option<&QuickCommandTargetContext>,
@@ -861,6 +875,7 @@ impl TerminalQuickCommandsState {
             parameters: Vec::new(),
             protocols: Vec::new(),
             confirmation: QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             created_at: now_ms(),
             sort_order: self
                 .store
@@ -900,6 +915,7 @@ impl TerminalQuickCommandsState {
                 .collect(),
             protocols: command.availability.protocols,
             confirmation: command.confirmation,
+            send_enter: command.send_enter,
             created_at: command.created_at,
             sort_order: command.sort_order,
         });
@@ -1025,6 +1041,12 @@ impl TerminalQuickCommandsState {
                 QuickCommandConfirmationPolicy::Inherit => QuickCommandConfirmationPolicy::Always,
                 QuickCommandConfirmationPolicy::Always => QuickCommandConfirmationPolicy::Inherit,
             };
+        }
+    }
+
+    pub(crate) fn toggle_command_send_enter(&mut self) {
+        if let Some(draft) = self.store.command_editor.as_mut() {
+            draft.send_enter = !draft.send_enter;
         }
     }
 

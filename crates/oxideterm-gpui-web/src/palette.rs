@@ -32,6 +32,7 @@ pub enum PaletteAction {
     CloseOtherTabs,
     CloseAllTabs,
     Connect(String),
+    RunQuickCommand(String),
     QuickConnect,
     FontAdjust(i32),
     FontReset,
@@ -748,6 +749,7 @@ impl Workspace {
             })
             .collect();
 
+        let quick_command_items = self.quick_command_palette_items(mode, cx);
         let help_items: Vec<PaletteItem<PaletteAction>> = self
             .palette
             .help
@@ -762,11 +764,67 @@ impl Workspace {
             launch.as_ref().map(|l| self.quick_connect_item(l)),
             mru,
             command_items,
+            quick_command_items,
             session_items,
             connection_items,
             Vec::new(),
             help_items,
         )
+    }
+
+    fn quick_command_palette_items(
+        &self,
+        mode: oxideterm_workspace::CommandPaletteMode,
+        cx: &App,
+    ) -> Vec<PaletteItem<PaletteAction>> {
+        let target = self.active_session().and_then(|id| self.target_context(id));
+        if target.is_none() && mode != oxideterm_workspace::CommandPaletteMode::QuickCommands {
+            return Vec::new();
+        }
+        let store = &self.tools.quick.store;
+        let text_only_badge = self.i18n.t("terminal.quick_commands.text_only_badge");
+        store
+            .commands
+            .iter()
+            .filter(|command| {
+                target.as_ref().is_none_or(|target| {
+                    oxideterm_quick_commands::quick_command_available_for_target(command, target)
+                })
+            })
+            .map(|command| {
+                let category_name = store
+                    .categories
+                    .iter()
+                    .find(|category| category.id == command.category)
+                    .map(|category| category.name.as_str())
+                    .unwrap_or_default();
+                let detail = command
+                    .command
+                    .replace("\r\n", " ")
+                    .replace(['\r', '\n'], " ");
+                let value = format!(
+                    "{} {} {} {}",
+                    command.name,
+                    category_name,
+                    command.description.as_deref().unwrap_or_default(),
+                    detail
+                );
+                let _ = cx;
+                PaletteItem {
+                    id: format!("quick_command:{}", command.id),
+                    label: command.name.clone(),
+                    section: PaletteSection::QuickCommands,
+                    icon: LucideIcon::Terminal,
+                    detail: Some(detail),
+                    shortcut: None,
+                    count: (!command.send_enter).then(|| text_only_badge.clone()),
+                    active: false,
+                    value,
+                    action: PaletteAction::RunQuickCommand(command.id.clone()),
+                    disabled: target.is_none(),
+                }
+            })
+            .collect()
     }
 
     pub fn palette_key(&mut self, k: &Keystroke, w: &mut Window, cx: &mut Context<Self>) {
@@ -854,6 +912,23 @@ impl Workspace {
             }
             PaletteAction::Connect(node_id) => {
                 self.connect_catalog_item(&node_id, w, cx);
+            }
+            PaletteAction::RunQuickCommand(id) => {
+                if let Some(command) = self
+                    .tools
+                    .quick
+                    .store
+                    .commands
+                    .iter()
+                    .find(|candidate| candidate.id == id)
+                    .cloned()
+                {
+                    self.quick_request(
+                        oxideterm_gpui_quick_commands::QuickCommandsRequest::Run(command),
+                        Some(w),
+                        cx,
+                    );
+                }
             }
             PaletteAction::QuickConnect => {
                 let Some(launch) = oxideterm_ssh_launch::parse_quick_ssh_launch(

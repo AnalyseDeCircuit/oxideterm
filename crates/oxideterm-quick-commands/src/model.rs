@@ -99,6 +99,10 @@ pub enum QuickCommandConfirmationPolicy {
     Always,
 }
 
+fn default_send_enter() -> bool {
+    true
+}
+
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuickCommand {
@@ -116,6 +120,8 @@ pub struct QuickCommand {
     pub availability: QuickCommandAvailability,
     #[serde(default)]
     pub confirmation: QuickCommandConfirmationPolicy,
+    #[serde(default = "default_send_enter")]
+    pub send_enter: bool,
     pub sort_order: i64,
     pub created_at: u64,
     pub updated_at: u64,

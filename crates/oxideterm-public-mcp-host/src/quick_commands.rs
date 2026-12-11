@@ -211,6 +211,7 @@ impl PublicMcpHost {
                         QuickCommandConfirmationPolicy::Always
                     }
                 }),
+                send_enter: None,
             },
             new_revision,
         );

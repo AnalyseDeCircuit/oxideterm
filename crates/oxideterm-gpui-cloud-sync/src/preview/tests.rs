@@ -237,6 +237,7 @@ fn quick_command(id: &str, name: &str, command: &str) -> QuickCommand {
         parameters: Vec::new(),
         availability: oxideterm_quick_commands::QuickCommandAvailability::default(),
         confirmation: oxideterm_quick_commands::QuickCommandConfirmationPolicy::Inherit,
+        send_enter: true,
         sort_order: 0,
         created_at: 1,
         updated_at: 1,

@@ -71,6 +71,7 @@ fn migrate_v1(snapshot: QuickCommandsSnapshotV1) -> QuickCommandsSnapshot {
                 host_patterns: command.host_pattern.into_iter().collect(),
             },
             confirmation: QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             sort_order: migration_sort_order(index),
             created_at: command.created_at,
             updated_at: command.updated_at,
@@ -139,13 +140,16 @@ mod tests {
             snapshot.commands[0].availability.match_field,
             crate::QuickCommandMatchField::All
         );
+        assert!(snapshot.commands[0].send_enter);
         snapshot.commands[0].availability.match_field =
             crate::QuickCommandMatchField::ConnectionName;
+        snapshot.commands[0].send_enter = false;
         let json: serde_json::Value =
             serde_json::from_str(&encode_snapshot_json(&snapshot).unwrap()).unwrap();
         assert_eq!(
             json["commands"][0]["availability"]["matchField"],
             "connection_name"
         );
+        assert_eq!(json["commands"][0]["sendEnter"], false);
     }
 }

@@ -140,6 +140,7 @@ fn create(args: QuickCommandCreateArgs) -> CliResult<i32> {
             match_field: Default::default(),
         },
         confirmation: core_confirmation(args.confirmation),
+        send_enter: true,
         sort_order: snapshot
             .commands
             .iter()

@@ -265,6 +265,7 @@ impl WorkspaceApp {
                             host_patterns,
                             match_field: None,
                             confirmation,
+                            send_enter: args.get("sendEnter").and_then(Value::as_bool),
                         });
                 });
             }

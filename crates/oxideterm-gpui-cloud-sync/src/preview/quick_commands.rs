@@ -56,6 +56,12 @@ pub(super) fn quick_command_changed_fields(
         serialized_field(&before.confirmation),
         serialized_field(&after.confirmation),
     );
+    push_changed(
+        &mut fields,
+        "plugin.cloud_sync.diff_fields.send_enter",
+        serialized_field(&before.send_enter),
+        serialized_field(&after.send_enter),
+    );
     fields
 }
 
@@ -137,6 +143,15 @@ pub(super) fn quick_command_merge_fields(
         serialized_field(&local.confirmation),
         serialized_field(&remote.confirmation),
         serialized_field(&effective.confirmation),
+        conflict_strategy,
+    );
+    push_merge_changed(
+        &mut fields,
+        "plugin.cloud_sync.diff_fields.send_enter",
+        serialized_field(&base.send_enter),
+        serialized_field(&local.send_enter),
+        serialized_field(&remote.send_enter),
+        serialized_field(&effective.send_enter),
         conflict_strategy,
     );
     fields

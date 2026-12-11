@@ -2882,7 +2882,7 @@ impl WorkspaceApp {
         let needs_dialog = !command.parameters.is_empty()
             || command.command.contains("{{")
             || target_contexts.len() > 1
-            || global_confirmation
+            || (global_confirmation && command.send_enter)
             || prepared.as_ref().is_ok_and(|prepared| {
                 prepared.confirmation_required
                     || prepared.targets.is_empty()
@@ -2922,7 +2922,7 @@ impl WorkspaceApp {
     pub(super) fn quick_command_context_for_pane(
         &self,
         pane_id: PaneId,
-        cx: &mut Context<Self>,
+        cx: &App,
     ) -> Option<QuickCommandTargetContext> {
         // Context uses user-visible metadata and the explicit terminal selection;
         // protected connection credentials are never read into this path.
@@ -3168,6 +3168,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         let target_count = prepared.targets.len();
+        let send_enter = prepared.send_enter;
         // Expansion is target-specific, so broadcast delivery cannot reuse the
         // old single-string path without losing per-pane context semantics.
         let active_pane_id = self.active_pane_id(cx);
@@ -3187,13 +3188,18 @@ impl WorkspaceApp {
             target_count,
             active_pane_id,
             |pane_id, command, source, parent_id| {
-                self.send_terminal_command_to_pane(pane_id, command, source, parent_id, cx)
+                if send_enter {
+                    self.send_terminal_command_to_pane(pane_id, command, source, parent_id, cx)
+                } else {
+                    self.send_terminal_text_to_pane(pane_id, command, cx)
+                }
             },
         );
         if sent_count > 0 {
-            if focus_command
-                .as_deref()
-                .is_some_and(|command| self.terminal_command_should_handoff_focus(command))
+            if !send_enter
+                || focus_command
+                    .as_deref()
+                    .is_some_and(|command| self.terminal_command_should_handoff_focus(command))
             {
                 self.focus_active_pane(window, cx);
             }
@@ -3576,6 +3582,18 @@ impl WorkspaceApp {
             return pane.update(cx, |pane, cx| {
                 pane.send_command_line_with_mark(command, mark_source, parent_id, cx)
             });
+        }
+        false
+    }
+
+    fn send_terminal_text_to_pane(
+        &self,
+        pane_id: PaneId,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() {
+            return pane.update(cx, |pane, cx| pane.paste_text_to_self(text, cx));
         }
         false
     }

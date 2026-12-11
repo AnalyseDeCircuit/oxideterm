@@ -49,6 +49,7 @@ pub struct PreparedQuickCommand {
     pub targets: Vec<PreparedQuickCommandTarget>,
     pub unavailable_targets: Vec<String>,
     pub confirmation_required: bool,
+    pub send_enter: bool,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -141,12 +142,13 @@ pub fn prepare_quick_command(
         return Err(errors);
     }
     let confirmation_required = command.confirmation == QuickCommandConfirmationPolicy::Always
-        || prepared_targets.iter().any(|target| target.risk.is_some());
+        || (command.send_enter && prepared_targets.iter().any(|target| target.risk.is_some()));
     Ok(PreparedQuickCommand {
         command_id: command.id.clone(),
         targets: prepared_targets,
         unavailable_targets,
         confirmation_required,
+        send_enter: command.send_enter,
     })
 }
 
@@ -442,6 +444,7 @@ mod tests {
             }],
             availability: QuickCommandAvailability::default(),
             confirmation: QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             sort_order: 0,
             created_at: 0,
             updated_at: 0,
@@ -520,6 +523,7 @@ mod tests {
                     .collect(),
                 availability: QuickCommandAvailability::default(),
                 confirmation: QuickCommandConfirmationPolicy::Inherit,
+                send_enter: true,
                 sort_order: 0,
                 created_at: 1,
                 updated_at: 1,
@@ -557,6 +561,7 @@ mod tests {
             }],
             availability: QuickCommandAvailability::default(),
             confirmation: QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             sort_order: 0,
             created_at: 1,
             updated_at: 1,
@@ -589,7 +594,21 @@ mod tests {
         let prepared =
             prepare_quick_command(&command, std::slice::from_ref(&target), &risky_values).unwrap();
         assert!(prepared.confirmation_required);
+        assert!(prepared.send_enter);
         assert_eq!(prepared.targets[0].risk, Some(QuickCommandRisk::High));
+
+        let mut text_only = command.clone();
+        text_only.send_enter = false;
+        let prepared_text_only =
+            prepare_quick_command(&text_only, std::slice::from_ref(&target), &risky_values)
+                .unwrap();
+        assert!(!prepared_text_only.send_enter);
+        assert!(!prepared_text_only.confirmation_required);
+        text_only.confirmation = QuickCommandConfirmationPolicy::Always;
+        let prepared_always =
+            prepare_quick_command(&text_only, std::slice::from_ref(&target), &risky_values)
+                .unwrap();
+        assert!(prepared_always.confirmation_required);
 
         let oversized_values = BTreeMap::from([(
             "action".to_string(),
@@ -636,6 +655,7 @@ mod tests {
                 ..QuickCommandAvailability::default()
             },
             confirmation: QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             sort_order: 0,
             created_at: 1,
             updated_at: 1,
@@ -683,6 +703,7 @@ mod tests {
                 ..QuickCommandAvailability::default()
             },
             confirmation: QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             sort_order: 0,
             created_at: 1,
             updated_at: 1,
@@ -795,6 +816,7 @@ mod tests {
             }],
             availability: QuickCommandAvailability::default(),
             confirmation: QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             sort_order: 0,
             created_at: 1,
             updated_at: 1,

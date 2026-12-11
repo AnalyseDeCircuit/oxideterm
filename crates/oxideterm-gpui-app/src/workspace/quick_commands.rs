@@ -532,7 +532,7 @@ impl WorkspaceApp {
                     self.notify_quick_commands_views(cx);
                     return;
                 }
-                "enter" if !modifiers.platform && !modifiers.control => {
+                "enter" if !modifiers.platform && !modifiers.control && modifiers.shift => {
                     let command = self.terminal.update(cx, |terminal, _cx| {
                         terminal
                             .quick_commands
@@ -544,6 +544,26 @@ impl WorkspaceApp {
                         self.focus_terminal_command_sender_input(sender_id, window, cx);
                         self.notify_quick_commands_views(cx);
                         cx.notify();
+                    }
+                    return;
+                }
+                "enter" if !modifiers.platform && !modifiers.control => {
+                    let command = self
+                        .terminal
+                        .read(cx)
+                        .quick_commands
+                        .highlighted_command(target.as_ref());
+                    if let Some(command) = command {
+                        self.run_quick_command_model(&command, window, cx);
+                        if self
+                            .terminal
+                            .read(cx)
+                            .quick_commands
+                            .pending_execution
+                            .is_none()
+                        {
+                            self.focus_active_pane(window, cx);
+                        }
                     }
                     return;
                 }

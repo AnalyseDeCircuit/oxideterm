@@ -349,6 +349,7 @@ impl QuickCommandsView {
             );
         }
         let parameters = self.render_quick_command_parameter_editor(draft, snapshot, cx);
+        let send_enter = draft.send_enter;
         let confirmation_always = draft.confirmation == QuickCommandConfirmationPolicy::Always;
         let scroll = self.state.read(cx).editor_scroll.clone();
         let padding = if snapshot.managing { 16.0 } else { 8.0 };
@@ -475,6 +476,28 @@ impl QuickCommandsView {
                             .child(protocols),
                     )
                     .child(parameters)
+                    .child(
+                        self.quick_command_text_button(
+                            self.i18n.t(if send_enter {
+                                "terminal.quick_commands.send_enter_on"
+                            } else {
+                                "terminal.quick_commands.send_enter_off"
+                            }),
+                            true,
+                            cx.listener(|this, _event, _window, cx| {
+                                this.state.update(cx, |terminal, _cx| {
+                                    terminal.toggle_command_send_enter()
+                                });
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        )
+                        .border_color(if send_enter {
+                            rgba((theme.border << 8) | 0x99)
+                        } else {
+                            rgb(theme.accent)
+                        }),
+                    )
                     .child(
                         self.quick_command_text_button(
                             self.i18n.t(if confirmation_always {

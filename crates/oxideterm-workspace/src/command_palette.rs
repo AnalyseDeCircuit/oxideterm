@@ -9,6 +9,7 @@ pub enum CommandPaletteMode {
     Commands,
     Sessions,
     Connections,
+    QuickCommands,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -26,6 +27,11 @@ pub fn parse_command_palette_query(raw_query: &str) -> (CommandPaletteMode, Stri
     } else if let Some(rest) = trimmed.strip_prefix('#') {
         (
             CommandPaletteMode::Connections,
+            rest.trim_start().to_string(),
+        )
+    } else if let Some(rest) = trimmed.strip_prefix('!') {
+        (
+            CommandPaletteMode::QuickCommands,
             rest.trim_start().to_string(),
         )
     } else {
@@ -157,6 +163,10 @@ mod tests {
         assert_eq!(
             parse_command_palette_query("@server "),
             (CommandPaletteMode::Sessions, "server ".to_string())
+        );
+        assert_eq!(
+            parse_command_palette_query(" !  restart "),
+            (CommandPaletteMode::QuickCommands, "restart ".to_string())
         );
         assert_eq!(
             parse_command_palette_query("plain"),

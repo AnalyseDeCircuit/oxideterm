@@ -115,6 +115,7 @@ impl QuickCommandsState {
                 host_patterns: split_host_patterns(&draft.host_patterns),
             },
             confirmation: draft.confirmation,
+            send_enter: draft.send_enter,
             sort_order: draft.sort_order,
             created_at: draft.created_at,
             updated_at,
@@ -426,6 +427,7 @@ mod quick_command_tests {
             host_patterns: Some(vec!["prod-*".into()]),
             match_field: Some(oxideterm_quick_commands::QuickCommandMatchField::ConnectionName),
             confirmation: None,
+            send_enter: None,
         });
 
         let reloaded = QuickCommandsState::load(&settings_path);
@@ -489,6 +491,7 @@ mod quick_command_tests {
             host_patterns: None,
             match_field: None,
             confirmation: None,
+            send_enter: None,
         });
         let mut expected_commands = state.commands.clone();
         for command in &mut expected_commands {
@@ -647,6 +650,7 @@ mod quick_command_tests {
                 parameters: Vec::new(),
                 availability: oxideterm_quick_commands::QuickCommandAvailability::default(),
                 confirmation: oxideterm_quick_commands::QuickCommandConfirmationPolicy::Inherit,
+                send_enter: true,
                 sort_order: 0,
                 created_at: 1,
                 updated_at: 1,
@@ -687,6 +691,7 @@ mod quick_command_tests {
             parameters: Vec::new(),
             availability: oxideterm_quick_commands::QuickCommandAvailability::default(),
             confirmation: oxideterm_quick_commands::QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             sort_order: 0,
             created_at: 1,
             updated_at: 1,
@@ -722,6 +727,7 @@ mod quick_command_tests {
             parameters: Vec::new(),
             protocols: Vec::new(),
             confirmation: oxideterm_quick_commands::QuickCommandConfirmationPolicy::Inherit,
+            send_enter: false,
             created_at: 1,
             sort_order: 0,
         }));
@@ -736,6 +742,7 @@ mod quick_command_tests {
             parameters: Vec::new(),
             protocols: Vec::new(),
             confirmation: oxideterm_quick_commands::QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             created_at: 2,
             sort_order: 1,
         }));
@@ -750,6 +757,7 @@ mod quick_command_tests {
             host_patterns: None,
             match_field: None,
             confirmation: None,
+            send_enter: None,
         });
 
         let reloaded = QuickCommandsState::load(&settings_path);
@@ -760,6 +768,7 @@ mod quick_command_tests {
             .expect("editor command persisted");
         assert_eq!(tail.name, "Tail logs");
         assert_eq!(tail.command, "kubectl logs -f ");
+        assert!(!tail.send_enter);
 
         let quiet = reloaded
             .commands

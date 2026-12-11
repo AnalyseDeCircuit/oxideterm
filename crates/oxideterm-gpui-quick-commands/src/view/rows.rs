@@ -332,7 +332,11 @@ impl QuickCommandsView {
             ))
             .child(
                 self.quick_command_text_button(
-                    self.i18n.t("terminal.quick_commands.run"),
+                    self.i18n.t(if execution.command.send_enter {
+                        "terminal.quick_commands.run"
+                    } else {
+                        "terminal.quick_commands.send_text"
+                    }),
                     can_run,
                     cx.listener(|this, _event, window, cx| {
                         this.dispatch(QuickCommandsRequest::ConfirmExecution, Some(window), cx);
@@ -562,6 +566,13 @@ impl QuickCommandsView {
                                         cx,
                                     )),
                             )
+                            .when(!command.send_enter, |row| {
+                                row.child(status_pill(
+                                    &self.tokens,
+                                    self.i18n.t("terminal.quick_commands.text_only_badge"),
+                                    StatusPillOptions::new(StatusTone::Neutral).compact(),
+                                ))
+                            })
                             .when_some(risk, |row, risk| {
                                 row.child(
                                     status_pill(
@@ -631,7 +642,11 @@ impl QuickCommandsView {
                     }),
             )
             .child(self.quick_command_action_button(
-                LucideIcon::Play,
+                if command.send_enter {
+                    LucideIcon::Play
+                } else {
+                    LucideIcon::Terminal
+                },
                 move |this, _event, window, cx| {
                     this.dispatch(QuickCommandsRequest::Run(command_for_run.clone()), Some(window), cx);
                     cx.stop_propagation();

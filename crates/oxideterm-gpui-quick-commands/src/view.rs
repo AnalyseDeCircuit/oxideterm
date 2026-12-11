@@ -720,6 +720,7 @@ mod terminal_command_bar_quick_command_tests {
             }],
             protocols: Vec::new(),
             confirmation: QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
             created_at: 1,
             sort_order: 0,
         };
