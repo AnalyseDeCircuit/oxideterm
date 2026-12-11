@@ -1069,6 +1069,8 @@ fn plan_group_connect_skips_single_slot_and_interactive_members() {
             {"id":"ssh-kbi","name":"Interactive Host","host":"known.test","port":22,"username":"ops","auth":{"type":"keyboard_interactive"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
             {"id":"ssh-missing","name":"Missing Password Host","host":"known.test","port":22,"username":"ops","auth":{"type":"password"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
             {"id":"ssh-routed","name":"Routed Host","host":"known.test","port":22,"username":"ops","auth":{"type":"agent"},"options":{"jump_host":"ssh-agent"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-routed-no-sftp","name":"Routed No Sftp Host","host":"known.test","port":22,"username":"ops","auth":{"type":"agent"},"options":{"jump_host":"ssh-agent","ssh_tools":{"sftp":false}},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
+            {"id":"ssh-revoked","name":"Revoked Host","host":"revoked.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"},
             {"id":"ssh-shared","name":"Shared Interactive Host","host":"known.test","port":22,"username":"ops","auth":{"type":"shared","credential_id":"shared-kbi"},"group":"Batch","created_at":"2026-01-01T00:00:00Z"}
         ],
         "plugin_profiles":[
@@ -1175,22 +1177,33 @@ fn plan_group_connect_skips_single_slot_and_interactive_members() {
         })
         .unwrap();
 
-    // known.test is pre-trusted; fresh.test is not, so it would raise the
-    // single-slot host-key dialog.
+    // known.test is pre-trusted; fresh.test is absent and revoked.test is a
+    // marked @revoked entry (can_remove = false), so neither may cold-start.
     let known_hosts = KnownHostsIndex::from_snapshot(Some(KnownHostsSnapshot {
         path: PathBuf::new(),
         exists: true,
-        entries: vec![KnownHostEntry {
-            host: "known.test".to_owned(),
-            port: Some(22),
-            key_type: "ssh-ed25519".to_owned(),
-            fingerprint: "fixture-fingerprint".to_owned(),
-            can_remove: true,
-        }],
+        entries: vec![
+            KnownHostEntry {
+                host: "known.test".to_owned(),
+                port: Some(22),
+                key_type: "ssh-ed25519".to_owned(),
+                fingerprint: "fixture-fingerprint".to_owned(),
+                can_remove: true,
+            },
+            KnownHostEntry {
+                host: "revoked.test".to_owned(),
+                port: Some(22),
+                key_type: "ssh-ed25519".to_owned(),
+                fingerprint: "revoked-fingerprint".to_owned(),
+                can_remove: false,
+            },
+        ],
     }));
+    let mut settings = PersistedSettings::default();
+    settings.sftp.auto_open_on_connect = true;
     let decisions = plan_group_connect(
         &store,
-        &PersistedSettings::default(),
+        &settings,
         &I18n::new(Locale::En),
         "Batch",
         &known_hosts,
@@ -1217,23 +1230,31 @@ fn plan_group_connect_skips_single_slot_and_interactive_members() {
             GroupConnectDecision::Open(GroupConnectLaunch::Plain(target)) => {
                 format!("plain:{target:?}")
             }
-            GroupConnectDecision::ReuseOrSkip { id, name, .. } => format!("reuse:{id}:{name}"),
+            GroupConnectDecision::ReuseOrSkip {
+                id,
+                name,
+                open_sftp_on_connect,
+                ..
+            } => format!("reuse:{id}:{name}:sftp={open_sftp_on_connect}"),
             GroupConnectDecision::Skip { name } => format!("skip:{name}"),
         })
         .collect();
 
-    // The batch-conflict contract: FTP never opens (shared form), routed and
-    // password-gated members only reuse, first-time hosts and interactive
-    // auth families are skipped by name, and prompt-free families open.
+    // The batch-conflict contract: FTP never opens (shared form), routed,
+    // password-gated, and untrusted/revoked SSH members only reuse (honoring
+    // global SFTP auto-open and per-host ssh_tools.sftp), interactive auth
+    // families are skipped by name, and prompt-free families open.
     assert_eq!(
         summary,
         vec![
-            "skip:Agent Fresh Host",
+            "reuse:ssh-fresh:Agent Fresh Host:sftp=true",
             "ssh-open:ssh-agent:known.test",
             "ssh-open:ssh-empty:known.test",
             "skip:Interactive Host",
-            "reuse:ssh-missing:Missing Password Host",
-            "reuse:ssh-routed:Routed Host",
+            "reuse:ssh-missing:Missing Password Host:sftp=true",
+            "reuse:ssh-revoked:Revoked Host:sftp=true",
+            "reuse:ssh-routed:Routed Host:sftp=true",
+            "reuse:ssh-routed-no-sftp:Routed No Sftp Host:sftp=false",
             "skip:Shared Interactive Host",
             "plain:Serial(\"serial-1\")",
             "plain:LocalTerminal(\"local-1\")",

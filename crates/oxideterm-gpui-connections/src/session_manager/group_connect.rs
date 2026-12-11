@@ -43,8 +43,9 @@ impl KnownHostsIndex {
                 snapshot
                     .entries
                     .into_iter()
-                    // Pattern and hashed entries keep `port` unset and can never
-                    // satisfy an exact endpoint lookup, so they stay unindexed.
+                    // Pattern, hashed, and marked (`@revoked`, `@cert-authority`)
+                    // entries cannot satisfy a plain trusted endpoint lookup.
+                    .filter(|entry| entry.can_remove)
                     .filter_map(|entry| Some((entry.host.to_lowercase(), entry.port?)))
                     .collect()
             })
@@ -170,6 +171,10 @@ fn plan_ssh_member(
             name: id.to_owned(),
         };
     };
+    let open_sftp_on_connect = connection.options.ssh_tools.sftp
+        && connection
+            .options
+            .resolves_open_sftp_on_connect(settings.sftp.auto_open_on_connect);
     if saved_ssh_uses_route_lock(&connection) {
         // Routed profiles serialize through the single-slot route plan; a cold
         // start inside a batch would fail with CHAIN_LOCK_BUSY, so only an
@@ -177,13 +182,19 @@ fn plan_ssh_member(
         return GroupConnectDecision::ReuseOrSkip {
             id: id.to_owned(),
             name: connection.name.clone(),
-            open_sftp_on_connect: connection.options.open_sftp_on_connect,
+            open_sftp_on_connect,
             connection,
         };
     }
     if !known_hosts.trusts(&connection.host, connection.port) {
-        return GroupConnectDecision::Skip {
+        // Hosts outside the plain known_hosts index (first-time, hashed, or
+        // revoked) cannot cold-start without risking the host-key modal, but an
+        // already-live terminal can still be focused.
+        return GroupConnectDecision::ReuseOrSkip {
+            id: id.to_owned(),
             name: connection.name.clone(),
+            open_sftp_on_connect,
+            connection,
         };
     }
     match prepare_saved_ssh_open(store, settings, id, false) {
