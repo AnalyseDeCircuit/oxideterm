@@ -58,6 +58,7 @@ pub enum SettingsSectionId {
     TerminalHighlightSemantic,
     TerminalHighlightRules,
     ConnectionsDefaults,
+    ConnectionsGroups,
     ConnectionsIdleTimeout,
     ConnectionsRetention,
     ConnectionsReconnect,
@@ -389,6 +390,7 @@ pub fn settings_tab_sections(
         SettingsTab::Discovery => vec![SettingsSectionId::DiscoverySources],
         SettingsTab::Connections => vec![
             SettingsSectionId::ConnectionsDefaults,
+            SettingsSectionId::ConnectionsGroups,
             SettingsSectionId::ConnectionsIdleTimeout,
             SettingsSectionId::ConnectionsRetention,
             SettingsSectionId::ConnectionsReconnect,

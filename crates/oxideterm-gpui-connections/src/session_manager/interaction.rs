@@ -61,15 +61,34 @@ impl SessionManagerState {
         !self.search_query.trim().is_empty()
     }
 
+    pub fn is_group_expanded(&self, group: &str) -> bool {
+        if self.expand_groups_by_default {
+            !self.collapsed_groups.contains(group)
+        } else {
+            self.expanded_groups.contains(group)
+        }
+    }
+
+    pub(super) fn expand_group_path_in_state(&mut self, group: &str) {
+        let mut segments = std::collections::HashSet::new();
+        super::expand_group_path(group, &mut segments);
+        for path in segments {
+            self.collapsed_groups.remove(&path);
+            self.expanded_groups.insert(path);
+        }
+    }
+
     pub fn toggle_session_group_expanded(&mut self, group: &str, cx: &mut Context<Self>) {
         // Matching parent groups are forced open during search; ignore toggles so
         // clicking a group header cannot silently alter the post-search fold state.
         if self.search_active() {
             return;
         }
-        if self.expanded_groups.contains(group) {
+        if self.is_group_expanded(group) {
             self.expanded_groups.remove(group);
+            self.collapsed_groups.insert(group.to_string());
         } else {
+            self.collapsed_groups.remove(group);
             self.expanded_groups.insert(group.to_string());
         }
         cx.notify();
@@ -84,6 +103,7 @@ impl SessionManagerState {
             return;
         }
         self.expanded_groups = groups;
+        self.collapsed_groups.clear();
         self.expanded_discovery
             .extend(self.discovery_groups.iter().map(|g| vec![g.id.clone()]));
         #[cfg(not(target_family = "wasm"))]
@@ -99,12 +119,28 @@ impl SessionManagerState {
         cx.notify();
     }
 
-    pub fn collapse_all_session_groups(&mut self, cx: &mut Context<Self>) {
+    pub fn collapse_all_session_groups(
+        &mut self,
+        groups: std::collections::HashSet<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.search_active() {
             return;
         }
         self.expanded_groups.clear();
+        self.collapsed_groups = groups;
         self.expanded_discovery.clear();
+        cx.notify();
+    }
+
+    // Updates the default disclosure policy without overwriting explicit
+    // per-group expand/collapse choices, so newly added or imported groups
+    // immediately follow the default while manual overrides remain intact.
+    pub fn set_expand_groups_by_default(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.expand_groups_by_default == enabled {
+            return;
+        }
+        self.expand_groups_by_default = enabled;
         cx.notify();
     }
 

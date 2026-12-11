@@ -1128,6 +1128,7 @@
       "keys_and_connections_description": "SSH 키, 연결 기본값, 백그라운드 연결, 재연결 및 설정 가져오기를 관리합니다.",
       "default_username": "기본 사용자명",
       "default_port": "기본 포트",
+      "expand_groups_by_default": "기본적으로 그룹 확장",
       "groups": {
         "title": "그룹",
         "description": "연결 그룹 관리.",

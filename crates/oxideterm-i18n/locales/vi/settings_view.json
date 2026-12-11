@@ -1128,6 +1128,7 @@
       "keys_and_connections_description": "Quản lý khóa SSH, mặc định kết nối, kết nối nền, kết nối lại và nhập cấu hình.",
       "default_username": "Tên người dùng mặc định",
       "default_port": "Cổng mặc định",
+      "expand_groups_by_default": "Mở rộng nhóm theo mặc định",
       "groups": {
         "title": "Nhóm",
         "description": "Quản lý nhóm kết nối.",

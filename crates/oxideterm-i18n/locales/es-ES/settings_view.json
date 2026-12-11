@@ -1128,6 +1128,7 @@
       "keys_and_connections_description": "Gestionar claves SSH, valores de conexión predeterminados, conexiones en segundo plano, reconexión e importaciones.",
       "default_username": "Usuario predeterminado",
       "default_port": "Puerto predeterminado",
+      "expand_groups_by_default": "Expandir grupos de forma predeterminada",
       "groups": {
         "title": "Grupos",
         "description": "Gestiona grupos de conexiones.",

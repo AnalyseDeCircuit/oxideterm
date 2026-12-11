@@ -1128,6 +1128,7 @@
       "keys_and_connections_description": "Gerencie chaves SSH, padrões de conexão, conexões em segundo plano, reconexão e importações.",
       "default_username": "Usuário padrão",
       "default_port": "Porta padrão",
+      "expand_groups_by_default": "Expandir grupos por padrão",
       "groups": {
         "title": "Grupos",
         "description": "Gerenciar grupos de conexões.",

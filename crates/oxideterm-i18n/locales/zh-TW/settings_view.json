@@ -1128,6 +1128,7 @@
       "keys_and_connections_description": "管理 SSH 金鑰、連線預設值、背景連線、自動重連和設定匯入。",
       "default_username": "預設使用者名稱",
       "default_port": "預設連接埠",
+      "expand_groups_by_default": "預設展開群組",
       "groups": {
         "title": "群組",
         "description": "管理連線群組。",

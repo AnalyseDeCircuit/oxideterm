@@ -298,14 +298,8 @@ impl CatalogGroups<'_> {
         match self.store.create_group(name.clone()) {
             Ok(()) => {
                 self.manager.update(cx, |session_manager, cx| {
+                    session_manager.expand_group_path_in_state(&name);
                     session_manager.selected_group = Some(name);
-                    expand_group_path(
-                        session_manager
-                            .selected_group
-                            .as_deref()
-                            .unwrap_or_default(),
-                        &mut session_manager.expanded_groups,
-                    );
                     session_manager.group_editor = None;
                     session_manager.group_name_draft.clear();
                     session_manager.group_editor_error = None;
@@ -354,7 +348,15 @@ impl CatalogGroups<'_> {
                                 .unwrap_or_else(|| group.clone())
                         })
                         .collect();
-                    expand_group_path(&new_name, &mut session_manager.expanded_groups);
+                    session_manager.collapsed_groups = session_manager
+                        .collapsed_groups
+                        .iter()
+                        .map(|group| {
+                            renamed_session_group_path(group, old_name, &new_name)
+                                .unwrap_or_else(|| group.clone())
+                        })
+                        .collect();
+                    session_manager.expand_group_path_in_state(&new_name);
                     session_manager.group_editor = None;
                     session_manager.group_name_draft.clear();
                     session_manager.group_editor_error = None;
@@ -404,6 +406,9 @@ impl CatalogGroups<'_> {
                     session_manager
                         .expanded_groups
                         .retain(|expanded| !session_group_path_is_within(expanded, group));
+                    session_manager
+                        .collapsed_groups
+                        .retain(|collapsed| !session_group_path_is_within(collapsed, group));
                     session_manager.show_group_manager =
                         session_manager.reopen_group_manager_after_delete;
                     session_manager.reopen_group_manager_after_delete = false;
@@ -592,7 +597,7 @@ impl CatalogGroups<'_> {
                         SessionManagerMoveInteraction::DragDrop => {
                             // Keep moved rows selected and reveal their destination as direct feedback.
                             if let Some(group) = group {
-                                expand_group_path(group, &mut session_manager.expanded_groups);
+                                session_manager.expand_group_path_in_state(group);
                             }
                         }
                     }

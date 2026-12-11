@@ -55,6 +55,22 @@ impl WorkspaceApp {
         }
     }
 
+    // Applies the sidebar_ui.expand_groups_by_default policy to the shared
+    // session-manager state without wiping explicit per-group overrides.
+    pub(in crate::workspace) fn apply_host_list_expand_groups_default(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let expand_by_default = self
+            .settings_store
+            .settings()
+            .sidebar_ui
+            .expand_groups_by_default;
+        self.connections.session_manager.update(cx, |manager, cx| {
+            manager.set_expand_groups_by_default(expand_by_default, cx);
+        });
+    }
+
     pub(in crate::workspace) fn open_saved_target_editor(
         &mut self,
         target: SessionManagerOpenTarget,

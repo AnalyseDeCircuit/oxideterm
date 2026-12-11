@@ -845,7 +845,9 @@ impl CatalogView {
             &items,
             &roots,
             &children,
+            manager.expand_groups_by_default,
             &manager.expanded_groups,
+            &manager.collapsed_groups,
             &manager.discovery_groups,
             &manager.expanded_discovery,
             manager.search_active(),
@@ -1003,8 +1005,11 @@ impl CatalogView {
                     has_background,
                     search_active,
                     cx.listener(|this, _event, _window, cx| {
+                        let (roots, children) = this.session_group_tree();
+                        let mut groups = HashSet::new();
+                        collect_session_group_paths(&roots, &children, &mut groups);
                         this.session_manager.update(cx, |manager, cx| {
-                            manager.collapse_all_session_groups(cx);
+                            manager.collapse_all_session_groups(groups, cx);
                         });
                         cx.stop_propagation();
                     }),
@@ -3856,7 +3861,9 @@ impl CatalogView {
             &items,
             &roots,
             &children,
+            manager.expand_groups_by_default,
             &manager.expanded_groups,
+            &manager.collapsed_groups,
             &manager.discovery_groups,
             &manager.expanded_discovery,
             has_search_query,

@@ -293,6 +293,7 @@ impl<'a> SettingsPageFrame<'a> {
                 SettingsPageData::Mcp(frame, label)
             }
             ConnectionsDefaults
+            | ConnectionsGroups
             | ConnectionsIdleTimeout
             | ConnectionsRetention
             | ConnectionsSshKeys

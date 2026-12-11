@@ -121,6 +121,17 @@ impl ConnectionPage<'_> {
                 "settings_view.connections.description",
                 vec![self.connection_defaults_section(self.settings, cx)],
             ),
+            ConnectionsGroups => self.settings_card(
+                "settings_view.connections.groups.title",
+                "",
+                vec![self.bool_row(
+                    "settings_view.connections.expand_groups_by_default",
+                    "",
+                    self.settings.sidebar_ui.expand_groups_by_default,
+                    |settings, enabled| settings.sidebar_ui.expand_groups_by_default = enabled,
+                    cx,
+                )],
+            ),
             ConnectionsIdleTimeout => self.settings_card(
                 "settings_view.connections.idle_timeout.title",
                 "settings_view.connections.idle_timeout.description",
