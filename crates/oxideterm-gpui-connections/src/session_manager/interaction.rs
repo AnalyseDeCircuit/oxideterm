@@ -108,6 +108,22 @@ impl SessionManagerState {
         cx.notify();
     }
 
+    // Wholesale disclosure replacement for the expand-groups-by-default
+    // setting (startup seed and live settings changes). Deliberately not
+    // guarded by search_active: disclosure is ignored while searching, and
+    // the setting must apply to the post-search state.
+    pub fn set_saved_session_group_expansion(
+        &mut self,
+        groups: std::collections::HashSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.expanded_groups == groups {
+            return;
+        }
+        self.expanded_groups = groups;
+        cx.notify();
+    }
+
     pub fn focus_discovery_target(&mut self, target: (String, String), cx: &mut Context<Self>) {
         if self.focused_discovery.as_ref() != Some(&target) {
             self.selected_items.clear();

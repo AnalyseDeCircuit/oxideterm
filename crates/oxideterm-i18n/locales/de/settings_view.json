@@ -1110,6 +1110,7 @@
       "keys_and_connections_description": "SSH-Schlüssel, Verbindungsvorgaben, Hintergrundverbindungen, Wiederverbindungen und Profilimporte verwalten.",
       "default_username": "Standard-Benutzername",
       "default_port": "Standard-Port",
+      "expand_groups_by_default": "Gruppen standardmäßig aufklappen",
       "groups": {
         "title": "Gruppen",
         "description": "Verbindungsgruppen verwalten.",

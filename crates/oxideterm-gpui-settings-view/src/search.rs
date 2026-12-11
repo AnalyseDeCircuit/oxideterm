@@ -548,6 +548,12 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
         settings_search_entry(
             SettingsTab::Connections,
+            SettingsSectionId::ConnectionsGroups,
+            "settings_view.connections.groups.title",
+            &["settings_view.connections.expand_groups_by_default"],
+        ),
+        settings_search_entry(
+            SettingsTab::Connections,
             SettingsSectionId::ConnectionsIdleTimeout,
             "settings_view.connections.idle_timeout.title",
             &[

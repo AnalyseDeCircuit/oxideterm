@@ -1110,6 +1110,7 @@
       "keys_and_connections_description": "Gérer les clés SSH, les valeurs de connexion par défaut, les connexions en arrière-plan, la reconnexion et les imports.",
       "default_username": "Nom d'utilisateur par défaut",
       "default_port": "Port par défaut",
+      "expand_groups_by_default": "Déplier les groupes par défaut",
       "groups": {
         "title": "Groupes",
         "description": "Gérer les groupes de connexions.",

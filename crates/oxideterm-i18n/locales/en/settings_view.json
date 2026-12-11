@@ -1110,6 +1110,7 @@
       "keys_and_connections_description": "Manage SSH keys, connection defaults, background connections, reconnection, and profile imports.",
       "default_username": "Default Username",
       "default_port": "Default Port",
+      "expand_groups_by_default": "Expand groups by default",
       "groups": {
         "title": "Groups",
         "description": "Manage connection groups.",

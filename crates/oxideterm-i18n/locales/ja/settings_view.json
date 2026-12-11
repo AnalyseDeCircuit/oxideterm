@@ -1110,6 +1110,7 @@
       "keys_and_connections_description": "SSH 鍵、接続の既定値、バックグラウンド接続、再接続、設定のインポートを管理します。",
       "default_username": "デフォルトユーザー名",
       "default_port": "デフォルトポート",
+      "expand_groups_by_default": "グループをデフォルトで展開",
       "groups": {
         "title": "グループ",
         "description": "接続グループを管理します。",

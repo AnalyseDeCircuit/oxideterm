@@ -1311,6 +1311,7 @@ impl WorkspaceApp {
         workspace.start_public_mcp_delivery(cx);
         workspace.sync_ssh_config_sync_service();
         workspace.reconcile_discovery_sources(cx);
+        workspace.apply_host_list_expand_groups_default(cx);
         if workspace.rails.section == SidebarSection::Connections
             && !workspace.rails.left.collapsed()
         {

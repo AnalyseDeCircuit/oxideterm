@@ -28,6 +28,11 @@ impl WorkspaceApp {
             self.zen_exit.reset();
             self.apply_workspace_overlay_intent(WorkspaceOverlayIntent::ClearZenHint, cx);
         }
+        if previous_settings.sidebar_ui.expand_groups_by_default
+            != settings.sidebar_ui.expand_groups_by_default
+        {
+            self.apply_host_list_expand_groups_default(cx);
+        }
         if previous_settings.keybindings != settings.keybindings {
             crate::keybindings::install_context_keybindings(&settings.keybindings.overrides, cx);
             #[cfg(target_os = "macos")]

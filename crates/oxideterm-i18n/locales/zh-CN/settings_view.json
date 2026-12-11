@@ -1110,6 +1110,7 @@
       "keys_and_connections_description": "管理 SSH 密钥、连接默认值、后台连接、自动重连和配置导入。",
       "default_username": "默认用户名",
       "default_port": "默认端口",
+      "expand_groups_by_default": "默认展开分组",
       "groups": {
         "title": "分组",
         "description": "管理连接分组。",

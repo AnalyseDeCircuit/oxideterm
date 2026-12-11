@@ -306,6 +306,8 @@ pub struct SidebarUiState {
     pub zen_mode: bool,
     #[serde(default = "default_show_app_lock_icon")]
     pub show_app_lock_icon: bool,
+    #[serde(default)]
+    pub expand_groups_by_default: bool,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -325,6 +327,7 @@ impl Default for SidebarUiState {
             file_manager_sidebar_width: FILE_MANAGER_SIDEBAR_DEFAULT_WIDTH,
             zen_mode: false,
             show_app_lock_icon: true,
+            expand_groups_by_default: false,
             extra: ExtraFields::new(),
         }
     }
