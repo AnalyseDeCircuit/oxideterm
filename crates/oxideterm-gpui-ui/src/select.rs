@@ -158,6 +158,7 @@ pub enum SelectAnchorId {
     SettingsTerminalCjkFontFamily,
     SettingsTerminalFontSizeSlider,
     SettingsTerminalEncoding,
+    SettingsTerminalUnicodeWidth,
     SettingsSshLatencyInterval,
     SettingsTerminalBackspaceSequence,
     SettingsTerminalDeleteSequence,
@@ -322,6 +323,7 @@ impl SelectAnchorId {
                 | Self::SettingsIdeCjkFontFamily
                 | Self::SettingsTerminalCjkFontFamily
                 | Self::SettingsTerminalEncoding
+                | Self::SettingsTerminalUnicodeWidth
                 | Self::SettingsSshLatencyInterval
                 | Self::SettingsTerminalBackspaceSequence
                 | Self::SettingsTerminalDeleteSequence

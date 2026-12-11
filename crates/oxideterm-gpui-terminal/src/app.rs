@@ -1006,6 +1006,7 @@ impl TerminalPane {
     ) -> Result<Self> {
         let config = LocalPtyConfig {
             current_directory_shell_integration: preferences.current_directory_awareness_enabled,
+            unicode_width_policy: preferences.unicode_width_policy,
             ..LocalPtyConfig::default()
         };
         let terminal = Arc::new(Mutex::new(
@@ -1045,6 +1046,7 @@ impl TerminalPane {
     ) -> Result<SharedTerminalSession> {
         config.current_directory_shell_integration =
             preferences.current_directory_awareness_enabled;
+        config.unicode_width_policy = preferences.unicode_width_policy;
         Ok(Arc::new(Mutex::new(
             TerminalSession::local_with_previous_pty(
                 DEFAULT_COLS,
@@ -1088,6 +1090,7 @@ impl TerminalPane {
             preferences.terminal_encoding,
             preferences.scrollback_lines,
             preferences.theme.palette(),
+            preferences.unicode_width_policy,
         )))
     }
 
@@ -1277,6 +1280,7 @@ impl TerminalPane {
             let mut terminal = terminal.lock();
             // The pane owns the visible theme; apply it before the first snapshot is taken.
             terminal.set_palette(preferences.theme.palette());
+            terminal.set_unicode_width_policy(preferences.unicode_width_policy);
             (
                 terminal.snapshot().with_generation(1),
                 terminal.kind(),
@@ -2434,6 +2438,11 @@ impl TerminalPane {
                 .lock()
                 .set_encoding(preferences.terminal_encoding);
         }
+        if self.preferences.unicode_width_policy != preferences.unicode_width_policy {
+            self.terminal
+                .lock()
+                .set_unicode_width_policy(preferences.unicode_width_policy);
+        }
         if self.preferences.trzsz_policy != preferences.trzsz_policy {
             self.terminal
                 .lock()
@@ -2783,6 +2792,7 @@ impl TerminalPane {
         {
             let mut terminal = next.lock();
             terminal.set_palette(self.preferences.theme.palette());
+            terminal.set_unicode_width_policy(self.preferences.unicode_width_policy);
             terminal.set_focused(self.focused)?;
             self.kitty_file_transmission = terminal.kitty_file_transmission_control();
         }

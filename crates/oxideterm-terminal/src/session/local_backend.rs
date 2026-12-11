@@ -168,6 +168,10 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::set_palette(self, palette);
     }
 
+    fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
+        LocalPtySession::set_unicode_width_policy(self, policy);
+    }
+
     fn set_trigger_rules(
         &mut self,
         rules: Option<Arc<oxideterm_terminal_triggers::CompiledTriggerSet>>,

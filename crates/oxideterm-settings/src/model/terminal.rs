@@ -346,6 +346,8 @@ impl Default for TerminalGraphicsSettings {
 pub struct TerminalUnicodeSettings {
     pub bidi_enabled: bool,
     pub rtl_debug_overlay: bool,
+    #[serde(default)]
+    pub width_mode: TerminalUnicodeWidthMode,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -355,6 +357,7 @@ impl Default for TerminalUnicodeSettings {
         Self {
             bidi_enabled: true,
             rtl_debug_overlay: false,
+            width_mode: TerminalUnicodeWidthMode::default(),
             extra: ExtraFields::new(),
         }
     }
@@ -998,12 +1001,20 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("enabled");
+        value["unicode"]
+            .as_object_mut()
+            .unwrap()
+            .remove("widthMode");
         let settings: TerminalSettings = serde_json::from_value(value).expect("terminal settings");
 
         for (field, expected, read) in defaults {
             assert_eq!(read(&settings), expected, "legacy {field} default");
         }
         assert_eq!(settings.semantic_scheme, TerminalSemanticScheme::Balanced);
+        assert_eq!(
+            settings.unicode.width_mode,
+            TerminalUnicodeWidthMode::Codepoint
+        );
         assert!(settings.command_bar.current_directory_awareness);
         assert!(settings.command_bar.project_tasks);
         assert!(settings.command_bar.ssh_latency);

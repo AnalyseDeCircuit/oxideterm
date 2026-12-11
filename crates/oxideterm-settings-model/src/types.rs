@@ -107,6 +107,7 @@ pub enum SettingsSelect {
     TerminalFontFamily,
     TerminalCjkFontFamily,
     TerminalEncoding,
+    TerminalUnicodeWidth,
     SshLatencyInterval,
     TerminalBackspaceSequence,
     TerminalDeleteSequence,

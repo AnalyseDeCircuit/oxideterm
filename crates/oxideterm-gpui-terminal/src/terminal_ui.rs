@@ -4,7 +4,9 @@ use oxideterm_settings::{
     TerminalBackspaceSequence, TerminalDeleteSequence, TerminalRightClickAction,
     TerminalSemanticScheme,
 };
-use oxideterm_terminal::{TerminalCursorShape, TerminalEncoding, TrzszTransferPolicy};
+use oxideterm_terminal::{
+    TerminalCursorShape, TerminalEncoding, TrzszTransferPolicy, UnicodeWidthPolicy,
+};
 use oxideterm_terminal_semantic::{CompiledSemanticScheme, SemanticShellDialect};
 use std::{sync::Arc, time::Duration};
 
@@ -115,6 +117,7 @@ pub struct TerminalUiPreferences {
     pub backspace_sequence: TerminalBackspaceSequence,
     pub delete_sequence: TerminalDeleteSequence,
     pub bidi_enabled: bool,
+    pub unicode_width_policy: UnicodeWidthPolicy,
     pub current_directory_awareness_enabled: bool,
     pub command_marks_enabled: bool,
     pub command_folding_enabled: bool,
@@ -273,6 +276,7 @@ impl Default for TerminalUiPreferences {
             backspace_sequence: TERMINAL_BACKSPACE_SEQUENCE,
             delete_sequence: TERMINAL_DELETE_SEQUENCE,
             bidi_enabled: TERMINAL_BIDI_ENABLED,
+            unicode_width_policy: UnicodeWidthPolicy::default(),
             current_directory_awareness_enabled: false,
             command_marks_enabled: TERMINAL_COMMAND_MARKS_ENABLED,
             command_folding_enabled: false,

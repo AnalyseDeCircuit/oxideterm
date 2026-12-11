@@ -230,6 +230,18 @@ impl SettingsControls<'_> {
                         self.tokens.metrics.settings_select_width,
                         cx,
                     ),
+                    self.card_separator(),
+                    self.select_setting_row(
+                        "settings_view.terminal.unicode_width",
+                        "settings_view.terminal.unicode_width_hint",
+                        SettingsSelect::TerminalUnicodeWidth,
+                        terminal_unicode_width_label(
+                            settings.terminal.unicode.width_mode,
+                            &self.i18n,
+                        ),
+                        self.tokens.metrics.settings_select_width,
+                        cx,
+                    ),
                 ],
             ),
             TerminalSettingsSection::Cursor => {

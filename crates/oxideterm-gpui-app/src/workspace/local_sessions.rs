@@ -95,6 +95,17 @@ impl WorkspaceApp {
                 .current_directory_awareness,
             oh_my_posh_enabled: settings.oh_my_posh_enabled,
             oh_my_posh_theme: settings.oh_my_posh_theme.clone(),
+            unicode_width_policy: match self.settings_store.settings().terminal.unicode.width_mode {
+                oxideterm_settings::TerminalUnicodeWidthMode::Auto => {
+                    oxideterm_terminal::UnicodeWidthPolicy::Auto
+                }
+                oxideterm_settings::TerminalUnicodeWidthMode::Codepoint => {
+                    oxideterm_terminal::UnicodeWidthPolicy::Codepoint
+                }
+                oxideterm_settings::TerminalUnicodeWidthMode::Grapheme => {
+                    oxideterm_terminal::UnicodeWidthPolicy::Grapheme
+                }
+            },
         }
     }
 

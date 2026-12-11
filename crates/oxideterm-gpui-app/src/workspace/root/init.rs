@@ -1677,6 +1677,17 @@ impl WorkspaceApp {
             backspace_sequence: terminal.backspace_sequence,
             delete_sequence: terminal.delete_sequence,
             bidi_enabled: terminal.unicode.bidi_enabled,
+            unicode_width_policy: match terminal.unicode.width_mode {
+                oxideterm_settings::TerminalUnicodeWidthMode::Auto => {
+                    oxideterm_terminal::UnicodeWidthPolicy::Auto
+                }
+                oxideterm_settings::TerminalUnicodeWidthMode::Codepoint => {
+                    oxideterm_terminal::UnicodeWidthPolicy::Codepoint
+                }
+                oxideterm_settings::TerminalUnicodeWidthMode::Grapheme => {
+                    oxideterm_terminal::UnicodeWidthPolicy::Grapheme
+                }
+            },
             current_directory_awareness_enabled: terminal.command_bar.current_directory_awareness,
             command_marks_enabled: terminal.command_marks.enabled,
             command_folding_enabled: terminal.command_marks.folding_enabled,

@@ -2,9 +2,9 @@ use crate::input::TerminalBlinkMode;
 use gpui::Context;
 use oxideterm_settings::{
     CursorStyle, MAX_TERMINAL_PADDING, TERMINAL_SCROLLBACK_MAX, TERMINAL_SCROLLBACK_MIN,
-    TerminalSettings,
+    TerminalSettings, TerminalUnicodeWidthMode,
 };
-use oxideterm_terminal_emulator::TerminalCursorShape;
+use oxideterm_terminal_emulator::{TerminalCursorShape, UnicodeWidthPolicy};
 
 use super::TerminalView;
 
@@ -52,6 +52,7 @@ pub struct TerminalViewPreferences {
     options: ViewOptions,
     backspace: oxideterm_settings::TerminalBackspaceSequence,
     delete: oxideterm_settings::TerminalDeleteSequence,
+    unicode_width_policy: UnicodeWidthPolicy,
     history: usize,
 }
 
@@ -85,6 +86,11 @@ impl From<&TerminalSettings> for TerminalViewPreferences {
             options,
             backspace: p.backspace_sequence,
             delete: p.delete_sequence,
+            unicode_width_policy: match p.unicode.width_mode {
+                TerminalUnicodeWidthMode::Auto => UnicodeWidthPolicy::Auto,
+                TerminalUnicodeWidthMode::Codepoint => UnicodeWidthPolicy::Codepoint,
+                TerminalUnicodeWidthMode::Grapheme => UnicodeWidthPolicy::Grapheme,
+            },
             history: p
                 .scrollback
                 .clamp(TERMINAL_SCROLLBACK_MIN, TERMINAL_SCROLLBACK_MAX)
@@ -98,6 +104,9 @@ impl TerminalView {
         self.options = p.options;
         self.set_backspace_sequence(p.backspace);
         self.set_delete_sequence(p.delete);
+        self.emulator
+            .get_mut()
+            .set_unicode_width_policy(p.unicode_width_policy);
         if self.emulator.get_mut().set_scrollback_limit(p.history) {
             self.publish_snapshot(true, cx);
             self.refresh_search(cx);

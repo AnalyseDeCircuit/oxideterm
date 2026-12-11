@@ -51,18 +51,52 @@ fn word_selection_covers_shell_tokens_urls_and_soft_wrapped_rows() {
             Some(((0, 11), (0, 24))),
         ),
         (wrapped, (1, 1), Some(((0, 0), (1, 4)))),
+        (
+            wide_snapshot("echo abc你好def"),
+            (0, 9),
+            Some(((0, 5), (0, 14))),
+        ),
+        (wide_snapshot("echo 你好 "), (0, 8), Some(((0, 5), (0, 8)))),
     ] {
-        let actual =
-            word_selection_at_point(&snapshot, TerminalPoint { row, col }).map(|selection| {
-                let (start, end) = selection.normalized();
-                ((start.line, start.col), (end.line, end.col))
-            });
+        let selection = word_selection_at_point(&snapshot, TerminalPoint { row, col });
+        let actual = selection.map(|selection| {
+            let (start, end) = selection.normalized();
+            ((start.line, start.col), (end.line, end.col))
+        });
         assert_eq!(
             actual, expected,
             "row {row}, col {col}: {:?}",
             snapshot.lines
         );
     }
+
+    let wide = wide_snapshot("echo abc你好def");
+    let selection = word_selection_at_point(&wide, TerminalPoint { row: 0, col: 9 })
+        .expect("wide spacer word selection");
+    assert_eq!(
+        selected_text_for_selection(&wide, selection).as_deref(),
+        Some("abc你好def")
+    );
+
+    // A wide glyph that wrapped from column 3 leaves a leading wide spacer at row 0 col 3;
+    // double-clicking the wrapped glyph selects across the spacer and copies without a phantom space.
+    let mut wrapped_wide = test_snapshot(0, 0);
+    wrapped_wide.cols = 4;
+    wrapped_wide.rows = 2;
+    let mut row0 = row_from_text("abc ", 4);
+    row0.cells_mut()[3].style_origin = row0.cells[3].style_origin.with_leading_wide_spacer();
+    row0.wrapped = true;
+    row0.refresh_signature();
+    let mut row1 = row_from_text_with_wide_spacers("好d");
+    row1.absolute_line = 1;
+    row1.refresh_signature();
+    wrapped_wide.lines = vec![row0, row1];
+    let selection = word_selection_at_point(&wrapped_wide, TerminalPoint { row: 1, col: 1 })
+        .expect("wrapped leading-wide spacer word selection");
+    assert_eq!(
+        selected_text_for_selection(&wrapped_wide, selection).as_deref(),
+        Some("abc好d")
+    );
 }
 
 #[test]
@@ -105,6 +139,25 @@ fn free_type_matching_pair_handles_nesting_escaping_width_and_wrapping() {
         selected_text_for_selection(&snapshot, selection).as_deref(),
         Some("abcdef")
     );
+
+    let mut wrapped_pair = test_snapshot(0, 0);
+    wrapped_pair.cols = 4;
+    wrapped_pair.rows = 2;
+    let mut row0 = row_from_text("ab( ", 4);
+    row0.cells_mut()[3].style_origin = row0.cells[3].style_origin.with_leading_wide_spacer();
+    row0.wrapped = true;
+    row0.refresh_signature();
+    let mut row1 = row_from_text_with_wide_spacers("好)");
+    row1.absolute_line = 1;
+    row1.refresh_signature();
+    wrapped_pair.lines = vec![row0, row1];
+    let selection =
+        matching_pair_selection_at_point(&wrapped_pair, TerminalPoint { row: 1, col: 0 })
+            .expect("wrapped leading-wide spacer matching pair selection");
+    assert_eq!(
+        selected_text_for_selection(&wrapped_pair, selection).as_deref(),
+        Some("好")
+    );
 }
 
 #[test]
@@ -134,6 +187,17 @@ fn line_selection_handles_trimmed_and_wrapped_lines() {
         (
             TerminalGridPoint { line: 0, col: 0 },
             TerminalGridPoint { line: 1, col: 4 }
+        )
+    );
+
+    let wide_line = wide_snapshot("echo 你好   ");
+    let selection = line_selection_at_point(&wide_line, TerminalPoint { row: 0, col: 1 })
+        .expect("wide line selection");
+    assert_eq!(
+        selection.normalized(),
+        (
+            TerminalGridPoint { line: 0, col: 0 },
+            TerminalGridPoint { line: 0, col: 8 }
         )
     );
 }

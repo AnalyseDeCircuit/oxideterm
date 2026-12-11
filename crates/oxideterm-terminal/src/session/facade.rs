@@ -263,9 +263,11 @@ impl TerminalSession {
             TerminalEncoding::Utf8,
             1000,
             TerminalPalette::default(),
+            crate::UnicodeWidthPolicy::default(),
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn ssh_with_graphics_and_encoding(
         config: SshSessionConfig,
         cols: usize,
@@ -274,6 +276,7 @@ impl TerminalSession {
         encoding: TerminalEncoding,
         scrollback_lines: usize,
         initial_palette: TerminalPalette,
+        initial_unicode_width_policy: crate::UnicodeWidthPolicy,
     ) -> Self {
         let kitty_file_transmission = Some(graphics_options.kitty_file_transmission.clone());
         let audit = config.audit_context().map(|context| context.consumer());
@@ -291,6 +294,7 @@ impl TerminalSession {
                 encoding,
                 scrollback_lines,
                 initial_palette,
+                initial_unicode_width_policy,
             )),
             kitty_file_transmission,
         }
@@ -653,6 +657,10 @@ impl TerminalSession {
 
     pub fn set_palette(&mut self, palette: TerminalPalette) {
         self.backend.set_palette(palette);
+    }
+
+    pub fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
+        self.backend.set_unicode_width_policy(policy);
     }
 
     pub fn mosh_connection_status(&self) -> Option<MoshConnectionStatus> {

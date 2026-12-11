@@ -961,6 +961,10 @@ impl TerminalSessionBackend for TelnetSession {
         self.term.lock().notify_palette_changed();
     }
 
+    fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
+        self.term.lock().set_unicode_width_policy(policy);
+    }
+
     fn set_encoding(&mut self, encoding: TerminalEncoding) {
         if self.encoding == encoding {
             return;

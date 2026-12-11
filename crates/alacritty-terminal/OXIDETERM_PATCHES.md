@@ -84,6 +84,13 @@ source files are retained from the published package.
 - Zero-width input marks the mutated cell as damaged; the mark lands behind the
   cursor without moving it, so repaint and OxideTerm's selection pruning both
   observe combining-character changes.
+- `src/term/grapheme.rs` implements DEC Mode 2027 (`CSI ? 2027 h/l` + `DECRQM`)
+  with a default `Codepoint` policy (reports `PermanentlyReset (4)`), plus
+  optional `Auto` (starts in Codepoint mode, enables grapheme width on `?2027h`,
+  resets on `?2027l`) and `Grapheme` (`PermanentlySet (3)`) policies. Width
+  transitions (`1 -> 2` and `2 -> 1`) update the live grid forward in place
+  without rollback transactions, preserving a single coordinate space across
+  Sixel/Kitty graphics, shell integration, and history compaction.
 
 The maintained boundary includes the ASCII write path and compact row storage,
 including its scrolling, reflow, and read adapters. Protocol interpretation,

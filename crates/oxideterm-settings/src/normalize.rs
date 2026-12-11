@@ -1107,6 +1107,13 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     );
     sanitize_enum(
         &mut settings,
+        &["terminal", "unicode", "widthMode"],
+        &["auto", "codepoint", "grapheme"],
+        "codepoint",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
         &["terminal", "adaptiveRenderer"],
         &["auto", "always-60", "off"],
         "auto",

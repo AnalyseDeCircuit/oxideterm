@@ -190,12 +190,14 @@ impl LocalPtySession {
         // their per-pane routing through the control-mode owner.
         listener.protocol_tx = Some(protocol_tx);
         let tmux_display = Arc::new(crate::tmux::TmuxDisplay::default());
+        tmux_display.set_unicode_width_policy(local_config.unicode_width_policy);
         let (graphics_tx, graphics_rx) = unbounded();
         let (magic_tx, magic_rx) = unbounded();
         let (terminal_event_tx, terminal_event_rx) = unbounded();
         let (stats_tx, stats_rx) = unbounded();
 
-        let terminal_config = interactive_terminal_config(scrollback_lines);
+        let mut terminal_config = interactive_terminal_config(scrollback_lines);
+        terminal_config.unicode_width_policy = local_config.unicode_width_policy;
 
         let term = Arc::new(FairMutex::new(Term::new(
             terminal_config,
@@ -577,6 +579,11 @@ impl LocalPtySession {
         for command in self.tmux_display.palette_report_commands() {
             let _ = self.write_control_bytes(command, None);
         }
+    }
+
+    pub fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
+        self.term.lock().set_unicode_width_policy(policy);
+        self.tmux_display.set_unicode_width_policy(policy);
     }
 
     pub fn set_trigger_rules(

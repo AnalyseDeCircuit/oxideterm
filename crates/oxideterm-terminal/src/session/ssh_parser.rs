@@ -947,6 +947,11 @@ impl SshParser {
         }
     }
 
+    pub(super) fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
+        self.term.lock().set_unicode_width_policy(policy);
+        self.tmux_display.set_unicode_width_policy(policy);
+    }
+
     pub(super) fn set_encoding(&mut self, encoding: TerminalEncoding) {
         if self.encoding == encoding {
             return;

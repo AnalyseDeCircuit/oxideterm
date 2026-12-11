@@ -195,6 +195,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.bell_style",
                 "settings_view.terminal.bell_style_hint",
                 "settings_view.terminal.encoding",
+                "settings_view.terminal.unicode_width",
+                "settings_view.terminal.unicode_width_hint",
             ],
         ),
         terminal_search_entry(
