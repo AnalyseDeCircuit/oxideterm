@@ -531,7 +531,50 @@ class ReleaseDocumentTests(unittest.TestCase):
 
         notice = (package_native.THIRD_PARTY_LICENSE_DIR / "DISTRO-ICONS-NOTICE.md").read_text()
         assets = re.findall(r"Bundled file: `([^`]+)`\.\n- SHA-256: `([0-9a-f]+)`", notice)
-        self.assertEqual([Path(path).stem for path, _ in assets], ["ubuntu", "archlinux", "debian", "gentoo", "nixos", "rocky", "linuxmint"])
+        self.assertEqual(
+            [Path(path).stem for path, _ in assets],
+            [
+                "ubuntu",
+                "archlinux",
+                "debian",
+                "gentoo",
+                "nixos",
+                "rocky",
+                "linuxmint",
+                "almalinux",
+                "opensuse",
+                "alpine",
+                "fedora",
+                "centos",
+                "kali",
+                "manjaro",
+                "endeavouros",
+                "cachyos",
+                "void",
+                "deepin",
+                "popos",
+                "elementary",
+                "zorin",
+                "artix",
+                "freebsd",
+                "openbsd",
+                "openwrt",
+                "proxmox",
+                "truenas",
+                "unraid",
+                "raspberrypi",
+                "netbsd",
+                "opnsense",
+                "talos",
+                "parrot",
+                "qubesos",
+                "solus",
+                "kubuntu",
+                "xubuntu",
+                "lubuntu",
+                "android",
+            ],
+        )
         asset_directory = package_native.ROOT_DIR / "crates/oxideterm-gpui-app/resources/distro-icons"
         self.assertEqual({Path(path).name for path, _ in assets}, {path.name for path in asset_directory.glob("*.svg")})
         for path, expected_hash in assets:
@@ -556,6 +599,7 @@ class ReleaseDocumentTests(unittest.TestCase):
                     "CC-BY-SA-3.0.txt",
                     "CC-BY-SA-4.0.txt",
                     "CC-BY-SA-2.5.txt",
+                    "CC-BY-3.0.txt",
                     "CC-BY-4.0.txt",
                     "README.md",
                     "THIRD_PARTY_NOTICES.md",

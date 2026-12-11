@@ -94,11 +94,13 @@ The fork history was extracted from the application's former vendored copy,
 derived from Eugeny's Russh and Pierre-Étienne Meunier's Thrussh/Russh lineage.
 Original source copyright and license headers are preserved in the fork.
 
-Linux distribution icons
-Debian, Gentoo, NixOS, and Rocky Linux artwork is bundled under its respective
-Creative Commons license. Linux Mint artwork is used under the project-specific
-logo permission in its official FAQ. Ubuntu and Arch Linux artwork is displayed
-to identify matching systems, subject to their respective brand policies.
-See DISTRO-ICONS-NOTICE.md for sources, changes, file hashes, and trademark
-guidance. The complete CC BY 4.0, CC BY-SA 2.5, CC BY-SA 3.0, and CC BY-SA 4.0
-license texts accompany release packages.
+Linux and operating-system distribution icons
+Debian, Gentoo, NixOS, Rocky Linux, AlmaLinux, openSUSE, and Android robot
+artwork is bundled under its respective Creative Commons license. Linux Mint
+artwork is used under the project-specific logo permission in its official FAQ.
+Other distribution and platform icons (sourced via Simple Icons with official
+brand colors) are displayed solely to identify matching systems, subject to
+their respective brand and trademark policies. See DISTRO-ICONS-NOTICE.md for
+sources, changes, file hashes, and trademark guidance. The complete CC BY 3.0,
+CC BY 4.0, CC BY-SA 2.5, CC BY-SA 3.0, and CC BY-SA 4.0 license texts accompany
+release packages.

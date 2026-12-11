@@ -44,6 +44,88 @@ impl AssetSource for NativeAssets {
             "distro-icons/linuxmint.svg" => {
                 Some(include_bytes!("../resources/distro-icons/linuxmint.svg"))
             }
+            "distro-icons/almalinux.svg" => {
+                Some(include_bytes!("../resources/distro-icons/almalinux.svg"))
+            }
+            "distro-icons/opensuse.svg" => {
+                Some(include_bytes!("../resources/distro-icons/opensuse.svg"))
+            }
+            "distro-icons/alpine.svg" => {
+                Some(include_bytes!("../resources/distro-icons/alpine.svg"))
+            }
+            "distro-icons/fedora.svg" => {
+                Some(include_bytes!("../resources/distro-icons/fedora.svg"))
+            }
+            "distro-icons/centos.svg" => {
+                Some(include_bytes!("../resources/distro-icons/centos.svg"))
+            }
+            "distro-icons/kali.svg" => Some(include_bytes!("../resources/distro-icons/kali.svg")),
+            "distro-icons/manjaro.svg" => {
+                Some(include_bytes!("../resources/distro-icons/manjaro.svg"))
+            }
+            "distro-icons/endeavouros.svg" => {
+                Some(include_bytes!("../resources/distro-icons/endeavouros.svg"))
+            }
+            "distro-icons/cachyos.svg" => {
+                Some(include_bytes!("../resources/distro-icons/cachyos.svg"))
+            }
+            "distro-icons/void.svg" => Some(include_bytes!("../resources/distro-icons/void.svg")),
+            "distro-icons/deepin.svg" => {
+                Some(include_bytes!("../resources/distro-icons/deepin.svg"))
+            }
+            "distro-icons/popos.svg" => Some(include_bytes!("../resources/distro-icons/popos.svg")),
+            "distro-icons/elementary.svg" => {
+                Some(include_bytes!("../resources/distro-icons/elementary.svg"))
+            }
+            "distro-icons/zorin.svg" => Some(include_bytes!("../resources/distro-icons/zorin.svg")),
+            "distro-icons/artix.svg" => Some(include_bytes!("../resources/distro-icons/artix.svg")),
+            "distro-icons/freebsd.svg" => {
+                Some(include_bytes!("../resources/distro-icons/freebsd.svg"))
+            }
+            "distro-icons/openbsd.svg" => {
+                Some(include_bytes!("../resources/distro-icons/openbsd.svg"))
+            }
+            "distro-icons/openwrt.svg" => {
+                Some(include_bytes!("../resources/distro-icons/openwrt.svg"))
+            }
+            "distro-icons/proxmox.svg" => {
+                Some(include_bytes!("../resources/distro-icons/proxmox.svg"))
+            }
+            "distro-icons/truenas.svg" => {
+                Some(include_bytes!("../resources/distro-icons/truenas.svg"))
+            }
+            "distro-icons/unraid.svg" => {
+                Some(include_bytes!("../resources/distro-icons/unraid.svg"))
+            }
+            "distro-icons/raspberrypi.svg" => {
+                Some(include_bytes!("../resources/distro-icons/raspberrypi.svg"))
+            }
+            "distro-icons/netbsd.svg" => {
+                Some(include_bytes!("../resources/distro-icons/netbsd.svg"))
+            }
+            "distro-icons/opnsense.svg" => {
+                Some(include_bytes!("../resources/distro-icons/opnsense.svg"))
+            }
+            "distro-icons/talos.svg" => Some(include_bytes!("../resources/distro-icons/talos.svg")),
+            "distro-icons/parrot.svg" => {
+                Some(include_bytes!("../resources/distro-icons/parrot.svg"))
+            }
+            "distro-icons/qubesos.svg" => {
+                Some(include_bytes!("../resources/distro-icons/qubesos.svg"))
+            }
+            "distro-icons/solus.svg" => Some(include_bytes!("../resources/distro-icons/solus.svg")),
+            "distro-icons/kubuntu.svg" => {
+                Some(include_bytes!("../resources/distro-icons/kubuntu.svg"))
+            }
+            "distro-icons/xubuntu.svg" => {
+                Some(include_bytes!("../resources/distro-icons/xubuntu.svg"))
+            }
+            "distro-icons/lubuntu.svg" => {
+                Some(include_bytes!("../resources/distro-icons/lubuntu.svg"))
+            }
+            "distro-icons/android.svg" => {
+                Some(include_bytes!("../resources/distro-icons/android.svg"))
+            }
             _ => None,
         };
         if let Some(bytes) = distro {
