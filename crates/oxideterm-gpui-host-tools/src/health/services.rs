@@ -270,8 +270,7 @@ impl HostToolsEntity {
                                 .flex_1()
                                 .min_h_0()
                                 .max_h(px(HOST_SERVICE_LOGS_DIALOG_MAX_HEIGHT - 84.0))
-                                .overflow_y_scroll()
-                                .overflow_x_scrollbar()
+                                .overflow_scrollbar()
                                 .child(content),
                         ),
                 ))

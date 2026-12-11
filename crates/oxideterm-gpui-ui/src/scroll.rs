@@ -288,22 +288,39 @@ where
 
         let mut root = div().id(self.id).size_full().relative();
         *root.style() = style;
+        root.style()
+            .position
+            .get_or_insert(gpui::Position::Relative);
+        if self.axis != ScrollbarAxis::Horizontal {
+            root.style().display.get_or_insert(gpui::Display::Flex);
+            root.style()
+                .flex_direction
+                .get_or_insert(gpui::FlexDirection::Column);
+        }
 
         root.child(
             div()
                 .id("scroll-area")
                 .flex()
                 .size_full()
+                .when(self.axis != ScrollbarAxis::Horizontal, |area| {
+                    area.flex_1().min_h_0().min_w_0()
+                })
                 .map(|this| match self.axis {
                     ScrollbarAxis::Vertical => this.flex_col().overflow_y_scroll(),
                     ScrollbarAxis::Horizontal => this.flex_row().overflow_x_scroll(),
-                    ScrollbarAxis::Both => this.overflow_scroll(),
+                    ScrollbarAxis::Both => this.flex_col().items_start().overflow_scroll(),
                 })
                 .track_scroll(&scroll_handle)
                 .when(restrict_scroll_to_axis, |area| {
                     area.restrict_scroll_to_axis()
                 })
-                .child(self.element.flex_1()),
+                .child(match self.axis {
+                    // Preserve intrinsic width and height for two-axis scrolling so wide
+                    // nowrap lines overflow horizontally instead of being clamped to the viewport.
+                    ScrollbarAxis::Both => self.element.flex_none().min_w_full(),
+                    ScrollbarAxis::Vertical | ScrollbarAxis::Horizontal => self.element.flex_1(),
+                }),
         )
         .child(
             Scrollbar::new(&scroll_handle)
@@ -718,5 +735,82 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert_eq!(inner.offset().y, px(-35.0));
         assert_eq!(outer.scroll_px_offset_for_scrollbar().y, outer_after_chain);
+    }
+
+    struct BidirectionalLogModal;
+
+    impl Render for BidirectionalLogModal {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .w(px(220.0))
+                .max_h(px(160.0))
+                .flex()
+                .flex_col()
+                .child(div().flex_none().h(px(30.0)))
+                .child(
+                    div()
+                        .id("bidirectional-log-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .max_h(px(120.0))
+                        .overflow_scrollbar()
+                        .child(
+                            div()
+                                .w(px(500.0))
+                                .h(px(400.0))
+                                .flex_none()
+                                .debug_selector(|| "bidirectional-log-content".into()),
+                        ),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn overflow_scrollbar_scrolls_vertically_on_vertical_wheel_and_horizontally_on_horizontal_wheel(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_, _| BidirectionalLogModal);
+        cx.simulate_resize(size(px(260.0), px(200.0)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let before = cx.debug_bounds("bidirectional-log-content").unwrap();
+        let wheel_pos = point(px(100.0), px(80.0));
+
+        // Vertical wheel must move content vertically without remapping to horizontal scroll.
+        cx.simulate_event(gpui::ScrollEvent {
+            position: wheel_pos,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-45.0))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let after_vertical = cx.debug_bounds("bidirectional-log-content").unwrap();
+        assert!(
+            after_vertical.top() < before.top() - px(30.0),
+            "vertical wheel must scroll bidirectional container vertically"
+        );
+        assert_eq!(
+            after_vertical.left(),
+            before.left(),
+            "vertical wheel must not move bidirectional container horizontally"
+        );
+
+        // Horizontal wheel scrolls horizontally without disturbing vertical offset.
+        cx.simulate_event(gpui::ScrollEvent {
+            position: wheel_pos,
+            delta: gpui::ScrollDelta::Pixels(point(px(-50.0), px(0.0))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let after_horizontal = cx.debug_bounds("bidirectional-log-content").unwrap();
+        assert!(
+            after_horizontal.left() < before.left() - px(30.0),
+            "horizontal wheel must scroll bidirectional container horizontally"
+        );
+        assert_eq!(after_horizontal.top(), after_vertical.top());
     }
 }

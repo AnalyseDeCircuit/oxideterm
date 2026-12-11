@@ -869,12 +869,14 @@ impl HostToolsEntity {
     ) -> AnyElement {
         let theme = tokens.ui;
         div()
+            .id("host-packages-detail-scroll")
             .mx_3()
             .mb_2()
             .rounded(px(tokens.radii.md))
             .border_1()
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
             .bg(rgb(theme.bg_panel))
+            .restrict_scroll_to_axis()
             .overflow_x_scrollbar()
             .child(
                 div()
