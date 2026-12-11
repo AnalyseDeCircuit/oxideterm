@@ -78,6 +78,7 @@ pub struct LocalPtyConfig {
     pub current_directory_shell_integration: bool,
     pub oh_my_posh_enabled: bool,
     pub oh_my_posh_theme: Option<String>,
+    pub unicode_width_policy: crate::UnicodeWidthPolicy,
 }
 
 impl Default for LocalPtyConfig {
@@ -92,6 +93,7 @@ impl Default for LocalPtyConfig {
             current_directory_shell_integration: false,
             oh_my_posh_enabled: false,
             oh_my_posh_theme: None,
+            unicode_width_policy: crate::UnicodeWidthPolicy::default(),
         }
     }
 }

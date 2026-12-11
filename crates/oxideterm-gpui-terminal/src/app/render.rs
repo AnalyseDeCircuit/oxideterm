@@ -643,6 +643,58 @@ impl Render for TerminalPane {
         if scrollbar_animating {
             window.request_animation_frame();
         }
+        let cursor_trail_allowed = self.preferences.cursor_trail.enabled
+            && self.preferences.render_policy.allow_animations
+            && self.theme.tokens.motion.enabled
+            && !cx.reduce_motion();
+        let cursor_trail_input = (cursor_trail_allowed
+            && snapshot.display_offset == 0
+            && snapshot.cursor_shape != TerminalCursorShape::Hidden
+            && snapshot.cursor_row < viewport_rows
+            && snapshot.cursor_col < snapshot.cols
+            && self.marked_text.is_none()
+            && smooth_scroll_y_offset == px(0.0)
+            && self.focus_handle.is_focused(window))
+        .then(|| {
+            let (visual_col, cell_span) = snapshot
+                .lines
+                .get(snapshot.cursor_row)
+                .map(|row| {
+                    oxideterm_gpui_terminal_view::terminal_visual_cursor_cell(
+                        row,
+                        snapshot.cursor_col,
+                        self.settings.bidi_enabled,
+                    )
+                })
+                .unwrap_or((snapshot.cursor_col, 1));
+            let cell_width = self.metrics.cell_width_f32();
+            let line_height = self.metrics.line_height_f32();
+            crate::cursor_trail::CursorTrailFrameInput {
+                viewport: crate::cursor_trail::CursorTrailViewportKey {
+                    cols: snapshot.cols,
+                    rows: viewport_rows,
+                    cell_width_bits: cell_width.to_bits(),
+                    line_height_bits: line_height.to_bits(),
+                    alt_screen: terminal_mode.contains(TermMode::ALT_SCREEN),
+                    scale_factor_bits: window.scale_factor().to_bits(),
+                },
+                visual_col,
+                row: snapshot.cursor_row,
+                cell_span,
+                shape: snapshot.cursor_shape,
+                cell_width,
+                line_height,
+            }
+        });
+        let cursor_trail = self.cursor_trail.advance(
+            cursor_trail_input,
+            &self.preferences.cursor_trail,
+            self.theme.header_foreground,
+            now,
+        );
+        if cursor_trail.is_some() {
+            window.request_animation_frame();
+        }
         let terminal_element = TerminalElement::new_with_images_and_bidi(
             snapshot,
             rendered_images,
@@ -712,6 +764,7 @@ impl Render for TerminalPane {
         .scrollbar_active(scrollbar_active)
         .scrollbar_opacity(scrollbar_opacity)
         .scrollbar_emphasis(scrollbar_emphasis)
+        .cursor_trail(cursor_trail)
         .scroll_y_offset(smooth_scroll_y_offset)
         .scroll_x_offset(self.horizontal_scroll_offset_px)
         .performance_metrics_enabled(performance_metrics_enabled)

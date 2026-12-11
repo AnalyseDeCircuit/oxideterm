@@ -112,6 +112,7 @@ impl SessionManagerState {
 
     pub fn finish_batch_delete(&mut self, deleted: usize, i18n: &I18n, cx: &mut Context<Self>) {
         self.selected_items.clear();
+        self.multi_select_mode = false;
         self.selection_anchor = None;
         self.show_batch_move = false;
         self.status = (deleted > 0).then(|| connections_deleted_label(i18n, deleted));

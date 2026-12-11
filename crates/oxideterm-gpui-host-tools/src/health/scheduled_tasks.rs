@@ -705,12 +705,14 @@ impl HostToolsEntity {
     ) -> AnyElement {
         let theme = tokens.ui;
         div()
+            .id("host-scheduled-task-detail-scroll")
             .mx_3()
             .mb_2()
             .rounded(px(tokens.radii.md))
             .border_1()
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
             .bg(rgb(theme.bg_panel))
+            .restrict_scroll_to_axis()
             .overflow_x_scrollbar()
             .child(
                 div()
@@ -1230,8 +1232,7 @@ impl HostToolsEntity {
                                 .flex_1()
                                 .min_h_0()
                                 .max_h(px(HOST_SCHEDULE_LOGS_DIALOG_MAX_HEIGHT - 84.0))
-                                .overflow_y_scroll()
-                                .overflow_x_scrollbar()
+                                .overflow_scrollbar()
                                 .child(content),
                         ),
                 ))

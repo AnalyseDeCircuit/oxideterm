@@ -6,8 +6,8 @@ use oxideterm_settings::{
     AiThinkingStyle, AnimationSpeed, BackgroundFit, ConflictAction,
     CursorStyle as SettingsCursorStyle, FontFamily, IdeAgentMode, Language, PersistedSettings,
     TerminalBackspaceSequence, TerminalDeleteSequence, TerminalEncoding, TerminalRightClickAction,
-    TerminalSessionLogFileMode, UiDensity, UpdateChannel, UpdateProxyMode, UpdateProxyProtocol,
-    UpdateSource,
+    TerminalSessionLogFileMode, TerminalUnicodeWidthMode, UiDensity, UpdateChannel,
+    UpdateProxyMode, UpdateProxyProtocol, UpdateSource,
 };
 pub use oxideterm_settings_model::{background_tab_options, theme_display_name};
 use oxideterm_theme::BUILT_IN_THEMES;
@@ -16,6 +16,10 @@ use crate::SettingsSlider;
 
 pub fn set_terminal_cursor_blink(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.cursor_blink = value;
+}
+
+pub fn set_terminal_cursor_trail_enabled(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.cursor_trail.enabled = value;
 }
 
 pub fn set_show_terminal_performance_overlay(settings: &mut PersistedSettings, value: bool) {
@@ -223,6 +227,14 @@ pub fn terminal_encoding_options() -> &'static [TerminalEncoding] {
         TerminalEncoding::EucJp,
         TerminalEncoding::EucKr,
         TerminalEncoding::Windows1252,
+    ]
+}
+
+pub fn terminal_unicode_width_options() -> &'static [TerminalUnicodeWidthMode] {
+    &[
+        TerminalUnicodeWidthMode::Codepoint,
+        TerminalUnicodeWidthMode::Auto,
+        TerminalUnicodeWidthMode::Grapheme,
     ]
 }
 
@@ -672,6 +684,18 @@ pub fn terminal_encoding_label(encoding: TerminalEncoding) -> String {
         TerminalEncoding::Windows1252 => "Windows-1252",
     }
     .to_string()
+}
+
+pub fn terminal_unicode_width_label(mode: TerminalUnicodeWidthMode, i18n: &I18n) -> String {
+    match mode {
+        TerminalUnicodeWidthMode::Auto => i18n.t("settings_view.terminal.unicode_width_auto"),
+        TerminalUnicodeWidthMode::Codepoint => {
+            i18n.t("settings_view.terminal.unicode_width_codepoint")
+        }
+        TerminalUnicodeWidthMode::Grapheme => {
+            i18n.t("settings_view.terminal.unicode_width_grapheme")
+        }
+    }
 }
 
 pub fn terminal_backspace_sequence_label(sequence: TerminalBackspaceSequence) -> &'static str {

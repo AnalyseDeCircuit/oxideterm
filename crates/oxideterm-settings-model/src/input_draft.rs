@@ -58,6 +58,19 @@ pub fn persisted_settings_input_value(
             settings.terminal.padding_horizontal.to_string()
         }
         SettingsInput::TerminalPaddingVertical => settings.terminal.padding_vertical.to_string(),
+        SettingsInput::TerminalCursorTrailColor => settings.terminal.cursor_trail.color.clone(),
+        SettingsInput::TerminalCursorTrailOpacity => {
+            compact_decimal(settings.terminal.cursor_trail.opacity)
+        }
+        SettingsInput::TerminalCursorTrailFastDecayMs => {
+            settings.terminal.cursor_trail.fast_decay_ms.to_string()
+        }
+        SettingsInput::TerminalCursorTrailSlowDecayMs => {
+            settings.terminal.cursor_trail.slow_decay_ms.to_string()
+        }
+        SettingsInput::TerminalCursorTrailStartThreshold => {
+            settings.terminal.cursor_trail.start_threshold.to_string()
+        }
         SettingsInput::IdeCustomFontFamily => settings.ide.custom_font_family.clone(),
         SettingsInput::IdeCjkFontFamily => settings.ide.cjk_font_family.clone().unwrap_or_default(),
         SettingsInput::IdeFontWeight => settings
@@ -482,6 +495,51 @@ pub fn apply_persisted_settings_input_draft(
             .into(),
         SettingsInput::TerminalPaddingVertical => parse_i64(draft)
             .map(|value| settings.terminal.padding_vertical = value.clamp(0, MAX_TERMINAL_PADDING))
+            .into(),
+        SettingsInput::TerminalCursorTrailColor => {
+            if let Some(normalized) = oxideterm_settings::normalize_cursor_trail_color(draft) {
+                settings.terminal.cursor_trail.color = normalized;
+                SettingsInputDraftApply::Applied
+            } else {
+                SettingsInputDraftApply::Invalid
+            }
+        }
+        SettingsInput::TerminalCursorTrailOpacity => parse_f64(draft)
+            .map(|value| {
+                settings.terminal.cursor_trail.opacity = value.clamp(
+                    oxideterm_settings::MIN_CURSOR_TRAIL_OPACITY,
+                    oxideterm_settings::MAX_CURSOR_TRAIL_OPACITY,
+                );
+            })
+            .into(),
+        SettingsInput::TerminalCursorTrailFastDecayMs => parse_i64(draft)
+            .map(|value| {
+                let fast = value.clamp(
+                    oxideterm_settings::MIN_CURSOR_TRAIL_DECAY_MS,
+                    oxideterm_settings::MAX_CURSOR_TRAIL_DECAY_MS,
+                );
+                settings.terminal.cursor_trail.fast_decay_ms = fast;
+                if settings.terminal.cursor_trail.slow_decay_ms < fast {
+                    settings.terminal.cursor_trail.slow_decay_ms = fast;
+                }
+            })
+            .into(),
+        SettingsInput::TerminalCursorTrailSlowDecayMs => parse_i64(draft)
+            .map(|value| {
+                let min_slow = settings
+                    .terminal
+                    .cursor_trail
+                    .fast_decay_ms
+                    .max(oxideterm_settings::MIN_CURSOR_TRAIL_DECAY_MS);
+                settings.terminal.cursor_trail.slow_decay_ms =
+                    value.clamp(min_slow, oxideterm_settings::MAX_CURSOR_TRAIL_DECAY_MS);
+            })
+            .into(),
+        SettingsInput::TerminalCursorTrailStartThreshold => parse_i64(draft)
+            .map(|value| {
+                settings.terminal.cursor_trail.start_threshold =
+                    value.clamp(0, oxideterm_settings::MAX_CURSOR_TRAIL_START_THRESHOLD);
+            })
             .into(),
         SettingsInput::IdeCustomFontFamily => {
             settings.ide.custom_font_family = draft.trim().to_string();

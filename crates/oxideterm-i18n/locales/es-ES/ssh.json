@@ -9,7 +9,16 @@
       "server_rejected": "El servidor SSH rechazó el reenvío X11. Comprueba su política de reenvío y la instalación de xauth.",
       "request_timed_out": "El servidor SSH no respondió a tiempo a la solicitud de reenvío X11.",
       "channel_unavailable": "El canal SSH no pudo completar la negociación del reenvío X11.",
-      "windows_requirement": "Windows necesita un servidor X local en ejecución. Configura DISPLAY con su dirección antes de iniciar OxideTerm. El servidor SSH asigna el DISPLAY remoto por separado."
+      "windows_requirement": "Windows necesita un servidor X local en ejecución. Configura DISPLAY con su dirección antes de iniciar OxideTerm. El servidor SSH asigna el DISPLAY remoto por separado.",
+      "local_server_not_installed": "No se encontró ningún servidor X11 local. Instala XQuartz en macOS y cierra e inicia sesión de nuevo si es necesario antes de usar el reenvío X11.",
+      "macos_checking": "Comprobando disponibilidad de XQuartz…",
+      "macos_ready": "XQuartz detectado",
+      "macos_installed_not_running": "XQuartz está instalado y se iniciará automáticamente en segundo plano al conectar.",
+      "macos_not_installed": "Se requiere XQuartz en macOS para el reenvío X11.",
+      "macos_download_xquartz": "Descargar XQuartz",
+      "macos_copy_brew_command": "Copiar brew install --cask xquartz",
+      "macos_copied": "Copiado",
+      "macos_recheck": "Volver a comprobar"
     },
     "fido": {
       "touch_title": "Llave de seguridad",

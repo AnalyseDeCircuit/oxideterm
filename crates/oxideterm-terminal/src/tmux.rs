@@ -150,6 +150,7 @@ pub(crate) struct TmuxDisplay {
     state: RwLock<TmuxDisplayState>,
     // Pane emulators resolve colors from the owning session's palette for rendering and replies.
     palette: RwLock<TerminalPalette>,
+    unicode_width_policy: RwLock<alacritty_terminal::term::UnicodeWidthPolicy>,
     snapshot_cache: Mutex<HashMap<PaneId, TerminalSnapshot>>,
     external_replies: Mutex<VecDeque<ExternalReply>>,
     written_replies: Mutex<VecDeque<ReplyTag>>,
@@ -179,6 +180,33 @@ impl TmuxDisplay {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
+    }
+
+    pub(crate) fn unicode_width_policy(&self) -> alacritty_terminal::term::UnicodeWidthPolicy {
+        *self
+            .unicode_width_policy
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn set_unicode_width_policy(
+        &self,
+        policy: alacritty_terminal::term::UnicodeWidthPolicy,
+    ) {
+        *self
+            .unicode_width_policy
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = policy;
+        let state = self
+            .state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for pane in state.panes.values() {
+            pane.term.lock().set_unicode_width_policy(policy);
+        }
+        if let Some(term) = &state.term {
+            term.lock().set_unicode_width_policy(policy);
+        }
     }
 
     pub(crate) fn is_active(&self) -> bool {
@@ -1636,6 +1664,7 @@ impl TmuxController {
     fn ensure_pane(&mut self, pane: PaneId, cols: usize, rows: usize) -> &mut TmuxPane {
         let encoding = self.encoding;
         let scrollback_lines = self.scrollback_lines;
+        let unicode_width_policy = self.display.unicode_width_policy();
         let cell_width = self.size.cell_width;
         let cell_height = self.size.cell_height;
         let graphics_options = self.graphics_options.clone();
@@ -1647,9 +1676,11 @@ impl TmuxController {
                 cell_width,
                 cell_height,
             };
+            let mut config = interactive_terminal_config(scrollback_lines);
+            config.unicode_width_policy = unicode_width_policy;
             TmuxPane {
                 term: Arc::new(FairMutex::new(Term::new(
-                    interactive_terminal_config(scrollback_lines),
+                    config,
                     &size,
                     pane_listener.clone(),
                 ))),
@@ -1823,17 +1854,23 @@ impl TmuxController {
         let Some(pane_state) = self.panes.get_mut(&pane) else {
             return;
         };
-        let size = {
+        let (size, was_grapheme_active) = {
             let term = pane_state.term.lock();
-            TerminalSize {
-                cols: term.columns(),
-                rows: term.screen_lines(),
-                cell_width: self.size.cell_width,
-                cell_height: self.size.cell_height,
-            }
+            (
+                TerminalSize {
+                    cols: term.columns(),
+                    rows: term.screen_lines(),
+                    cell_width: self.size.cell_width,
+                    cell_height: self.size.cell_height,
+                },
+                term.mode().contains(TermMode::GRAPHEME_CLUSTER),
+            )
         };
+        let policy = self.display.unicode_width_policy();
+        let mut config = interactive_terminal_config(self.scrollback_lines);
+        config.unicode_width_policy = policy;
         pane_state.term = Arc::new(FairMutex::new(Term::new(
-            interactive_terminal_config(self.scrollback_lines),
+            config,
             &size,
             pane_state.listener.clone(),
         )));
@@ -1842,6 +1879,10 @@ impl TmuxController {
         pane_state.shell_integration = TerminalShellIntegration::default();
 
         let mut term = pane_state.term.lock();
+        if policy == crate::UnicodeWidthPolicy::Auto && was_grapheme_active {
+            // Preserve the pane's negotiated Mode 2027 state across `capture-pane` rebuilds.
+            pane_state.parser.advance(&mut *term, b"\x1b[?2027h");
+        }
         for (index, line) in lines.iter().enumerate() {
             pane_state.parser.advance(&mut *term, line);
             if index + 1 < lines.len() {

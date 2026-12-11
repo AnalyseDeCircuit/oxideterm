@@ -346,6 +346,8 @@ impl Default for TerminalGraphicsSettings {
 pub struct TerminalUnicodeSettings {
     pub bidi_enabled: bool,
     pub rtl_debug_overlay: bool,
+    #[serde(default)]
+    pub width_mode: TerminalUnicodeWidthMode,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -355,6 +357,7 @@ impl Default for TerminalUnicodeSettings {
         Self {
             bidi_enabled: true,
             rtl_debug_overlay: false,
+            width_mode: TerminalUnicodeWidthMode::default(),
             extra: ExtraFields::new(),
         }
     }
@@ -488,6 +491,84 @@ pub enum TerminalRightClickAction {
     PasteAlways,
 }
 
+pub const DEFAULT_CURSOR_TRAIL_OPACITY: f64 = 0.6;
+pub const MIN_CURSOR_TRAIL_OPACITY: f64 = 0.1;
+pub const MAX_CURSOR_TRAIL_OPACITY: f64 = 1.0;
+pub const DEFAULT_CURSOR_TRAIL_FAST_DECAY_MS: i64 = 100;
+pub const DEFAULT_CURSOR_TRAIL_SLOW_DECAY_MS: i64 = 400;
+pub const MIN_CURSOR_TRAIL_DECAY_MS: i64 = 20;
+pub const MAX_CURSOR_TRAIL_DECAY_MS: i64 = 1200;
+pub const DEFAULT_CURSOR_TRAIL_START_THRESHOLD: i64 = 2;
+pub const MAX_CURSOR_TRAIL_START_THRESHOLD: i64 = 20;
+
+const fn default_cursor_trail_opacity() -> f64 {
+    DEFAULT_CURSOR_TRAIL_OPACITY
+}
+
+const fn default_cursor_trail_fast_decay_ms() -> i64 {
+    DEFAULT_CURSOR_TRAIL_FAST_DECAY_MS
+}
+
+const fn default_cursor_trail_slow_decay_ms() -> i64 {
+    DEFAULT_CURSOR_TRAIL_SLOW_DECAY_MS
+}
+
+const fn default_cursor_trail_start_threshold() -> i64 {
+    DEFAULT_CURSOR_TRAIL_START_THRESHOLD
+}
+
+/// Parses an optional `#RRGGBB` / `RRGGBB` hex color into a 24-bit RGB value.
+pub fn parse_cursor_trail_color(value: &str) -> Option<u32> {
+    let trimmed = value.trim();
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    (hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| u32::from_str_radix(hex, 16).ok())
+        .flatten()
+}
+
+/// Normalizes an optional cursor trail hex color. Empty input means "follow theme cursor color".
+pub fn normalize_cursor_trail_color(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Some(String::new());
+    }
+    parse_cursor_trail_color(trimmed).map(|rgb| format!("#{rgb:06x}"))
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CursorTrailSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Optional `#RRGGBB` override; empty string follows the active terminal cursor color.
+    #[serde(default)]
+    pub color: String,
+    #[serde(default = "default_cursor_trail_opacity")]
+    pub opacity: f64,
+    /// Leading-corner exponential decay duration in milliseconds.
+    #[serde(default = "default_cursor_trail_fast_decay_ms")]
+    pub fast_decay_ms: i64,
+    /// Trailing-corner exponential decay duration in milliseconds.
+    #[serde(default = "default_cursor_trail_slow_decay_ms")]
+    pub slow_decay_ms: i64,
+    /// Minimum jump distance in cells (`max(|dx|, |dy|)`) required to start a new trail.
+    #[serde(default = "default_cursor_trail_start_threshold")]
+    pub start_threshold: i64,
+}
+
+impl Default for CursorTrailSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            color: String::new(),
+            opacity: DEFAULT_CURSOR_TRAIL_OPACITY,
+            fast_decay_ms: DEFAULT_CURSOR_TRAIL_FAST_DECAY_MS,
+            slow_decay_ms: DEFAULT_CURSOR_TRAIL_SLOW_DECAY_MS,
+            start_threshold: DEFAULT_CURSOR_TRAIL_START_THRESHOLD,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSettings {
@@ -514,6 +595,8 @@ pub struct TerminalSettings {
     pub padding_vertical: i64,
     pub cursor_style: CursorStyle,
     pub cursor_blink: bool,
+    #[serde(default)]
+    pub cursor_trail: CursorTrailSettings,
     pub scrollback: i64,
     #[serde(default = "default_terminal_smooth_scroll")]
     pub smooth_scroll: bool,
@@ -755,6 +838,7 @@ impl Default for TerminalSettings {
             padding_vertical: DEFAULT_TERMINAL_PADDING_VERTICAL,
             cursor_style: CursorStyle::Block,
             cursor_blink: true,
+            cursor_trail: CursorTrailSettings::default(),
             scrollback: DEFAULT_TERMINAL_SCROLLBACK,
             smooth_scroll: true,
             optical_bloom: false,
@@ -917,12 +1001,20 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("enabled");
+        value["unicode"]
+            .as_object_mut()
+            .unwrap()
+            .remove("widthMode");
         let settings: TerminalSettings = serde_json::from_value(value).expect("terminal settings");
 
         for (field, expected, read) in defaults {
             assert_eq!(read(&settings), expected, "legacy {field} default");
         }
         assert_eq!(settings.semantic_scheme, TerminalSemanticScheme::Balanced);
+        assert_eq!(
+            settings.unicode.width_mode,
+            TerminalUnicodeWidthMode::Codepoint
+        );
         assert!(settings.command_bar.current_directory_awareness);
         assert!(settings.command_bar.project_tasks);
         assert!(settings.command_bar.ssh_latency);

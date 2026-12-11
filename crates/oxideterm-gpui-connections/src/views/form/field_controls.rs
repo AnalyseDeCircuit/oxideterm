@@ -648,6 +648,191 @@ impl ConnectionFormView {
             .into_any_element()
     }
 
+    pub(super) fn render_macos_xquartz_status(
+        &self,
+        status: Option<crate::form_model::MacOsXQuartzStatus>,
+        check_pending: bool,
+        brew_copied: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::form_model::MacOsXQuartzState;
+
+        let Some(status) = status else {
+            let color = self.tokens.ui.text_muted;
+            return div()
+                .pb(px(8.0))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .child(div().size(px(8.0)).rounded_full().bg(rgb(color)))
+                .child(
+                    div()
+                        .text_color(rgb(color))
+                        .child(self.i18n.t("ssh.x11.macos_checking")),
+                )
+                .into_any_element();
+        };
+
+        match status.state {
+            MacOsXQuartzState::Ready => {
+                let color = self.tokens.ui.success;
+                div()
+                    .pb(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .child(div().size(px(8.0)).rounded_full().bg(rgb(color)))
+                    .child(
+                        div()
+                            .text_color(rgb(color))
+                            .child(self.i18n.t("ssh.x11.macos_ready")),
+                    )
+                    .into_any_element()
+            }
+            MacOsXQuartzState::InstalledNotRunning => {
+                let color = self.tokens.ui.accent;
+                div()
+                    .pb(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .child(div().size(px(8.0)).rounded_full().bg(rgb(color)))
+                    .child(
+                        div()
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(self.i18n.t("ssh.x11.macos_installed_not_running")),
+                    )
+                    .into_any_element()
+            }
+            MacOsXQuartzState::NotInstalled => {
+                let warning = self.tokens.ui.warning;
+                let chip_options = ActionChipOptions::new()
+                    .height(22.0)
+                    .padding_x(8.0)
+                    .font_size(self.tokens.metrics.ui_text_xs)
+                    .radius(ButtonRadius::Sm)
+                    .icon_gap(4.0)
+                    .idle_text_tone(ActionChipTextTone::Primary)
+                    .hover_border_accent(true);
+                let chip_icon_color = action_chip_foreground(&self.tokens, chip_options);
+                let recheck_options = chip_options.disabled(check_pending);
+                let recheck_icon_color = action_chip_foreground(&self.tokens, recheck_options);
+                let copied_options = chip_options.active(brew_copied);
+                let copied_icon_color = action_chip_foreground(&self.tokens, copied_options);
+
+                let download_chip = action_chip(
+                    &self.tokens,
+                    self.i18n.t("ssh.x11.macos_download_xquartz"),
+                    Some(Self::render_lucide_icon(
+                        LucideIcon::ExternalLink,
+                        11.0,
+                        chip_icon_color,
+                    )),
+                    chip_options,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|_this, _event, _window, cx| {
+                        cx.open_url(crate::form_model::XQUARTZ_DOWNLOAD_URL);
+                        cx.stop_propagation();
+                    }),
+                );
+
+                let recheck_chip = action_chip(
+                    &self.tokens,
+                    self.i18n.t("ssh.x11.macos_recheck"),
+                    Some(Self::render_lucide_icon(
+                        LucideIcon::RefreshCw,
+                        11.0,
+                        recheck_icon_color,
+                    )),
+                    recheck_options,
+                )
+                .when(!check_pending, |chip| {
+                    chip.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.ensure_macos_xquartz_status(true, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                });
+
+                div()
+                    .pb(px(8.0))
+                    .child(
+                        div()
+                            .rounded(px(self.tokens.radii.sm))
+                            .border_1()
+                            .border_color(rgba((warning << 8) | 0x4d))
+                            .bg(rgba((warning << 8) | 0x12))
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                    .child(div().size(px(8.0)).rounded_full().bg(rgb(warning)))
+                                    .child(
+                                        div()
+                                            .text_color(rgb(warning))
+                                            .child(self.i18n.t("ssh.x11.macos_not_installed")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(download_chip)
+                                    .when(status.homebrew_available, |row| {
+                                        let label = if brew_copied {
+                                            self.i18n.t("ssh.x11.macos_copied")
+                                        } else {
+                                            self.i18n.t("ssh.x11.macos_copy_brew_command")
+                                        };
+                                        let icon = if brew_copied {
+                                            LucideIcon::Check
+                                        } else {
+                                            LucideIcon::Copy
+                                        };
+                                        row.child(
+                                            action_chip(
+                                                &self.tokens,
+                                                label,
+                                                Some(Self::render_lucide_icon(
+                                                    icon,
+                                                    11.0,
+                                                    copied_icon_color,
+                                                )),
+                                                copied_options,
+                                            )
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _event, _window, cx| {
+                                                    this.copy_macos_xquartz_brew_command(cx);
+                                                    cx.stop_propagation();
+                                                }),
+                                            ),
+                                        )
+                                    })
+                                    .child(recheck_chip),
+                            ),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
     pub(super) fn render_prompt_feedback_box(&self, message: String, success: bool) -> AnyElement {
         let feedback_color = if success {
             self.tokens.ui.success
@@ -8305,30 +8490,70 @@ impl ConnectionFormView {
         })
     }
 
-    fn render_sftp_on_connect_select(&self, disabled: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sftp_on_connect_select(
+        &self,
+        disabled: bool,
+        content_width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let policy = self
             .connection_form_state(cx)
             .form
             .as_ref()
             .map(|form| form.sftp_on_connect_policy)
             .unwrap_or_default();
-        form_field(
-            &self.tokens,
-            self.render_connection_label_with_help(
+        let theme = self.tokens.ui;
+        let stacked_select = content_width < 440.0;
+        let inline_select_width = (content_width * 0.36).clamp(152.0, 220.0).round();
+        let label = div()
+            .flex_1()
+            .min_w_0()
+            .text_size(px(self.tokens.metrics.ui_text_sm))
+            .text_color(rgb(if disabled {
+                theme.text_muted
+            } else {
+                theme.text
+            }))
+            .child(self.render_connection_label_with_help(
                 "new-connection-open-sftp-help",
                 "new-connection-open-sftp-tooltip",
                 "ssh.form.open_sftp_on_connect",
                 "ssh.form.open_sftp_on_connect_hint",
                 cx,
-            ),
-            self.render_new_connection_select_control(
-                NewConnectionSelect::SftpOnConnect,
-                self.sftp_on_connect_label(policy),
-                false,
-                disabled,
-                cx,
-            ),
-        )
+            ));
+        let select = self.render_new_connection_select_control(
+            NewConnectionSelect::SftpOnConnect,
+            self.sftp_on_connect_label(policy),
+            false,
+            disabled,
+            cx,
+        );
+        if stacked_select {
+            div()
+                .w_full()
+                .py(px(6.0))
+                .px(px(2.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(label)
+                .child(div().w_full().child(select))
+                .into_any_element()
+        } else {
+            div()
+                .w_full()
+                .min_h(px(44.0))
+                .py(px(6.0))
+                .px(px(2.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(label)
+                .child(div().w(px(inline_select_width)).flex_none().child(select))
+                .into_any_element()
+        }
     }
 
     fn render_ssh_tools_section(
@@ -8411,7 +8636,7 @@ impl ConnectionFormView {
                 .gap(px(2.0))
                 .child(self.render_ssh_tools_section(ssh_tools, false, false, cx))
                 .child(self.form_hairline())
-                .child(self.render_sftp_on_connect_select(!ssh_tools.sftp, cx))
+                .child(self.render_sftp_on_connect_select(!ssh_tools.sftp, content_width, cx))
                 .into_any_element();
         }
         let guomi_preset = self.capabilities.guomi_preset.clone();
@@ -8421,6 +8646,9 @@ impl ConnectionFormView {
             keep_alive_interval_seconds_text,
             keep_alive_count_max_text,
             x11_forwarding,
+            macos_xquartz_status,
+            macos_xquartz_check_pending,
+            macos_xquartz_brew_copied,
             ssh_channel_strategy,
             dedicated_new_terminal_connection,
             gssapi_enabled,
@@ -8435,6 +8663,9 @@ impl ConnectionFormView {
                 form.keep_alive_interval_seconds_text.clone(),
                 form.keep_alive_count_max_text.clone(),
                 form.x11_forwarding,
+                form.macos_xquartz_status,
+                form.macos_xquartz_check_pending,
+                form.macos_xquartz_brew_copied,
                 form.ssh_channel_strategy,
                 form.dedicated_new_terminal_connection,
                 form.gssapi_enabled,
@@ -8457,6 +8688,14 @@ impl ConnectionFormView {
         else {
             return div().into_any_element();
         };
+        if cfg!(target_os = "macos")
+            && x11_forwarding.enabled
+            && !ssh_channel_strategy.requires_dedicated_consumers()
+            && macos_xquartz_status.is_none()
+            && !macos_xquartz_check_pending
+        {
+            self.ensure_macos_xquartz_status(false, cx);
+        }
         let theme = self.tokens.ui;
         let x11_mode_label = match x11_forwarding.mode {
             ConnectionX11ForwardingMode::Untrusted => self.i18n.t("ssh.form.x11_mode_untrusted"),
@@ -8743,7 +8982,7 @@ impl ConnectionFormView {
                 cx,
             ))
             .child(self.form_hairline())
-            .child(self.render_sftp_on_connect_select(!ssh_tools.sftp, cx))
+            .child(self.render_sftp_on_connect_select(!ssh_tools.sftp, content_width, cx))
             .child(self.form_hairline())
             .child(self.render_connection_switch_row_with_help(
                 "new-connection-agent-forwarding-help",
@@ -8763,7 +9002,12 @@ impl ConnectionFormView {
                 "ssh.form.x11_forwarding_hint",
                 x11_forwarding.enabled,
                 ssh_channel_strategy.requires_dedicated_consumers(),
-                |form| form.x11_forwarding.enabled = !form.x11_forwarding.enabled,
+                |form| {
+                    form.x11_forwarding.enabled = !form.x11_forwarding.enabled;
+                    if !form.x11_forwarding.enabled {
+                        form.macos_xquartz_brew_copied = false;
+                    }
+                },
                 cx,
             ))
             .when(
@@ -8771,6 +9015,19 @@ impl ConnectionFormView {
                 |content| {
                     content.child(div().pb(px(8.0)).child(
                         self.render_connection_hint(self.i18n.t("ssh.x11.windows_requirement")),
+                    ))
+                },
+            )
+            .when(
+                cfg!(target_os = "macos")
+                    && x11_forwarding.enabled
+                    && !ssh_channel_strategy.requires_dedicated_consumers(),
+                |content| {
+                    content.child(self.render_macos_xquartz_status(
+                        macos_xquartz_status,
+                        macos_xquartz_check_pending,
+                        macos_xquartz_brew_copied,
+                        cx,
                     ))
                 },
             )

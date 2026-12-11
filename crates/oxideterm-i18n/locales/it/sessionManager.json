@@ -71,7 +71,10 @@
       "title": "Azioni in blocco",
       "delete": "Elimina selezione",
       "move_to_group": "Sposta nel gruppo",
-      "add_tags": "Aggiungi tag"
+      "add_tags": "Aggiungi tag",
+      "select": "Seleziona",
+      "done": "Fine",
+      "selected_of_total": "{{selected}} / {{total}} selezionati"
     },
     "tags": {
       "add_tag": "Aggiungi tag...",

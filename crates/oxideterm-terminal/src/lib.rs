@@ -50,7 +50,7 @@ pub use tmux::{
 };
 
 pub use activity::TerminalActivityReceiver;
-pub use alacritty_terminal::term::TermMode;
+pub use alacritty_terminal::term::{TermMode, UnicodeWidthPolicy};
 pub use editor_integration::{
     EMACS_FREE_TYPE_INTEGRATION_SOURCE, TerminalEditorApplication, TerminalEditorCapabilities,
     TerminalEditorClipboardEvent, TerminalEditorClipboardOperation, TerminalEditorIntegrationEvent,

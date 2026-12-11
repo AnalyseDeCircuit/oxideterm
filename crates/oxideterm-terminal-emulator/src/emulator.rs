@@ -261,6 +261,13 @@ impl TerminalEmulator {
         *self.palette_mut() = palette;
     }
 
+    pub fn set_unicode_width_policy(
+        &mut self,
+        policy: alacritty_terminal::term::UnicodeWidthPolicy,
+    ) {
+        self.term.set_unicode_width_policy(policy);
+    }
+
     pub fn graphics_options(&self) -> &GraphicsOptions {
         self.ingress.options()
     }

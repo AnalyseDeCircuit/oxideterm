@@ -71,7 +71,10 @@
       "title": "Actions groupées",
       "delete": "Supprimer la sélection",
       "move_to_group": "Déplacer vers le groupe",
-      "add_tags": "Ajouter des tags"
+      "add_tags": "Ajouter des tags",
+      "select": "Sélectionner",
+      "done": "Terminé",
+      "selected_of_total": "{{selected}} / {{total}} sélectionné(s)"
     },
     "tags": {
       "add_tag": "Ajouter un tag...",

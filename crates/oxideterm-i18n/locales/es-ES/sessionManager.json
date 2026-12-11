@@ -71,7 +71,10 @@
       "title": "Acciones en lote",
       "delete": "Eliminar selección",
       "move_to_group": "Mover a grupo",
-      "add_tags": "Agregar etiquetas"
+      "add_tags": "Agregar etiquetas",
+      "select": "Seleccionar",
+      "done": "Listo",
+      "selected_of_total": "{{selected}} / {{total}} seleccionados"
     },
     "tags": {
       "add_tag": "Agregar etiqueta...",

@@ -1975,6 +1975,45 @@ impl WorkspaceApp {
             return;
         }
 
+        if self
+            .active_content_tab(cx)
+            .is_some_and(|tab| tab.kind == TabKind::SessionManager)
+        {
+            if (modifiers.platform || modifiers.control) && !modifiers.alt && key == "a" {
+                self.connections
+                    .session_manager
+                    .update(cx, |manager, cx| manager.select_all_sessions(cx));
+                return;
+            }
+            if !modifiers.platform
+                && !modifiers.control
+                && !modifiers.alt
+                && matches!(key, "delete" | "backspace")
+                && !self
+                    .connections
+                    .session_manager
+                    .read(cx)
+                    .selected_items
+                    .is_empty()
+            {
+                self.connections
+                    .session_manager
+                    .update(cx, |manager, cx| manager.request_selected_delete(cx));
+                return;
+            }
+            if !modifiers.platform
+                && !modifiers.control
+                && !modifiers.alt
+                && key == "escape"
+                && self
+                    .connections
+                    .session_manager
+                    .update(cx, |manager, cx| manager.exit_multi_select_mode(cx))
+            {
+                return;
+            }
+        }
+
         if self.forward_unhandled_key_to_active_terminal(event, window, cx) {
             return;
         }

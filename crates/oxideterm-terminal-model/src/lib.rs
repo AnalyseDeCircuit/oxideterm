@@ -125,6 +125,7 @@ impl TerminalStyleOrigin {
     const FOREGROUND_EXPLICIT: u8 = 1 << 0;
     const BACKGROUND_EXPLICIT: u8 = 1 << 1;
     const FOREGROUND_DEFAULT_BACKGROUND: u8 = 1 << 2;
+    const LEADING_WIDE_SPACER: u8 = 1 << 3;
 
     pub const fn new(foreground_explicit: bool, background_explicit: bool) -> Self {
         Self(
@@ -158,6 +159,19 @@ impl TerminalStyleOrigin {
 
     pub const fn foreground_is_default_background(self) -> bool {
         self.0 & Self::FOREGROUND_DEFAULT_BACKGROUND != 0
+    }
+
+    /// Marks the row-end padding cell inserted before a wrapped wide glyph so
+    /// selection and copy skip layout padding without expanding `TerminalCell`.
+    #[inline]
+    pub const fn with_leading_wide_spacer(mut self) -> Self {
+        self.0 |= Self::LEADING_WIDE_SPACER;
+        self
+    }
+
+    #[inline]
+    pub const fn leading_wide_spacer(self) -> bool {
+        self.0 & Self::LEADING_WIDE_SPACER != 0
     }
 }
 

@@ -27,6 +27,26 @@ pub use oxideterm_connections::{
     transport_is_persistable, transport_port_replacement, transport_username_transition,
 };
 #[cfg(not(target_family = "wasm"))]
-pub use oxideterm_ssh::{NodeId, SshAlgorithmCategory};
+pub use oxideterm_ssh::{
+    MacOsXQuartzState, MacOsXQuartzStatus, NodeId, SshAlgorithmCategory, XQUARTZ_DOWNLOAD_URL,
+    XQUARTZ_HOMEBREW_COMMAND,
+};
+#[cfg(target_family = "wasm")]
+pub const XQUARTZ_DOWNLOAD_URL: &str = "https://www.xquartz.org/";
+#[cfg(target_family = "wasm")]
+pub const XQUARTZ_HOMEBREW_COMMAND: &str = "brew install --cask xquartz";
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MacOsXQuartzState {
+    NotInstalled,
+    InstalledNotRunning,
+    Ready,
+}
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacOsXQuartzStatus {
+    pub state: MacOsXQuartzState,
+    pub homebrew_available: bool,
+}
 #[cfg(not(target_family = "wasm"))]
 pub use oxideterm_terminal::{SerialFlowControl, SerialParity, SerialPortInfo, ShellInfo};

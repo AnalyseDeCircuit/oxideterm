@@ -195,6 +195,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.bell_style",
                 "settings_view.terminal.bell_style_hint",
                 "settings_view.terminal.encoding",
+                "settings_view.terminal.unicode_width",
+                "settings_view.terminal.unicode_width_hint",
             ],
         ),
         terminal_search_entry(
@@ -204,6 +206,13 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             &[
                 "settings_view.terminal.cursor_style",
                 "settings_view.terminal.cursor_blink",
+                "settings_view.terminal.cursor_trail",
+                "settings_view.terminal.cursor_trail_hint",
+                "settings_view.terminal.cursor_trail_color",
+                "settings_view.terminal.cursor_trail_opacity",
+                "settings_view.terminal.cursor_trail_fast_decay_ms",
+                "settings_view.terminal.cursor_trail_slow_decay_ms",
+                "settings_view.terminal.cursor_trail_start_threshold",
             ],
         ),
         terminal_search_entry(

@@ -242,6 +242,10 @@ macro_rules! raw_stream_backend_methods {
         self.term.lock().notify_palette_changed();
     }
 
+    fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
+        self.term.lock().set_unicode_width_policy(policy);
+    }
+
     fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
         crate::selection::set_term_selection(&mut self.term.lock(), selection);
     }

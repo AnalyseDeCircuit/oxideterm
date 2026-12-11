@@ -154,6 +154,39 @@ impl SessionManagerState {
         }
     }
 
+    pub fn is_multi_select_active(&self) -> bool {
+        self.multi_select_mode || self.selected_items.len() > 1
+    }
+
+    pub fn toggle_multi_select_mode(&mut self, cx: &mut Context<Self>) {
+        if self.multi_select_mode {
+            self.exit_multi_select_mode(cx);
+        } else {
+            self.multi_select_mode = true;
+            self.focused_discovery = None;
+            cx.notify();
+        }
+    }
+
+    pub fn exit_multi_select_mode(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.multi_select_mode
+            && self.focused_discovery.is_none()
+            && self.selected_items.is_empty()
+            && self.selection_anchor.is_none()
+            && !self.show_batch_move
+        {
+            return false;
+        }
+        self.multi_select_mode = false;
+        self.focused_discovery = None;
+        self.selected_items.clear();
+        self.selection_anchor = None;
+        self.keyboard_cursor = None;
+        self.show_batch_move = false;
+        cx.notify();
+        true
+    }
+
     pub fn toggle_session_selection(
         &mut self,
         target: SessionManagerSelectionTarget,
@@ -162,8 +195,78 @@ impl SessionManagerState {
         self.focused_discovery = None;
         if self.selected_items.contains(&target) {
             self.selected_items.remove(&target);
+            if self.selected_items.is_empty() {
+                self.show_batch_move = false;
+            }
         } else {
-            self.selected_items.insert(target);
+            self.multi_select_mode = true;
+            self.selected_items.insert(target.clone());
+        }
+        self.selection_anchor = Some(target);
+        cx.notify();
+    }
+
+    pub fn select_all_sessions(&mut self, cx: &mut Context<Self>) {
+        let targets = if !self.all_selection_targets.is_empty() {
+            &self.all_selection_targets
+        } else {
+            &self.visible_selection_targets
+        };
+        if targets.is_empty() {
+            return;
+        }
+        self.focused_discovery = None;
+        self.multi_select_mode = true;
+        self.selected_items = targets.iter().cloned().collect();
+        cx.notify();
+    }
+
+    pub fn toggle_select_all_sessions(&mut self, cx: &mut Context<Self>) {
+        let targets = if !self.all_selection_targets.is_empty() {
+            &self.all_selection_targets
+        } else {
+            &self.visible_selection_targets
+        };
+        if targets.is_empty() {
+            return;
+        }
+        let all_selected = targets
+            .iter()
+            .all(|target| self.selected_items.contains(target));
+        self.focused_discovery = None;
+        if all_selected {
+            self.selected_items.clear();
+            self.selection_anchor = None;
+            self.show_batch_move = false;
+        } else {
+            self.multi_select_mode = true;
+            self.selected_items = targets.iter().cloned().collect();
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_group_selection(
+        &mut self,
+        targets: Vec<SessionManagerSelectionTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        if targets.is_empty() {
+            return;
+        }
+        self.focused_discovery = None;
+        self.multi_select_mode = true;
+        let all_selected = targets
+            .iter()
+            .all(|target| self.selected_items.contains(target));
+        if all_selected {
+            for target in &targets {
+                self.selected_items.remove(target);
+            }
+            if self.selected_items.is_empty() {
+                self.show_batch_move = false;
+            }
+        } else {
+            self.selected_items.extend(targets);
         }
         cx.notify();
     }
@@ -185,7 +288,11 @@ impl SessionManagerState {
             RowSelectionMode::Toggle => {
                 if self.selected_items.contains(&target) {
                     self.selected_items.remove(&target);
+                    if self.selected_items.is_empty() {
+                        self.show_batch_move = false;
+                    }
                 } else {
+                    self.multi_select_mode = true;
                     self.selected_items.insert(target.clone());
                 }
                 self.selection_anchor = Some(target);
@@ -203,6 +310,9 @@ impl SessionManagerState {
                 match range {
                     Some(range) => {
                         self.selected_items = range.into_iter().collect();
+                        if self.selected_items.len() > 1 {
+                            self.multi_select_mode = true;
+                        }
                     }
                     None => {
                         self.selected_items.clear();
@@ -268,7 +378,26 @@ impl SessionManagerState {
         }
     }
 
+    pub fn set_session_manager_all_selection_targets(
+        &mut self,
+        targets: Vec<SessionManagerSelectionTarget>,
+    ) {
+        let mut seen = std::collections::HashSet::new();
+        let deduped = targets
+            .into_iter()
+            .filter(|target| seen.insert(target.clone()))
+            .collect::<Vec<_>>();
+        if self.all_selection_targets != deduped {
+            self.all_selection_targets = deduped;
+        }
+    }
+
     pub fn clear_session_manager_selection(&mut self, cx: &mut Context<Self>) {
+        // Clicking empty space below the list must not discard explicit multi-select
+        // checkboxes; users exit multi-select via Done / Escape.
+        if self.multi_select_mode {
+            return;
+        }
         if self.focused_discovery.take().is_none()
             && self.selected_items.is_empty()
             && self.selection_anchor.is_none()

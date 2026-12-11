@@ -59,6 +59,7 @@ impl AcpTerminalBridge<oxideterm_gpui_terminal::SharedTerminalSession> {
                     current_directory_shell_integration: false,
                     oh_my_posh_enabled: false,
                     oh_my_posh_theme: None,
+                    unicode_width_policy: Default::default(),
                 };
                 launch(config, title, window, cx)
             }),

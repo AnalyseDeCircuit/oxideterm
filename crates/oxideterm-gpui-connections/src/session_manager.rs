@@ -39,7 +39,10 @@ mod state;
 pub use batch_state::*;
 #[cfg(not(target_family = "wasm"))]
 pub use batch_templates::*;
-use catalog::{CatalogEntry, session_manager_tree_with_sources};
+use catalog::{
+    CatalogEntry, group_selection_targets, selection_checkbox_state,
+    session_manager_tree_with_sources,
+};
 pub use catalog::{
     CatalogRow, DiscoveryCatalogGroup, SessionManagerGridRow, SessionManagerItemPointerAction,
     SessionManagerTreeRow, TunnelDisplayStatus, collect_session_group_paths, group_display_name,

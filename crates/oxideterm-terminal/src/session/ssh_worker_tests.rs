@@ -630,6 +630,7 @@ fn ssh_recording_pressure_preserves_output_and_services_input_and_close() {
                     TerminalEncoding::Utf8,
                     100,
                     TerminalPalette::default(),
+                    crate::UnicodeWidthPolicy::default(),
                 )
             },
             |terminal| wait_until(|| terminal.shared.finished.load(Ordering::Acquire)),

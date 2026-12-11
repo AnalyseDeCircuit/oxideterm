@@ -694,6 +694,10 @@ impl TerminalSessionBackend for SshPtyCore {
         self.parser_state.set_palette(palette)
     }
 
+    fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
+        self.parser_state.set_unicode_width_policy(policy)
+    }
+
     fn set_output_processor(&mut self, processor: Option<TerminalOutputProcessor>) {
         self.parser_state.set_output_processor(processor)
     }

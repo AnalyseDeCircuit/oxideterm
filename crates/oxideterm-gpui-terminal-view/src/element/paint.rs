@@ -1336,6 +1336,30 @@ fn aligned_run_position_y(
 #[cfg(test)]
 mod tests;
 
+pub(crate) fn paint_cursor_trail(
+    trail: super::TerminalCursorTrail,
+    origin: gpui::Point<Pixels>,
+    window: &mut Window,
+) {
+    let opacity = trail.opacity.clamp(0.0, 1.0);
+    if opacity <= 0.001 {
+        return;
+    }
+    let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u32;
+    let color: gpui::Hsla = rgba((trail.color << 8) | alpha).into();
+    let corners = [
+        origin + point(px(trail.vertices[0].0), px(trail.vertices[0].1)),
+        origin + point(px(trail.vertices[1].0), px(trail.vertices[1].1)),
+        origin + point(px(trail.vertices[2].0), px(trail.vertices[2].1)),
+        origin + point(px(trail.vertices[3].0), px(trail.vertices[3].1)),
+    ];
+    let mut builder = PathBuilder::fill();
+    builder.add_polygon(&corners, true);
+    if let Ok(path) = builder.build() {
+        window.paint_path(path, color);
+    }
+}
+
 pub(crate) fn paint_cursor(
     cursor: TerminalCursor,
     origin: gpui::Point<Pixels>,

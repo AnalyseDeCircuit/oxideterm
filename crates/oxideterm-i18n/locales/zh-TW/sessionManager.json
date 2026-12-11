@@ -71,7 +71,10 @@
       "title": "批次操作",
       "delete": "刪除選取",
       "move_to_group": "移動到群組",
-      "add_tags": "新增標籤"
+      "add_tags": "新增標籤",
+      "select": "多選",
+      "done": "完成",
+      "selected_of_total": "已選 {{selected}} / {{total}} 項"
     },
     "tags": {
       "add_tag": "新增標籤...",

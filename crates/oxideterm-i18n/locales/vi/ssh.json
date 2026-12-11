@@ -9,7 +9,16 @@
       "server_rejected": "Máy chủ SSH đã từ chối chuyển tiếp X11. Hãy kiểm tra chính sách chuyển tiếp và việc cài đặt xauth trên máy chủ.",
       "request_timed_out": "Máy chủ SSH không phản hồi yêu cầu chuyển tiếp X11 đúng hạn.",
       "channel_unavailable": "Kênh SSH không thể hoàn tất thương lượng chuyển tiếp X11.",
-      "windows_requirement": "Windows cần một máy chủ X cục bộ đang chạy. Đặt DISPLAY thành địa chỉ của máy chủ đó trước khi mở OxideTerm. Máy chủ SSH cấp DISPLAY từ xa riêng biệt."
+      "windows_requirement": "Windows cần một máy chủ X cục bộ đang chạy. Đặt DISPLAY thành địa chỉ của máy chủ đó trước khi mở OxideTerm. Máy chủ SSH cấp DISPLAY từ xa riêng biệt.",
+      "local_server_not_installed": "Không tìm thấy máy chủ X11 cục bộ. Hãy cài đặt XQuartz trên macOS và đăng xuất rồi đăng nhập lại nếu cần trước khi dùng chuyển tiếp X11.",
+      "macos_checking": "Đang kiểm tra XQuartz…",
+      "macos_ready": "Đã phát hiện XQuartz",
+      "macos_installed_not_running": "XQuartz đã được cài đặt và sẽ tự động khởi chạy ở chế độ nền khi kết nối.",
+      "macos_not_installed": "Cần cài đặt XQuartz trên macOS để sử dụng chuyển tiếp X11.",
+      "macos_download_xquartz": "Tải XQuartz",
+      "macos_copy_brew_command": "Sao chép brew install --cask xquartz",
+      "macos_copied": "Đã sao chép",
+      "macos_recheck": "Kiểm tra lại"
     },
     "fido": {
       "touch_title": "Khóa bảo mật",

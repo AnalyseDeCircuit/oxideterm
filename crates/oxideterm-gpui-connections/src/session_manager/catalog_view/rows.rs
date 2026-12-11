@@ -227,6 +227,7 @@ impl CatalogView {
         let view_mode = self.session_manager.read(cx).view_mode;
         if items.is_empty() && view_mode != SessionManagerViewMode::Tree {
             self.set_session_manager_visible_selection_targets(Vec::new(), cx);
+            self.set_session_manager_all_selection_targets(Vec::new(), cx);
             return div()
                 .size_full()
                 .flex()
@@ -311,6 +312,13 @@ impl CatalogView {
         ));
         self.set_session_manager_visible_selection_targets(
             session_manager_grid_visible_targets(&rows, &items),
+            cx,
+        );
+        self.set_session_manager_all_selection_targets(
+            items
+                .iter()
+                .filter_map(|item| item.selection_target())
+                .collect(),
             cx,
         );
         self.sync_session_manager_grid_list_state(&rows, &items, cx);
@@ -427,10 +435,11 @@ impl CatalogView {
             });
             return;
         }
+        let multi_select = self.session_manager.read(cx).multi_select_mode;
         match session_manager_item_pointer_action(
             event.click_count,
             selection_target.is_some(),
-            event.modifiers.control,
+            multi_select || event.modifiers.control || event.modifiers.platform,
             event.modifiers.shift,
         ) {
             SessionManagerItemPointerAction::SelectReplace => {
@@ -695,15 +704,22 @@ impl CatalogView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        self.set_session_manager_visible_selection_targets(
-            items
-                .iter()
-                .filter_map(|item| item.selection_target())
-                .collect(),
-            cx,
-        );
+        let all_targets = items
+            .iter()
+            .filter_map(|item| item.selection_target())
+            .collect::<Vec<_>>();
+        self.set_session_manager_visible_selection_targets(all_targets.clone(), cx);
+        self.set_session_manager_all_selection_targets(all_targets, cx);
         self.sync_session_manager_main_list_state(&items, cx);
-        let state = self.session_manager.read(cx).main_list_state.clone();
+        let (state, multi_select_active, select_all_state, has_selectable) = {
+            let manager = self.session_manager.read(cx);
+            (
+                manager.main_list_state.clone(),
+                manager.is_multi_select_active(),
+                selection_checkbox_state(&manager.all_selection_targets, &manager.selected_items),
+                !manager.all_selection_targets.is_empty(),
+            )
+        };
         self.reveal_keyboard_cursor(&state, cx, |target| {
             items
                 .iter()
@@ -754,6 +770,29 @@ impl CatalogView {
                     .text_size(px(MANAGER_TABLE_HEADER_TEXT_SIZE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(theme.text_muted))
+                    .when(multi_select_active, |header| {
+                        header.child(
+                            oxideterm_gpui_ui::checkbox_with_state(
+                                &self.tokens,
+                                "session-manager-list-select-all",
+                                String::new(),
+                                select_all_state,
+                                oxideterm_gpui_ui::CheckboxOptions {
+                                    disabled: !has_selectable,
+                                    ..Default::default()
+                                },
+                            )
+                            .when(has_selectable, |checkbox| {
+                                checkbox.on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _event, _window, cx| {
+                                        this.toggle_select_all_sessions(cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                            }),
+                        )
+                    })
                     .child(div().w(px(MANAGER_ROW_ICON_SIZE)).flex_none())
                     .child(
                         div()
@@ -816,6 +855,13 @@ impl CatalogView {
         let has_rows = !rows.is_empty();
         self.set_session_manager_visible_selection_targets(
             session_manager_tree_visible_targets(&rows, &items),
+            cx,
+        );
+        self.set_session_manager_all_selection_targets(
+            items
+                .iter()
+                .filter_map(|item| item.selection_target())
+                .collect(),
             cx,
         );
         self.sync_session_manager_tree_list_state(&rows, &items, cx);
@@ -1092,6 +1138,7 @@ impl CatalogView {
                     *count,
                     has_background,
                     sidebar,
+                    None,
                     cx,
                 )
                 .on_mouse_down(
@@ -1135,6 +1182,7 @@ impl CatalogView {
                     *count,
                     has_background,
                     sidebar,
+                    None,
                     cx,
                 )
                 .when(!sidebar, |row| {
@@ -1199,6 +1247,7 @@ impl CatalogView {
             }) => self
                 .render_session_manager_tree_group_row(
                     path,
+                    items,
                     *depth,
                     *expanded,
                     *has_children,
@@ -1316,6 +1365,7 @@ impl CatalogView {
         count: usize,
         has_background: bool,
         sidebar: bool,
+        leading_checkbox: Option<AnyElement>,
         cx: &Context<Self>,
     ) -> Div {
         let theme = self.tokens.ui;
@@ -1386,6 +1436,7 @@ impl CatalogView {
             } else {
                 chevron.into_any_element()
             })
+            .when_some(leading_checkbox, |row, checkbox| row.child(checkbox))
             .child(if sidebar {
                 div()
                     .w(px(14.0))
@@ -1433,6 +1484,7 @@ impl CatalogView {
     pub(super) fn render_session_manager_tree_group_row(
         &self,
         group: &str,
+        items: &[CatalogRow],
         depth: usize,
         expanded: bool,
         has_children: bool,
@@ -1454,6 +1506,40 @@ impl CatalogView {
         let group_count = self.connection_count_for_group(group);
         let workspace = cx.entity();
         let radius = self.tokens.radii.sm;
+        let group_checkbox = {
+            let manager = self.session_manager.read(cx);
+            if manager.is_multi_select_active() {
+                let targets = group_selection_targets(items, group);
+                let state = selection_checkbox_state(&targets, &manager.selected_items);
+                let has_targets = !targets.is_empty();
+                let mut checkbox = oxideterm_gpui_ui::checkbox_with_state(
+                    &self.tokens,
+                    format!("session-group-selection-{group}"),
+                    String::new(),
+                    state,
+                    oxideterm_gpui_ui::CheckboxOptions {
+                        disabled: !has_targets,
+                        ..Default::default()
+                    },
+                );
+                if has_targets {
+                    checkbox = checkbox.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event, _window, cx| {
+                            this.toggle_group_session_selection(targets.clone(), cx);
+                            cx.stop_propagation();
+                        }),
+                    );
+                } else {
+                    checkbox = checkbox.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    });
+                }
+                Some(checkbox.into_any_element())
+            } else {
+                None
+            }
+        };
         self.tree_folder_row(
             format!("session-group-chevron-{group}"),
             group_name,
@@ -1463,6 +1549,7 @@ impl CatalogView {
             group_count,
             has_background,
             sidebar,
+            group_checkbox,
             cx,
         )
         .drag_over::<SessionManagerDrag>(move |row, _drag, _window, _cx| {
@@ -1570,15 +1657,19 @@ impl CatalogView {
             item.subtitle()
         };
         // List rows mirror the card view so selection feedback is consistent.
-        let manager = self.session_manager.read(cx);
-        let is_selected = match &open_target {
-            SessionManagerOpenTarget::Discovery(key) => {
-                manager.focused_discovery.as_ref() == Some(key)
-            }
-            _ => selection_target
-                .as_ref()
-                .is_some_and(|target| manager.selected_items.contains(target)),
+        let (is_selected, multi_select_active) = {
+            let manager = self.session_manager.read(cx);
+            let is_selected = match &open_target {
+                SessionManagerOpenTarget::Discovery(key) => {
+                    manager.focused_discovery.as_ref() == Some(key)
+                }
+                _ => selection_target
+                    .as_ref()
+                    .is_some_and(|target| manager.selected_items.contains(target)),
+            };
+            (is_selected, manager.is_multi_select_active())
         };
+        let row_checkbox_target = selection_target.clone();
         // The whole row is the drag source. The payload is computed from the
         // selection at render time: a selected row drags the full selection,
         // an unselected row drags only itself. Single-click selection is
@@ -1701,10 +1792,13 @@ impl CatalogView {
                         });
                         return;
                     }
+                    let multi_select = this.session_manager.read(cx).multi_select_mode;
                     match session_manager_item_pointer_action(
                         click.down.click_count,
                         selection_target.is_some(),
-                        click.down.modifiers.control,
+                        multi_select
+                            || click.down.modifiers.control
+                            || click.down.modifiers.platform,
                         click.down.modifiers.shift,
                     ) {
                         SessionManagerItemPointerAction::SelectReplace => {
@@ -1741,6 +1835,31 @@ impl CatalogView {
                     }
                 }),
             )
+            .when(multi_select_active, |row| {
+                if let Some(target) = row_checkbox_target {
+                    row.child(
+                        checkbox(
+                            &self.tokens,
+                            format!("session-row-selection-{target:?}"),
+                            String::new(),
+                            is_selected,
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, _window, cx| {
+                                this.toggle_session_selection(target.clone(), cx);
+                                cx.stop_propagation();
+                            }),
+                        ),
+                    )
+                } else {
+                    row.child(
+                        div()
+                            .w(px(self.tokens.metrics.ui_checkbox_size))
+                            .flex_none(),
+                    )
+                }
+            })
             .child(if sidebar {
                 self.render_session_manager_item_icon_sized(
                     item,
@@ -3752,6 +3871,13 @@ impl CatalogView {
         let has_rows = !rows.is_empty();
         self.set_session_manager_visible_selection_targets(
             session_manager_tree_visible_targets(&rows, &items),
+            cx,
+        );
+        self.set_session_manager_all_selection_targets(
+            items
+                .iter()
+                .filter_map(|item| item.selection_target())
+                .collect(),
             cx,
         );
         self.sync_session_manager_sidebar_tree_list_state(&rows, &items, cx);

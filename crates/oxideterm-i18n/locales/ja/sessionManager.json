@@ -71,7 +71,10 @@
       "title": "一括操作",
       "delete": "選択を削除",
       "move_to_group": "グループに移動",
-      "add_tags": "タグを追加"
+      "add_tags": "タグを追加",
+      "select": "選択",
+      "done": "完了",
+      "selected_of_total": "{{selected}} / {{total}} 件選択"
     },
     "tags": {
       "add_tag": "タグを追加...",

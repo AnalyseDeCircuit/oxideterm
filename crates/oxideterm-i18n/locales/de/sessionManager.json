@@ -71,7 +71,10 @@
       "title": "Stapelaktionen",
       "delete": "Auswahl löschen",
       "move_to_group": "In Gruppe verschieben",
-      "add_tags": "Tags hinzufügen"
+      "add_tags": "Tags hinzufügen",
+      "select": "Auswählen",
+      "done": "Fertig",
+      "selected_of_total": "{{selected}} / {{total}} ausgewählt"
     },
     "tags": {
       "add_tag": "Tag hinzufügen...",

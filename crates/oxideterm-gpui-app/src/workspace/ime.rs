@@ -2324,6 +2324,10 @@ impl WorkspaceApp {
                 | SettingsInput::TerminalLineHeight
                 | SettingsInput::TerminalPaddingHorizontal
                 | SettingsInput::TerminalPaddingVertical
+                | SettingsInput::TerminalCursorTrailOpacity
+                | SettingsInput::TerminalCursorTrailFastDecayMs
+                | SettingsInput::TerminalCursorTrailSlowDecayMs
+                | SettingsInput::TerminalCursorTrailStartThreshold
                 | SettingsInput::IdeFontWeight
                 | SettingsInput::IdeFontSize
                 | SettingsInput::IdeLineHeight,

@@ -23,7 +23,52 @@ fn snapshot_keeps_wrap_on_a_wide_spacer_before_the_default_tail() {
     let row = snapshot_row_from_term(&term, size, &TerminalPalette::default(), 0, 0);
     assert!(row.wrapped);
     assert!(row.cells[0].wide);
+    assert!(!row.cells[1].style_origin.leading_wide_spacer());
     assert_eq!(row.text(), "界       ");
+
+    // A wide glyph that wraps at column 3 records LEADING_WIDE_CHAR_SPACER on the snapshot cell.
+    let wrap_size = TerminalSize {
+        cols: 4,
+        rows: 2,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let mut wrap_term = Term::new(Config::default(), &wrap_size, VoidListener);
+    parser.advance(&mut wrap_term, "abc界".as_bytes());
+    let wrapped_row =
+        snapshot_row_from_term(&wrap_term, wrap_size, &TerminalPalette::default(), 0, 0);
+    assert!(wrapped_row.wrapped);
+    assert!(wrapped_row.cells[3].style_origin.leading_wide_spacer());
+    assert!(!wrapped_row.cells[2].style_origin.leading_wide_spacer());
+
+    // Expanding `❤` over a selected `B` turns column 1 into a wide spacer and must clear selection.
+    let mut grapheme_config = Config::default();
+    grapheme_config.unicode_width_policy = crate::UnicodeWidthPolicy::Grapheme;
+    let mut grapheme_term = Term::new(grapheme_config, &wrap_size, VoidListener);
+    parser.advance(&mut grapheme_term, "❤B\x1b[1;2H".as_bytes());
+    let graphics = TerminalGraphicsState::default();
+    let palette = TerminalPalette::default();
+    let before = snapshot_from_term(&grapheme_term, wrap_size, &graphics, &palette);
+    crate::selection::set_term_selection(
+        &mut grapheme_term,
+        Some(crate::TerminalSelectionRange {
+            start_line: 0,
+            start_col: 1,
+            end_line: 0,
+            end_col: 1,
+            is_block: false,
+        }),
+    );
+    // Re-establish anchor at column 0 (`❤`) with `B` still at column 1, then send VS16.
+    parser.advance(&mut grapheme_term, "\x1b[1;1H❤".as_bytes());
+    grapheme_term.reset_damage();
+    parser.advance(&mut grapheme_term, "\u{fe0f}".as_bytes());
+    let _after =
+        incremental_snapshot_from_term(&mut grapheme_term, wrap_size, &graphics, &palette, &before);
+    assert!(
+        grapheme_term.selection.is_none(),
+        "selection covering a character overwritten by a wide spacer must be cleared"
+    );
 }
 
 #[test]

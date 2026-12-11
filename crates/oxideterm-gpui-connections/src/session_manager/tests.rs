@@ -1359,3 +1359,100 @@ fn expand_groups_by_default_preserves_manual_overrides_and_expands_new_groups(
         );
     });
 }
+
+#[test]
+fn group_subtree_selection_and_tri_state_checkbox_cover_nested_groups() {
+    use oxideterm_gpui_ui::CheckboxState;
+
+    let mut prod_root = CatalogRow::new(
+        SessionManagerOpenTarget::Connection("c-prod".into()),
+        "Prod Root",
+    );
+    prod_root.group = Some("prod".into());
+
+    let mut prod_nested = CatalogRow::new(
+        SessionManagerOpenTarget::Connection("c-east".into()),
+        "Prod East",
+    );
+    prod_nested.group = Some("prod/us-east".into());
+
+    let mut sibling_prefix = CatalogRow::new(
+        SessionManagerOpenTarget::Connection("c-sibling".into()),
+        "Production Sibling",
+    );
+    sibling_prefix.group = Some("production".into());
+
+    let mut read_only = CatalogRow::new(
+        SessionManagerOpenTarget::SshConfig("ssh-cfg".into()),
+        "SSH Config Host",
+    );
+    read_only.group = Some("prod".into());
+
+    let items = vec![prod_root, prod_nested, sibling_prefix, read_only];
+    let targets = group_selection_targets(&items, "prod");
+    assert_eq!(
+        targets,
+        vec![
+            SessionManagerSelectionTarget::Connection("c-prod".into()),
+            SessionManagerSelectionTarget::Connection("c-east".into()),
+        ]
+    );
+
+    let mut selected = HashSet::new();
+    assert_eq!(
+        selection_checkbox_state(&targets, &selected),
+        CheckboxState::Unchecked
+    );
+    selected.insert(SessionManagerSelectionTarget::Connection("c-prod".into()));
+    assert_eq!(
+        selection_checkbox_state(&targets, &selected),
+        CheckboxState::Indeterminate
+    );
+    selected.insert(SessionManagerSelectionTarget::Connection("c-east".into()));
+    assert_eq!(
+        selection_checkbox_state(&targets, &selected),
+        CheckboxState::Checked
+    );
+}
+
+#[gpui::test]
+fn multi_select_mode_select_all_and_group_toggle_ignore_collapsed_visibility(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::AppContext as _;
+    let i18n = I18n::new(Locale::En);
+    let c1 = SessionManagerSelectionTarget::Connection("c1".into());
+    let c2 = SessionManagerSelectionTarget::Connection("c2".into());
+    let c3 = SessionManagerSelectionTarget::Connection("c3".into());
+    let entity = cx.new(|_| SessionManagerState::default());
+
+    entity.update(cx, |state, cx| {
+        // Simulate a collapsed folder: only c1 is visible, while c2 and c3 remain in the filtered catalog.
+        state.set_session_manager_visible_selection_targets(vec![c1.clone()]);
+        state.set_session_manager_all_selection_targets(vec![c1.clone(), c2.clone(), c3.clone()]);
+
+        state.select_all_sessions(cx);
+        assert!(state.multi_select_mode);
+        assert_eq!(state.selected_items.len(), 3);
+
+        // Background click in explicit multi-select mode must not wipe selected items.
+        state.clear_session_manager_selection(cx);
+        assert_eq!(state.selected_items.len(), 3);
+
+        // Toggling select-all clears items while staying in explicit multi-select mode.
+        state.toggle_select_all_sessions(cx);
+        assert!(state.selected_items.is_empty());
+        assert!(state.multi_select_mode);
+
+        // Group toggle selects collapsed group targets and then unselects them on second click.
+        state.toggle_group_selection(vec![c2.clone(), c3.clone()], cx);
+        assert_eq!(
+            state.selected_items,
+            HashSet::from([c2.clone(), c3.clone()])
+        );
+
+        state.finish_batch_delete(2, &i18n, cx);
+        assert!(state.selected_items.is_empty());
+        assert!(!state.multi_select_mode);
+    });
+}

@@ -142,6 +142,8 @@ struct Terminal {
     cursor_blink: bool,
     confirm_before_closing_ssh: bool,
     #[serde(default)]
+    unicode_width_mode: TerminalUnicodeWidthMode,
+    #[serde(default)]
     command_bar: CommandBar,
 }
 
@@ -239,6 +241,7 @@ impl BrowserPreferences {
                 cursor_style: settings.terminal.cursor_style,
                 cursor_blink: settings.terminal.cursor_blink,
                 confirm_before_closing_ssh: settings.terminal.confirm_before_closing_ssh,
+                unicode_width_mode: settings.terminal.unicode.width_mode,
                 command_bar: CommandBar::from(&settings.terminal.command_bar),
             },
             sidebar_ui: Rails {
@@ -295,6 +298,7 @@ impl BrowserPreferences {
         settings.terminal.cursor_style = self.terminal.cursor_style;
         settings.terminal.cursor_blink = self.terminal.cursor_blink;
         settings.terminal.confirm_before_closing_ssh = self.terminal.confirm_before_closing_ssh;
+        settings.terminal.unicode.width_mode = self.terminal.unicode_width_mode;
         settings.terminal.command_bar.enabled = self.terminal.command_bar.enabled;
         settings.terminal.command_bar.current_directory_awareness =
             self.terminal.command_bar.current_directory_awareness;

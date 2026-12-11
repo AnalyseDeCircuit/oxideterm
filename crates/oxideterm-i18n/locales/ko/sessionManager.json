@@ -71,7 +71,10 @@
       "title": "일괄 작업",
       "delete": "선택 삭제",
       "move_to_group": "그룹으로 이동",
-      "add_tags": "태그 추가"
+      "add_tags": "태그 추가",
+      "select": "선택",
+      "done": "완료",
+      "selected_of_total": "{{selected}} / {{total}}개 선택됨"
     },
     "tags": {
       "add_tag": "태그 추가...",

@@ -61,6 +61,9 @@ struct Shared {
     shell_readiness: tokio::sync::watch::Sender<SshShellReadiness>,
     tmux_display: Arc<crate::tmux::TmuxDisplay>,
     ready_trzsz: Mutex<VecDeque<TrzszTransfer>>,
+    /// Coalescing latest Unicode width policy update (0=none, 1=Auto, 2=Codepoint, 3=Grapheme)
+    /// so live setting changes never overflow the bounded input/control queue or fail the worker.
+    pending_unicode_width_policy: std::sync::atomic::AtomicU8,
     wake: crate::activity::TerminalActivitySender,
     ui: crate::activity::TerminalActivitySender,
 }
@@ -132,12 +135,14 @@ impl SshPtySession {
         encoding: TerminalEncoding,
         scrollback: usize,
         initial_palette: TerminalPalette,
+        initial_unicode_width_policy: crate::UnicodeWidthPolicy,
     ) -> Self {
         let mut core =
             SshPtyCore::new_with_audit(config, audit, cols, rows, graphics, encoding, scrollback);
-        // Initialize before the parser worker can publish a default-colored frame.
-        // Later palette changes remain queued to avoid blocking the UI on parsing.
+        // Initialize before the parser worker can publish a default-colored frame or
+        // answer an early DECRQM Mode 2027 query with the wrong policy.
         core.set_palette(initial_palette);
+        core.set_unicode_width_policy(initial_unicode_width_policy);
         Self::from_core(core)
     }
 
@@ -173,6 +178,7 @@ impl SshPtySession {
             shell_readiness: tokio::sync::watch::channel(status.shell_readiness()).0,
             status: Mutex::new(status),
             ready_trzsz: Default::default(),
+            pending_unicode_width_policy: std::sync::atomic::AtomicU8::new(0),
             ui,
         });
         let Some(runtime) = runtime else {
@@ -360,6 +366,24 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
             let mut core = shared.core.lock();
             if shared.cancelled.load(Ordering::Acquire) {
                 break;
+            }
+            match shared
+                .pending_unicode_width_policy
+                .swap(0, Ordering::AcqRel)
+            {
+                1 => {
+                    core.set_unicode_width_policy(crate::UnicodeWidthPolicy::Auto);
+                    progress = true;
+                }
+                2 => {
+                    core.set_unicode_width_policy(crate::UnicodeWidthPolicy::Codepoint);
+                    progress = true;
+                }
+                3 => {
+                    core.set_unicode_width_policy(crate::UnicodeWidthPolicy::Grapheme);
+                    progress = true;
+                }
+                _ => {}
             }
             if core.handle.is_none() && control.is_none() {
                 // Apply the finite set of controls already accepted before
@@ -970,6 +994,18 @@ impl TerminalSessionBackend for SshPtySession {
             core.set_palette(palette);
             Ok(())
         });
+    }
+
+    fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
+        let encoded = match policy {
+            crate::UnicodeWidthPolicy::Auto => 1,
+            crate::UnicodeWidthPolicy::Codepoint => 2,
+            crate::UnicodeWidthPolicy::Grapheme => 3,
+        };
+        self.shared
+            .pending_unicode_width_policy
+            .store(encoded, Ordering::Release);
+        self.shared.wake.notify();
     }
 
     fn set_output_processor(&mut self, processor: Option<TerminalOutputProcessor>) {

@@ -82,6 +82,9 @@ features = [
 ]
 optional = true
 
+[dependencies.unicode-segmentation]
+version = "1.12"
+
 [dependencies.unicode-width]
 version = "0.2.0"
 

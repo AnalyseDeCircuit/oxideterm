@@ -207,15 +207,25 @@ impl DamagedRow {
             return true;
         }
         for col in self.left..=right {
-            // Wide-glyph spacers are layout state; the leading cell carries
-            // the text and reports changes on its own.
+            let previous_cell = previous_row.cells.get(col);
+            // Wide-glyph spacers are layout state; only treat them as unchanged when the
+            // previous snapshot cell at this column was already a layout spacer.
             if cells[col]
                 .flags()
                 .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
             {
+                let was_trailing_spacer = col > 0
+                    && previous_row
+                        .cells
+                        .get(col - 1)
+                        .is_some_and(|cell| cell.wide);
+                let was_leading_spacer =
+                    previous_cell.is_some_and(|cell| cell.style_origin.leading_wide_spacer());
+                if !was_trailing_spacer && !was_leading_spacer {
+                    return true;
+                }
                 continue;
             }
-            let previous_cell = previous_row.cells.get(col);
             let previous_ch = previous_cell.map_or(' ', |cell| cell.ch);
             let previous_zerowidth = previous_cell.map_or("", |cell| cell.zerowidth());
             if cells[col].c != previous_ch

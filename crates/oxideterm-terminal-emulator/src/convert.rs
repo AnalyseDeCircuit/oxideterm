@@ -427,9 +427,8 @@ fn snapshot_row_from_source<T: EventListener>(
     for cell in terminal_row.iter().take(source.populated_cols) {
         // A wrap flag makes the cell non-default, even on a wide-character spacer.
         wrapped |= cell.flags.contains(Flags::WRAPLINE);
-        let spacer = cell
-            .flags
-            .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER);
+        let leading_wide_spacer = cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER);
+        let spacer = leading_wide_spacer || cell.flags.contains(Flags::WIDE_CHAR_SPACER);
         // Spacers keep their own colors so a wide glyph's background covers both cells.
         let ch = if spacer || cell.c == '\0' {
             ' '
@@ -464,6 +463,11 @@ fn snapshot_row_from_source<T: EventListener>(
                 next_style_slot = (next_style_slot + 1) % recent_styles.len();
                 (colors, origin)
             }
+        };
+        let style_origin = if leading_wide_spacer {
+            style_origin.with_leading_wide_spacer()
+        } else {
+            style_origin
         };
         let mut snapshot_cell = TerminalCell {
             ch,

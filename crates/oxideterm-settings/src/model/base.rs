@@ -287,6 +287,18 @@ pub enum TerminalDeleteSequence {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
+pub enum TerminalUnicodeWidthMode {
+    /// Keeps legacy codepoint widths and reports Mode 2027 as permanently reset.
+    #[default]
+    Codepoint,
+    /// Starts in legacy codepoint width mode and toggles grapheme clustering on DEC Mode 2027.
+    Auto,
+    /// Forces Unicode grapheme cluster widths on regardless of Mode 2027 toggles.
+    Grapheme,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum FontFamily {
     #[default]
     Jetbrains,

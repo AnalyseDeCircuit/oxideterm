@@ -88,6 +88,7 @@ pub struct TerminalElement<H> {
     transition_colors: Option<TerminalTransitionColors>,
     dilation_settle_row: Option<usize>,
     cursor_visible: bool,
+    cursor_trail: Option<TerminalCursorTrail>,
     marked_text: Option<String>,
     marked_text_caret_utf16: Option<usize>,
     ghost_text: Option<String>,
@@ -255,6 +256,36 @@ pub struct TerminalCursor {
     pub row: usize,
     pub col: usize,
     pub shape: TerminalCursorShape,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TerminalCursorTrail {
+    /// Four quad vertices in clockwise order, in grid-local logical pixels relative to grid origin.
+    pub vertices: [(f32, f32); 4],
+    /// 24-bit RGB color (`0xRRGGBB`).
+    pub color: u32,
+    /// Opacity in `0.0..=1.0`.
+    pub opacity: f32,
+}
+
+/// Resolves the displayed visual column and cell span (1 or 2 for wide cells)
+/// for a logical cursor column, matching `TerminalElement` BiDi row layout.
+pub fn terminal_visual_cursor_cell(
+    row: &oxideterm_terminal_emulator::TerminalRow,
+    logical_col: usize,
+    bidi_enabled: bool,
+) -> (usize, usize) {
+    let visual_col = bidi_enabled
+        .then(|| visual_line_for_row_if_bidi(row))
+        .flatten()
+        .map(|line| line.visual_col_for_logical_col(logical_col))
+        .unwrap_or(logical_col);
+    let cell_span = row
+        .cells
+        .get(logical_col)
+        .filter(|cell| cell.wide)
+        .map_or(1, |_| 2);
+    (visual_col, cell_span)
 }
 
 #[derive(Clone, Copy)]
@@ -773,6 +804,7 @@ impl<H: 'static> TerminalElement<H> {
             transition_colors: None,
             dilation_settle_row: None,
             cursor_visible,
+            cursor_trail: None,
             marked_text,
             marked_text_caret_utf16: None,
             search_query,
@@ -960,6 +992,11 @@ impl<H: 'static> TerminalElement<H> {
 
     pub fn scrollbar_emphasis(mut self, emphasis: f32) -> Self {
         self.scrollbar_emphasis = emphasis.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn cursor_trail(mut self, trail: Option<TerminalCursorTrail>) -> Self {
+        self.cursor_trail = trail;
         self
     }
 
@@ -1231,6 +1268,9 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                             window,
                         );
                     }
+                }
+                if let Some(trail) = self.cursor_trail {
+                    paint_cursor_trail(trail, origin, window);
                 }
                 let glyph_edge_mode = if cfg!(target_os = "macos")
                     && !self.transparent_background

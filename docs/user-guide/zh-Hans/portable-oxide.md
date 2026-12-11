@@ -81,3 +81,146 @@ oxideterm oxide import ./profile.oxide --strategy rename --password-env OXIDE_PA
 `validate` 校验文件，不会解密。`preview-import` 或 `diff` 可以查看包的内容和冲突。核对导入计划后，将 `--dry-run` 换成 `--yes` 应用。需要迁移便携凭据时，导出加 `--include-portable-secrets`，导入加 `--import-portable-secrets`。用 `--password-env` 或 `--password-stdin` 提供包密码。
 
 `oxideterm portable status --json` 显示便携数据目录和密钥库状态。`portable` 操作的是密钥库，不是 `.oxide` 文件：`setup` 创建密钥库，`change-password` 更改密码，`unlock` 只为当前 CLI 进程解锁。用 `portable <子命令> --help` 查看密码输入选项。
+
+## `.oxide` 格式规范与自主解包
+
+出于安全原则，OxideTerm 界面不提供一键明文批量导出密码和私钥的功能；但 `.oxide` 并非私有黑盒——文件结构、加密参数和字段定义全部开源公开（源码位于 `crates/oxideterm-connections/src/oxide_file/`）。使用你自己在导出时设置的密码即可随时离线解包，并将连接、密码、内嵌/托管私钥转换为其他工具所需的任意格式。
+
+### 二进制结构
+
+当前版本为 **Container v2**（旧版导出为 **v1**），所有整数字段均采用小端序（little-endian）：
+
+| 偏移 | 长度 | 字段 | 说明 |
+|---|---|---|---|
+| `0` | `5` | `magic` | 固定 ASCII 字节 `OXIDE`（`4F 58 49 44 45`） |
+| `5` | `4` | `version` | `u32`：当前版本为 `2`，旧版为 `1` |
+| `9` | `4` | `flags` | `u32`：低 8 位（`flags & 0xFF`）表示 KDF 版本；第 8 位（`1 << 8`）仅用于本地密钥库文件，归档包为 `0` |
+| `13` | `4` | `metadata_length` | `u32`：v2 固定为 `0`（元数据一并加密）；v1 为明文 JSON 元数据长度 |
+| `17` | `4` | `encrypted_data_length` | `u32`：v2 为明文长度（含 1 字节用途标记）；v1 为密文长度（不含 16 字节认证标签） |
+| `21` | `32` | `salt` | Argon2id 随机盐值 |
+| `53` | `12` | `nonce` | ChaCha20-Poly1305 随机 Nonce |
+
+### 密钥派生与加密参数
+
+- **KDF**：`Argon2id`（`Version 0x13`，输出 32 字节密钥）：
+  - `KDF_V1`（`kdf_version = 0` 或 `1`，当前默认）：`memory_cost = 262144` KiB（256 MiB），`iterations = 4`，`parallelism = 4`
+  - `KDF_V2`（`kdf_version = 2`）：`memory_cost = 524288` KiB（512 MiB），`iterations = 6`，`parallelism = 4`
+- **AEAD**：`ChaCha20-Poly1305`（16 字节认证标签附在密文末尾）：
+  - **v2**：`AAD` 为文件前 65 字节（`header + salt + nonce`），密文为 `bytes[65..]`。解密后第 1 字节为文档用途标记（归档包为 `1`），其余字节为 MessagePack（named map）编码的二元数组 `[metadata, payload]`。
+  - **v1**：`bytes[65 .. 65 + metadata_length]` 为 UTF-8 JSON 元数据，`AAD` 为空，后续 `encrypted_data_length + 16` 字节解密后直接是 MessagePack 编码的 `payload`。
+
+### 载荷核心字段
+
+解密出的 `payload` 包含导出的全量结构化数据：
+
+- `connections`：SSH 连接列表（`name`、`group`、`host`、`port`、`username`、`auth`、`proxy_chain`、`forwards`、`notes`、`tags`、`options` 等）。
+- `ssh_login_credentials`：共享 SSH 登录凭据列表（当 `auth.type == "shared"` 时，按 `credential_id` 在此表中查找）。
+- `auth`（按 `type` 区分）：
+  - `"password"`：`password`（密码）、`empty_password`
+  - `"key"`：`key_path`、`passphrase`（口令）、`embedded_key`（Base64 编码的私钥 PEM 原文，含外部嵌入私钥和托管私钥）、`managed_key`（托管密钥元数据）
+  - `"certificate"`：在 `"key"` 基础上附加 `cert_path` 与 `embedded_cert`（Base64 编码证书）
+  - `"shared"` / `"agent"` / `"keyboard_interactive"` / `"kerberos_preferred"`
+- 其余按导出勾选包含：`portable_secrets`、`app_settings_json`、`quick_commands_json`、`serial_profiles_json`、`container_profiles_json`、`telnet_profiles_json`、`mosh_profiles_json`、`et_profiles`、`standalone_sftp_profiles_json`、`remote_desktop_profiles_json`、`ble_profiles_json`、`plugin_settings`。
+
+### Python 离线解包示例
+
+> 提示：解包后的输出包含明文密码与私钥，请仅在可信本机操作，使用完毕后及时清理临时文件，切勿上传或同步到网盘。
+
+安装依赖：
+
+```sh
+pip install argon2-cffi cryptography msgpack
+```
+
+参考脚本（支持 v2 与 v1 `.oxide` 归档，将结构化 JSON 输出到标准输出）：
+
+```python
+#!/usr/bin/env python3
+"""Decrypt an OxideTerm .oxide archive and print [metadata, payload] as JSON."""
+
+import base64
+import getpass
+import json
+import struct
+import sys
+from pathlib import Path
+
+from argon2.low_level import Type, hash_secret_raw
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+import msgpack
+
+MAGIC = b"OXIDE"
+HEADER_LEN = 21
+SALT_LEN = 32
+NONCE_LEN = 12
+TAG_LEN = 16
+PREFIX_LEN = HEADER_LEN + SALT_LEN + NONCE_LEN
+
+KDF_PARAMS = {
+    0: (262_144, 4, 4),
+    1: (262_144, 4, 4),
+    2: (524_288, 6, 4),
+}
+
+
+def decrypt_oxide(path: Path, password: str) -> tuple[dict, dict]:
+    data = path.read_bytes()
+    if len(data) < PREFIX_LEN + TAG_LEN or data[:5] != MAGIC:
+        raise ValueError("Not a valid .oxide file")
+
+    version, flags, meta_len, enc_len = struct.unpack("<IIII", data[5:HEADER_LEN])
+    kdf_ver = flags & 0xFF
+    if kdf_ver not in KDF_PARAMS:
+        raise ValueError(f"Unsupported KDF version: {kdf_ver}")
+
+    salt = data[HEADER_LEN : HEADER_LEN + SALT_LEN]
+    nonce = data[HEADER_LEN + SALT_LEN : PREFIX_LEN]
+    mem_cost, time_cost, parallelism = KDF_PARAMS[kdf_ver]
+    key = hash_secret_raw(
+        secret=password.encode("utf-8"),
+        salt=salt,
+        time_cost=time_cost,
+        memory_cost=mem_cost,
+        parallelism=parallelism,
+        hash_len=32,
+        type=Type.ID,
+    )
+    aead = ChaCha20Poly1305(key)
+
+    if version == 2:
+        if flags & ~0xFF:
+            raise ValueError("Expected a password-encrypted .oxide archive")
+        plaintext = aead.decrypt(nonce, data[PREFIX_LEN:], data[:PREFIX_LEN])
+        if not plaintext or plaintext[0] != 1:
+            raise ValueError("Unexpected .oxide document kind")
+        metadata, payload = msgpack.unpackb(plaintext[1:], raw=False)
+        return metadata, payload
+
+    if version == 1:
+        meta_end = PREFIX_LEN + meta_len
+        metadata = json.loads(data[PREFIX_LEN:meta_end].decode("utf-8"))
+        ct = data[meta_end : meta_end + enc_len + TAG_LEN]
+        plaintext = aead.decrypt(nonce, ct, None)
+        payload = msgpack.unpackb(plaintext, raw=False)
+        return metadata, payload
+
+    raise ValueError(f"Unsupported .oxide version: {version}")
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        print(f"Usage: {sys.argv[0]} <file.oxide>", file=sys.stderr)
+        sys.exit(2)
+    password = getpass.getpass("Archive password: ")
+    metadata, payload = decrypt_oxide(Path(sys.argv[1]), password)
+
+    # Example: embedded/managed SSH private keys in `auth["embedded_key"]` are Base64-encoded:
+    # pem_bytes = base64.b64decode(conn["auth"]["embedded_key"])
+    _ = base64
+    json.dump({"metadata": metadata, "payload": payload}, sys.stdout, ensure_ascii=False, indent=2)
+    print()
+
+
+if __name__ == "__main__":
+    main()
+```

@@ -17,6 +17,7 @@ const X11_SETUP_TIMEOUT: Duration = Duration::from_secs(10);
 /// Contains categories only; display paths and authorization cookies stay transport-owned.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum X11ForwardingFailure {
+    LocalServerNotInstalled,
     LocalDisplayUnavailable,
     LocalAuthorizationUnavailable,
     ServerRejected,
@@ -273,15 +274,24 @@ async fn prepare_x11_material(
 ) -> Result<X11PreparedForwarding, X11ForwardingFailure> {
     prepare_x11_forwarding(policy)
         .await
-        .map_err(|error| match error {
-            oxideterm_x11_forwarding::X11ForwardingError::EmptyDisplay
-            | oxideterm_x11_forwarding::X11ForwardingError::MissingDisplay
-            | oxideterm_x11_forwarding::X11ForwardingError::InvalidDisplay(_)
-            | oxideterm_x11_forwarding::X11ForwardingError::DisplayPortOutOfRange(_) => {
-                X11ForwardingFailure::LocalDisplayUnavailable
-            }
-            _ => X11ForwardingFailure::LocalAuthorizationUnavailable,
-        })
+        .map_err(map_x11_prepare_error)
+}
+
+fn map_x11_prepare_error(
+    error: oxideterm_x11_forwarding::X11ForwardingError,
+) -> X11ForwardingFailure {
+    match error {
+        oxideterm_x11_forwarding::X11ForwardingError::LocalServerNotInstalled => {
+            X11ForwardingFailure::LocalServerNotInstalled
+        }
+        oxideterm_x11_forwarding::X11ForwardingError::EmptyDisplay
+        | oxideterm_x11_forwarding::X11ForwardingError::MissingDisplay
+        | oxideterm_x11_forwarding::X11ForwardingError::InvalidDisplay(_)
+        | oxideterm_x11_forwarding::X11ForwardingError::DisplayPortOutOfRange(_) => {
+            X11ForwardingFailure::LocalDisplayUnavailable
+        }
+        _ => X11ForwardingFailure::LocalAuthorizationUnavailable,
+    }
 }
 
 fn register_x11_route(
@@ -428,5 +438,25 @@ mod x11_dispatcher_tests {
         assert!(weak_owner.upgrade().is_some());
         drop(lease);
         assert!(weak_owner.upgrade().is_none());
+    }
+
+    #[test]
+    fn prepare_error_mapping_preserves_missing_server_and_invalid_display() {
+        assert_eq!(
+            map_x11_prepare_error(
+                oxideterm_x11_forwarding::X11ForwardingError::LocalServerNotInstalled
+            ),
+            X11ForwardingFailure::LocalServerNotInstalled
+        );
+        assert_eq!(
+            map_x11_prepare_error(
+                oxideterm_x11_forwarding::X11ForwardingError::InvalidDisplay("invalid".into())
+            ),
+            X11ForwardingFailure::LocalDisplayUnavailable
+        );
+        assert_eq!(
+            map_x11_prepare_error(oxideterm_x11_forwarding::X11ForwardingError::MissingAuthEntry),
+            X11ForwardingFailure::LocalAuthorizationUnavailable
+        );
     }
 }

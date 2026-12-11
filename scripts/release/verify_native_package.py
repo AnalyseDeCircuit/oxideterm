@@ -35,6 +35,7 @@ REQUIRED_DOCUMENTS = {
     "CC-BY-SA-3.0.txt",
     "CC-BY-SA-4.0.txt",
     "CC-BY-SA-2.5.txt",
+    "CC-BY-3.0.txt",
     "CC-BY-4.0.txt",
     "MATERIAL-ICON-THEME-LICENSE-MIT",
     "THIRD_PARTY_NOTICES.md",

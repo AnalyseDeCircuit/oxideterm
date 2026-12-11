@@ -1491,6 +1491,9 @@ fn x11_forwarding_notice(
         X11ForwardingStatus::Unavailable(failure) => (
             "ssh.x11.unavailable",
             match failure {
+                X11ForwardingFailure::LocalServerNotInstalled => {
+                    "ssh.x11.local_server_not_installed"
+                }
                 X11ForwardingFailure::LocalDisplayUnavailable => {
                     "ssh.x11.local_display_unavailable"
                 }
@@ -1550,6 +1553,10 @@ mod tests {
         assert_eq!(accepted.variant, TerminalNoticeVariant::Success);
         assert_eq!(accepted.status_text, None);
         for (failure, description) in [
+            (
+                X11ForwardingFailure::LocalServerNotInstalled,
+                "No local X11 server was found. Install XQuartz on macOS and restart or log out and back in before using X11 forwarding.",
+            ),
             (
                 X11ForwardingFailure::LocalDisplayUnavailable,
                 "No valid local display address was found. Start a local X server and configure DISPLAY before starting OxideTerm.",

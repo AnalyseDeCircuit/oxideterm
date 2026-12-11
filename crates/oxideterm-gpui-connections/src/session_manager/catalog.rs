@@ -413,19 +413,65 @@ pub enum SessionManagerItemPointerAction {
     SelectRange,
 }
 
+/// Returns whether an item's group path is inside `group` or one of its nested subgroups.
+pub(super) fn item_in_group_subtree(item_group: Option<&str>, group: &str) -> bool {
+    item_group.is_some_and(|candidate| {
+        candidate == group
+            || candidate
+                .strip_prefix(group)
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+/// Collects deduplicated selectable targets belonging to `group` or any nested subgroup.
+pub(super) fn group_selection_targets(
+    items: &[CatalogRow],
+    group: &str,
+) -> Vec<SessionManagerSelectionTarget> {
+    let mut seen = HashSet::new();
+    items
+        .iter()
+        .filter(|item| item_in_group_subtree(item.group(), group))
+        .filter_map(|item| item.selection_target())
+        .filter(|target| seen.insert(target.clone()))
+        .collect()
+}
+
+/// Computes checkbox state for a group or select-all target slice.
+pub(super) fn selection_checkbox_state(
+    targets: &[SessionManagerSelectionTarget],
+    selected: &HashSet<SessionManagerSelectionTarget>,
+) -> oxideterm_gpui_ui::CheckboxState {
+    if targets.is_empty() {
+        return oxideterm_gpui_ui::CheckboxState::Unchecked;
+    }
+    let selected_count = targets
+        .iter()
+        .filter(|target| selected.contains(*target))
+        .count();
+    if selected_count == 0 {
+        oxideterm_gpui_ui::CheckboxState::Unchecked
+    } else if selected_count == targets.len() {
+        oxideterm_gpui_ui::CheckboxState::Checked
+    } else {
+        oxideterm_gpui_ui::CheckboxState::Indeterminate
+    }
+}
+
 /// Keeps card and list-row pointer behavior aligned across Session Manager layouts.
 /// Double-click always opens; a single click on a selectable row replaces the
-/// selection, Ctrl toggles it, and Shift extends from the anchor to this row.
+/// selection, Ctrl/Cmd (or active multi-select mode) toggles it, and Shift extends
+/// from the anchor to this row.
 pub fn session_manager_item_pointer_action(
     click_count: usize,
     selectable: bool,
-    control: bool,
+    toggle: bool,
     shift: bool,
 ) -> SessionManagerItemPointerAction {
     match click_count {
         2 => SessionManagerItemPointerAction::Open,
         1 if selectable && shift => SessionManagerItemPointerAction::SelectRange,
-        1 if selectable && control => SessionManagerItemPointerAction::SelectToggle,
+        1 if selectable && toggle => SessionManagerItemPointerAction::SelectToggle,
         1 if selectable => SessionManagerItemPointerAction::SelectReplace,
         _ => SessionManagerItemPointerAction::None,
     }

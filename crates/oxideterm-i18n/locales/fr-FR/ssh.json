@@ -9,7 +9,16 @@
       "server_rejected": "Le serveur SSH a refusé le transfert X11. Vérifiez sa politique de transfert et l’installation de xauth.",
       "request_timed_out": "Le serveur SSH n’a pas répondu à temps à la demande de transfert X11.",
       "channel_unavailable": "Le canal SSH n’a pas pu terminer la négociation du transfert X11.",
-      "windows_requirement": "Windows nécessite un serveur X local en cours d’exécution. Définissez DISPLAY sur son adresse avant de lancer OxideTerm. Le serveur SSH attribue séparément la valeur DISPLAY distante."
+      "windows_requirement": "Windows nécessite un serveur X local en cours d’exécution. Définissez DISPLAY sur son adresse avant de lancer OxideTerm. Le serveur SSH attribue séparément la valeur DISPLAY distante.",
+      "local_server_not_installed": "Aucun serveur X11 local n’a été détecté. Installez XQuartz sur macOS, puis déconnectez-vous et reconnectez-vous si nécessaire avant d’utiliser le transfert X11.",
+      "macos_checking": "Vérification de XQuartz…",
+      "macos_ready": "XQuartz détecté",
+      "macos_installed_not_running": "XQuartz est installé et démarrera automatiquement en arrière-plan lors de la connexion.",
+      "macos_not_installed": "XQuartz est requis sur macOS pour le transfert X11.",
+      "macos_download_xquartz": "Télécharger XQuartz",
+      "macos_copy_brew_command": "Copier brew install --cask xquartz",
+      "macos_copied": "Copié",
+      "macos_recheck": "Revérifier"
     },
     "fido": {
       "touch_title": "Clé de sécurité",

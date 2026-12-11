@@ -9,6 +9,7 @@ struct PlaybackTerminalSession {
     graphics_ingress: GraphicsIngress,
     graphics: TerminalGraphicsState,
     palette: TerminalPalette,
+    unicode_width_policy: crate::UnicodeWidthPolicy,
     shell_integration: TerminalShellIntegration,
     scrollback_lines: usize,
 }
@@ -43,6 +44,7 @@ impl PlaybackTerminalSession {
             graphics_ingress: GraphicsIngress::new(graphics_options),
             graphics: crate::desktop_graphics_state(),
             palette: TerminalPalette::default(),
+            unicode_width_policy: crate::UnicodeWidthPolicy::default(),
             shell_integration: TerminalShellIntegration::default(),
             scrollback_lines,
         }
@@ -51,8 +53,10 @@ impl PlaybackTerminalSession {
     fn reset(&mut self, cols: usize, rows: usize) {
         self.size.cols = cols.max(2);
         self.size.rows = rows.max(2);
+        let mut config = playback_config(self.scrollback_lines);
+        config.unicode_width_policy = self.unicode_width_policy;
         self.term = Arc::new(FairMutex::new(Term::new(
-            playback_config(self.scrollback_lines),
+            config,
             &self.size,
             self.listener.clone(),
         )));
@@ -228,6 +232,11 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
         self.palette = palette;
         // Unchanged rows still hold colors resolved from the old palette.
         self.term.lock().mark_fully_damaged();
+    }
+
+    fn set_unicode_width_policy(&mut self, policy: crate::UnicodeWidthPolicy) {
+        self.unicode_width_policy = policy;
+        self.term.lock().set_unicode_width_policy(policy);
     }
 
     fn set_encoding(&mut self, _encoding: TerminalEncoding) {}

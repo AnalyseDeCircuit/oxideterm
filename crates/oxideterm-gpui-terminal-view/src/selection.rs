@@ -126,7 +126,7 @@ pub fn word_selection_at_point(
     point: TerminalPoint,
 ) -> Option<TerminalSelection> {
     let row = snapshot.lines.get(point.row)?;
-    let col = point.col.min(row.cells.len().saturating_sub(1));
+    let col = normalize_wide_spacer_col(row, point.col.min(row.cells.len().saturating_sub(1)));
     let cell = row.cells.get(col)?;
     if is_url_selection_char(cell.ch)
         && let Some(selection) = url_selection_at_point(
@@ -162,6 +162,7 @@ pub fn word_selection_at_point(
     {
         end = next;
     }
+    end.col = include_trailing_wide_spacer(&snapshot.lines[end.row], end.col);
 
     Some(TerminalSelection {
         anchor: grid_point_for_viewport_point(snapshot, start)?,
@@ -263,6 +264,9 @@ fn logical_line_cells(
     loop {
         let row = snapshot.lines.get(row_index)?;
         for (col, cell) in row.cells.iter().take(snapshot.cols).enumerate() {
+            if cell.style_origin.leading_wide_spacer() {
+                continue;
+            }
             cells.push((
                 TerminalPoint {
                     row: row_index,
@@ -318,6 +322,7 @@ fn url_selection_at_point(
     while end != start && is_trailing_url_punctuation(snapshot.lines[end.row].cells[end.col].ch) {
         end = previous_logical_cell(snapshot, end)?;
     }
+    end.col = include_trailing_wide_spacer(&snapshot.lines[end.row], end.col);
 
     Some(TerminalSelection {
         anchor: grid_point_for_viewport_point(snapshot, start)?,
@@ -343,29 +348,67 @@ fn text_for_logical_range(
     Some(text)
 }
 
+fn is_trailing_wide_spacer(row: &oxideterm_terminal_emulator::TerminalRow, col: usize) -> bool {
+    col > 0 && row.cells.get(col - 1).is_some_and(|cell| cell.wide)
+}
+
+fn normalize_wide_spacer_col(row: &oxideterm_terminal_emulator::TerminalRow, col: usize) -> usize {
+    if is_trailing_wide_spacer(row, col) {
+        col - 1
+    } else {
+        col
+    }
+}
+
+fn include_trailing_wide_spacer(
+    row: &oxideterm_terminal_emulator::TerminalRow,
+    col: usize,
+) -> usize {
+    if row.cells.get(col).is_some_and(|cell| cell.wide) && col + 1 < row.cells.len() {
+        col + 1
+    } else {
+        col
+    }
+}
+
 pub fn previous_logical_cell(
     snapshot: &TerminalSnapshot,
     point: TerminalPoint,
 ) -> Option<TerminalPoint> {
-    if point.col > 0 {
-        return Some(TerminalPoint {
-            row: point.row,
-            col: point.col - 1,
-        });
-    }
+    let mut current = point;
+    loop {
+        let candidate = if current.col > 0 {
+            TerminalPoint {
+                row: current.row,
+                col: current.col - 1,
+            }
+        } else if current.row > 0
+            && let Some(prev_row) = snapshot.lines.get(current.row - 1)
+            && prev_row.wrapped
+            && !prev_row.cells.is_empty()
+        {
+            TerminalPoint {
+                row: current.row - 1,
+                col: prev_row.cells.len().min(snapshot.cols).saturating_sub(1),
+            }
+        } else {
+            return None;
+        };
 
-    if point.row > 0
-        && snapshot
-            .lines
-            .get(point.row - 1)
-            .is_some_and(|row| row.wrapped)
-    {
-        Some(TerminalPoint {
-            row: point.row - 1,
-            col: snapshot.cols.saturating_sub(1),
-        })
-    } else {
-        None
+        let row = snapshot.lines.get(candidate.row)?;
+        let col = normalize_wide_spacer_col(row, candidate.col);
+        let cell = row.cells.get(col)?;
+        if cell.style_origin.leading_wide_spacer() {
+            current = TerminalPoint {
+                row: candidate.row,
+                col,
+            };
+            continue;
+        }
+        return Some(TerminalPoint {
+            row: candidate.row,
+            col,
+        });
     }
 }
 
@@ -373,21 +416,46 @@ pub fn next_logical_cell(
     snapshot: &TerminalSnapshot,
     point: TerminalPoint,
 ) -> Option<TerminalPoint> {
-    if point.col + 1 < snapshot.cols {
-        return Some(TerminalPoint {
-            row: point.row,
-            col: point.col + 1,
-        });
-    }
+    let mut current = point;
+    loop {
+        let row = snapshot.lines.get(current.row)?;
+        let row_cols = row.cells.len().min(snapshot.cols);
+        let mut col = current.col;
+        if row.cells.get(col).is_some_and(|cell| cell.wide) {
+            // Step past the trailing spacer cell belonging to the current wide glyph.
+            col += 1;
+        }
+        let next = if col + 1 < row_cols {
+            TerminalPoint {
+                row: current.row,
+                col: col + 1,
+            }
+        } else if row.wrapped
+            && current.row + 1 < snapshot.rows
+            && snapshot
+                .lines
+                .get(current.row + 1)
+                .is_some_and(|next_row| !next_row.cells.is_empty())
+        {
+            TerminalPoint {
+                row: current.row + 1,
+                col: 0,
+            }
+        } else {
+            return None;
+        };
 
-    snapshot
-        .lines
-        .get(point.row)
-        .is_some_and(|row| row.wrapped && point.row + 1 < snapshot.rows)
-        .then_some(TerminalPoint {
-            row: point.row + 1,
-            col: 0,
-        })
+        if snapshot
+            .lines
+            .get(next.row)
+            .and_then(|next_row| next_row.cells.get(next.col))
+            .is_some_and(|cell| cell.style_origin.leading_wide_spacer())
+        {
+            current = next;
+            continue;
+        }
+        return Some(next);
+    }
 }
 
 pub fn line_selection_at_point(
@@ -418,6 +486,7 @@ pub fn line_selection_at_point(
         .cells
         .iter()
         .rposition(|cell| cell.ch != ' ')
+        .map(|col| include_trailing_wide_spacer(row, col))
         .unwrap_or_else(|| snapshot.cols.saturating_sub(1));
 
     Some(TerminalSelection {
@@ -515,8 +584,8 @@ pub fn cell_text(cell: &TerminalCell) -> String {
 fn text_for_cell_range(cells: &[TerminalCell], start: usize, end: usize) -> String {
     let mut text = String::new();
     for index in start..end.min(cells.len()) {
-        if index > 0 && cells[index - 1].wide {
-            // The second grid cell of a wide glyph is layout state, not text.
+        if (index > 0 && cells[index - 1].wide) || cells[index].style_origin.leading_wide_spacer() {
+            // Trailing and row-end leading wide spacers are layout state, not text.
             continue;
         }
         text.push_str(&cell_text(&cells[index]));

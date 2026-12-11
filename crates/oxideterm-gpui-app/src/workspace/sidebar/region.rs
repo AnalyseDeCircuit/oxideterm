@@ -423,6 +423,11 @@ impl WorkspaceApp {
                         )),
                 )
                 .child(self.render_sidebar_action(
+                    LucideIcon::ListChecks,
+                    SidebarActionKind::ToggleSessionMultiSelect,
+                    cx,
+                ))
+                .child(self.render_sidebar_action(
                     LucideIcon::ExternalLink,
                     SidebarActionKind::OpenSessionManagerTab,
                     cx,
@@ -461,13 +466,31 @@ impl WorkspaceApp {
             SidebarActionKind::NewConnection => self.i18n.t("sidebar.tooltips.new_connection"),
             SidebarActionKind::OpenSessionManagerTab => self.i18n.t("sidebar.tooltips.open_in_tab"),
             SidebarActionKind::ToggleSessionSort => self.i18n.t("sidebar.tooltips.sort"),
+            SidebarActionKind::ToggleSessionMultiSelect => {
+                if self
+                    .connections
+                    .session_manager
+                    .read(cx)
+                    .is_multi_select_active()
+                {
+                    self.i18n.t("sessionManager.batch.done")
+                } else {
+                    self.i18n.t("sessionManager.batch.select")
+                }
+            }
         };
 
         let host_view_active = action == SidebarActionKind::ToggleSessionView
             && self.active_session_sidebar_view_mode == ActiveSessionSidebarViewMode::Host;
         let sort_active = action == SidebarActionKind::ToggleSessionSort
             && self.connections.session_manager.read(cx).sidebar_sort_open;
-        let active = host_view_active || sort_active;
+        let multi_select_active = action == SidebarActionKind::ToggleSessionMultiSelect
+            && self
+                .connections
+                .session_manager
+                .read(cx)
+                .is_multi_select_active();
+        let active = host_view_active || sort_active || multi_select_active;
 
         div()
             .ml(px(2.0))
@@ -505,6 +528,12 @@ impl WorkspaceApp {
                             this.connections.session_manager.update(cx, |manager, cx| {
                                 manager.set_sidebar_sort_open(!manager.sidebar_sort_open, cx);
                             });
+                            cx.notify();
+                        }
+                        SidebarActionKind::ToggleSessionMultiSelect => {
+                            this.connections
+                                .session_manager
+                                .update(cx, |manager, cx| manager.toggle_multi_select_mode(cx));
                             cx.notify();
                         }
                     }
@@ -732,4 +761,5 @@ pub(in crate::workspace) enum SidebarActionKind {
     NewConnection,
     OpenSessionManagerTab,
     ToggleSessionSort,
+    ToggleSessionMultiSelect,
 }

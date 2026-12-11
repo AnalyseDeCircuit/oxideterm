@@ -9,7 +9,16 @@
       "server_rejected": "Il server SSH ha rifiutato l’inoltro X11. Controlla i criteri di inoltro e l’installazione di xauth sul server.",
       "request_timed_out": "Il server SSH non ha risposto in tempo alla richiesta di inoltro X11.",
       "channel_unavailable": "Il canale SSH non ha completato la negoziazione dell’inoltro X11.",
-      "windows_requirement": "Windows richiede un server X locale in esecuzione. Imposta DISPLAY sul suo indirizzo prima di avviare OxideTerm. Il server SSH assegna separatamente il DISPLAY remoto."
+      "windows_requirement": "Windows richiede un server X locale in esecuzione. Imposta DISPLAY sul suo indirizzo prima di avviare OxideTerm. Il server SSH assegna separatamente il DISPLAY remoto.",
+      "local_server_not_installed": "Nessun server X11 locale trovato. Installa XQuartz su macOS e, se necessario, effettua logout e nuovo accesso prima di usare l’inoltro X11.",
+      "macos_checking": "Verifica disponibilità di XQuartz…",
+      "macos_ready": "XQuartz rilevato",
+      "macos_installed_not_running": "XQuartz è installato e verrà avviato automaticamente in background alla connessione.",
+      "macos_not_installed": "Per l’inoltro X11 su macOS è richiesto XQuartz.",
+      "macos_download_xquartz": "Scarica XQuartz",
+      "macos_copy_brew_command": "Copia brew install --cask xquartz",
+      "macos_copied": "Copiato",
+      "macos_recheck": "Ricontrolla"
     },
     "fido": {
       "touch_title": "Chiave di sicurezza",
