@@ -3,7 +3,7 @@
 
 use super::{
     CatalogAction, SessionManagerOpenTarget, SessionManagerRowActionTarget,
-    SessionManagerSelectionTarget, SessionSortField, SortDirection,
+    SessionManagerSelectionTarget, SessionSortField, SortDirection, session_group_path_is_within,
     session_manager_row_menu_selection_target,
 };
 use crate::icons::SessionIcon;
@@ -93,6 +93,28 @@ impl CatalogRow {
             Discovery(_) => &self.discovery_row_id,
         }
     }
+
+    /// The row lives in `group` itself or a nested subgroup; `None` matches
+    /// every row, mirroring an unfiltered catalog view.
+    pub(super) fn in_group(&self, group: Option<&str>) -> bool {
+        group.is_none_or(|g| {
+            self.group
+                .as_ref()
+                .is_some_and(|p| session_group_path_is_within(p, g))
+        })
+    }
+
+    /// Tunnels stay out of a Connect Group batch: they are driven by their own
+    /// StartTunnels action.
+    fn is_connect_batch_openable(&self) -> bool {
+        !matches!(self.target, SessionManagerOpenTarget::Tunnel(_))
+    }
+
+    /// Connect Group membership: an openable row inside `group` or one of its
+    /// nested subgroups.
+    pub(super) fn is_group_connect_member(&self, group: &str) -> bool {
+        self.is_connect_batch_openable() && self.in_group(Some(group))
+    }
     pub(super) fn row_action_target(&self) -> SessionManagerRowActionTarget {
         use SessionManagerOpenTarget as Open;
         use SessionManagerRowActionTarget as Row;
@@ -114,6 +136,29 @@ impl CatalogRow {
             Open::RemoteDesktop(id) => Row::RemoteDesktop(id.clone()),
         }
     }
+}
+
+/// Group paths with at least one openable (non-tunnel) member, including each
+/// path's ancestors. The row-backed counterpart of the store-derived set in
+/// `groups::openable_group_paths`; menus read it after the content render has
+/// taken the item list.
+pub(super) fn connectable_group_paths(rows: &[CatalogRow]) -> HashSet<String> {
+    let mut paths = HashSet::new();
+    for group in rows
+        .iter()
+        .filter(|row| row.is_connect_batch_openable())
+        .filter_map(|row| row.group.as_deref())
+    {
+        let mut path = group;
+        loop {
+            paths.insert(path.to_owned());
+            let Some((parent, _)) = path.rsplit_once('/') else {
+                break;
+            };
+            path = parent;
+        }
+    }
+    paths
 }
 
 pub(super) trait CatalogEntry {

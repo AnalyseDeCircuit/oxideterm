@@ -28,6 +28,7 @@
       "no_groups": "No groups have been created yet.",
       "delete_group": "Delete Group",
       "new_subgroup": "New Subgroup",
+      "connect_group": "Connect Group",
       "confirm_delete_group": "Delete group \"{{name}}\"? Saved sessions in this group and its nested groups will be moved to Ungrouped."
     },
     "table": {
@@ -81,6 +82,8 @@
       "connections_deleted": "{{count}} connections deleted",
       "connection_duplicated": "Connection duplicated",
       "connection_not_found": "Saved connection was not found",
+      "connect_group_skipped": "{{count}} profiles need credentials or attention before connecting",
+      "connect_group_skipped_more": "+ {{count}} more",
       "group_created": "Group created",
       "create_group_failed": "Failed to create group",
       "group_renamed": "Group renamed",

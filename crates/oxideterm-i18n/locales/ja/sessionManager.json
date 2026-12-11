@@ -28,6 +28,7 @@
       "no_groups": "グループはまだ作成されていません。",
       "delete_group": "グループを削除",
       "new_subgroup": "サブグループを作成",
+      "connect_group": "グループに接続",
       "confirm_delete_group": "グループ \"{{name}}\" を削除しますか？このグループと配下の保存済みセッションは未分類に移動されます。"
     },
     "table": {
@@ -81,6 +82,8 @@
       "connections_deleted": "{{count}} 件の接続を削除しました",
       "connection_duplicated": "接続を複製しました",
       "connection_not_found": "保存済み接続が見つかりません",
+      "connect_group_skipped": "接続前に認証情報または確認が必要なプロファイルが {{count}} 件あります",
+      "connect_group_skipped_more": "他 {{count}} 件",
       "group_created": "グループを作成しました",
       "create_group_failed": "グループの作成に失敗しました",
       "group_renamed": "グループ名を変更しました",

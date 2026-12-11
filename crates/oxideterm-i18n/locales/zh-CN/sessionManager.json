@@ -28,6 +28,7 @@
       "no_groups": "尚未创建任何分组。",
       "delete_group": "删除分组",
       "new_subgroup": "新建子分组",
+      "connect_group": "连接分组",
       "confirm_delete_group": "删除分组 \"{{name}}\"？此分组及其嵌套分组中的已保存会话将移至未分组。"
     },
     "table": {
@@ -81,6 +82,8 @@
       "connections_deleted": "已删除 {{count}} 个连接",
       "connection_duplicated": "连接已复制",
       "connection_not_found": "未找到该已保存连接",
+      "connect_group_skipped": "{{count}} 个配置在连接前需要凭据或需要处理",
+      "connect_group_skipped_more": "等 {{count}} 个",
       "group_created": "分组已创建",
       "create_group_failed": "创建分组失败",
       "group_renamed": "分组已重命名",

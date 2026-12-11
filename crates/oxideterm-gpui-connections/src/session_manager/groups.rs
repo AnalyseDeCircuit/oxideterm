@@ -17,7 +17,51 @@ pub(super) fn connection_counts_by_group(
     store: &ConnectionStore,
     tunnels: &[PersistedForward],
 ) -> HashMap<String, usize> {
-    let paths = store
+    let paths = saved_member_group_paths(store).chain(tunnels.iter().filter_map(|forward| {
+        forward
+            .tunnel
+            .as_ref()
+            .and_then(|profile| profile.group.as_deref())
+    }));
+
+    // Count each saved entry toward its group and every ancestor, not just the
+    // rows that are currently visible in the catalog.
+    let mut counts = HashMap::new();
+    for mut path in paths {
+        while !path.is_empty() {
+            *counts.entry(path).or_insert(0) += 1;
+            let Some((parent, _)) = path.rsplit_once('/') else {
+                break;
+            };
+            path = parent;
+        }
+    }
+    counts
+        .into_iter()
+        .map(|(path, count)| (path.to_owned(), count))
+        .collect()
+}
+
+/// Group paths of every saved family a Connect Group can open, including each
+/// path's ancestors: a folder whose only members sit in subgroups still
+/// counts as connectable. Tunnels are excluded on purpose — they keep their
+/// own StartTunnels batch.
+pub(super) fn openable_group_paths(store: &ConnectionStore) -> HashSet<String> {
+    let mut paths = HashSet::new();
+    for mut path in saved_member_group_paths(store) {
+        while !path.is_empty() {
+            paths.insert(path.to_owned());
+            let Some((parent, _)) = path.rsplit_once('/') else {
+                break;
+            };
+            path = parent;
+        }
+    }
+    paths
+}
+
+fn saved_member_group_paths<'a>(store: &'a ConnectionStore) -> impl Iterator<Item = &'a str> {
+    store
         .connections()
         .iter()
         .filter_map(|connection| connection.group.as_deref())
@@ -87,29 +131,6 @@ pub(super) fn connection_counts_by_group(
                 .iter()
                 .filter_map(|p| p.group.as_deref()),
         )
-        .chain(tunnels.iter().filter_map(|forward| {
-            forward
-                .tunnel
-                .as_ref()
-                .and_then(|profile| profile.group.as_deref())
-        }));
-
-    // Count each saved entry toward its group and every ancestor, not just the
-    // rows that are currently visible in the catalog.
-    let mut counts = HashMap::new();
-    for mut path in paths {
-        while !path.is_empty() {
-            *counts.entry(path).or_insert(0) += 1;
-            let Some((parent, _)) = path.rsplit_once('/') else {
-                break;
-            };
-            path = parent;
-        }
-    }
-    counts
-        .into_iter()
-        .map(|(path, count)| (path.to_owned(), count))
-        .collect()
 }
 
 pub fn session_group_tree(
@@ -181,6 +202,44 @@ pub fn session_group_tree(
     }
 
     super::catalog::group_tree_from_paths(paths)
+}
+
+/// Openable targets displayed under `group`, covering the group itself plus
+/// nested subgroups, in store order. Forwards live in the forward store, so
+/// tunnels never leak into a group connect.
+pub fn session_targets_in_group(
+    store: &ConnectionStore,
+    group: &str,
+) -> Vec<SessionManagerOpenTarget> {
+    // A group connect must open exactly the rows the catalog shows beneath the
+    // group, using the same nested-path rule as delete_group.
+    let mut targets = Vec::new();
+    macro_rules! push_members {
+        ($profiles:expr, $variant:ident) => {
+            for profile in $profiles {
+                if profile
+                    .group
+                    .as_deref()
+                    .is_some_and(|path| session_group_path_is_within(path, group))
+                {
+                    targets.push(SessionManagerOpenTarget::$variant(profile.id.clone()));
+                }
+            }
+        };
+    }
+    push_members!(store.connections(), Connection);
+    push_members!(store.serial_profiles(), Serial);
+    push_members!(store.ble_profiles(), Ble);
+    push_members!(store.local_terminal_profiles(), LocalTerminal);
+    push_members!(store.telnet_profiles(), Telnet);
+    push_members!(store.ftp_profiles(), Ftp);
+    push_members!(store.mosh_profiles(), Mosh);
+    push_members!(store.et_profiles(), Et);
+    push_members!(store.standalone_sftp_profiles(), StandaloneSftp);
+    push_members!(store.remote_desktop_profiles(), RemoteDesktop);
+    push_members!(store.plugin_profiles(), Plugin);
+    push_members!(store.container_profiles(), Container);
+    targets
 }
 
 pub struct CatalogGroups<'a> {

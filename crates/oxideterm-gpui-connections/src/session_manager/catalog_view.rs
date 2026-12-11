@@ -58,6 +58,10 @@ pub struct CatalogFrame<Row, Status> {
     pub items: Vec<Row>,
     pub groups: (Vec<String>, HashMap<String, Vec<String>>),
     pub group_counts: HashMap<String, usize>,
+    /// Group paths with at least one openable (non-tunnel) member, including
+    /// ancestors. Connect Group menus read this instead of `items`, which the
+    /// content render takes before menus draw.
+    pub connectable_groups: HashSet<String>,
     pub tunnel_status: HashMap<String, Status>,
     pub disabled_tunnels: HashSet<String>,
     pub horizontal_chrome_width: f32,
@@ -75,6 +79,7 @@ impl<R, S> Default for CatalogFrame<R, S> {
             items: Default::default(),
             groups: Default::default(),
             group_counts: Default::default(),
+            connectable_groups: Default::default(),
             tunnel_status: Default::default(),
             disabled_tunnels: Default::default(),
             horizontal_chrome_width: 0.,
@@ -131,6 +136,7 @@ pub enum CatalogAction {
     NewGroup,
     NewSubgroup(String),
     RenameGroup(String),
+    ConnectGroup(String),
     Move {
         targets: Vec<SessionManagerSelectionTarget>,
         group: Option<String>,

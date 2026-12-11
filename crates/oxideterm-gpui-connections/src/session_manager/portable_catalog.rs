@@ -116,11 +116,13 @@ impl From<PortableCatalogData> for DisplayFrame {
         }
         let mut stored_groups: Vec<_> = paths.iter().cloned().collect();
         stored_groups.sort();
+        let connectable_groups = catalog::connectable_group_paths(&data.items);
         Self {
             items: data.items,
             tunnel_status: data.tunnel_status,
             groups: catalog::group_tree_from_paths(paths),
             group_counts: counts,
+            connectable_groups,
             stored_groups,
             ..Default::default()
         }
@@ -160,6 +162,7 @@ impl PortableCatalogView {
             items,
             groups,
             group_counts: self.data.group_counts.clone(),
+            connectable_groups: self.data.connectable_groups.clone(),
             stored_groups: self.data.stored_groups.clone(),
             tunnel_status: self.data.tunnel_status.clone(),
             ui_font: self.environment.tokens.metrics.font_family.into(),
@@ -169,22 +172,17 @@ impl PortableCatalogView {
     }
 }
 
-impl CatalogRow {
-    fn in_group(&self, group: Option<&str>) -> bool {
-        group.is_none_or(|g| {
-            self.group
-                .as_ref()
-                .is_some_and(|p| session_group_path_is_within(p, g))
-        })
-    }
-}
-
 #[derive(Clone, Debug)]
 pub enum PortableCatalogEvent {
     Connect {
         target: SessionManagerOpenTarget,
         open_sftp: bool,
     },
+    /// One event for a whole Connect Group click. The host applies its batch
+    /// policy instead of racing per-row `Connect` events (for example the web
+    /// host pairs BLE only with already paired devices, because a second
+    /// `requestDevice` call would dismiss the first browser chooser).
+    ConnectGroup(Vec<SessionManagerOpenTarget>),
     Edit(SessionManagerOpenTarget),
     Delete(Vec<SessionManagerSelectionTarget>),
     Duplicate(String),
@@ -498,6 +496,19 @@ impl PortableCatalogView {
                     }
                 }
                 return;
+            }
+            A::ConnectGroup(group) => {
+                let targets: Vec<SessionManagerOpenTarget> = self
+                    .data
+                    .items
+                    .iter()
+                    .filter(|row| row.is_group_connect_member(&group))
+                    .map(|row| row.target.clone())
+                    .collect();
+                if targets.is_empty() {
+                    return;
+                }
+                E::ConnectGroup(targets)
             }
             A::Move { targets, group } => E::MoveToGroup { targets, group },
             A::MoveSelected(group) => {

@@ -27,6 +27,7 @@ const MANAGER_ROW_ACTION_MENU_PROFILE_HEIGHT: f32 = 44.0;
 const MANAGER_ROW_ACTION_MENU_EDITABLE_PROFILE_HEIGHT: f32 = 120.0;
 const MANAGER_ROW_ACTION_MENU_SSH_CONFIG_HEIGHT: f32 = 76.0;
 const MANAGER_ROW_ACTION_MENU_GROUP_HEIGHT: f32 = 156.0;
+const MANAGER_ROW_ACTION_MENU_SAVED_GROUP_HEIGHT: f32 = 192.0;
 
 enum TreeGroupKind {
     Saved,
@@ -2774,7 +2775,7 @@ impl CatalogView {
                 MANAGER_ROW_ACTION_MENU_GROUP_HEIGHT
             }
             SessionManagerRowActionTarget::GroupRoot => MANAGER_ROW_ACTION_MENU_PROFILE_HEIGHT,
-            SessionManagerRowActionTarget::Group(_) => MANAGER_ROW_ACTION_MENU_GROUP_HEIGHT,
+            SessionManagerRowActionTarget::Group(_) => MANAGER_ROW_ACTION_MENU_SAVED_GROUP_HEIGHT,
         };
         let menu_width = {
             let mut labels: Vec<String> = Vec::new();
@@ -2790,6 +2791,7 @@ impl CatalogView {
                     labels.push(self.i18n.t("sessionManager.folder_tree.new_group"));
                 }
                 SessionManagerRowActionTarget::Group(_) => {
+                    labels.push(self.i18n.t("sessionManager.folder_tree.connect_group"));
                     labels.push(self.i18n.t("sessionManager.toolbar.new_connection"));
                     labels.push(self.i18n.t("sessionManager.folder_tree.new_subgroup"));
                     labels.push(self.i18n.t("sessionManager.folder_tree.rename_group"));
@@ -2955,10 +2957,37 @@ impl CatalogView {
         }
 
         if let SessionManagerRowActionTarget::Group(group) = &menu.target {
+            // Hide nothing, but keep the primary action inert when the folder
+            // has no openable row (for example a tunnels-only group): an empty
+            // batch must not look clickable. The environment carries this set
+            // because the content render above already took the item list.
+            let connect_disabled = !self.environment.connectable_groups.contains(group.as_str());
+            let connect_group = group.clone();
             let new_connection_group = group.clone();
             let subgroup_parent = group.clone();
             let rename_group = group.clone();
             popup = popup
+                .child(self.render_session_manager_menu_action(
+                    oxideterm_gpui_ui::dropdown_menu::dropdown_menu_item_with_icon(
+                        &self.tokens,
+                        "lucide/play.svg",
+                        self.i18n.t("sessionManager.folder_tree.connect_group"),
+                        false,
+                        connect_disabled,
+                    ),
+                    connect_disabled,
+                    false,
+                    has_background,
+                    move |this, _event, window, cx| {
+                        this.action(
+                            CatalogAction::ConnectGroup(connect_group.clone()),
+                            Some(window),
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    },
+                    cx,
+                ))
                 .child(self.render_session_manager_menu_action(
                     oxideterm_gpui_ui::dropdown_menu::dropdown_menu_item_with_icon(
                         &self.tokens,

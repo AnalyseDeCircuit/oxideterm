@@ -28,6 +28,7 @@
       "no_groups": "Aucun groupe n'a encore été créé.",
       "delete_group": "Supprimer le groupe",
       "new_subgroup": "Nouveau sous-groupe",
+      "connect_group": "Connecter le groupe",
       "confirm_delete_group": "Supprimer le groupe \"{{name}}\" ? Les sessions enregistrées de ce groupe et de ses sous-groupes seront déplacées dans Non groupées."
     },
     "table": {
@@ -81,6 +82,8 @@
       "connections_deleted": "{{count}} connexions supprimées",
       "connection_duplicated": "Connexion dupliquée",
       "connection_not_found": "Connexion enregistrée introuvable",
+      "connect_group_skipped": "{{count}} profils nécessitent des identifiants ou une vérification avant la connexion",
+      "connect_group_skipped_more": "+ {{count}} de plus",
       "group_created": "Groupe créé",
       "create_group_failed": "Échec de la création du groupe",
       "group_renamed": "Groupe renommé",

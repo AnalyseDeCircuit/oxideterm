@@ -28,6 +28,7 @@
       "no_groups": "Chưa có nhóm nào được tạo.",
       "delete_group": "Xóa nhóm",
       "new_subgroup": "Nhóm con mới",
+      "connect_group": "Kết nối nhóm",
       "confirm_delete_group": "Xóa nhóm \"{{name}}\"? Các phiên đã lưu trong nhóm này và các nhóm con sẽ được chuyển sang Chưa phân nhóm."
     },
     "table": {
@@ -81,6 +82,8 @@
       "connections_deleted": "Đã xóa {{count}} kết nối",
       "connection_duplicated": "Đã nhân bản kết nối",
       "connection_not_found": "Không tìm thấy kết nối đã lưu",
+      "connect_group_skipped": "{{count}} hồ sơ cần thông tin đăng nhập hoặc được xem lại trước khi kết nối",
+      "connect_group_skipped_more": "+ {{count}} hồ sơ khác",
       "group_created": "Đã tạo nhóm",
       "create_group_failed": "Tạo nhóm thất bại",
       "group_renamed": "Đã đổi tên nhóm",
