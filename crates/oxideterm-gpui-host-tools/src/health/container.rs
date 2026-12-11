@@ -693,7 +693,7 @@ impl HostToolsEntity {
                         .overflow_hidden()
                         .px(px(6.0))
                         .py_0()
-                        .text_size(px(11.0))
+                        .text_size(px(tokens.metrics.ui_text_2xs))
                         .when(!active, |el| {
                             el.hover(move |style| {
                                 style.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text))
@@ -727,7 +727,7 @@ impl HostToolsEntity {
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(11.0))
+                .text_size(px(tokens.metrics.ui_text_2xs))
                 .text_color(rgb(theme.text_muted))
                 .child(label)
                 .into_any_element()
@@ -806,7 +806,7 @@ impl HostToolsEntity {
                     .overflow_hidden()
                     .px(px(4.0))
                     .py_0()
-                    .text_size(px(11.0))
+                    .text_size(px(tokens.metrics.ui_text_2xs))
                     .when(!active, |el| {
                         el.hover(move |style| {
                             style.bg(rgb(theme.bg_hover)).text_color(rgb(theme.text))
@@ -999,14 +999,14 @@ impl HostToolsEntity {
                             .min_w_0()
                             .truncate()
                             .font_family(mono_font_family.clone())
-                            .text_size(px(12.0))
+                            .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text))
                             .child(registry.registry.clone()),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(10.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(i18n.t(registry.source.label_key())),
                     )
@@ -1309,7 +1309,7 @@ impl HostToolsEntity {
             .justify_between()
             .gap_2()
             .min_w_0()
-            .text_size(px(11.0))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
                 div()
@@ -2033,7 +2033,7 @@ impl HostToolsEntity {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.0))
+                                    .text_size(px(tokens.metrics.ui_text_xs))
                                     .text_color(rgb(theme.text))
                                     .child(container.name.clone()),
                             )
@@ -2042,7 +2042,7 @@ impl HostToolsEntity {
                                     .flex_none()
                                     .max_w(px(110.0))
                                     .truncate()
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(status),
                             ),
@@ -2060,7 +2060,7 @@ impl HostToolsEntity {
                                     .min_w_0()
                                     .truncate()
                                     .font_family(mono_font_family)
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(container.image.clone()),
                             )
@@ -2069,7 +2069,7 @@ impl HostToolsEntity {
                                     .flex_none()
                                     .max_w(px(120.0))
                                     .truncate()
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(container.ports.clone().unwrap_or_default()),
                             ),
@@ -2079,7 +2079,7 @@ impl HostToolsEntity {
                             .w_full()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(10.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(stats_color))
                             .child(stats_line),
                     )
@@ -2356,14 +2356,14 @@ impl HostToolsEntity {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.0))
+                                    .text_size(px(tokens.metrics.ui_text_xs))
                                     .text_color(rgb(theme.text))
                                     .child(reference),
                             )
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(image_size_label(&image)),
                             ),
@@ -2381,14 +2381,14 @@ impl HostToolsEntity {
                                     .min_w_0()
                                     .truncate()
                                     .font_family(mono_font_family)
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(image.id.clone()),
                             )
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(image_created_label(&image)),
                             ),
@@ -2509,7 +2509,7 @@ impl HostToolsEntity {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.0))
+                                    .text_size(px(tokens.metrics.ui_text_xs))
                                     .text_color(rgb(theme.text))
                                     .child(volume.name.clone()),
                             )
@@ -2517,7 +2517,7 @@ impl HostToolsEntity {
                                 div()
                                     .truncate()
                                     .font_family(mono_font_family)
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(volume.mount_point.clone()),
                             ),
@@ -2527,7 +2527,7 @@ impl HostToolsEntity {
                             .flex_none()
                             .w(px(84.0))
                             .truncate()
-                            .text_size(px(10.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(volume.driver),
                     )
@@ -2610,7 +2610,7 @@ impl HostToolsEntity {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.0))
+                                    .text_size(px(tokens.metrics.ui_text_xs))
                                     .text_color(rgb(theme.text))
                                     .child(network.name.clone()),
                             )
@@ -2618,7 +2618,7 @@ impl HostToolsEntity {
                                 div()
                                     .truncate()
                                     .font_family(mono_font_family)
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(if network.subnets.is_empty() {
                                         network.driver.clone()
@@ -2636,7 +2636,7 @@ impl HostToolsEntity {
                             .flex_none()
                             .w(px(84.0))
                             .truncate()
-                            .text_size(px(10.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(network.scope),
                     )
@@ -2792,14 +2792,14 @@ impl HostToolsEntity {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.0))
+                                    .text_size(px(tokens.metrics.ui_text_xs))
                                     .text_color(rgb(theme.text))
                                     .child(pod.name.clone()),
                             )
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(
                                         i18n.t("sidebar.host_container.pod_containers")
@@ -2811,7 +2811,7 @@ impl HostToolsEntity {
                                     .flex_none()
                                     .max_w(px(110.0))
                                     .truncate()
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(
                                         i18n.t(oxideterm_connection_monitor::container::pod_state_label_key(
@@ -2833,14 +2833,14 @@ impl HostToolsEntity {
                                     .min_w_0()
                                     .truncate()
                                     .font_family(mono_font_family)
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(pod.id.clone()),
                             )
                             .child(
                                 div()
                                     .flex_none()
-                                    .text_size(px(10.0))
+                                    .text_size(px(tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(pod.created.clone().unwrap_or_default()),
                             ),

@@ -378,7 +378,7 @@ impl HostToolsEntity {
                 .flex_col()
                 .gap(px(1.0))
                 .font_family(mono_font_family)
-                .text_size(px(11.0))
+                .text_size(px(tokens.metrics.ui_text_2xs))
                 .text_color(rgb(theme.text));
             let mut rendered = 0;
             if let Some(output) = output {
@@ -437,7 +437,7 @@ impl HostToolsEntity {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_size(px(14.0))
+                                                .text_size(px(tokens.metrics.ui_text_sm))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(rgb(theme.text))
                                                 .child(
@@ -451,7 +451,7 @@ impl HostToolsEntity {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_size(px(11.0))
+                                                .text_size(px(tokens.metrics.ui_text_2xs))
                                                 .text_color(rgb(theme.text_muted))
                                                 .child(dialog.request.target_id.clone()),
                                         ),

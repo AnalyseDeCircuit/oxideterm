@@ -69,6 +69,7 @@ impl Render for ConnectionCanvasView {
                 theme.bg,
                 frame.has_background,
             ))
+            .text_size(px(frame.tokens.metrics.ui_text_sm))
             .text_color(rgb(theme.text))
             .child(content)
             .into_any_element()

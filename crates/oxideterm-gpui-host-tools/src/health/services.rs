@@ -121,7 +121,7 @@ impl HostToolsEntity {
                 .flex_col()
                 .gap(px(1.0))
                 .font_family(mono_font_family)
-                .text_size(px(11.0))
+                .text_size(px(tokens.metrics.ui_text_2xs))
                 .text_color(rgb(theme.text));
             for (index, line) in output.lines().enumerate() {
                 let line = if line.is_empty() {
@@ -172,7 +172,7 @@ impl HostToolsEntity {
                                         .gap_1()
                                         .child(
                                             div()
-                                                .text_size(px(14.0))
+                                                .text_size(px(tokens.metrics.ui_text_sm))
                                                 .font_weight(gpui::FontWeight::MEDIUM)
                                                 .text_color(rgb(theme.text))
                                                 .child(
@@ -187,7 +187,7 @@ impl HostToolsEntity {
                                         .child(
                                             div()
                                                 .truncate()
-                                                .text_size(px(11.0))
+                                                .text_size(px(tokens.metrics.ui_text_2xs))
                                                 .text_color(rgb(theme.text_muted))
                                                 .child(dialog.request.description.clone()),
                                         ),
@@ -497,7 +497,7 @@ impl HostToolsEntity {
             .justify_between()
             .gap_2()
             .min_w_0()
-            .text_size(px(11.0))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(div().min_w_0().flex_1().truncate().child(format!(
                 "{} {} · {}",
@@ -645,7 +645,7 @@ impl HostToolsEntity {
             .flex_none()
             .w_full()
             .min_w_0()
-            .h(px(HOST_SERVICE_TABLE_HEADER_HEIGHT))
+            .h(px(host_scaled_px(tokens, HOST_SERVICE_TABLE_HEADER_HEIGHT)))
             .px_3()
             .flex()
             .items_center()
@@ -653,7 +653,7 @@ impl HostToolsEntity {
             .border_b_1()
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
             .bg(rgb(theme.bg))
-            .text_size(px(HOST_PROCESS_TABLE_HEADER_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
                 div()
@@ -729,7 +729,10 @@ impl HostToolsEntity {
                 div()
                     .w_full()
                     .min_w_0()
-                    .h(px(HOST_SERVICE_TABLE_MAIN_ROW_HEIGHT))
+                    .h(px(host_scaled_px(
+                        tokens,
+                        HOST_SERVICE_TABLE_MAIN_ROW_HEIGHT,
+                    )))
                     .px_3()
                     .flex()
                     .items_center()
@@ -742,7 +745,7 @@ impl HostToolsEntity {
                             .flex()
                             .items_center()
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_COMMAND_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text))
                             .font_family(mono_font_family.clone())
                             .child(service.id.clone()),
@@ -755,7 +758,7 @@ impl HostToolsEntity {
                             })
                             .when(!show_context_columns, |col| col.max_w(px(110.0)))
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(state_color))
                             .font_family(mono_font_family.clone())
                             .child(state_label),
@@ -766,7 +769,7 @@ impl HostToolsEntity {
                                 .flex_none()
                                 .w(px(HOST_SERVICE_ENABLED_COLUMN_WIDTH))
                                 .truncate()
-                                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font_family.clone())
                                 .child(enabled_label.clone()),
@@ -778,7 +781,7 @@ impl HostToolsEntity {
                                 .flex()
                                 .justify_end()
                                 .truncate()
-                                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font_family.clone())
                                 .child(main_pid.clone()),
@@ -799,7 +802,7 @@ impl HostToolsEntity {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_META_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .font_family(mono_font_family.clone())
                             .child(if show_context_columns {
@@ -1145,7 +1148,7 @@ impl HostToolsEntity {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(HOST_PROCESS_DETAIL_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(Self::render_host_service_detail_line(
                 i18n.t("sidebar.host_services.columns.description"),

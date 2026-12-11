@@ -20,12 +20,21 @@ pub(crate) const HOST_PROCESS_USER_COLUMN_WIDTH: f32 = 64.0;
 pub(crate) const HOST_PROCESS_PID_COLUMN_WIDTH: f32 = 54.0;
 pub(crate) const HOST_PROCESS_CPU_COLUMN_WIDTH: f32 = 44.0;
 pub(crate) const HOST_PROCESS_MEMORY_COLUMN_WIDTH: f32 = 64.0;
+const HOST_DEFAULT_UI_TEXT_SM: f32 = 14.0;
+
+/// Scale factor relative to the default 14px UI body text size so fixed row
+/// heights in host-tool tables expand alongside Settings -> Appearance -> UI Font Size.
+#[inline]
+pub(crate) fn host_ui_font_scale(tokens: &ThemeTokens) -> f32 {
+    (tokens.metrics.ui_text_sm / HOST_DEFAULT_UI_TEXT_SM).max(0.75)
+}
+
+#[inline]
+pub(crate) fn host_scaled_px(tokens: &ThemeTokens, base: f32) -> f32 {
+    (base * host_ui_font_scale(tokens) * 2.0).round() / 2.0
+}
+
 pub(crate) const HOST_PROCESS_SEPARATE_USER_COLUMN_MIN_WIDTH: f32 = 620.0;
-pub(crate) const HOST_PROCESS_TABLE_HEADER_TEXT_SIZE: f32 = 10.0;
-pub(crate) const HOST_PROCESS_TABLE_COMMAND_TEXT_SIZE: f32 = 12.0;
-pub(crate) const HOST_PROCESS_TABLE_META_TEXT_SIZE: f32 = 10.0;
-pub(crate) const HOST_PROCESS_TABLE_VALUE_TEXT_SIZE: f32 = 11.0;
-pub(crate) const HOST_PROCESS_DETAIL_TEXT_SIZE: f32 = 11.0;
 pub(crate) const HOST_PROCESS_ACTION_TIMEOUT: Duration = Duration::from_secs(8);
 pub(crate) const HOST_PROCESS_ACTION_MAX_OUTPUT_SIZE: usize = 4096;
 pub(crate) const HOST_DOCKER_LIST_ESTIMATED_ROW_HEIGHT: f32 = 64.0;

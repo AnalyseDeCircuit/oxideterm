@@ -156,7 +156,7 @@ impl HostToolsEntity {
             .flex()
             .items_center()
             .rounded(px(tokens.radii.sm))
-            .text_size(px(11.0))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .cursor_pointer()
             .bg(if active {
                 rgb(theme.bg_hover)
@@ -205,7 +205,7 @@ impl HostToolsEntity {
             .gap_x_2()
             .gap_y_1()
             .min_w_0()
-            .text_size(px(11.0))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(tokens.ui.text_muted))
             .child(div().flex_none().child(format!(
                 "{} {}",
@@ -442,7 +442,7 @@ impl HostToolsEntity {
             .flex_none()
             .w_full()
             .min_w_0()
-            .h(px(HOST_PROCESS_TABLE_HEADER_HEIGHT))
+            .h(px(host_scaled_px(tokens, HOST_PROCESS_TABLE_HEADER_HEIGHT)))
             .px_3()
             .flex()
             .items_center()
@@ -450,7 +450,7 @@ impl HostToolsEntity {
             .border_b_1()
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
             .bg(rgb(theme.bg))
-            .text_size(px(HOST_PROCESS_TABLE_HEADER_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
                 div()
@@ -559,7 +559,10 @@ impl HostToolsEntity {
                 div()
                     .w_full()
                     .min_w_0()
-                    .h(px(HOST_PROCESS_TABLE_MAIN_ROW_HEIGHT))
+                    .h(px(host_scaled_px(
+                        tokens,
+                        HOST_PROCESS_TABLE_MAIN_ROW_HEIGHT,
+                    )))
                     .px_3()
                     .flex()
                     .items_center()
@@ -571,7 +574,7 @@ impl HostToolsEntity {
                             .flex()
                             .items_center()
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_COMMAND_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text))
                             .font_family(mono_font_family.clone())
                             .child(host_process_short_name(&process)),
@@ -582,7 +585,7 @@ impl HostToolsEntity {
                                 .flex_none()
                                 .w(px(HOST_PROCESS_USER_COLUMN_WIDTH))
                                 .truncate()
-                                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font_family.clone())
                                 .child(user.clone()),
@@ -592,7 +595,7 @@ impl HostToolsEntity {
                                 .flex_none()
                                 .w(px(HOST_PROCESS_PID_COLUMN_WIDTH))
                                 .truncate()
-                                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font_family.clone())
                                 .child(process.pid.clone()),
@@ -604,7 +607,7 @@ impl HostToolsEntity {
                             .w(px(HOST_PROCESS_CPU_COLUMN_WIDTH))
                             .flex()
                             .justify_end()
-                            .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(cpu_color))
                             .font_family(mono_font_family.clone())
                             .child(cpu),
@@ -615,7 +618,7 @@ impl HostToolsEntity {
                             .w(px(HOST_PROCESS_MEMORY_COLUMN_WIDTH))
                             .flex()
                             .justify_end()
-                            .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(memory_color))
                             .font_family(mono_font_family.clone())
                             .child(memory),
@@ -637,7 +640,7 @@ impl HostToolsEntity {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_META_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .font_family(mono_font_family)
                             .child(if separate_user_column {
@@ -856,7 +859,7 @@ impl HostToolsEntity {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(HOST_PROCESS_DETAIL_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(Self::render_host_process_detail_line(
                 "PPID",
@@ -952,7 +955,7 @@ impl HostToolsEntity {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(HOST_PROCESS_DETAIL_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(i18n.t("sidebar.host_processes.actions.renice")),
                     )

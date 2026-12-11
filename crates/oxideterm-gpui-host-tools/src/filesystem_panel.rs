@@ -23,12 +23,8 @@ use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
 
 use crate::filesystem_state::{FilesystemPanel, filesystem_list_spec};
+use crate::types::host_scaled_px;
 
-const FILESYSTEM_TABLE_HEADER_TEXT_SIZE: f32 = 10.0;
-const FILESYSTEM_TABLE_COMMAND_TEXT_SIZE: f32 = 12.0;
-const FILESYSTEM_TABLE_META_TEXT_SIZE: f32 = 10.0;
-const FILESYSTEM_TABLE_VALUE_TEXT_SIZE: f32 = 11.0;
-const FILESYSTEM_DETAIL_TEXT_SIZE: f32 = 11.0;
 const HOST_FILESYSTEM_TABLE_HEADER_HEIGHT: f32 = 28.0;
 const HOST_FILESYSTEM_TABLE_MAIN_ROW_HEIGHT: f32 = 36.0;
 const HOST_FILESYSTEM_KIND_COLUMN_WIDTH: f32 = 74.0;
@@ -264,7 +260,7 @@ impl FilesystemPanelView<'_> {
             .justify_between()
             .gap_2()
             .min_w_0()
-            .text_size(px(11.0))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(div().min_w_0().flex_1().truncate().child(format!(
                 "{} {} · {}",
@@ -429,7 +425,10 @@ impl FilesystemPanelView<'_> {
             .flex_none()
             .w_full()
             .min_w_0()
-            .h(px(HOST_FILESYSTEM_TABLE_HEADER_HEIGHT))
+            .h(px(host_scaled_px(
+                tokens,
+                HOST_FILESYSTEM_TABLE_HEADER_HEIGHT,
+            )))
             .px_3()
             .flex()
             .items_center()
@@ -437,7 +436,7 @@ impl FilesystemPanelView<'_> {
             .border_b_1()
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
             .bg(rgb(theme.bg))
-            .text_size(px(FILESYSTEM_TABLE_HEADER_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
                 div()
@@ -541,7 +540,10 @@ impl FilesystemPanelView<'_> {
                 div()
                     .w_full()
                     .min_w_0()
-                    .h(px(HOST_FILESYSTEM_TABLE_MAIN_ROW_HEIGHT))
+                    .h(px(host_scaled_px(
+                        tokens,
+                        HOST_FILESYSTEM_TABLE_MAIN_ROW_HEIGHT,
+                    )))
                     .px_3()
                     .flex()
                     .items_center()
@@ -553,7 +555,7 @@ impl FilesystemPanelView<'_> {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(px(FILESYSTEM_TABLE_COMMAND_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(host_filesystem_path_color(entry, theme.text)))
                             .font_family(mono_font_family.clone())
                             .child(host_filesystem_blank_dash(&entry.path)),
@@ -564,7 +566,7 @@ impl FilesystemPanelView<'_> {
                                 .flex_none()
                                 .w(px(HOST_FILESYSTEM_KIND_COLUMN_WIDTH))
                                 .truncate()
-                                .text_size(px(FILESYSTEM_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font_family.clone())
                                 .child(kind),
@@ -579,7 +581,7 @@ impl FilesystemPanelView<'_> {
                             .flex()
                             .justify_end()
                             .truncate()
-                            .text_size(px(FILESYSTEM_TABLE_VALUE_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(host_filesystem_percent_color(
                                 &entry.used_percent,
                                 theme.text_muted,
@@ -595,7 +597,7 @@ impl FilesystemPanelView<'_> {
                                 .flex()
                                 .justify_end()
                                 .truncate()
-                                .text_size(px(FILESYSTEM_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(host_filesystem_percent_color(
                                     &entry.inode_percent,
                                     theme.text_muted,
@@ -608,7 +610,7 @@ impl FilesystemPanelView<'_> {
                                 .flex_none()
                                 .w(px(HOST_FILESYSTEM_FS_COLUMN_WIDTH))
                                 .truncate()
-                                .text_size(px(FILESYSTEM_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font_family.clone())
                                 .child(host_filesystem_blank_dash(&entry.fs_type)),
@@ -620,7 +622,7 @@ impl FilesystemPanelView<'_> {
                                 .flex()
                                 .justify_end()
                                 .truncate()
-                                .text_size(px(FILESYSTEM_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font_family.clone())
                                 .child(size.clone()),
@@ -630,7 +632,7 @@ impl FilesystemPanelView<'_> {
                                 .flex_none()
                                 .w(px(HOST_FILESYSTEM_RO_COLUMN_WIDTH))
                                 .truncate()
-                                .text_size(px(FILESYSTEM_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(if entry.read_only {
                                     MONITOR_AMBER
                                 } else {
@@ -655,7 +657,7 @@ impl FilesystemPanelView<'_> {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(px(FILESYSTEM_TABLE_META_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .font_family(mono_font_family.clone())
                             .child(host_filesystem_meta_label(
@@ -778,7 +780,7 @@ impl FilesystemPanelView<'_> {
                     .items_center()
                     .rounded(px(10.0))
                     .bg(rgba((color << 8) | MONITOR_TINT_ALPHA))
-                    .text_size(px(10.0))
+                    .text_size(px(tokens.metrics.ui_text_2xs))
                     .text_color(rgb(color))
                     .child(i18n.t(key)),
             );
@@ -809,7 +811,7 @@ impl FilesystemPanelView<'_> {
                     .flex_col()
                     .gap_1()
                     .font_family(mono_font_family)
-                    .text_size(px(FILESYSTEM_DETAIL_TEXT_SIZE))
+                    .text_size(px(tokens.metrics.ui_text_2xs))
                     .text_color(rgb(theme.text))
                     .child(format!(
                         "{}: {}",

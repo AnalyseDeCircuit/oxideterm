@@ -64,7 +64,7 @@ impl ConnectionCanvasView {
                         ))
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(frame.tokens.metrics.ui_text_xs))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(theme.text_heading))
                                 .child(frame.i18n.t("topology.canvas.attention_title")),
@@ -92,7 +92,7 @@ impl ConnectionCanvasView {
             panel = panel.child(
                 div()
                     .py(px(8.0))
-                    .text_size(px(12.0))
+                    .text_size(px(frame.tokens.metrics.ui_text_xs))
                     .text_color(rgb(theme.text_muted))
                     .child(frame.i18n.t("connections.monitor.overview_healthy")),
             );
@@ -151,7 +151,7 @@ impl ConnectionCanvasView {
                                     .child(
                                         div()
                                             .truncate()
-                                            .text_size(px(12.0))
+                                            .text_size(px(frame.tokens.metrics.ui_text_xs))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(theme.text_heading))
                                             .child(endpoint),
@@ -160,7 +160,7 @@ impl ConnectionCanvasView {
                             .child(
                                 div()
                                     .font_family(mono_family.clone())
-                                    .text_size(px(10.5))
+                                    .text_size(px(frame.tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(state_color))
                                     .child(state_label),
                             ),
@@ -264,7 +264,7 @@ impl ConnectionCanvasView {
             .items_center()
             .gap(px(6.0))
             .font_family(mono_family)
-            .text_size(px(11.0))
+            .text_size(px(frame.tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(Self::render_lucide_icon(
                 LucideIcon::Network,
@@ -329,7 +329,7 @@ impl ConnectionCanvasView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(14.0))
+                    .text_size(px(frame.tokens.metrics.ui_text_sm))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(theme.text))
                     .child("−"),
@@ -377,7 +377,7 @@ impl ConnectionCanvasView {
                 div()
                     .px(px(5.0))
                     .font_family(mono_family)
-                    .text_size(px(11.0))
+                    .text_size(px(frame.tokens.metrics.ui_text_2xs))
                     .text_color(rgb(theme.text_muted))
                     .child(zoom_pct),
             )
@@ -434,14 +434,14 @@ impl ConnectionCanvasView {
                             .gap(px(2.0))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(frame.tokens.metrics.ui_text_xs))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(theme.text))
                                     .child(title),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(frame.tokens.metrics.ui_text_2xs))
                                     .text_color(rgb(theme.text_muted))
                                     .child(hint),
                             ),
@@ -469,7 +469,7 @@ impl ConnectionCanvasView {
                                         cx.stop_propagation();
                                     }),
                                 )
-                                .text_size(px(11.5))
+                                .text_size(px(frame.tokens.metrics.ui_text_2xs))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(theme.accent))
                                 .child(frame.i18n.t("topology.canvas.new_connection")),

@@ -265,6 +265,7 @@ impl Render for HostToolsContextPanelView {
             .min_h_0()
             .overflow_hidden()
             .bg(frame.background)
+            .text_size(px(frame.render.tokens.metrics.ui_text_sm))
             .text_color(rgb(frame.render.tokens.ui.text))
             .child(
                 div()
@@ -349,7 +350,7 @@ fn render_monitoring_disabled(
         .child(
             div()
                 .mb_3()
-                .text_size(px(14.0))
+                .text_size(px(render.tokens.metrics.ui_text_sm))
                 .child(render.selectable_text.render_label(
                     HostToolsTextRole::PlainDocument,
                     "host-tool-monitoring-disabled",
@@ -366,7 +367,7 @@ fn render_monitoring_disabled(
                 .rounded(px(render.tokens.radii.md))
                 .border_1()
                 .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
-                .text_size(px(12.0))
+                .text_size(px(render.tokens.metrics.ui_text_xs))
                 .cursor_pointer()
                 .hover(move |button| button.bg(rgb(theme.bg_hover)))
                 .child(render.selectable_text.render_label(

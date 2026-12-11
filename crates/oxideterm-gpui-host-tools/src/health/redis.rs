@@ -741,7 +741,7 @@ impl HostToolsEntity {
                         &endpoint.target,
                         label.clone(),
                     ))
-                    .h(px(HOST_REDIS_ENDPOINT_CHIP_HEIGHT))
+                    .h(px(host_scaled_px(tokens, HOST_REDIS_ENDPOINT_CHIP_HEIGHT)))
                     .px_2()
                     .min_w_0()
                     .max_w_full()
@@ -773,7 +773,7 @@ impl HostToolsEntity {
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(11.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(if active { theme.text } else { theme.text_muted }))
                             .child(label),
                     )
@@ -787,11 +787,11 @@ impl HostToolsEntity {
             }));
         row = row.child(
             div()
-                .h(px(HOST_REDIS_ENDPOINT_CHIP_HEIGHT))
+                .h(px(host_scaled_px(tokens, HOST_REDIS_ENDPOINT_CHIP_HEIGHT)))
                 .flex()
                 .items_center()
                 .px_1()
-                .text_size(px(10.0))
+                .text_size(px(tokens.metrics.ui_text_2xs))
                 .text_color(rgb(theme.text_muted))
                 .child(i18n.t("sidebar.host_redis.endpoint_hint")),
         );
@@ -911,7 +911,7 @@ impl HostToolsEntity {
             .justify_between()
             .gap_2()
             .min_w_0()
-            .text_size(px(11.0))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
                 div()
@@ -1112,7 +1112,8 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = self.host_redis.list_state.clone();
-        let spec = TauriVirtualListSpec::new(px(HOST_REDIS_TREE_ROW_HEIGHT), 8);
+        let spec =
+            TauriVirtualListSpec::new(px(host_scaled_px(tokens, HOST_REDIS_TREE_ROW_HEIGHT)), 8);
         let host_tools = cx.entity();
         let tokens = *tokens;
         let i18n = i18n.clone();
@@ -1183,7 +1184,7 @@ impl HostToolsEntity {
             .id(host_tools_row_id("host-redis-row", &row.path, path.clone()))
             .w_full()
             .min_w_0()
-            .h(px(HOST_REDIS_TREE_ROW_HEIGHT))
+            .h(px(host_scaled_px(tokens, HOST_REDIS_TREE_ROW_HEIGHT)))
             .pl(px(indent))
             .pr_3()
             .flex()
@@ -1237,7 +1238,7 @@ impl HostToolsEntity {
                     .min_w_0()
                     .flex_1()
                     .truncate()
-                    .text_size(px(11.0))
+                    .text_size(px(tokens.metrics.ui_text_2xs))
                     .font_family(mono_font_family)
                     .when(row.is_database, |label| {
                         label.font_weight(gpui::FontWeight::SEMIBOLD)
@@ -1252,7 +1253,7 @@ impl HostToolsEntity {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(10.0))
+                    .text_size(px(tokens.metrics.ui_text_2xs))
                     .text_color(rgb(theme.text_muted))
                     .child(count_label),
             );
@@ -1681,7 +1682,7 @@ impl HostToolsEntity {
                 .when_some(loaded_only, |body, total| {
                     body.child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(tokens.ui.text_muted))
                             .child(
                                 i18n.t("sidebar.host_redis.delete.loaded_only")
@@ -1695,7 +1696,7 @@ impl HostToolsEntity {
                         .id("host-redis-delete-keys")
                         .max_h(px(180.0))
                         .overflow_y_scroll()
-                        .text_size(px(11.0))
+                        .text_size(px(tokens.metrics.ui_text_2xs))
                         .child(list),
                 )
                 .into_any_element()

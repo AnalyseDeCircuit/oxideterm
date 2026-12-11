@@ -234,7 +234,7 @@ impl HostToolsEntity {
             .justify_between()
             .gap_2()
             .min_w_0()
-            .text_size(px(11.0))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
                 div()
@@ -420,7 +420,7 @@ impl HostToolsEntity {
             .flex_none()
             .w_full()
             .min_w_0()
-            .h(px(HOST_DOCKER_TABLE_HEADER_HEIGHT))
+            .h(px(host_scaled_px(tokens, HOST_DOCKER_TABLE_HEADER_HEIGHT)))
             .px_3()
             .flex()
             .items_center()
@@ -428,7 +428,7 @@ impl HostToolsEntity {
             .border_b_1()
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
             .bg(rgb(theme.bg))
-            .text_size(px(HOST_PROCESS_TABLE_HEADER_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
                 div()
@@ -499,7 +499,10 @@ impl HostToolsEntity {
                 div()
                     .w_full()
                     .min_w_0()
-                    .h(px(HOST_DOCKER_TABLE_MAIN_ROW_HEIGHT))
+                    .h(px(host_scaled_px(
+                        tokens,
+                        HOST_DOCKER_TABLE_MAIN_ROW_HEIGHT,
+                    )))
                     .px_3()
                     .flex()
                     .items_center()
@@ -511,7 +514,7 @@ impl HostToolsEntity {
                             .flex()
                             .items_center()
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_COMMAND_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text))
                             .font_family(mono_font_family.clone())
                             .child(container.name.clone()),
@@ -524,7 +527,7 @@ impl HostToolsEntity {
                             })
                             .when(!show_context_columns, |col| col.max_w(px(110.0)))
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(docker_state_color(&container.state, theme.text_muted)))
                             .font_family(mono_font_family.clone())
                             .child(state_label),
@@ -536,7 +539,7 @@ impl HostToolsEntity {
                                 .flex_1()
                                 .truncate()
                                 .whitespace_nowrap()
-                                .text_size(px(HOST_PROCESS_TABLE_META_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font_family.clone())
                                 .child(ports.clone()),
@@ -557,7 +560,7 @@ impl HostToolsEntity {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_META_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .font_family(mono_font_family.clone())
                             .child(if !show_context_columns && ports != "—" {
@@ -1083,7 +1086,7 @@ impl HostToolsEntity {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(HOST_PROCESS_DETAIL_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(Self::render_host_docker_detail_line(
                 "ID".to_string(),

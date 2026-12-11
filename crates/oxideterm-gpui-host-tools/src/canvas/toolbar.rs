@@ -86,7 +86,7 @@ impl ConnectionCanvasView {
                         cx.stop_propagation();
                     }),
                 )
-                .text_size(px(11.5))
+                .text_size(px(frame.tokens.metrics.ui_text_2xs))
                 .font_weight(if selected {
                     FontWeight::SEMIBOLD
                 } else {
@@ -146,7 +146,7 @@ impl ConnectionCanvasView {
                             )))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(frame.tokens.metrics.ui_text_xs))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(theme.text_heading))
                                     .child(frame.i18n.t("sidebar.panels.runtime")),
@@ -161,7 +161,7 @@ impl ConnectionCanvasView {
                     .child(
                         div()
                             .font_family(mono_family.clone())
-                            .text_size(px(11.0))
+                            .text_size(px(frame.tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(format!(
                                 "{} {} · {} {}",
@@ -183,7 +183,7 @@ impl ConnectionCanvasView {
                             .items_center()
                             .gap(px(8.0))
                             .font_family(mono_family.clone())
-                            .text_size(px(11.0))
+                            .text_size(px(frame.tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(format!("T:{}", terminals))
                             .child(format!("SFTP:{}", sftp))
@@ -230,7 +230,7 @@ impl ConnectionCanvasView {
                             .child(
                                 div()
                                     .font_family(mono_family)
-                                    .text_size(px(11.0))
+                                    .text_size(px(frame.tokens.metrics.ui_text_2xs))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(attention_color))
                                     .child(if attention_count > 0 {
@@ -357,7 +357,7 @@ impl ConnectionCanvasView {
                             ))
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(frame.tokens.metrics.ui_text_2xs))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(theme.accent))
                                     .child(frame.i18n.t("topology.canvas.new_connection")),

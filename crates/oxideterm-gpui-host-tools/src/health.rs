@@ -189,7 +189,7 @@ impl HostToolsEntity {
                     .min_w(px(0.0))
                     .truncate()
                     .whitespace_nowrap()
-                    .text_size(px(13.0))
+                    .text_size(px(tokens.metrics.form_text_font_size))
                     .font_family(mono_font_family.clone())
                     .text_color(rgb(theme.text))
                     .child(selectable_text.render_label(

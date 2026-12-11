@@ -34,7 +34,7 @@ impl HostToolsDialogs {
             .gap_2()
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .text_color(rgb(theme.text_muted))
                     .child(format!("db{database}")),
             )
@@ -47,7 +47,7 @@ impl HostToolsDialogs {
             ))
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .text_color(rgb(theme.text_muted))
                     .child(i18n.t("sidebar.host_redis.create_key.type")),
             );
@@ -90,7 +90,7 @@ impl HostToolsDialogs {
                     .items_center()
                     .rounded(px(self.tokens.radii.md))
                     .cursor_pointer()
-                    .text_size(px(10.0))
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .when(active, |chip| {
                         chip.bg(rgb(theme.bg_panel))
                             .border_1()
@@ -119,7 +119,7 @@ impl HostToolsDialogs {
         // only appears for an expiring key.
         body = body.child(
             div()
-                .text_size(px(10.0))
+                .text_size(px(self.tokens.metrics.ui_text_2xs))
                 .text_color(rgb(theme.text_muted))
                 .child(i18n.t("sidebar.host_redis.create_key.ttl")),
         );
@@ -146,7 +146,7 @@ impl HostToolsDialogs {
                     .items_center()
                     .rounded(px(self.tokens.radii.md))
                     .cursor_pointer()
-                    .text_size(px(10.0))
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .when(active, |chip| {
                         chip.bg(rgb(theme.bg_panel))
                             .border_1()
@@ -192,7 +192,7 @@ impl HostToolsDialogs {
                 ));
                 body = body.child(
                     div()
-                        .text_size(px(10.0))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.text_muted))
                         .child(if kind == RedisCreateKind::Json {
                             i18n.t("sidebar.host_redis.create_key.json_hint")
@@ -239,7 +239,7 @@ impl HostToolsDialogs {
                         .items_center()
                         .rounded(px(self.tokens.radii.md))
                         .cursor_pointer()
-                        .text_size(px(11.0))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.text))
                         .bg(rgb(theme.bg_hover))
                         .hover(|button| button.bg(rgb(theme.bg_panel)))
@@ -257,7 +257,7 @@ impl HostToolsDialogs {
                 body = body.child(entry_row);
                 body = body.child(
                     div()
-                        .text_size(px(10.0))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.text_muted))
                         .child(match kind {
                             RedisCreateKind::Hash => {
@@ -275,7 +275,7 @@ impl HostToolsDialogs {
                 if entries.is_empty() {
                     body = body.child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(self.tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(i18n.t("sidebar.host_redis.create_key.entries_empty")),
                     );
@@ -305,7 +305,7 @@ impl HostToolsDialogs {
                                 .py_1()
                                 .rounded(px(self.tokens.radii.md))
                                 .bg(rgb(theme.bg_hover))
-                                .text_size(px(11.0))
+                                .text_size(px(self.tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text))
                                 .child(
                                     div()
@@ -320,7 +320,7 @@ impl HostToolsDialogs {
                                         .id(("host-redis-create-entry-remove", index))
                                         .flex_none()
                                         .cursor_pointer()
-                                        .text_size(px(10.0))
+                                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                                         .text_color(rgb(theme.text_muted))
                                         .hover(|button| button.text_color(rgb(MONITOR_RED)))
                                         .child(i18n.t("sidebar.host_redis.create_key.remove_entry"))
@@ -344,7 +344,7 @@ impl HostToolsDialogs {
         body = body.when_some(error, |body, error| {
             body.child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .text_color(rgb(MONITOR_RED))
                     .child(error),
             )
@@ -402,7 +402,7 @@ impl HostToolsDialogs {
                                 .py_3()
                                 .border_b_1()
                                 .border_color(rgb(theme.border))
-                                .text_size(px(14.0))
+                                .text_size(px(self.tokens.metrics.ui_text_sm))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(theme.text))
                                 .child(i18n.t("sidebar.host_redis.create_key.title")),

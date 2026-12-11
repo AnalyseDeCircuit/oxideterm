@@ -171,7 +171,7 @@ impl ConnectionCanvasView {
                     div()
                         .w_full()
                         .truncate()
-                        .text_size(px(12.0))
+                        .text_size(px(frame.tokens.metrics.ui_text_xs))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(theme.text))
                         .child(frame.selectable_text.render_label(
@@ -188,7 +188,7 @@ impl ConnectionCanvasView {
                         .w_full()
                         .truncate()
                         .font_family(frame.mono_font.clone())
-                        .text_size(px(10.0))
+                        .text_size(px(frame.tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.text_muted))
                         .child(frame.selectable_text.render_label(
                             HostToolsTextRole::PlainDocument,
@@ -212,7 +212,7 @@ impl ConnectionCanvasView {
                 .rounded_b(px(rounded_shell_child_radius(frame.tokens.radii.lg)))
                 .bg(rgba((theme.bg << 8) | 0x4d))
                 .text_align(gpui::TextAlign::Center)
-                .text_size(px(10.0))
+                .text_size(px(frame.tokens.metrics.ui_text_2xs))
                 .text_color(rgb(theme.text_muted))
                 .child(frame.selectable_text.render_label(
                     HostToolsTextRole::PlainDocument,
@@ -246,7 +246,7 @@ impl ConnectionCanvasView {
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(14.0))
+            .text_size(px(frame.tokens.metrics.ui_text_sm))
             .text_color(rgb(theme.text_muted))
             .child(Self::render_lucide_icon(icon, 16.0, rgb(icon_color)))
             .child(frame.selectable_text.render_label(

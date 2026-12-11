@@ -203,7 +203,7 @@ impl HostToolsEntity {
             .justify_between()
             .gap_2()
             .min_w_0()
-            .text_size(px(11.0))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(div().min_w_0().flex_1().truncate().child(format!(
                 "{} {} · {}",
@@ -436,14 +436,14 @@ impl HostToolsEntity {
                     .gap_1()
                     .child(
                         div()
-                            .text_size(px(14.0))
+                            .text_size(px(tokens.metrics.ui_text_sm))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
                             .child(i18n.t(host_tmux_input_title_key(&kind))),
                     )
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(description),
                     ),
@@ -476,7 +476,7 @@ impl HostToolsEntity {
             .flex_none()
             .w_full()
             .min_w_0()
-            .h(px(HOST_TMUX_TABLE_HEADER_HEIGHT))
+            .h(px(host_scaled_px(tokens, HOST_TMUX_TABLE_HEADER_HEIGHT)))
             .px_3()
             .flex()
             .items_center()
@@ -484,7 +484,7 @@ impl HostToolsEntity {
             .border_b_1()
             .border_color(rgba((theme.border << 8) | MONITOR_BORDER_ALPHA))
             .bg(rgb(theme.bg))
-            .text_size(px(HOST_PROCESS_TABLE_HEADER_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(
                 div()
@@ -572,7 +572,7 @@ impl HostToolsEntity {
                 div()
                     .w_full()
                     .min_w_0()
-                    .h(px(HOST_TMUX_TABLE_MAIN_ROW_HEIGHT))
+                    .h(px(host_scaled_px(tokens, HOST_TMUX_TABLE_MAIN_ROW_HEIGHT)))
                     .px_3()
                     .flex()
                     .items_center()
@@ -585,7 +585,7 @@ impl HostToolsEntity {
                             .flex()
                             .items_center()
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_COMMAND_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(theme.text))
                             .font_family(mono_font.clone())
                             .child(session.name.clone()),
@@ -597,7 +597,7 @@ impl HostToolsEntity {
                                 col.w(px(HOST_TMUX_ATTACHED_COLUMN_WIDTH))
                             })
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(tmux_attached_color(
                                 session.attached,
                                 theme.text_muted,
@@ -613,7 +613,7 @@ impl HostToolsEntity {
                                 .flex()
                                 .justify_end()
                                 .truncate()
-                                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font.clone())
                                 .child(session.windows.to_string()),
@@ -625,7 +625,7 @@ impl HostToolsEntity {
                                 .flex()
                                 .justify_end()
                                 .truncate()
-                                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font.clone())
                                 .child(pane_count.to_string()),
@@ -635,7 +635,7 @@ impl HostToolsEntity {
                                 .flex_none()
                                 .w(px(HOST_TMUX_ACTIVITY_COLUMN_WIDTH))
                                 .truncate()
-                                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                                .text_size(px(tokens.metrics.ui_text_2xs))
                                 .text_color(rgb(theme.text_muted))
                                 .font_family(mono_font.clone())
                                 .child(tmux_time_label(&session.activity)),
@@ -656,7 +656,7 @@ impl HostToolsEntity {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_META_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .font_family(mono_font.clone())
                             .child(if show_context_columns {
@@ -1062,7 +1062,7 @@ impl HostToolsEntity {
             .flex()
             .flex_col()
             .gap_1()
-            .text_size(px(HOST_PROCESS_DETAIL_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(Self::render_host_tmux_detail_line(
                 i18n.t("sidebar.host_tmux.columns.created"),
@@ -1135,7 +1135,7 @@ impl HostToolsEntity {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(10.0))
+                            .text_size(px(tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
                             .child(format!(
                                 "{} {}",
@@ -1207,7 +1207,7 @@ impl HostToolsEntity {
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(HOST_PROCESS_DETAIL_TEXT_SIZE))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .font_family(mono_font)
             .child(
                 div()

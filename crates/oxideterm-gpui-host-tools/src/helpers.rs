@@ -99,18 +99,14 @@ pub fn host_tools_center_state(
                 .mb_2()
                 .child(render_lucide_icon(icon, 20.0, rgb(color))),
         )
-        .child(
-            div()
-                .text_size(px(14.0))
-                .child(selectable_text.render_label(
-                    HostToolsTextRole::PlainDocument,
-                    "monitor-center-state",
-                    label_key,
-                    label,
-                    color,
-                    cx,
-                )),
-        )
+        .child(div().child(selectable_text.render_label(
+            HostToolsTextRole::PlainDocument,
+            "monitor-center-state",
+            label_key,
+            label,
+            color,
+            cx,
+        )))
         .into_any_element()
 }
 

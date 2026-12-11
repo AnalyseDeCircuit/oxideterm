@@ -98,7 +98,7 @@ impl HostToolsDialogs {
                 .flex_col()
                 .gap(px(1.0))
                 .font_family(mono_font_family.clone())
-                .text_size(px(11.0))
+                .text_size(px(self.tokens.metrics.ui_text_2xs))
                 .text_color(rgb(theme.text));
             let mut rendered_lines = 0;
             let mut omitted_lines = 0;
@@ -196,7 +196,7 @@ impl HostToolsDialogs {
                                     div()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(14.0))
+                                        .text_size(px(self.tokens.metrics.ui_text_sm))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(theme.text))
                                         .child(dialog.title.clone()),
@@ -343,7 +343,7 @@ impl HostToolsDialogs {
                     .items_center()
                     .rounded(px(self.tokens.radii.md))
                     .cursor_pointer()
-                    .text_size(px(10.0))
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
                     .when(active, |chip| {
                         chip.bg(rgb(theme.bg_panel))
                             .border_1()
@@ -475,7 +475,7 @@ impl HostToolsDialogs {
                                 .border_color(rgb(theme.border))
                                 .child(
                                     div()
-                                        .text_size(px(14.0))
+                                        .text_size(px(self.tokens.metrics.ui_text_sm))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(theme.text))
                                         .child(self.i18n.t(container_input_title_key(&kind))),
@@ -503,7 +503,7 @@ impl HostToolsDialogs {
                                                         .py(px(2.0))
                                                         .rounded(px(self.tokens.radii.sm))
                                                         .cursor_pointer()
-                                                        .text_size(px(10.0))
+                                                        .text_size(px(self.tokens.metrics.ui_text_2xs))
                                                         .text_color(rgb(theme.text_muted))
                                                         .bg(rgb(theme.bg_hover))
                                                         .hover(move |chip| {

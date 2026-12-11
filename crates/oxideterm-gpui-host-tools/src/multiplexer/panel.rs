@@ -204,7 +204,7 @@ impl HostToolsEntity {
             .justify_between()
             .gap_2()
             .min_w_0()
-            .text_size(px(11.0))
+            .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(div().flex_none().child(left))
             .child(
@@ -636,7 +636,7 @@ impl HostToolsEntity {
                             .min_w_0()
                             .flex_1()
                             .truncate()
-                            .text_size(px(HOST_PROCESS_TABLE_COMMAND_TEXT_SIZE))
+                            .text_size(px(tokens.metrics.ui_text_xs))
                             .text_color(rgb(name_color))
                             .child(session.name.clone()),
                     )
@@ -737,7 +737,7 @@ impl HostToolsEntity {
                 .pl(px(45.0))
                 .pr_3()
                 .py(px(6.0))
-                .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                .text_size(px(tokens.metrics.ui_text_2xs))
                 .text_color(rgb(theme.text_muted))
                 .child(text)
                 .into_any_element()
@@ -872,7 +872,7 @@ impl HostToolsEntity {
                     .min_w_0()
                     .flex_1()
                     .truncate()
-                    .text_size(px(HOST_PROCESS_TABLE_COMMAND_TEXT_SIZE))
+                    .text_size(px(tokens.metrics.ui_text_xs))
                     .text_color(rgb(theme.text))
                     .when(node.kind == MuxKind::Pane, |label| {
                         label.font_family(mono.clone())
@@ -882,7 +882,7 @@ impl HostToolsEntity {
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(10.0))
+                    .text_size(px(tokens.metrics.ui_text_2xs))
                     .text_color(rgb(theme.text_muted))
                     .child(i18n.t(match node.kind {
                         MuxKind::Workspace => "sidebar.multiplexer.row_space",
@@ -895,7 +895,7 @@ impl HostToolsEntity {
                 inner.child(
                     div()
                         .flex_none()
-                        .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                        .text_size(px(tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.text_muted))
                         .child(mux_count_label(
                             node.tab_count,
@@ -908,7 +908,7 @@ impl HostToolsEntity {
                 inner.child(
                     div()
                         .flex_none()
-                        .text_size(px(HOST_PROCESS_TABLE_VALUE_TEXT_SIZE))
+                        .text_size(px(tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.text_muted))
                         .child(mux_count_label(
                             node.pane_count,
@@ -924,7 +924,7 @@ impl HostToolsEntity {
                         .min_w_0()
                         .max_w(px(220.0))
                         .truncate()
-                        .text_size(px(10.0))
+                        .text_size(px(tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.text_muted))
                         .child(cwd),
                 )
@@ -933,20 +933,20 @@ impl HostToolsEntity {
                 inner.child(
                     div()
                         .flex_none()
-                        .text_size(px(10.0))
+                        .text_size(px(tokens.metrics.ui_text_2xs))
                         .text_color(rgb(MONITOR_RED))
                         .child(i18n.t("sidebar.multiplexer.restore_error")),
                 )
             })
             .when_some(
-                self.render_mux_status_chip(node.status.as_deref(), i18n),
+                self.render_mux_status_chip(node.status.as_deref(), tokens, i18n),
                 |inner, chip| inner.child(chip),
             )
             .when(node.focused, |inner| {
                 inner.child(
                     div()
                         .flex_none()
-                        .text_size(px(10.0))
+                        .text_size(px(tokens.metrics.ui_text_2xs))
                         .text_color(rgb(theme.accent))
                         .child(i18n.t("sidebar.multiplexer.focused")),
                 )
@@ -1071,7 +1071,12 @@ impl HostToolsEntity {
 
     /// A chip exists only for a reported agent state; "unknown" is the absence
     /// of one and would otherwise repeat on every row.
-    fn render_mux_status_chip(&self, status: Option<&str>, i18n: &I18n) -> Option<Div> {
+    fn render_mux_status_chip(
+        &self,
+        status: Option<&str>,
+        tokens: &ThemeTokens,
+        i18n: &I18n,
+    ) -> Option<Div> {
         let status = status?;
         let color = match status {
             "working" => MONITOR_EMERALD,
@@ -1082,7 +1087,7 @@ impl HostToolsEntity {
         Some(
             div()
                 .flex_none()
-                .text_size(px(10.0))
+                .text_size(px(tokens.metrics.ui_text_2xs))
                 .text_color(rgb(color))
                 .child(i18n.t(status_label_key(status))),
         )
