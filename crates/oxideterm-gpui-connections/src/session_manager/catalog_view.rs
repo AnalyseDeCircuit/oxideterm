@@ -744,6 +744,32 @@ impl CatalogView {
         });
     }
 
+    fn toggle_session_multi_select_mode(&self, cx: &mut App) {
+        self.session_manager
+            .update(cx, SessionManagerState::toggle_multi_select_mode);
+    }
+
+    fn exit_session_multi_select_mode(&self, cx: &mut App) {
+        self.session_manager.update(cx, |manager, cx| {
+            manager.exit_multi_select_mode(cx);
+        });
+    }
+
+    fn toggle_select_all_sessions(&self, cx: &mut App) {
+        self.session_manager
+            .update(cx, SessionManagerState::toggle_select_all_sessions);
+    }
+
+    fn toggle_group_session_selection(
+        &self,
+        targets: Vec<SessionManagerSelectionTarget>,
+        cx: &mut App,
+    ) {
+        self.session_manager.update(cx, |manager, cx| {
+            manager.toggle_group_selection(targets, cx)
+        });
+    }
+
     fn toggle_session_group_expanded(&self, group: &str, cx: &mut App) {
         self.session_manager.update(cx, |manager, cx| {
             manager.toggle_session_group_expanded(group, cx)
@@ -757,6 +783,16 @@ impl CatalogView {
     ) {
         self.session_manager.update(cx, |manager, _| {
             manager.set_session_manager_visible_selection_targets(targets)
+        });
+    }
+
+    fn set_session_manager_all_selection_targets(
+        &self,
+        targets: Vec<SessionManagerSelectionTarget>,
+        cx: &mut App,
+    ) {
+        self.session_manager.update(cx, |manager, _| {
+            manager.set_session_manager_all_selection_targets(targets)
         });
     }
 }

@@ -71,7 +71,10 @@
       "title": "Batch Actions",
       "delete": "Delete Selected",
       "move_to_group": "Move to Group",
-      "add_tags": "Add Tags"
+      "add_tags": "Add Tags",
+      "select": "Select",
+      "done": "Done",
+      "selected_of_total": "{{selected}} / {{total}} selected"
     },
     "tags": {
       "add_tag": "Add tag...",

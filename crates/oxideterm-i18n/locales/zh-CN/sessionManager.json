@@ -71,7 +71,10 @@
       "title": "批量操作",
       "delete": "删除选中",
       "move_to_group": "移动到分组",
-      "add_tags": "添加标签"
+      "add_tags": "添加标签",
+      "select": "多选",
+      "done": "完成",
+      "selected_of_total": "已选 {{selected}} / {{total}} 项"
     },
     "tags": {
       "add_tag": "添加标签...",

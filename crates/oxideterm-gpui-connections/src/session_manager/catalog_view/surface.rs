@@ -34,6 +34,7 @@ impl CatalogView {
             sort_menu_open,
             show_batch_move,
             has_selection,
+            multi_select_active,
         ) = {
             let session_manager = self.session_manager.read(cx);
             (
@@ -46,6 +47,7 @@ impl CatalogView {
                 session_manager.sort_menu_open,
                 session_manager.show_batch_move,
                 !session_manager.selected_items.is_empty(),
+                session_manager.is_multi_select_active(),
             )
         };
         let content = self.render_session_manager_view_content(window, has_background, cx);
@@ -71,6 +73,9 @@ impl CatalogView {
             })
             .text_color(rgb(theme.text))
             .child(self.render_session_manager_toolbar(window, has_background, cx))
+            .when(multi_select_active, |surface| {
+                surface.child(self.render_session_manager_batch_bar(has_background, cx))
+            })
             .child(div().flex_1().min_h(px(0.0)).min_w(px(0.0)).child(content))
             .when_some(status, |surface, status| {
                 surface.child(
@@ -132,24 +137,16 @@ impl CatalogView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let (selected_count, search_query) = {
+        let (multi_select_active, search_query) = {
             let manager = self.session_manager.read(cx);
-            (manager.selected_items.len(), manager.search_query.clone())
+            (
+                manager.is_multi_select_active(),
+                manager.search_query.clone(),
+            )
         };
-        let selected_tunnels = self
-            .session_manager
-            .read(cx)
-            .selected_items
-            .iter()
-            .map(|target| match target {
-                SessionManagerSelectionTarget::Tunnel(id) => Some(id.clone()),
-                _ => None,
-            })
-            .collect::<Option<Vec<_>>>();
         let viewport_width = f32::from(window.viewport_size().width);
         let show_primary_labels = viewport_width >= MANAGER_RESPONSIVE_SM;
         let show_secondary_labels = viewport_width >= MANAGER_RESPONSIVE_MD;
-        let workspace = cx.entity();
         div()
             .min_h(px(48.0))
             .flex()
@@ -231,82 +228,200 @@ impl CatalogView {
                         cx,
                     )),
             )
-            .when(selected_count > 0, |toolbar| {
-                toolbar.child(
-                    // Match Tauri's selected-action island: it must not live
-                    // inside the spacer, or GPUI can shrink the spacer to zero
-                    // and let selected buttons paint over later toolbar items.
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex_none()
-                                .px_1()
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .text_color(rgb(theme.text_muted))
-                                .child(selected_count_label(&self.i18n, selected_count)),
+            .child(
+                div()
+                    .flex_none()
+                    .border_l_1()
+                    .border_color(self.workspace_chrome_divider())
+                    .pl(px(8.0))
+                    .child(self.render_toolbar_button(
+                        LucideIcon::ListChecks,
+                        if multi_select_active {
+                            self.i18n.t("sessionManager.batch.done")
+                        } else {
+                            self.i18n.t("sessionManager.batch.select")
+                        },
+                        if multi_select_active {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        has_background,
+                        show_secondary_labels,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.toggle_session_multi_select_mode(cx);
+                            cx.stop_propagation();
+                        }),
+                    )),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_session_manager_batch_bar(
+        &self,
+        has_background: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let (selected_count, total_count, select_all_state, selected_tunnels) = {
+            let manager = self.session_manager.read(cx);
+            let total_targets = if !manager.all_selection_targets.is_empty() {
+                &manager.all_selection_targets
+            } else {
+                &manager.visible_selection_targets
+            };
+            let selected_tunnels = manager
+                .selected_items
+                .iter()
+                .map(|target| match target {
+                    SessionManagerSelectionTarget::Tunnel(id) => Some(id.clone()),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>();
+            (
+                manager.selected_items.len(),
+                total_targets.len(),
+                selection_checkbox_state(total_targets, &manager.selected_items),
+                selected_tunnels,
+            )
+        };
+        let has_selection = selected_count > 0;
+        let count_label = self
+            .i18n
+            .t("sessionManager.batch.selected_of_total")
+            .replace("{{selected}}", &selected_count.to_string())
+            .replace("{{total}}", &total_count.to_string());
+        let workspace = cx.entity();
+        div()
+            .min_h(px(36.0))
+            .px_3()
+            .py_1()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .border_b_1()
+            .border_color(self.workspace_chrome_divider())
+            .bg(if has_background {
+                rgba((theme.accent << 8) | 0x16)
+            } else {
+                rgba((theme.accent << 8) | 0x0f)
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        oxideterm_gpui_ui::checkbox_with_state(
+                            &self.tokens,
+                            "session-manager-batch-select-all",
+                            self.i18n.t("sessionManager.table.select_all"),
+                            select_all_state,
+                            oxideterm_gpui_ui::CheckboxOptions {
+                                disabled: total_count == 0,
+                                ..Default::default()
+                            },
                         )
-                        .when_some(
-                            selected_tunnels.filter(|ids| {
-                                ids.iter().any(|id| {
+                        .when(total_count > 0, |checkbox| {
+                            checkbox.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _event, _window, cx| {
+                                    this.toggle_select_all_sessions(cx);
+                                    cx.stop_propagation();
+                                }),
+                            )
+                        }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                            .text_color(rgb(theme.text_muted))
+                            .child(count_label),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .when_some(
+                        selected_tunnels.filter(|ids| {
+                            !ids.is_empty()
+                                && ids.iter().any(|id| {
                                     !self.ssh_tunnel_status(id).can_stop()
                                         && !self.is_tunnel_policy_disabled(id)
                                 })
-                            }),
-                            |actions, ids| {
-                                actions.child(self.render_session_manager_button(
-                                    LucideIcon::Play,
-                                    self.i18n.t("ssh_tunnel.start_selected"),
-                                    ButtonVariant::Ghost,
-                                    cx.listener(move |this, _event, window, cx| {
-                                        this.action(
-                                            CatalogAction::StartTunnels(ids.clone()),
-                                            Some(window),
-                                            cx,
-                                        );
-                                        cx.stop_propagation();
-                                    }),
-                                ))
-                            },
-                        )
-                        .child(select_anchor_probe(
-                            SelectAnchorId::SessionManagerBatchMove,
-                            self.render_session_manager_button(
-                                LucideIcon::FolderInput,
-                                self.i18n.t("sessionManager.batch.move_to_group"),
+                        }),
+                        |actions, ids| {
+                            actions.child(self.render_batch_action_button(
+                                LucideIcon::Play,
+                                self.i18n.t("ssh_tunnel.start_selected"),
                                 ButtonVariant::Ghost,
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.session_manager.update(cx, |manager, cx| {
-                                        manager.show_batch_move = !manager.show_batch_move;
-                                        cx.notify();
-                                    });
+                                false,
+                                cx.listener(move |this, _event, window, cx| {
+                                    this.action(
+                                        CatalogAction::StartTunnels(ids.clone()),
+                                        Some(window),
+                                        cx,
+                                    );
                                     cx.stop_propagation();
                                 }),
-                            )
-                            .flex_none(),
-                            move |anchor, _window, cx| {
-                                let _ = workspace.update(cx, |this, cx| {
-                                    this.update_select_anchor(anchor, cx);
+                            ))
+                        },
+                    )
+                    .child(select_anchor_probe(
+                        SelectAnchorId::SessionManagerBatchMove,
+                        self.render_batch_action_button(
+                            LucideIcon::FolderInput,
+                            self.i18n.t("sessionManager.batch.move_to_group"),
+                            ButtonVariant::Ghost,
+                            !has_selection,
+                            cx.listener(|this, _event, _window, cx| {
+                                this.session_manager.update(cx, |manager, cx| {
+                                    manager.show_batch_move = !manager.show_batch_move;
+                                    cx.notify();
                                 });
-                            },
-                        ))
-                        .child(
-                            self.render_session_manager_button(
-                                LucideIcon::Trash2,
-                                self.i18n.t("sessionManager.batch.delete"),
-                                ButtonVariant::Ghost,
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.action(CatalogAction::DeleteSelected, None, cx);
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .flex_none(),
-                        ),
-                )
-            })
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .flex_none(),
+                        move |anchor, _window, cx| {
+                            let _ = workspace.update(cx, |this, cx| {
+                                this.update_select_anchor(anchor, cx);
+                            });
+                        },
+                    ))
+                    .child(
+                        self.render_batch_action_button(
+                            LucideIcon::Trash2,
+                            self.i18n.t("sessionManager.batch.delete"),
+                            ButtonVariant::Destructive,
+                            !has_selection,
+                            cx.listener(|this, _event, _window, cx| {
+                                this.action(CatalogAction::DeleteSelected, None, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .flex_none(),
+                    )
+                    .child(
+                        self.render_batch_action_button(
+                            LucideIcon::X,
+                            self.i18n.t("sessionManager.batch.done"),
+                            ButtonVariant::Ghost,
+                            false,
+                            cx.listener(|this, _event, _window, cx| {
+                                this.exit_session_multi_select_mode(cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .flex_none(),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -586,11 +701,19 @@ impl CatalogView {
             return div().into_any_element();
         };
         let viewport = window.viewport_size();
+        let viewport_height = f32::from(viewport.height);
+        let below_y = f32::from(anchor.bounds.bottom()) + 4.0;
+        // Open upward when the trigger sits near the bottom edge (such as the sidebar footer).
+        let preferred_y = if below_y + MANAGER_BATCH_MOVE_MENU_HEIGHT > viewport_height - 8.0 {
+            f32::from(anchor.bounds.top()) - MANAGER_BATCH_MOVE_MENU_HEIGHT - 4.0
+        } else {
+            below_y
+        };
         let placement = catalog_menu_position(
             f32::from(anchor.bounds.left()),
-            f32::from(anchor.bounds.bottom()) + 4.0,
+            preferred_y,
             f32::from(viewport.width),
-            f32::from(viewport.height),
+            viewport_height,
             MANAGER_BATCH_MOVE_MENU_WIDTH,
             MANAGER_BATCH_MOVE_MENU_HEIGHT,
             8.0,
@@ -675,11 +798,24 @@ impl CatalogView {
         let has_background = self.environment.has_background;
         let items = std::mem::take(&mut self.environment.items);
         let body = self.render_session_manager_sidebar_tree(items, cx);
-        let row_action_menu = self.session_manager.read(cx).row_action_menu.clone();
-        let sort_menu_open = self.session_manager.read(cx).sidebar_sort_open;
-        // Operation output shares the tab's status field; mirror the compact
-        // sidebar footer chrome so status feedback matches Active Sessions.
-        let status = self.session_manager.read(cx).status.clone();
+        let (
+            row_action_menu,
+            sort_menu_open,
+            show_batch_move,
+            has_selection,
+            multi_select_active,
+            status,
+        ) = {
+            let manager = self.session_manager.read(cx);
+            (
+                manager.row_action_menu.clone(),
+                manager.sidebar_sort_open,
+                manager.show_batch_move,
+                !manager.selected_items.is_empty(),
+                manager.is_multi_select_active(),
+                manager.status.clone(),
+            )
+        };
         div()
             .relative()
             .flex_1()
@@ -687,23 +823,28 @@ impl CatalogView {
             .flex()
             .flex_col()
             .child(div().flex_1().min_h(px(0.0)).child(body))
-            .when_some(status, |surface, status| {
-                surface.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .h(px(32.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .px(px(self.tokens.spacing.three))
-                        .border_t_1()
-                        .border_color(self.workspace_chrome_divider())
-                        .bg(self.environment.sidebar_background)
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                        .text_color(rgb(theme.accent))
-                        .child(status),
-                )
+            .when(multi_select_active, |surface| {
+                surface.child(self.render_session_manager_sidebar_batch_bar(cx))
+            })
+            .when(!multi_select_active, |surface| {
+                surface.when_some(status, |surface, status| {
+                    surface.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .h(px(32.0))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .px(px(self.tokens.spacing.three))
+                            .border_t_1()
+                            .border_color(self.workspace_chrome_divider())
+                            .bg(self.environment.sidebar_background)
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(theme.accent))
+                            .child(status),
+                    )
+                })
             })
             .child(
                 div()
@@ -722,6 +863,14 @@ impl CatalogView {
                             cx,
                         ))
                     })
+                    .when(has_selection && show_batch_move, |this| {
+                        this.child(
+                            self.context_menu_backdrop(
+                                self.render_batch_move_popover(window, cx),
+                                cx,
+                            ),
+                        )
+                    })
                     .when_some(row_action_menu, |this, menu| {
                         this.child(self.context_menu_backdrop(
                             self.render_session_manager_row_action_menu(
@@ -737,25 +886,181 @@ impl CatalogView {
             .into_any_element()
     }
 
-    pub(super) fn render_session_manager_button(
+    #[cfg(not(target_family = "wasm"))]
+    fn render_session_manager_sidebar_batch_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.tokens.ui;
+        let (selected_count, total_count, select_all_state) = {
+            let manager = self.session_manager.read(cx);
+            let total_targets = if !manager.all_selection_targets.is_empty() {
+                &manager.all_selection_targets
+            } else {
+                &manager.visible_selection_targets
+            };
+            (
+                manager.selected_items.len(),
+                total_targets.len(),
+                selection_checkbox_state(total_targets, &manager.selected_items),
+            )
+        };
+        let has_selection = selected_count > 0;
+        let workspace = cx.entity();
+        let move_button = select_anchor_probe(
+            SelectAnchorId::SessionManagerBatchMove,
+            self.workspace_tooltip_icon_button(
+                LucideIcon::FolderInput,
+                14.0,
+                rgb(if has_selection {
+                    theme.text
+                } else {
+                    theme.text_muted
+                }),
+                IconButtonOptions {
+                    disabled: !has_selection,
+                    ..IconButtonOptions::opaque_toolbar(24.0, ButtonRadius::Sm)
+                },
+                self.i18n.t("sessionManager.batch.move_to_group"),
+                "sidebar-batch-move",
+                true,
+                cx.listener(|this, _event, _window, cx| {
+                    this.session_manager.update(cx, |manager, cx| {
+                        manager.show_batch_move = !manager.show_batch_move;
+                        cx.notify();
+                    });
+                    cx.stop_propagation();
+                }),
+                cx.entity(),
+            ),
+            move |anchor, _window, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.update_select_anchor(anchor, cx);
+                });
+            },
+        );
+        let delete_button = self.workspace_tooltip_icon_button(
+            LucideIcon::Trash2,
+            14.0,
+            rgb(if has_selection {
+                theme.error
+            } else {
+                theme.text_muted
+            }),
+            IconButtonOptions {
+                disabled: !has_selection,
+                hover_background: Some(rgba((theme.error << 8) | 0x1f)),
+                ..IconButtonOptions::opaque_toolbar(24.0, ButtonRadius::Sm)
+            },
+            self.i18n.t("sessionManager.batch.delete"),
+            "sidebar-batch-delete",
+            true,
+            cx.listener(|this, _event, _window, cx| {
+                this.action(CatalogAction::DeleteSelected, None, cx);
+                cx.stop_propagation();
+            }),
+            cx.entity(),
+        );
+        let done_button = self.workspace_tooltip_icon_button(
+            LucideIcon::X,
+            14.0,
+            rgb(theme.text_muted),
+            IconButtonOptions::opaque_toolbar(24.0, ButtonRadius::Sm),
+            self.i18n.t("sessionManager.batch.done"),
+            "sidebar-batch-done",
+            true,
+            cx.listener(|this, _event, _window, cx| {
+                this.exit_session_multi_select_mode(cx);
+                cx.stop_propagation();
+            }),
+            cx.entity(),
+        );
+        div()
+            .w_full()
+            .min_w_0()
+            .h(px(36.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .px(px(self.tokens.spacing.two))
+            .border_t_1()
+            .border_color(rgba((theme.accent << 8) | 0x4d))
+            .bg(self.environment.sidebar_background)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        oxideterm_gpui_ui::checkbox_with_state(
+                            &self.tokens,
+                            "session-manager-sidebar-select-all",
+                            String::new(),
+                            select_all_state,
+                            oxideterm_gpui_ui::CheckboxOptions {
+                                disabled: total_count == 0,
+                                ..Default::default()
+                            },
+                        )
+                        .when(total_count > 0, |checkbox| {
+                            checkbox.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _event, _window, cx| {
+                                    this.toggle_select_all_sessions(cx);
+                                    cx.stop_propagation();
+                                }),
+                            )
+                        }),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                            .text_color(rgb(theme.text))
+                            .child(selected_count_label(&self.i18n, selected_count)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(move_button)
+                    .child(delete_button)
+                    .child(done_button),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_batch_action_button(
         &self,
         icon: LucideIcon,
         label: String,
         variant: ButtonVariant,
+        disabled: bool,
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> gpui::Div {
         let theme = self.tokens.ui;
+        let icon_color = match variant {
+            ButtonVariant::Destructive => rgb(0xffffff),
+            ButtonVariant::Default => rgb(theme.bg),
+            _ => rgb(theme.text),
+        };
         self.workspace_toolbar_action_button(
             label,
-            Some(Self::render_lucide_icon(icon, 14.0, rgb(theme.text))),
+            Some(Self::render_lucide_icon(icon, 14.0, icon_color)),
             ToolbarButtonOptions {
                 button: ButtonOptions {
                     variant,
                     size: ButtonSize::Sm,
                     radius: ButtonRadius::Sm,
-                    disabled: false,
+                    disabled,
                 },
-                icon_position: ToolbarButtonIconPosition::Trailing,
+                icon_position: ToolbarButtonIconPosition::Leading,
                 ..ToolbarButtonOptions::default()
             },
             listener,

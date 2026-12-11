@@ -71,7 +71,10 @@
       "title": "Thao tác hàng loạt",
       "delete": "Xóa đã chọn",
       "move_to_group": "Chuyển vào nhóm",
-      "add_tags": "Thêm thẻ"
+      "add_tags": "Thêm thẻ",
+      "select": "Chọn",
+      "done": "Xong",
+      "selected_of_total": "Đã chọn {{selected}} / {{total}}"
     },
     "tags": {
       "add_tag": "Thêm thẻ...",

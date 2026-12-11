@@ -206,17 +206,17 @@ impl PortableCatalogView {
                     .update(cx, |s, cx| s.step_selection(key == "down", mods.shift, cx));
             }
             "a" if mods.control || mods.platform => {
-                self.manager.update(cx, |s, cx| {
-                    s.selected_items = s.visible_selection_targets.iter().cloned().collect();
-                    cx.notify();
-                });
+                self.manager
+                    .update(cx, SessionManagerState::select_all_sessions);
             }
             "delete" | "backspace" => self
                 .manager
                 .update(cx, SessionManagerState::request_selected_delete),
-            "escape" => self
-                .manager
-                .update(cx, SessionManagerState::clear_session_manager_selection),
+            "escape" => {
+                self.manager.update(cx, |state, cx| {
+                    state.exit_multi_select_mode(cx);
+                });
+            }
             "enter" if state.selected_items.len() == 1 => {
                 let target = self
                     .data
