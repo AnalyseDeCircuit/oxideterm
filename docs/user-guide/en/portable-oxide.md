@@ -81,3 +81,146 @@ oxideterm oxide import ./profile.oxide --strategy rename --password-env OXIDE_PA
 `validate` checks the file without decrypting it. Use `preview-import` (or `diff`) for its contents and conflicts. To apply a reviewed import, replace `--dry-run` with `--yes`. To include or restore portable secrets, pass `--include-portable-secrets` on export or `--import-portable-secrets` on import. Use `--password-env` or `--password-stdin` for the bundle password.
 
 `oxideterm portable status --json` shows the portable data directory and keystore status. The `portable` subcommands act on the keystore, not on `.oxide` files: `setup` creates the keystore, `change-password` changes its password, and `unlock` unlocks it only for the CLI process. Use `portable <subcommand> --help` for password input options.
+
+## `.oxide` Format Specification and Offline Unpacking
+
+For security reasons, OxideTerm does not provide a one-click plaintext dump of saved server passwords and private keys in the UI. However, `.oxide` is not a proprietary black box: its binary layout, cryptography, and schema are fully open source (see `crates/oxideterm-connections/src/oxide_file/`). With the encryption password you chose at export time, you can decrypt an archive offline at any time and convert connections, passwords, and embedded or managed private keys into any format you need.
+
+### Binary Layout
+
+Current archives use **Container v2** (legacy archives use **v1**). All integer fields are little-endian:
+
+| Offset | Size | Field | Description |
+|---|---|---|---|
+| `0` | `5` | `magic` | Literal ASCII bytes `OXIDE` (`4F 58 49 44 45`) |
+| `5` | `4` | `version` | `u32`: `2` for current archives, `1` for legacy |
+| `9` | `4` | `flags` | `u32`: low byte (`flags & 0xFF`) is the KDF version; bit 8 (`1 << 8`) is reserved for local-only files (`0` in archives) |
+| `13` | `4` | `metadata_length` | `u32`: `0` in v2 (metadata is encrypted with the payload); JSON metadata byte length in v1 |
+| `17` | `4` | `encrypted_data_length` | `u32`: plaintext length including the 1-byte purpose tag in v2; ciphertext length excluding the 16-byte tag in v1 |
+| `21` | `32` | `salt` | Random Argon2id salt |
+| `53` | `12` | `nonce` | Random ChaCha20-Poly1305 nonce |
+
+### Key Derivation and Encryption
+
+- **KDF**: `Argon2id` (`Version 0x13`, 32-byte key):
+  - `KDF_V1` (`kdf_version = 0` or `1`, current default): `memory_cost = 262144` KiB (256 MiB), `iterations = 4`, `parallelism = 4`
+  - `KDF_V2` (`kdf_version = 2`): `memory_cost = 524288` KiB (512 MiB), `iterations = 6`, `parallelism = 4`
+- **AEAD**: `ChaCha20-Poly1305` (16-byte authentication tag appended to the ciphertext):
+  - **v2**: `AAD` is the first 65 bytes (`header + salt + nonce`), and ciphertext+tag is `bytes[65..]`. Byte `0` of the decrypted plaintext is the document kind (`1` = Archive); the remaining bytes are a MessagePack (named maps) 2-element array `[metadata, payload]`.
+  - **v1**: `bytes[65 .. 65 + metadata_length]` is UTF-8 JSON metadata, `AAD` is empty, and the next `encrypted_data_length + 16` bytes decrypt directly to the MessagePack `payload`.
+
+### Key Payload Fields
+
+The decrypted `payload` holds all exported structured data:
+
+- `connections`: SSH connection profiles (`name`, `group`, `host`, `port`, `username`, `auth`, `proxy_chain`, `forwards`, `notes`, `tags`, `options`, etc.).
+- `ssh_login_credentials`: shared SSH login credentials referenced by `credential_id` when `auth.type == "shared"`.
+- `auth` (tagged by `type`):
+  - `"password"`: `password`, `empty_password`
+  - `"key"`: `key_path`, `passphrase`, `embedded_key` (Base64-encoded private key PEM for both embedded external keys and managed keys), `managed_key` (managed key metadata)
+  - `"certificate"`: same as `"key"`, plus `cert_path` and `embedded_cert` (Base64-encoded certificate)
+  - `"shared"` / `"agent"` / `"keyboard_interactive"` / `"kerberos_preferred"`
+- Optional sections according to export selections: `portable_secrets`, `app_settings_json`, `quick_commands_json`, `serial_profiles_json`, `container_profiles_json`, `telnet_profiles_json`, `mosh_profiles_json`, `et_profiles`, `standalone_sftp_profiles_json`, `remote_desktop_profiles_json`, `ble_profiles_json`, `plugin_settings`.
+
+### Reference Python Unpack Script
+
+> Warning: Decrypted output may contain plaintext passwords and private keys. Run this only on a trusted local machine, remove temporary plaintext files when done, and never sync them to cloud storage.
+
+Install dependencies:
+
+```sh
+pip install argon2-cffi cryptography msgpack
+```
+
+Reference script (supports both v2 and v1 `.oxide` archives and writes JSON to stdout):
+
+```python
+#!/usr/bin/env python3
+"""Decrypt an OxideTerm .oxide archive and print [metadata, payload] as JSON."""
+
+import base64
+import getpass
+import json
+import struct
+import sys
+from pathlib import Path
+
+from argon2.low_level import Type, hash_secret_raw
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+import msgpack
+
+MAGIC = b"OXIDE"
+HEADER_LEN = 21
+SALT_LEN = 32
+NONCE_LEN = 12
+TAG_LEN = 16
+PREFIX_LEN = HEADER_LEN + SALT_LEN + NONCE_LEN
+
+KDF_PARAMS = {
+    0: (262_144, 4, 4),
+    1: (262_144, 4, 4),
+    2: (524_288, 6, 4),
+}
+
+
+def decrypt_oxide(path: Path, password: str) -> tuple[dict, dict]:
+    data = path.read_bytes()
+    if len(data) < PREFIX_LEN + TAG_LEN or data[:5] != MAGIC:
+        raise ValueError("Not a valid .oxide file")
+
+    version, flags, meta_len, enc_len = struct.unpack("<IIII", data[5:HEADER_LEN])
+    kdf_ver = flags & 0xFF
+    if kdf_ver not in KDF_PARAMS:
+        raise ValueError(f"Unsupported KDF version: {kdf_ver}")
+
+    salt = data[HEADER_LEN : HEADER_LEN + SALT_LEN]
+    nonce = data[HEADER_LEN + SALT_LEN : PREFIX_LEN]
+    mem_cost, time_cost, parallelism = KDF_PARAMS[kdf_ver]
+    key = hash_secret_raw(
+        secret=password.encode("utf-8"),
+        salt=salt,
+        time_cost=time_cost,
+        memory_cost=mem_cost,
+        parallelism=parallelism,
+        hash_len=32,
+        type=Type.ID,
+    )
+    aead = ChaCha20Poly1305(key)
+
+    if version == 2:
+        if flags & ~0xFF:
+            raise ValueError("Expected a password-encrypted .oxide archive")
+        plaintext = aead.decrypt(nonce, data[PREFIX_LEN:], data[:PREFIX_LEN])
+        if not plaintext or plaintext[0] != 1:
+            raise ValueError("Unexpected .oxide document kind")
+        metadata, payload = msgpack.unpackb(plaintext[1:], raw=False)
+        return metadata, payload
+
+    if version == 1:
+        meta_end = PREFIX_LEN + meta_len
+        metadata = json.loads(data[PREFIX_LEN:meta_end].decode("utf-8"))
+        ct = data[meta_end : meta_end + enc_len + TAG_LEN]
+        plaintext = aead.decrypt(nonce, ct, None)
+        payload = msgpack.unpackb(plaintext, raw=False)
+        return metadata, payload
+
+    raise ValueError(f"Unsupported .oxide version: {version}")
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        print(f"Usage: {sys.argv[0]} <file.oxide>", file=sys.stderr)
+        sys.exit(2)
+    password = getpass.getpass("Archive password: ")
+    metadata, payload = decrypt_oxide(Path(sys.argv[1]), password)
+
+    # Example: embedded/managed SSH private keys in `auth["embedded_key"]` are Base64-encoded:
+    # pem_bytes = base64.b64decode(conn["auth"]["embedded_key"])
+    _ = base64
+    json.dump({"metadata": metadata, "payload": payload}, sys.stdout, ensure_ascii=False, indent=2)
+    print()
+
+
+if __name__ == "__main__":
+    main()
+```
