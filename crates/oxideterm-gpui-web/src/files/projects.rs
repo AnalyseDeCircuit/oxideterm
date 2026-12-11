@@ -8,7 +8,7 @@ pub(crate) struct Projects {
 }
 
 enum Source {
-    Node(String, Files),
+    Node(String, Files, crate::host::SshToolPolicy),
     Device(super::device::DeviceFolder),
 }
 
@@ -81,7 +81,7 @@ impl Projects {
 
     pub(crate) fn project_node(&self, tab: TabId) -> Option<&str> {
         match &self.tabs.get(&tab)?.source {
-            Source::Node(id, _) => Some(id),
+            Source::Node(id, ..) => Some(id),
             Source::Device(_) => None,
         }
     }
@@ -98,7 +98,8 @@ impl Projects {
 
     pub(crate) fn refresh_drive(&self, drive: &Files, cx: &mut App) {
         for p in self.tabs.values() {
-            if matches!(&p.source, Source::Node(_,f) if Rc::ptr_eq(f,drive)) {
+            if matches!(&p.source, Source::Node(_, f, policy) if policy.get().ide && Rc::ptr_eq(f,drive))
+            {
                 p.surface
                     .update(cx, |v, cx| v.refresh_project_tree_root(cx));
             }
@@ -192,6 +193,9 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_ide(node) {
+            return;
+        }
         let Some(files) = self.files.as_ref() else {
             return;
         };
@@ -199,7 +203,7 @@ impl Workspace {
             .projects
             .tabs
             .iter()
-            .find(|(_, p)| matches!(&p.source,Source::Node(n,_) if n==node))
+            .find(|(_, p)| matches!(&p.source, Source::Node(n, ..) if n == node))
         {
             if let Some(path) = path {
                 p.surface.update(cx, |s, cx| {
@@ -220,9 +224,10 @@ impl Workspace {
             .map_or(node, |r| &r.name)
             .to_owned();
         let id = self.layout.alloc_tab_id();
+        let policy = self.ssh_tool_policy(node);
         self.mount_project(
             id,
-            Source::Node(node.into(), drive),
+            Source::Node(node.into(), drive, policy),
             name,
             path.unwrap_or(REMOTE),
             w,
@@ -295,13 +300,15 @@ impl Workspace {
         let settings = runtime_settings(self.settings.read(cx).settings(cx));
         let surface = cx.new(|cx| {
             let host: Rc<dyn oxideterm_gpui_ide::portable::PortableIdeHost> = match &source {
-                Source::Node(_, drive) => Rc::new(MemoryFs::new(drive.clone())),
+                Source::Node(_, drive, policy) => {
+                    Rc::new(MemoryFs::for_ide(drive.clone(), policy.clone()))
+                }
                 Source::Device(folder) => Rc::new(folder.clone()),
             };
             let mut s = IdeSurface::new(host, self.tokens, source.labels(&self.i18n), settings, cx);
             s.set_mount(IdeSurfaceMount::MainWindow, cx);
             match &source {
-                Source::Node(node, _) => s.open_remote_folder_picker_for_node(node, path, cx),
+                Source::Node(node, ..) => s.open_remote_folder_picker_for_node(node, path, cx),
                 // The IDE uses this opaque project ID for buffer identity, never for SSH routing.
                 Source::Device(_) => {
                     s.open_remote_project(format!("device-folder:{}", id.0), path, cx)

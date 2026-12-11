@@ -270,7 +270,7 @@ fn edit_properties_preserves_transport_policy_and_terminal_overrides() {
         oxideterm_connections::ConnectionSftpOnConnectPolicy::Enabled
     );
     assert_eq!(
-        request.open_sftp_on_connect,
+        request.open_sftp_on_connect.sftp_on_connect,
         oxideterm_connections::ConnectionSftpOnConnectPolicy::Enabled
     );
     assert_eq!(form.terminal, saved_connection.options.terminal);

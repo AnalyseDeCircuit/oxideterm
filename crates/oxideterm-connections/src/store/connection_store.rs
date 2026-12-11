@@ -373,6 +373,9 @@ impl ConnectionStore {
             options.ssh_algorithms = request.ssh_algorithms;
             options.totp_credential_id = request.totp_credential_id;
             options.dedicated_new_terminal_connection = request.dedicated_new_terminal_connection;
+            if let Some(ssh_tools) = request.open_sftp_on_connect.ssh_tools() {
+                options.ssh_tools = ssh_tools;
+            }
             let policy = request
                 .open_sftp_on_connect
                 .policy_on_save(options.sftp_on_connect_policy());

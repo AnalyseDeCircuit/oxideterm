@@ -259,6 +259,7 @@ impl NodeSftpIdeFileSystem {
     }
 
     async fn acquire_sftp(&self, node_id: &NodeId) -> Result<SharedSftp, IdeFileError> {
+        check_node_ide_policy(&self.router, node_id).map_err(map_route_error)?;
         self.router
             .acquire_sftp(node_id)
             .await
@@ -266,6 +267,7 @@ impl NodeSftpIdeFileSystem {
     }
 
     async fn rebuild_sftp(&self, node_id: &NodeId) -> Result<SharedSftp, IdeFileError> {
+        check_node_ide_policy(&self.router, node_id).map_err(map_route_error)?;
         self.router
             .invalidate_and_reacquire_sftp(node_id)
             .await
@@ -574,6 +576,21 @@ fn remote_versions_conflict(expected: &SavedFileVersion, current: &SavedFileVers
     expected.modified_millis.is_some()
         && current.modified_millis.is_some()
         && expected.modified_millis != current.modified_millis
+}
+
+pub(crate) fn check_node_ide_policy(
+    router: &NodeRouter,
+    node_id: &NodeId,
+) -> Result<(), RouteError> {
+    if router
+        .available_node_ssh_tools(node_id)
+        .is_some_and(|tools| !tools.ide)
+    {
+        return Err(RouteError::CapabilityUnavailable(
+            "Remote IDE is disabled for this SSH node".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn map_route_error(error: RouteError) -> IdeFileError {

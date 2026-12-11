@@ -94,6 +94,9 @@ impl WorkspaceApp {
         let node_id = self
             .ai_node_for_tool_authority(tool_session_id, arguments, cx)
             .map_err(|_| "The forwarding node capability is no longer available.".to_string())?;
+        if !self.node_allows_port_forwarding(&node_id) {
+            return Err("Port forwarding is disabled for this SSH node".into());
+        }
         Ok(self.forwarding.read(cx).ai_snapshot_for_node(&node_id))
     }
 
@@ -130,6 +133,9 @@ impl WorkspaceApp {
         let node_id = self
             .ai_node_for_tool_authority(tool_session_id, arguments, cx)
             .map_err(|_| "The forwarding node capability is no longer available.".to_string())?;
+        if !self.node_allows_port_forwarding(&node_id) {
+            return Err("Port forwarding is disabled for this SSH node".into());
+        }
         if !self.node_is_ready_for_forwarding(&node_id) {
             return Err("The selected SSH node is not ready for forwarding.".to_string());
         }

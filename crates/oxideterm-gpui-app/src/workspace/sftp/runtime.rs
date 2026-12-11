@@ -66,6 +66,10 @@ impl WorkspaceApp {
     }
 
     fn bind_sftp_surface_lease(&mut self, surface: SftpSurfaceId, node_id: &NodeId) {
+        if !self.node_allows_sftp(node_id) {
+            self.sftp_surface_leases.remove(&surface);
+            return;
+        }
         if self.sftp_surface_leases.get(&surface).is_some_and(|lease| {
             &lease.node_id == node_id
                 && self.node_router.connection_id_for_node(node_id).as_deref()
@@ -90,6 +94,9 @@ impl WorkspaceApp {
         node_id: &NodeId,
         cx: &App,
     ) {
+        if !self.node_allows_sftp(node_id) {
+            return;
+        }
         // Background pages continue owning the route while another tab is focused.
         let tabs: Vec<_> = self
             .sftp_tab_nodes
@@ -111,6 +118,30 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn park_sftp_for_node(
+        &mut self,
+        node_id: &NodeId,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_embedded_sftp_for_node(node_id, cx);
+        self.sftp_surface_leases
+            .retain(|_, lease| &lease.node_id != node_id);
+        let tabs: Vec<_> = self
+            .sftp_tab_nodes
+            .iter()
+            .filter_map(|(tab, bound)| (bound == node_id).then_some(*tab))
+            .collect();
+        // Keep tab identity and transfer leases; retire only browsing state and pending loads.
+        let remote = SftpRemoteId::Node(node_id.clone());
+        for tab in tabs {
+            let surface = SftpSurfaceId::Tab(tab);
+            let _scope = self.enter_sftp_surface(surface);
+            self.sftp_view().update(cx, |sftp, cx| {
+                sftp.deactivate_view(surface, &remote, cx);
+            });
+        }
+    }
+
     pub(in crate::workspace::sftp) fn sftp_remote_backend(
         &self,
         remote_id: &SftpRemoteId,
@@ -127,6 +158,9 @@ impl WorkspaceApp {
                 .cloned()
                 .map(|runtime| SftpRemoteBackend::Container { runtime }),
             SftpRemoteId::Node(node_id) => {
+                if !self.node_allows_sftp(node_id) {
+                    return None;
+                }
                 let route = self.lease_sftp_route(node_id);
                 Some(SftpRemoteBackend::Node {
                     router: self.node_router.clone(),
@@ -470,7 +504,7 @@ impl WorkspaceApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_allows_session_tools(&node_id) {
+        if !self.node_allows_sftp(&node_id) {
             return;
         }
         match self.sftp_presentation_for_node(
@@ -517,7 +551,7 @@ impl WorkspaceApp {
         initial_remote_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_allows_session_tools(&node_id) {
+        if !self.node_allows_sftp(&node_id) {
             return;
         }
         let node_title = self
@@ -763,7 +797,7 @@ impl WorkspaceApp {
         remote_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_allows_session_tools(&node_id) {
+        if !self.node_allows_sftp(&node_id) {
             return;
         }
         let _scope = self.enter_sftp_surface(SftpSurfaceId::Sidebar);
@@ -841,7 +875,7 @@ impl WorkspaceApp {
             self.embedded_sftp_pinned,
             self.active_ssh_terminal_node_id(cx),
         )
-        .filter(|node| self.node_allows_session_tools(node))
+        .filter(|node| self.node_allows_sftp(node))
     }
 
     pub(in crate::workspace) fn embedded_sftp_sidebar_dialog_view<'a>(
@@ -944,6 +978,9 @@ impl WorkspaceApp {
         node_id: &NodeId,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_sftp(node_id) {
+            return;
+        }
         self.bind_sftp_surface_lease(SftpSurfaceId::Tab(tab_id), node_id);
         self.ensure_sftp_page(tab_id, cx);
         let _scope = self.enter_sftp_surface(SftpSurfaceId::Tab(tab_id));

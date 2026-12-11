@@ -186,6 +186,17 @@ impl WorkspaceApp {
         let tx = self.sftp_view().read(cx).worker_sender();
         let runtime = self.forwarding_runtime.clone();
         runtime.spawn(async move {
+            if !router
+                .available_node_ssh_tools(&node_id)
+                .is_some_and(|tools| tools.sftp)
+            {
+                let _ = tx.send(SftpWorkerResult::ResumeIncompleteTransferLoaded {
+                    remote_id: SftpRemoteId::Node(node_id),
+                    transfer_id,
+                    result: Err("SFTP is disabled for this SSH node".into()),
+                });
+                return;
+            }
             // Tauri's reconnect resume phase first best-effort opens SFTP for
             // each affected node, then resumes transfers even if that init
             // fails. Preserve that ordering so node runtime SFTP state is

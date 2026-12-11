@@ -117,6 +117,10 @@ impl Action {
         }
     }
 }
+use oxideterm_gpui_connections::form_model::ConnectionSshTools;
+
+pub(crate) type SshToolPolicy = std::rc::Rc<std::cell::Cell<ConnectionSshTools>>;
+
 pub struct Workspace {
     pub focus: FocusHandle,
     pub settings: Entity<PortableSettingsSurface>,
@@ -146,6 +150,7 @@ pub struct Workspace {
     pub catalog_data: PortableCatalogData,
     pub(crate) catalog_storage: connections::storage::CatalogStorage,
     pub(crate) profile_details: HashMap<String, connections::ProfileDetails>,
+    pub(crate) ssh_tool_policies: HashMap<String, SshToolPolicy>,
     pub(crate) imports: connections::ConnectionImports,
     pub form: Option<Entity<PortableConnectionFormView>>,
     pub form_close_generation: u64,
@@ -440,6 +445,7 @@ impl Workspace {
             segmented_motion: UserSegmentedControlMotionState::default(),
             popover_generation: 0,
             sessions: Default::default(),
+            ssh_tool_policies: Default::default(),
             paired_ble: None,
             ble_scan: None,
             ble_profiles,
@@ -782,6 +788,56 @@ impl Workspace {
         let title = node.map_or(label.clone(), |n| format!("{label} · {n}"));
         self.request_close(CloseTarget::Terminals { sessions, title }, w, cx);
     }
+    pub(crate) fn node_ssh_tools(&self, node: &str) -> ConnectionSshTools {
+        self.ssh_tool_policies
+            .get(node)
+            .map(|policy| policy.get())
+            .or_else(|| {
+                self.profile_details
+                    .get(node)
+                    .map(|profile| profile.ssh_tools)
+            })
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn ssh_tool_policy(&mut self, node: &str) -> SshToolPolicy {
+        let tools = self.node_ssh_tools(node);
+        self.ssh_tool_policies
+            .entry(node.into())
+            .or_insert_with(|| std::rc::Rc::new(std::cell::Cell::new(tools)))
+            .clone()
+    }
+
+    pub(crate) fn set_node_ssh_tools(
+        &mut self,
+        node: &str,
+        tools: ConnectionSshTools,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.ssh_tool_policy(node).replace(tools);
+        if previous.sftp != tools.sftp {
+            self.update_node_file_policy(node, tools.sftp, cx);
+        }
+    }
+
+    pub(crate) fn node_allows_sftp(&self, node: &str) -> bool {
+        node != "local" && !crate::ble::is_ble_node(node) && self.node_ssh_tools(node).sftp
+    }
+
+    pub(crate) fn node_allows_ide(&self, node: &str) -> bool {
+        node != "local" && !crate::ble::is_ble_node(node) && self.node_ssh_tools(node).ide
+    }
+
+    pub(crate) fn node_allows_port_forwarding(&self, node: &str) -> bool {
+        node != "local"
+            && !crate::ble::is_ble_node(node)
+            && self.node_ssh_tools(node).port_forwarding
+    }
+
+    pub(crate) fn node_allows_drill_down(&self, node: &str) -> bool {
+        node != "local" && !crate::ble::is_ble_node(node) && self.node_ssh_tools(node).drill_down
+    }
+
     pub(super) fn action_available(&self, action: Action, cx: &App) -> bool {
         use self::Action::*;
         match action {
@@ -796,10 +852,19 @@ impl Workspace {
             Sftp => {
                 self.demo
                     && (self.focused_tab().is_some_and(|t| t.kind == TabKind::Sftp)
-                        || self.focused_file_node(cx).is_some())
+                        && self
+                            .focused_tab()
+                            .is_some_and(|tab| self.sftp_tab_allowed(tab.id, cx))
+                        || self
+                            .focused_file_node(cx)
+                            .is_some_and(|node| self.node_allows_sftp(&node)))
             }
-            Ide => self.focused_file_node(cx).is_some(),
-            Forwards => self.focused_forward_node(cx).is_some(),
+            Ide => self
+                .focused_file_node(cx)
+                .is_some_and(|node| self.node_allows_ide(&node)),
+            Forwards => self
+                .focused_forward_node(cx)
+                .is_some_and(|node| self.node_allows_port_forwarding(&node)),
             Files => self.demo || crate::files::can_pick_directory(),
             ImportConnections | Catalog | NewConnection | Runtime | Topology | CloudSync
             | Knowledge | HostTool(_) | Quick => self.demo,

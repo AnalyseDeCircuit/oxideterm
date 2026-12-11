@@ -1161,6 +1161,44 @@ mod tests {
     }
 
     #[test]
+    fn ssh_tools_omit_defaults_and_deserialize_partial_settings() {
+        use crate::ConnectionSshTools;
+
+        let legacy: ConnectionOptions = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.ssh_tools.disabled_count(), 0);
+        assert!(
+            serde_json::to_value(&legacy)
+                .unwrap()
+                .get("ssh_tools")
+                .is_none()
+        );
+
+        let options: ConnectionOptions = serde_json::from_str(
+            r#"{"ssh_tools":{"sftp":false,"port_forwarding":false},"open_sftp_on_connect":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            options.ssh_tools,
+            ConnectionSshTools {
+                sftp: false,
+                ide: true,
+                port_forwarding: false,
+                drill_down: true,
+            }
+        );
+        assert_eq!(options.ssh_tools.disabled_count(), 2);
+        assert_eq!(
+            options.sftp_on_connect_policy(),
+            ConnectionSftpOnConnectPolicy::Enabled
+        );
+        assert!(!options.resolves_open_sftp_on_connect(true));
+        assert_eq!(
+            serde_json::to_value(options).unwrap()["ssh_tools"],
+            serde_json::json!({"sftp": false, "port_forwarding": false})
+        );
+    }
+
+    #[test]
     fn terminal_options_round_trip_without_changing_legacy_defaults() {
         let default_options = serde_json::to_value(ConnectionOptions::default()).unwrap();
         assert!(default_options.get("terminal").is_none());
@@ -3812,6 +3850,11 @@ mod tests {
             },
         };
         source_connection.options = ConnectionOptions {
+            ssh_tools: crate::ConnectionSshTools {
+                ide: false,
+                drill_down: false,
+                ..Default::default()
+            },
             totp_credential_id: None,
             connect_timeout_seconds: Some(180),
             keep_alive_interval: 37,
@@ -3858,6 +3901,14 @@ mod tests {
         assert_eq!(imported.color.as_deref(), Some("#123456"));
         assert_eq!(imported.icon.as_deref(), Some("server"));
         assert_eq!(imported.tags, vec!["prod", "critical"]);
+        assert_eq!(
+            imported.options.ssh_tools,
+            crate::ConnectionSshTools {
+                ide: false,
+                drill_down: false,
+                ..Default::default()
+            }
+        );
         assert_eq!(imported.options.connect_timeout_seconds, Some(180));
         assert_eq!(imported.options.keep_alive_interval, 37);
         assert!(imported.options.compression);

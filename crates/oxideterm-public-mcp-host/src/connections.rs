@@ -343,8 +343,20 @@ fn save_profile(
                     .map(|connection| connection.options.ssh_algorithms.clone())
                     .unwrap_or_default(),
                 dedicated_new_terminal_connection: profile.dedicated_new_terminal_connection,
-                open_sftp_on_connect: existing
-                    .is_some_and(|connection| connection.options.open_sftp_on_connect),
+                open_sftp_on_connect: oxideterm_connections::SshToolPreferences {
+                    sftp_on_connect: existing
+                        .is_some_and(|connection| connection.options.open_sftp_on_connect),
+                    ssh_tools: profile
+                        .ssh_tools
+                        .map(|tools| oxideterm_connections::ConnectionSshTools {
+                            sftp: tools.sftp,
+                            ide: tools.ide,
+                            port_forwarding: tools.port_forwarding,
+                            drill_down: tools.drill_down,
+                        })
+                        .or_else(|| existing.map(|connection| connection.options.ssh_tools))
+                        .unwrap_or_default(),
+                },
                 ssh_channel_strategy: match profile.ssh_channel_strategy {
                     PublicSshChannelStrategy::Multiplexed => SshChannelStrategy::Multiplexed,
                     PublicSshChannelStrategy::DedicatedPerConsumer => {
@@ -1266,6 +1278,12 @@ pub(super) fn ssh_connection_projection(
         "agent_forwarding_socket": connection.options.agent_forwarding_socket,
         "legacy_ssh_compatibility": connection.options.legacy_ssh_compatibility,
         "dedicated_new_terminal_connection": connection.options.dedicated_new_terminal_connection,
+        "sshTools": {
+            "sftp": connection.options.ssh_tools.sftp,
+            "ide": connection.options.ssh_tools.ide,
+            "port_forwarding": connection.options.ssh_tools.port_forwarding,
+            "drill_down": connection.options.ssh_tools.drill_down,
+        },
         "ssh_channel_strategy": match connection.options.ssh_channel_strategy {
             SshChannelStrategy::Multiplexed => "multiplexed",
             SshChannelStrategy::DedicatedPerConsumer => "dedicated_per_consumer",

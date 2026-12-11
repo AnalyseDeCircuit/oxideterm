@@ -52,14 +52,15 @@ pub use ssh_config_sync::{
     SshConfigSyncOutcome, SshConfigSyncService, sync_ssh_config_path_into_store,
 };
 pub use ssh_keys::{SshKeyInfo, list_available_ssh_keys};
+pub use store::SshToolPreferences;
 pub use store::{
     ApplySavedConnectionsSyncOutcome, ApplySavedConnectionsSyncSnapshotResult, AuthType,
     BLE_ATT_MTU_MAX, BLE_ATT_MTU_MIN, BleProfile, BleProfilesSyncSnapshot,
     CLEARED_PROFILE_CREDENTIAL_KIND, CONFIG_VERSION, ConnectionCredentialSlot, ConnectionInfo,
-    ConnectionOptions, ConnectionSftpOnConnectPolicy, ConnectionStore, ConnectionStoreCheckpoint,
-    ConnectionStoreData, ConnectionTerminalBackspaceSequence, ConnectionTerminalBellPolicy,
-    ConnectionTerminalDeleteSequence, ConnectionTerminalEncoding, ConnectionTerminalOptions,
-    ConnectionTerminalSessionLogPolicy, ConnectionX11ForwardingMode,
+    ConnectionOptions, ConnectionSftpOnConnectPolicy, ConnectionSshTools, ConnectionStore,
+    ConnectionStoreCheckpoint, ConnectionStoreData, ConnectionTerminalBackspaceSequence,
+    ConnectionTerminalBellPolicy, ConnectionTerminalDeleteSequence, ConnectionTerminalEncoding,
+    ConnectionTerminalOptions, ConnectionTerminalSessionLogPolicy, ConnectionX11ForwardingMode,
     ConnectionX11ForwardingOptions, ContainerProfile, ContainerProfilesSyncSnapshot,
     CredentialOwner, CredentialSlot, CredentialSyncSelection, CredentialTarget,
     DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS, DEFAULT_SSH_KEEP_ALIVE_COUNT_MAX,

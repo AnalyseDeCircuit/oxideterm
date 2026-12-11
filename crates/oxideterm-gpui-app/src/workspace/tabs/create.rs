@@ -1271,12 +1271,12 @@ impl WorkspaceApp {
         ctrl_override: bool,
     ) -> bool {
         let global = self.settings_store.settings().sftp.auto_open_on_connect;
-        ctrl_override
-            || saved_connection_id
-                .and_then(|id| self.connection_store.get(id))
-                .map_or(global, |connection| {
-                    connection.options.resolves_open_sftp_on_connect(global)
-                })
+        saved_connection_id
+            .and_then(|id| self.connection_store.get(id))
+            .map_or(ctrl_override || global, |connection| {
+                connection.options.ssh_tools.sftp
+                    && (ctrl_override || connection.options.resolves_open_sftp_on_connect(global))
+            })
     }
 
     pub(in crate::workspace) fn open_or_create_saved_ssh_terminal_tab(
@@ -1318,6 +1318,7 @@ impl WorkspaceApp {
             &config,
         ) {
             self.associate_existing_node_with_saved_connection(&node_id, &saved_connection_id);
+            self.sync_saved_ssh_tools(cx);
             self.arm_saved_auth_save(&node_id, auth_save_target.take());
             if let Some(node) = self.ssh_nodes.get_mut(&node_id) {
                 node.terminal_options = saved_terminal_options.clone();
@@ -1422,6 +1423,7 @@ impl WorkspaceApp {
                     &existing_node_id,
                     &saved_connection_id,
                 );
+                self.sync_saved_ssh_tools(cx);
                 if let Some(node) = self.ssh_nodes.get_mut(&existing_node_id) {
                     node.terminal_options = saved_terminal_options.clone();
                     node.dedicated_new_terminal_connection =
@@ -1546,6 +1548,8 @@ impl WorkspaceApp {
                 .node_metadata(node_id)
                 .is_some_and(|snapshot| {
                     snapshot.origin.saved_connection_id() != Some(saved_connection_id.as_str())
+                        && snapshot.origin.ssh_tools_profile_id()
+                            != Some(saved_connection_id.as_str())
                 });
         if attached || runtime_origin_needs_owner {
             // This is an explicit saved-connection open that reaches an
@@ -2285,7 +2289,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !open_sftp_on_connect {
+        if !open_sftp_on_connect || !self.node_allows_sftp(node_id) {
             return;
         }
         let terminal_tab_id = self
@@ -2429,6 +2433,7 @@ impl WorkspaceApp {
         });
         if let Some(saved_connection_id) = saved_connection_id.as_deref() {
             self.associate_existing_node_with_saved_connection(&node_id, saved_connection_id);
+            self.sync_saved_ssh_tools(cx);
         }
         if self.node_is_ready_for_terminal(&node_id) {
             self.create_initial_ssh_terminal_tab_for_existing_node(
@@ -2470,6 +2475,7 @@ impl WorkspaceApp {
                         .map(|node| node.terminal_options.clone())
                         .unwrap_or_default();
                     SshConnectionIntent::Connect(SshTerminalConnectionOptions {
+                        ssh_tools: self.node_ssh_tools(&node_id),
                         origin,
                         terminal: terminal_options,
                         dedicated_new_terminal_connection: self

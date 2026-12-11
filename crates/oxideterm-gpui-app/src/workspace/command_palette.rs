@@ -1201,7 +1201,7 @@ impl WorkspaceApp {
                     .embedded_sftp_node_id
                     .as_ref()
                     .or(self.active_ssh_node_id.as_ref())
-                    .is_some_and(|node| !self.node_allows_session_tools(node)),
+                    .is_some_and(|node| !self.node_allows_sftp(node)),
             action: spec.action,
         }
     }

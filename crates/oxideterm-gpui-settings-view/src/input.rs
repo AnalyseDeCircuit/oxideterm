@@ -40,6 +40,7 @@ impl SettingsWorkspaceEntity {
         use oxideterm_settings_model::SettingsSectionId;
         match result.section {
             SettingsSectionId::AppearanceBackground => {
+                self.background_layout_expanded = Some(true);
                 self.background_effects_expanded = Some(true);
                 self.background_interactions_expanded = Some(true);
             }

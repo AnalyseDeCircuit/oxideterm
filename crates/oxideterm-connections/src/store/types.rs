@@ -405,8 +405,46 @@ impl SshAlgorithmPreferences {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ConnectionSshTools {
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub sftp: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub ide: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub port_forwarding: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub drill_down: bool,
+}
+
+impl Default for ConnectionSshTools {
+    fn default() -> Self {
+        Self {
+            sftp: true,
+            ide: true,
+            port_forwarding: true,
+            drill_down: true,
+        }
+    }
+}
+
+impl ConnectionSshTools {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn disabled_count(&self) -> usize {
+        [self.sftp, self.ide, self.port_forwarding, self.drill_down]
+            .into_iter()
+            .filter(|enabled| !enabled)
+            .count()
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ConnectionOptions {
+    #[serde(default, skip_serializing_if = "ConnectionSshTools::is_default")]
+    pub ssh_tools: ConnectionSshTools,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub totp_credential_id: Option<String>,
     /// Overrides the SSH TCP and protocol-handshake timeout for this host.
@@ -526,7 +564,7 @@ impl ConnectionOptions {
     }
 
     pub fn resolves_open_sftp_on_connect(&self, global_default: bool) -> bool {
-        self.sftp_on_connect_policy().resolve(global_default)
+        self.ssh_tools.sftp && self.sftp_on_connect_policy().resolve(global_default)
     }
 
     pub fn effective_connect_timeout_seconds(&self) -> u64 {
@@ -2910,10 +2948,22 @@ pub struct SaveConnectionRequest<Sftp = bool> {
     pub terminal: ConnectionTerminalOptions,
 }
 
-pub type SaveConnectionWithSftpPolicy = SaveConnectionRequest<ConnectionSftpOnConnectPolicy>;
+pub type SaveConnectionWithSftpPolicy =
+    SaveConnectionRequest<SshToolPreferences<ConnectionSftpOnConnectPolicy>>;
+
+/// Carries explicit SSH tool preferences without changing legacy request literals.
+#[derive(Clone, Debug)]
+pub struct SshToolPreferences<Sftp> {
+    pub sftp_on_connect: Sftp,
+    pub ssh_tools: ConnectionSshTools,
+}
 
 /// Legacy editors only know the enable flag; editing another field must preserve Never.
 pub trait SftpOnConnectUpdate {
+    fn ssh_tools(&self) -> Option<ConnectionSshTools> {
+        None
+    }
+
     fn policy_on_save(
         self,
         existing: ConnectionSftpOnConnectPolicy,
@@ -2935,6 +2985,19 @@ impl SftpOnConnectUpdate for bool {
 impl SftpOnConnectUpdate for ConnectionSftpOnConnectPolicy {
     fn policy_on_save(self, _existing: Self) -> Self {
         self
+    }
+}
+
+impl<Sftp: SftpOnConnectUpdate> SftpOnConnectUpdate for SshToolPreferences<Sftp> {
+    fn ssh_tools(&self) -> Option<ConnectionSshTools> {
+        Some(self.ssh_tools)
+    }
+
+    fn policy_on_save(
+        self,
+        existing: ConnectionSftpOnConnectPolicy,
+    ) -> ConnectionSftpOnConnectPolicy {
+        self.sftp_on_connect.policy_on_save(existing)
     }
 }
 

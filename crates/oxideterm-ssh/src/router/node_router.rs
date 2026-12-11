@@ -117,6 +117,28 @@ impl NodeRouter {
         self.runtime.metadata_snapshot(node_id)
     }
 
+    pub fn node_ssh_tools(
+        &self,
+        node_id: &NodeId,
+    ) -> Option<oxideterm_connections::ConnectionSshTools> {
+        self.runtime.ssh_tools(node_id)
+    }
+
+    pub fn available_node_ssh_tools(
+        &self,
+        node_id: &NodeId,
+    ) -> Option<oxideterm_connections::ConnectionSshTools> {
+        self.runtime.available_ssh_tools(node_id)
+    }
+
+    pub fn update_node_ssh_tools(
+        &self,
+        node_id: &NodeId,
+        tools: oxideterm_connections::ConnectionSshTools,
+    ) -> bool {
+        self.runtime.update_node_ssh_tools(node_id, tools)
+    }
+
     /// Returns the secret-bearing runtime snapshot only to explicit connection actions.
     pub fn node_runtime_snapshot(&self, node_id: &NodeId) -> Option<NodeRuntimeSnapshot> {
         self.runtime.snapshot(node_id)
@@ -185,8 +207,11 @@ impl NodeRouter {
         &self,
         parent_id: NodeId,
         config: SshConfig,
+        saved_connection_id: Option<String>,
+        saved_prefix_count: usize,
     ) -> Result<NodeId, RouteError> {
-        self.runtime.drill_down(parent_id, config)
+        self.runtime
+            .drill_down(parent_id, config, saved_connection_id, saved_prefix_count)
     }
 
     pub fn expand_temporary_chain(

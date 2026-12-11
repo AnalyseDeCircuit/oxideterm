@@ -9,10 +9,16 @@ impl WorkspaceApp {
         include_items: bool,
         cx: &App,
     ) -> CatalogEnvironment {
+        let saved_tunnels = self.saved_ssh_tunnels();
+        let disabled_tunnels = saved_tunnels
+            .iter()
+            .filter(|rule| self.ssh_tunnel_policy_disabled(rule))
+            .map(|rule| rule.id.clone())
+            .collect();
         let catalog = CatalogEnvironment::from_store(
             self.connections.session_manager.read(cx),
             &self.connection_store,
-            self.saved_ssh_tunnels(),
+            saved_tunnels,
             include_items,
         );
         let tunnel_status = catalog
@@ -35,6 +41,7 @@ impl WorkspaceApp {
         }
         CatalogEnvironment {
             tunnel_status,
+            disabled_tunnels,
             horizontal_chrome_width,
             chrome_divider: self.workspace_chrome_divider(),
             has_background: self.background_surface_active("session_manager"),

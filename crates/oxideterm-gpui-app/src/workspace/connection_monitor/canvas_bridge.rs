@@ -101,17 +101,28 @@ impl WorkspaceApp {
         let mut nodes = base_snapshot.nodes;
         let mut edges = base_snapshot.edges;
         let mut host_meta = HashMap::new();
-        let mut session_tools = HashSet::new();
+        let ssh_tools = self
+            .node_router
+            .node_metadata_snapshots()
+            .into_iter()
+            .filter_map(|node| {
+                let tools = self.node_router.available_node_ssh_tools(&node.id)?;
+                Some((
+                    node.id.0,
+                    oxideterm_gpui_host_tools::CanvasNodeTools {
+                        sftp: tools.sftp,
+                        ide: tools.ide,
+                        port_forwarding: tools.port_forwarding,
+                        drill_down: tools.drill_down,
+                    },
+                ))
+            })
+            .collect();
         let mut total_bytes_sent = 0_u64;
         let mut total_bytes_received = 0_u64;
 
         for node in &nodes {
             let node_id = self.node_router.node_id_for_connection(&node.connection_id);
-            if let Some(id) = node_id.as_ref()
-                && self.node_allows_session_tools(id)
-            {
-                session_tools.insert(id.0.clone());
-            }
             let display_name = node_id
                 .as_ref()
                 .and_then(|id| self.ssh_nodes.get(id))
@@ -238,7 +249,7 @@ impl WorkspaceApp {
         Some(CanvasTopologyFrame {
             snapshot: ConnectionTopologySnapshot::new(nodes, edges),
             host_meta,
-            session_tools,
+            ssh_tools,
             pool_entries,
             telemetry,
         })

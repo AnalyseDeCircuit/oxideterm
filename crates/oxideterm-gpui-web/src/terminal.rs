@@ -168,14 +168,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let width_mode = self.profile_details.get(&node).and_then(|p| p.width_mode);
-        self.open_terminal(node, split, open_sftp, width_mode, w, cx);
+        self.open_ssh_terminal(node, split, open_sftp, None, width_mode, w, cx);
     }
 
-    pub(crate) fn open_terminal(
+    pub(crate) fn open_ssh_terminal(
         &mut self,
         node: String,
         split: Option<SplitDirection>,
         open_sftp: Option<bool>,
+        tools: Option<oxideterm_gpui_connections::form_model::ConnectionSshTools>,
         width_mode: Option<CharacterWidthMode>,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -194,6 +195,12 @@ impl Workspace {
             return;
         }
         let is_local = node == "local";
+        // Saved profiles retain their live policy until edits are actually persisted.
+        if !is_local && !self.profile_details.contains_key(&node) {
+            if let Some(tools) = tools {
+                self.set_node_ssh_tools(&node, tools, cx);
+            }
+        }
         let kind = if is_local {
             TabKind::LocalTerminal
         } else {
@@ -308,7 +315,7 @@ impl Workspace {
         );
         self.sync_active_scope(cx);
         let sftp_node = (self.demo
-            && !is_local
+            && self.node_allows_sftp(&node)
             && open_sftp.unwrap_or_else(|| {
                 self.profile_details
                     .get(&node)

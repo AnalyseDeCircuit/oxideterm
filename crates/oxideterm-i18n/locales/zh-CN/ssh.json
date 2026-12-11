@@ -226,7 +226,16 @@
       "open_sftp_on_connect_inherit": "跟随全局设置",
       "open_sftp_on_connect_always": "始终打开",
       "open_sftp_on_connect_never": "从不打开",
-      "open_sftp_on_connect_hint": "为此连接打开终端时同时打开 SFTP 浏览器。按住 Ctrl 点击“连接”或“新建终端”可仅对本次强制打开。"
+      "open_sftp_on_connect_hint": "为此连接打开终端时同时打开 SFTP 浏览器。按住 Ctrl 点击“连接”或“新建终端”可仅对本次强制打开。",
+      "tool_sftp": "启用 SFTP 文件管理",
+      "tool_sftp_hint": "允许为此主机打开 SFTP 面板、侧边栏文件浏览器以及拖拽传文件。不影响远程 IDE 或终端内部能力。",
+      "tool_ide": "启用远程 IDE",
+      "tool_ide_hint": "允许为此主机打开内置远程代码编辑器。",
+      "tool_port_forwarding": "启用端口转发",
+      "tool_port_forwarding_hint": "允许为此主机管理端口转发规则与已保存的 SSH 隧道。不影响跳板机链路与远程桌面隧道。",
+      "tool_drill_down": "允许钻入下一跳",
+      "tool_drill_down_hint": "允许从该活跃节点交互式钻入下一跳主机。不影响其他连接中已配置的静态跳板链。",
+      "ssh_tools_disabled_count": "已禁用 {{count}} 项工具"
     },
     "auth": {
       "password": "密码",

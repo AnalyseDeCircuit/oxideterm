@@ -99,7 +99,8 @@ impl WorkspaceApp {
                     return;
                 }
                 let _scope = workspace.enter_sftp_surface(surface);
-                if workspace.visible_sftp_node_id(cx).as_ref() != Some(&node_id)
+                if !workspace.node_allows_sftp(&node_id)
+                    || workspace.visible_sftp_node_id(cx).as_ref() != Some(&node_id)
                     || workspace.sftp_view().read(cx).view_generation != generation
                     || workspace.sftp_view().read(cx).remote_path != remote_path
                 {
@@ -159,6 +160,9 @@ impl WorkspaceApp {
         };
         let pending_transfers = build_sftp_pending_uploads(&paths);
         if pending_transfers.is_empty() {
+            return;
+        }
+        if !self.node_allows_sftp(&node) {
             return;
         }
         let remote_id = SftpRemoteId::Node(node);
@@ -306,6 +310,9 @@ impl WorkspaceApp {
                     .map(|connection| connection.connection_id().to_string()),
             }
         };
+        if !self.node_allows_sftp(&node_id) {
+            return;
+        }
         let remote_id = SftpRemoteId::Node(node_id);
         let Some(backend) = self.sftp_remote_backend(&remote_id) else {
             self.push_sftp_toast(

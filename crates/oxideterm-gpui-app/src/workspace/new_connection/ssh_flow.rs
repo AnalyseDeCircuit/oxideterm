@@ -155,6 +155,9 @@ impl WorkspaceApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_drill_down(&parent_node_id) {
+            return;
+        }
         let parent_ready = self
             .node_router
             .node_metadata(&parent_node_id)

@@ -1230,7 +1230,10 @@ impl WorkspaceApp {
             ui_nodes.push((
                 node.id.clone(),
                 WorkspaceSshNode::new(
-                    node.origin.saved_connection_id().map(str::to_string),
+                    node.origin
+                        .saved_connection_id()
+                        .or_else(|| node.origin.ssh_tools_profile_id())
+                        .map(str::to_string),
                     &node.config,
                     title,
                     Vec::new(),
@@ -1286,22 +1289,25 @@ pub(in crate::workspace) fn saved_tree_node_title(
     username: &str,
     host: &str,
 ) -> String {
-    let title = origin.saved_connection_id().and_then(|id| {
-        let connection = store.get(id)?;
-        if let NodeOrigin::ManualPreset { hop_index, .. } = origin {
-            // The saved id owns the whole route; it is not the identity of each hop.
-            if !connection.proxy_chain.is_empty() {
-                if (*hop_index as usize) < connection.proxy_chain.len() {
-                    return None;
+    let title = origin
+        .saved_connection_id()
+        .or_else(|| origin.ssh_tools_profile_id())
+        .and_then(|id| {
+            let connection = store.get(id)?;
+            if let NodeOrigin::ManualPreset { hop_index, .. } = origin {
+                // The saved id owns the whole route; it is not the identity of each hop.
+                if !connection.proxy_chain.is_empty() {
+                    if (*hop_index as usize) < connection.proxy_chain.len() {
+                        return None;
+                    }
+                } else if *hop_index == 0
+                    && let Some(jump_id) = connection.options.jump_host.as_deref()
+                {
+                    return store.get(jump_id).map(|jump| jump.name.as_str());
                 }
-            } else if *hop_index == 0
-                && let Some(jump_id) = connection.options.jump_host.as_deref()
-            {
-                return store.get(jump_id).map(|jump| jump.name.as_str());
             }
-        }
-        Some(connection.name.as_str())
-    });
+            Some(connection.name.as_str())
+        });
     title.map_or_else(
         || format!("{username}@{host}"),
         new_connection::ssh_connection_display_title,
@@ -1378,6 +1384,28 @@ pub(in crate::workspace) fn saved_origin_config(
                 store, settings, connection, *hop_index,
             )?;
             *is_target = target;
+            Some(config)
+        }
+        NodeOrigin::DrillDown {
+            saved_connection_id: Some(id),
+            saved_prefix_count,
+            ..
+        } => {
+            let connection = store.get(id)?;
+            let mut config = oxideterm_session_adapter::ssh_config_from_saved_connection(
+                store, settings, connection,
+            )?;
+            let prefix_count = saved_prefix_count.unwrap_or_default();
+            if prefix_count > 0 {
+                let chain = config
+                    .proxy_chain
+                    .as_mut()
+                    .filter(|chain| chain.len() >= prefix_count)?;
+                chain.drain(..prefix_count);
+                if chain.is_empty() {
+                    config.proxy_chain = None;
+                }
+            }
             Some(config)
         }
         NodeOrigin::AutoRoute { .. } | NodeOrigin::DrillDown { .. } | NodeOrigin::Direct => None,

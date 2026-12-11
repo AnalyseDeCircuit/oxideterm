@@ -122,6 +122,12 @@ fn algorithm_preferences_key_suffix(preferences: &SshAlgorithmPreferences) -> St
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SshConfig {
+    // Companion tools belong to the logical node, not the shared transport.
+    #[serde(
+        default,
+        skip_serializing_if = "oxideterm_connections::ConnectionSshTools::is_default"
+    )]
+    pub ssh_tools: oxideterm_connections::ConnectionSshTools,
     #[serde(skip)]
     pub discovery_origin: Option<oxideterm_discovery::DiscoveryOrigin>,
     /// Resolves the explicitly bound credential at authentication time.
@@ -694,6 +700,7 @@ impl AuthMethod {
 impl Default for SshConfig {
     fn default() -> Self {
         Self {
+            ssh_tools: Default::default(),
             discovery_origin: None,
             totp: None,
             host: String::new(),

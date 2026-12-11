@@ -349,6 +349,7 @@ impl WorkspaceApp {
         }
         if let Some(next_connections) = next_connections {
             self.connection_store = next_connections;
+            self.sync_saved_ssh_tools(cx);
         }
         let settings = self.settings_store.settings().clone();
         if !change.connections && settings == previous_settings {

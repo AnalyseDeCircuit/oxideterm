@@ -1850,7 +1850,9 @@ impl Workspace {
                         .is_some_and(|p| p.read(cx).target.id == group.node_id),
                     false,
                     cx.listener(move |h, _, _, cx| {
-                        h.open_node_sftp(&sftp_node, cx);
+                        if h.node_allows_sftp(&sftp_node) {
+                            h.open_node_sftp(&sftp_node, cx);
+                        }
                         cx.stop_propagation();
                     }),
                 ),
@@ -1868,7 +1870,9 @@ impl Workspace {
                         == Some(group.node_id.as_str()),
                     false,
                     cx.listener(move |h, _, w, cx| {
-                        h.open_node_ide(&ide_node, w, cx);
+                        if h.node_allows_ide(&ide_node) {
+                            h.open_node_ide(&ide_node, w, cx);
+                        }
                         cx.stop_propagation();
                     }),
                 ),
@@ -1886,7 +1890,9 @@ impl Workspace {
                         == Some(group.node_id.as_str()),
                     false,
                     cx.listener(move |h, _, _, cx| {
-                        h.open_node_forwards(&forward_node, cx);
+                        if h.node_allows_port_forwarding(&forward_node) {
+                            h.open_node_forwards(&forward_node, cx);
+                        }
                         cx.stop_propagation();
                     }),
                 ),

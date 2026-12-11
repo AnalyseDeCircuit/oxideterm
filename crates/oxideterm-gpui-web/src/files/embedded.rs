@@ -36,6 +36,9 @@ impl Workspace {
     }
 
     pub(super) fn file_terminal(&self, node: &str) -> Option<(TerminalSessionId, &str)> {
+        if !self.node_allows_sftp(node) {
+            return None;
+        }
         let id = self
             .active_session()
             .filter(|id| self.sessions.get(id).is_some_and(|s| s.node == node))
@@ -108,6 +111,9 @@ impl Workspace {
         path: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_sftp(node) {
+            return;
+        }
         let Some(files) = &self.files else { return };
         let existing = files
             .sftp_pages
@@ -144,6 +150,9 @@ impl Workspace {
         path: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if !self.node_allows_sftp(node) {
+            return;
+        }
         self.open_sftp_target(
             SftpTarget {
                 id: node.into(),
@@ -208,6 +217,9 @@ impl Workspace {
     }
 
     fn open_files_sidebar(&mut self, node: &str, cx: &mut Context<Self>) {
+        if !self.node_allows_sftp(node) {
+            return;
+        }
         let pinned = self.focused_ssh_node() != Some(node);
         let Some(files) = &mut self.files else { return };
         files.embedded.opened = Some(node.into());
@@ -227,6 +239,9 @@ impl Workspace {
     }
 
     pub(super) fn pin_files_sidebar(&mut self, node: &str, cx: &mut Context<Self>) {
+        if !self.node_allows_sftp(node) {
+            return;
+        }
         if let Some(files) = &mut self.files {
             files.embedded.pinned = !files.embedded.pinned;
             files.embedded.opened = Some(node.into());
@@ -264,6 +279,41 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn update_node_file_policy(
+        &mut self,
+        node: &str,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(files) = &mut self.files else {
+            return;
+        };
+        if !enabled && files.embedded.opened.as_deref() == Some(node) {
+            files.embedded.opened = None;
+            files.embedded.pinned = false;
+            files.embedded.drag = None;
+        }
+        if !enabled
+            && files
+                .embedded
+                .requested
+                .as_ref()
+                .is_some_and(|(requested, _)| requested == node)
+        {
+            files.embedded.requested = None;
+        }
+        for page in files
+            .sftp_pages
+            .values()
+            .chain(files.embedded.views.values())
+        {
+            let target = &page.read(cx).target;
+            if target.profile.is_none() && target.id == node {
+                page.update(cx, |browser, cx| browser.update_policy(cx));
+            }
+        }
+    }
+
     pub(crate) fn embedded_files(&mut self, cx: &mut Context<Self>) -> Option<Entity<Browser>> {
         let opened = self.files.as_ref()?.embedded.opened.clone()?;
         let pinned = self.files.as_ref()?.embedded.pinned;
@@ -271,6 +321,9 @@ impl Workspace {
         let focused_node = self.focused_ssh_node();
         let target =
             oxideterm_gpui_sftp::sidebar_sftp_target(Some(&opened.as_str()), pinned, focused_node);
+        if !self.node_allows_sftp(target.unwrap_or(&opened)) {
+            return None;
+        }
         let focus = self
             .active_session()
             .filter(|_| target.is_some() && target == focused_node);
@@ -283,6 +336,7 @@ impl Workspace {
             follow_terminal_directory: settings.sftp.follow_terminal_directory,
         };
         let node = target.unwrap_or(&opened).to_owned();
+        let policy = self.ssh_tool_policy(&node);
         let f = self.files.as_mut()?;
         let follow = frame.has_target
             && !active_tab
@@ -307,6 +361,7 @@ impl Workspace {
                         id: node.clone(),
                         profile: None,
                     },
+                    Some(policy),
                     SftpSurfaceId::Sidebar,
                     title,
                     self.tokens,
@@ -372,7 +427,8 @@ impl Workspace {
     }
 
     pub(crate) fn shows_files_for_node(&self, node: &str, cx: &App) -> bool {
-        if !self.files_navigator_visible(cx)
+        if !self.node_allows_sftp(node)
+            || !self.files_navigator_visible(cx)
             || self.focused_tab().is_some_and(|t| t.kind == TabKind::Sftp)
         {
             return false;

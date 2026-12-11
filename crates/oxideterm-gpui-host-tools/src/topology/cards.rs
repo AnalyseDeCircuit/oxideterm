@@ -491,7 +491,8 @@ pub fn render_host_matrix_card(
     hovered: bool,
     hovered_forward_id: Option<&str>,
     dimmed: bool,
-    node_allows_session_tools: bool,
+    node_tools: crate::CanvasNodeTools,
+    ssh_tools: &std::collections::HashMap<String, crate::CanvasNodeTools>,
     mono_font: &str,
     labels: &CanvasLabels,
     selectable_text: &HostToolsText,
@@ -611,7 +612,7 @@ pub fn render_host_matrix_card(
             },
         ));
 
-        if node_allows_session_tools {
+        if node_tools.sftp {
             action_strip = action_strip.child(render_card_action_button(
                 tokens,
                 LucideIcon::FolderOpen.path(),
@@ -636,7 +637,9 @@ pub fn render_host_matrix_card(
                     }
                 },
             ));
+        }
 
+        if node_tools.port_forwarding {
             action_strip = action_strip.child(render_card_action_button(
                 tokens,
                 LucideIcon::ArrowLeftRight.path(),
@@ -657,29 +660,29 @@ pub fn render_host_matrix_card(
                     }
                 },
             ));
+        }
 
-            if host.ide_count > 0 {
-                action_strip = action_strip.child(render_card_action_button(
-                    tokens,
-                    LucideIcon::Code2.path(),
-                    icon_size,
-                    btn_size,
-                    rgb(theme.accent),
-                    !connected,
-                    labels.tip_open_ide.clone(),
-                    gpui::ElementId::from((gpui::ElementId::from("canvas-ide"), conn_id.clone())),
-                    host.ide_count,
-                    mono_family.clone(),
-                    k,
-                    {
-                        let node_id = node_id.clone();
-                        let on_open_ide = actions.on_open_ide.clone();
-                        move |_event, window, cx| {
-                            on_open_ide(node_id.clone(), window, cx);
-                        }
-                    },
-                ));
-            }
+        if node_tools.ide && host.ide_count > 0 {
+            action_strip = action_strip.child(render_card_action_button(
+                tokens,
+                LucideIcon::Code2.path(),
+                icon_size,
+                btn_size,
+                rgb(theme.accent),
+                !connected,
+                labels.tip_open_ide.clone(),
+                gpui::ElementId::from((gpui::ElementId::from("canvas-ide"), conn_id.clone())),
+                host.ide_count,
+                mono_family.clone(),
+                k,
+                {
+                    let node_id = node_id.clone();
+                    let on_open_ide = actions.on_open_ide.clone();
+                    move |_event, window, cx| {
+                        on_open_ide(node_id.clone(), window, cx);
+                    }
+                },
+            ));
         }
     } else if let Some(non_ssh_id) = host.non_ssh_id.clone() {
         let btn_size = scaled_px(22.0, k);
@@ -982,12 +985,19 @@ pub fn render_host_matrix_card(
         card = card.child(section_header);
 
         for fwd in &host.forwards {
+            // Multiple logical nodes can share one physical card, so resolve
+            // start availability against the forward row's owning node first.
+            let can_start_forward = (!fwd.session_id.is_empty())
+                .then(|| ssh_tools.get(&fwd.session_id))
+                .flatten()
+                .map_or(node_tools.port_forwarding, |tools| tools.port_forwarding);
             let row = render_forward_row(
                 tokens,
                 k,
                 host,
                 fwd,
                 hovered_forward_id == Some(fwd.id.as_str()),
+                can_start_forward,
                 &mono_family,
                 labels,
                 actions,
@@ -1043,6 +1053,7 @@ fn render_forward_row(
     host: &CanvasHostNode,
     fwd: &CanvasForwardRule,
     hovered: bool,
+    can_start_forward: bool,
     mono_family: &SharedString,
     labels: &CanvasLabels,
     actions: &CanvasActions,
@@ -1118,6 +1129,7 @@ fn render_forward_row(
         )
     };
 
+    let toggle_disabled = !live && !can_start_forward;
     let host_clone = host.clone();
     let fwd_clone = fwd.clone();
     let toggle_btn = host_tools_scoped_tooltip_icon_button(
@@ -1125,12 +1137,17 @@ fn render_forward_row(
         toggle_icon,
         scaled_px(11.0, k),
         toggle_color,
-        IconButtonOptions::compact(scaled_px(22.0, k)),
+        IconButtonOptions {
+            disabled: toggle_disabled,
+            ..IconButtonOptions::compact(scaled_px(22.0, k))
+        },
         toggle_tip,
         gpui::ElementId::from((gpui::ElementId::from("canvas-fwd-toggle"), fwd.id.clone())),
         true,
         move |_event, window, cx| {
-            on_toggle_fwd(host_clone.clone(), fwd_clone.clone(), window, cx);
+            if !toggle_disabled {
+                on_toggle_fwd(host_clone.clone(), fwd_clone.clone(), window, cx);
+            }
             cx.stop_propagation();
         },
     );

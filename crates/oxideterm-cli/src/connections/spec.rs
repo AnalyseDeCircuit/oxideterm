@@ -136,7 +136,7 @@ pub(super) fn connection_request_from_spec(
     existing: Option<&SavedConnection>,
     store: &ConnectionStore,
     json: bool,
-) -> CliResult<SaveConnectionRequest> {
+) -> CliResult<SaveConnectionRequest<oxideterm_connections::SshToolPreferences<bool>>> {
     if spec.clear_totp_credential && spec.totp_credential.is_some() {
         return Err(CliError::new(
             "connection_spec_invalid",
@@ -255,9 +255,13 @@ pub(super) fn connection_request_from_spec(
         dedicated_new_terminal_connection: existing
             .map(|connection| connection.options.dedicated_new_terminal_connection)
             .unwrap_or(false),
-        open_sftp_on_connect: existing
-            .map(|connection| connection.options.open_sftp_on_connect)
-            .unwrap_or(false),
+        open_sftp_on_connect: oxideterm_connections::SshToolPreferences {
+            sftp_on_connect: existing
+                .is_some_and(|connection| connection.options.open_sftp_on_connect),
+            ssh_tools: existing
+                .map(|connection| connection.options.ssh_tools)
+                .unwrap_or_default(),
+        },
         ssh_channel_strategy: spec.ssh_channel_strategy.unwrap_or_else(|| {
             existing
                 .map(|connection| connection.options.ssh_channel_strategy)

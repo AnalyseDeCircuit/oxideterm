@@ -128,6 +128,7 @@ pub struct PortableEtJumphostDraft {
 }
 
 pub struct PortableSshOptions {
+    pub ssh_tools: crate::form_model::ConnectionSshTools,
     pub x11: ConnectionX11ForwardingOptions,
     pub dedicated_new_terminal_connection: bool,
     pub sftp_on_connect_policy: ConnectionSftpOnConnectPolicy,
@@ -427,6 +428,7 @@ impl PortableConnectionDraft {
                             x11: f.x11_forwarding,
                             dedicated_new_terminal_connection: f.dedicated_new_terminal_connection,
                             sftp_on_connect_policy: f.sftp_on_connect_policy,
+                            ssh_tools: f.ssh_tools,
                             channel_strategy: f.ssh_channel_strategy,
                             post_connect_command: f.post_connect_command.clone(),
                             agent_forwarding: f.agent_forwarding,

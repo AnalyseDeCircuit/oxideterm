@@ -105,6 +105,7 @@ impl Snapshot {
                     tags: row.tags.clone(),
                     color: row.color.clone(),
                     icon_background_color: row.icon_background_color.clone(),
+                    // SSH tool preferences are portable profile details, not session state.
                     details: details.get(id).cloned().unwrap_or_default(),
                     protocol,
                 },

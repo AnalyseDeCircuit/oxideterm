@@ -1,7 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use gpui::{AnyElement, Context, Div, MouseButton, MouseDownEvent, div, prelude::*, px, rgb, rgba};
 use oxideterm_gpui_ui::{
@@ -13,7 +13,7 @@ use oxideterm_gpui_ui::{
     modal::rounded_shell_child_radius,
 };
 
-use super::{CanvasFrameInput, CanvasWindowRequest, ConnectionCanvasView};
+use super::{CanvasFrameInput, CanvasNodeTools, CanvasWindowRequest, ConnectionCanvasView};
 use crate::{
     HostToolsTextRole, MONITOR_BLUE, MONITOR_EMERALD_DARK, MONITOR_RED,
     TOPOLOGY_PANEL_BORDER_ALPHA_50, TopologyNodeMenuState,
@@ -24,7 +24,7 @@ impl ConnectionCanvasView {
         &self,
         menu: TopologyNodeMenuState,
         frame: &CanvasFrameInput,
-        session_tools: &HashSet<String>,
+        ssh_tools: &HashMap<String, CanvasNodeTools>,
         cx: &mut Context<Self>,
     ) -> Div {
         let dismiss = |this: &mut Self,
@@ -37,14 +37,14 @@ impl ConnectionCanvasView {
         context_menu_backdrop()
             .on_mouse_down(MouseButton::Left, cx.listener(dismiss))
             .on_mouse_down(MouseButton::Right, cx.listener(dismiss))
-            .child(self.render_topology_node_action_menu(menu, frame, session_tools, cx))
+            .child(self.render_topology_node_action_menu(menu, frame, ssh_tools, cx))
     }
 
     fn render_topology_node_action_menu(
         &self,
         menu: TopologyNodeMenuState,
         frame: &CanvasFrameInput,
-        session_tools: &HashSet<String>,
+        ssh_tools: &HashMap<String, CanvasNodeTools>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = frame.tokens.ui;
@@ -92,36 +92,41 @@ impl ConnectionCanvasView {
                 },
                 cx,
             ));
-            if session_tools.contains(&node_id.0) {
-                for (icon, color, label, request) in [
-                    (
-                        LucideIcon::FolderOpen,
-                        0xeab308,
-                        frame.i18n.t("topology.menu.open_sftp"),
-                        CanvasWindowRequest::OpenSftp(node_id.clone()),
-                    ),
-                    (
-                        LucideIcon::ArrowLeftRight,
-                        MONITOR_BLUE,
-                        frame.i18n.t("topology.menu.open_forwards"),
-                        CanvasWindowRequest::OpenForwards(node_id.clone()),
-                    ),
-                    (
-                        LucideIcon::Code2,
-                        theme.accent,
-                        frame.i18n.t("topology.menu.open_ide"),
-                        CanvasWindowRequest::OpenIde(node_id.clone()),
-                    ),
-                ] {
-                    actions = actions.child(self.render_topology_menu_action(
-                        icon,
-                        color,
-                        label,
-                        frame,
-                        move |_| Some(request.clone()),
-                        cx,
-                    ));
+            let tools = ssh_tools.get(&node_id.0).copied().unwrap_or_default();
+            for (allowed, icon, color, label, request) in [
+                (
+                    tools.sftp,
+                    LucideIcon::FolderOpen,
+                    0xeab308,
+                    frame.i18n.t("topology.menu.open_sftp"),
+                    CanvasWindowRequest::OpenSftp(node_id.clone()),
+                ),
+                (
+                    tools.port_forwarding,
+                    LucideIcon::ArrowLeftRight,
+                    MONITOR_BLUE,
+                    frame.i18n.t("topology.menu.open_forwards"),
+                    CanvasWindowRequest::OpenForwards(node_id.clone()),
+                ),
+                (
+                    tools.ide,
+                    LucideIcon::Code2,
+                    theme.accent,
+                    frame.i18n.t("topology.menu.open_ide"),
+                    CanvasWindowRequest::OpenIde(node_id.clone()),
+                ),
+            ] {
+                if !allowed {
+                    continue;
                 }
+                actions = actions.child(self.render_topology_menu_action(
+                    icon,
+                    color,
+                    label,
+                    frame,
+                    move |_| Some(request.clone()),
+                    cx,
+                ));
             }
         }
 

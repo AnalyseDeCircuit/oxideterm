@@ -430,10 +430,9 @@ fn verify_checksum(payload: &EncryptedPayload) -> Result<(), OxideFileError> {
     if payload.version <= 2
         && payload.ssh_login_credentials.is_empty()
         && has_only_default_ssh_algorithm_preferences
-        && payload
-            .connections
-            .iter()
-            .all(|connection| !connection.options.disable_sftp_on_connect)
+        && payload.connections.iter().all(|connection| {
+            !connection.options.disable_sftp_on_connect && connection.options.ssh_tools.is_default()
+        })
         && compute_checksum_before_ssh_algorithms(payload)? == payload.checksum
     {
         return Ok(());
@@ -625,6 +624,13 @@ mod tests {
         // the authenticated historical schema remains accepted.
         assert_ne!(compute_checksum(&payload).unwrap(), payload.checksum);
         assert!(verify_checksum(&payload).is_ok());
+
+        payload.connections[0].options.ssh_tools.port_forwarding = false;
+        assert!(matches!(
+            verify_checksum(&payload),
+            Err(OxideFileError::ChecksumMismatch)
+        ));
+        payload.connections[0].options.ssh_tools.port_forwarding = true;
 
         payload.connections[0].host.push_str(".modified");
         assert!(matches!(
