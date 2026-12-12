@@ -52,6 +52,9 @@ pub struct SftpSettings {
     pub auto_open_on_connect: bool,
     #[serde(default)]
     pub follow_terminal_directory: bool,
+    // Keep the interactive SFTP console opt-in so connection trees stay compact by default.
+    #[serde(default)]
+    pub console_enabled: bool,
     // The default keeps existing installations neutral until the user chooses a surface.
     #[serde(default)]
     pub presentation: SftpPresentationPreference,
@@ -79,6 +82,7 @@ impl Default for SftpSettings {
         Self {
             auto_open_on_connect: false,
             follow_terminal_directory: false,
+            console_enabled: false,
             presentation: SftpPresentationPreference::Ask,
             sidebar_view_mode: SftpSidebarViewMode::Flat,
             sidebar_session_fraction: default_sftp_sidebar_session_fraction(),

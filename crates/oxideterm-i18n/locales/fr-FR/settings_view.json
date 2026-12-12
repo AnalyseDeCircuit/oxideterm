@@ -1676,6 +1676,8 @@
       "auto_open_on_connect_hint": "S’applique aux connexions qui utilisent le réglage global.",
       "follow_terminal_directory": "Suivre le dossier du terminal",
       "follow_terminal_directory_hint": "Afficher le nouveau dossier dans la barre latérale SFTP lorsque le terminal SSH signale un changement de dossier.",
+      "console_enabled": "Activer la console SFTP",
+      "console_enabled_hint": "Afficher les accès à la console SFTP interactive dans l’arborescence des sessions, la barre d’outils SFTP, le menu de connexion et la palette de commandes.",
       "unlimited_placeholder": "0 = illimité",
       "performance": "Performances des transferts",
       "opening": "Ouverture et méthode de transfert",

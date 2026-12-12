@@ -136,7 +136,8 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.node_allows_sftp(&node_id) {
+        if !self.settings_store.settings().sftp.console_enabled || !self.node_allows_sftp(&node_id)
+        {
             return;
         }
         let remote_id = SftpRemoteId::Node(node_id.clone());
@@ -167,6 +168,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.settings_store.settings().sftp.console_enabled {
+            return;
+        }
         let remote_id = SftpRemoteId::Standalone(endpoint_id);
         let local_cwd = self.default_sftp_console_local_cwd(cx);
         let _ = self.create_sftp_console_tab(
@@ -215,6 +219,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.settings_store.settings().sftp.console_enabled {
+            return;
+        }
         use SessionManagerOpenTarget as Target;
         match target {
             Target::StandaloneSftp(profile_id) => {

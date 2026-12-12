@@ -52,6 +52,7 @@ impl WorkspaceApp {
                 .get(&SelectAnchorId::SessionManagerSidebarSort)
                 .copied(),
             show_protocol_badges: settings.sidebar_ui.show_connection_type_badges,
+            sftp_console_enabled: settings.sftp.console_enabled,
             ..catalog
         }
     }

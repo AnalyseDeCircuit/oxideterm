@@ -1676,6 +1676,8 @@
       "auto_open_on_connect_hint": "Gilt für Verbindungen, die die globale Einstellung verwenden.",
       "follow_terminal_directory": "Terminalverzeichnis folgen",
       "follow_terminal_directory_hint": "Wechselt die SSH-Shell das Verzeichnis und meldet die Änderung, zeigt die SFTP-Seitenleiste das neue Verzeichnis an.",
+      "console_enabled": "SFTP-Konsole aktivieren",
+      "console_enabled_hint": "Einstiegspunkte für die interaktive SFTP-Konsole in Sitzungsbaum, SFTP-Symbolleiste, Verbindungsmenü und Befehlspalette anzeigen.",
       "unlimited_placeholder": "0 = unbegrenzt",
       "performance": "Übertragungsleistung",
       "opening": "Öffnen & Übertragungsmethode",

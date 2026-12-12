@@ -133,6 +133,7 @@ const AI_KEYS: &[&str] = &[
     "agentRoles",
 ];
 const SFTP_KEYS: &[&str] = &[
+    "consoleEnabled",
     "presentation",
     "sidebarViewMode",
     "maxConcurrentTransfers",

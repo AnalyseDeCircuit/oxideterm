@@ -1676,6 +1676,8 @@
       "auto_open_on_connect_hint": "适用于选择“跟随全局设置”的连接。",
       "follow_terminal_directory": "跟随终端目录",
       "follow_terminal_directory_hint": "SSH 终端报告目录变化时，在 SFTP 侧边栏中打开新目录。",
+      "console_enabled": "启用 SFTP 控制台",
+      "console_enabled_hint": "在会话树、SFTP 工具栏、连接菜单和命令面板中显示交互式 SFTP 控制台入口。",
       "unlimited_placeholder": "0 = 不限速",
       "performance": "传输性能",
       "opening": "打开与传输方式",

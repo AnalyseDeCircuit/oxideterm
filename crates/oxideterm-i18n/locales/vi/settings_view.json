@@ -1676,6 +1676,8 @@
       "auto_open_on_connect_hint": "Áp dụng cho các kết nối sử dụng cài đặt chung.",
       "follow_terminal_directory": "Theo thư mục của terminal",
       "follow_terminal_directory_hint": "Hiển thị thư mục mới trong thanh bên SFTP khi terminal SSH thông báo đổi thư mục.",
+      "console_enabled": "Bật bảng điều khiển SFTP",
+      "console_enabled_hint": "Hiển thị lối vào bảng điều khiển SFTP tương tác trong cây phiên, thanh công cụ SFTP, menu kết nối và bảng lệnh.",
       "unlimited_placeholder": "0 = không giới hạn",
       "performance": "Hiệu suất truyền",
       "opening": "Cách mở và phương thức truyền",

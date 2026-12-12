@@ -87,6 +87,7 @@ fn serial_profile_display_mode(
 #[derive(Clone)]
 struct TerminalInputBroadcastRoute {
     source_pane_id: PaneId,
+    source_is_sftp_console: bool,
     session_id: TerminalSessionId,
     ai_runtime: gpui::WeakEntity<crate::workspace::ai_runtime_context::AiRuntimeContextEntity>,
     agent_resources: oxideterm_ai::agent::AgentResourceCoordinator,
@@ -108,6 +109,9 @@ impl LinePasteTargets {
 
 impl TerminalInputBroadcastRoute {
     fn targets(&self, cx: &mut App) -> Vec<PaneId> {
+        if self.source_is_sftp_console {
+            return Vec::new();
+        }
         let (Some(tab_host), Some(terminal)) = (self.tab_host.upgrade(), self.terminal.upgrade())
         else {
             return Vec::new();
@@ -115,13 +119,16 @@ impl TerminalInputBroadcastRoute {
         let (live_panes, mut candidates) = {
             let tab_host = tab_host.read(cx);
             // Exclude in-process SFTP consoles so broadcast shell commands never
-            // leak into interactive SFTP prompts.
+            // leak into interactive SFTP prompts. Skip reading the source pane
+            // itself because `targets()` runs synchronously inside that pane's
+            // active `update` lease during text/key input.
             let live_panes = tab_host
                 .panes()
                 .iter()
-                .filter(|(_, pane)| {
-                    pane.read(cx).session_kind()
-                        != oxideterm_terminal::TerminalSessionKind::SftpConsole
+                .filter(|(id, pane)| {
+                    **id == self.source_pane_id
+                        || pane.read(cx).session_kind()
+                            != oxideterm_terminal::TerminalSessionKind::SftpConsole
                 })
                 .map(|(id, _)| *id)
                 .collect::<HashSet<_>>();
@@ -272,9 +279,16 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         let window_handle = window.window_handle();
-        let terminal_label = pane.read(cx).title().to_string();
+        let (terminal_label, is_sftp_console) = {
+            let pane_ref = pane.read(cx);
+            (
+                pane_ref.title().to_string(),
+                pane_ref.session_kind() == oxideterm_terminal::TerminalSessionKind::SftpConsole,
+            )
+        };
         let route = TerminalInputBroadcastRoute {
             source_pane_id: pane_id,
+            source_is_sftp_console: is_sftp_console,
             session_id,
             ai_runtime: self.ai.authority.downgrade(),
             agent_resources: self.ai.state.read(cx).agents.services.resources.clone(),
@@ -289,8 +303,12 @@ impl WorkspaceApp {
         pane.update(cx, |pane, _cx| {
             // Weak routing endpoints follow pane remounts without taking
             // ownership of the pane, its SSH channel, or the physical node.
-            pane.set_input_broadcaster(Some(broadcaster));
-            pane.set_line_paste_broadcast_factory(Rc::new(move |cx| route.capture_line_paste(cx)));
+            if !is_sftp_console {
+                pane.set_input_broadcaster(Some(broadcaster));
+                pane.set_line_paste_broadcast_factory(Rc::new(move |cx| {
+                    route.capture_line_paste(cx)
+                }));
+            }
             // Plugin input hooks attribute keystrokes to this session id.
             pane.set_plugin_session_id(Some(session_id.0.to_string()));
         });
@@ -1667,5 +1685,129 @@ mod tests {
                 "{kind:?}, ready={ready}"
             );
         }
+    }
+
+    #[gpui::test]
+    fn broadcast_targets_skip_leased_source_and_sftp_console(cx: &mut gpui::TestAppContext) {
+        use oxideterm_terminal::{TerminalSession, TerminalSessionKind};
+
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("create test runtime"),
+        );
+        let registry = SshConnectionRegistry::new(ConnectionPoolConfig::default());
+        let node_router = NodeRouter::new(registry);
+        let settings_dir = tempfile::tempdir().expect("create temp settings dir");
+        let settings_path = settings_dir.path().join("settings.json");
+
+        let tab_host = cx.new(|_| tabs::WorkspaceTabHostEntity::new());
+        let terminal =
+            cx.new(|cx| WorkspaceTerminalEntity::new(runtime, node_router, &settings_path, cx));
+        let ai_runtime =
+            cx.new(|_| crate::workspace::ai_runtime_context::AiRuntimeContextEntity::new());
+        let agent_resources = oxideterm_ai::agent::AgentResourceCoordinator::default();
+
+        let window_handle: gpui::AnyWindowHandle = cx.add_empty_window().window_handle().into();
+        let make_pane = |kind: TerminalSessionKind, title: &str, cx: &mut gpui::TestAppContext| {
+            let (session, handle) = TerminalSession::new_in_process(kind, title, 80, 24, 500);
+            let shared = Arc::new(parking_lot::Mutex::new(session));
+            let pane = cx
+                .update_window(window_handle, |_, window, cx| {
+                    cx.new(|cx| {
+                        TerminalPane::from_shared_session(
+                            shared,
+                            TerminalUiPreferences::default(),
+                            window,
+                            cx,
+                        )
+                        .expect("create in-process test pane")
+                    })
+                })
+                .expect("update test window");
+            (pane, handle)
+        };
+
+        let (source_pane, _source_handle) = make_pane(TerminalSessionKind::LocalPty, "source", cx);
+        let (target_pane, _target_handle) = make_pane(TerminalSessionKind::SshPty, "target", cx);
+        let (console_pane, _console_handle) =
+            make_pane(TerminalSessionKind::SftpConsole, "sftp", cx);
+
+        let (source_id, target_id, console_id) = (PaneId(1), PaneId(2), PaneId(3));
+        let (source_session, target_session, console_session) = (
+            TerminalSessionId(1),
+            TerminalSessionId(2),
+            TerminalSessionId(3),
+        );
+
+        tab_host.update(cx, |host, cx| {
+            host.register_terminal_pane(
+                source_id,
+                source_session,
+                source_pane.clone(),
+                window_handle,
+                cx,
+            );
+            host.register_terminal_pane(
+                target_id,
+                target_session,
+                target_pane.clone(),
+                window_handle,
+                cx,
+            );
+            host.register_terminal_pane(
+                console_id,
+                console_session,
+                console_pane.clone(),
+                window_handle,
+                cx,
+            );
+            for (tab_id, pane_id, session_id, title) in [
+                (TabId(1), source_id, source_session, "source"),
+                (TabId(2), target_id, target_session, "target"),
+                (TabId(3), console_id, console_session, "sftp"),
+            ] {
+                host.insert_and_select_main_tab(Tab {
+                    id: tab_id,
+                    kind: TabKind::LocalTerminal,
+                    title: title.into(),
+                    title_source: TabTitleSource::Static,
+                    root_pane: Some(PaneNode::leaf(pane_id, session_id)),
+                    active_pane_id: Some(pane_id),
+                });
+            }
+        });
+
+        terminal.update(cx, |terminal, _| {
+            for pane_id in [source_id, target_id, console_id] {
+                terminal.toggle_broadcast_target(pane_id);
+            }
+            terminal.toggle_broadcast();
+        });
+
+        let make_route = |pane_id: PaneId, session_id: TerminalSessionId, is_console: bool| {
+            TerminalInputBroadcastRoute {
+                source_pane_id: pane_id,
+                source_is_sftp_console: is_console,
+                session_id,
+                ai_runtime: ai_runtime.downgrade(),
+                agent_resources: agent_resources.clone(),
+                tab_host: tab_host.downgrade(),
+                terminal: terminal.downgrade(),
+            }
+        };
+
+        let source_route = make_route(source_id, source_session, false);
+        let source_targets = source_pane.update(cx, |_, cx| source_route.targets(cx));
+        assert_eq!(source_targets, vec![target_id]);
+
+        let target_route = make_route(target_id, target_session, false);
+        let target_targets = target_pane.update(cx, |_, cx| target_route.targets(cx));
+        assert_eq!(target_targets, vec![source_id]);
+
+        let console_route = make_route(console_id, console_session, true);
+        let console_targets = console_pane.update(cx, |_, cx| console_route.targets(cx));
+        assert!(console_targets.is_empty());
     }
 }

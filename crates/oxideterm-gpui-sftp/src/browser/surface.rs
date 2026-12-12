@@ -172,7 +172,9 @@ impl SftpBrowserView {
                             .child(self.render_sftp_terminal_directory_button(cx))
                             .child(self.render_sftp_follow_terminal_directory_button(cx))
                             .child(self.render_sftp_sync_terminal_directory_button(cx))
-                            .child(self.render_sftp_open_console_button(cx))
+                            .when(self.sftp_console_enabled, |row| {
+                                row.child(self.render_sftp_open_console_button(cx))
+                            })
                             .child(self.render_sftp_bookmarks_button(cx))
                             .child(self.render_sftp_icon_button(
                                 LucideIcon::Upload,
@@ -820,6 +822,7 @@ impl SftpBrowserView {
         }
 
         if pane == SftpPane::Remote
+            && self.sftp_console_enabled
             && matches!(
                 self.sftp_view().read(cx).current_remote_id,
                 Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))

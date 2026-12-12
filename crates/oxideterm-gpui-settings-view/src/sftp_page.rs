@@ -33,6 +33,13 @@ impl SettingsControls<'_> {
                         |settings, enabled| settings.sftp.follow_terminal_directory = enabled,
                         cx,
                     ),
+                    self.bool_row(
+                        "settings_view.sftp.console_enabled",
+                        "settings_view.sftp.console_enabled_hint",
+                        settings.sftp.console_enabled,
+                        |settings, enabled| settings.sftp.console_enabled = enabled,
+                        cx,
+                    ),
                     self.setting_row(
                         "settings_view.sftp.presentation",
                         "settings_view.sftp.presentation_hint",

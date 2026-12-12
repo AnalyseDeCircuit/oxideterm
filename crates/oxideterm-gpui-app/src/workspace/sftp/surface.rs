@@ -195,6 +195,7 @@ impl WorkspaceApp {
                 .follow_terminal_directory,
             reveal_terminal_key,
             can_sync_terminal: self.sftp_terminal_target_pane(cx).is_some(),
+            sftp_console_enabled: self.settings_store.settings().sftp.console_enabled,
             has_background,
             tree_enabled: self.settings_store.settings().sftp.sidebar_view_mode
                 == oxideterm_settings::SftpSidebarViewMode::Tree,

@@ -573,6 +573,9 @@ impl WorkspaceApp {
                 }
             }
             PaletteAction::OpenSftpConsole => {
+                if !self.settings_store.settings().sftp.console_enabled {
+                    return;
+                }
                 if let Some(node_id) = self
                     .embedded_sftp_node_id
                     .clone()
@@ -1209,8 +1212,12 @@ impl WorkspaceApp {
     }
 
     fn command_palette_command_items(&self) -> Vec<PaletteItem> {
+        let sftp_console_enabled = self.settings_store.settings().sftp.console_enabled;
         command_palette_specs()
             .into_iter()
+            .filter(|spec| {
+                sftp_console_enabled || !matches!(spec.action, PaletteAction::OpenSftpConsole)
+            })
             .map(|spec| self.command_palette_spec_item(spec, PaletteSection::Commands))
             .collect()
     }

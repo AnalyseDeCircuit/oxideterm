@@ -2906,18 +2906,20 @@ impl CatalogView {
             } else {
                 Vec::new()
             };
-        let supports_sftp_console = matches!(
-            &menu.target,
-            SessionManagerRowActionTarget::Connection(_)
-                | SessionManagerRowActionTarget::SshConfig(_)
-                | SessionManagerRowActionTarget::StandaloneSftp(_)
-        );
+        let supports_sftp_console = self.environment.sftp_console_enabled
+            && matches!(
+                &menu.target,
+                SessionManagerRowActionTarget::Connection(_)
+                    | SessionManagerRowActionTarget::SshConfig(_)
+                    | SessionManagerRowActionTarget::StandaloneSftp(_)
+            );
+        let sftp_console_height = if supports_sftp_console { 32.0 } else { 0.0 };
         let menu_height = match &menu.target {
             SessionManagerRowActionTarget::Connection(_) => {
-                MANAGER_ROW_ACTION_MENU_CONNECTION_HEIGHT + 32.0
+                MANAGER_ROW_ACTION_MENU_CONNECTION_HEIGHT + sftp_console_height
             }
             SessionManagerRowActionTarget::StandaloneSftp(_) => {
-                MANAGER_ROW_ACTION_MENU_EDITABLE_PROFILE_HEIGHT + 32.0
+                MANAGER_ROW_ACTION_MENU_EDITABLE_PROFILE_HEIGHT + sftp_console_height
             }
             SessionManagerRowActionTarget::Serial(_)
             | SessionManagerRowActionTarget::Container(_)
@@ -2933,7 +2935,7 @@ impl CatalogView {
                 MANAGER_ROW_ACTION_MENU_EDITABLE_PROFILE_HEIGHT
             }
             SessionManagerRowActionTarget::SshConfig(_) => {
-                MANAGER_ROW_ACTION_MENU_SSH_CONFIG_HEIGHT + 32.0
+                MANAGER_ROW_ACTION_MENU_SSH_CONFIG_HEIGHT + sftp_console_height
             }
             SessionManagerRowActionTarget::Discovery(_) => {
                 MANAGER_ROW_ACTION_MENU_SSH_CONFIG_HEIGHT
@@ -2966,7 +2968,9 @@ impl CatalogView {
                 }
                 SessionManagerRowActionTarget::SshConfig(_) => {
                     labels.push(self.i18n.t("sessionManager.actions.connect"));
-                    labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                    if supports_sftp_console {
+                        labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                    }
                     labels.push(self.i18n.t("settings_view.connections.ssh_config.import"));
                 }
                 SessionManagerRowActionTarget::Discovery(_) => {
@@ -2980,7 +2984,9 @@ impl CatalogView {
                 }
                 SessionManagerRowActionTarget::Connection(_) => {
                     labels.push(self.i18n.t("sessionManager.actions.connect"));
-                    labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                    if supports_sftp_console {
+                        labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                    }
                     labels.push(self.i18n.t("sessionManager.actions.edit"));
                     if self.host_tools {
                         labels.push(self.i18n.t("sessionManager.actions.test_connection"));
@@ -2990,7 +2996,9 @@ impl CatalogView {
                 }
                 SessionManagerRowActionTarget::StandaloneSftp(_) => {
                     labels.push(self.i18n.t("sessionManager.actions.connect"));
-                    labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                    if supports_sftp_console {
+                        labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                    }
                     labels.push(self.i18n.t("sessionManager.actions.edit"));
                     labels.push(self.i18n.t("sessionManager.actions.delete"));
                 }

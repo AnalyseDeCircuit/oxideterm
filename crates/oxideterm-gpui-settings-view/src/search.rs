@@ -686,6 +686,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.sftp.auto_open_on_connect_hint",
                 "settings_view.sftp.follow_terminal_directory",
                 "settings_view.sftp.follow_terminal_directory_hint",
+                "settings_view.sftp.console_enabled",
+                "settings_view.sftp.console_enabled_hint",
                 "settings_view.sftp.presentation",
                 "settings_view.sftp.presentation_hint",
                 "settings_view.sftp.protocol",

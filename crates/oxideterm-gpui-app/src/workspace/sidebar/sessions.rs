@@ -2398,20 +2398,22 @@ impl WorkspaceApp {
                         variant: SessionActionVariant::Primary,
                         listener: Box::new(listener),
                     });
-                    let console_listener = cx.listener({
-                        let node_id = node_id.clone();
-                        move |this, _event, window, cx| {
-                            this.open_sftp_console_for_node(node_id.clone(), None, window, cx);
-                            cx.stop_propagation();
-                        }
-                    });
-                    tools.push(SessionActionSpec {
-                        debug_key: "sftp-console",
-                        icon: LucideIcon::FileTerminal,
-                        label: self.i18n.t("sessions.tree.actions.sftp_console"),
-                        variant: SessionActionVariant::Primary,
-                        listener: Box::new(console_listener),
-                    });
+                    if self.settings_store.settings().sftp.console_enabled {
+                        let console_listener = cx.listener({
+                            let node_id = node_id.clone();
+                            move |this, _event, window, cx| {
+                                this.open_sftp_console_for_node(node_id.clone(), None, window, cx);
+                                cx.stop_propagation();
+                            }
+                        });
+                        tools.push(SessionActionSpec {
+                            debug_key: "sftp-console",
+                            icon: LucideIcon::FileTerminal,
+                            label: self.i18n.t("sessions.tree.actions.sftp_console"),
+                            variant: SessionActionVariant::Primary,
+                            listener: Box::new(console_listener),
+                        });
+                    }
                 }
                 if self.node_allows_ide(node_id) {
                     let listener = cx.listener({

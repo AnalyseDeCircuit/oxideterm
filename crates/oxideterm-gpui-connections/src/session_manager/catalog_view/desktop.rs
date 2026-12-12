@@ -114,6 +114,7 @@ impl CatalogView {
                     horizontal_chrome_width: frame.horizontal_chrome_width,
                     has_background: frame.has_background,
                     show_protocol_badges,
+                    sftp_console_enabled: frame.sftp_console_enabled,
                 })
             }),
             bindings.ime.clone(),

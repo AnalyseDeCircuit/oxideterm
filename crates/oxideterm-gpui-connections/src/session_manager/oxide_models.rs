@@ -491,6 +491,7 @@ pub fn oxide_settings_field_label(field: &str, i18n: &oxideterm_i18n::I18n) -> S
             i18n.t("settings_view.connections.retention.label")
         }
         "connectionPool.idleTimeoutSecs" => i18n.t("settings_view.connections.idle_timeout.label"),
+        "sftp.consoleEnabled" => i18n.t("settings_view.sftp.console_enabled"),
         "sftp.maxConcurrentTransfers" => i18n.t("settings_view.sftp.concurrent"),
         "sftp.directoryParallelism" => i18n.t("settings_view.sftp.directory_parallelism"),
         "sftp.speedLimitEnabled" => i18n.t("settings_view.sftp.bandwidth"),

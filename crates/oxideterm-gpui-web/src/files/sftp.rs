@@ -1102,6 +1102,7 @@ impl Render for Browser {
             follow_terminal_directory: self.sidebar.is_some_and(|s| s.follow_terminal_directory),
             reveal_terminal_key: terminal.as_ref().and_then(|t| t.2.clone()),
             can_sync_terminal: terminal.is_some(),
+            sftp_console_enabled: false,
             tree_enabled: self.sidebar.is_some_and(|s| s.tree),
             bookmarks: self.bookmarks.clone(),
             bookmark_remote_key: Some(self.bookmark_key()),

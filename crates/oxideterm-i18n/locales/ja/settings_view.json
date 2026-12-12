@@ -1676,6 +1676,8 @@
       "auto_open_on_connect_hint": "全体設定に従う接続に適用されます。",
       "follow_terminal_directory": "ターミナルのディレクトリに追従",
       "follow_terminal_directory_hint": "SSH ターミナルからディレクトリの変更が通知されると、SFTP サイドバーにそのディレクトリを表示します。",
+      "console_enabled": "SFTP コンソールを有効にする",
+      "console_enabled_hint": "セッションツリー、SFTP ツールバー、接続メニュー、コマンドパレットに対話型 SFTP コンソールの入口を表示します。",
       "unlimited_placeholder": "0 = 制限なし",
       "performance": "転送パフォーマンス",
       "opening": "開き方と転送方式",

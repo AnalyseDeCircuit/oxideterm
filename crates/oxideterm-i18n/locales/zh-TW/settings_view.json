@@ -1676,6 +1676,8 @@
       "auto_open_on_connect_hint": "適用於選擇「沿用全域設定」的連線。",
       "follow_terminal_directory": "跟隨終端機目錄",
       "follow_terminal_directory_hint": "SSH 終端機回報目錄變更時，在 SFTP 側邊欄中開啟新目錄。",
+      "console_enabled": "啟用 SFTP 主控台",
+      "console_enabled_hint": "在工作階段樹、SFTP 工具列、連線選單與命令面板中顯示互動式 SFTP 主控台入口。",
       "unlimited_placeholder": "0 = 不限速",
       "performance": "傳輸效能",
       "opening": "開啟與傳輸方式",
