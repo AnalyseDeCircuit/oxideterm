@@ -1906,7 +1906,33 @@ interface HostCall {
 
 Host Tools 不会创建第二条 SSH 连接。它通过 `NodeRouter` 解析当前 `nodeId`，复用现有连接，以产品命令构建器验证每个参数，并省略原始标准错误；采集错误会在序列化前脱敏。
 
-`hostTools.getSnapshot` 在 `docker` 中提供 Docker 采样数据，在 `containers` 中提供统一的容器清单。`containers` 与容器面板使用同一契约（`sampledAtMs`、`status`、`engines[]`，其中每项包含 engine、transport、serverVersion、status 和 containers）；错误与不可用详情会脱敏，容器采样器发布首个快照前该字段不存在。
+节点没有缓存指标时，`hostTools.getSnapshot` 返回 `null`。有缓存时，`docker` 保存 Docker 采样结果，`containers` 在首次发布清单前为 `null`。重新发现引擎失败时可能保留上次清单，请结合 `status`、`error` 和 `sampledAtMs` 判断数据是否仍然有效。诊断信息已脱敏。
+
+```ts
+type Status = "unknown" | "available"
+  | { unavailable: { detail: string | null } }
+  | { error: { message: string } };
+type Transport = { kind: "cli" } | { kind: "socket"; endpoint: string }
+  | { kind: "tcp"; endpoint: string; tls: boolean };
+type Containers = null | {
+  sampledAtMs: number;
+  status: Status;
+  error: string | null;
+  engines: Array<{
+    instance: {
+      engine: "docker" | "podman" | "nerdctl" | "wslc";
+      transport: Transport;
+      serverVersion: string | null;
+      nerdctlCommands: { manifestInspect: boolean; systemDf: boolean; import: boolean; export: boolean };
+    };
+    status: Status;
+    containers: Array<{
+      id: string; name: string; image: string; state: string; status: string;
+      ports: string | null; created: string | null; pid: number | null;
+    }>;
+  }>;
+};
+```
 
 插件可以通过 `contributes.hostMonitors` 声明静态监控命令，把监控范围扩展到内置集合之外：
 

@@ -315,12 +315,12 @@ impl HostToolsEntity {
     pub(crate) fn spawn_docker_action(
         &self,
         command: String,
-        request: HostDockerActionRequest,
+        request: Arc<HostDockerActionRequest>,
         timeout: Duration,
         max_output_size: usize,
         runtime: HostToolsRuntime,
-    ) -> bool {
-        let Some(target) = self.capture_target(
+    ) -> Option<HostCaptureTask> {
+        let target = self.capture_target(
             &request.connection_id,
             #[cfg(not(target_family = "wasm"))]
             Some(self.host_tool_audit(
@@ -332,17 +332,15 @@ impl HostToolsEntity {
                     request.container_id, request.action
                 )),
             )),
-        ) else {
-            return false;
-        };
+        )?;
         let delivery_tx = self.reliable_delivery_tx.clone();
         // Docker action output is not product data. Clear it before delivery.
-        runtime.spawn(async move {
+        Some(runtime.spawn(async move {
             let result = target
                 .run_command_capture(&command, timeout, max_output_size)
                 .await
                 .map(|mut output| {
-                    let succeeded = output.exit_code.unwrap_or(0) == 0;
+                    let succeeded = output.exit_code == Some(0);
                     zeroize::Zeroize::zeroize(&mut output.stdout);
                     zeroize::Zeroize::zeroize(&mut output.stderr);
                     succeeded
@@ -351,8 +349,7 @@ impl HostToolsEntity {
             let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::DockerAction(
                 HostDockerActionDelivery { request, result },
             ));
-        });
-        true
+        }))
     }
 
     pub(crate) fn spawn_service_snapshot_capture(

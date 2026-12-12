@@ -494,7 +494,7 @@ impl HostToolsEntity {
     }
 
     pub fn refresh_pool_snapshot(&mut self, cx: &mut Context<Self>) {
-        match &self.backend {
+        match &mut self.backend {
             HostBackend::Bridge(bridge) => {
                 let pool = bridge.pool_snapshot();
                 self.pool_stats = pool.stats;
@@ -505,9 +505,27 @@ impl HostToolsEntity {
             HostBackend::Desktop(host) => {
                 self.pool_stats = Some(host.registry.monitor_stats());
                 self.pool_summaries = host.registry.list_connection_summaries();
+                // A reconnect can complete between pool ticks without changing the logical ID.
+                host.profiler_transports.retain(|id, expected| {
+                    use oxideterm_ssh::ConnectionState;
+                    let live = host.registry.get(id).is_some_and(|handle| {
+                        matches!(
+                            handle.state(),
+                            ConnectionState::Active
+                                | ConnectionState::Idle
+                                | ConnectionState::Connecting
+                        ) && handle.has_open_transport()
+                            && handle.transport_identity().as_ref() == Some(&*expected)
+                    });
+                    if !live {
+                        self.profiler_registry.remove(id);
+                    }
+                    live
+                });
                 self.topology_snapshot = Some(host.registry.connection_topology_snapshot());
             }
         }
+        self.retire_stale_docker_action();
         self.last_pool_refresh = Some(Instant::now());
         cx.notify();
     }
@@ -1196,8 +1214,9 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) {
         if self.selected_connection_id.as_deref() != Some(connection_id.as_str()) {
-            if let Some(id) = self.selected_connection_id() {
-                self.cancel_bridge_captures(Some(id));
+            if let Some(id) = self.selected_connection_id_owned() {
+                self.cancel_bridge_captures(Some(&id));
+                self.retire_docker_action(&id);
             }
             self.host_tmux.mux.clear_host();
             // The Redis password belongs to the host it was typed for: never
@@ -1398,6 +1417,7 @@ impl HostToolsEntity {
         let selected = self.selected_connection_id.take();
         if let Some(id) = selected.as_deref() {
             self.cancel_bridge_captures(Some(id));
+            self.retire_docker_action(id);
         }
         self.close_selector(true, cx);
         selected
@@ -1434,15 +1454,16 @@ impl HostToolsEntity {
         self.selected_connection_id.clone()
     }
 
-    pub(crate) fn stop_profiler_sampling(&self) {
-        match &self.backend {
+    pub(crate) fn stop_profiler_sampling(&mut self) {
+        match &mut self.backend {
             HostBackend::Bridge(bridge) => {
                 for id in bridge.profiler_ids() {
                     bridge.stop_profiler(&id);
                 }
             }
             #[cfg(not(target_family = "wasm"))]
-            HostBackend::Desktop(_) => {
+            HostBackend::Desktop(host) => {
+                host.profiler_transports.clear();
                 self.profiler_registry.stop_all();
             }
         }
@@ -1456,11 +1477,12 @@ impl HostToolsEntity {
         }
     }
 
-    pub(crate) fn remove_profiler_connection(&self, connection_id: &str) {
-        match &self.backend {
+    pub(crate) fn remove_profiler_connection(&mut self, connection_id: &str) {
+        match &mut self.backend {
             HostBackend::Bridge(b) => b.stop_profiler(connection_id),
             #[cfg(not(target_family = "wasm"))]
-            HostBackend::Desktop(_) => {
+            HostBackend::Desktop(host) => {
+                host.profiler_transports.remove(connection_id);
                 self.profiler_registry.remove(connection_id);
             }
         }
@@ -1498,7 +1520,7 @@ impl HostToolsEntity {
     }
 
     pub(crate) fn start_profiler(
-        &self,
+        &mut self,
         connection_id: String,
         sampling_config: oxideterm_connection_monitor::ResourceSamplingConfig,
         runtime: HostToolsRuntime,
@@ -1515,14 +1537,22 @@ impl HostToolsEntity {
                 let Some((sampler, os_type)) = self.desktop_sampler(host, &connection_id) else {
                     return;
                 };
-                self.profiler_registry.start_with_sampler_on_config(
-                    connection_id,
+                let transport = host
+                    .registry
+                    .get(&connection_id)
+                    .and_then(|handle| handle.transport_identity());
+                if self.profiler_registry.start_with_sampler_on_config(
+                    connection_id.clone(),
                     sampler,
                     os_type,
                     sampling_config,
                     Some(host.profiler_update_tx.clone()),
                     runtime,
-                );
+                ) && let HostBackend::Desktop(host) = &mut self.backend
+                    && let Some(transport) = transport
+                {
+                    host.profiler_transports.insert(connection_id, transport);
+                }
                 cx.notify();
             }
         }
@@ -1730,5 +1760,5 @@ impl HostToolsEntity {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests;

@@ -4,15 +4,60 @@ use super::*;
 /// favor of the Container panel. This module keeps the action executor and
 /// reliable-delivery plumbing that the AI bridge still depends on.
 impl HostToolsEntity {
+    fn docker_target(&self, id: &str) -> Option<DockerTarget> {
+        match &self.backend {
+            #[cfg(not(target_family = "wasm"))]
+            HostBackend::Desktop(host) if id != LOCAL_HOST_CONNECTION_ID => {
+                use oxideterm_ssh::ConnectionState;
+                let handle = host.registry.get(id)?;
+                if !matches!(
+                    handle.state(),
+                    ConnectionState::Active | ConnectionState::Idle
+                ) || !handle.has_open_transport()
+                {
+                    return None;
+                }
+                handle.transport_identity().map(DockerTarget::Ssh)
+            }
+            HostBackend::Bridge(bridge) => bridge.os_type(id).map(|_| DockerTarget::LocalOrBridge),
+            #[cfg(not(target_family = "wasm"))]
+            HostBackend::Desktop(_) => Some(DockerTarget::LocalOrBridge),
+        }
+    }
+
+    pub(super) fn retire_stale_docker_action(&mut self) {
+        if let Some(request) = &self.host_docker_operations.action_running
+            && self.docker_target(&request.connection_id).as_ref()
+                != Some(&self.host_docker_operations.target)
+        {
+            self.host_docker_operations = HostDockerOperationsState::new();
+        }
+    }
+
+    pub(super) fn retire_docker_action(&mut self, id: &str) {
+        if self
+            .host_docker_operations
+            .action_running
+            .as_ref()
+            .is_some_and(|request| request.connection_id == id)
+        {
+            self.host_docker_operations = HostDockerOperationsState::new();
+        }
+    }
+
     pub(crate) fn start_docker_action(
         &mut self,
         request: HostDockerActionRequest,
         runtime: HostToolsRuntime,
         cx: &mut Context<Self>,
     ) -> Vec<HostToolsNotice> {
+        self.retire_stale_docker_action();
         if self.host_docker_operations.action_running.is_some() {
             return vec![HostToolsNotice::DockerActionAlreadyRunning];
         }
+        let Some(target) = self.docker_target(&request.connection_id) else {
+            return vec![HostToolsNotice::DockerConnectionMissing];
+        };
         let Some(os_type) = self.connection_os_type(&request.connection_id) else {
             return vec![HostToolsNotice::DockerConnectionMissing];
         };
@@ -24,22 +69,21 @@ impl HostToolsEntity {
             Ok(command) => command,
             Err(_) => return vec![HostToolsNotice::DockerActionFailed],
         };
-        self.host_docker_operations.action_running = Some(request.clone());
-        let connection_id = request.connection_id.clone();
-        let spawned = self.spawn_docker_action(
+        let request = Arc::new(request);
+        let Some(task) = self.spawn_docker_action(
             command.command,
-            request,
+            request.clone(),
             HOST_DOCKER_ACTION_TIMEOUT,
             HOST_DOCKER_ACTION_MAX_OUTPUT_SIZE,
             runtime,
-        );
-        if !spawned {
-            self.host_docker_operations.action_running = None;
+        ) else {
             return vec![HostToolsNotice::DockerConnectionMissing];
-        }
-        // A start/stop/restart changes the inventory; wake the container
-        // sampler so the panel reflects it without waiting for the next tick.
-        let _ = self.request_container_sampling_refresh(&connection_id);
+        };
+        self.host_docker_operations = HostDockerOperationsState {
+            action_running: Some(request),
+            task: Some(task),
+            target,
+        };
         cx.notify();
         Vec::new()
     }
@@ -49,13 +93,19 @@ impl HostToolsEntity {
         delivery: HostDockerActionDelivery,
         cx: &mut Context<Self>,
     ) {
-        if self.host_docker_operations.action_running.as_ref() != Some(&delivery.request) {
+        self.retire_stale_docker_action();
+        if !self
+            .host_docker_operations
+            .action_running
+            .as_ref()
+            .is_some_and(|running| Arc::ptr_eq(running, &delivery.request))
+        {
             return;
         }
-        self.host_docker_operations.action_running = None;
+        self.host_docker_operations = HostDockerOperationsState::new();
         cx.emit(HostToolsEvent::ShowNotice(
             HostToolsNotice::DockerActionFinished {
-                container_name: delivery.request.container_name,
+                container_name: delivery.request.container_name.clone(),
                 succeeded: delivery.result.unwrap_or(false),
             },
         ));

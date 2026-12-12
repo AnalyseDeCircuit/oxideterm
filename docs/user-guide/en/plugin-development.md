@@ -1967,7 +1967,33 @@ Quick Command parameters use `{ name, label, kind?, defaultValue?, choices?, req
 
 Host Tools never creates a second SSH transport. It resolves the current `nodeId` through `NodeRouter`, uses the existing connection, validates every command argument with product command builders, and omits raw standard error. Capture errors are redacted before serialization.
 
-`hostTools.getSnapshot` exposes Docker sampling under `docker` and the unified container inventory under `containers`. The `containers` field mirrors the Container panel contract (`sampledAtMs`, `status`, `engines[]` with engine, transport, serverVersion, status, and containers); error and unavailable details are redacted, and the field is absent until the container sampler publishes its first snapshot.
+`hostTools.getSnapshot` returns `null` if the node has no cached metrics. Otherwise `docker` holds the Docker sample and `containers` is `null` until the first inventory is published. Discovery failures can leave the last inventory in place; check `status`, `error` and `sampledAtMs` for freshness. Diagnostic strings are redacted.
+
+```ts
+type Status = "unknown" | "available"
+  | { unavailable: { detail: string | null } }
+  | { error: { message: string } };
+type Transport = { kind: "cli" } | { kind: "socket"; endpoint: string }
+  | { kind: "tcp"; endpoint: string; tls: boolean };
+type Containers = null | {
+  sampledAtMs: number;
+  status: Status;
+  error: string | null;
+  engines: Array<{
+    instance: {
+      engine: "docker" | "podman" | "nerdctl" | "wslc";
+      transport: Transport;
+      serverVersion: string | null;
+      nerdctlCommands: { manifestInspect: boolean; systemDf: boolean; import: boolean; export: boolean };
+    };
+    status: Status;
+    containers: Array<{
+      id: string; name: string; image: string; state: string; status: string;
+      ports: string | null; created: string | null; pid: number | null;
+    }>;
+  }>;
+};
+```
 
 Plugins can extend Host Tools beyond the built-in monitor set by declaring static monitor commands in `contributes.hostMonitors`:
 

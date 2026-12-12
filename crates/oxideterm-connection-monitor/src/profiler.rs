@@ -582,14 +582,30 @@ impl ProfilerRegistry {
     }
 
     pub fn mark_degraded(&self, connection_id: &str) -> bool {
+        self.mark_degraded_for(connection_id, None)
+    }
+
+    fn mark_degraded_for(&self, connection_id: &str, owner: Option<&Arc<Notify>>) -> bool {
         let mut profilers = lock(&self.profilers);
         let Some(entry) = profilers.get_mut(connection_id) else {
             return false;
         };
+        // A retiring loop can finish after a new profiler has taken its ID.
+        if owner.is_some_and(|owner| {
+            entry
+                .refresh
+                .as_ref()
+                .is_none_or(|current| !Arc::ptr_eq(current, owner))
+        }) {
+            return false;
+        }
         if entry.snapshot.state != ProfilerState::Degraded {
             tracing::warn!(connection_id, "connection monitor profiler marked degraded");
         }
         entry.snapshot.state = ProfilerState::Degraded;
+        // The profiler loop is retiring its inventory task. A late sample
+        // must not leave a permanently healthy inventory on a stopped loop.
+        entry.containers = None;
         true
     }
 
@@ -629,7 +645,9 @@ impl ProfilerRegistry {
         let Some(entry) = profilers.get_mut(connection_id) else {
             return false;
         };
-        if entry.container_generation != generation {
+        if entry.container_generation != generation
+            || entry.snapshot.state != ProfilerState::Running
+        {
             return false;
         }
         entry.containers = Some(snapshot);
@@ -1036,7 +1054,7 @@ async fn sample_loop(
         Ok(shell) => shell,
         Err(_) => {
             registry.record_failure(&connection_id, ProfilerFailure::OpenSession);
-            registry.mark_degraded(&connection_id);
+            registry.mark_degraded_for(&connection_id, Some(&refresh));
             record_and_emit(
                 &registry,
                 &update_tx,
@@ -1089,7 +1107,7 @@ async fn sample_loop(
         }
         last_sample_started = Some(Instant::now());
         if consecutive_failures >= RESOURCE_MAX_CONSECUTIVE_FAILURES {
-            registry.mark_degraded(&connection_id);
+            registry.mark_degraded_for(&connection_id, Some(&refresh));
             let timestamp_ms = now_ms();
             record_and_emit(
                 &registry,
@@ -1157,7 +1175,7 @@ async fn sample_loop(
                     consecutive_failures = 0;
                 }
                 if consecutive_failures >= RESOURCE_MAX_CONSECUTIVE_FAILURES {
-                    registry.mark_degraded(&connection_id);
+                    registry.mark_degraded_for(&connection_id, Some(&refresh));
                     let timestamp_ms = now_ms();
                     record_and_emit(
                         &registry,
@@ -1193,7 +1211,7 @@ async fn sample_loop(
                     };
                 }
                 if consecutive_failures >= RESOURCE_MAX_CONSECUTIVE_FAILURES {
-                    registry.mark_degraded(&connection_id);
+                    registry.mark_degraded_for(&connection_id, Some(&refresh));
                     record_and_emit(&registry, &update_tx, connection_id.clone(), failed_metrics);
                     let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
                     break;

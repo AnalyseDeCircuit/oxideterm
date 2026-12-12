@@ -355,21 +355,38 @@ pub struct HostDockerActionRequest {
 }
 
 pub struct HostDockerActionDelivery {
-    pub request: HostDockerActionRequest,
+    pub request: Arc<HostDockerActionRequest>,
     pub result: Result<bool, ()>,
 }
 
-/// Tracks an AI-issued Docker action that is still in flight. The retired
-/// Docker panel owned confirm/logs state here; only the shared action
-/// executor remains.
+#[derive(PartialEq)]
+pub(crate) enum DockerTarget {
+    #[cfg(not(target_family = "wasm"))]
+    Ssh(oxideterm_ssh::SshTransportIdentity),
+    LocalOrBridge,
+}
+
+/// Each allocation identifies one invocation, even for identical retries.
 pub struct HostDockerOperationsState {
-    pub action_running: Option<HostDockerActionRequest>,
+    pub action_running: Option<Arc<HostDockerActionRequest>>,
+    pub(crate) task: Option<HostCaptureTask>,
+    pub(crate) target: DockerTarget,
 }
 
 impl HostDockerOperationsState {
     pub fn new() -> Self {
         Self {
             action_running: None,
+            task: None,
+            target: DockerTarget::LocalOrBridge,
+        }
+    }
+}
+
+impl Drop for HostDockerOperationsState {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
         }
     }
 }

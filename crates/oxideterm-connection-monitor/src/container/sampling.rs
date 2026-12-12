@@ -58,6 +58,7 @@ impl ContainerSamplingSnapshot {
         serde_json::to_value(self).unwrap_or_default()
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(crate) fn unavailable(sampled_at_ms: u64, status: ContainerStatus) -> Self {
         Self {
             sampled_at_ms,

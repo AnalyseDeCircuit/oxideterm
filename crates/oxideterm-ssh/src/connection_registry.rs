@@ -558,6 +558,15 @@ pub struct SshConnectionHandle {
     entry: Arc<ConnectionEntry>,
 }
 
+/// Identifies a physical transport without keeping it alive across reconnects.
+pub struct SshTransportIdentity(Weak<dyn Any + Send + Sync>);
+
+impl PartialEq for SshTransportIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
 /// Releases the exact registry consumer when its last owner finishes.
 pub struct ConnectionConsumerLease {
     registry: SshConnectionRegistry,
@@ -724,6 +733,15 @@ impl SshConnectionHandle {
     /// must combine this with `transport_status()` before borrowing a handle.
     pub fn has_physical(&self) -> bool {
         self.entry.physical.read().transport.is_some()
+    }
+
+    pub fn transport_identity(&self) -> Option<SshTransportIdentity> {
+        self.entry
+            .physical
+            .read()
+            .transport
+            .as_ref()
+            .map(|transport| SshTransportIdentity(Arc::downgrade(transport)))
     }
 
     pub fn physical<T>(&self) -> Option<Arc<T>>
