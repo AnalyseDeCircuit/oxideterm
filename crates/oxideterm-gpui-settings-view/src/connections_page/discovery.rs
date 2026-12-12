@@ -1532,15 +1532,24 @@ mod tests {
         let mut editor = SourceEditor::new(source, &choice, &EditorChoices::default(), &i18n);
         assert!(!editor.validated().unwrap().persist_catalog);
         set_copy(&mut editor, true);
-        assert!(editor.validated().unwrap().persist_catalog);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let save_and_reload = |editor: &SourceEditor| {
+            let mut settings = oxideterm_settings::SettingsStore::load_from_path(&path).unwrap();
+            settings
+                .replace_discovery_sources(vec![editor.validated().unwrap()])
+                .unwrap();
+            let loaded = oxideterm_settings::SettingsStore::load_from_path(&path).unwrap();
+            loaded.settings().discovery_sources[0].clone()
+        };
         let mut reopened = SourceEditor::new(
-            editor.validated().unwrap(),
+            save_and_reload(&editor),
             &choice,
             &EditorChoices::default(),
             &i18n,
         );
         assert!(reopened.validated().unwrap().persist_catalog);
         set_copy(&mut reopened, false);
-        assert!(!reopened.validated().unwrap().persist_catalog);
+        assert!(!save_and_reload(&reopened).persist_catalog);
     }
 }

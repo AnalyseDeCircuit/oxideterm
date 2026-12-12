@@ -11,7 +11,10 @@ struct PageCall {
     reply: PageReply,
 }
 
+type Gate = Box<dyn FnOnce() + Send>;
+
 struct ProviderEndpoint {
+    config_gate: Mutex<Option<Gate>>,
     actions: mpsc::UnboundedSender<(String, oneshot::Sender<Result<(), DiscoveryFailure>>)>,
     pages: mpsc::UnboundedSender<PageCall>,
     canceled: mpsc::UnboundedSender<String>,
@@ -21,6 +24,12 @@ struct ProviderEndpoint {
 impl DiscoveryProvider for ProviderEndpoint {
     fn generation(&self) -> u64 {
         1
+    }
+    fn catalog_config(&self, source: &DiscoverySource) -> serde_json::Value {
+        if let Some(wait) = self.config_gate.lock().unwrap().take() {
+            wait();
+        }
+        source.config.clone()
     }
     fn supports_source_action(&self, action_id: &str) -> bool {
         action_id == "configureKey"
@@ -69,11 +78,16 @@ struct Endpoint {
 
 impl Endpoint {
     fn new() -> Self {
+        Self::with_config_gate(None)
+    }
+
+    fn with_config_gate(gate: Option<Gate>) -> Self {
         let (actions, action_calls) = mpsc::unbounded_channel();
         let (pages, page_calls) = mpsc::unbounded_channel();
         let (canceled, cancellations) = mpsc::unbounded_channel();
         Self {
             provider: Arc::new(ProviderEndpoint {
+                config_gate: Mutex::new(gate),
                 actions,
                 pages,
                 canceled,
@@ -95,6 +109,7 @@ impl Endpoint {
 fn clock() -> Arc<Runtime> {
     Arc::new(
         tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
             .enable_time()
             .start_paused(true)
             .build()
@@ -673,11 +688,11 @@ fn discovery_removal_drains_both_windows_and_resumes_partial_cleanup_after_resta
     let pending = restarted.source("inventory").unwrap();
     assert!(pending.removal_pending && !pending.enabled);
     assert!(restarted.epoch("inventory").is_none());
-    let drained = restarted
+    let mut drained = restarted
         .begin_remove("inventory", &mut settings)
         .unwrap()
         .unwrap();
-    assert!(drained.has_changed().is_err());
+    runtime.block_on(async { assert!(drained.changed().await.is_err()) });
     restarted.finish_remove("inventory", &mut settings).unwrap();
     let mut preferences = other_window_settings.settings().clone();
     preferences.terminal.font_size = 20;
@@ -718,103 +733,70 @@ fn cache_files(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
-// The copy is stored from the blocking pool after the round completes, so tests wait for the
-// durable side effect instead of assuming it landed together with the change notification.
-// The job is handed over by a task of the current-thread runtime, so the wait must drive it:
-// sleeping alone would leave the store unsubmitted.
+// The single blocking thread lets tests hold a real disk job behind a gate
+// or wait for the entire submitted batch without advancing the provider clock.
+fn gate() -> (Gate, impl FnOnce(), std::sync::mpsc::Sender<()>) {
+    let (entered, started) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    let wait = Box::new(move || {
+        entered.send(()).unwrap();
+        let _ = resume.recv();
+    });
+    (
+        wait,
+        move || started.recv_timeout(Duration::from_secs(5)).unwrap(),
+        release,
+    )
+}
+
+fn pause_disk(runtime: &Runtime) -> std::sync::mpsc::Sender<()> {
+    let (wait, started, release) = gate();
+    runtime.spawn_blocking(wait);
+    started();
+    release
+}
+
+fn wait_for_disk(runtime: &Runtime) {
+    drop(pause_disk(runtime));
+}
+
 fn wait_for_copy(runtime: &Runtime, dir: &Path, contains: &str) -> Vec<u8> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let files = cache_files(dir);
-        assert!(files.len() <= 1, "expected at most one local catalog copy");
-        if let [path] = files.as_slice()
-            && let Ok(bytes) = std::fs::read(path)
-            && String::from_utf8_lossy(&bytes).contains(contains)
-        {
-            return bytes;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "local catalog copy containing {contains:?} was not stored"
-        );
-        runtime.block_on(async { tokio::task::yield_now().await });
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_disk(runtime);
+    let files = cache_files(dir);
+    assert_eq!(files.len(), 1);
+    let bytes = std::fs::read(&files[0]).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(contains));
+    bytes
 }
 
-// Copy jobs run on the blocking pool, so tests wait for the durable side effect instead of
-// assuming it landed together with the change notification, and drive the runtime because
-// the removal is handed over by one of its tasks.
 fn wait_for_no_copy(runtime: &Runtime, dir: &Path) {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !cache_files(dir).is_empty() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the local catalog copy was not removed"
-        );
-        runtime.block_on(async { tokio::task::yield_now().await });
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_disk(runtime);
+    assert!(cache_files(dir).is_empty());
 }
 
-// A store job keeps its service alive until its blocking write and directory sync return, so
-// `shared` can hand back the previous window for a short while. A restart fixture needs the
-// instance without that window's slots, otherwise it silently reuses the finished catalog.
 fn cold_service(runtime: &Arc<Runtime>, path: &Path) -> Arc<DiscoveryService> {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let service = DiscoveryService::shared(path, runtime);
-        if service.snapshot("inventory").is_none() {
-            return service;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the previous discovery service was still alive"
-        );
-        drop(service);
-        runtime.block_on(async { tokio::task::yield_now().await });
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let service = DiscoveryService::shared(path, runtime);
+    assert!(
+        service.snapshot("inventory").is_none(),
+        "the previous service is still alive"
+    );
+    service
 }
 
-// The copy is read on the blocking pool, so tests drive the runtime until the restored
-// catalog is published or the real-time deadline passes.
 fn wait_for_restore(runtime: &Runtime, service: &DiscoveryService) -> CatalogSnapshot {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Some(snapshot) = service.snapshot("inventory")
-            && snapshot.complete
-        {
-            return snapshot;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the local catalog copy was not restored"
-        );
-        runtime.block_on(async { tokio::task::yield_now().await });
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_disk(runtime);
+    let snapshot = service.snapshot("inventory").unwrap();
+    assert!(snapshot.complete);
+    snapshot
 }
 
-// Visibility requested without a usable copy must still produce a listing when no read was
-// pending; the deferred request that a landed but unusable read re-issues is covered by the
-// missing-copy test.
 fn visibility_lists_without_a_copy(
     runtime: &Runtime,
     service: &DiscoveryService,
     endpoint: &mut Endpoint,
 ) -> PageCall {
     service.ensure_visible();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !service.snapshot("inventory").unwrap().refreshing {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "visibility did not request a listing without a usable copy"
-        );
-        runtime.block_on(async { tokio::task::yield_now().await });
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    runtime.block_on(endpoint.next_page())
+    page_of_deferred_refresh(runtime, service, endpoint)
 }
 
 #[test]
@@ -966,12 +948,7 @@ fn local_catalog_copy_is_discarded_when_disabled_reconfigured_or_access_is_lost(
         target: &str,
     ) {
         service.configure(vec![(source, Active(endpoint.provider.clone()))]);
-        let mut changes = service.subscribe();
-        service.request_directory("inventory", true);
-        let request = endpoint.next_page().await;
-        changes.borrow_and_update();
-        request.reply.send(Ok(page(target, None))).unwrap();
-        changes.changed().await.unwrap();
+        refresh_with(service, endpoint, Ok(page(target, None))).await;
     }
 
     let runtime = clock();
@@ -1000,6 +977,19 @@ fn local_catalog_copy_is_discarded_when_disabled_reconfigured_or_access_is_lost(
     src.persist_catalog = true;
     runtime.block_on(store_copy(&service, &mut endpoint, src.clone(), "second"));
     wait_for_copy(&runtime, &cache_dir, "second");
+    src.enabled = false;
+    service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
+    wait_for_no_copy(&runtime, &cache_dir);
+    src.enabled = true;
+    service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
+    let request = visibility_lists_without_a_copy(&runtime, &service, &mut endpoint);
+    assert!(service.snapshot("inventory").unwrap().targets.is_empty());
+    runtime.block_on(async {
+        let mut changes = service.subscribe();
+        request.reply.send(Ok(page("reenabled", None))).unwrap();
+        changes.changed().await.unwrap();
+    });
+    wait_for_copy(&runtime, &cache_dir, "reenabled");
     let mut reconfigured = src.clone();
     reconfigured.config = serde_json::json!({"root/site": "other.example"});
     service.configure(vec![(
@@ -1075,10 +1065,14 @@ fn local_catalog_copy_waits_for_provider_activation_and_is_restored_once_live() 
     // activation: nothing is restored or listed yet.
     let service = cold_service(&runtime, &path);
     service.configure(vec![(src.clone(), AwaitingActivation)]);
+    wait_for_disk(&runtime);
     let pending = service.snapshot("inventory").unwrap();
     assert!(!pending.complete && pending.targets.is_empty());
     // Waiting for activation must not revoke the copy it will publish afterwards.
-    assert_eq!(cache_files(&cache_dir).len(), 1);
+    assert!(
+        String::from_utf8_lossy(&std::fs::read(&cache_files(&cache_dir)[0]).unwrap())
+            .contains("asset")
+    );
 
     // Once the process is live the stored catalog is published without a request.
     let mut endpoint = Endpoint::new();
@@ -1106,27 +1100,34 @@ fn local_catalog_copy_refused_removal_stays_unusable() {
     src.persist_catalog = true;
     let service = DiscoveryService::shared(&path, &runtime);
     let mut endpoint = Endpoint::new();
-    runtime.block_on(async {
-        service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
-        let mut changes = service.subscribe();
-        service.request_directory("inventory", true);
-        let request = endpoint.next_page().await;
-        changes.borrow_and_update();
-        request.reply.send(Ok(page("revoked-asset", None))).unwrap();
-        changes.changed().await.unwrap();
-    });
-    wait_for_copy(&runtime, &cache_dir, "revoked-asset");
+    service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
+    runtime.block_on(refresh_with(
+        &service,
+        &mut endpoint,
+        Ok(page("revoked-asset", None)),
+    ));
+    let bytes = wait_for_copy(&runtime, &cache_dir, "revoked-asset");
     let copy_path = cache_files(&cache_dir)[0].clone();
-    std::fs::set_permissions(&cache_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    // A privileged runner cannot exercise a refused removal.
-    if let Ok(probe) = std::fs::File::create(cache_dir.join("probe")) {
-        drop(probe);
-        let _ = std::fs::remove_file(cache_dir.join("probe"));
-        std::fs::set_permissions(&cache_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        return;
+    let mode = |path: &Path| path.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&cache_dir), 0o700);
+    assert_eq!(mode(&copy_path), 0o600);
+    let chmod = |path: &Path, bits| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap()
+    };
+    chmod(&copy_path, 0o400);
+    chmod(&cache_dir, 0o500);
+    // Privileged runners bypass mode bits. A symlink instead forces refusal of
+    // both operations, leaving the same intact bytes for the restart.
+    let saved = dir.path().join("saved");
+    let privileged = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&copy_path)
+        .is_ok();
+    if privileged {
+        chmod(&cache_dir, 0o700);
+        std::fs::rename(&copy_path, &saved).unwrap();
+        std::os::unix::fs::symlink(&saved, &copy_path).unwrap();
     }
-
-    // Revoked access cannot remove the directory entry, so the copy is emptied in place.
     let denied = DiscoveryFailure::Provider(oxideterm_plugin_protocol::PluginError::runtime(
         "sourceAccessLost",
         "Restore access to this organization",
@@ -1141,28 +1142,244 @@ fn local_catalog_copy_refused_removal_stays_unusable() {
         let snapshot = service.snapshot("inventory").unwrap();
         assert_eq!(snapshot.failure, Some(denied));
     });
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while std::fs::read(&copy_path).is_ok_and(|bytes| !bytes.is_empty()) {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the refused local catalog copy was not emptied"
-        );
-        runtime.block_on(async { tokio::task::yield_now().await });
-        std::thread::sleep(Duration::from_millis(5));
+    wait_for_disk(&runtime);
+    drop((service, endpoint));
+    chmod(&cache_dir, 0o700);
+    if privileged {
+        assert!(copy_path.is_symlink());
+        std::fs::remove_file(&copy_path).unwrap();
+        std::fs::rename(saved, &copy_path).unwrap();
     }
-    assert_eq!(std::fs::read(&copy_path).unwrap(), Vec::<u8>::new());
-
-    // A fresh slot for the same source must list instead of restoring the emptied copy.
-    service.configure(vec![]);
-    service.configure(vec![(src, Active(endpoint.provider.clone()))]);
-    visibility_lists_without_a_copy(&runtime, &service, &mut endpoint);
-    let snapshot = service.snapshot("inventory").unwrap();
-    assert!(!snapshot.complete && snapshot.targets.is_empty());
-    std::fs::set_permissions(&cache_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(std::fs::read(&copy_path).unwrap(), bytes);
+    chmod(&copy_path, 0o600);
+    let restarted = cold_service(&runtime, &path);
+    let mut endpoint = Endpoint::new();
+    restarted.configure(vec![(src, Active(endpoint.provider.clone()))]);
+    let request = visibility_lists_without_a_copy(&runtime, &restarted, &mut endpoint);
+    assert!(!restarted.can_open("inventory", "revoked-asset"));
+    runtime.block_on(async {
+        let mut changes = restarted.subscribe();
+        request.reply.send(Ok(page("authorized", None))).unwrap();
+        changes.changed().await.unwrap();
+    });
+    wait_for_copy(&runtime, &cache_dir, "authorized");
+    if !privileged {
+        // A writable file can still be emptied when only unlink is refused.
+        chmod(&cache_dir, 0o500);
+        restarted.configure(vec![]);
+        wait_for_disk(&runtime);
+        chmod(&cache_dir, 0o700);
+        assert_eq!(std::fs::read(copy_path).unwrap(), Vec::<u8>::new());
+    }
 }
 
-// Writes a copy through one live round and then drops the service, so a later cold window
-// starts by reading that copy while the runtime is still idle.
+async fn refresh_with(
+    service: &DiscoveryService,
+    endpoint: &mut Endpoint,
+    reply: Result<DiscoveryPage, DiscoveryFailure>,
+) {
+    service.request_directory("inventory", true);
+    let request = endpoint.next_page().await;
+    let mut changes = service.subscribe();
+    request.reply.send(reply).unwrap();
+    changes.changed().await.unwrap();
+}
+
+#[test]
+fn late_missing_copy_does_not_retry_a_failed_forced_refresh() {
+    let runtime = clock();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("connections.json");
+    let service = DiscoveryService::shared(&path, &runtime);
+    let mut endpoint = Endpoint::new();
+    let release = pause_disk(&runtime);
+    let src = DiscoverySource {
+        persist_catalog: true,
+        ..source()
+    };
+    service.configure(vec![(src, Active(endpoint.provider.clone()))]);
+    service.ensure_visible();
+    runtime.block_on(refresh_with(
+        &service,
+        &mut endpoint,
+        Err(DiscoveryFailure::Unavailable),
+    ));
+    drop(release);
+    wait_for_disk(&runtime);
+    runtime.block_on(async { tokio::task::yield_now().await });
+    let snapshot = service.snapshot("inventory").unwrap();
+    assert_eq!(snapshot.failure, Some(DiscoveryFailure::Unavailable));
+    assert!(!snapshot.refreshing);
+    assert!(matches!(
+        endpoint.pages.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
+}
+
+#[test]
+fn oversized_store_cannot_remove_a_newer_complete_listing() {
+    let runtime = clock();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("connections.json");
+    let cache_dir = dir.path().join("discovery-catalog");
+    let src = DiscoverySource {
+        persist_catalog: true,
+        ..source()
+    };
+    let service = DiscoveryService::shared(&path, &runtime);
+    // With no copy to restore the first fingerprint is computed by Store A.
+    let (wait, started, release) = gate();
+    let mut endpoint = Endpoint::with_config_gate(Some(wait));
+    service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
+    let oversized = || {
+        let mut listing = page("large", None);
+        listing.targets[0].detail = Some("x".repeat(8 * 1024 * 1024));
+        listing
+    };
+    runtime.block_on(refresh_with(&service, &mut endpoint, Ok(oversized())));
+    started();
+    runtime.block_on(refresh_with(
+        &service,
+        &mut endpoint,
+        Ok(page("newer", None)),
+    ));
+    drop(release);
+    wait_for_copy(&runtime, &cache_dir, "newer");
+    drop(service);
+    let restarted = cold_service(&runtime, &path);
+    restarted.configure(vec![(src, Active(endpoint.provider.clone()))]);
+    assert_eq!(
+        ids(&wait_for_restore(&runtime, &restarted).targets),
+        ["newer"]
+    );
+    // An oversized listing that really is latest must evict the prior copy.
+    runtime.block_on(refresh_with(&restarted, &mut endpoint, Ok(oversized())));
+    wait_for_no_copy(&runtime, &cache_dir);
+}
+
+#[test]
+fn new_service_store_waits_for_the_old_services_removal() {
+    let old_runtime = clock();
+    let runtime = clock();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("connections.json");
+    let cache_dir = dir.path().join("discovery-catalog");
+    let src = DiscoverySource {
+        persist_catalog: true,
+        ..source()
+    };
+    store_copy_and_shut_down(&old_runtime, &path, &cache_dir, &src, "old");
+    let release = pause_disk(&old_runtime);
+    let old = cold_service(&old_runtime, &path);
+    old.configure(vec![(src.clone(), Unavailable)]);
+    drop(old);
+    let service = cold_service(&runtime, &path);
+    let mut endpoint = Endpoint::new();
+    service.configure(vec![(src, Active(endpoint.provider.clone()))]);
+    runtime.block_on(refresh_with(&service, &mut endpoint, Ok(page("new", None))));
+    wait_for_copy(&runtime, &cache_dir, "old");
+    drop(release);
+    wait_for_copy(&old_runtime, &cache_dir, "new");
+}
+
+#[test]
+fn failed_catalog_cleanup_keeps_the_removal_record_until_restart_retry() {
+    use oxideterm_settings::SettingsStore;
+    let runtime = clock();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("connections.json");
+    let cache_dir = dir.path().join("discovery-catalog");
+    let settings_path = dir.path().join("settings.json");
+    let src = DiscoverySource {
+        persist_catalog: true,
+        ..source()
+    };
+    store_copy_and_shut_down(&runtime, &path, &cache_dir, &src, "asset");
+    let mut settings = SettingsStore::load_from_path(&settings_path).unwrap();
+    settings.replace_discovery_sources(vec![src]).unwrap();
+    let service = cold_service(&runtime, &path);
+    service.configure_saved(&settings, |_| AwaitingActivation);
+    // A non-directory blocks cleanup even on privileged runners.
+    let saved = dir.path().join("saved");
+    std::fs::rename(&cache_dir, &saved).unwrap();
+    std::fs::write(&cache_dir, b"unrelated").unwrap();
+    let release = pause_disk(&runtime);
+    let mut drained = service
+        .begin_remove("inventory", &mut settings)
+        .unwrap()
+        .unwrap();
+    assert!(!drained.has_changed().unwrap());
+    assert!(service.finish_remove("inventory", &mut settings).is_err());
+    drop(release);
+    runtime.block_on(async { assert!(drained.changed().await.is_err()) });
+    assert!(service.finish_remove("inventory", &mut settings).is_err());
+    drop(service);
+    assert_eq!(std::fs::read(&cache_dir).unwrap(), b"unrelated");
+    std::fs::remove_file(&cache_dir).unwrap();
+    std::fs::rename(saved, &cache_dir).unwrap();
+    let mut settings = SettingsStore::load_from_path(&settings_path).unwrap();
+    assert!(settings.settings().discovery_sources[0].removal_pending);
+    let restarted = cold_service(&runtime, &path);
+    restarted.configure_saved(&settings, |_| unreachable!());
+    wait_for_no_copy(&runtime, &cache_dir);
+    restarted.finish_remove("inventory", &mut settings).unwrap();
+    assert!(
+        SettingsStore::load_from_path(settings_path)
+            .unwrap()
+            .settings()
+            .discovery_sources
+            .is_empty()
+    );
+}
+
+#[test]
+fn invalid_persisted_targets_are_rejected_before_publication() {
+    let runtime = clock();
+    let src = DiscoverySource {
+        persist_catalog: true,
+        ..source()
+    };
+    for invalid in ["id", "label", "conflict", "generation"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        let cache_dir = dir.path().join("discovery-catalog");
+        store_copy_and_shut_down(&runtime, &path, &cache_dir, &src, "asset");
+        let copy = &cache_files(&cache_dir)[0];
+        let mut record: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(copy).unwrap()).unwrap();
+        match invalid {
+            "conflict" => {
+                let mut other = record["targets"][0].clone();
+                other["label"] = "conflicting".into();
+                record["targets"].as_array_mut().unwrap().push(other);
+            }
+            "generation" => record["generation"] = Uuid::nil().to_string().into(),
+            field => record["targets"][0][field] = "".into(),
+        }
+        std::fs::write(copy, serde_json::to_vec(&record).unwrap()).unwrap();
+        let service = cold_service(&runtime, &path);
+        let mut endpoint = Endpoint::new();
+        service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
+        let request = visibility_lists_without_a_copy(&runtime, &service, &mut endpoint);
+        assert!(
+            !service.snapshot("inventory").unwrap().complete,
+            "{invalid}"
+        );
+        wait_for_no_copy(&runtime, &cache_dir);
+        runtime.block_on(async {
+            let mut changes = service.subscribe();
+            request.reply.send(Ok(page("fresh", None))).unwrap();
+            changes.changed().await.unwrap();
+        });
+        assert_eq!(
+            ids(&service.snapshot("inventory").unwrap().targets),
+            ["fresh"]
+        );
+        wait_for_disk(&runtime);
+    }
+}
+
+// Seed a cold restore through a complete live enumeration.
 fn store_copy_and_shut_down(
     runtime: &Arc<Runtime>,
     path: &Path,
@@ -1172,38 +1389,23 @@ fn store_copy_and_shut_down(
 ) {
     let service = DiscoveryService::shared(path, runtime);
     let mut endpoint = Endpoint::new();
-    runtime.block_on(async {
-        service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
-        let mut changes = service.subscribe();
-        service.request_directory("inventory", true);
-        let request = endpoint.next_page().await;
-        changes.borrow_and_update();
-        request.reply.send(Ok(page(target, None))).unwrap();
-        changes.changed().await.unwrap();
-    });
+    service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
+    runtime.block_on(refresh_with(
+        &service,
+        &mut endpoint,
+        Ok(page(target, None)),
+    ));
     wait_for_copy(runtime, cache_dir, target);
 }
 
-// Copy reads run on the blocking pool, so the test drives the runtime until a listing that
-// only the landed read could have queued appears.
 fn page_of_deferred_refresh(
     runtime: &Runtime,
     service: &DiscoveryService,
     endpoint: &mut Endpoint,
 ) -> PageCall {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Ok(call) = endpoint.pages.try_recv() {
-            assert!(service.snapshot("inventory").unwrap().refreshing);
-            return call;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "a deferred visibility request was dropped together with the unusable copy"
-        );
-        runtime.block_on(async { tokio::task::yield_now().await });
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    wait_for_disk(runtime);
+    assert!(service.snapshot("inventory").unwrap().refreshing);
+    runtime.block_on(endpoint.next_page())
 }
 
 #[test]
@@ -1218,9 +1420,11 @@ fn a_deferred_visibility_request_lists_once_the_missing_copy_read_returns() {
 
     // No copy exists yet, but visibility still defers to the pending read instead of racing
     // it with a listing of its own.
+    let release = pause_disk(&runtime);
     service.configure(vec![(src, Active(endpoint.provider.clone()))]);
     service.ensure_visible();
     assert!(!service.snapshot("inventory").unwrap().refreshing);
+    drop(release);
 
     let request = page_of_deferred_refresh(&runtime, &service, &mut endpoint);
     runtime.block_on(async {
@@ -1244,8 +1448,7 @@ fn a_copy_read_from_an_invalidated_generation_cannot_publish_a_catalog() {
     src.persist_catalog = true;
     store_copy_and_shut_down(&runtime, &path, &cache_dir, &src, "stored");
 
-    // The read is queued while the runtime is idle, so the test still owns the generation it
-    // was started for.
+    let release = pause_disk(&runtime);
     let service = cold_service(&runtime, &path);
     let mut endpoint = Endpoint::new();
     service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
@@ -1254,6 +1457,7 @@ fn a_copy_read_from_an_invalidated_generation_cannot_publish_a_catalog() {
     let mut reopened = src;
     reopened.ssh_preferences.shared_credential_id = Some("replacement".into());
     service.configure(vec![(reopened, Active(endpoint.provider.clone()))]);
+    drop(release);
 
     // The copy belongs to the previous generation; the deferred request must list instead of
     // publishing it.
@@ -1284,6 +1488,7 @@ fn a_copy_read_cannot_publish_after_the_source_opted_out_and_back_in() {
 
     let service = cold_service(&runtime, &path);
     let mut endpoint = Endpoint::new();
+    let release = pause_disk(&runtime);
     service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
     let closed = DiscoverySource {
         persist_catalog: false,
@@ -1292,18 +1497,15 @@ fn a_copy_read_cannot_publish_after_the_source_opted_out_and_back_in() {
     service.configure(vec![(closed, Active(endpoint.provider.clone()))]);
     service.configure(vec![(src.clone(), Active(endpoint.provider.clone()))]);
 
-    // The removal was queued behind the read, so an empty cache proves the read was consumed.
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while !cache_files(&cache_dir).is_empty() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the opted-out local catalog copy was not removed"
-        );
-        runtime.block_on(async { tokio::task::yield_now().await });
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    drop(release);
+    wait_for_no_copy(&runtime, &cache_dir);
+    runtime.block_on(async { tokio::task::yield_now().await });
     let snapshot = service.snapshot("inventory").unwrap();
-    assert!(!snapshot.complete && snapshot.targets.is_empty());
+    assert!(!snapshot.complete && snapshot.targets.is_empty() && !snapshot.refreshing);
+    assert!(matches!(
+        endpoint.pages.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty)
+    ));
 
     // Opting back in waits for a real listing rather than reviving the abandoned read.
     let request = visibility_lists_without_a_copy(&runtime, &service, &mut endpoint);

@@ -1,32 +1,24 @@
 use crate::{DiscoveryFailure, DiscoveryPage, DiscoveryProvider, DiscoverySource, DiscoveryTarget};
-use oxideterm_atomic_file::{durable_remove, durable_write_with_before_replace};
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
+mod persistence;
+use persistence::{PERSISTED_CATALOG_DIR, validate_targets};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs::{File, OpenOptions},
-    io::{self, Read},
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock, Mutex, Weak,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::{Duration, SystemTime},
 };
 use tokio::{
     runtime::Runtime,
-    sync::{Notify, mpsc, watch},
+    sync::{Notify, watch},
     time::{Instant, timeout_at},
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const ENUMERATION_TIMEOUT: Duration = Duration::from_secs(120);
-// Bounds the blocking-pool read and rewrite of a local catalog copy; larger catalogs stay
-// in memory only.
-const MAX_PERSISTED_CATALOG_BYTES: usize = 8 * 1024 * 1024;
-const PERSISTED_CATALOG_VERSION: u32 = 1;
-const PERSISTED_CATALOG_DIR: &str = "discovery-catalog";
 #[cfg(test)]
 mod tests;
 type Provider = Arc<dyn DiscoveryProvider>;
@@ -105,19 +97,6 @@ pub struct CatalogSnapshot {
     pub failure: Option<DiscoveryFailure>,
 }
 
-/// Device-local copy of the last complete catalog. It holds only the display fields the
-/// directory already publishes and a fingerprint of the listing request, never the source
-/// configuration, secret references or open parameters.
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PersistedCatalog {
-    version: u32,
-    source_id: String,
-    identity: String,
-    refreshed_at: Option<u64>,
-    targets: Vec<DiscoveryTarget>,
-}
-
 /// Directory projections hold no provider configuration or ownership of the target.
 #[derive(Clone)]
 pub struct DiscoveredTargetBinding {
@@ -169,6 +148,9 @@ struct Slot {
     authority: CancellationToken,
     pending: Option<watch::Sender<()>>,
     drained: watch::Receiver<()>,
+    copy_removed: Arc<AtomicBool>,
+    keep_copy: bool,
+    live_listing: bool,
     refresh: Arc<Notify>,
     reschedule: Arc<Notify>,
     suspended: bool,
@@ -217,12 +199,17 @@ impl Slot {
         true
     }
 
-    /// Drops a copy read that is no longer allowed to publish. The tree was waiting for that
-    /// read, so the source lists instead of staying empty.
+    /// Only a waiting tree needs a replacement request when the read is abandoned.
     fn abandon_catalog_restore(&mut self) {
         let pending = self.catalog_restore.take().is_some();
-        std::mem::take(&mut self.catalog_restore_deferred);
-        if pending && self.source.enabled && !self.suspended && self.provider.is_some() {
+        let deferred = std::mem::take(&mut self.catalog_restore_deferred);
+        if pending
+            && deferred
+            && self.source.enabled
+            && !self.suspended
+            && self.provider.is_some()
+            && self.snapshot.failure.is_none()
+        {
             self.queue_refresh();
         }
     }
@@ -245,43 +232,7 @@ pub struct DiscoveryService {
     changes: watch::Sender<u64>,
     // Local catalog copies stay beside the library this service schedules and never leave the device.
     catalog_dir: PathBuf,
-    // Copy jobs of one source run in submission order; entries are never removed because a
-    // removal may still be pending for a source that already left the settings.
-    catalog_copies: Mutex<HashMap<String, CatalogCopyQueue>>,
     owner: Weak<Self>,
-}
-
-/// Disk work for one source's local catalog copy. Jobs of a source run in submission
-/// order, so a removal submitted after a copy can never be overtaken by that copy.
-enum CatalogCopyJob {
-    Load {
-        path: PathBuf,
-        token: Uuid,
-        // Generation the read was started for; a reconfigured source rejects the result.
-        epoch: Uuid,
-    },
-    Store {
-        path: PathBuf,
-        source: DiscoverySource,
-        provider: Provider,
-        epoch: Uuid,
-        targets: Arc<[DiscoveryTarget]>,
-        refreshed_at: Option<SystemTime>,
-    },
-    Remove {
-        path: PathBuf,
-    },
-}
-
-#[derive(Clone)]
-struct CatalogCopyQueue {
-    jobs: mpsc::UnboundedSender<CatalogCopyJob>,
-    // The storage refused to remove or empty the copy; it must stay unusable until a
-    // removal succeeds or a newer copy is stored.
-    revoked: Arc<AtomicBool>,
-    // Stores submitted so far. A read that saw fewer stores read a copy a later store
-    // has superseded, so it must not remove the file.
-    stores: Arc<AtomicU64>,
 }
 
 static SERVICES: LazyLock<Mutex<HashMap<PathBuf, Weak<DiscoveryService>>>> =
@@ -289,7 +240,17 @@ static SERVICES: LazyLock<Mutex<HashMap<PathBuf, Weak<DiscoveryService>>>> =
 
 impl DiscoveryService {
     pub fn shared(path: &Path, runtime: &Arc<Runtime>) -> Arc<Self> {
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        // The library file may not exist yet. Resolve its parent so aliases still share a worker.
+        let path = path.canonicalize().unwrap_or_else(|_| {
+            let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+            match (
+                absolute.parent().and_then(|p| p.canonicalize().ok()),
+                absolute.file_name(),
+            ) {
+                (Some(parent), Some(name)) => parent.join(name),
+                _ => absolute,
+            }
+        });
         let mut services = SERVICES.lock().unwrap();
         if let Some(owner) = services.get(&path).and_then(Weak::upgrade) {
             return owner;
@@ -305,7 +266,6 @@ impl DiscoveryService {
                 .parent()
                 .unwrap_or_else(|| Path::new("."))
                 .join(PERSISTED_CATALOG_DIR),
-            catalog_copies: Mutex::new(HashMap::new()),
             owner: owner.clone(),
         });
         services.insert(path, Arc::downgrade(&service));
@@ -516,7 +476,7 @@ impl DiscoveryService {
             // leave active grants, workers and the caller's settings intact.
             settings.replace_discovery_sources(sources)?;
         }
-        slot.pending.take();
+        slot.keep_copy = false;
         slot.directory_targets.clear();
         slot.epoch = Uuid::new_v4();
         slot.suspended = true;
@@ -524,9 +484,8 @@ impl DiscoveryService {
         slot.source.removal_pending = true;
         slot.snapshot.refreshing = false;
         slot.cancel.cancel();
+        self.start_copy_removal(slot);
         let drained = slot.drained.clone();
-        // A removed source must not leave its catalog behind, even before cleanup finishes.
-        self.discard_persisted_catalog(id);
         drop(slots);
         self.changed();
         Ok(Some(drained))
@@ -553,15 +512,23 @@ impl DiscoveryService {
             source.removal_pending && !source.enabled,
             "Source deletion has not started"
         );
-        let drained =
-            self.sources.lock().unwrap().get(id).is_some_and(|slot| {
-                slot.source.removal_pending && slot.drained.has_changed().is_err()
-            });
-        anyhow::ensure!(drained, "Provider cleanup is still in progress");
+        let mut slots = self.sources.lock().unwrap();
+        let slot = slots
+            .get(id)
+            .ok_or_else(|| anyhow::anyhow!("Unknown source"))?;
+        anyhow::ensure!(
+            slot.source.removal_pending && slot.drained.has_changed().is_err(),
+            "Source cleanup is still in progress"
+        );
+        anyhow::ensure!(
+            slot.copy_removed.load(Ordering::Acquire),
+            "Local catalog cleanup failed"
+        );
         let mut updated = settings.settings().discovery_sources.clone();
         updated.retain(|s| s.id != id);
         settings.replace_discovery_sources(updated)?;
-        self.sources.lock().unwrap().remove(id);
+        slots.remove(id);
+        drop(slots);
         self.leases.lock().unwrap().remove(id);
         self.changed();
         Ok(())
@@ -664,13 +631,12 @@ impl DiscoveryService {
     fn configure(self: &Arc<Self>, sources: Vec<(DiscoverySource, ProviderAvailability)>) {
         let ids: HashSet<_> = sources.iter().map(|(s, _)| s.id.clone()).collect();
         let mut slots = self.sources.lock().unwrap();
-        let mut discarded: Vec<String> = Vec::new();
         let mut changed = false;
         slots.retain(|id, _| {
             let keep = ids.contains(id);
             changed |= !keep;
             if !keep {
-                discarded.push(id.clone());
+                self.discard_persisted_catalog(id);
             }
             keep
         });
@@ -684,9 +650,13 @@ impl DiscoveryService {
             if source.removal_pending {
                 source.enabled = false;
             }
-            // A local copy belongs only to an opted-in source whose provider is still approved.
-            if !source.persist_catalog || source.removal_pending || !approved {
-                discarded.push(source.id.clone());
+            let keep_copy =
+                source.enabled && source.persist_catalog && !source.removal_pending && approved;
+            if !keep_copy
+                && !source.removal_pending
+                && slots.get(&source.id).is_none_or(|old| old.keep_copy)
+            {
+                self.discard_persisted_catalog(&source.id);
             }
             if let Some(slot) = slots.get_mut(&source.id) {
                 if slot.source.removal_pending {
@@ -701,10 +671,12 @@ impl DiscoveryService {
                 }
                 let same_provider = slot.provider.as_ref().map(|p| p.generation())
                     == provider.as_ref().map(|p| p.generation());
+                slot.keep_copy = keep_copy;
                 if same_provider && slot.source == source {
                     continue;
                 }
                 if same_provider
+                    && !source.removal_pending
                     && slot.source.plugin_id == source.plugin_id
                     && slot.source.provider_id == source.provider_id
                     && slot.source.enabled == source.enabled
@@ -736,6 +708,9 @@ impl DiscoveryService {
                     }
                     changed = true;
                     if newly_copied
+                        && keep_copy
+                        && slot.live_listing
+                        && !slot.suspended
                         && slot.snapshot.complete
                         && let Some(provider) = provider.as_ref()
                     {
@@ -780,34 +755,25 @@ impl DiscoveryService {
                 },
                 directory_targets: HashMap::new(),
                 suspended,
+                keep_copy,
+                live_listing: false,
+                copy_removed: Arc::default(),
                 catalog_restore: None,
                 catalog_restore_deferred: false,
                 refresh: Arc::new(Notify::new()),
                 reschedule: Arc::new(Notify::new()),
                 epoch: Uuid::new_v4(),
             };
-            if slot.source.persist_catalog && slot.source.enabled && !slot.suspended {
-                // The copy is read on the blocking pool; the tree appears once it lands.
-                let token = Uuid::new_v4();
-                let epoch = slot.epoch;
-                let queued = self.enqueue_catalog_copy_job(
-                    &slot.source.id,
-                    CatalogCopyJob::Load {
-                        path: self.persisted_catalog_path(&slot.source.id),
-                        token,
-                        epoch,
-                    },
-                );
-                slot.catalog_restore = queued.then_some(token);
+            if slot.source.removal_pending {
+                self.start_copy_removal(&mut slot);
+            } else if keep_copy && !slot.suspended && slot.provider.is_some() {
+                self.restore_catalog(&mut slot);
             }
             if slot.source.enabled && slot.provider.is_some() {
                 self.start_directory(&slot);
             }
             slots.insert(slot.source.id.clone(), slot);
             changed = true;
-        }
-        for id in discarded {
-            self.discard_persisted_catalog(&id);
         }
         drop(slots);
         if changed {
@@ -832,6 +798,7 @@ impl DiscoveryService {
                     && !slot.suspended
                     && slot.snapshot.failure.is_none())
             {
+                slot.catalog_restore_deferred = false;
                 changed = slot.queue_refresh();
             }
         }
@@ -987,6 +954,7 @@ impl DiscoveryService {
                             .collect();
                         slot.snapshot.targets = listing.targets.into();
                         slot.snapshot.complete = true;
+                        slot.live_listing = true;
                         slot.snapshot.refreshed_at = Some(SystemTime::now());
                         slot.snapshot.failure = None;
                         slot.suspended = false;
@@ -998,7 +966,7 @@ impl DiscoveryService {
                             targets = slot.snapshot.targets.len(),
                             "discovery catalog refreshed"
                         );
-                        if slot.source.persist_catalog {
+                        if slot.keep_copy {
                             // Only a complete success replaces the device-local copy.
                             host.persist_catalog(
                                 &slot.source,
@@ -1020,376 +988,6 @@ impl DiscoveryService {
                 host.changed();
             }
         });
-    }
-
-    fn persisted_catalog_path(&self, source_id: &str) -> PathBuf {
-        // Hashing keeps arbitrary persisted IDs from escaping the cache directory.
-        self.catalog_dir
-            .join(format!("{:x}.json", Sha256::digest(source_id.as_bytes())))
-    }
-
-    fn discard_persisted_catalog(&self, source_id: &str) {
-        self.remove_catalog_copy(source_id, &self.persisted_catalog_path(source_id));
-    }
-
-    /// Removes the copy through the durable primitive. Callers hold the source lock, so the
-    /// removal is submitted in the same order as the state change that invalidates the copy.
-    fn remove_catalog_copy(&self, source_id: &str, path: &Path) {
-        self.enqueue_catalog_copy_job(
-            source_id,
-            CatalogCopyJob::Remove {
-                path: path.to_owned(),
-            },
-        );
-    }
-
-    /// Only buffers the job: the disk work runs on the blocking pool inside the source's
-    /// serialized queue, so no caller touches the disk while holding the source lock.
-    /// Returns whether the worker accepted it.
-    fn enqueue_catalog_copy_job(&self, source_id: &str, job: CatalogCopyJob) -> bool {
-        let queue = self.catalog_copy_queue(source_id);
-        if matches!(job, CatalogCopyJob::Store { .. }) {
-            queue.stores.fetch_add(1, Ordering::AcqRel);
-        }
-        if queue.jobs.send(job).is_err() {
-            tracing::debug!(source_id, "the local catalog copy worker is gone");
-            return false;
-        }
-        true
-    }
-
-    /// Returns the serialized queue of a source's copy jobs and starts its worker on first
-    /// use. One worker per source keeps a slow disk for one source from stalling the others.
-    fn catalog_copy_queue(&self, source_id: &str) -> CatalogCopyQueue {
-        let mut queues = self.catalog_copies.lock().unwrap();
-        if let Some(queue) = queues.get(source_id) {
-            return queue.clone();
-        }
-        let (jobs, mut receiver) = mpsc::unbounded_channel();
-        let queue = CatalogCopyQueue {
-            jobs: jobs.clone(),
-            revoked: Arc::default(),
-            stores: Arc::default(),
-        };
-        queues.insert(source_id.to_owned(), queue.clone());
-        let owner = self.owner.clone();
-        let worker_source = source_id.to_owned();
-        self.runtime.spawn(async move {
-            while let Some(job) = receiver.recv().await {
-                let owner = owner.clone();
-                let source_id = worker_source.clone();
-                // Each job owns a blocking pool slot until its disk work is complete.
-                let outcome = tokio::task::spawn_blocking(move || {
-                    run_catalog_copy_job(&owner, &source_id, job)
-                })
-                .await;
-                if let Err(error) = outcome {
-                    tracing::warn!(
-                        source_id = %worker_source,
-                        error = %error,
-                        "local catalog copy job panicked"
-                    );
-                }
-            }
-        });
-        queue
-    }
-
-    /// Stores a copy of the latest complete success behind every earlier job of the source.
-    fn persist_catalog(
-        &self,
-        source: &DiscoverySource,
-        provider: &Provider,
-        epoch: Uuid,
-        targets: Arc<[DiscoveryTarget]>,
-        refreshed_at: Option<SystemTime>,
-    ) {
-        self.enqueue_catalog_copy_job(
-            &source.id,
-            CatalogCopyJob::Store {
-                path: self.persisted_catalog_path(&source.id),
-                source: source.clone(),
-                provider: provider.clone(),
-                epoch,
-                targets,
-                refreshed_at,
-            },
-        );
-    }
-
-    /// Encodes and writes the copy on the blocking pool. The previous copy is replaced only
-    /// while the slot that produced this catalog still owns the source.
-    fn store_catalog_copy(
-        &self,
-        source_id: &str,
-        path: &Path,
-        source: &DiscoverySource,
-        provider: &Provider,
-        epoch: Uuid,
-        targets: Arc<[DiscoveryTarget]>,
-        refreshed_at: Option<SystemTime>,
-    ) {
-        let record = PersistedCatalog {
-            version: PERSISTED_CATALOG_VERSION,
-            source_id: source.id.clone(),
-            identity: catalog_identity(source, provider),
-            refreshed_at: refreshed_at.and_then(|time| {
-                time.duration_since(SystemTime::UNIX_EPOCH)
-                    .ok()
-                    .map(|since| since.as_secs())
-            }),
-            targets: targets.to_vec(),
-        };
-        let Ok(bytes) = serde_json::to_vec(&record) else {
-            tracing::warn!(source_id, "failed to encode the local catalog copy");
-            return;
-        };
-        if bytes.len() > MAX_PERSISTED_CATALOG_BYTES {
-            // The copy must describe the latest success, so an oversized catalog is not kept.
-            tracing::debug!(
-                source_id,
-                bytes = bytes.len(),
-                "local catalog copy exceeds the size limit"
-            );
-            self.remove_catalog_copy(source_id, path);
-            return;
-        }
-        let mut superseded = false;
-        let result = durable_write_with_before_replace(path, &bytes, || {
-            // The source may have been reconfigured, suspended or removed while the copy
-            // was written. A later removal cannot run concurrently: it is queued behind.
-            let current = self
-                .sources
-                .lock()
-                .unwrap()
-                .get(source_id)
-                .is_some_and(|slot| {
-                    slot.epoch == epoch && slot.source.persist_catalog && !slot.suspended
-                });
-            if !current {
-                superseded = true;
-            }
-            current
-                .then_some(())
-                .ok_or_else(|| io::Error::other("local catalog copy superseded"))
-        });
-        match result {
-            // A stored latest success makes the copy usable again after a refused removal.
-            Ok(()) => self
-                .catalog_copy_queue(source_id)
-                .revoked
-                .store(false, Ordering::Release),
-            Err(_) if superseded => {
-                tracing::debug!(source_id, "skipped a superseded local catalog copy")
-            }
-            Err(error) => tracing::warn!(
-                source_id,
-                error = %error,
-                "failed to store the local catalog copy"
-            ),
-        }
-    }
-
-    /// Fills the slot that requested the copy. Visibility and opening stay gated by the
-    /// live provider; a copy read for another generation, a suspended, disabled or no longer
-    /// kept source, or a copy marked revoked is ignored, and a visibility request deferred
-    /// while the copy was read is honoured once the copy proves unusable.
-    fn land_catalog_restore(
-        &self,
-        source_id: &str,
-        token: Uuid,
-        epoch: Uuid,
-        record: io::Result<Option<PersistedCatalog>>,
-        revoked: bool,
-        stores: u64,
-    ) {
-        let mut slots = self.sources.lock().unwrap();
-        let Some(slot) = slots.get_mut(source_id) else {
-            return;
-        };
-        if slot.catalog_restore != Some(token) {
-            return;
-        }
-        slot.catalog_restore = None;
-        let deferred = std::mem::take(&mut slot.catalog_restore_deferred);
-        // The bytes belong to the generation that started the read. A source reconfigured,
-        // opted out, disabled or suspended meanwhile must not publish them.
-        let current = slot.epoch == epoch
-            && !slot.suspended
-            && slot.source.enabled
-            && slot.source.persist_catalog
-            && slot.provider.is_some();
-        let mut restored = false;
-        if current {
-            // A store submitted since this read started has replaced the file it read.
-            let superseded_store = self
-                .catalog_copies
-                .lock()
-                .unwrap()
-                .get(source_id)
-                .is_some_and(|queue| queue.stores.load(Ordering::Acquire) != stores);
-            match record {
-                Ok(Some(record))
-                    if !revoked
-                        && record.version == PERSISTED_CATALOG_VERSION
-                        && record.source_id == slot.source.id
-                        && slot.provider.as_ref().is_some_and(|provider| {
-                            record.identity == catalog_identity(&slot.source, provider)
-                        }) =>
-                {
-                    slot.directory_targets = record
-                        .targets
-                        .iter()
-                        .map(|target| {
-                            (
-                                target.id.clone(),
-                                DirectoryTarget {
-                                    revision: target.target_revision.clone(),
-                                    ..DirectoryTarget::default()
-                                },
-                            )
-                        })
-                        .collect();
-                    slot.snapshot.targets = record.targets.into();
-                    slot.snapshot.complete = true;
-                    slot.snapshot.refreshed_at = record.refreshed_at.and_then(|seconds| {
-                        SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
-                    });
-                    restored = true;
-                }
-                _ if superseded_store => {}
-                Ok(Some(_)) => self.discard_persisted_catalog(source_id),
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::debug!(
-                        source_id,
-                        error = %error,
-                        "discarding an unreadable local catalog copy"
-                    );
-                    self.discard_persisted_catalog(source_id);
-                }
-            }
-        }
-        let queued = !restored
-            && deferred
-            && slot.source.enabled
-            && !slot.suspended
-            && slot.provider.is_some()
-            && slot.queue_refresh();
-        drop(slots);
-        if restored || queued {
-            self.changed();
-        }
-    }
-}
-
-/// Runs one copy job on the blocking pool. The source lock is only taken while the job
-/// checks or updates slot state, never while the disk is touched.
-fn run_catalog_copy_job(owner: &Weak<DiscoveryService>, source_id: &str, job: CatalogCopyJob) {
-    match (job, owner.upgrade()) {
-        (CatalogCopyJob::Load { path, token, epoch }, Some(host)) => {
-            let queue = host.catalog_copy_queue(source_id);
-            let stores = queue.stores.load(Ordering::Acquire);
-            let record = read_persisted_catalog(&path);
-            let revoked = queue.revoked.load(Ordering::Acquire);
-            host.land_catalog_restore(source_id, token, epoch, record, revoked, stores);
-        }
-        (
-            CatalogCopyJob::Store {
-                path,
-                source,
-                provider,
-                epoch,
-                targets,
-                refreshed_at,
-            },
-            Some(host),
-        ) => host.store_catalog_copy(
-            source_id,
-            &path,
-            &source,
-            &provider,
-            epoch,
-            targets,
-            refreshed_at,
-        ),
-        (CatalogCopyJob::Remove { path }, host) => {
-            // A removal submitted last must still run after the service is gone.
-            let removed = remove_or_empty_catalog_copy(&path, source_id);
-            if let Some(host) = host {
-                host.catalog_copy_queue(source_id)
-                    .revoked
-                    .store(!removed, Ordering::Release);
-            }
-        }
-        (_, None) => {}
-    }
-}
-
-/// Binds a local catalog copy to the exact listing request that produced it. The resolved
-/// catalog configuration carries secret references rather than secret values, so replacing
-/// a credential or any catalog field makes the previous copy unusable while the
-/// configuration itself is never stored.
-fn catalog_identity(source: &DiscoverySource, provider: &Provider) -> String {
-    let request = serde_json::to_vec(&(
-        &source.id,
-        &source.plugin_id,
-        &source.provider_id,
-        &provider.catalog_config(source),
-    ))
-    .expect("serializing plain JSON values cannot fail");
-    format!("sha256:{:x}", Sha256::digest(&request))
-}
-
-fn read_persisted_catalog(path: &Path) -> io::Result<Option<PersistedCatalog>> {
-    let mut file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    // Bound the read so a replaced or corrupt file cannot load an unbounded catalog at startup.
-    let mut bytes = Vec::new();
-    file.by_ref()
-        .take(MAX_PERSISTED_CATALOG_BYTES as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > MAX_PERSISTED_CATALOG_BYTES {
-        return Err(io::Error::other(
-            "local catalog copy exceeds the size limit",
-        ));
-    }
-    Ok(Some(serde_json::from_slice(&bytes)?))
-}
-
-/// Removes the copy, or empties it in place when its directory entry cannot be removed,
-/// so a refused deletion cannot bring a revoked catalog back after a restart. Returns
-/// whether the copy is gone or unreadable.
-fn remove_or_empty_catalog_copy(path: &Path, source_id: &str) -> bool {
-    let Err(error) = durable_remove(path) else {
-        return true;
-    };
-    // Truncation needs write access to the file only, which a directory refusing removal
-    // does not take away.
-    match OpenOptions::new().write(true).open(path).and_then(|file| {
-        file.set_len(0)?;
-        file.sync_all()
-    }) {
-        Ok(()) => {
-            tracing::debug!(
-                source_id,
-                error = %error,
-                "emptied the local catalog copy in place"
-            );
-            true
-        }
-        Err(empty_error) => {
-            tracing::warn!(
-                source_id,
-                error = %error,
-                empty_error = %empty_error,
-                "failed to remove the local catalog copy"
-            );
-            false
-        }
     }
 }
 
@@ -1452,16 +1050,7 @@ async fn enumerate(
                 targets: page,
                 next_cursor,
             } = listing;
-            for target in page {
-                if target.id.is_empty() || target.label.is_empty() {
-                    return Err(DiscoveryFailure::InvalidResponse);
-                }
-                if let Some(previous) = targets.insert(target.id.clone(), target.clone())
-                    && previous != target
-                {
-                    return Err(DiscoveryFailure::InvalidResponse);
-                }
-            }
+            validate_targets(&mut targets, page)?;
             match next_cursor {
                 None => {
                     return Ok(DiscoveryPage {
