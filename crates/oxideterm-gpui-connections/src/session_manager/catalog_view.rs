@@ -123,6 +123,7 @@ pub enum CatalogAction {
         target: SessionManagerOpenTarget,
         open_sftp: bool,
     },
+    OpenSftpConsole(SessionManagerOpenTarget),
     Edit(SessionManagerOpenTarget),
     Delete(SessionManagerRowActionTarget),
     DeleteSelected,

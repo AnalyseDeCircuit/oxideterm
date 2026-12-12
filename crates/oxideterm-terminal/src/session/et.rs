@@ -292,6 +292,268 @@ impl Drop for EtTerminalSession {
     }
 }
 
+// Both stream backends expose the same parser-owned grid, selection and history.
+macro_rules! stream_grid_methods {
+    () => {
+        fn scroll_lines(&mut self, delta: i32) {
+            if delta != 0 {
+                self.parser_state
+                    .display_term()
+                    .lock()
+                    .scroll_display(Scroll::Delta(delta));
+            }
+        }
+
+        fn scroll_lines_snapshot_incremental(
+            &mut self,
+            delta: i32,
+            previous: &TerminalSnapshot,
+        ) -> TerminalSnapshot {
+            if self.parser_state.tmux_display.is_active() {
+                self.scroll_lines(delta);
+                let size = TerminalSize {
+                    cols: self.parser_state.resize.cols,
+                    rows: self.parser_state.resize.rows,
+                    cell_width: self.parser_state.resize.cell_width,
+                    cell_height: self.parser_state.resize.cell_height,
+                };
+                if let Some(snapshot) = self
+                    .parser_state
+                    .tmux_display
+                    .snapshot(size, Some(previous))
+                {
+                    return snapshot;
+                }
+            }
+            let term = self.parser_state.display_term();
+            let mut term = term.lock();
+            scroll_snapshot_from_term(
+                &mut term,
+                TerminalSize {
+                    cols: self.parser_state.resize.cols,
+                    rows: self.parser_state.resize.rows,
+                    cell_width: self.parser_state.resize.cell_width,
+                    cell_height: self.parser_state.resize.cell_height,
+                },
+                &self.parser_state.graphics,
+                &self.parser_state.palette,
+                delta,
+                previous,
+            )
+        }
+
+        fn page_up(&mut self) {
+            self.parser_state
+                .display_term()
+                .lock()
+                .scroll_display(Scroll::PageUp);
+        }
+
+        fn page_down(&mut self) {
+            self.parser_state
+                .display_term()
+                .lock()
+                .scroll_display(Scroll::PageDown);
+        }
+
+        fn scroll_to_top(&mut self) {
+            self.parser_state
+                .display_term()
+                .lock()
+                .scroll_display(Scroll::Top);
+        }
+
+        fn scroll_to_bottom(&mut self) {
+            self.parser_state
+                .display_term()
+                .lock()
+                .scroll_display(Scroll::Bottom);
+        }
+
+        fn scroll_to_display_offset(&mut self, offset: usize) {
+            let term = self.parser_state.display_term();
+            let mut term = term.lock();
+            let max_offset = term.total_lines().saturating_sub(term.screen_lines());
+            let target = offset.min(max_offset);
+            let current = term.grid().display_offset();
+            let delta = target as i32 - current as i32;
+            if delta != 0 {
+                term.scroll_display(Scroll::Delta(delta));
+            }
+        }
+
+        fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch> {
+            let term = self.parser_state.display_term();
+            let term = term.lock();
+            search_matches_from_term(&term, self.parser_state.resize.cols, query)
+        }
+
+        fn search_source(&self) -> Option<crate::TerminalSearchSource> {
+            Some(crate::TerminalSearchSource::new(
+                self.parser_state.display_term(),
+                self.parser_state.resize.cols,
+            ))
+        }
+
+        fn try_memory_bytes_into(
+            &self,
+            seen_image_buffers: &mut std::collections::HashSet<usize>,
+        ) -> Option<usize> {
+            self.parser_state.try_memory_bytes_into(seen_image_buffers)
+        }
+
+        fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
+            crate::selection::set_term_selection(
+                &mut self.parser_state.display_term().lock(),
+                selection,
+            );
+        }
+
+        fn selection(&self) -> Option<crate::TerminalSelectionRange> {
+            crate::selection::term_selection(&self.parser_state.display_term().lock())
+        }
+
+        fn clear_buffer(&mut self) {
+            self.parser_state.clear_buffer();
+        }
+
+        fn command_output_text(&self, mark: &TerminalCommandMark) -> String {
+            let term = self.parser_state.display_term();
+            let term = term.lock();
+            command_output_text_from_term(&term, mark)
+        }
+
+        fn history_capture(
+            &self,
+            alternate: bool,
+            screen: bool,
+            previous: Option<&crate::TerminalHistoryStamp>,
+            byte_limit: usize,
+            cancelled: &dyn Fn() -> bool,
+        ) -> Result<crate::TerminalHistoryCapture, crate::TerminalHistoryError> {
+            let term = self.parser_state.display_term();
+            let term = term.lock();
+            crate::history::freeze_history(
+                &term, alternate, screen, previous, byte_limit, cancelled,
+            )
+        }
+
+        fn buffer_text(&self) -> String {
+            let term = self.parser_state.display_term();
+            let term = term.lock();
+            terminal_buffer_text_from_term(&term, self.parser_state.resize.cols)
+        }
+
+        fn snapshot(&self) -> TerminalSnapshot {
+            let size = TerminalSize {
+                cols: self.parser_state.resize.cols,
+                rows: self.parser_state.resize.rows,
+                cell_width: self.parser_state.resize.cell_width,
+                cell_height: self.parser_state.resize.cell_height,
+            };
+            if let Some(snapshot) = self.parser_state.tmux_display.snapshot(size, None) {
+                return snapshot;
+            }
+            let term = self.parser_state.display_term();
+            let term = term.lock();
+            snapshot_from_term(
+                &term,
+                size,
+                &self.parser_state.graphics,
+                &self.parser_state.palette,
+            )
+        }
+
+        fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
+            let size = TerminalSize {
+                cols: self.parser_state.resize.cols,
+                rows: self.parser_state.resize.rows,
+                cell_width: self.parser_state.resize.cell_width,
+                cell_height: self.parser_state.resize.cell_height,
+            };
+            if let Some(snapshot) = self.parser_state.tmux_display.snapshot(size, None) {
+                return snapshot;
+            }
+            let term = self.parser_state.display_term();
+            let mut term = term.lock();
+            let snapshot = snapshot_from_term(
+                &term,
+                size,
+                &self.parser_state.graphics,
+                &self.parser_state.palette,
+            );
+            // Reset under the same lock so the stamped snapshot is an exact
+            // baseline and later output accumulates fresh damage.
+            term.reset_damage();
+            snapshot
+        }
+
+        fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
+            let size = TerminalSize {
+                cols: self.parser_state.resize.cols,
+                rows: self.parser_state.resize.rows,
+                cell_width: self.parser_state.resize.cell_width,
+                cell_height: self.parser_state.resize.cell_height,
+            };
+            if let Some(snapshot) = self
+                .parser_state
+                .tmux_display
+                .snapshot(size, Some(previous))
+            {
+                return snapshot;
+            }
+            let term = self.parser_state.display_term();
+            let mut term = term.lock();
+            incremental_snapshot_from_term(
+                &mut term,
+                size,
+                &self.parser_state.graphics,
+                &self.parser_state.palette,
+                previous,
+            )
+        }
+
+        fn snapshot_with_display_offset(
+            &self,
+            display_offset: usize,
+            rows: usize,
+            previous: Option<&TerminalSnapshot>,
+        ) -> TerminalSnapshot {
+            let size = TerminalSize {
+                cols: self.parser_state.resize.cols,
+                rows,
+                cell_width: self.parser_state.resize.cell_width,
+                cell_height: self.parser_state.resize.cell_height,
+            };
+            if let Some(snapshot) = self.parser_state.tmux_display.snapshot(size, None) {
+                return snapshot;
+            }
+            let term = self.parser_state.display_term();
+            let term = term.lock();
+            snapshot_from_term_with_display_offset(
+                &term,
+                TerminalSize {
+                    rows: self.parser_state.resize.rows,
+                    ..size
+                },
+                &self.parser_state.graphics,
+                &self.parser_state.palette,
+                display_offset,
+                rows,
+                previous,
+            )
+        }
+
+        fn terminate_active_task(&mut self) -> Result<()> {
+            self.parser_state.write_protocol_bytes(b"\x03")
+        }
+
+        fn kill_active_task(&mut self) -> Result<()> {
+            self.parser_state.write_protocol_bytes(b"\x03")
+        }
+    };
+}
+
 impl TerminalSessionBackend for EtTerminalSession {
     fn kind(&self) -> TerminalSessionKind {
         TerminalSessionKind::Et
@@ -482,260 +744,7 @@ impl TerminalSessionBackend for EtTerminalSession {
         self.parser_state.resize_with_cell_size(resize)
     }
 
-    fn scroll_lines(&mut self, delta: i32) {
-        if delta != 0 {
-            self.parser_state
-                .display_term()
-                .lock()
-                .scroll_display(Scroll::Delta(delta));
-        }
-    }
-
-    fn scroll_lines_snapshot_incremental(
-        &mut self,
-        delta: i32,
-        previous: &TerminalSnapshot,
-    ) -> TerminalSnapshot {
-        if self.parser_state.tmux_display.is_active() {
-            self.scroll_lines(delta);
-            let size = TerminalSize {
-                cols: self.parser_state.resize.cols,
-                rows: self.parser_state.resize.rows,
-                cell_width: self.parser_state.resize.cell_width,
-                cell_height: self.parser_state.resize.cell_height,
-            };
-            if let Some(snapshot) = self
-                .parser_state
-                .tmux_display
-                .snapshot(size, Some(previous))
-            {
-                return snapshot;
-            }
-        }
-        let term = self.parser_state.display_term();
-        let mut term = term.lock();
-        scroll_snapshot_from_term(
-            &mut term,
-            TerminalSize {
-                cols: self.parser_state.resize.cols,
-                rows: self.parser_state.resize.rows,
-                cell_width: self.parser_state.resize.cell_width,
-                cell_height: self.parser_state.resize.cell_height,
-            },
-            &self.parser_state.graphics,
-            &self.parser_state.palette,
-            delta,
-            previous,
-        )
-    }
-
-    fn page_up(&mut self) {
-        self.parser_state
-            .display_term()
-            .lock()
-            .scroll_display(Scroll::PageUp);
-    }
-
-    fn page_down(&mut self) {
-        self.parser_state
-            .display_term()
-            .lock()
-            .scroll_display(Scroll::PageDown);
-    }
-
-    fn scroll_to_top(&mut self) {
-        self.parser_state
-            .display_term()
-            .lock()
-            .scroll_display(Scroll::Top);
-    }
-
-    fn scroll_to_bottom(&mut self) {
-        self.parser_state
-            .display_term()
-            .lock()
-            .scroll_display(Scroll::Bottom);
-    }
-
-    fn scroll_to_display_offset(&mut self, offset: usize) {
-        let term = self.parser_state.display_term();
-        let mut term = term.lock();
-        let max_offset = term.total_lines().saturating_sub(term.screen_lines());
-        let target = offset.min(max_offset);
-        let current = term.grid().display_offset();
-        let delta = target as i32 - current as i32;
-        if delta != 0 {
-            term.scroll_display(Scroll::Delta(delta));
-        }
-    }
-
-    fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch> {
-        let term = self.parser_state.display_term();
-        let term = term.lock();
-        search_matches_from_term(&term, self.parser_state.resize.cols, query)
-    }
-
-    fn search_source(&self) -> Option<crate::TerminalSearchSource> {
-        Some(crate::TerminalSearchSource::new(
-            self.parser_state.display_term(),
-            self.parser_state.resize.cols,
-        ))
-    }
-
-    fn try_memory_bytes_into(
-        &self,
-        seen_image_buffers: &mut std::collections::HashSet<usize>,
-    ) -> Option<usize> {
-        self.parser_state.try_memory_bytes_into(seen_image_buffers)
-    }
-
-    fn set_selection(&self, selection: Option<crate::TerminalSelectionRange>) {
-        crate::selection::set_term_selection(
-            &mut self.parser_state.display_term().lock(),
-            selection,
-        );
-    }
-
-    fn selection(&self) -> Option<crate::TerminalSelectionRange> {
-        crate::selection::term_selection(&self.parser_state.display_term().lock())
-    }
-
-    fn clear_buffer(&mut self) {
-        self.parser_state.clear_buffer();
-    }
-
-    fn command_output_text(&self, mark: &TerminalCommandMark) -> String {
-        let term = self.parser_state.display_term();
-        let term = term.lock();
-        command_output_text_from_term(&term, mark)
-    }
-
-    fn history_capture(
-        &self,
-        alternate: bool,
-        screen: bool,
-        previous: Option<&crate::TerminalHistoryStamp>,
-        byte_limit: usize,
-        cancelled: &dyn Fn() -> bool,
-    ) -> Result<crate::TerminalHistoryCapture, crate::TerminalHistoryError> {
-        let term = self.parser_state.display_term();
-        let term = term.lock();
-        crate::history::freeze_history(&term, alternate, screen, previous, byte_limit, cancelled)
-    }
-
-    fn buffer_text(&self) -> String {
-        let term = self.parser_state.display_term();
-        let term = term.lock();
-        terminal_buffer_text_from_term(&term, self.parser_state.resize.cols)
-    }
-
-    fn snapshot(&self) -> TerminalSnapshot {
-        let size = TerminalSize {
-            cols: self.parser_state.resize.cols,
-            rows: self.parser_state.resize.rows,
-            cell_width: self.parser_state.resize.cell_width,
-            cell_height: self.parser_state.resize.cell_height,
-        };
-        if let Some(snapshot) = self.parser_state.tmux_display.snapshot(size, None) {
-            return snapshot;
-        }
-        let term = self.parser_state.display_term();
-        let term = term.lock();
-        snapshot_from_term(
-            &term,
-            size,
-            &self.parser_state.graphics,
-            &self.parser_state.palette,
-        )
-    }
-
-    fn snapshot_consuming_damage(&self) -> TerminalSnapshot {
-        let size = TerminalSize {
-            cols: self.parser_state.resize.cols,
-            rows: self.parser_state.resize.rows,
-            cell_width: self.parser_state.resize.cell_width,
-            cell_height: self.parser_state.resize.cell_height,
-        };
-        if let Some(snapshot) = self.parser_state.tmux_display.snapshot(size, None) {
-            return snapshot;
-        }
-        let term = self.parser_state.display_term();
-        let mut term = term.lock();
-        let snapshot = snapshot_from_term(
-            &term,
-            size,
-            &self.parser_state.graphics,
-            &self.parser_state.palette,
-        );
-        // Reset under the same lock so the stamped snapshot is an exact
-        // baseline and later output accumulates fresh damage.
-        term.reset_damage();
-        snapshot
-    }
-
-    fn snapshot_incremental(&self, previous: &TerminalSnapshot) -> TerminalSnapshot {
-        let size = TerminalSize {
-            cols: self.parser_state.resize.cols,
-            rows: self.parser_state.resize.rows,
-            cell_width: self.parser_state.resize.cell_width,
-            cell_height: self.parser_state.resize.cell_height,
-        };
-        if let Some(snapshot) = self
-            .parser_state
-            .tmux_display
-            .snapshot(size, Some(previous))
-        {
-            return snapshot;
-        }
-        let term = self.parser_state.display_term();
-        let mut term = term.lock();
-        incremental_snapshot_from_term(
-            &mut term,
-            size,
-            &self.parser_state.graphics,
-            &self.parser_state.palette,
-            previous,
-        )
-    }
-
-    fn snapshot_with_display_offset(
-        &self,
-        display_offset: usize,
-        rows: usize,
-        previous: Option<&TerminalSnapshot>,
-    ) -> TerminalSnapshot {
-        let size = TerminalSize {
-            cols: self.parser_state.resize.cols,
-            rows,
-            cell_width: self.parser_state.resize.cell_width,
-            cell_height: self.parser_state.resize.cell_height,
-        };
-        if let Some(snapshot) = self.parser_state.tmux_display.snapshot(size, None) {
-            return snapshot;
-        }
-        let term = self.parser_state.display_term();
-        let term = term.lock();
-        snapshot_from_term_with_display_offset(
-            &term,
-            TerminalSize {
-                rows: self.parser_state.resize.rows,
-                ..size
-            },
-            &self.parser_state.graphics,
-            &self.parser_state.palette,
-            display_offset,
-            rows,
-            previous,
-        )
-    }
-
-    fn terminate_active_task(&mut self) -> Result<()> {
-        self.parser_state.write_protocol_bytes(b"\x03")
-    }
-
-    fn kill_active_task(&mut self) -> Result<()> {
-        self.parser_state.write_protocol_bytes(b"\x03")
-    }
+    stream_grid_methods!();
 
     fn shutdown(&mut self) {
         if !self.lifecycle.is_running() {

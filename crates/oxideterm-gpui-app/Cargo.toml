@@ -87,6 +87,7 @@ oxideterm-settings-model = { path = "../oxideterm-settings-model" }
 oxideterm-skills = { path = "../oxideterm-skills" }
 oxideterm-session-adapter = { path = "../oxideterm-session-adapter" }
 oxideterm-sftp = { path = "../oxideterm-sftp" }
+oxideterm-sftp-console.workspace = true
 oxideterm-ssh-launch = { path = "../oxideterm-ssh-launch" }
 oxideterm-ssh = { path = "../oxideterm-ssh" }
 oxideterm-terminal = { path = "../oxideterm-terminal" }

@@ -224,6 +224,29 @@ impl SftpBrowserView {
         )
     }
 
+    pub(super) fn render_sftp_open_console_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let remote_path = self.sftp_view().read(cx).remote_path.clone();
+        self.workspace_tooltip_icon_button(
+            LucideIcon::FileTerminal,
+            ui.size(SFTP_ICON_SM),
+            rgb(self.tokens.ui.text),
+            IconButtonOptions::opaque_toolbar(ui.size(SFTP_TOOL_BUTTON), ButtonRadius::Md),
+            self.i18n.t("sftp.toolbar.open_sftp_console"),
+            "sftp-open-console",
+            true,
+            cx.listener(move |this, _event, window, cx| {
+                this.send(
+                    SftpBrowserRequest::OpenSftpConsole(remote_path.clone()),
+                    Some(window),
+                    cx,
+                );
+                cx.stop_propagation();
+            }),
+            cx.entity(),
+        )
+    }
+
     pub(super) fn render_sftp_sync_browsing_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let ui = self.sftp_ui_metrics();
         let theme = self.tokens.ui;

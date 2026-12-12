@@ -7806,6 +7806,7 @@ dependencies = [
  "oxideterm-settings",
  "oxideterm-settings-model",
  "oxideterm-sftp",
+ "oxideterm-sftp-console",
  "oxideterm-skills",
  "oxideterm-ssh",
  "oxideterm-ssh-launch",
@@ -8937,6 +8938,22 @@ dependencies = [
  "web-time",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "oxideterm-sftp-console"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "oxideterm-sftp",
+ "oxideterm-terminal",
+ "regex",
+ "tokio",
+ "tokio-util",
+ "unicode-segmentation",
+ "unicode-width",
+ "uuid",
 ]
 
 [[package]]

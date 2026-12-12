@@ -169,6 +169,7 @@
     "cmd_sidebar_sessions": "表示：セッション",
     "cmd_sidebar_saved": "表示：保存済み接続",
     "cmd_sidebar_sftp": "表示：SFTP",
+    "cmd_open_sftp_console": "SFTP コンソールを開く",
     "cmd_sidebar_forwards": "表示：ポート転送",
     "cmd_sidebar_connections": "表示：接続",
     "cmd_sidebar_ai": "表示：OxideSens AI",

@@ -84,6 +84,7 @@ members = [
   "crates/oxideterm-settings-model",
   "crates/oxideterm-session-adapter",
   "crates/oxideterm-sftp",
+  "crates/oxideterm-sftp-console",
   "crates/oxideterm-ftp",
   "crates/oxideterm-ssh-launch",
   "crates/oxideterm-ssh",
@@ -144,6 +145,7 @@ publish = false
 version = "2.5.2"
 
 [workspace.dependencies]
+oxideterm-sftp-console = { path = "crates/oxideterm-sftp-console" }
 accesskit = { version = "0.24.0", features = ["enumn"] }
 accesskit_macos = "0.26.0"
 accesskit_unix = "0.22.0"

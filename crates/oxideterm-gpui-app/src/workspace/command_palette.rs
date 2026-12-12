@@ -50,6 +50,7 @@ pub(super) enum PaletteAction {
     OpenRemoteDesktopConnection(RemoteDesktopConnectionProfile),
     Sidebar(SidebarSection),
     OpenSftp,
+    OpenSftpConsole,
     OpenSavedConnections,
     OpenSessionManager,
     OpenRuntime(ConnectionRuntimeSection),
@@ -567,6 +568,17 @@ impl WorkspaceApp {
                     .or_else(|| self.active_ssh_node_id.clone())
                 {
                     self.open_sftp_tab(node_id, window, cx);
+                } else {
+                    self.set_sidebar_section(SidebarSection::Sessions, cx);
+                }
+            }
+            PaletteAction::OpenSftpConsole => {
+                if let Some(node_id) = self
+                    .embedded_sftp_node_id
+                    .clone()
+                    .or_else(|| self.active_ssh_node_id.clone())
+                {
+                    self.open_sftp_console_for_node(node_id, None, window, cx);
                 } else {
                     self.set_sidebar_section(SidebarSection::Sessions, cx);
                 }
@@ -1299,12 +1311,14 @@ impl WorkspaceApp {
             count: None,
             active: false,
             value: format!("{} {}", label, spec.id),
-            disabled: matches!(spec.action, PaletteAction::OpenSftp)
-                && self
-                    .embedded_sftp_node_id
-                    .as_ref()
-                    .or(self.active_ssh_node_id.as_ref())
-                    .is_some_and(|node| !self.node_allows_sftp(node)),
+            disabled: matches!(
+                spec.action,
+                PaletteAction::OpenSftp | PaletteAction::OpenSftpConsole
+            ) && self
+                .embedded_sftp_node_id
+                .as_ref()
+                .or(self.active_ssh_node_id.as_ref())
+                .is_some_and(|node| !self.node_allows_sftp(node)),
             action: spec.action,
         }
     }
@@ -2531,6 +2545,13 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             icon: LucideIcon::HardDrive,
             shortcut_action: None,
             action: PaletteAction::OpenSftp,
+        },
+        CommandSpec {
+            id: "cmd:open_sftp_console",
+            label_key: "command_palette.cmd_open_sftp_console".into(),
+            icon: LucideIcon::FileTerminal,
+            shortcut_action: None,
+            action: PaletteAction::OpenSftpConsole,
         },
         CommandSpec {
             id: "cmd:sidebar_forwards",

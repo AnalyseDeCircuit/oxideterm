@@ -238,6 +238,14 @@ impl SftpSession {
             .metadata(&canonical_path)
             .await
             .map_err(|error| self.map_sftp_error(error, &canonical_path))?;
+        self.file_info(canonical_path, metadata).await
+    }
+
+    async fn file_info(
+        &self,
+        canonical_path: String,
+        metadata: FileAttributes,
+    ) -> Result<FileInfo, SftpError> {
         let name = Path::new(&canonical_path)
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
@@ -358,7 +366,8 @@ impl SftpSession {
         content: &[u8],
         expected_version: Option<&str>,
     ) -> Result<WriteContentResult, SftpError> {
-        self.write_content_inner(path, content, expected_version, false).await
+        self.write_content_inner(path, content, expected_version, false)
+            .await
     }
 
     async fn write_content_inner(
@@ -474,12 +483,18 @@ impl SftpSession {
     }
 
     pub async fn file_content_version(&self, path: &str) -> Result<String, SftpError> {
-        let mut file = self.sftp.open(path).await.map_err(|error| self.map_sftp_error(error, path))?;
+        let mut file = self
+            .sftp
+            .open(path)
+            .await
+            .map_err(|error| self.map_sftp_error(error, path))?;
         let mut buffer = Zeroizing::new(vec![0; constants::STREAMING_PREVIEW_CHUNK_SIZE]);
         let mut digest = Sha256::new();
         loop {
             let length = file.read(&mut buffer).await.map_err(SftpError::IoError)?;
-            if length == 0 { break; }
+            if length == 0 {
+                break;
+            }
             digest.update(&buffer[..length]);
         }
         Ok(format!("sftp-sha256:{:x}", digest.finalize()))

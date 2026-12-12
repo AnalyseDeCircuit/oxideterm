@@ -172,6 +172,9 @@ impl WorkspaceApp {
             CatalogAction::Open { target, open_sftp } => {
                 self.open_session_manager_target_with_sftp(target, open_sftp, window, cx)
             }
+            CatalogAction::OpenSftpConsole(target) => {
+                self.open_sftp_console_from_catalog_target(target, window, cx)
+            }
             CatalogAction::Edit(target) => self.open_saved_target_editor(target, window, cx),
             CatalogAction::Duplicate(id) => self.duplicate_connection(&id, window, cx),
             CatalogAction::Test(id) => self.test_connection(&id, window, cx),

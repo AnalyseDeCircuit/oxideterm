@@ -2906,9 +2906,18 @@ impl CatalogView {
             } else {
                 Vec::new()
             };
+        let supports_sftp_console = matches!(
+            &menu.target,
+            SessionManagerRowActionTarget::Connection(_)
+                | SessionManagerRowActionTarget::SshConfig(_)
+                | SessionManagerRowActionTarget::StandaloneSftp(_)
+        );
         let menu_height = match &menu.target {
             SessionManagerRowActionTarget::Connection(_) => {
-                MANAGER_ROW_ACTION_MENU_CONNECTION_HEIGHT
+                MANAGER_ROW_ACTION_MENU_CONNECTION_HEIGHT + 32.0
+            }
+            SessionManagerRowActionTarget::StandaloneSftp(_) => {
+                MANAGER_ROW_ACTION_MENU_EDITABLE_PROFILE_HEIGHT + 32.0
             }
             SessionManagerRowActionTarget::Serial(_)
             | SessionManagerRowActionTarget::Container(_)
@@ -2920,12 +2929,13 @@ impl CatalogView {
             | SessionManagerRowActionTarget::Ftp(_)
             | SessionManagerRowActionTarget::Mosh(_)
             | SessionManagerRowActionTarget::Et(_)
-            | SessionManagerRowActionTarget::StandaloneSftp(_)
             | SessionManagerRowActionTarget::RemoteDesktop(_) => {
                 MANAGER_ROW_ACTION_MENU_EDITABLE_PROFILE_HEIGHT
             }
-            SessionManagerRowActionTarget::SshConfig(_)
-            | SessionManagerRowActionTarget::Discovery(_) => {
+            SessionManagerRowActionTarget::SshConfig(_) => {
+                MANAGER_ROW_ACTION_MENU_SSH_CONFIG_HEIGHT + 32.0
+            }
+            SessionManagerRowActionTarget::Discovery(_) => {
                 MANAGER_ROW_ACTION_MENU_SSH_CONFIG_HEIGHT
             }
             SessionManagerRowActionTarget::DiscoverySource(_) => {
@@ -2956,6 +2966,7 @@ impl CatalogView {
                 }
                 SessionManagerRowActionTarget::SshConfig(_) => {
                     labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
                     labels.push(self.i18n.t("settings_view.connections.ssh_config.import"));
                 }
                 SessionManagerRowActionTarget::Discovery(_) => {
@@ -2969,11 +2980,18 @@ impl CatalogView {
                 }
                 SessionManagerRowActionTarget::Connection(_) => {
                     labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
                     labels.push(self.i18n.t("sessionManager.actions.edit"));
                     if self.host_tools {
                         labels.push(self.i18n.t("sessionManager.actions.test_connection"));
                     }
                     labels.push(self.i18n.t("sessionManager.actions.duplicate"));
+                    labels.push(self.i18n.t("sessionManager.actions.delete"));
+                }
+                SessionManagerRowActionTarget::StandaloneSftp(_) => {
+                    labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
+                    labels.push(self.i18n.t("sessionManager.actions.edit"));
                     labels.push(self.i18n.t("sessionManager.actions.delete"));
                 }
                 _ => {
@@ -3054,6 +3072,7 @@ impl CatalogView {
             } else {
                 "lucide/play.svg"
             };
+            let console_target = open_target.clone();
             popup = popup.child(self.render_session_manager_menu_action(
                 oxideterm_gpui_ui::dropdown_menu::dropdown_menu_item_with_icon(
                     &self.tokens,
@@ -3091,6 +3110,29 @@ impl CatalogView {
                 },
                 cx,
             ));
+            if supports_sftp_console {
+                popup = popup.child(self.render_session_manager_menu_action(
+                    oxideterm_gpui_ui::dropdown_menu::dropdown_menu_item_with_icon(
+                        &self.tokens,
+                        "lucide/file-terminal.svg",
+                        self.i18n.t("sessionManager.actions.open_sftp_console"),
+                        false,
+                        false,
+                    ),
+                    false,
+                    false,
+                    has_background,
+                    move |this, _event, window, cx| {
+                        this.action(
+                            CatalogAction::OpenSftpConsole(console_target.clone()),
+                            Some(window),
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    },
+                    cx,
+                ));
+            }
         }
 
         if matches!(&menu.target, SessionManagerRowActionTarget::GroupRoot) {

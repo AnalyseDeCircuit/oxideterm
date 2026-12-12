@@ -604,6 +604,8 @@ pub(crate) struct WorkspaceApp {
     sftp_surface_leases: HashMap<sftp::SftpSurfaceId, sftp::SftpSurfaceLease>,
     standalone_sftp_tabs: HashMap<TabId, sftp::StandaloneSftpTabBinding>,
     standalone_sftp_sessions: HashMap<String, sftp::StandaloneSftpRuntime>,
+    sftp_consoles: HashMap<TerminalSessionId, sftp::console::SftpConsoleRuntime>,
+    pending_sftp_console_standalone_profiles: HashSet<String>,
     ftp_sessions: HashMap<String, Arc<sftp::ftp::FtpRuntime>>,
     container_file_sessions: HashMap<String, Arc<oxideterm_sftp::ContainerRuntime>>,
     dedicated_sftp_connections:

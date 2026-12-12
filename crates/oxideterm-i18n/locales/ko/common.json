@@ -169,6 +169,7 @@
     "cmd_sidebar_sessions": "표시: 세션",
     "cmd_sidebar_saved": "표시: 저장된 연결",
     "cmd_sidebar_sftp": "표시: SFTP",
+    "cmd_open_sftp_console": "SFTP 콘솔 열기",
     "cmd_sidebar_forwards": "표시: 포트 포워딩",
     "cmd_sidebar_connections": "표시: 연결",
     "cmd_sidebar_ai": "표시: OxideSens AI",

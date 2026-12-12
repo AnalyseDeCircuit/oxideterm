@@ -169,6 +169,7 @@
     "cmd_sidebar_sessions": "Mostrar: Sessões",
     "cmd_sidebar_saved": "Mostrar: Conexões salvas",
     "cmd_sidebar_sftp": "Mostrar: SFTP",
+    "cmd_open_sftp_console": "Abrir console SFTP",
     "cmd_sidebar_forwards": "Mostrar: Encaminhamento de portas",
     "cmd_sidebar_connections": "Mostrar: Conexões",
     "cmd_sidebar_ai": "Mostrar: OxideSens AI",

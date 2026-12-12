@@ -169,6 +169,7 @@
     "cmd_sidebar_sessions": "Hiển thị: Phiên",
     "cmd_sidebar_saved": "Hiển thị: Kết nối đã lưu",
     "cmd_sidebar_sftp": "Hiển thị: SFTP",
+    "cmd_open_sftp_console": "Mở bảng điều khiển SFTP",
     "cmd_sidebar_forwards": "Hiển thị: Chuyển tiếp cổng",
     "cmd_sidebar_connections": "Hiển thị: Kết nối",
     "cmd_sidebar_ai": "Hiển thị: OxideSens AI",

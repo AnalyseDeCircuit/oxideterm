@@ -685,6 +685,7 @@
       "backend_serial": "시리얼",
       "backend_ble": "BLE",
       "backend_container": "컨테이너",
+      "backend_sftp_console": "SFTP 콘솔",
       "expand": "성능 진단 펼치기",
       "collapse": "성능 진단 접기",
       "copy": "스냅샷 복사",

@@ -29,6 +29,9 @@ pub fn ai_terminal_environment(
         TerminalSessionKind::ContainerExec => {
             "Container exec (in-container shell, guest OS unverified)".to_string()
         }
+        TerminalSessionKind::SftpConsole => {
+            "Interactive SFTP console (built-in SFTP commands only, no remote shell)".to_string()
+        }
     }
 }
 
@@ -116,6 +119,9 @@ fn terminal_ai_inline_os_context(kind: oxideterm_terminal::TerminalSessionKind) 
         }
         oxideterm_terminal::TerminalSessionKind::ContainerExec => {
             "Container exec shell (guest OS unknown)".into()
+        }
+        oxideterm_terminal::TerminalSessionKind::SftpConsole => {
+            "Interactive SFTP console (SFTP commands only, no remote shell)".into()
         }
     }
 }

@@ -280,6 +280,11 @@ impl WorkspaceApp {
                     self.sync_sftp_directory_to_terminal(path, window, cx);
                 }
             }
+            SftpBrowserRequest::OpenSftpConsole(remote_path) => {
+                if let Some(window) = window {
+                    self.open_sftp_console_for_active_sftp_surface(remote_path, window, cx);
+                }
+            }
             SftpBrowserRequest::ToggleTreeMode => self.edit_settings(
                 |settings| {
                     use oxideterm_settings::SftpSidebarViewMode::{Flat, Tree};

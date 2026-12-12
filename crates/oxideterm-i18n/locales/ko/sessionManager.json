@@ -56,6 +56,7 @@
     },
     "actions": {
       "connect": "연결",
+      "open_sftp_console": "SFTP 콘솔 열기",
       "start_tunnel": "터널 시작",
       "stop_tunnel": "터널 중지",
       "edit": "편집",

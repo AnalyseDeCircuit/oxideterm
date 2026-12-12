@@ -1224,6 +1224,7 @@
         "open_session": "Mở phiên",
         "new_terminal": "Terminal mới",
         "sftp": "SFTP",
+        "sftp_console": "Bảng điều khiển SFTP",
         "disconnect": "Ngắt kết nối",
         "reconnect": "Kết nối lại",
         "edit_and_reconnect": "Sửa và kết nối lại",

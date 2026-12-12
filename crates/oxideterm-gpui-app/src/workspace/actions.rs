@@ -3028,6 +3028,7 @@ impl WorkspaceApp {
             TerminalSessionKind::Serial => QuickCommandTargetProtocol::Serial,
             TerminalSessionKind::Ble => QuickCommandTargetProtocol::Ble,
             TerminalSessionKind::ContainerExec => QuickCommandTargetProtocol::Container,
+            TerminalSessionKind::SftpConsole => QuickCommandTargetProtocol::Ssh,
         };
         if pane.is_tmux_control_mode() {
             protocol = QuickCommandTargetProtocol::Tmux;
@@ -3806,8 +3807,13 @@ impl WorkspaceApp {
                 root.collect_pane_ids(&mut candidates);
             }
         }
-        candidates
-            .retain(|pane_id| *pane_id != source_pane_id && tab_host.panes().contains_key(pane_id));
+        candidates.retain(|pane_id| {
+            *pane_id != source_pane_id
+                && tab_host.panes().get(pane_id).is_some_and(|pane| {
+                    pane.read(cx).session_kind()
+                        != oxideterm_terminal::TerminalSessionKind::SftpConsole
+                })
+        });
 
         self.terminal
             .read(cx)

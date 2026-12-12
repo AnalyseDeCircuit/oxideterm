@@ -685,6 +685,7 @@
       "backend_serial": "シリアル",
       "backend_ble": "BLE",
       "backend_container": "コンテナ",
+      "backend_sftp_console": "SFTP コンソール",
       "expand": "診断を展開",
       "collapse": "診断を折りたたむ",
       "copy": "スナップショットをコピー",

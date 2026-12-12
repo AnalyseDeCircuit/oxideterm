@@ -341,7 +341,9 @@ impl WorkspaceApp {
                 window.focus(&self.focus_handle, cx);
                 cx.notify();
             }
-            ConnectionsWindowRequest::AdoptSftp(sftp) => self.adopt_connected_sftp(sftp, cx),
+            ConnectionsWindowRequest::AdoptSftp(sftp) => {
+                self.adopt_connected_sftp(sftp, window, cx)
+            }
             ConnectionsWindowRequest::ConnectionStatus(status) => {
                 self.set_connection_status(status, cx)
             }

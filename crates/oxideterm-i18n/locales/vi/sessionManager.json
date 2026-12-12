@@ -56,6 +56,7 @@
     },
     "actions": {
       "connect": "Kết nối",
+      "open_sftp_console": "Mở bảng điều khiển SFTP",
       "start_tunnel": "Khởi động đường hầm",
       "stop_tunnel": "Dừng đường hầm",
       "edit": "Sửa",

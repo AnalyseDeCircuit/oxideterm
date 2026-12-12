@@ -613,6 +613,7 @@ impl WorkspaceApp {
                 cx,
             );
             self.close_embedded_sftp_for_node(affected_node_id, cx);
+            self.notify_sftp_consoles_for_node(affected_node_id, false);
         }
         for affected_node_id in &nodes_to_disconnect {
             self.forwarding.update(cx, |forwarding, cx| {
@@ -1287,11 +1288,7 @@ impl WorkspaceApp {
             let endpoint_ids =
                 std::iter::once(binding.primary_endpoint_id).chain(binding.secondary_endpoint_id);
             for endpoint_id in endpoint_ids {
-                if self
-                    .standalone_sftp_tabs
-                    .values()
-                    .any(|open_binding| open_binding.contains_endpoint(&endpoint_id))
-                {
+                if self.standalone_endpoint_has_interactive_users(&endpoint_id) {
                     continue;
                 }
                 if let Some(runtime) = self.standalone_sftp_sessions.remove(&endpoint_id) {
@@ -1328,6 +1325,7 @@ impl WorkspaceApp {
                 standalone_connections::StandaloneConnectionSurface::Terminal(session_id),
             );
             self.release_public_mcp_terminal_for_closed_session(session_id, cx);
+            self.close_sftp_console_for_session(session_id);
             self.serial_terminal_configs.remove(&session_id);
             self.telnet_terminal_profile_ids.remove(&session_id);
             self.terminal_saved_connection_refs.remove(&session_id);

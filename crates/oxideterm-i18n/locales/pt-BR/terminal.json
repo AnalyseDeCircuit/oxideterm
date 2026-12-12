@@ -685,6 +685,7 @@
       "backend_serial": "Serial",
       "backend_ble": "BLE",
       "backend_container": "Contêiner",
+      "backend_sftp_console": "Console SFTP",
       "expand": "Expandir diagnóstico",
       "collapse": "Recolher diagnóstico",
       "copy": "Copiar diagnóstico",

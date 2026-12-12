@@ -4172,6 +4172,7 @@ fn performance_backend_label<'a>(
         TerminalSessionKind::Serial => &labels.backend_serial,
         TerminalSessionKind::Ble => &labels.backend_ble,
         TerminalSessionKind::ContainerExec => &labels.backend_container,
+        TerminalSessionKind::SftpConsole => &labels.backend_sftp_console,
     }
 }
 

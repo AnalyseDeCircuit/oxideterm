@@ -1224,6 +1224,7 @@
         "open_session": "Abrir sesión",
         "new_terminal": "Nuevo terminal",
         "sftp": "SFTP",
+        "sftp_console": "Consola SFTP",
         "disconnect": "Desconectar",
         "reconnect": "Reconectar",
         "edit_and_reconnect": "Editar y reconectar",

@@ -169,6 +169,7 @@
     "cmd_sidebar_sessions": "顯示：工作階段",
     "cmd_sidebar_saved": "顯示：已儲存連線",
     "cmd_sidebar_sftp": "顯示：SFTP",
+    "cmd_open_sftp_console": "開啟 SFTP 主控台",
     "cmd_sidebar_forwards": "顯示：連接埠轉發",
     "cmd_sidebar_connections": "顯示：連線",
     "cmd_sidebar_ai": "顯示：OxideSens AI",

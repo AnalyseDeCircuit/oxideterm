@@ -685,6 +685,7 @@
       "backend_serial": "序列埠",
       "backend_ble": "BLE",
       "backend_container": "容器",
+      "backend_sftp_console": "SFTP 主控台",
       "expand": "展開效能診斷",
       "collapse": "收合效能診斷",
       "copy": "複製診斷快照",

@@ -169,6 +169,7 @@
     "cmd_sidebar_sessions": "显示：会话",
     "cmd_sidebar_saved": "显示：已保存连接",
     "cmd_sidebar_sftp": "显示：SFTP",
+    "cmd_open_sftp_console": "打开 SFTP 控制台",
     "cmd_sidebar_forwards": "显示：端口转发",
     "cmd_sidebar_connections": "显示：连接",
     "cmd_sidebar_ai": "显示：OxideSens AI",

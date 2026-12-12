@@ -434,6 +434,7 @@ fn populate_default_session_log_context(
         TerminalSessionKind::Serial => "serial",
         TerminalSessionKind::Ble => "ble",
         TerminalSessionKind::ContainerExec => "container",
+        TerminalSessionKind::SftpConsole => "sftp_console",
     };
     if context.protocol.is_empty() {
         context.protocol = protocol.to_string();

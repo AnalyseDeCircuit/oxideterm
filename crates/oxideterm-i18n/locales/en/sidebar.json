@@ -1224,6 +1224,7 @@
         "open_session": "Open Session",
         "new_terminal": "New Terminal",
         "sftp": "SFTP",
+        "sftp_console": "SFTP Console",
         "port_forwarding": "Port Forwarding",
         "disconnect": "Disconnect",
         "reconnect": "Reconnect",

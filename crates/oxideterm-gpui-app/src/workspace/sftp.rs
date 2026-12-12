@@ -18,6 +18,7 @@ use oxideterm_sftp::{
 use std::{collections::VecDeque, time::Duration};
 
 pub(in crate::workspace) mod bookmarks;
+pub(in crate::workspace) mod console;
 pub(super) mod ftp;
 pub(super) use oxideterm_gpui_sftp::native_video;
 

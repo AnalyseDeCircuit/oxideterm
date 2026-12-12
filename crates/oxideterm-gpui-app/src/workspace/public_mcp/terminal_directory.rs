@@ -21,6 +21,7 @@ fn transport(kind: TerminalSessionKind) -> &'static str {
         TerminalSessionKind::Serial => "serial",
         TerminalSessionKind::Ble => "ble",
         TerminalSessionKind::ContainerExec => "container",
+        TerminalSessionKind::SftpConsole => "sftp_console",
     }
 }
 

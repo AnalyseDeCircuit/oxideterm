@@ -1224,6 +1224,7 @@
         "open_session": "セッションを開く",
         "new_terminal": "新しいターミナル",
         "sftp": "SFTP",
+        "sftp_console": "SFTP コンソール",
         "disconnect": "切断",
         "reconnect": "再接続",
         "edit_and_reconnect": "編集して再接続",

@@ -1224,6 +1224,7 @@
         "open_session": "開啟工作階段",
         "new_terminal": "新終端機",
         "sftp": "SFTP",
+        "sftp_console": "SFTP 主控台",
         "disconnect": "斷開",
         "reconnect": "重新連線",
         "edit_and_reconnect": "修改並重新連線",

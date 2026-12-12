@@ -476,6 +476,10 @@ impl PortableCatalogView {
                 E::StartTunnel(id)
             }
             A::Open { target, open_sftp } => E::Connect { target, open_sftp },
+            A::OpenSftpConsole(target) => E::Connect {
+                target,
+                open_sftp: true,
+            },
             A::Edit(target) => E::Edit(target),
             A::Duplicate(id) => E::Duplicate(id),
             A::Test(id) => E::Test(id),

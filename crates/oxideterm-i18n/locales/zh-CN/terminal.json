@@ -685,6 +685,7 @@
       "backend_serial": "串口",
       "backend_ble": "BLE",
       "backend_container": "容器",
+      "backend_sftp_console": "SFTP 控制台",
       "expand": "展开性能诊断",
       "collapse": "收起性能诊断",
       "copy": "复制诊断快照",

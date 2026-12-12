@@ -260,6 +260,7 @@ impl WorkspaceApp {
                         };
                     }
                     self.rebind_sftp_surfaces_for_node(&node_id, cx);
+                    self.notify_sftp_consoles_for_node(&node_id, true);
                     self.public_mcp.rebind_node_leases(&node_id, connection_id);
                     let mut resume_transfers_without_forwards = false;
                     if reconnecting {

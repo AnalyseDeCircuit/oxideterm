@@ -130,6 +130,7 @@ impl WorkspaceApp {
     pub(in crate::workspace::new_connection) fn adopt_connected_sftp(
         &mut self,
         sftp: oxideterm_gpui_connections::views::SftpConnected,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mut adopt = |endpoint: oxideterm_gpui_connections::views::SftpConnectedEndpoint| {
@@ -146,12 +147,23 @@ impl WorkspaceApp {
         };
         let (primary, primary_path) = adopt(sftp.primary);
         let secondary = sftp.secondary.map(adopt);
+        let open_in_console = sftp
+            .saved_profile_id
+            .as_deref()
+            .is_some_and(|id| self.pending_sftp_console_standalone_profiles.remove(id))
+            || self
+                .pending_sftp_console_standalone_profiles
+                .remove(&primary);
         if let Some(profile_id) = sftp.saved_profile_id {
             let _ = self
                 .connection_store
                 .mark_standalone_sftp_profile_used(&profile_id);
         }
         self.set_connection_status(None, cx);
+        if open_in_console && secondary.is_none() {
+            self.open_sftp_console_for_standalone(primary, sftp.title, primary_path, window, cx);
+            return;
+        }
         if let Some((secondary, secondary_path)) = secondary {
             self.open_standalone_sftp_pair_tab_surface(
                 primary,

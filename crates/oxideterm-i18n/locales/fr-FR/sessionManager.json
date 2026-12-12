@@ -56,6 +56,7 @@
     },
     "actions": {
       "connect": "Connecter",
+      "open_sftp_console": "Ouvrir la console SFTP",
       "start_tunnel": "Démarrer le tunnel",
       "stop_tunnel": "Arrêter le tunnel",
       "edit": "Modifier",

@@ -685,6 +685,7 @@
       "backend_serial": "Nối tiếp",
       "backend_ble": "BLE",
       "backend_container": "Container",
+      "backend_sftp_console": "Bảng điều khiển SFTP",
       "expand": "Mở rộng chẩn đoán",
       "collapse": "Thu gọn chẩn đoán",
       "copy": "Sao chép ảnh chụp",

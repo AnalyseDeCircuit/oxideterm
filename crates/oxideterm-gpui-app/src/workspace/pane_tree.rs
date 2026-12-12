@@ -19,6 +19,12 @@ struct ActivePaneSplitTarget {
 enum TerminalSplitSource {
     Local,
     Ssh(NodeId),
+    SftpConsole {
+        remote_id: oxideterm_gpui_sftp::SftpRemoteId,
+        title: String,
+        remote_cwd: Option<String>,
+        local_cwd: Option<std::path::PathBuf>,
+    },
 }
 
 fn terminal_split_supported(
@@ -27,7 +33,7 @@ fn terminal_split_supported(
 ) -> bool {
     use oxideterm_terminal::TerminalSessionKind;
     match kind {
-        TerminalSessionKind::LocalPty => true,
+        TerminalSessionKind::LocalPty | TerminalSessionKind::SftpConsole => true,
         TerminalSessionKind::SshPty => ssh_node_ready,
         _ => false,
     }
@@ -36,7 +42,12 @@ fn terminal_split_supported(
 fn terminal_auto_closes_on_exit(kind: oxideterm_terminal::TerminalSessionKind) -> bool {
     // A remote channel or device can end independently of the user's task. Retain
     // its pane and scrollback until explicitly closed, even if the node stays connected.
-    kind == oxideterm_terminal::TerminalSessionKind::LocalPty
+    // An SFTP console only exits on explicit user quit/Ctrl+D, so auto-closing matches LocalPty.
+    matches!(
+        kind,
+        oxideterm_terminal::TerminalSessionKind::LocalPty
+            | oxideterm_terminal::TerminalSessionKind::SftpConsole
+    )
 }
 
 fn serial_profile_line_ending(
@@ -103,7 +114,17 @@ impl TerminalInputBroadcastRoute {
         };
         let (live_panes, mut candidates) = {
             let tab_host = tab_host.read(cx);
-            let live_panes = tab_host.panes().keys().copied().collect::<HashSet<_>>();
+            // Exclude in-process SFTP consoles so broadcast shell commands never
+            // leak into interactive SFTP prompts.
+            let live_panes = tab_host
+                .panes()
+                .iter()
+                .filter(|(_, pane)| {
+                    pane.read(cx).session_kind()
+                        != oxideterm_terminal::TerminalSessionKind::SftpConsole
+                })
+                .map(|(id, _)| *id)
+                .collect::<HashSet<_>>();
             let mut candidates = Vec::new();
             for tab in tab_host.tabs() {
                 if let Some(root) = tab.root_pane.as_ref() {
@@ -870,6 +891,17 @@ impl WorkspaceApp {
                 }
                 TerminalSplitSource::Ssh(node)
             }
+            oxideterm_terminal::TerminalSessionKind::SftpConsole => {
+                let session_id = self.session_id_for_pane(active_pane_id, cx)?;
+                let (remote_id, title, snapshot) = self.sftp_console_snapshot(session_id)?;
+                let remote_cwd = (!snapshot.remote_cwd.is_empty()).then_some(snapshot.remote_cwd);
+                TerminalSplitSource::SftpConsole {
+                    remote_id,
+                    title,
+                    remote_cwd,
+                    local_cwd: Some(snapshot.local_cwd),
+                }
+            }
             _ => return None,
         };
         Some(ActivePaneSplitTarget {
@@ -897,6 +929,26 @@ impl WorkspaceApp {
         if let TerminalSplitSource::Ssh(node_id) = &target.source {
             let node_id = node_id.clone();
             self.split_ssh_terminal_pane(target, node_id, direction, window, cx);
+            return;
+        }
+        if let TerminalSplitSource::SftpConsole {
+            remote_id,
+            title,
+            remote_cwd,
+            local_cwd,
+        } = target.source
+        {
+            self.split_sftp_console_pane(
+                target.tab_id,
+                target.active_pane_id,
+                remote_id,
+                title,
+                remote_cwd,
+                local_cwd,
+                direction,
+                window,
+                cx,
+            );
             return;
         }
 
@@ -1110,6 +1162,7 @@ impl WorkspaceApp {
                 standalone_connections::StandaloneConnectionSurface::Terminal(session_id),
             );
             self.release_public_mcp_terminal_for_closed_session(session_id, cx);
+            self.close_sftp_console_for_session(session_id);
             self.serial_terminal_configs.remove(&session_id);
             self.telnet_terminal_profile_ids.remove(&session_id);
             self.terminal_saved_connection_refs.remove(&session_id);

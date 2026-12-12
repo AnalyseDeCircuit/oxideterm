@@ -1224,6 +1224,7 @@
         "open_session": "세션 열기",
         "new_terminal": "새 터미널",
         "sftp": "SFTP",
+        "sftp_console": "SFTP 콘솔",
         "disconnect": "연결 끊기",
         "reconnect": "다시 연결",
         "edit_and_reconnect": "편집 후 다시 연결",

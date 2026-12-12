@@ -5,6 +5,7 @@ pub enum TerminalSessionKind {
     Telnet,
     Mosh,
     Et,
+    SftpConsole,
     Serial,
     Ble,
     ContainerExec,

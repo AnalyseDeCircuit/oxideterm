@@ -1224,6 +1224,7 @@
         "open_session": "打开会话",
         "new_terminal": "新建终端",
         "sftp": "SFTP",
+        "sftp_console": "SFTP 控制台",
         "port_forwarding": "端口转发",
         "disconnect": "断开",
         "reconnect": "重新连接",
