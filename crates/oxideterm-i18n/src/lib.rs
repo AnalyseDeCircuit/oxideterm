@@ -1,4 +1,123 @@
+use std::{io::Read as _, sync::OnceLock};
+
+use flate2::read::ZlibDecoder;
+
 include!(concat!(env!("OUT_DIR"), "/catalogs.rs"));
+
+const ABSENT_ENTRY_LEN: u32 = u32::MAX;
+const LOCALE_COUNT: usize = 11;
+
+static KEY_TABLE: OnceLock<StringTable> = OnceLock::new();
+static LOCALE_TABLES: [OnceLock<StringTable>; LOCALE_COUNT] =
+    [const { OnceLock::new() }; LOCALE_COUNT];
+
+struct StringTable {
+    bytes: Box<str>,
+    offsets: Box<[u32]>,
+    // Allocated only when a catalog has absent entries so complete catalogs
+    // avoid extra memory and bitset checks on every lookup.
+    present: Option<Box<[u64]>>,
+}
+
+impl StringTable {
+    fn decode_compressed(blob: &[u8]) -> Self {
+        let mut decoder = ZlibDecoder::new(blob);
+        let mut raw = Vec::new();
+        decoder
+            .read_to_end(&mut raw)
+            .expect("built-in i18n catalog must be valid zlib data");
+        Self::decode_raw(raw)
+    }
+
+    fn decode_raw(mut raw: Vec<u8>) -> Self {
+        assert!(raw.len() >= 4, "i18n table truncated before entry count");
+        let count = u32::from_le_bytes(raw[0..4].try_into().unwrap()) as usize;
+        let header_len = 4usize
+            .checked_add(count.checked_mul(4).expect("i18n header length overflow"))
+            .expect("i18n header length overflow");
+        assert!(
+            raw.len() >= header_len,
+            "i18n table truncated inside length header"
+        );
+
+        let mut offsets = Vec::with_capacity(count + 1);
+        let mut present: Option<Vec<u64>> = None;
+        let mut cursor = 0u32;
+        offsets.push(0);
+
+        for index in 0..count {
+            let offset = 4 + index * 4;
+            let len = u32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap());
+            if len == ABSENT_ENTRY_LEN {
+                let words = present.get_or_insert_with(|| vec![u64::MAX; count.div_ceil(64)]);
+                words[index / 64] &= !(1u64 << (index % 64));
+            } else {
+                cursor = cursor
+                    .checked_add(len)
+                    .expect("i18n payload byte offset overflow");
+            }
+            offsets.push(cursor);
+        }
+
+        let payload_bytes = raw.split_off(header_len);
+        assert_eq!(
+            payload_bytes.len(),
+            cursor as usize,
+            "i18n payload byte length mismatch"
+        );
+        let payload =
+            String::from_utf8(payload_bytes).expect("i18n payload must contain valid UTF-8");
+        for &offset in &offsets {
+            assert!(
+                payload.is_char_boundary(offset as usize),
+                "i18n entry offset is not a UTF-8 char boundary"
+            );
+        }
+
+        Self {
+            bytes: payload.into_boxed_str(),
+            offsets: offsets.into_boxed_slice(),
+            present: present.map(Vec::into_boxed_slice),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.offsets.len() - 1
+    }
+
+    fn get(&self, index: usize) -> Option<&str> {
+        if index >= self.len() {
+            return None;
+        }
+        if let Some(present) = &self.present
+            && (present[index / 64] & (1u64 << (index % 64))) == 0
+        {
+            return None;
+        }
+        let start = self.offsets[index] as usize;
+        let end = self.offsets[index + 1] as usize;
+        Some(&self.bytes[start..end])
+    }
+
+    fn index_of(&self, target: &str) -> Option<usize> {
+        let mut low = 0usize;
+        let mut high = self.len();
+        while low < high {
+            let mid = low + (high - low) / 2;
+            let current = self.get(mid).unwrap_or("");
+            match current.cmp(target) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => return Some(mid),
+            }
+        }
+        None
+    }
+}
+
+fn key_table() -> &'static StringTable {
+    KEY_TABLE.get_or_init(|| StringTable::decode_compressed(KEYS_BLOB))
+}
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Locale {
@@ -16,28 +135,41 @@ pub enum Locale {
 }
 
 impl Locale {
-    fn entries(self) -> &'static [(&'static str, &'static str)] {
+    fn slot(self) -> usize {
         match self {
-            Self::De => DE_ENTRIES,
-            Self::En => EN_ENTRIES,
-            Self::EsEs => ES_ES_ENTRIES,
-            Self::FrFr => FR_FR_ENTRIES,
-            Self::It => IT_ENTRIES,
-            Self::Ja => JA_ENTRIES,
-            Self::Ko => KO_ENTRIES,
-            Self::PtBr => PT_BR_ENTRIES,
-            Self::Vi => VI_ENTRIES,
-            Self::ZhCn => ZH_CN_ENTRIES,
-            Self::ZhTw => ZH_TW_ENTRIES,
+            Self::De => 0,
+            Self::En => 1,
+            Self::EsEs => 2,
+            Self::FrFr => 3,
+            Self::It => 4,
+            Self::Ja => 5,
+            Self::Ko => 6,
+            Self::PtBr => 7,
+            Self::Vi => 8,
+            Self::ZhCn => 9,
+            Self::ZhTw => 10,
         }
     }
 
-    fn message(self, key: &str) -> Option<&'static str> {
-        let entries = self.entries();
-        entries
-            .binary_search_by_key(&key, |&(k, _)| k)
-            .ok()
-            .map(|idx| entries[idx].1)
+    fn compressed_blob(self) -> &'static [u8] {
+        match self {
+            Self::De => DE_BLOB,
+            Self::En => EN_BLOB,
+            Self::EsEs => ES_ES_BLOB,
+            Self::FrFr => FR_FR_BLOB,
+            Self::It => IT_BLOB,
+            Self::Ja => JA_BLOB,
+            Self::Ko => KO_BLOB,
+            Self::PtBr => PT_BR_BLOB,
+            Self::Vi => VI_BLOB,
+            Self::ZhCn => ZH_CN_BLOB,
+            Self::ZhTw => ZH_TW_BLOB,
+        }
+    }
+
+    fn table(self) -> &'static StringTable {
+        LOCALE_TABLES[self.slot()]
+            .get_or_init(|| StringTable::decode_compressed(self.compressed_blob()))
     }
 }
 
@@ -60,12 +192,15 @@ impl I18n {
     }
 
     pub fn t(&self, key: &str) -> String {
+        let Some(index) = key_table().index_of(key) else {
+            return key.to_owned();
+        };
         if self.locale != Locale::En
-            && let Some(message) = self.locale.message(key)
+            && let Some(message) = self.locale.table().get(index)
         {
             return message.to_owned();
         }
-        Locale::En.message(key).unwrap_or(key).to_owned()
+        Locale::En.table().get(index).unwrap_or(key).to_owned()
     }
 
     /// Translates a message and substitutes `{name}` placeholders with the
@@ -147,10 +282,10 @@ mod tests {
             Locale::ZhTw,
         ];
         let keys = |locale: Locale| {
-            locale
-                .entries()
-                .iter()
-                .map(|&(key, _)| key)
+            let shared_keys = key_table();
+            let table = locale.table();
+            (0..shared_keys.len())
+                .filter_map(|index| table.get(index).map(|_| shared_keys.get(index).unwrap()))
                 .collect::<BTreeSet<_>>()
         };
         let english_keys = keys(Locale::En);
@@ -202,5 +337,49 @@ mod tests {
                 assert_eq!(i18n.t(key), value);
             }
         }
+    }
+
+    #[test]
+    fn sparse_string_table_distinguishes_absent_empty_and_utf8_entries() {
+        // Span past one 64-bit word to exercise multi-word presence bitset indexing.
+        let count = 67usize;
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&(count as u32).to_le_bytes());
+        let mut payload = Vec::new();
+        for index in 0..count {
+            match index {
+                0 => {
+                    raw.extend_from_slice(&0u32.to_le_bytes());
+                }
+                1 | 65 => {
+                    raw.extend_from_slice(&ABSENT_ENTRY_LEN.to_le_bytes());
+                }
+                2 => {
+                    let s = "Привет";
+                    raw.extend_from_slice(&(s.len() as u32).to_le_bytes());
+                    payload.extend_from_slice(s.as_bytes());
+                }
+                66 => {
+                    let s = "Łódź";
+                    raw.extend_from_slice(&(s.len() as u32).to_le_bytes());
+                    payload.extend_from_slice(s.as_bytes());
+                }
+                _ => {
+                    raw.extend_from_slice(&1u32.to_le_bytes());
+                    payload.push(b'x');
+                }
+            }
+        }
+        raw.extend_from_slice(&payload);
+
+        let table = StringTable::decode_raw(raw);
+        assert_eq!(table.len(), count);
+        assert_eq!(table.get(0), Some(""));
+        assert_eq!(table.get(1), None);
+        assert_eq!(table.get(2), Some("Привет"));
+        assert_eq!(table.get(64), Some("x"));
+        assert_eq!(table.get(65), None);
+        assert_eq!(table.get(66), Some("Łódź"));
+        assert_eq!(table.get(count), None);
     }
 }
