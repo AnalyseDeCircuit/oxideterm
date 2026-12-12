@@ -200,3 +200,188 @@ fn path_links_resolve_and_percent_encode_file_urls() {
         None
     );
 }
+
+#[test]
+fn wrapped_urls_and_paths_resolve_full_target_across_rows_without_merging_hard_breaks() {
+    let mut wrapped_url =
+        multirow_snapshot(&["'https://example.com", "/very/long/path?a=1&", "b=2'"]);
+    wrapped_url.cols = 20;
+    wrapped_url.lines[0].wrapped = true;
+    wrapped_url.lines[1].wrapped = true;
+    wrapped_url.lines[0].refresh_signature();
+    wrapped_url.lines[1].refresh_signature();
+    let expected_url = "https://example.com/very/long/path?a=1&b=2";
+
+    let all_rows = display_link_ranges_for_rows(&wrapped_url, 0..3, Some(is_archive_path));
+    assert_eq!(
+        all_rows
+            .iter()
+            .map(|link| (
+                link.row,
+                link.start_col,
+                link.end_col,
+                link.kind,
+                link.target.as_ref()
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            (0, 1, 20, TerminalLinkKind::Url, expected_url),
+            (1, 0, 20, TerminalLinkKind::Url, expected_url),
+            (2, 0, 3, TerminalLinkKind::Url, expected_url),
+        ]
+    );
+
+    // Single-row hover queries on continuation rows must still reconstruct the full URL.
+    let middle_row = display_link_ranges_for_rows(&wrapped_url, 1..2, Some(is_archive_path));
+    assert_eq!(
+        middle_row
+            .iter()
+            .map(|link| (link.row, link.start_col, link.end_col, link.target.as_ref()))
+            .collect::<Vec<_>>(),
+        vec![(1, 0, 20, expected_url)]
+    );
+
+    let mut wrapped_path = multirow_snapshot(&["see ./crates/oxideterm", "/src/links.rs done"]);
+    wrapped_path.cols = 22;
+    wrapped_path.lines[0].wrapped = true;
+    wrapped_path.lines[0].refresh_signature();
+    let path_links = display_link_ranges_for_rows(&wrapped_path, 0..2, Some(is_archive_path));
+    assert_eq!(
+        path_links
+            .iter()
+            .map(|link| (
+                link.row,
+                link.start_col,
+                link.end_col,
+                link.kind,
+                link.target.as_ref(),
+                link.detected_path_row_signature,
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                0,
+                4,
+                22,
+                TerminalLinkKind::Path,
+                "./crates/oxideterm/src/links.rs",
+                Some(wrapped_path.lines[0].signature),
+            ),
+            (
+                1,
+                0,
+                13,
+                TerminalLinkKind::Path,
+                "./crates/oxideterm/src/links.rs",
+                Some(wrapped_path.lines[1].signature),
+            ),
+        ]
+    );
+
+    let hard_break = multirow_snapshot(&["https://example.com/one", "two"]);
+    let hard_links = display_link_ranges_for_rows(&hard_break, 0..2, None);
+    assert_eq!(
+        hard_links
+            .iter()
+            .map(|link| (link.row, link.start_col, link.end_col, link.target.as_ref()))
+            .collect::<Vec<_>>(),
+        vec![(0, 0, 23, "https://example.com/one")]
+    );
+}
+
+#[test]
+fn wrapped_url_after_resize_and_viewport_scroll_preserves_full_target_and_cache_coherency() {
+    use crate::element::{TerminalElement, TerminalLayoutCache};
+    use oxideterm_terminal_emulator::TerminalSize;
+
+    let expected_url = "https://example.com/docs/中文/very-long-url-tail";
+    let mut terminal = crate::tests::emulator(64, 8);
+    let _ = terminal.feed_bytes(format!("{expected_url}\r\nDONE\r\n").as_bytes());
+    // Narrow the terminal after printing so the URL reflows across a CJK wrap boundary.
+    terminal.resize(TerminalSize {
+        cols: 26,
+        rows: 8,
+        cell_width: 8,
+        cell_height: 10,
+    });
+    // Reflow pushes the leading wrapped row into scrollback; the visible continuation row
+    // must still reconstruct the complete URL through `logical_context`.
+    let scrolled = terminal.snapshot();
+    assert!(
+        !scrolled.lines[0].text().starts_with("https://"),
+        "top row should be a wrapped continuation: {:?}",
+        scrolled.lines[0].text()
+    );
+    let scrolled_links = persistent_link_ranges_for_rows(&scrolled, 0..1);
+    assert_eq!(
+        scrolled_links
+            .iter()
+            .map(|link| (link.row, link.start_col, link.end_col, link.target.as_ref()))
+            .collect::<Vec<_>>(),
+        vec![(0, 0, 23, expected_url)]
+    );
+
+    // Scrolling up brings both wrapped rows into the viewport; every segment resolves the full URL.
+    terminal.scroll_display(1);
+    let resized = terminal.snapshot();
+    let links = persistent_link_ranges_for_rows(&resized, 0..resized.lines.len());
+    assert_eq!(
+        links
+            .iter()
+            .map(|link| (link.row, link.start_col, link.end_col, link.target.as_ref()))
+            .collect::<Vec<_>>(),
+        vec![(0, 0, 25, expected_url), (1, 0, 23, expected_url)]
+    );
+
+    // Breaking the scheme on row 0 without touching row 1's own cells must drop
+    // row 1's cached URL underline when reusing the same layout cache.
+    let cache = std::rc::Rc::new(std::cell::RefCell::new(TerminalLayoutCache::default()));
+    let before_layout = TerminalElement::<()>::new(
+        resized.clone(),
+        None,
+        crate::tests::test_metrics(),
+        false,
+        None,
+        None,
+        Vec::new(),
+        None,
+        None,
+        None,
+    )
+    .layout_cache(cache.clone())
+    .layout();
+    assert!(
+        before_layout
+            .text_runs
+            .iter()
+            .any(|run| run.row == 1 && run.style.underline.is_some()),
+        "continuation row of wrapped URL should be underlined"
+    );
+
+    let mut broken = resized;
+    broken.lines[0].cells_mut()[0].ch = 'x';
+    broken.lines[0].refresh_signature();
+    broken.logical_context.clear();
+    let after_layout = TerminalElement::<()>::new(
+        broken,
+        None,
+        crate::tests::test_metrics(),
+        false,
+        None,
+        None,
+        Vec::new(),
+        None,
+        None,
+        None,
+    )
+    .layout_cache(cache)
+    .layout();
+    assert!(
+        after_layout
+            .text_runs
+            .iter()
+            .filter(|run| run.row == 1)
+            .all(|run| run.style.underline.is_none()),
+        "breaking row 0's URL scheme must invalidate row 1's cached link underline"
+    );
+}

@@ -159,7 +159,7 @@ impl<H: 'static> TerminalElement<H> {
         #[cfg(feature = "bench")]
         let links_started = Instant::now();
         let mut link_ranges = if let Some(cache) = cache.as_deref_mut() {
-            self.cached_link_ranges_for_rows(visible_rows.clone(), cache)
+            self.cached_link_ranges_for_rows(visible_rows.clone(), &logical_lines, cache)
         } else {
             persistent_link_ranges_for_rows(&self.snapshot, visible_rows.clone())
         };
@@ -767,6 +767,7 @@ impl<H: 'static> TerminalElement<H> {
     fn cached_link_ranges_for_rows(
         &self,
         visible_rows: Range<usize>,
+        logical_lines: &TerminalLogicalLineIndex,
         cache: &mut TerminalLayoutCache,
     ) -> Vec<TerminalLinkRange> {
         let mut ranges = Vec::new();
@@ -774,7 +775,10 @@ impl<H: 'static> TerminalElement<H> {
             if self.snapshot.lines.get(row_index).is_none() {
                 continue;
             }
-            let key = self.row_link_cache_key(row_index);
+            let key = logical_lines.line_for_row(row_index).map_or_else(
+                || self.row_link_cache_key(row_index),
+                |logical_line| self.row_link_cache_key_with_logical_line(row_index, logical_line),
+            );
             let row_layout =
                 cache.get_or_insert_links_with(key, self.performance_metrics_enabled, || {
                     relative_link_layout(persistent_link_ranges_for_rows(
@@ -950,11 +954,49 @@ impl<H: 'static> TerminalElement<H> {
 
     pub(super) fn row_link_cache_key(&self, row_index: usize) -> TerminalRowLinkCacheKey {
         let mut hasher = new_cache_key_hasher();
+        if let Some(range) = crate::highlight::logical_line_range(&self.snapshot, row_index) {
+            range.len().hash(&mut hasher);
+            (row_index - range.start).hash(&mut hasher);
+            for row in self.snapshot.lines.get(range).unwrap_or(&[]) {
+                hash_row_content(row, &mut hasher);
+            }
+        } else if let Some(row) = self.snapshot.lines.get(row_index) {
+            hash_row_content(row, &mut hasher);
+        }
+        self.hash_row_logical_context(row_index, &mut hasher);
+        TerminalRowLinkCacheKey {
+            signature: hasher.finish(),
+        }
+    }
+
+    fn row_link_cache_key_with_logical_line(
+        &self,
+        row_index: usize,
+        logical_line: &TerminalLogicalLine,
+    ) -> TerminalRowLinkCacheKey {
+        let mut hasher = new_cache_key_hasher();
         if let Some(row) = self.snapshot.lines.get(row_index) {
             hash_row_content(row, &mut hasher);
         }
+        logical_line.signature.hash(&mut hasher);
+        (row_index.saturating_sub(logical_line.range.start)).hash(&mut hasher);
+        self.hash_row_logical_context(row_index, &mut hasher);
         TerminalRowLinkCacheKey {
             signature: hasher.finish(),
+        }
+    }
+
+    fn hash_row_logical_context(&self, row_index: usize, hasher: &mut impl Hasher) {
+        if let Some(context) = self.snapshot.logical_context_for_row(row_index) {
+            context.signature.hash(hasher);
+            if let Some(row) = self.snapshot.lines.get(row_index)
+                && let Some(mapped) = context
+                    .rows
+                    .iter()
+                    .find(|mapped| mapped.source_id == row.source_id)
+            {
+                mapped.columns.hash(hasher);
+            }
         }
     }
 }

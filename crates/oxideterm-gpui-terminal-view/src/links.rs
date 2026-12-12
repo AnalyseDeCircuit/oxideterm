@@ -9,10 +9,19 @@ use gpui::SharedString;
 use oxideterm_terminal_emulator::{TerminalCell, TerminalSnapshot};
 use zeroize::Zeroizing;
 
+#[derive(Clone, Copy)]
+struct LinkCharCell {
+    row: usize,
+    start_col: usize,
+    end_col: usize,
+}
+
 struct LinkText {
-    // URL and path scans share one character buffer; terminal contents stay local to this row.
+    // URL and path scans share one character buffer; terminal contents stay local to this scan.
     text: Zeroizing<Vec<char>>,
-    boundaries: Vec<usize>,
+    // `Some` for characters on requested visible rows; `None` for off-screen wrapped context
+    // or neighboring rows outside the caller's requested range.
+    cells: Vec<Option<LinkCharCell>>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -92,10 +101,13 @@ fn filter_display_link_ranges(
 
 fn should_display_link(snapshot: &TerminalSnapshot, link: &TerminalLinkRange) -> bool {
     link.kind != TerminalLinkKind::Path
-        || !snapshot
+        || !(snapshot
             .lines
             .get(link.row)
             .is_some_and(|row| row.active_input)
+            || snapshot
+                .logical_context_for_row(link.row)
+                .is_some_and(|context| context.active_input))
 }
 
 pub fn detect_link_ranges_for_rows(
@@ -104,65 +116,216 @@ pub fn detect_link_ranges_for_rows(
     archive_path: Option<fn(&str) -> bool>,
 ) -> Vec<TerminalLinkRange> {
     let mut links = Vec::new();
-    for row_index in rows {
-        let Some(row) = snapshot.lines.get(row_index) else {
+    let start = rows.start.min(snapshot.lines.len());
+    let end = rows.end.min(snapshot.lines.len());
+    let requested_rows = start..end;
+    let mut row_index = start;
+
+    while row_index < end {
+        let Some(line_range) = logical_line_range(snapshot, row_index) else {
+            row_index += 1;
             continue;
         };
-        let link_text = link_text_for_row(row);
-        let row_links_start = links.len();
-        links.extend(detect_osc8_ranges(row_index, row));
-        let url_ranges = detect_url_ranges(row_index, &link_text, &links[row_links_start..]);
+        let line_links_start = links.len();
+        let mut osc8_ranges = Vec::new();
+        for r in line_range.clone() {
+            if let Some(row) = snapshot.lines.get(r) {
+                osc8_ranges.extend(detect_osc8_ranges(r, row));
+            }
+        }
+        for link in &osc8_ranges {
+            if requested_rows.contains(&link.row) {
+                links.push(link.clone());
+            }
+        }
+
+        let link_text = link_text_for_logical_line(snapshot, line_range.clone(), &requested_rows);
+        let url_ranges = detect_url_ranges(&link_text, &osc8_ranges);
         links.extend(url_ranges);
         if let Some(is_archive_path) = archive_path {
             let path_ranges = detect_path_ranges(
-                row_index,
-                row.signature,
+                snapshot,
                 &link_text,
-                &links[row_links_start..],
+                &osc8_ranges,
+                &links[line_links_start..],
                 is_archive_path,
             );
             links.extend(path_ranges);
         }
+
+        if line_range.len() > 1 && links.len() > line_links_start + 1 {
+            // Keep physical rows ordered for `partition_point` callers while preserving
+            // explicit-link priority within each row.
+            links[line_links_start..].sort_by_key(|link| link.row);
+        }
+        row_index = line_range.end.max(row_index + 1);
     }
     links
 }
 
-fn link_text_for_row(row: &oxideterm_terminal_emulator::TerminalRow) -> LinkText {
-    let mut text = Zeroizing::new(Vec::with_capacity(row.cells.len()));
-    let mut boundaries = Vec::with_capacity(row.cells.len() + 1);
-    let mut skip_wide_spacer = false;
-    let mut last_end_col = 0;
-
-    for (col, cell) in row.cells.iter().enumerate() {
-        if skip_wide_spacer {
-            skip_wide_spacer = false;
-            continue;
-        }
-
-        boundaries.push(col);
-        text.push(cell.ch);
-        last_end_col = col + if cell.wide { 2 } else { 1 };
-
-        for ch in cell.zerowidth().chars() {
-            boundaries.push(col);
-            text.push(ch);
-        }
-
-        skip_wide_spacer = cell.wide;
+fn logical_line_range(snapshot: &TerminalSnapshot, row: usize) -> Option<Range<usize>> {
+    if row >= snapshot.lines.len() {
+        return None;
     }
-
-    boundaries.push(last_end_col);
-    LinkText { text, boundaries }
+    let mut start = row;
+    while start > 0
+        && !snapshot.lines[start].cells.is_empty()
+        && snapshot
+            .lines
+            .get(start - 1)
+            .is_some_and(|line| line.wrapped)
+    {
+        start -= 1;
+    }
+    let mut end = row + 1;
+    while end < snapshot.lines.len()
+        && !snapshot.lines[end].cells.is_empty()
+        && snapshot.lines.get(end - 1).is_some_and(|line| line.wrapped)
+    {
+        end += 1;
+    }
+    Some(start..end)
 }
 
-fn char_range_to_cell_range(
+fn link_text_for_logical_line(
+    snapshot: &TerminalSnapshot,
+    line_range: Range<usize>,
+    requested_rows: &Range<usize>,
+) -> LinkText {
+    if let Some(context) = snapshot.logical_context_for_row(line_range.start) {
+        return link_text_from_logical_context(snapshot, context, line_range, requested_rows);
+    }
+
+    let capacity: usize = line_range
+        .clone()
+        .filter_map(|row_index| snapshot.lines.get(row_index))
+        .map(|row| row.cells.len())
+        .sum();
+    let mut text = Zeroizing::new(Vec::with_capacity(capacity));
+    let mut cells = Vec::with_capacity(capacity);
+
+    for row_index in line_range {
+        let Some(row) = snapshot.lines.get(row_index) else {
+            continue;
+        };
+        let in_requested = requested_rows.contains(&row_index);
+        let mut skip_wide_spacer = false;
+
+        for (col, cell) in row.cells.iter().take(snapshot.cols).enumerate() {
+            if skip_wide_spacer {
+                skip_wide_spacer = false;
+                continue;
+            }
+            if cell.style_origin.leading_wide_spacer() {
+                continue;
+            }
+
+            let location = in_requested.then_some(LinkCharCell {
+                row: row_index,
+                start_col: col,
+                end_col: col + if cell.wide { 2 } else { 1 },
+            });
+            text.push(cell.ch);
+            cells.push(location);
+
+            for ch in cell.zerowidth().chars() {
+                text.push(ch);
+                cells.push(location);
+            }
+
+            skip_wide_spacer = cell.wide;
+        }
+    }
+
+    LinkText { text, cells }
+}
+
+fn link_text_from_logical_context(
+    snapshot: &TerminalSnapshot,
+    context: &oxideterm_terminal_emulator::TerminalLogicalContext,
+    line_range: Range<usize>,
+    requested_rows: &Range<usize>,
+) -> LinkText {
+    let mut mapped_rows: Vec<(usize, &[(usize, usize)])> = Vec::new();
+    for row_index in line_range {
+        if !requested_rows.contains(&row_index) {
+            continue;
+        }
+        let Some(row) = snapshot.lines.get(row_index) else {
+            continue;
+        };
+        if let Some(mapped) = context
+            .rows
+            .iter()
+            .find(|mapped| mapped.source_id == row.source_id)
+        {
+            mapped_rows.push((row_index, mapped.columns.as_slice()));
+        }
+    }
+    mapped_rows.sort_by_key(|(_, columns)| columns.first().map_or(usize::MAX, |&(byte, _)| byte));
+
+    let char_count = context.text.chars().count();
+    let mut text = Zeroizing::new(Vec::with_capacity(char_count));
+    let mut cells = Vec::with_capacity(char_count);
+    let mut row_cursor = 0usize;
+    let mut col_cursor = 0usize;
+
+    for (byte_offset, ch) in context.text.char_indices() {
+        text.push(ch);
+        while row_cursor < mapped_rows.len() {
+            let columns = mapped_rows[row_cursor].1;
+            while col_cursor < columns.len() && columns[col_cursor].0 < byte_offset {
+                col_cursor += 1;
+            }
+            if col_cursor < columns.len() {
+                break;
+            }
+            row_cursor += 1;
+            col_cursor = 0;
+        }
+
+        let location = mapped_rows
+            .get(row_cursor)
+            .and_then(|&(row_index, columns)| {
+                let &(col_byte, col) = columns.get(col_cursor)?;
+                (col_byte == byte_offset).then(|| {
+                    let wide = snapshot
+                        .lines
+                        .get(row_index)
+                        .and_then(|row| row.cells.get(col))
+                        .is_some_and(|cell| cell.wide);
+                    LinkCharCell {
+                        row: row_index,
+                        start_col: col,
+                        end_col: col + if wide { 2 } else { 1 },
+                    }
+                })
+            });
+        cells.push(location);
+    }
+
+    LinkText { text, cells }
+}
+
+fn char_range_to_row_segments(
     link_text: &LinkText,
     start: usize,
     end: usize,
-) -> Option<(usize, usize)> {
-    let start_col = *link_text.boundaries.get(start)?;
-    let end_col = *link_text.boundaries.get(end)?;
-    (end_col > start_col).then_some((start_col, end_col))
+) -> Vec<(usize, usize, usize)> {
+    let mut segments: Vec<(usize, usize, usize)> = Vec::new();
+    let Some(slice) = link_text.cells.get(start..end) else {
+        return segments;
+    };
+    for cell in slice.iter().flatten() {
+        if let Some(last) = segments.last_mut().filter(|last| last.0 == cell.row) {
+            last.1 = last.1.min(cell.start_col);
+            last.2 = last.2.max(cell.end_col);
+        } else {
+            segments.push((cell.row, cell.start_col, cell.end_col));
+        }
+    }
+    segments.retain(|(_, start_col, end_col)| end_col > start_col);
+    segments
 }
 
 pub fn detect_osc8_ranges(
@@ -203,8 +366,18 @@ pub fn terminal_link_kind_for_target(target: &str) -> TerminalLinkKind {
     }
 }
 
+fn segments_overlap_existing(
+    segments: &[(usize, usize, usize)],
+    existing_links: &[TerminalLinkRange],
+) -> bool {
+    segments.iter().any(|&(row, start_col, end_col)| {
+        existing_links.iter().any(|link| {
+            link.row == row && ranges_overlap(start_col, end_col, link.start_col, link.end_col)
+        })
+    })
+}
+
 fn detect_url_ranges(
-    row: usize,
     link_text: &LinkText,
     existing_links: &[TerminalLinkRange],
 ) -> Vec<TerminalLinkRange> {
@@ -233,31 +406,30 @@ fn detect_url_ranges(
         }
         let end = trim_link_end(chars, start, index);
         if end > start + prefix_len {
-            let Some((start_col, end_col)) = char_range_to_cell_range(link_text, start, end) else {
-                continue;
-            };
-            if existing_links.iter().any(|link| {
-                link.row == row && ranges_overlap(start_col, end_col, link.start_col, link.end_col)
-            }) {
+            let segments = char_range_to_row_segments(link_text, start, end);
+            if segments.is_empty() || segments_overlap_existing(&segments, existing_links) {
                 continue;
             }
-            ranges.push(TerminalLinkRange {
-                row,
-                start_col,
-                end_col,
-                target: chars[start..end].iter().collect::<String>().into(),
-                kind: TerminalLinkKind::Url,
-                detected_path_row_signature: None,
-            });
+            let target: SharedString = chars[start..end].iter().collect::<String>().into();
+            for (row, start_col, end_col) in segments {
+                ranges.push(TerminalLinkRange {
+                    row,
+                    start_col,
+                    end_col,
+                    target: target.clone(),
+                    kind: TerminalLinkKind::Url,
+                    detected_path_row_signature: None,
+                });
+            }
         }
     }
     ranges
 }
 
 fn detect_path_ranges(
-    row: usize,
-    row_signature: u64,
+    snapshot: &TerminalSnapshot,
     link_text: &LinkText,
+    osc8_links: &[TerminalLinkRange],
     existing_links: &[TerminalLinkRange],
     is_archive_path: fn(&str) -> bool,
 ) -> Vec<TerminalLinkRange> {
@@ -288,24 +460,26 @@ fn detect_path_ranges(
         if end <= start {
             continue;
         }
-        let Some((start_col, end_col)) = char_range_to_cell_range(link_text, start, end) else {
-            continue;
-        };
-        if existing_links.iter().any(|link| {
-            link.row == row && ranges_overlap(start_col, end_col, link.start_col, link.end_col)
-        }) {
+        let segments = char_range_to_row_segments(link_text, start, end);
+        if segments.is_empty()
+            || segments_overlap_existing(&segments, osc8_links)
+            || segments_overlap_existing(&segments, existing_links)
+        {
             continue;
         }
         let token: String = chars[start..end].iter().collect();
         if is_path_like(&token, is_archive_path) {
-            ranges.push(TerminalLinkRange {
-                row,
-                start_col,
-                end_col,
-                target: token.into(),
-                kind: TerminalLinkKind::Path,
-                detected_path_row_signature: Some(row_signature),
-            });
+            let target: SharedString = token.into();
+            for (row, start_col, end_col) in segments {
+                ranges.push(TerminalLinkRange {
+                    row,
+                    start_col,
+                    end_col,
+                    target: target.clone(),
+                    kind: TerminalLinkKind::Path,
+                    detected_path_row_signature: snapshot.lines.get(row).map(|r| r.signature),
+                });
+            }
         }
     }
     ranges
