@@ -1811,6 +1811,12 @@ dependencies = [
 
 [[package]]
 name = "constant_time_eq"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c74b8349d32d297c9134b8c88677813a227df8f779daa29bfc29c183fe3dca6"
+
+[[package]]
+name = "constant_time_eq"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
@@ -7471,13 +7477,19 @@ name = "oxideterm-connections"
 version = "0.1.0"
 dependencies = [
  "aes 0.8.4",
+ "aes-gcm",
  "anyhow",
  "argon2 0.5.3",
  "base64 0.22.1",
+ "blake2 0.10.6",
+ "cbc 0.1.2",
  "chacha20poly1305",
  "chrono",
+ "ctr 0.9.2",
  "dirs",
  "encoding_rs",
+ "flate2",
+ "hkdf 0.12.4",
  "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-docker",
@@ -7487,15 +7499,21 @@ dependencies = [
  "oxideterm-secret-store",
  "oxideterm-ssh-launch",
  "parking_lot",
+ "pbkdf2 0.12.2",
+ "percent-encoding",
  "quick-xml 0.39.4",
  "rand 0.10.2",
  "rand 0.8.6",
  "regex",
  "rmp-serde",
  "russh",
+ "scrypt",
  "serde",
  "serde_json",
+ "serde_yaml",
+ "sha1 0.10.7",
  "sha2 0.10.9",
+ "tar",
  "tempfile",
  "thiserror 2.0.20",
  "totp-rs",
@@ -9013,6 +9031,8 @@ dependencies = [
 name = "oxideterm-ssh-launch"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "encoding_rs",
  "percent-encoding",
  "serde",
  "serde_json",
@@ -11392,6 +11412,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d87af57419b594aa23fa95f09f0e06d80d84ba01c26148c43844cad6ff4485f0"
 dependencies = [
  "cfg-if",
+ "password-hash 0.6.1",
  "pbkdf2 0.13.0",
  "salsa20",
  "sha2 0.11.0",
@@ -13172,7 +13193,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "49d0f9b7aa5def86d3a8d8ba926fe8c1990924dd715d2b5fc54a4aa3788c11c1"
 dependencies = [
  "base32",
- "constant_time_eq",
+ "constant_time_eq 0.4.2",
  "hmac 0.13.0",
  "percent-encoding",
  "rand 0.10.2",
@@ -16140,15 +16161,22 @@ version = "2.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fabe6324e908f85a1c52063ce7aa26b68dcb7eb6dbc83a2d148403c9bc3eba50"
 dependencies = [
+ "aes 0.8.4",
  "arbitrary",
+ "constant_time_eq 0.3.1",
  "crc32fast",
  "crossbeam-utils",
  "displaydoc",
  "flate2",
+ "getrandom 0.3.4",
+ "hmac 0.12.1",
  "indexmap 2.14.0",
  "memchr",
+ "pbkdf2 0.12.2",
+ "sha1 0.10.7",
  "thiserror 2.0.20",
  "time",
+ "zeroize",
  "zopfli",
 ]
 

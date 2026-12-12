@@ -121,6 +121,18 @@ impl SettingsWorkspaceEntity {
             selected_draft_ids: self.selected_connection_import_drafts.clone(),
             duplicate_strategy: self.connection_import_duplicate_strategy,
             status: self.connection_import_status.clone(),
+            staged_password_count: self.connection_import_staged_passwords.len(),
+            ai_doc_paths: self.connection_import_ai_doc_paths.clone(),
+            ai_docs_expanded: self.connection_import_ai_docs_expanded,
+            ai_has_pasted_text: !self.connection_import_ai_text.trim().is_empty(),
+            ai_has_doc_input: !self.connection_import_ai_doc_paths.is_empty()
+                || !self.connection_import_ai_doc_url.trim().is_empty()
+                || !self.connection_import_ai_doc_text.trim().is_empty(),
+            ai_include_passwords: self.connection_import_ai_include_passwords,
+            ai_allow_web_docs: self.connection_import_ai_allow_web_docs,
+            ai_running: self.connection_import_ai_running,
+            ai_stage: self.connection_import_ai_stage,
+            ai_feedback: self.connection_import_ai_feedback.clone(),
         }
     }
 
@@ -141,7 +153,26 @@ impl SettingsWorkspaceEntity {
         Option<usize>,
         usize,
         &'static str,
+        bool,
+        usize,
+        bool,
+        Option<u8>,
+        u8,
+        bool,
     ) {
+        let stage_code = self.connection_import_ai_stage.map(|stage| match stage {
+            AiSmartImportStage::Inspecting => 1,
+            AiSmartImportStage::FetchingDocs => 2,
+            AiSmartImportStage::SearchingPublicDocs => 3,
+            AiSmartImportStage::AnalyzingStructure => 4,
+            AiSmartImportStage::DecryptingLocally => 5,
+            AiSmartImportStage::MappingLocally => 6,
+        });
+        let feedback_code = match self.connection_import_ai_feedback.as_ref() {
+            None => 0,
+            Some(AiSmartImportFeedback::NeedsPassword { .. }) => 1,
+            Some(AiSmartImportFeedback::UnknownFormat { .. }) => 2,
+        };
         (
             self.connection_import_status.is_some(),
             self.connection_import_source.tag(),
@@ -151,6 +182,12 @@ impl SettingsWorkspaceEntity {
                 .map(|preview| preview.drafts.len()),
             self.selected_connection_import_drafts.len(),
             self.connection_import_duplicate_strategy.tag(),
+            self.connection_import_ai_docs_expanded,
+            self.connection_import_ai_doc_paths.len(),
+            self.connection_import_ai_running,
+            stage_code,
+            feedback_code,
+            !self.connection_import_staged_passwords.is_empty(),
         )
     }
 
@@ -162,11 +199,19 @@ impl SettingsWorkspaceEntity {
         if self.connection_import_source == source {
             return;
         }
-        // A pending picker belongs to the source that opened it.
+        // A pending picker or AI analysis belongs to the source that started it.
         self.connection_import_path_picker_task = None;
+        self.connection_import_ai_doc_picker_task = None;
+        self.abort_connection_import_ai_task();
         self.connection_import_source = source;
         self.connection_import_paths.clear();
         self.connection_import_master_password.zeroize();
+        self.connection_import_ai_text.zeroize();
+        self.connection_import_ai_doc_paths.clear();
+        self.connection_import_ai_doc_url.clear();
+        self.connection_import_ai_doc_text.clear();
+        self.connection_import_ai_docs_expanded = false;
+        self.connection_import_ai_feedback = None;
         self.clear_connection_import_preview();
         self.connection_import_status = None;
         cx.notify();
@@ -194,8 +239,10 @@ impl SettingsWorkspaceEntity {
             let _ = settings.update(cx, |settings, cx| {
                 settings.connection_import_path_picker_task = None;
                 if let Some(paths) = selected_paths {
+                    settings.abort_connection_import_ai_task();
                     settings.connection_import_paths = paths;
                     settings.connection_import_master_password.zeroize();
+                    settings.connection_import_ai_feedback = None;
                     settings.clear_connection_import_preview();
                     settings.connection_import_status = None;
                     cx.notify();
@@ -296,6 +343,86 @@ impl SettingsWorkspaceEntity {
     fn clear_connection_import_preview(&mut self) {
         self.connection_import_preview = None;
         self.selected_connection_import_drafts.clear();
+        self.connection_import_staged_passwords.clear();
+    }
+
+    pub(crate) fn abort_connection_import_ai_task(&mut self) {
+        self.connection_import_ai_generation = self.connection_import_ai_generation.wrapping_add(1);
+        if let Some(abort) = self.connection_import_ai_abort.take() {
+            abort.abort();
+        }
+        self.connection_import_ai_task = None;
+        self.connection_import_ai_running = false;
+        self.connection_import_ai_stage = None;
+    }
+
+    pub fn start_ai_import_doc_picker(
+        &mut self,
+        selected_paths: impl std::future::Future<Output = Option<Vec<String>>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.connection_import_ai_doc_picker_task = Some(cx.spawn(async move |settings, cx| {
+            let selected_paths = selected_paths.await.filter(|paths| !paths.is_empty());
+            let _ = settings.update(cx, |settings, cx| {
+                settings.connection_import_ai_doc_picker_task = None;
+                if let Some(paths) = selected_paths {
+                    settings.connection_import_ai_doc_paths = paths;
+                    settings.connection_import_ai_docs_expanded = true;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    pub fn toggle_ai_import_docs_expanded(&mut self, cx: &mut Context<Self>) {
+        self.connection_import_ai_docs_expanded = !self.connection_import_ai_docs_expanded;
+        cx.notify();
+    }
+
+    pub fn toggle_ai_import_include_passwords(&mut self, cx: &mut Context<Self>) {
+        self.connection_import_ai_include_passwords = !self.connection_import_ai_include_passwords;
+        cx.notify();
+    }
+
+    pub fn toggle_ai_import_allow_web_docs(&mut self, cx: &mut Context<Self>) {
+        self.connection_import_ai_allow_web_docs = !self.connection_import_ai_allow_web_docs;
+        cx.notify();
+    }
+
+    pub fn clear_ai_import_paths(&mut self, cx: &mut Context<Self>) {
+        self.abort_connection_import_ai_task();
+        self.connection_import_paths.clear();
+        self.connection_import_ai_feedback = None;
+        self.clear_connection_import_preview();
+        self.connection_import_status = None;
+        cx.notify();
+    }
+
+    pub fn clear_ai_import_docs(&mut self, cx: &mut Context<Self>) {
+        self.connection_import_ai_doc_paths.clear();
+        self.connection_import_ai_doc_url.clear();
+        self.connection_import_ai_doc_text.clear();
+        cx.notify();
+    }
+
+    pub(crate) fn apply_ai_smart_import_local_result(
+        &mut self,
+        result: oxideterm_connections::AiImportLocalResult,
+        status: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_connection_import_drafts = result
+            .preview
+            .drafts
+            .iter()
+            .filter(|draft| draft.importable && !draft.duplicate)
+            .map(|draft| draft.id.clone())
+            .collect();
+        self.connection_import_preview = Some(result.preview);
+        self.connection_import_staged_passwords = result.staged_passwords;
+        self.connection_import_ai_feedback = None;
+        self.connection_import_status = status;
+        cx.notify();
     }
 
     pub fn managed_key_status(&self) -> Option<&str> {

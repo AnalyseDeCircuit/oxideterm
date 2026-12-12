@@ -1,9 +1,29 @@
 use super::*;
+use crate::entity::{AiSmartImportFeedback, ConnectionImportSnapshot};
+use oxideterm_ai::{AiSmartImportStage, web_doc_lookup_available};
 
 impl ConnectionPage<'_> {
     pub fn connection_importers_section(&self, cx: &App) -> AnyElement {
         let mut importer = self.state.read(cx).connection_import_snapshot();
-        let mut rows = vec![self.connection_import_input_row(importer.source, &importer.paths, cx)];
+        let is_ai = importer.source == ConnectionImportSource::AiSmartImport;
+        let mut rows = Vec::new();
+
+        if is_ai {
+            rows.push(self.ai_import_legal_callout());
+        }
+
+        rows.push(self.connection_import_input_row(&importer, cx));
+
+        if is_ai {
+            rows.push(self.ai_import_controls_panel(&importer, cx));
+            if importer.ai_running {
+                if let Some(stage) = importer.ai_stage {
+                    rows.push(self.ai_import_stage_callout(stage));
+                }
+            } else if let Some(feedback) = importer.ai_feedback.as_ref() {
+                rows.push(self.ai_import_feedback_callout(feedback));
+            }
+        }
 
         if let Some(preview) = importer.preview.take() {
             if importer.source == ConnectionImportSource::XTerminal && !preview.errors.is_empty() {
@@ -25,6 +45,12 @@ impl ConnectionPage<'_> {
                     }
                 }
             }
+            if is_ai && importer.staged_password_count > 0 {
+                rows.push(self.connection_status_row(self.i18n.t_with(
+                    "settings_view.connections.importers.ai_staged_passwords",
+                    &[("count", &importer.staged_password_count.to_string())],
+                )));
+            }
             rows.push(self.connection_import_preview_toolbar(
                 &preview,
                 &importer.selected_draft_ids,
@@ -44,12 +70,16 @@ impl ConnectionPage<'_> {
         self.connection_section(
             "settings_view.connections.importers.title",
             match importer.source {
+                ConnectionImportSource::AiSmartImport => {
+                    "settings_view.connections.importers.ai_hint"
+                }
                 ConnectionImportSource::XTerminal => {
                     "settings_view.connections.importers.xterminal_hint"
                 }
                 ConnectionImportSource::MobaXterm => {
                     "settings_view.connections.importers.mobaxterm_hint"
                 }
+                ConnectionImportSource::Csv => "settings_view.connections.importers.csv_hint",
                 _ => "settings_view.connections.importers.description",
             },
             rows,
@@ -58,10 +88,16 @@ impl ConnectionPage<'_> {
 
     fn connection_import_input_row(
         &self,
-        source: ConnectionImportSource,
-        paths: &[String],
+        importer: &ConnectionImportSnapshot,
         cx: &App,
     ) -> AnyElement {
+        let source = importer.source;
+        let paths = &importer.paths;
+        let can_preview = if source == ConnectionImportSource::AiSmartImport {
+            !paths.is_empty() || importer.ai_has_pasted_text
+        } else {
+            !paths.is_empty()
+        };
         div()
             .w_full()
             .min_w_0()
@@ -92,7 +128,12 @@ impl ConnectionPage<'_> {
                             .text_color(rgb(self.tokens.ui.text))
                             .child(self.i18n.t("settings_view.connections.importers.paths")),
                     )
-                    .child(self.connection_import_path_toolbar(source, !paths.is_empty(), cx))
+                    .child(self.connection_import_path_toolbar(
+                        source,
+                        can_preview,
+                        importer.ai_running,
+                        cx,
+                    ))
                     .when(source == ConnectionImportSource::MobaXterm, |column| {
                         column.child(
                             self.field(
@@ -108,7 +149,10 @@ impl ConnectionPage<'_> {
                             ),
                         )
                     })
-                    .child(self.connection_import_path_summary(paths)),
+                    .child(self.connection_import_path_summary(
+                        paths,
+                        source == ConnectionImportSource::AiSmartImport,
+                    )),
             )
             .into_any_element()
     }
@@ -144,9 +188,11 @@ impl ConnectionPage<'_> {
     fn connection_import_path_toolbar(
         &self,
         source: ConnectionImportSource,
-        has_paths: bool,
+        can_preview: bool,
+        ai_running: bool,
         cx: &App,
     ) -> AnyElement {
+        let is_ai = source == ConnectionImportSource::AiSmartImport;
         div()
             .w_full()
             .min_w_0()
@@ -160,7 +206,18 @@ impl ConnectionPage<'_> {
             .when(connection_import_supports_directory(source), |row| {
                 row.child(self.connection_import_pick_directory_button(cx))
             })
-            .child(self.connection_import_preview_button(has_paths, cx))
+            .when(source == ConnectionImportSource::Csv, |row| {
+                row.child(self.connection_import_copy_ai_prompt_button(cx))
+            })
+            .when(is_ai, |row| {
+                row.child(self.ai_import_paste_clipboard_button(ai_running))
+                    .child(self.ai_import_copy_prompt_button())
+            })
+            .child(if is_ai && ai_running {
+                self.ai_import_cancel_button()
+            } else {
+                self.connection_import_preview_button(is_ai, can_preview, cx)
+            })
             .into_any_element()
     }
 
@@ -194,13 +251,43 @@ impl ConnectionPage<'_> {
         .into_any_element()
     }
 
-    fn connection_import_preview_button(&self, has_paths: bool, _cx: &App) -> AnyElement {
+    fn connection_import_copy_ai_prompt_button(&self, _cx: &App) -> AnyElement {
         self.workspace_toolbar_action_button(
-            self.i18n.t("settings_view.connections.importers.preview"),
+            self.i18n
+                .t("settings_view.connections.importers.copy_csv_ai_prompt"),
             Some(render_icon(
-                "lucide/refresh-cw.svg",
+                "lucide/sparkles.svg",
                 16.0,
-                rgb(if has_paths {
+                rgb(self.tokens.ui.text),
+            )),
+            self.connection_import_secondary_button_options(false),
+            self.press(ConnectionRequest::Local(ConnectionAction::CopyCsvAiPrompt)),
+        )
+        .into_any_element()
+    }
+
+    fn connection_import_preview_button(
+        &self,
+        is_ai: bool,
+        can_preview: bool,
+        _cx: &App,
+    ) -> AnyElement {
+        let label = self.i18n.t(if is_ai {
+            "settings_view.connections.importers.ai_analyze_preview"
+        } else {
+            "settings_view.connections.importers.preview"
+        });
+        let icon = if is_ai {
+            "lucide/sparkles.svg"
+        } else {
+            "lucide/refresh-cw.svg"
+        };
+        self.workspace_toolbar_action_button(
+            label,
+            Some(render_icon(
+                icon,
+                16.0,
+                rgb(if can_preview {
                     self.tokens.ui.bg
                 } else {
                     self.tokens.ui.text_muted
@@ -211,13 +298,455 @@ impl ConnectionPage<'_> {
                     variant: ButtonVariant::Default,
                     size: ButtonSize::Default,
                     radius: ButtonRadius::Md,
-                    disabled: !has_paths,
+                    disabled: !can_preview,
                 },
                 ..ToolbarButtonOptions::default()
             },
             self.press(ConnectionRequest::Local(ConnectionAction::PreviewImport)),
         )
         .into_any_element()
+    }
+
+    fn ai_import_paste_clipboard_button(&self, disabled: bool) -> AnyElement {
+        self.workspace_toolbar_action_button(
+            self.i18n
+                .t("settings_view.connections.importers.ai_from_clipboard"),
+            Some(render_icon(
+                "lucide/file-json.svg",
+                16.0,
+                rgb(if disabled {
+                    self.tokens.ui.text_muted
+                } else {
+                    self.tokens.ui.text
+                }),
+            )),
+            self.connection_import_secondary_button_options(disabled),
+            self.press(ConnectionRequest::Local(ConnectionAction::PasteAiClipboard)),
+        )
+        .into_any_element()
+    }
+
+    fn ai_import_copy_prompt_button(&self) -> AnyElement {
+        self.workspace_toolbar_action_button(
+            self.i18n
+                .t("settings_view.connections.importers.ai_copy_prompt"),
+            Some(render_icon(
+                "lucide/copy.svg",
+                16.0,
+                rgb(self.tokens.ui.text),
+            )),
+            self.connection_import_secondary_button_options(false),
+            self.press(ConnectionRequest::Local(
+                ConnectionAction::CopyAiSmartImportPrompt,
+            )),
+        )
+        .into_any_element()
+    }
+
+    fn ai_import_cancel_button(&self) -> AnyElement {
+        self.workspace_toolbar_action_button(
+            self.i18n.t("settings_view.connections.importers.ai_cancel"),
+            Some(render_icon("lucide/x.svg", 16.0, rgb(self.tokens.ui.text))),
+            self.connection_import_secondary_button_options(false),
+            self.press(ConnectionRequest::Local(ConnectionAction::CancelAiImport)),
+        )
+        .into_any_element()
+    }
+
+    fn ai_import_legal_callout(&self) -> AnyElement {
+        self.settings_callout(
+            SettingsCalloutTone::Info,
+            Some("lucide/shield.svg"),
+            div()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .text_color(rgb(self.tokens.ui.text_muted))
+                .child(
+                    self.i18n
+                        .t("settings_view.connections.importers.ai_legal_notice"),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn ai_import_controls_panel(
+        &self,
+        importer: &ConnectionImportSnapshot,
+        cx: &App,
+    ) -> AnyElement {
+        let web_available = web_doc_lookup_available(&self.settings.ai);
+        let allow_web_docs = web_available && importer.ai_allow_web_docs;
+        let state = self.state.read(cx);
+        let pasted_value = state
+            .settings_entity_input_value(SettingsInput::ConnectionImportAiText)
+            .unwrap_or_default();
+        let pasted_frame = self
+            .ime
+            .frame(SettingsInput::ConnectionImportAiText, pasted_value, cx);
+        let pasted_scroll = (self.scroll)(&format!("multiline-input-{}", pasted_frame.anchor_id.0));
+        let pasted_field = crate::components::settings_multiline_patterns_field(
+            self.tokens,
+            pasted_frame,
+            &self
+                .i18n
+                .t("settings_view.connections.importers.ai_paste_placeholder"),
+            &pasted_scroll,
+            self.controls.dispatch.clone(),
+        );
+
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(pasted_field)
+            .child(
+                self.field(
+                    SettingsInput::ConnectionImportMasterPassword,
+                    "",
+                    self.i18n
+                        .t("settings_view.connections.importers.ai_passphrase_placeholder"),
+                    None,
+                    TextInputContentAlign::Start,
+                    true,
+                    cx,
+                ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(16.0))
+                    .child(
+                        self.ai_import_option_switch(
+                            "ai-import-include-passwords",
+                            self.i18n
+                                .t("settings_view.connections.importers.ai_include_passwords"),
+                            importer.ai_include_passwords,
+                            false,
+                            self.select(|state, cx| state.toggle_ai_import_include_passwords(cx)),
+                        ),
+                    )
+                    .child(self.ai_import_option_switch(
+                        "ai-import-allow-web-docs",
+                        if web_available {
+                            self.i18n
+                                .t("settings_view.connections.importers.ai_allow_web_docs")
+                        } else {
+                            self.i18n.t(
+                                "settings_view.connections.importers.ai_allow_web_docs_unavailable",
+                            )
+                        },
+                        allow_web_docs,
+                        !web_available,
+                        self.select(|state, cx| state.toggle_ai_import_allow_web_docs(cx)),
+                    )),
+            )
+            .child(self.ai_import_docs_panel(importer, cx))
+            .into_any_element()
+    }
+
+    fn ai_import_option_switch(
+        &self,
+        id: &'static str,
+        label: String,
+        checked: bool,
+        disabled: bool,
+        on_toggle: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .opacity(if disabled { 0.55 } else { 1.0 })
+            .child(
+                switch(&self.tokens, id, String::new(), checked).when(!disabled, |control| {
+                    control
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, on_toggle)
+                }),
+            )
+            .child(
+                div()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(label),
+            )
+            .into_any_element()
+    }
+
+    fn ai_import_docs_panel(&self, importer: &ConnectionImportSnapshot, cx: &App) -> AnyElement {
+        let expanded = importer.ai_docs_expanded;
+        let chevron = if expanded {
+            "lucide/chevron-down.svg"
+        } else {
+            "lucide/chevron-right.svg"
+        };
+        let header = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                self.select(|state, cx| state.toggle_ai_import_docs_expanded(cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(render_icon(chevron, 14.0, rgb(self.tokens.ui.text_muted)))
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(self.tokens.ui.text))
+                            .child(
+                                self.i18n
+                                    .t("settings_view.connections.importers.ai_docs_toggle"),
+                            ),
+                    )
+                    .when(importer.ai_has_doc_input, |row| {
+                        row.child(
+                            div()
+                                .px(px(6.0))
+                                .py(px(1.0))
+                                .rounded(px(self.tokens.radii.sm))
+                                .bg(rgba((self.tokens.ui.accent << 8) | 0x20))
+                                .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                .text_color(rgb(self.tokens.ui.accent))
+                                .child(
+                                    self.i18n
+                                        .t("settings_view.connections.importers.ai_docs_attached"),
+                                ),
+                        )
+                    }),
+            );
+
+        let mut panel = div()
+            .w_full()
+            .min_w_0()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgb(self.tokens.ui.border))
+            .bg(self.settings_panel_background(self.tokens.ui.bg_panel))
+            .px(px(12.0))
+            .py(px(10.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(header);
+
+        if expanded {
+            let state = self.state.read(cx);
+            let doc_text_value = state
+                .settings_entity_input_value(SettingsInput::ConnectionImportAiDocText)
+                .unwrap_or_default();
+            let doc_text_frame =
+                self.ime
+                    .frame(SettingsInput::ConnectionImportAiDocText, doc_text_value, cx);
+            let doc_text_scroll =
+                (self.scroll)(&format!("multiline-input-{}", doc_text_frame.anchor_id.0));
+            let doc_text_field = crate::components::settings_multiline_patterns_field(
+                self.tokens,
+                doc_text_frame,
+                &self
+                    .i18n
+                    .t("settings_view.connections.importers.ai_doc_text_placeholder"),
+                &doc_text_scroll,
+                self.controls.dispatch.clone(),
+            );
+            let doc_summary = if importer.ai_doc_paths.is_empty() {
+                None
+            } else {
+                Some(importer.ai_doc_paths.join(" · "))
+            };
+            panel = panel
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            self.workspace_toolbar_action_button(
+                                self.i18n
+                                    .t("settings_view.connections.importers.ai_choose_doc_files"),
+                                Some(render_icon(
+                                    "lucide/file-text.svg",
+                                    15.0,
+                                    rgb(self.tokens.ui.text),
+                                )),
+                                self.connection_import_secondary_button_options(false),
+                                self.press(ConnectionRequest::PickAiImportDocs),
+                            ),
+                        )
+                        .when(importer.ai_has_doc_input, |row| {
+                            row.child(
+                                div()
+                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                    .text_color(rgb(self.tokens.ui.accent))
+                                    .cursor_pointer()
+                                    .hover(|style| {
+                                        style.text_color(rgb(self.tokens.ui.accent_hover))
+                                    })
+                                    .child(
+                                        self.i18n
+                                            .t("settings_view.connections.importers.ai_clear_docs"),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        self.select(|state, cx| state.clear_ai_import_docs(cx)),
+                                    ),
+                            )
+                        }),
+                )
+                .when_some(doc_summary, |panel, summary| {
+                    panel.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(summary),
+                    )
+                })
+                .child(
+                    self.field(
+                        SettingsInput::ConnectionImportAiDocUrl,
+                        "",
+                        self.i18n
+                            .t("settings_view.connections.importers.ai_doc_url_placeholder"),
+                        None,
+                        TextInputContentAlign::Start,
+                        false,
+                        cx,
+                    ),
+                )
+                .child(doc_text_field);
+        }
+
+        panel.into_any_element()
+    }
+
+    fn ai_import_stage_callout(&self, stage: AiSmartImportStage) -> AnyElement {
+        let key = match stage {
+            AiSmartImportStage::Inspecting => {
+                "settings_view.connections.importers.ai_stage_inspecting"
+            }
+            AiSmartImportStage::FetchingDocs => {
+                "settings_view.connections.importers.ai_stage_fetching_docs"
+            }
+            AiSmartImportStage::SearchingPublicDocs => {
+                "settings_view.connections.importers.ai_stage_searching_docs"
+            }
+            AiSmartImportStage::AnalyzingStructure => {
+                "settings_view.connections.importers.ai_stage_analyzing"
+            }
+            AiSmartImportStage::DecryptingLocally => {
+                "settings_view.connections.importers.ai_stage_decrypting"
+            }
+            AiSmartImportStage::MappingLocally => {
+                "settings_view.connections.importers.ai_stage_mapping"
+            }
+        };
+        self.settings_callout(
+            SettingsCalloutTone::Info,
+            Some("lucide/sparkles.svg"),
+            div()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .text_color(rgb(self.tokens.ui.text))
+                .child(self.i18n.t(key))
+                .into_any_element(),
+        )
+    }
+
+    fn ai_import_feedback_callout(&self, feedback: &AiSmartImportFeedback) -> AnyElement {
+        match feedback {
+            AiSmartImportFeedback::NeedsPassword { file_name, note } => {
+                let mut body = div().flex().flex_col().gap(px(4.0)).child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(self.tokens.ui.text))
+                        .child(self.i18n.t_with(
+                            "settings_view.connections.importers.ai_needs_password",
+                            &[("file", file_name)],
+                        )),
+                );
+                if let Some(note) = note.as_deref().filter(|s| !s.trim().is_empty()) {
+                    body = body.child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(note.to_string()),
+                    );
+                }
+                self.settings_callout(
+                    SettingsCalloutTone::Warning,
+                    Some("lucide/lock.svg"),
+                    body.into_any_element(),
+                )
+            }
+            AiSmartImportFeedback::UnknownFormat {
+                reason,
+                missing_details,
+                searched_web,
+            } => {
+                let title_key = if *searched_web {
+                    "settings_view.connections.importers.ai_unknown_format_searched"
+                } else {
+                    "settings_view.connections.importers.ai_unknown_format_title"
+                };
+                let mut body = div().flex().flex_col().gap(px(4.0)).child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(self.tokens.ui.text))
+                        .child(self.i18n.t(title_key)),
+                );
+                if !reason.trim().is_empty() {
+                    body = body.child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(reason.clone()),
+                    );
+                }
+                if !missing_details.is_empty() {
+                    body = body.child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(missing_details.join(" · ")),
+                    );
+                }
+                body = body.child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(self.tokens.ui.text_muted))
+                        .child(
+                            self.i18n
+                                .t("settings_view.connections.importers.ai_unknown_format_hint"),
+                        ),
+                );
+                self.settings_callout(
+                    SettingsCalloutTone::Warning,
+                    Some("lucide/alert-triangle.svg"),
+                    body.into_any_element(),
+                )
+            }
+        }
     }
 
     pub(super) fn connection_import_secondary_button_options(
@@ -242,7 +771,7 @@ impl ConnectionPage<'_> {
         }
     }
 
-    fn connection_import_path_summary(&self, paths: &[String]) -> AnyElement {
+    fn connection_import_path_summary(&self, paths: &[String], allow_clear: bool) -> AnyElement {
         let summary = if paths.is_empty() {
             self.i18n.t("settings_view.connections.importers.no_paths")
         } else {
@@ -251,10 +780,36 @@ impl ConnectionPage<'_> {
         div()
             .w_full()
             .min_w_0()
-            .truncate()
-            .text_size(px(self.tokens.metrics.ui_text_xs))
-            .text_color(rgb(self.tokens.ui.text_muted))
-            .child(summary)
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(summary),
+            )
+            .when(allow_clear && !paths.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(self.tokens.ui.accent))
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(rgb(self.tokens.ui.accent_hover)))
+                        .child(
+                            self.i18n
+                                .t("settings_view.connections.importers.ai_clear_files"),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            self.select(|state, cx| state.clear_ai_import_paths(cx)),
+                        ),
+                )
+            })
             .into_any_element()
     }
 
@@ -467,9 +1022,24 @@ impl ConnectionPage<'_> {
         _cx: &App,
     ) -> AnyElement {
         let disabled = !draft.importable;
-        let detail = format!("{}@{}:{}", draft.username, draft.host, draft.port);
+        let endpoint = match (draft.domain.as_deref(), draft.username.trim()) {
+            (Some(domain), user) if !domain.is_empty() && !user.is_empty() => {
+                format!("{domain}\\{user}@{}:{}", draft.host, draft.port)
+            }
+            (_, user) if !user.is_empty() => format!("{user}@{}:{}", draft.host, draft.port),
+            _ => format!("{}:{}", draft.host, draft.port),
+        };
+        let detail = match draft.protocol {
+            oxideterm_connections::ImportedConnectionProtocol::Ssh => endpoint,
+            oxideterm_connections::ImportedConnectionProtocol::Rdp => format!("RDP · {endpoint}"),
+            oxideterm_connections::ImportedConnectionProtocol::Vnc => format!("VNC · {endpoint}"),
+            oxideterm_connections::ImportedConnectionProtocol::Sftp => format!("SFTP · {endpoint}"),
+            oxideterm_connections::ImportedConnectionProtocol::Ftp => format!("FTP · {endpoint}"),
+            oxideterm_connections::ImportedConnectionProtocol::Ftps => format!("FTPS · {endpoint}"),
+        };
         let origin_detail = [
             draft.group.clone(),
+            draft.initial_remote_path.clone(),
             Some(connection_import_source_label(draft.source, &self.i18n)),
             Some(draft.source_path.clone()),
             if draft.source == ConnectionImportSource::XTerminal {
@@ -537,6 +1107,9 @@ impl ConnectionPage<'_> {
                             )
                             .when(draft.duplicate, |row| {
                                 row.child(self.connection_import_duplicate_badge())
+                            })
+                            .when(draft.has_password, |row| {
+                                row.child(self.connection_import_password_badge())
                             }),
                     )
                     .child(
@@ -594,10 +1167,26 @@ impl ConnectionPage<'_> {
             .child(self.i18n.t("settings_view.connections.importers.duplicate"))
             .into_any_element()
     }
+
+    fn connection_import_password_badge(&self) -> AnyElement {
+        div()
+            .px(px(6.0))
+            .py(px(2.0))
+            .rounded(px(self.tokens.radii.sm))
+            .bg(rgba((self.tokens.ui.info << 8) | 0x20))
+            .text_size(px(self.tokens.metrics.ui_text_2xs))
+            .text_color(rgb(self.tokens.ui.info))
+            .child(
+                self.i18n
+                    .t("settings_view.connections.importers.password_staged_badge"),
+            )
+            .into_any_element()
+    }
 }
 
 pub fn connection_import_source_options() -> &'static [ConnectionImportSource] {
     &[
+        ConnectionImportSource::AiSmartImport,
         ConnectionImportSource::SecureCrt,
         ConnectionImportSource::Xshell,
         ConnectionImportSource::Termius,
@@ -606,11 +1195,26 @@ pub fn connection_import_source_options() -> &'static [ConnectionImportSource] {
         ConnectionImportSource::Electerm,
         ConnectionImportSource::FinalShell,
         ConnectionImportSource::XTerminal,
+        ConnectionImportSource::Tabby,
+        ConnectionImportSource::WinScp,
+        ConnectionImportSource::RemoteDesktopManager,
+        ConnectionImportSource::Putty,
+        ConnectionImportSource::RoyalTs,
+        ConnectionImportSource::MRemoteNg,
+        ConnectionImportSource::SuperPutty,
+        ConnectionImportSource::FileZilla,
+        ConnectionImportSource::Cyberduck,
+        ConnectionImportSource::Transmit,
+        ConnectionImportSource::Zoc,
+        ConnectionImportSource::Csv,
     ]
 }
 
 pub fn connection_import_source_label(source: ConnectionImportSource, i18n: &I18n) -> String {
     match source {
+        ConnectionImportSource::AiSmartImport => {
+            i18n.t("settings_view.connections.importers.sources.ai_smart_import")
+        }
         ConnectionImportSource::SecureCrt => {
             i18n.t("settings_view.connections.importers.sources.securecrt")
         }
@@ -635,6 +1239,38 @@ pub fn connection_import_source_label(source: ConnectionImportSource, i18n: &I18
         ConnectionImportSource::XTerminal => {
             i18n.t("settings_view.connections.importers.sources.xterminal")
         }
+        ConnectionImportSource::Tabby => {
+            i18n.t("settings_view.connections.importers.sources.tabby")
+        }
+        ConnectionImportSource::WinScp => {
+            i18n.t("settings_view.connections.importers.sources.winscp")
+        }
+        ConnectionImportSource::RemoteDesktopManager => {
+            i18n.t("settings_view.connections.importers.sources.remote_desktop_manager")
+        }
+        ConnectionImportSource::Putty => {
+            i18n.t("settings_view.connections.importers.sources.putty")
+        }
+        ConnectionImportSource::RoyalTs => {
+            i18n.t("settings_view.connections.importers.sources.royal_ts")
+        }
+        ConnectionImportSource::MRemoteNg => {
+            i18n.t("settings_view.connections.importers.sources.mremoteng")
+        }
+        ConnectionImportSource::SuperPutty => {
+            i18n.t("settings_view.connections.importers.sources.superputty")
+        }
+        ConnectionImportSource::FileZilla => {
+            i18n.t("settings_view.connections.importers.sources.filezilla")
+        }
+        ConnectionImportSource::Cyberduck => {
+            i18n.t("settings_view.connections.importers.sources.cyberduck")
+        }
+        ConnectionImportSource::Transmit => {
+            i18n.t("settings_view.connections.importers.sources.transmit")
+        }
+        ConnectionImportSource::Zoc => i18n.t("settings_view.connections.importers.sources.zoc"),
+        ConnectionImportSource::Csv => i18n.t("settings_view.connections.importers.sources.csv"),
     }
 }
 
@@ -648,6 +1284,10 @@ fn connection_import_supports_directory(source: ConnectionImportSource) -> bool 
         ConnectionImportSource::SecureCrt
             | ConnectionImportSource::Xshell
             | ConnectionImportSource::FinalShell
+            | ConnectionImportSource::Putty
+            | ConnectionImportSource::SuperPutty
+            | ConnectionImportSource::Cyberduck
+            | ConnectionImportSource::Zoc
     )
 }
 

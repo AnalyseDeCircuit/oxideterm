@@ -252,6 +252,9 @@ pub enum SettingsInput {
     ConnectionDefaultPort,
     ConnectionImportTargetGroup,
     ConnectionImportMasterPassword,
+    ConnectionImportAiText,
+    ConnectionImportAiDocUrl,
+    ConnectionImportAiDocText,
     KnownHostsSearch,
     NetworkProxyHost,
     NetworkProxyPort,
@@ -646,6 +649,8 @@ impl SettingsInput {
                 | Self::LocalPrivilegeHostPatterns
                 | Self::LocalPrivilegeSecondFactorPatterns
                 | Self::ManagedKeyPastePrivateKey
+                | Self::ConnectionImportAiText
+                | Self::ConnectionImportAiDocText
         )
     }
 
@@ -662,7 +667,9 @@ impl SettingsInput {
             | Self::LocalPrivilegePromptPatterns
             | Self::LocalPrivilegeHostPatterns
             | Self::LocalPrivilegeSecondFactorPatterns
-            | Self::ManagedKeyPastePrivateKey => 20.0,
+            | Self::ManagedKeyPastePrivateKey
+            | Self::ConnectionImportAiText
+            | Self::ConnectionImportAiDocText => 20.0,
             _ => DEFAULT_SETTINGS_TEXTAREA_LINE_HEIGHT,
         }
     }
@@ -719,6 +726,9 @@ impl SettingsInput {
             Self::ConnectionDefaultPort => 10,
             Self::ConnectionImportTargetGroup => 20,
             Self::ConnectionImportMasterPassword => 31_021,
+            Self::ConnectionImportAiText => 31_022,
+            Self::ConnectionImportAiDocUrl => 31_023,
+            Self::ConnectionImportAiDocText => 31_024,
             Self::KnownHostsSearch => 31_020,
             Self::NetworkProxyHost => 32_000,
             Self::NetworkProxyPort => 32_001,

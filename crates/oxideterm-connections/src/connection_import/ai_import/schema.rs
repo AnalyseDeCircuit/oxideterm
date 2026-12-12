@@ -1,0 +1,276 @@
+use super::*;
+use std::path::PathBuf;
+
+#[derive(Default)]
+pub struct AiImportInput {
+    pub paths: Vec<PathBuf>,
+    pub pasted_text: Option<Zeroizing<String>>,
+    pub passphrase: Option<Zeroizing<String>>,
+    pub include_passwords: bool,
+}
+
+#[derive(Debug)]
+pub struct AiImportLocalResult {
+    pub preview: ConnectionImportPreview,
+    pub staged_passwords: StagedImportPasswords,
+    pub resolved_via: AiImportResolutionMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiImportResolutionMode {
+    LocalFastPath,
+    LocalDecryptedAndMapped,
+    AiMapped,
+    AiDirectText,
+    ClipboardJson,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ImportSkeleton {
+    pub file_name: String,
+    pub extension: Option<String>,
+    pub byte_len: usize,
+    pub is_binary: bool,
+    pub magic_hex: String,
+    pub detected_container: String,
+    pub structure_summary: String,
+    pub redacted_free_text: Option<String>,
+}
+
+pub struct AiImportPreparedPayload {
+    pub skeleton: ImportSkeleton,
+    pub(super) raw_bytes: Bytes,
+    pub(super) aliases: HashMap<String, Zeroizing<String>>,
+    pub file_name: String,
+    pub include_passwords: bool,
+}
+
+impl std::fmt::Debug for AiImportPreparedPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AiImportPreparedPayload")
+            .field("byte_len", &self.raw_bytes.len())
+            .finish_non_exhaustive()
+    }
+}
+
+pub enum AiImportInspection {
+    Direct(AiImportLocalResult),
+    NeedsPassword { file_name: String },
+    NeedsAi(AiImportPreparedPayload),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecryptRecipe {
+    pub format_name: Option<String>,
+    pub kdf: RecipeKdf,
+    pub salt: Option<RecipeValueSource>,
+    pub nonce: RecipeValueSource,
+    pub ciphertext: RecipeValueSource,
+    pub tag: Option<RecipeValueSource>,
+    pub aad: Option<RecipeValueSource>,
+    pub cipher: RecipeCipher,
+    #[serde(default)]
+    pub decompression: RecipeDecompression,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecipeKdf {
+    Argon2id {
+        memory_kib: u32,
+        iterations: u32,
+        parallelism: u32,
+        key_len: usize,
+    },
+    Pbkdf2Sha256 {
+        iterations: u32,
+        key_len: usize,
+    },
+    Pbkdf2Sha1 {
+        iterations: u32,
+        key_len: usize,
+    },
+    Pbkdf2Sha512 {
+        iterations: u32,
+        key_len: usize,
+    },
+    Scrypt {
+        log_n: u8,
+        r: u32,
+        p: u32,
+        key_len: usize,
+    },
+    HkdfSha256 {
+        info: String,
+        key_len: usize,
+    },
+    Sha256,
+    Sha512,
+    Blake2b {
+        key_len: usize,
+    },
+    RawUtf8,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum RecipeCipher {
+    Aes256Gcm,
+    Aes128Gcm,
+    ChaCha20Poly1305,
+    Aes256Cbc,
+    Aes128Cbc,
+    Aes256Ctr,
+}
+
+#[derive(Default, Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum RecipeDecompression {
+    #[default]
+    None,
+    Gzip,
+    Zlib,
+    RawDeflate,
+    ZipFirstText,
+    TarGzFirstText,
+    MsgPackToJson,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RecipeValueSource {
+    JsonPath {
+        path: String,
+        encoding: RecipeEncoding,
+    },
+    BinarySlice {
+        offset: isize,
+        len: Option<usize>,
+    },
+    Literal {
+        value: String,
+        encoding: RecipeEncoding,
+    },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum RecipeEncoding {
+    Utf8,
+    Base64,
+    Base64Url,
+    Hex,
+    Raw,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MappingRecipe {
+    pub format: MappingFormat,
+    pub records_path: Option<String>,
+    pub group_tree: Option<GroupTree>,
+    pub group_lookup: Option<GroupLookup>,
+    pub fields: MappingFields,
+    pub default_protocol: Option<ImportedConnectionProtocol>,
+    #[serde(default)]
+    pub protocol_map: BTreeMap<String, ImportedConnectionProtocol>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum MappingFormat {
+    Json,
+    Yaml,
+    Xml,
+    Ini,
+    Csv,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupTree {
+    pub children_field: String,
+    pub items_field: String,
+    pub group_name_field: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GroupLookup {
+    pub group_id_field: String,
+    pub groups_path: String,
+    pub id_field: String,
+    pub name_field: String,
+    pub parent_id_field: Option<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MappingFields {
+    pub name: Option<String>,
+    pub host: Option<String>,
+    pub port: Option<String>,
+    pub username: Option<String>,
+    pub protocol: Option<String>,
+    pub group: Option<String>,
+    pub domain: Option<String>,
+    pub initial_remote_path: Option<String>,
+    pub key_path: Option<String>,
+    pub tags: Option<String>,
+    pub note: Option<String>,
+    pub password: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AiDirectImportEntry {
+    pub name: Option<String>,
+    pub host: String,
+    pub port: Option<u16>,
+    pub username: Option<String>,
+    pub protocol: Option<ImportedConnectionProtocol>,
+    pub group: Option<String>,
+    pub domain: Option<String>,
+    pub initial_remote_path: Option<String>,
+    pub password: Option<Zeroizing<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AiImportPlan {
+    DecryptRecipe {
+        recipe: DecryptRecipe,
+        confidence_note: Option<String>,
+    },
+    MappingRecipe {
+        recipe: MappingRecipe,
+        confidence_note: Option<String>,
+    },
+    DirectEntries {
+        entries: Vec<AiDirectImportEntry>,
+        confidence_note: Option<String>,
+    },
+    NeedDocSearch {
+        queries: Vec<String>,
+        reason: String,
+    },
+    UnknownFormat {
+        reason: String,
+        missing_details: Vec<String>,
+    },
+}
+
+pub fn build_external_ai_import_prompt(legal_notice: &str, include_passwords: bool) -> String {
+    let policy = if include_passwords {
+        "Only in a local, offline conversion may an entry contain an optional password string."
+    } else {
+        "Omit all password fields."
+    };
+    format!(
+        r#"{legal_notice}
+Convert only the supplied records to OxideTerm JSON: {{"connections":[{{"name":"example","host":"example.invalid","port":22,"username":"user","protocol":"ssh","group":"folder","domain":null,"initial_remote_path":null}}]}}.
+Only host is required. Protocol: ssh, sftp, ftp, ftps, rdp or vnc. Return only JSON. Never invent records.
+Decrypt encrypted input locally only. Never paste passphrases, passwords, private keys or real login details into cloud chat. Use placeholders for cloud conversion and restore them locally. {policy}"#
+    )
+}

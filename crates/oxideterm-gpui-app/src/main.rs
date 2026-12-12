@@ -116,6 +116,7 @@ fn main() {
             oxideterm_ssh_launch::NativeConnectionLaunch::Local(_)
         )
     }) && handoff_launch.is_none()
+        && !native_launch_args.launch_from_file
         && !startup_settings.general.external_connection_uris_enabled
     {
         // A disabled external URI must not open an unrelated workspace window.
@@ -127,7 +128,8 @@ fn main() {
                 matches!(
                     launch,
                     oxideterm_ssh_launch::NativeConnectionLaunch::Local(_)
-                ) || startup_settings.general.external_connection_uris_enabled
+                ) || native_launch_args.launch_from_file
+                    || startup_settings.general.external_connection_uris_enabled
             })
             .map(Into::into)
     });
@@ -150,13 +152,26 @@ fn main() {
         let settings = SettingsStore::load_default()
             .map(|store| store.settings().clone())
             .unwrap_or_default();
-        if !settings.general.external_connection_uris_enabled {
-            return;
-        }
         let default_username = whoami::username();
         let mut launches = Vec::new();
         for url in urls {
             let url = Zeroizing::new(url);
+            if let Some(xshell_path) = oxideterm_ssh_launch::file_url_to_xshell_path(&url) {
+                match oxideterm_ssh_launch::parse_xshell_session_file(
+                    &xshell_path,
+                    Some(&default_username),
+                ) {
+                    Ok(launch) => launches.push(launch),
+                    Err(error) => {
+                        let redacted = oxideterm_audit::redact(&error);
+                        tracing::warn!(error = %redacted.as_str(), "failed to open Xshell session file");
+                    }
+                }
+                continue;
+            }
+            if !settings.general.external_connection_uris_enabled {
+                continue;
+            }
             match oxideterm_ssh_launch::parse_connection_uri(&url, Some(&default_username)) {
                 Ok(launch) => launches.push(launch),
                 Err(error) => {
@@ -391,6 +406,7 @@ fn open_primary_window(
 struct NativeLaunchArgs {
     handoff_path: Option<PathBuf>,
     connection_launch: Option<oxideterm_ssh_launch::NativeConnectionLaunch>,
+    launch_from_file: bool,
     graphics: StartupGraphicsArgs,
     offline: bool,
 }
@@ -404,6 +420,7 @@ fn parse_native_launch_args(
 ) -> Result<NativeLaunchArgs, String> {
     let mut handoff_path = None;
     let mut connection_launch = None;
+    let mut launch_from_file = false;
     let mut graphics = StartupGraphicsArgs::default();
     let mut offline = false;
     let default_username = whoami::username();
@@ -426,6 +443,18 @@ fn parse_native_launch_args(
                 Some(args.next().map(PathBuf::from).ok_or_else(|| {
                     "connection launch file argument requires a path".to_string()
                 })?);
+            continue;
+        }
+        let candidate_path = PathBuf::from(&arg);
+        if oxideterm_ssh_launch::is_xshell_launch_path(&candidate_path) {
+            if handoff_path.is_some() || connection_launch.is_some() {
+                return Err("only one native connection launch may be supplied".to_string());
+            }
+            connection_launch = Some(oxideterm_ssh_launch::parse_xshell_session_file(
+                &candidate_path,
+                Some(&default_username),
+            )?);
+            launch_from_file = true;
             continue;
         }
         let Ok(arg) = arg.into_string() else {
@@ -496,6 +525,7 @@ fn parse_native_launch_args(
     Ok(NativeLaunchArgs {
         handoff_path,
         connection_launch,
+        launch_from_file,
         graphics,
         offline,
     })

@@ -9,6 +9,16 @@ version = "0.1.0"
 [dependencies]
 oxideterm-environment = { path = "../oxideterm-environment" }
 aes.workspace = true
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+blake2 = "0.10"
+cbc = "0.1"
+ctr = "0.9"
+flate2.workspace = true
+hkdf = "0.12"
+pbkdf2 = "0.12"
+scrypt = { version = "0.12", default-features = false, features = ["alloc"] }
+sha1 = "0.10"
+tar = "0.4"
 parking_lot.workspace = true
 oxideterm-audit = { path = "../oxideterm-audit" }
 anyhow.workspace = true
@@ -18,11 +28,13 @@ chacha20poly1305.workspace = true
 chrono.workspace = true
 dirs.workspace = true
 encoding_rs.workspace = true
+percent-encoding.workspace = true
 quick-xml.workspace = true
 rand.workspace = true
 rmp-serde.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_yaml.workspace = true
 oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
 oxideterm-docker = { path = "../oxideterm-docker" }
 oxideterm-portable-runtime = { path = "../oxideterm-portable-runtime" }
@@ -38,7 +50,7 @@ whoami.workspace = true
 zeroize.workspace = true
 totp-rs = { version = "6.0", default-features = false, features = ["std", "otpauth", "zeroize"] }
 regex.workspace = true
-zip.workspace = true
+zip = { workspace = true, features = ["aes-crypto"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Authorization", "Win32_Storage_FileSystem"] }

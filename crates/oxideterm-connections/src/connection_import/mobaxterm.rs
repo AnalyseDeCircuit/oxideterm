@@ -19,8 +19,9 @@ use crate::SecretString;
 
 use super::{
     ConnectionImportError, ConnectionImportErrorInfo, ConnectionImportSource,
-    DEFAULT_IMPORTED_GROUP, ImportedConnectionAuthType, ImportedConnectionDraft, dedupe, draft_id,
-    group_from_segments, read_sensitive_text_file, unquote, xterminal,
+    DEFAULT_IMPORTED_GROUP, ImportedConnectionAuthType, ImportedConnectionDraft,
+    ImportedConnectionProtocol, dedupe, draft_id, group_from_segments, read_sensitive_text_file,
+    unquote, xterminal,
 };
 
 const SOURCE: ConnectionImportSource = ConnectionImportSource::MobaXterm;
@@ -301,9 +302,12 @@ fn parse_mobaxterm_entry(
             source_path: format!("{}:{section_name}/{name}", path.display()),
             name: name.to_string(),
             group: group.or_else(|| Some(DEFAULT_IMPORTED_GROUP.to_string())),
+            protocol: ImportedConnectionProtocol::Ssh,
             host: host.to_string(),
             port,
             username,
+            domain: None,
+            initial_remote_path: None,
             auth_type: ImportedConnectionAuthType::Password,
             key_path: None,
             cert_path: None,
@@ -313,6 +317,8 @@ fn parse_mobaxterm_entry(
             unsupported_fields: dedupe(unsupported_fields),
             duplicate: false,
             importable: true,
+            note: None,
+            has_password: false,
             has_saved_password: false,
         },
         credential_ref,

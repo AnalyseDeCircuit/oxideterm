@@ -679,7 +679,10 @@ impl WorkspaceApp {
             | SettingsInput::DiscoveryField(_)
             | SettingsInput::DiscoveryMultiline(_)
             | SettingsInput::ConnectionImportTargetGroup
-            | SettingsInput::ConnectionImportMasterPassword => String::new(),
+            | SettingsInput::ConnectionImportMasterPassword
+            | SettingsInput::ConnectionImportAiText
+            | SettingsInput::ConnectionImportAiDocUrl
+            | SettingsInput::ConnectionImportAiDocText => String::new(),
             SettingsInput::LocalPrivilegeLabel
             | SettingsInput::LoginName
             | SettingsInput::LoginKey

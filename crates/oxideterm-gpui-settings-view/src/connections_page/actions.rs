@@ -1,13 +1,21 @@
 use gpui::Context;
+use oxideterm_ai::{
+    AiSmartImportDocInput, AiSmartImportError, AiSmartImportOutcome, AiSmartImportRequest,
+    AiSmartImportStage, run_ai_smart_import, web_doc_lookup_available,
+};
 use oxideterm_connections::{
-    ConnectionStore, ManagedSshKeyInfo, apply_connection_import,
-    preview_connection_import_with_password,
+    AiImportInput, AiImportResolutionMode, ConnectionImportSource, ConnectionStore,
+    ManagedSshKeyInfo, apply_connection_import, apply_imported_drafts,
+    build_external_ai_import_prompt, parse_clipboard_ai_import,
+    preview_connection_import_with_password, refresh_preview_duplicates,
 };
 use oxideterm_i18n::I18n;
-use std::collections::HashSet;
+use oxideterm_settings::AiSettings;
+use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use zeroize::Zeroizing;
 
 use super::ConnectionAction;
-use crate::entity::SettingsWorkspaceEntity;
+use crate::entity::{AiSmartImportFeedback, SettingsWorkspaceEntity};
 
 impl SettingsWorkspaceEntity {
     /// Applies a settings page action and reports whether saved connections changed.
@@ -15,6 +23,8 @@ impl SettingsWorkspaceEntity {
         &mut self,
         request: ConnectionAction,
         store: &mut ConnectionStore,
+        ai_settings: &AiSettings,
+        runtime: Arc<tokio::runtime::Runtime>,
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -26,10 +36,44 @@ impl SettingsWorkspaceEntity {
                 return self.import_settings_ssh_host(alias, store, i18n, cx);
             }
             ConnectionAction::PreviewImport => {
-                self.preview_settings_connection_import(store, i18n, cx)
+                if self.connection_import_source == ConnectionImportSource::AiSmartImport {
+                    self.start_ai_smart_import(store, ai_settings, runtime, i18n, cx);
+                } else {
+                    self.preview_settings_connection_import(store, i18n, cx);
+                }
             }
             ConnectionAction::ApplyImport => {
                 return self.apply_settings_connection_import(store, i18n, cx);
+            }
+            ConnectionAction::CopyCsvAiPrompt => {
+                let prompt = i18n.t("settings_view.connections.importers.csv_ai_prompt_body");
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt));
+                self.set_connection_import_status(
+                    Some(i18n.t("settings_view.connections.importers.csv_ai_prompt_copied")),
+                    cx,
+                );
+            }
+            ConnectionAction::CopyAiSmartImportPrompt => {
+                let legal = i18n.t("settings_view.connections.importers.ai_legal_notice");
+                let prompt = build_external_ai_import_prompt(
+                    &legal,
+                    self.connection_import_ai_include_passwords,
+                );
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt));
+                self.set_connection_import_status(
+                    Some(i18n.t("settings_view.connections.importers.ai_prompt_copied")),
+                    cx,
+                );
+            }
+            ConnectionAction::PasteAiClipboard => {
+                self.paste_ai_import_clipboard(store, i18n, cx);
+            }
+            ConnectionAction::CancelAiImport => {
+                self.abort_connection_import_ai_task();
+                self.set_connection_import_status(
+                    Some(i18n.t("settings_view.connections.importers.ai_cancelled")),
+                    cx,
+                );
             }
             ConnectionAction::OpenKeyFile => self.open_managed_key_import_file_dialog(cx),
             ConnectionAction::OpenKeyPaste => self.open_managed_key_paste_dialog(cx),
@@ -269,6 +313,205 @@ impl SettingsWorkspaceEntity {
         imported > 0
     }
 
+    fn collect_existing_import_names(store: &ConnectionStore) -> HashSet<String> {
+        store
+            .connections()
+            .iter()
+            .map(|conn| conn.name.clone())
+            .chain(
+                store
+                    .remote_desktop_profiles()
+                    .iter()
+                    .map(|profile| profile.name.clone()),
+            )
+            .chain(
+                store
+                    .standalone_sftp_profiles()
+                    .iter()
+                    .map(|profile| profile.name.clone()),
+            )
+            .chain(
+                store
+                    .ftp_profiles()
+                    .iter()
+                    .map(|profile| profile.name.clone()),
+            )
+            .collect()
+    }
+
+    fn paste_ai_import_clipboard(
+        &mut self,
+        store: &ConnectionStore,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(text) = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .filter(|text| !text.trim().is_empty())
+        else {
+            self.set_connection_import_status(
+                Some(i18n.t("settings_view.connections.importers.ai_clipboard_empty")),
+                cx,
+            );
+            return;
+        };
+        self.abort_connection_import_ai_task();
+        let existing_names = Self::collect_existing_import_names(store);
+        if let Ok(result) = parse_clipboard_ai_import(
+            &text,
+            &existing_names,
+            self.connection_import_ai_include_passwords,
+        ) {
+            let status = i18n.t("settings_view.connections.importers.ai_resolved_clipboard");
+            self.apply_ai_smart_import_local_result(result, Some(status), cx);
+            return;
+        }
+        self.connection_import_ai_text = Zeroizing::new(text);
+        self.connection_import_ai_feedback = None;
+        self.set_connection_import_status(
+            Some(i18n.t("settings_view.connections.importers.ai_clipboard_pasted")),
+            cx,
+        );
+    }
+
+    fn start_ai_smart_import(
+        &mut self,
+        store: &ConnectionStore,
+        ai_settings: &AiSettings,
+        runtime: Arc<tokio::runtime::Runtime>,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) {
+        let has_files = !self.connection_import_paths.is_empty();
+        let has_text = !self.connection_import_ai_text.trim().is_empty();
+        if !has_files && !has_text {
+            self.set_connection_import_status(
+                Some(i18n.t("settings_view.connections.importers.ai_input_required")),
+                cx,
+            );
+            return;
+        }
+
+        self.abort_connection_import_ai_task();
+        let generation = self.connection_import_ai_generation;
+        let existing_names = Self::collect_existing_import_names(store);
+        let input = AiImportInput {
+            paths: self
+                .connection_import_paths
+                .iter()
+                .map(PathBuf::from)
+                .collect(),
+            pasted_text: has_text
+                .then(|| Zeroizing::new(self.connection_import_ai_text.as_str().to_string())),
+            passphrase: (!self.connection_import_master_password.is_empty()).then(|| {
+                Zeroizing::new(self.connection_import_master_password.as_str().to_string())
+            }),
+            include_passwords: self.connection_import_ai_include_passwords,
+        };
+        let docs = AiSmartImportDocInput {
+            pasted_text: (!self.connection_import_ai_doc_text.trim().is_empty())
+                .then(|| self.connection_import_ai_doc_text.clone()),
+            file_paths: self
+                .connection_import_ai_doc_paths
+                .iter()
+                .map(PathBuf::from)
+                .collect(),
+            doc_url: (!self.connection_import_ai_doc_url.trim().is_empty())
+                .then(|| self.connection_import_ai_doc_url.trim().to_string()),
+        };
+        let allow_web_doc_lookup =
+            self.connection_import_ai_allow_web_docs && web_doc_lookup_available(ai_settings);
+        let request = AiSmartImportRequest {
+            input,
+            docs,
+            allow_web_doc_lookup,
+            existing_names,
+        };
+
+        let ai_settings = ai_settings.clone();
+        let i18n = i18n.clone();
+        let (stage_tx, mut stage_rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = runtime.spawn(async move {
+            run_ai_smart_import(request, &ai_settings, move |stage| {
+                let _ = stage_tx.send(stage);
+            })
+            .await
+        });
+
+        self.connection_import_ai_abort = Some(worker.abort_handle());
+        self.connection_import_ai_running = true;
+        self.connection_import_ai_stage = Some(AiSmartImportStage::Inspecting);
+        self.connection_import_ai_feedback = None;
+        self.connection_import_status = None;
+        self.connection_import_ai_task = Some(cx.spawn(async move |settings, cx| {
+            // Keep the shared runtime alive until this Entity-owned worker completes.
+            let _runtime_owner = runtime;
+            while let Some(stage) = stage_rx.recv().await {
+                let _ = settings.update(cx, |settings, cx| {
+                    if settings.connection_import_ai_generation == generation {
+                        settings.connection_import_ai_stage = Some(stage);
+                        cx.notify();
+                    }
+                });
+            }
+            let outcome = worker.await;
+            let _ = settings.update(cx, |settings, cx| {
+                if settings.connection_import_ai_generation != generation {
+                    return;
+                }
+                settings.connection_import_ai_task = None;
+                settings.connection_import_ai_abort = None;
+                settings.connection_import_ai_running = false;
+                settings.connection_import_ai_stage = None;
+                match outcome {
+                    Ok(Ok(AiSmartImportOutcome::Preview(result))) => {
+                        let status = ai_import_resolution_status(result.resolved_via, &i18n);
+                        settings.apply_ai_smart_import_local_result(result, Some(status), cx);
+                    }
+                    Ok(Ok(AiSmartImportOutcome::NeedsPassword { file_name, note })) => {
+                        settings.connection_import_preview = None;
+                        settings.selected_connection_import_drafts.clear();
+                        settings.connection_import_staged_passwords.clear();
+                        settings.connection_import_ai_feedback =
+                            Some(AiSmartImportFeedback::NeedsPassword { file_name, note });
+                        settings.connection_import_status = None;
+                        cx.notify();
+                    }
+                    Ok(Ok(AiSmartImportOutcome::UnknownFormat {
+                        reason,
+                        missing_details,
+                        searched_web,
+                    })) => {
+                        settings.connection_import_preview = None;
+                        settings.selected_connection_import_drafts.clear();
+                        settings.connection_import_staged_passwords.clear();
+                        settings.connection_import_ai_docs_expanded = true;
+                        settings.connection_import_ai_feedback =
+                            Some(AiSmartImportFeedback::UnknownFormat {
+                                reason,
+                                missing_details,
+                                searched_web,
+                            });
+                        settings.connection_import_status = None;
+                        cx.notify();
+                    }
+                    Ok(Err(error)) => {
+                        let status = format_ai_smart_import_error(&error, &i18n);
+                        settings.connection_import_status = Some(status);
+                        cx.notify();
+                    }
+                    Err(_) => {
+                        settings.connection_import_status =
+                            Some(i18n.t("settings_view.connections.importers.ai_cancelled"));
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+        cx.notify();
+    }
+
     fn preview_settings_connection_import(
         &mut self,
         store: &ConnectionStore,
@@ -278,11 +521,7 @@ impl SettingsWorkspaceEntity {
         let Some((source, paths)) = self.connection_import_preview_request() else {
             return;
         };
-        let existing_names = store
-            .connections()
-            .iter()
-            .map(|conn| conn.name.clone())
-            .collect::<HashSet<_>>();
+        let existing_names = Self::collect_existing_import_names(store);
         let master_password = self.connection_import_master_password();
         match preview_connection_import_with_password(
             source,
@@ -308,41 +547,15 @@ impl SettingsWorkspaceEntity {
         i18n: &I18n,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.connection_import_source == ConnectionImportSource::AiSmartImport {
+            return self.apply_ai_smart_import_drafts(store, i18n, cx);
+        }
         let Some(request) = self.connection_import_apply_request() else {
             return false;
         };
         match apply_connection_import(store, request) {
             Ok(result) => {
-                let mut parts = Vec::new();
-                if result.imported > 0 {
-                    parts.push(
-                        i18n.t("settings_view.connections.importers.imported_count")
-                            .replace("{{count}}", &result.imported.to_string()),
-                    );
-                }
-                if result.skipped > 0 {
-                    parts.push(
-                        i18n.t("settings_view.connections.importers.skipped_count")
-                            .replace("{{count}}", &result.skipped.to_string()),
-                    );
-                }
-                if result.renamed > 0 {
-                    parts.push(
-                        i18n.t("settings_view.connections.importers.renamed_count")
-                            .replace("{{count}}", &result.renamed.to_string()),
-                    );
-                }
-                if !result.errors.is_empty() {
-                    parts.push(
-                        i18n.t("settings_view.connections.importers.error_count")
-                            .replace("{{count}}", &result.errors.len().to_string()),
-                    );
-                }
-                let status = if parts.is_empty() {
-                    i18n.t("settings_view.connections.importers.no_changes")
-                } else {
-                    parts.join(" · ")
-                };
+                let status = format_import_apply_summary(&result, i18n);
                 if result.imported > 0 {
                     // Wipe the master password draft once credentials have been stored.
                     self.clear_connection_import_master_password();
@@ -359,5 +572,143 @@ impl SettingsWorkspaceEntity {
                 false
             }
         }
+    }
+
+    fn apply_ai_smart_import_drafts(
+        &mut self,
+        store: &mut ConnectionStore,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(preview) = self.connection_import_preview.as_ref() else {
+            return false;
+        };
+        if self.selected_connection_import_drafts.is_empty() {
+            return false;
+        }
+        let drafts = preview.drafts.clone();
+        let selected_ids = self
+            .selected_connection_import_drafts
+            .iter()
+            .cloned()
+            .collect::<Vec<_>>();
+        let target_group = (!self.connection_import_target_group.trim().is_empty())
+            .then(|| self.connection_import_target_group.trim().to_string());
+        let staged = (!self.connection_import_staged_passwords.is_empty())
+            .then_some(&self.connection_import_staged_passwords);
+        match apply_imported_drafts(
+            store,
+            &drafts,
+            &selected_ids,
+            self.connection_import_duplicate_strategy,
+            target_group.as_deref(),
+            staged,
+        ) {
+            Ok(result) => {
+                let status = format_import_apply_summary(&result, i18n);
+                if result.imported > 0 {
+                    // Wipe local passphrase and staged passwords once import succeeds.
+                    self.clear_connection_import_master_password();
+                    self.connection_import_staged_passwords.clear();
+                }
+                if let Some(preview) = self.connection_import_preview.as_mut() {
+                    if result.imported > 0 {
+                        for draft in &mut preview.drafts {
+                            draft.has_password = false;
+                        }
+                    }
+                    refresh_preview_duplicates(preview, store);
+                    self.selected_connection_import_drafts = preview
+                        .drafts
+                        .iter()
+                        .filter(|draft| draft.importable && !draft.duplicate)
+                        .map(|draft| draft.id.clone())
+                        .collect();
+                }
+                self.set_connection_import_status(Some(status), cx);
+                result.imported > 0
+            }
+            Err(error) => {
+                let status = i18n
+                    .t("settings_view.connections.importers.apply_failed")
+                    .replace("{{error}}", &error.to_string());
+                self.set_connection_import_status(Some(status), cx);
+                false
+            }
+        }
+    }
+}
+
+fn format_import_apply_summary(
+    result: &oxideterm_connections::ConnectionImportApplyResult,
+    i18n: &I18n,
+) -> String {
+    let mut parts = Vec::new();
+    if result.imported > 0 {
+        parts.push(
+            i18n.t("settings_view.connections.importers.imported_count")
+                .replace("{{count}}", &result.imported.to_string()),
+        );
+    }
+    if result.skipped > 0 {
+        parts.push(
+            i18n.t("settings_view.connections.importers.skipped_count")
+                .replace("{{count}}", &result.skipped.to_string()),
+        );
+    }
+    if result.renamed > 0 {
+        parts.push(
+            i18n.t("settings_view.connections.importers.renamed_count")
+                .replace("{{count}}", &result.renamed.to_string()),
+        );
+    }
+    if !result.errors.is_empty() {
+        parts.push(
+            i18n.t("settings_view.connections.importers.error_count")
+                .replace("{{count}}", &result.errors.len().to_string()),
+        );
+    }
+    if parts.is_empty() {
+        i18n.t("settings_view.connections.importers.no_changes")
+    } else {
+        parts.join(" · ")
+    }
+}
+
+fn ai_import_resolution_status(mode: AiImportResolutionMode, i18n: &I18n) -> String {
+    let key = match mode {
+        AiImportResolutionMode::LocalFastPath => {
+            "settings_view.connections.importers.ai_resolved_local"
+        }
+        AiImportResolutionMode::LocalDecryptedAndMapped => {
+            "settings_view.connections.importers.ai_resolved_decrypted"
+        }
+        AiImportResolutionMode::AiMapped => {
+            "settings_view.connections.importers.ai_resolved_mapped"
+        }
+        AiImportResolutionMode::AiDirectText => {
+            "settings_view.connections.importers.ai_resolved_text"
+        }
+        AiImportResolutionMode::ClipboardJson => {
+            "settings_view.connections.importers.ai_resolved_clipboard"
+        }
+    };
+    i18n.t(key)
+}
+
+fn format_ai_smart_import_error(error: &AiSmartImportError, i18n: &I18n) -> String {
+    match error {
+        AiSmartImportError::NoAiProviderConfigured => {
+            i18n.t("settings_view.connections.importers.ai_error_no_provider")
+        }
+        AiSmartImportError::InvalidDocUrl => {
+            i18n.t("settings_view.connections.importers.ai_error_invalid_doc_url")
+        }
+        AiSmartImportError::DecryptionFailed(message) => i18n
+            .t("settings_view.connections.importers.ai_error_decrypt_failed")
+            .replace("{{error}}", message),
+        other => i18n
+            .t("settings_view.connections.importers.preview_failed")
+            .replace("{{error}}", &other.to_string()),
     }
 }

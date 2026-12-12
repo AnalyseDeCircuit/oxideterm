@@ -133,12 +133,19 @@ impl WorkspaceApp {
                     s.pick_connection_import(&self.i18n, directory, cx)
                 })
             }
+            ConnectionRequest::PickAiImportDocs => self
+                .settings_workspace
+                .update(cx, |s, cx| s.pick_ai_import_docs(&self.i18n, cx)),
             ConnectionRequest::ClearFooterFocus => self.clear_standard_confirm_focus(),
             ConnectionRequest::Local(action) => {
+                let ai_settings = self.settings_store.settings().ai.clone();
+                let runtime = self.forwarding_runtime.clone();
                 let changed = self.settings_workspace.update(cx, |settings, cx| {
                     settings.apply_connection_action(
                         action,
                         &mut self.connection_store,
+                        &ai_settings,
+                        runtime,
                         &self.i18n,
                         cx,
                     )

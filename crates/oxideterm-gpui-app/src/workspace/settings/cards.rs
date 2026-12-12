@@ -315,7 +315,10 @@ impl WorkspaceApp {
             | SettingsInput::ManagedKeyPastePassphrase
             | SettingsInput::ManagedKeyRenameName
             | SettingsInput::ConnectionImportTargetGroup
-            | SettingsInput::ConnectionImportMasterPassword => {}
+            | SettingsInput::ConnectionImportMasterPassword
+            | SettingsInput::ConnectionImportAiText
+            | SettingsInput::ConnectionImportAiDocUrl
+            | SettingsInput::ConnectionImportAiDocText => {}
             SettingsInput::LocalPrivilegeLabel
             | SettingsInput::LoginName
             | SettingsInput::LoginKey

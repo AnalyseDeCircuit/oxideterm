@@ -48,7 +48,8 @@ APP_PACKAGE = "oxideterm-gpui-app"
 APP_BIN = "oxideterm-native"
 CLI_PACKAGE = "oxideterm-cli"
 CLI_BIN = "oxideterm"
-CONNECTION_URI_SCHEMES = ("ssh", "telnet", "mosh", "rdp", "vnc", "spice")
+CONNECTION_URI_SCHEMES = ("ssh", "telnet", "mosh", "rdp", "vnc", "spice", "jms")
+SESSION_FILE_EXTENSIONS = ("xsh", "xrdp")
 UPDATE_HELPER_PACKAGE = "oxideterm-update"
 UPDATE_HELPER_BIN = "oxideterm-update-helper"
 UPDATE_HELPER_DIR = "tools"
@@ -699,6 +700,14 @@ def build_macos_info_plist(version: str, identity: ReleaseIdentity) -> dict:
                 "CFBundleURLSchemes": list(CONNECTION_URI_SCHEMES),
             }
         ],
+        "CFBundleDocumentTypes": [
+            {
+                "CFBundleTypeName": "Xshell Session",
+                "CFBundleTypeRole": "Viewer",
+                "LSHandlerRank": "Alternate",
+                "CFBundleTypeExtensions": list(SESSION_FILE_EXTENSIONS),
+            }
+        ],
     }
     return merge_macos_info_plist_extensions(plist)
 
@@ -1247,6 +1256,17 @@ def windows_protocol_registration_script(
                 f'  WriteRegStr HKCU "{capabilities_key}\\URLAssociations" "{scheme}" "{prog_id}"',
             ]
         )
+    for ext in SESSION_FILE_EXTENSIONS:
+        prog_id = f"{identity.app_identifier}.{ext}"
+        class_key = f"Software\\Classes\\{prog_id}"
+        lines.extend(
+            [
+                f'  WriteRegStr HKCU "{class_key}" "" "{identity.app_name} Session File (.{ext})"',
+                f'  WriteRegStr HKCU "{class_key}\\DefaultIcon" "" "$INSTDIR\\{binary_name},0"',
+                rf'  WriteRegStr HKCU "{class_key}\shell\open\command" "" "$\"$INSTDIR\{binary_name}$\" $\"%1$\""',
+                f'  WriteRegStr HKCU "{capabilities_key}\\FileAssociations" ".{ext}" "{prog_id}"',
+            ]
+        )
     return "\n".join(lines)
 
 
@@ -1257,6 +1277,10 @@ def windows_protocol_unregistration_script(identity: ReleaseIdentity) -> str:
     for scheme in CONNECTION_URI_SCHEMES:
         lines.append(
             f'  DeleteRegKey HKCU "Software\\Classes\\{identity.app_identifier}.{scheme}"'
+        )
+    for ext in SESSION_FILE_EXTENSIONS:
+        lines.append(
+            f'  DeleteRegKey HKCU "Software\\Classes\\{identity.app_identifier}.{ext}"'
         )
     return "\n".join(lines)
 

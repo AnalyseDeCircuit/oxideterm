@@ -60,6 +60,8 @@ mod responses_state;
 mod runtime_context;
 mod settings;
 mod slash;
+#[cfg(not(target_family = "wasm"))]
+mod smart_import;
 pub mod stream_state;
 #[cfg(not(target_family = "wasm"))]
 mod streaming;
@@ -73,6 +75,8 @@ pub mod tool_resources;
 pub mod tool_result_protocol;
 mod types;
 pub mod web;
+#[cfg(not(target_family = "wasm"))]
+pub use smart_import::*;
 
 #[cfg(not(target_family = "wasm"))]
 pub use acp::{

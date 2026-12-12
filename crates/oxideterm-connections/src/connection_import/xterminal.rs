@@ -19,6 +19,13 @@ pub(super) enum Credential {
 }
 
 impl Credential {
+    pub(super) fn into_password(self) -> Option<SecretString> {
+        match self {
+            Self::Password(password) => Some(password),
+            Self::Key { .. } => None,
+        }
+    }
+
     pub(super) fn into_saved_auth(
         self,
         name: &str,
@@ -252,9 +259,12 @@ fn parse_record(
         source_path: path.to_owned(),
         name: name.to_owned(),
         group: None,
+        protocol: ImportedConnectionProtocol::Ssh,
         host: host.to_owned(),
         port,
         username: username.to_owned(),
+        domain: None,
+        initial_remote_path: None,
         auth_type,
         key_path,
         cert_path: None,
@@ -264,6 +274,12 @@ fn parse_record(
         unsupported_fields: Vec::new(),
         duplicate: false,
         importable: true,
+        note: None,
+        has_password: auth_type == ImportedConnectionAuthType::Password
+            && auth != Some("askEveryTime")
+            && ["password", "pass"]
+                .iter()
+                .any(|key| fields.get(key).is_some_and(|v| !v.is_empty())),
         has_saved_password: false,
     };
     draft.id = format!("{}:{line_number}:{port}", draft_id(&draft));

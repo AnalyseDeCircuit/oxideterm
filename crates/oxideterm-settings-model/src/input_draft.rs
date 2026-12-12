@@ -134,6 +134,9 @@ pub fn persisted_settings_input_value(
         SettingsInput::ConnectionDefaultPort => settings.connection_defaults.port.to_string(),
         SettingsInput::ConnectionImportTargetGroup
         | SettingsInput::ConnectionImportMasterPassword
+        | SettingsInput::ConnectionImportAiText
+        | SettingsInput::ConnectionImportAiDocUrl
+        | SettingsInput::ConnectionImportAiDocText
         | SettingsInput::KnownHostsSearch => {
             return None;
         }
@@ -603,6 +606,9 @@ pub fn apply_persisted_settings_input_draft(
             .into(),
         SettingsInput::ConnectionImportTargetGroup
         | SettingsInput::ConnectionImportMasterPassword
+        | SettingsInput::ConnectionImportAiText
+        | SettingsInput::ConnectionImportAiDocUrl
+        | SettingsInput::ConnectionImportAiDocText
         | SettingsInput::KnownHostsSearch => SettingsInputDraftApply::Unhandled,
         SettingsInput::NetworkProxyHost => {
             edit_upstream_proxy(settings, |proxy| proxy.host = draft.trim().to_string())

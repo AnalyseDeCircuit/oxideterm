@@ -17,15 +17,32 @@ use thiserror::Error;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use oxideterm_remote_desktop::RemoteDesktopProtocol;
+
 use crate::{
-    CONFIG_VERSION, ConnectionOptions, ConnectionStore, SavedAuth, SavedConnection, SavedProxyHop,
-    SavedUpstreamProxyPolicy, SshAlgorithmPreferences,
+    CONFIG_VERSION, ConnectionOptions, ConnectionStore, SaveRemoteDesktopProfileRequest, SavedAuth,
+    SavedConnection, SavedProxyHop, SavedUpstreamProxyPolicy, SshAlgorithmPreferences,
 };
 
 const DEFAULT_IMPORTED_GROUP: &str = "Imported";
 
+pub(crate) mod ai_import;
+mod csv;
+mod cyberduck;
+mod export;
+mod filezilla;
 mod mobaxterm;
+mod mremoteng;
+mod putty;
+mod rdm;
+mod royalts;
+mod superputty;
+mod tabby;
+mod transmit;
+mod winscp;
+mod xml;
 mod xterminal;
+mod zoc;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +59,26 @@ pub enum ConnectionImportSource {
     FinalShell,
     #[serde(rename = "xterminal")]
     XTerminal,
+    Tabby,
+    #[serde(rename = "winscp")]
+    WinScp,
+    #[serde(rename = "remote_desktop_manager")]
+    RemoteDesktopManager,
+    Putty,
+    #[serde(rename = "royal_ts")]
+    RoyalTs,
+    #[serde(rename = "mremoteng")]
+    MRemoteNg,
+    #[serde(rename = "superputty")]
+    SuperPutty,
+    #[serde(rename = "filezilla")]
+    FileZilla,
+    Cyberduck,
+    Transmit,
+    Zoc,
+    Csv,
+    #[serde(rename = "ai_smart_import")]
+    AiSmartImport,
 }
 
 impl ConnectionImportSource {
@@ -55,6 +92,19 @@ impl ConnectionImportSource {
             Self::Electerm => "electerm",
             Self::FinalShell => "finalshell",
             Self::XTerminal => "xterminal",
+            Self::Tabby => "tabby",
+            Self::WinScp => "winscp",
+            Self::RemoteDesktopManager => "rdm",
+            Self::Putty => "putty",
+            Self::RoyalTs => "royal_ts",
+            Self::MRemoteNg => "mremoteng",
+            Self::SuperPutty => "superputty",
+            Self::FileZilla => "filezilla",
+            Self::Cyberduck => "cyberduck",
+            Self::Transmit => "transmit",
+            Self::Zoc => "zoc",
+            Self::Csv => "csv",
+            Self::AiSmartImport => "ai_smart_import",
         }
     }
 
@@ -68,6 +118,19 @@ impl ConnectionImportSource {
             Self::Electerm => "Imported/Electerm",
             Self::FinalShell => "Imported/FinalShell",
             Self::XTerminal => "Imported/XTerminal",
+            Self::Tabby => "Imported/Tabby",
+            Self::WinScp => "Imported/WinSCP",
+            Self::RemoteDesktopManager => "Imported/Remote Desktop Manager",
+            Self::Putty => "Imported/PuTTY",
+            Self::RoyalTs => "Imported/Royal TS",
+            Self::MRemoteNg => "Imported/mRemoteNG",
+            Self::SuperPutty => "Imported/SuperPuTTY",
+            Self::FileZilla => "Imported/FileZilla",
+            Self::Cyberduck => "Imported/Cyberduck",
+            Self::Transmit => "Imported/Transmit",
+            Self::Zoc => "Imported/ZOC",
+            Self::Csv => "Imported/CSV",
+            Self::AiSmartImport => "Imported/AI",
         }
     }
 }
@@ -84,6 +147,40 @@ impl ConnectionImportDuplicateStrategy {
         match self {
             Self::Skip => "skip",
             Self::Rename => "rename",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportedConnectionProtocol {
+    #[default]
+    Ssh,
+    Rdp,
+    Vnc,
+    Sftp,
+    Ftp,
+    Ftps,
+}
+
+impl ImportedConnectionProtocol {
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Ssh => "ssh",
+            Self::Rdp => "rdp",
+            Self::Vnc => "vnc",
+            Self::Sftp => "sftp",
+            Self::Ftp => "ftp",
+            Self::Ftps => "ftps",
+        }
+    }
+
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Ssh | Self::Sftp => 22,
+            Self::Ftp | Self::Ftps => 21,
+            Self::Rdp => 3389,
+            Self::Vnc => 5900,
         }
     }
 }
@@ -118,9 +215,15 @@ pub struct ImportedConnectionDraft {
     pub source_path: String,
     pub name: String,
     pub group: Option<String>,
+    #[serde(default)]
+    pub protocol: ImportedConnectionProtocol,
     pub host: String,
     pub port: u16,
     pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_remote_path: Option<String>,
     pub auth_type: ImportedConnectionAuthType,
     pub key_path: Option<String>,
     pub cert_path: Option<String>,
@@ -138,6 +241,10 @@ pub struct ImportedConnectionDraft {
     pub importable: bool,
     #[serde(default)]
     pub has_saved_password: bool,
+    #[serde(default)]
+    pub has_password: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -278,10 +385,30 @@ fn collect_connection_import(
         master_password_required = moba.master_password_required;
         saved_passwords_matched = moba.saved_passwords_matched;
         notices = moba.notices;
+    } else if source == ConnectionImportSource::RemoteDesktopManager {
+        rdm::collect(
+            paths,
+            selected_ids,
+            &mut drafts,
+            &mut errors,
+            &mut credentials,
+        );
+        saved_passwords_matched = drafts.iter().filter(|d| d.has_saved_password).count();
     } else {
         for path in paths {
             match parse_import_path(source, Path::new(path)) {
-                Ok(mut parsed) => drafts.append(&mut parsed),
+                Ok(mut parsed) => {
+                    // A bookmark can share its endpoint and name with a different folder or path.
+                    let mut occurrences = HashMap::new();
+                    for draft in &mut parsed {
+                        let count = occurrences.entry(draft.id.clone()).or_insert(0usize);
+                        if *count > 0 {
+                            draft.id.push_str(&format!(":{count}"));
+                        }
+                        *count += 1;
+                    }
+                    drafts.append(&mut parsed);
+                }
                 Err(error) => errors.push(ConnectionImportErrorInfo {
                     source_path: path.clone(),
                     message: error.to_string(),
@@ -291,6 +418,7 @@ fn collect_connection_import(
     }
 
     for draft in &mut drafts {
+        draft.has_password |= draft.has_saved_password;
         draft.duplicate = existing_names.contains(&draft.name);
         draft.importable &= !draft.host.trim().is_empty() && draft.port > 0;
     }
@@ -312,34 +440,143 @@ fn collect_connection_import(
     ))
 }
 
+#[derive(Default)]
+pub struct StagedImportPasswords(HashMap<String, Zeroizing<String>>);
+
+impl std::fmt::Debug for StagedImportPasswords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StagedImportPasswords")
+            .field("count", &self.len())
+            .finish()
+    }
+}
+
+impl StagedImportPasswords {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn insert(&mut self, id: String, password: Zeroizing<String>) {
+        self.0.insert(id, password);
+    }
+    pub fn get(&self, id: &str) -> Option<&Zeroizing<String>> {
+        self.0.get(id)
+    }
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+    pub fn contains_key(&self, id: &str) -> bool {
+        self.0.contains_key(id)
+    }
+}
+
+fn collect_existing_names(store: &ConnectionStore) -> HashSet<String> {
+    store
+        .connections()
+        .iter()
+        .map(|connection| connection.name.clone())
+        .chain(
+            store
+                .remote_desktop_profiles()
+                .iter()
+                .map(|profile| profile.name.clone()),
+        )
+        .chain(
+            store
+                .standalone_sftp_profiles()
+                .iter()
+                .map(|p| p.name.clone()),
+        )
+        .chain(store.ftp_profiles().iter().map(|p| p.name.clone()))
+        .collect::<HashSet<_>>()
+}
+
+pub fn refresh_preview_duplicates(preview: &mut ConnectionImportPreview, store: &ConnectionStore) {
+    let names = collect_existing_names(store);
+    for draft in &mut preview.drafts {
+        draft.duplicate = names.contains(&draft.name);
+    }
+    preview.duplicates = preview.drafts.iter().filter(|d| d.duplicate).count();
+}
+
 pub fn apply_connection_import(
     store: &mut ConnectionStore,
     request: ConnectionImportApplyRequest,
 ) -> Result<ConnectionImportApplyResult, ConnectionImportError> {
-    let mut existing_names = store
-        .connections()
-        .iter()
-        .map(|connection| connection.name.clone())
-        .collect::<HashSet<_>>();
+    let existing_names = collect_existing_names(store);
     let selected_ids = request
         .selected_draft_ids
         .iter()
         .cloned()
         .collect::<HashSet<_>>();
-    let (preview, mut credentials) = collect_connection_import(
+    let (preview, credentials) = collect_connection_import(
         request.source,
         &request.paths,
         &existing_names,
         Some(&selected_ids),
         request.master_password.as_ref(),
     )?;
+    persist_import(
+        store,
+        &preview.drafts,
+        selected_ids,
+        request.duplicate_strategy,
+        request.target_group.as_deref(),
+        credentials,
+        preview.errors,
+    )
+}
+
+pub fn apply_imported_drafts(
+    store: &mut ConnectionStore,
+    drafts: &[ImportedConnectionDraft],
+    selected_draft_ids: &[String],
+    duplicate_strategy: ConnectionImportDuplicateStrategy,
+    target_group: Option<&str>,
+    staged_passwords: Option<&StagedImportPasswords>,
+) -> Result<ConnectionImportApplyResult, ConnectionImportError> {
+    let selected = selected_draft_ids.iter().cloned().collect::<HashSet<_>>();
+    let credentials = selected
+        .iter()
+        .filter_map(|id| {
+            let password = staged_passwords?.get(id)?;
+            Some((
+                id.clone(),
+                xterminal::Credential::Password(crate::SecretString::from(password.clone())),
+            ))
+        })
+        .collect();
+    persist_import(
+        store,
+        drafts,
+        selected,
+        duplicate_strategy,
+        target_group,
+        credentials,
+        Vec::new(),
+    )
+}
+
+fn persist_import(
+    store: &mut ConnectionStore,
+    drafts: &[ImportedConnectionDraft],
+    selected_ids: HashSet<String>,
+    duplicate_strategy: ConnectionImportDuplicateStrategy,
+    target_group: Option<&str>,
+    mut credentials: HashMap<String, xterminal::Credential>,
+    mut errors: Vec<ConnectionImportErrorInfo>,
+) -> Result<ConnectionImportApplyResult, ConnectionImportError> {
+    let mut existing_names = collect_existing_names(store);
     let mut skipped = 0usize;
     let mut renamed = 0usize;
-    let mut errors = preview.errors;
     let mut connections = Vec::new();
     let mut managed_keys = Vec::new();
+    let mut remote_desktop_requests = Vec::new();
+    let mut transfer_requests = Vec::new();
 
-    for draft in preview.drafts {
+    for draft in drafts {
         if !selected_ids.contains(&draft.id) {
             continue;
         }
@@ -353,7 +590,7 @@ pub fn apply_connection_import(
 
         let mut name = draft.name.clone();
         if existing_names.contains(&name) {
-            match request.duplicate_strategy {
+            match duplicate_strategy {
                 ConnectionImportDuplicateStrategy::Skip => {
                     skipped += 1;
                     continue;
@@ -365,20 +602,50 @@ pub fn apply_connection_import(
             }
         }
 
-        let group = normalized_import_group(
-            request.target_group.as_ref(),
-            draft.group.as_ref(),
-            draft.source,
-        );
-        let mut connection = imported_draft_to_saved_connection(&draft, name, group);
-        if let Some(credential) = credentials.remove(&draft.id) {
-            connection.auth = credential.into_saved_auth(&connection.name, &mut managed_keys)?;
+        let group = normalized_import_group(target_group, draft.group.as_ref(), draft.source);
+        match draft.protocol {
+            ImportedConnectionProtocol::Ssh => {
+                let mut connection = imported_draft_to_saved_connection(draft, name, group);
+                if let Some(credential) = credentials.remove(&draft.id) {
+                    connection.auth =
+                        credential.into_saved_auth(&connection.name, &mut managed_keys)?;
+                }
+                existing_names.insert(connection.name.clone());
+                connections.push(connection);
+            }
+            ImportedConnectionProtocol::Rdp | ImportedConnectionProtocol::Vnc => {
+                let protocol = match draft.protocol {
+                    ImportedConnectionProtocol::Rdp => RemoteDesktopProtocol::Rdp,
+                    ImportedConnectionProtocol::Vnc => RemoteDesktopProtocol::Vnc,
+                    _ => unreachable!(),
+                };
+                let password = credentials
+                    .remove(&draft.id)
+                    .and_then(xterminal::Credential::into_password);
+                existing_names.insert(name.clone());
+                remote_desktop_requests.push(SaveRemoteDesktopProfileRequest {
+                    name,
+                    group,
+                    protocol,
+                    host: draft.host.clone(),
+                    port: draft.port,
+                    username: (!draft.username.trim().is_empty()).then(|| draft.username.clone()),
+                    domain: draft.domain.clone(),
+                    notes: draft.note.clone(),
+                    credential: password,
+                    ..SaveRemoteDesktopProfileRequest::default()
+                });
+            }
+            ImportedConnectionProtocol::Sftp
+            | ImportedConnectionProtocol::Ftp
+            | ImportedConnectionProtocol::Ftps => {
+                existing_names.insert(name.clone());
+                transfer_requests.push((draft, name, group));
+            }
         }
-        existing_names.insert(connection.name.clone());
-        connections.push(connection);
     }
 
-    let imported = connections.len();
+    let mut imported = connections.len();
     if imported > 0 {
         store.upsert_imported_connections_and_managed_keys_transaction(
             connections,
@@ -387,13 +654,108 @@ pub fn apply_connection_import(
             |_| Ok(()),
         )?;
     }
+    for rd_request in remote_desktop_requests {
+        let source_name = rd_request.name.clone();
+        match store.upsert_remote_desktop_profile(rd_request) {
+            Ok(_) => imported += 1,
+            Err(error) => errors.push(ConnectionImportErrorInfo {
+                source_path: source_name,
+                message: error.to_string(),
+            }),
+        }
+    }
 
+    for (draft, name, group) in transfer_requests {
+        let source_path = draft.source_path.clone();
+        let password = credentials
+            .remove(&draft.id)
+            .and_then(xterminal::Credential::into_password);
+        match save_transfer(store, draft.clone(), name, group, password) {
+            Ok(()) => imported += 1,
+            Err(error) => errors.push(ConnectionImportErrorInfo {
+                source_path,
+                message: error.to_string(),
+            }),
+        }
+    }
     Ok(ConnectionImportApplyResult {
         imported,
         skipped,
         renamed,
         errors,
     })
+}
+
+fn save_transfer(
+    store: &mut ConnectionStore,
+    draft: ImportedConnectionDraft,
+    name: String,
+    group: Option<String>,
+    password: Option<crate::SecretString>,
+) -> anyhow::Result<()> {
+    use crate::{
+        FtpProfile, FtpSecurity, SaveFtpProfileRequest, SaveStandaloneSftpProfileRequest,
+        StandaloneSftpTransferMode,
+    };
+    if draft.protocol == ImportedConnectionProtocol::Sftp {
+        store.upsert_standalone_sftp_profile(SaveStandaloneSftpProfileRequest {
+            id: None,
+            name,
+            group,
+            notes: draft.note,
+            icon: None,
+            color: None,
+            icon_background_color: None,
+            host: draft.host,
+            port: draft.port,
+            username: draft.username,
+            auth: match password {
+                Some(password) => SavedAuth::Password {
+                    empty_password: false,
+                    keychain_id: None,
+                    plaintext_password: Some(password),
+                },
+                None => imported_auth_to_saved(
+                    draft.auth_type,
+                    draft.key_path.as_ref(),
+                    draft.cert_path.as_ref(),
+                ),
+            },
+            connect_timeout_seconds: crate::DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS,
+            proxy_chain: draft
+                .proxy_chain
+                .iter()
+                .map(imported_proxy_hop_to_saved)
+                .collect(),
+            upstream_proxy: SavedUpstreamProxyPolicy::UseGlobal,
+            proxy_command: None,
+            identity_agent: None,
+            legacy_ssh_compatibility: false,
+            ssh_algorithms: SshAlgorithmPreferences::default(),
+            initial_remote_path: draft.initial_remote_path,
+            transfer_mode: StandaloneSftpTransferMode::LocalRemote,
+            secondary_endpoint: None,
+            pre_connect_command: None,
+        })?;
+    } else {
+        let security = match draft.protocol {
+            ImportedConnectionProtocol::Ftp => FtpSecurity::Plain,
+            // OxideTerm's FTP transport supports plain FTP and explicit FTPS.
+            ImportedConnectionProtocol::Ftps => FtpSecurity::ExplicitTls,
+            _ => unreachable!(),
+        };
+        let mut profile = FtpProfile::new(name, draft.host, draft.username, security);
+        profile.port = draft.port;
+        profile.group = group;
+        profile.notes = draft.note;
+        profile.initial_path = draft.initial_remote_path.unwrap_or_default();
+        store.upsert_ftp_profile(SaveFtpProfileRequest {
+            profile,
+            password,
+            clear_password: false,
+        })?;
+    }
+    Ok(())
 }
 
 fn parse_import_path(
@@ -412,6 +774,23 @@ fn parse_import_path(
         ConnectionImportSource::FinalShell => parse_finalshell_path(path),
         ConnectionImportSource::XTerminal => {
             unreachable!("XTerminal imports a set of selected files")
+        }
+        ConnectionImportSource::Tabby => tabby::parse_path(path),
+        ConnectionImportSource::WinScp => winscp::parse_path(path),
+        ConnectionImportSource::RemoteDesktopManager => {
+            unreachable!("RemoteDesktopManager is collected through rdm::collect")
+        }
+        ConnectionImportSource::Putty => putty::parse_path(path),
+        ConnectionImportSource::RoyalTs => royalts::parse_path(path),
+        ConnectionImportSource::MRemoteNg => mremoteng::parse_path(path),
+        ConnectionImportSource::SuperPutty => superputty::parse_path(path),
+        ConnectionImportSource::FileZilla => filezilla::parse_path(path),
+        ConnectionImportSource::Cyberduck => cyberduck::parse_path(path),
+        ConnectionImportSource::Transmit => transmit::parse_path(path),
+        ConnectionImportSource::Zoc => zoc::parse_path(path),
+        ConnectionImportSource::Csv => csv::parse_path(path),
+        ConnectionImportSource::AiSmartImport => {
+            Err(export::invalid(path, "Use smart import inspection"))
         }
     }
 }
@@ -433,7 +812,20 @@ fn parse_securecrt_path(
 
 fn parse_xshell_path(path: &Path) -> Result<Vec<ImportedConnectionDraft>, ConnectionImportError> {
     if path.is_dir() {
-        return parse_directory(path, |file, root| parse_xshell_file(file, Some(root)));
+        let root = if path.join("Sessions").is_dir() {
+            path.join("Sessions")
+        } else {
+            path.to_path_buf()
+        };
+        return parse_directory(&root, |file, base| {
+            if !is_xshell_session_file(file) {
+                return Err(ConnectionImportError::Parse {
+                    path: file.display().to_string(),
+                    message: "Skipped non-session file".to_string(),
+                });
+            }
+            parse_xshell_file(file, Some(base))
+        });
     }
     if path
         .extension()
@@ -442,6 +834,11 @@ fn parse_xshell_path(path: &Path) -> Result<Vec<ImportedConnectionDraft>, Connec
         return parse_xshell_archive(path);
     }
     parse_xshell_file(path, None).map(|draft| vec![draft])
+}
+
+fn is_xshell_session_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xsh") || ext.eq_ignore_ascii_case("xrdp"))
 }
 
 fn parse_termius_path(path: &Path) -> Result<Vec<ImportedConnectionDraft>, ConnectionImportError> {
@@ -907,9 +1304,12 @@ fn securecrt_xml_frame_to_draft(
         source_path: format!("{}:{virtual_name}", path.display()),
         name,
         group,
+        protocol: ImportedConnectionProtocol::Ssh,
         host,
         port,
         username,
+        domain: None,
+        initial_remote_path: None,
         auth_type,
         key_path,
         cert_path,
@@ -919,6 +1319,8 @@ fn securecrt_xml_frame_to_draft(
         unsupported_fields: dedupe(frame.unsupported_fields),
         duplicate: false,
         importable: true,
+        has_password: false,
+        note: None,
         has_saved_password: false,
     };
     draft.id = draft_id(&draft);
@@ -999,13 +1401,85 @@ fn parse_xshell_content(
         fields.insert(normalized, value);
     }
 
-    if let Some(protocol) = pick_field(&fields, &["protocol"]) {
-        if !protocol.eq_ignore_ascii_case("ssh") {
+    let is_xrdp = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("xrdp"));
+    let protocol = match pick_field(&fields, &["protocol"]) {
+        Some(protocol) if protocol.eq_ignore_ascii_case("ssh") => ImportedConnectionProtocol::Ssh,
+        Some(protocol) if protocol.eq_ignore_ascii_case("rdp") => ImportedConnectionProtocol::Rdp,
+        Some(protocol) => {
             return Err(ConnectionImportError::Parse {
                 path: path.display().to_string(),
                 message: format!("Unsupported Xshell protocol: {protocol}"),
             });
         }
+        None if is_xrdp => ImportedConnectionProtocol::Rdp,
+        None => ImportedConnectionProtocol::Ssh,
+    };
+
+    if protocol == ImportedConnectionProtocol::Rdp {
+        let host = pick_field(&fields, &["hostname", "host", "address"]).ok_or_else(|| {
+            ConnectionImportError::Parse {
+                path: path.display().to_string(),
+                message: "Missing host".to_string(),
+            }
+        })?;
+        let raw_port = pick_field(&fields, &["port"]);
+        let port = raw_port
+            .as_deref()
+            .and_then(|value| value.parse::<u16>().ok())
+            .filter(|port| *port > 0)
+            .unwrap_or_else(|| {
+                if raw_port.is_some() {
+                    warnings.push("Invalid port; defaulted to 3389".to_string());
+                }
+                3389
+            });
+        let raw_username = pick_field(&fields, &["username", "user", "loginname", "account"]);
+        let raw_domain = pick_field(&fields, &["domain"]);
+        let (username, domain) = match (raw_username, raw_domain) {
+            (Some(user), Some(domain)) => (user, Some(domain)),
+            (Some(user), None) => {
+                if let Some((dom, name)) = user.split_once('\\')
+                    && !dom.is_empty()
+                    && !name.is_empty()
+                {
+                    (name.to_string(), Some(dom.to_string()))
+                } else {
+                    (user, None)
+                }
+            }
+            (None, domain) => (String::new(), domain),
+        };
+        let name = pick_field(&fields, &["name", "sessionname", "label"])
+            .unwrap_or_else(|| file_stem(path));
+        let mut draft = ImportedConnectionDraft {
+            id: String::new(),
+            source: ConnectionImportSource::Xshell,
+            source_path: path.display().to_string(),
+            name,
+            group: group_from_path(path, root).or_else(|| Some(DEFAULT_IMPORTED_GROUP.to_string())),
+            protocol: ImportedConnectionProtocol::Rdp,
+            host,
+            port,
+            username,
+            domain,
+            initial_remote_path: None,
+            auth_type: ImportedConnectionAuthType::Password,
+            key_path: None,
+            cert_path: None,
+            proxy_chain: Vec::new(),
+            tags: vec![ConnectionImportSource::Xshell.tag().to_string()],
+            warnings: dedupe(warnings),
+            unsupported_fields: dedupe(unsupported_fields),
+            duplicate: false,
+            importable: true,
+            has_password: false,
+            note: None,
+            has_saved_password: false,
+        };
+        draft.id = draft_id(&draft);
+        return Ok(draft);
     }
 
     draft_from_fields(
@@ -1043,7 +1517,8 @@ fn parse_xshell_archive(
         }
 
         let entry_path = decode_import_text(entry.name_raw()).replace('\\', "/");
-        if !entry_path.to_ascii_lowercase().ends_with(".xsh") {
+        let entry_lower = entry_path.to_ascii_lowercase();
+        if !entry_lower.ends_with(".xsh") && !entry_lower.ends_with(".xrdp") {
             continue;
         }
 
@@ -1137,9 +1612,12 @@ fn parse_windterm_file(path: &Path) -> Result<Vec<ImportedConnectionDraft>, Conn
             source_path: path.display().to_string(),
             name,
             group: group.or_else(|| Some(DEFAULT_IMPORTED_GROUP.to_string())),
+            protocol: ImportedConnectionProtocol::Ssh,
             host,
             port,
             username,
+            domain: None,
+            initial_remote_path: None,
             auth_type: ImportedConnectionAuthType::Password,
             key_path: None,
             cert_path: None,
@@ -1149,6 +1627,8 @@ fn parse_windterm_file(path: &Path) -> Result<Vec<ImportedConnectionDraft>, Conn
             unsupported_fields: dedupe(unsupported_fields),
             duplicate: false,
             importable: true,
+            has_password: false,
+            note: None,
             has_saved_password: false,
         };
         draft.id = draft_id(&draft);
@@ -1392,9 +1872,12 @@ fn electerm_bookmark_to_draft(
         source_path: format!("{}:{source_suffix}", path.display()),
         name,
         group,
+        protocol: ImportedConnectionProtocol::Ssh,
         host,
         port: bookmark.port.unwrap_or(22),
         username,
+        domain: None,
+        initial_remote_path: None,
         auth_type,
         key_path: None,
         cert_path: None,
@@ -1404,6 +1887,8 @@ fn electerm_bookmark_to_draft(
         unsupported_fields: dedupe(unsupported_fields),
         duplicate: false,
         importable: true,
+        has_password: false,
+        note: None,
         has_saved_password: false,
     };
     draft.id = draft_id(&draft);
@@ -1595,9 +2080,12 @@ fn finalshell_connection_to_draft(
         source_path: path.display().to_string(),
         name,
         group,
+        protocol: ImportedConnectionProtocol::Ssh,
         host,
         port: connection.port.unwrap_or(22),
         username,
+        domain: None,
+        initial_remote_path: None,
         auth_type: ImportedConnectionAuthType::Password,
         key_path: None,
         cert_path: None,
@@ -1607,6 +2095,8 @@ fn finalshell_connection_to_draft(
         unsupported_fields: dedupe(unsupported_fields),
         duplicate: false,
         importable: true,
+        has_password: false,
+        note: None,
         has_saved_password: false,
     };
     draft.id = draft_id(&draft);
@@ -1671,9 +2161,12 @@ fn draft_from_fields(
         source_path: path.display().to_string(),
         name,
         group: group_from_path(path, root).or_else(|| Some(DEFAULT_IMPORTED_GROUP.to_string())),
+        protocol: ImportedConnectionProtocol::Ssh,
         host,
         port,
         username,
+        domain: None,
+        initial_remote_path: None,
         auth_type,
         key_path,
         cert_path,
@@ -1683,6 +2176,8 @@ fn draft_from_fields(
         unsupported_fields: dedupe(unsupported_fields),
         duplicate: false,
         importable: true,
+        has_password: false,
+        note: None,
         has_saved_password: false,
     };
     draft.id = draft_id(&draft);
@@ -1732,9 +2227,12 @@ fn collect_termius_drafts(
                     source_path: path.display().to_string(),
                     name,
                     group: next_group.or_else(|| Some(DEFAULT_IMPORTED_GROUP.to_string())),
+                    protocol: ImportedConnectionProtocol::Ssh,
                     host,
                     port,
                     username,
+                    domain: None,
+                    initial_remote_path: None,
                     auth_type,
                     key_path,
                     cert_path,
@@ -1744,6 +2242,8 @@ fn collect_termius_drafts(
                     unsupported_fields: dedupe(unsupported_fields),
                     duplicate: false,
                     importable: true,
+                    has_password: false,
+                    note: None,
                     has_saved_password: false,
                 };
                 draft.id = draft_id(&draft);
@@ -1841,7 +2341,7 @@ fn imported_draft_to_saved_connection(
         version: CONFIG_VERSION,
         name,
         group,
-        notes: None,
+        notes: draft.note.clone(),
         host: draft.host.clone(),
         port: draft.port,
         username: draft.username.clone(),
@@ -1871,7 +2371,7 @@ fn imported_draft_to_saved_connection(
 }
 
 fn normalized_import_group(
-    request_group: Option<&String>,
+    request_group: Option<&str>,
     draft_group: Option<&String>,
     source: ConnectionImportSource,
 ) -> Option<String> {
@@ -2102,6 +2602,8 @@ fn dedupe(values: Vec<String>) -> Vec<String> {
 fn draft_id(draft: &ImportedConnectionDraft) -> String {
     let mut hasher = Sha256::new();
     hasher.update(draft.source.tag().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(draft.protocol.tag().as_bytes());
     hasher.update(b"\0");
     hasher.update(draft.source_path.as_bytes());
     hasher.update(b"\0");
@@ -2525,5 +3027,431 @@ mod tests {
             assert_eq!(draft.warnings, [warning]);
             assert_eq!(draft.unsupported_fields, unsupported);
         }
+    }
+
+    #[test]
+    fn exported_bookmarks_preserve_hierarchy_and_omit_credentials() {
+        use ConnectionImportSource::*;
+        use ImportedConnectionProtocol::*;
+        let root = tempfile::tempdir().unwrap();
+        let cases = [
+            (
+                RoyalTs,
+                "sites.json",
+                r#"{"Objects":[{"Type":"RoyalFolder","Name":"Ops","Items":[{"Type":"RoyalVNCConnection","Name":"Screen","ComputerName":"mac","Password":"omit-me"},{"Type":"RoyalRDSConnection","ComputerName":"win"},{"Type":"RoyalSSHConnection","ComputerName":"shell"},{"Type":"RoyalFileTransferConnection","Protocol":"FTP","ComputerName":"files"}]}]}"#,
+                vec![
+                    ("Screen", Vnc, 5900, "Imported/Ops"),
+                    ("win", Rdp, 3389, "Imported/Ops"),
+                    ("shell", Ssh, 22, "Imported/Ops"),
+                    ("files", Ftp, 21, "Imported/Ops"),
+                ],
+            ),
+            (
+                MRemoteNg,
+                "confCons.xml",
+                r#"<Connections><Node Type="Container" Name="Lab"><Node Type="Container" Name="EU"><Node Type="Connection" Name="Desk" Protocol="RDP" Hostname="pc" Username="sam" Domain="CORP" Port="3390" Password="omit-me"/><Node Type="Connection" Protocol="SSH2" Hostname="bastion"/></Node></Node></Connections>"#,
+                vec![
+                    ("Desk", Rdp, 3390, "Imported/Lab/EU"),
+                    ("bastion", Ssh, 22, "Imported/Lab/EU"),
+                ],
+            ),
+            (
+                SuperPutty,
+                "Sessions.XML",
+                r#"<ArrayOfSessionData><SessionData SessionId="EU/Lab/Jump" Host="jump" Port="2200" Proto="SSH" Username="admin" ExtraArgs="-pw omit-me"/></ArrayOfSessionData>"#,
+                vec![("Jump", Ssh, 2200, "Imported/EU/Lab")],
+            ),
+            (
+                SuperPutty,
+                "mtputty.xml",
+                r#"<Servers><Node Type="0"><DisplayName>US</DisplayName><Node Type="1"><DisplayName>DB</DisplayName><ServerName>db</ServerName><Password>omit-me</Password></Node></Node></Servers>"#,
+                vec![("DB", Ssh, 22, "Imported/US")],
+            ),
+            (
+                FileZilla,
+                "sitemanager.xml",
+                r#"<FileZilla3><Servers><Folder>Ops &amp; IT<Folder>West<Server><Host>box</Host><Protocol>1</Protocol><User>dev</User><Keyfile>/id</Keyfile><RemoteDir>1 0 3 srv 5 my 数据</RemoteDir><Pass encoding="base64">omit-me</Pass><Name>Data</Name></Server><Server><Host>pub</Host><Protocol>0</Protocol><RemoteDir>/public</RemoteDir></Server><Server><Host>safe</Host><Protocol>4</Protocol></Server></Folder></Folder></Servers></FileZilla3>"#,
+                vec![
+                    ("Data", Sftp, 22, "Imported/Ops & IT/West"),
+                    ("pub", Ftp, 21, "Imported/Ops & IT/West"),
+                    ("safe", Ftps, 21, "Imported/Ops & IT/West"),
+                ],
+            ),
+            (
+                Cyberduck,
+                "site.duck",
+                r#"<?xml version="1.0"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>Nickname</key><string>Lake</string><key>Protocol</key><string>sftp</string><key>Hostname</key><string>lake</string><key>Port</key><integer>2222</integer><key>Path</key><string>/lake</string><key>Password</key><data>omit-me</data></dict></plist>"#,
+                vec![("Lake", Sftp, 2222, "")],
+            ),
+            (
+                Transmit,
+                "favorites.plist",
+                r#"<plist><dict><key>collections</key><array><dict><key>name</key><string>Backup</string><key>favorites</key><array><dict><key>address</key><string>nas</string><key>protocol</key><string>FTPS</string><key>initialPath</key><string>/nightly</string><key>password</key><string>omit-me</string></dict></array></dict></array></dict></plist>"#,
+                vec![("nas", Ftps, 21, "Imported/Backup")],
+            ),
+            (
+                Zoc,
+                "hosts.ini",
+                "[Old]\nHost=old\nDevice=Telnet\n[Build]\nConnect=build:2022\nConnectionType=SSH\nUser=ci\nFolder=Lab/CI\nKeyFile=/key\nEncryptedPassword=omit-me",
+                vec![("Build", Ssh, 2022, "Imported/Lab/CI")],
+            ),
+        ];
+        for (source, file, text, expected) in cases {
+            let dir = root.path().join(file.to_owned() + ".d");
+            fs::create_dir(&dir).unwrap();
+            let path = dir.join(file);
+            fs::write(&path, text).unwrap();
+            let input = if matches!(source, Cyberduck | SuperPutty) {
+                dir
+            } else {
+                path
+            };
+            let preview =
+                preview_connection_import(source, &[input.display().to_string()], &HashSet::new())
+                    .unwrap();
+            assert!(!format!("{preview:?}").contains("omit-me"));
+            assert!(!serde_json::to_string(&preview).unwrap().contains("omit-me"));
+            assert_eq!(
+                preview
+                    .drafts
+                    .iter()
+                    .map(|d| (
+                        d.name.as_str(),
+                        d.protocol,
+                        d.port,
+                        d.group.as_deref().unwrap_or("")
+                    ))
+                    .collect::<Vec<_>>(),
+                expected,
+                "{file}: {:?}",
+                preview.errors
+            );
+            let first = &preview.drafts[0];
+            assert_eq!(first.warnings, ["Password was not imported"], "{file}");
+            match source {
+                MRemoteNg => assert_eq!(first.domain.as_deref(), Some("CORP")),
+                FileZilla => {
+                    assert_eq!(first.initial_remote_path.as_deref(), Some("/srv/my 数据"));
+                    assert_eq!(
+                        preview.drafts[1].initial_remote_path.as_deref(),
+                        Some("/public")
+                    );
+                    assert_eq!(first.key_path.as_deref(), Some("/id"));
+                }
+                Cyberduck => assert_eq!(first.initial_remote_path.as_deref(), Some("/lake")),
+                Transmit => assert_eq!(first.initial_remote_path.as_deref(), Some("/nightly")),
+                Zoc => assert_eq!(first.key_path.as_deref(), Some("/key")),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn csv_selection_persists_transfer_profiles_and_detects_cross_store_duplicates() {
+        use crate::FtpSecurity;
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("records.csv");
+        let db = root.path().join("store.json");
+        fs::write(&file,concat!(
+            "\u{feff}Title,Folder,TYPE,Address,Port,User,Auth_Type,Private_Key,Remote_Path,Tags,Password\r\n",
+            "\"Ops, \"\"A\"\"\",Lab,ssh,jump,,sam,agent,,,\"one,two\",\"omit-me\r\nsecond\"\r\n",
+            "Files,Lab/EU,sftp,box,2222,dev,key,/id,/srv,,\n",
+            "Public,Web,ftp,pub,,guest,,,/pub,,\n",
+            "TLS,Web,ftps,secure,990,alice,,,/drop,,\n",
+            "Explicit,,ftps,other,,bob,,,,,\n",
+            "Desktop,,rdp,win,,sam,,,,,\n",
+            "View,,vnc,mac,,sam,,,,,\n",
+        )).unwrap();
+        let mut store = ConnectionStore::load(db.clone()).unwrap();
+        let paths = vec![file.display().to_string()];
+        let source = ConnectionImportSource::Csv;
+        let preview = preview_connection_import(source, &paths, &HashSet::new()).unwrap();
+        assert!(!format!("{preview:?}").contains("omit-me"));
+        assert!(!serde_json::to_string(&preview).unwrap().contains("omit-me"));
+        assert_eq!(preview.drafts[0].warnings, ["Password was not imported"]);
+        let request = ConnectionImportApplyRequest {
+            source,
+            paths,
+            selected_draft_ids: preview.drafts.iter().map(|d| d.id.clone()).collect(),
+            duplicate_strategy: ConnectionImportDuplicateStrategy::Skip,
+            target_group: None,
+            master_password: None,
+        };
+        let result = apply_connection_import(&mut store, request.clone()).unwrap();
+        assert_eq!(result.imported, 7, "{:?}", result.errors);
+        let mut store = ConnectionStore::load(db.clone()).unwrap();
+        assert!(!fs::read_to_string(db).unwrap().contains("omit-me"));
+        assert_eq!(store.connections()[0].name, "Ops, \"A\"");
+        assert_eq!(store.connections()[0].tags, ["one", "two"]);
+        assert!(matches!(store.connections()[0].auth, SavedAuth::Agent));
+        let sftp = &store.standalone_sftp_profiles()[0];
+        assert_eq!(
+            (sftp.name.as_str(), sftp.username.as_str(), sftp.port),
+            ("Files", "dev", 2222)
+        );
+        assert_eq!(sftp.group.as_deref(), Some("Imported/Lab/EU"));
+        assert_eq!(sftp.initial_remote_path.as_deref(), Some("/srv"));
+        assert!(matches!(&sftp.auth,SavedAuth::Key{key_path,..} if key_path=="/id"));
+        for (name, security, port, user, path) in [
+            ("Public", FtpSecurity::Plain, 21, "guest", "/pub"),
+            ("TLS", FtpSecurity::ExplicitTls, 990, "alice", "/drop"),
+            ("Explicit", FtpSecurity::ExplicitTls, 21, "bob", ""),
+        ] {
+            let ftp = store
+                .ftp_profiles()
+                .iter()
+                .find(|f| f.name == name)
+                .unwrap();
+            assert_eq!(
+                (
+                    ftp.security,
+                    ftp.port,
+                    ftp.username.as_str(),
+                    ftp.initial_path.as_str()
+                ),
+                (security, port, user, path)
+            );
+            assert_eq!(
+                ftp.group.as_deref(),
+                Some(if name == "Explicit" {
+                    "Imported/CSV"
+                } else {
+                    "Imported/Web"
+                })
+            );
+        }
+        assert_eq!(
+            apply_connection_import(&mut store, request)
+                .unwrap()
+                .skipped,
+            7
+        );
+    }
+
+    #[test]
+    fn imports_tabby_winscp_rdm_putty_and_xshell_rdp_directory() {
+        let root = tempfile::tempdir().unwrap();
+
+        // 1. Tabby YAML: resolves group id, jumpHost chain, filters non-SSH, warns on password.
+        let tabby_path = root.path().join("tabby.yaml");
+        fs::write(
+            &tabby_path,
+            r#"
+groups:
+  - id: grp-prod
+    name: Production/EU
+profiles:
+  - id: p-local
+    type: local
+    name: Local Shell
+  - id: p-bastion
+    type: ssh
+    name: Bastion
+    group: grp-prod
+    options:
+      host: bastion.example.com
+      port: 2200
+      user: jump
+      auth: publicKey
+      privateKeys:
+        - /keys/bastion
+      agentForward: true
+  - id: p-app
+    type: ssh
+    name: App Server
+    group: grp-prod
+    options:
+      host: 10.0.1.5
+      user: deploy
+      password: tabby-plaintext-secret
+      jumpHost: p-bastion
+"#,
+        )
+        .unwrap();
+        let tabby_preview = preview_connection_import(
+            ConnectionImportSource::Tabby,
+            &[tabby_path.display().to_string()],
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(tabby_preview.drafts.len(), 2);
+        let app = tabby_preview
+            .drafts
+            .iter()
+            .find(|d| d.name == "App Server")
+            .unwrap();
+        assert_eq!(app.group.as_deref(), Some("Imported/Production/EU"));
+        assert_eq!(app.proxy_chain.len(), 1);
+        assert_eq!(app.proxy_chain[0].host, "bastion.example.com");
+        assert_eq!(app.proxy_chain[0].port, 2200);
+        assert!(app.proxy_chain[0].agent_forwarding);
+        assert!(
+            !format!("{tabby_preview:?}").contains("tabby-plaintext-secret"),
+            "preview must never expose source password"
+        );
+
+        // 2. WinSCP .ini: decodes nested percent-encoded folder, skips FTP, keeps SFTP.
+        let winscp_path = root.path().join("WinSCP.ini");
+        fs::write(
+            &winscp_path,
+            "[Sessions\\Prod/DB%20Primary]\nHostName=db.example.com\nPortNumber=2222\nUserName=dba\nFSProtocol=5\nPublicKeyFile=C%3A%5Ckeys%5Cdb.ppk\n\n[Sessions\\LegacyFTP]\nHostName=ftp.example.com\nFSProtocol=2\n",
+        )
+        .unwrap();
+        let winscp_preview = preview_connection_import(
+            ConnectionImportSource::WinScp,
+            &[winscp_path.display().to_string()],
+            &HashSet::new(),
+        )
+        .unwrap();
+        let [winscp_draft] = winscp_preview.drafts.as_slice() else {
+            panic!("expected one SFTP site from WinSCP.ini");
+        };
+        assert_eq!(winscp_draft.name, "DB Primary");
+        assert_eq!(winscp_draft.group.as_deref(), Some("Imported/Prod"));
+        assert_eq!(winscp_draft.port, 2222);
+        assert_eq!(winscp_draft.key_path.as_deref(), Some("C:\\keys\\db.ppk"));
+
+        // 3. Remote Desktop Manager JSON: imports SSH + RDP (with domain) + VNC, stages secret out of preview.
+        let rdm_path = root.path().join("rdm.json");
+        fs::write(
+            &rdm_path,
+            r#"{
+  "Connections": [
+    {
+      "ConnectionType": "Group",
+      "Name": "Corp",
+      "Connections": [
+        {
+          "ConnectionType": "SSHShell",
+          "Name": "Linux Box",
+          "Host": "linux.corp.local",
+          "Port": 22,
+          "Credentials": { "UserName": "ops", "SafePassword": "enc" }
+        },
+        {
+          "ConnectionType": "RDPConfigured",
+          "Name": "Win Jump",
+          "Host": "win.corp.local:3390",
+          "Credentials": { "UserName": "CORP\\alice", "Password": "rdm-secret-value" }
+        },
+        {
+          "ConnectionType": "VNC",
+          "Name": "Mac Build",
+          "Host": "mac.corp.local"
+        }
+      ]
+    }
+  ]
+}"#,
+        )
+        .unwrap();
+        let rdm_preview = preview_connection_import(
+            ConnectionImportSource::RemoteDesktopManager,
+            &[rdm_path.display().to_string()],
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(rdm_preview.drafts.len(), 3);
+        assert!(
+            !format!("{rdm_preview:?}").contains("rdm-secret-value"),
+            "RDM preview must not leak plaintext password"
+        );
+        let rdm_rdp = rdm_preview
+            .drafts
+            .iter()
+            .find(|d| d.name == "Win Jump")
+            .unwrap();
+        assert_eq!(rdm_rdp.protocol, ImportedConnectionProtocol::Rdp);
+        assert_eq!(rdm_rdp.port, 3390);
+        assert_eq!(rdm_rdp.username, "alice");
+        assert_eq!(rdm_rdp.domain.as_deref(), Some("CORP"));
+        assert_eq!(rdm_rdp.group.as_deref(), Some("Imported/Corp"));
+        assert!(rdm_rdp.has_saved_password);
+
+        // 4. PuTTY .reg: hex port, unescaped path, user@host, skips Default%20Settings & serial, keeps dots in name.
+        let putty_path = root.path().join("putty.reg");
+        fs::write(
+            &putty_path,
+            "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\Default%20Settings]\r\n\"HostName\"=\"ignored.local\"\r\n\r\n[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\prod.eu.01]\r\n\"Protocol\"=\"ssh\"\r\n\"HostName\"=\"ops@10.0.0.5\"\r\n\"PortNumber\"=dword:000008ae\r\n\"PublicKeyFile\"=\"C:\\\\Users\\\\ops\\\\id.ppk\"\r\n\r\n[HKEY_CURRENT_USER\\Software\\SimonTatham\\PuTTY\\Sessions\\COM1]\r\n\"Protocol\"=\"serial\"\r\n\"HostName\"=\"COM1\"\r\n",
+        )
+        .unwrap();
+        let putty_preview = preview_connection_import(
+            ConnectionImportSource::Putty,
+            &[putty_path.display().to_string()],
+            &HashSet::new(),
+        )
+        .unwrap();
+        let [putty_draft] = putty_preview.drafts.as_slice() else {
+            panic!("expected one SSH session from putty.reg");
+        };
+        assert_eq!(putty_draft.name, "prod.eu.01");
+        assert_eq!(putty_draft.host, "10.0.0.5");
+        assert_eq!(putty_draft.username, "ops");
+        assert_eq!(putty_draft.port, 2222);
+        assert_eq!(
+            putty_draft.key_path.as_deref(),
+            Some("C:\\Users\\ops\\id.ppk")
+        );
+
+        // 5. Xshell whole-directory with nested Sessions/ tree + SSH + RDP (.xsh & .xrdp) applied to ConnectionStore.
+        let xshell_root = root.path().join("Xshell");
+        let win_dir = xshell_root.join("Sessions").join("Prod").join("Windows");
+        fs::create_dir_all(&win_dir).unwrap();
+        fs::write(
+            xshell_root.join("Sessions").join("Prod").join("web.xsh"),
+            "[CONNECTION]\nProtocol=SSH\nHost=web.prod.local\nPort=22\n[CONNECTION:AUTHENTICATION]\nUserName=ubuntu\n",
+        )
+        .unwrap();
+        fs::write(
+            win_dir.join("ad01.xsh"),
+            "[CONNECTION]\nProtocol=RDP\nHost=ad01.prod.local\nPort=3389\n[CONNECTION:AUTHENTICATION]\nUserName=AD\\admin\n",
+        )
+        .unwrap();
+        fs::write(
+            win_dir.join("sql01.xrdp"),
+            "[CONNECTION]\nHost=sql01.prod.local\nPort=3399\nUserName=sa\n",
+        )
+        .unwrap();
+        fs::write(win_dir.join("readme.txt"), "not a session").unwrap();
+
+        let xshell_preview = preview_connection_import(
+            ConnectionImportSource::Xshell,
+            &[xshell_root.display().to_string()],
+            &HashSet::new(),
+        )
+        .unwrap();
+        assert_eq!(xshell_preview.drafts.len(), 3);
+        let ad01 = xshell_preview
+            .drafts
+            .iter()
+            .find(|d| d.name == "ad01")
+            .unwrap();
+        assert_eq!(ad01.protocol, ImportedConnectionProtocol::Rdp);
+        assert_eq!(ad01.group.as_deref(), Some("Imported/Prod/Windows"));
+        assert_eq!(ad01.domain.as_deref(), Some("AD"));
+        assert_eq!(ad01.username, "admin");
+
+        let mut store = ConnectionStore::load(root.path().join("store.json")).unwrap();
+        let applied = apply_connection_import(
+            &mut store,
+            ConnectionImportApplyRequest {
+                source: ConnectionImportSource::Xshell,
+                paths: vec![xshell_root.display().to_string()],
+                selected_draft_ids: xshell_preview.drafts.iter().map(|d| d.id.clone()).collect(),
+                duplicate_strategy: ConnectionImportDuplicateStrategy::Skip,
+                target_group: None,
+                master_password: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(applied.imported, 3);
+        assert_eq!(store.connections().len(), 1);
+        assert_eq!(store.remote_desktop_profiles().len(), 2);
+        assert!(
+            store
+                .remote_desktop_profiles()
+                .iter()
+                .any(|p| p.name == "ad01" && p.group.as_deref() == Some("Imported/Prod/Windows"))
+        );
     }
 }

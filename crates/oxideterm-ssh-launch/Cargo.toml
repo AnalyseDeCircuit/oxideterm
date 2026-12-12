@@ -7,6 +7,8 @@ edition.workspace = true
 license.workspace = true
 version = "0.1.0"
 [dependencies]
+base64.workspace = true
+encoding_rs.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true

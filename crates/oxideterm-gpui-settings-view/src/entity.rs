@@ -9,9 +9,11 @@ pub use crate::SettingsNavigationDraftAction;
 use crate::{SettingsInput, SettingsKeybindingScopeFilter, SettingsSlider};
 use crate::{SettingsRouteSnapshot, SettingsRouteState};
 use gpui::{AppContext, Context, Entity, EventEmitter, KeyDownEvent, Task};
+use oxideterm_ai::AiSmartImportStage;
 use oxideterm_connections::{
     ConnectionImportDuplicateStrategy, ConnectionImportPreview, ConnectionImportSource,
     ManagedSshKeyInfo, ManagedSshKeyUsage, PrivilegePromptType, PrivilegeResponseMode,
+    StagedImportPasswords,
 };
 use oxideterm_gpui_ui::confirm::ConfirmDialogAction;
 use oxideterm_settings_model::{
@@ -245,6 +247,20 @@ pub struct SshConfigImportSnapshot {
     pub presence: oxideterm_gpui_ui::motion::ExitPresence,
 }
 
+/// Structured non-error feedback for the AI Smart Import flow.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AiSmartImportFeedback {
+    NeedsPassword {
+        file_name: String,
+        note: Option<String>,
+    },
+    UnknownFormat {
+        reason: String,
+        missing_details: Vec<String>,
+        searched_web: bool,
+    },
+}
+
 /// Read-only projection for the connection importer settings surface.
 pub struct ConnectionImportSnapshot {
     pub source: ConnectionImportSource,
@@ -253,6 +269,16 @@ pub struct ConnectionImportSnapshot {
     pub selected_draft_ids: HashSet<String>,
     pub duplicate_strategy: ConnectionImportDuplicateStrategy,
     pub status: Option<String>,
+    pub staged_password_count: usize,
+    pub ai_doc_paths: Vec<String>,
+    pub ai_docs_expanded: bool,
+    pub ai_has_pasted_text: bool,
+    pub ai_has_doc_input: bool,
+    pub ai_include_passwords: bool,
+    pub ai_allow_web_docs: bool,
+    pub ai_running: bool,
+    pub ai_stage: Option<AiSmartImportStage>,
+    pub ai_feedback: Option<AiSmartImportFeedback>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -463,6 +489,21 @@ pub struct SettingsWorkspaceEntity {
     pub connection_import_duplicate_strategy: ConnectionImportDuplicateStrategy,
     pub connection_import_target_group: String,
     pub connection_import_master_password: Zeroizing<String>,
+    pub connection_import_staged_passwords: StagedImportPasswords,
+    pub connection_import_ai_text: Zeroizing<String>,
+    pub connection_import_ai_doc_paths: Vec<String>,
+    pub connection_import_ai_doc_url: String,
+    pub connection_import_ai_doc_text: String,
+    pub connection_import_ai_docs_expanded: bool,
+    pub connection_import_ai_include_passwords: bool,
+    pub connection_import_ai_allow_web_docs: bool,
+    pub connection_import_ai_running: bool,
+    pub connection_import_ai_stage: Option<AiSmartImportStage>,
+    pub connection_import_ai_feedback: Option<AiSmartImportFeedback>,
+    pub connection_import_ai_generation: u64,
+    pub connection_import_ai_abort: Option<tokio::task::AbortHandle>,
+    pub connection_import_ai_task: Option<Task<()>>,
+    pub connection_import_ai_doc_picker_task: Option<Task<()>>,
     pub connection_import_path_picker_task: Option<Task<()>>,
     pub ssh_config_import_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub ssh_config_import_dialog_exit_task: Option<Task<()>>,
@@ -685,6 +726,21 @@ impl SettingsWorkspaceEntity {
             connection_import_duplicate_strategy: ConnectionImportDuplicateStrategy::Skip,
             connection_import_target_group: String::new(),
             connection_import_master_password: Zeroizing::new(String::new()),
+            connection_import_staged_passwords: StagedImportPasswords::default(),
+            connection_import_ai_text: Zeroizing::new(String::new()),
+            connection_import_ai_doc_paths: Vec::new(),
+            connection_import_ai_doc_url: String::new(),
+            connection_import_ai_doc_text: String::new(),
+            connection_import_ai_docs_expanded: false,
+            connection_import_ai_include_passwords: false,
+            connection_import_ai_allow_web_docs: true,
+            connection_import_ai_running: false,
+            connection_import_ai_stage: None,
+            connection_import_ai_feedback: None,
+            connection_import_ai_generation: 0,
+            connection_import_ai_abort: None,
+            connection_import_ai_task: None,
+            connection_import_ai_doc_picker_task: None,
             connection_import_path_picker_task: None,
             ssh_config_import_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             ssh_config_import_dialog_exit_task: None,
@@ -2319,6 +2375,9 @@ impl SettingsWorkspaceEntity {
             SettingsInput::ConnectionImportMasterPassword => {
                 Some(self.connection_import_master_password.as_str())
             }
+            SettingsInput::ConnectionImportAiText => Some(self.connection_import_ai_text.as_str()),
+            SettingsInput::ConnectionImportAiDocUrl => Some(&self.connection_import_ai_doc_url),
+            SettingsInput::ConnectionImportAiDocText => Some(&self.connection_import_ai_doc_text),
             SettingsInput::KnownHostsSearch => Some(&self.known_hosts.query),
             _ => None,
         }
@@ -2405,6 +2464,9 @@ impl SettingsWorkspaceEntity {
             | SettingsInput::LocalPrivilegeSecondFactorUserHint => true,
             SettingsInput::ConnectionImportTargetGroup
             | SettingsInput::ConnectionImportMasterPassword
+            | SettingsInput::ConnectionImportAiText
+            | SettingsInput::ConnectionImportAiDocUrl
+            | SettingsInput::ConnectionImportAiDocText
             | SettingsInput::KnownHostsSearch => true,
             _ => false,
         };
@@ -2719,6 +2781,11 @@ impl SettingsWorkspaceEntity {
             SettingsInput::ConnectionImportMasterPassword => {
                 Some(&mut *self.connection_import_master_password)
             }
+            SettingsInput::ConnectionImportAiText => Some(&mut *self.connection_import_ai_text),
+            SettingsInput::ConnectionImportAiDocUrl => Some(&mut self.connection_import_ai_doc_url),
+            SettingsInput::ConnectionImportAiDocText => {
+                Some(&mut self.connection_import_ai_doc_text)
+            }
             SettingsInput::KnownHostsSearch => Some(&mut self.known_hosts.query),
             _ => None,
         }
@@ -2730,6 +2797,10 @@ impl Drop for SettingsWorkspaceEntity {
         if let Some(abort) = self.network_proxy_test_abort.take() {
             abort.abort();
         }
+        if let Some(abort) = self.connection_import_ai_abort.take() {
+            abort.abort();
+        }
+        self.connection_import_staged_passwords.clear();
     }
 }
 

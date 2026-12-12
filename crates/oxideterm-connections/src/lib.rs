@@ -19,11 +19,14 @@ pub use batch::{
     BatchRowAuth, BatchRowStatus, BatchTemplate, MAX_BATCH_ROWS, ResolvedBatchRow, apply_batch,
     normalize_batch_tags, parse_batch_data, parse_batch_template, resolve_batch_rows,
 };
+pub use connection_import::ai_import::*;
 pub use connection_import::{
     ConnectionImportApplyRequest, ConnectionImportApplyResult, ConnectionImportDuplicateStrategy,
-    ConnectionImportErrorInfo, ConnectionImportPreview, ConnectionImportSource,
-    ImportedConnectionAuthType, ImportedConnectionDraft, ImportedProxyHopDraft,
-    apply_connection_import, preview_connection_import, preview_connection_import_with_password,
+    ConnectionImportError, ConnectionImportErrorInfo, ConnectionImportPreview,
+    ConnectionImportSource, ImportedConnectionAuthType, ImportedConnectionDraft,
+    ImportedConnectionProtocol, ImportedProxyHopDraft, StagedImportPasswords,
+    apply_connection_import, apply_imported_drafts, preview_connection_import,
+    preview_connection_import_with_password, refresh_preview_duplicates,
 };
 pub use connection_transport::{
     ConnectionTransport, ET_DEFAULT_PORT, ET_DEFAULT_PORT_TEXT, ET_SSH_DEFAULT_PORT_TEXT,

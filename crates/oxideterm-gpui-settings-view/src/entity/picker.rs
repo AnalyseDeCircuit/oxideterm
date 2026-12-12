@@ -152,6 +152,23 @@ impl SettingsWorkspaceEntity {
         );
     }
 
+    pub fn pick_ai_import_docs(&mut self, i18n: &I18n, cx: &mut Context<Self>) {
+        let prompt = i18n.t("settings_view.connections.importers.ai_choose_doc_files");
+        let selection = pick_paths(cx, prompt, false, true);
+        self.start_ai_import_doc_picker(
+            async move {
+                let paths = selection.await?;
+                (!paths.is_empty()).then(|| {
+                    paths
+                        .into_iter()
+                        .map(|path| path.display().to_string())
+                        .collect()
+                })
+            },
+            cx,
+        );
+    }
+
     pub fn export_ssh_config(
         &mut self,
         connections: Vec<SavedConnection>,
