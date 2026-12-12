@@ -247,7 +247,8 @@
       "ymodem_upload": "YMODEM 上传",
       "ymodem_receive": "YMODEM 接收",
       "zmodem_upload": "ZMODEM 上传",
-      "zmodem_receive": "ZMODEM 接收"
+      "zmodem_receive": "ZMODEM 接收",
+      "remote_skipped": "远端跳过了该文件（例如目标文件已存在）。"
     },
     "serial_control": {
       "serial": "串口",
@@ -713,6 +714,18 @@
       "search": "搜索",
       "image_prepare": "图片准备",
       "lines_unit": "行"
+    },
+    "drop_fallback": {
+      "confirm_title": "通过 {{command}} 上传 {{file}}？",
+      "confirm_description": "请确认当前终端处于空闲的 Shell 提示符，且没有未执行的命令。",
+      "confirm_action": "运行 {{command}} 并上传",
+      "cancel": "取消",
+      "directory_unsupported": "终端拖放备用上传仅支持文件，不支持目录。",
+      "single_file_only": "终端拖放备用上传每次仅支持拖入单个普通文件。",
+      "terminal_busy": "当前无法运行 {{command}}，请等待全屏程序、密码提示、未完成输入或进行中的传输结束。",
+      "trzsz_disabled": "使用 trzsz 拖放备用上传前，请先在终端设置中启用 trzsz 传输。",
+      "handshake_timeout": "未收到 {{command}} 的传输请求，请确认远端已安装对应工具。",
+      "write_failed": "无法向终端发送 {{command}}。"
     }
   },
   "search": {

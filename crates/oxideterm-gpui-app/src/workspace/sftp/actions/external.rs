@@ -137,19 +137,28 @@ impl WorkspaceApp {
         else {
             return;
         };
-        let Some(target_dir) = self
-            .tab_host
-            .read(cx)
-            .panes()
-            .get(&pane_id)
-            .and_then(|pane| {
-                crate::workspace::terminal_cwd::terminal_cwd_snapshot_from_pane(
-                    oxideterm_environment::CurrentDirectoryScope::ssh_node(node.0.clone()),
-                    pane.read(cx),
-                )
-                .map(|snapshot| snapshot.path().to_string())
-            })
-        else {
+        if !self.node_allows_sftp(&node) {
+            return;
+        }
+        let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() else {
+            return;
+        };
+        let Some(target_dir) = crate::workspace::terminal_cwd::terminal_cwd_snapshot_from_pane(
+            oxideterm_environment::CurrentDirectoryScope::ssh_node(node.0.clone()),
+            pane.read(cx),
+        )
+        .map(|snapshot| snapshot.path().to_string()) else {
+            let fallback = self
+                .settings_store
+                .settings()
+                .terminal
+                .terminal_drop_fallback;
+            if fallback != oxideterm_settings::TerminalDropFallback::Off {
+                pane.update(cx, |pane, cx| {
+                    pane.request_in_band_drop_upload(fallback, paths, cx);
+                });
+                return;
+            }
             self.push_sftp_toast(
                 self.i18n.t("sftp.toolbar.terminal_directory_unavailable"),
                 None,
@@ -160,9 +169,6 @@ impl WorkspaceApp {
         };
         let pending_transfers = build_sftp_pending_uploads(&paths);
         if pending_transfers.is_empty() {
-            return;
-        }
-        if !self.node_allows_sftp(&node) {
             return;
         }
         let remote_id = SftpRemoteId::Node(node);

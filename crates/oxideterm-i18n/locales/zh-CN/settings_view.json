@@ -564,6 +564,11 @@
         "max_file_count_hint": "单次传输允许的最大文件数量。",
         "max_total_bytes": "最大总字节数",
         "max_total_bytes_hint": "单次传输会话允许的累计最大传输大小（字节）。",
+        "drop_fallback": "终端拖放上传备用方式",
+        "drop_fallback_hint": "无法获取 SSH 终端当前目录时，确认后在终端中执行接收命令上传拖入的单个文件。请确保远端已安装对应工具，且终端处于空闲的 Shell 提示符。",
+        "drop_fallback_off": "关闭",
+        "drop_fallback_zmodem": "ZMODEM (rz)",
+        "drop_fallback_trzsz": "trzsz (trz)",
         "runtime_note": "启用或禁用 trzsz 会立即生效。目录和大小限制会作用于更改后开始的下一次传输。"
       },
       "smart_copy": "智能 Ctrl+C 复制",

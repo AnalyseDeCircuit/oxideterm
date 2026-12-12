@@ -1219,6 +1219,13 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     );
     sanitize_enum(
         &mut settings,
+        &["terminal", "terminalDropFallback"],
+        &["off", "zmodem", "trzsz"],
+        "off",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
         &["ai", "reasoningEffort"],
         &[
             "none", "minimal", "low", "medium", "high", "xhigh", "max", "auto",
@@ -1269,6 +1276,28 @@ mod tests {
                     .validation_warnings
                     .iter()
                     .any(|warning| warning.contains("terminal.xmodemBlockSize")),
+                warns
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_drop_fallback_accepts_known_modes_and_resets_invalid_values() {
+        for (input, expected, warns) in [
+            (json!("off"), TerminalDropFallback::Off, false),
+            (json!("zmodem"), TerminalDropFallback::Zmodem, false),
+            (json!("trzsz"), TerminalDropFallback::Trzsz, false),
+            (json!("rz"), TerminalDropFallback::Off, true),
+        ] {
+            let sanitized =
+                sanitize_settings_value(json!({"terminal":{"terminalDropFallback":input}}))
+                    .unwrap();
+            assert_eq!(sanitized.settings.terminal.terminal_drop_fallback, expected);
+            assert_eq!(
+                sanitized
+                    .validation_warnings
+                    .iter()
+                    .any(|warning| warning.contains("terminal.terminalDropFallback")),
                 warns
             );
         }

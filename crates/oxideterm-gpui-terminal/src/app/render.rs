@@ -29,10 +29,11 @@ use oxideterm_terminal::{
 };
 
 use super::{
-    BACKGROUND_IMAGE_COMPLETION_POLL_INTERVAL, ImageRenderCache, ModemProgressState,
-    SmoothScrollSnapshotCache, TerminalBleStatus, TerminalCommandNavigationDirection,
-    TerminalContextAction, TerminalContextMenu, TerminalPane, TerminalPaneEvent, TmuxPromptKind,
-    TmuxPromptState, command_mark_ui_available, reconcile_snapshot_line_ids_from_sources,
+    BACKGROUND_IMAGE_COMPLETION_POLL_INTERVAL, DropFallbackPrompt, ImageRenderCache,
+    ModemProgressState, SmoothScrollSnapshotCache, TerminalBleStatus,
+    TerminalCommandNavigationDirection, TerminalContextAction, TerminalContextMenu, TerminalPane,
+    TerminalPaneEvent, TmuxPromptKind, TmuxPromptState, command_mark_ui_available,
+    reconcile_snapshot_line_ids_from_sources,
 };
 use crate::background_cache::background_display_target;
 use crate::terminal_ui::*;
@@ -1073,6 +1074,12 @@ impl Render for TerminalPane {
                     .clone()
                     .filter(|_| self.paste_editor.is_none()),
                 |pane, prompt| pane.child(self.render_kitty_file_transmission_confirm(prompt, cx)),
+            )
+            .when_some(
+                self.drop_fallback_prompt.clone().filter(|_| {
+                    self.paste_editor.is_none() && self.kitty_file_transmission_prompt.is_none()
+                }),
+                |pane, prompt| pane.child(self.render_drop_fallback_confirm(prompt, cx)),
             )
             .when_some(self.modem_progress.clone(), |pane, transfer| {
                 pane.child(self.render_modem_progress_overlay(transfer, cx))
@@ -4151,6 +4158,43 @@ impl TerminalPane {
             }),
             cx.listener(move |this, _event, _window, cx| {
                 this.resolve_kitty_file_transmission(&prompt, true, cx);
+                cx.stop_propagation();
+            }),
+        )
+    }
+
+    fn render_drop_fallback_confirm(
+        &self,
+        prompt: DropFallbackPrompt,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let labels = &self.preferences.drop_fallback_labels;
+        let command = prompt.protocol.command_label();
+        let title = labels
+            .confirm_title
+            .replace("{{file}}", &prompt.file_name)
+            .replace("{{command}}", command);
+        let confirm_label = labels.confirm_action.replace("{{command}}", command);
+        let cancel = prompt.clone();
+        confirm_dialog(
+            &self.theme.tokens,
+            ConfirmDialogView {
+                variant: ConfirmDialogVariant::Default,
+                title: div().child(title).into_any_element(),
+                description: Some(
+                    div()
+                        .child(labels.confirm_description.clone())
+                        .into_any_element(),
+                ),
+                cancel_label: div().child(labels.cancel.clone()).into_any_element(),
+                confirm_label: div().child(confirm_label).into_any_element(),
+            },
+            cx.listener(move |this, _event, _window, cx| {
+                this.resolve_drop_fallback_prompt(&cancel, false, cx);
+                cx.stop_propagation();
+            }),
+            cx.listener(move |this, _event, _window, cx| {
+                this.resolve_drop_fallback_prompt(&prompt, true, cx);
                 cx.stop_propagation();
             }),
         )

@@ -247,7 +247,8 @@
       "ymodem_upload": "YMODEM upload",
       "ymodem_receive": "YMODEM receive",
       "zmodem_upload": "ZMODEM upload",
-      "zmodem_receive": "ZMODEM receive"
+      "zmodem_receive": "ZMODEM receive",
+      "remote_skipped": "The remote peer skipped the file (for example, it already exists)."
     },
     "serial_control": {
       "serial": "Serial",
@@ -713,6 +714,18 @@
       "search": "Search",
       "image_prepare": "Image",
       "lines_unit": "lines"
+    },
+    "drop_fallback": {
+      "confirm_title": "Upload {{file}} via {{command}}?",
+      "confirm_description": "Make sure this terminal is at an idle shell prompt with no unfinished command.",
+      "confirm_action": "Run {{command}} & upload",
+      "cancel": "Cancel",
+      "directory_unsupported": "Terminal drop fallback supports files only, not directories.",
+      "single_file_only": "Terminal drop fallback uploads one regular file at a time.",
+      "terminal_busy": "Cannot run {{command}} right now. Wait until full-screen apps, password prompts, active input, or ongoing transfers finish.",
+      "trzsz_disabled": "Enable trzsz transfer in Terminal settings before using the trzsz drop fallback.",
+      "handshake_timeout": "Did not receive a transfer request from {{command}}. Check that the remote tool is installed.",
+      "write_failed": "Could not send {{command}} to the terminal."
     }
   },
   "search": {

@@ -702,6 +702,10 @@ pub struct TerminalPane {
     modem_progress: Option<ModemProgressState>,
     modem_transfer: Option<oxideterm_modem_transfer::ModemTransfer>,
     modem_worker: Option<std::thread::JoinHandle<()>>,
+    drop_fallback_prompt: Option<DropFallbackPrompt>,
+    pending_drop_upload: Option<PendingDropUpload>,
+    drop_upload_generation: u64,
+    drop_upload_timeout_task: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -995,6 +999,7 @@ include!("app_session_log.rs");
 include!("app_command_marks.rs");
 include!("app_modem.rs");
 include!("app_trzsz.rs");
+include!("app_drop_fallback.rs");
 
 impl TerminalPane {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Result<Self> {
@@ -1657,6 +1662,10 @@ impl TerminalPane {
             modem_progress: None,
             modem_transfer: None,
             modem_worker: None,
+            drop_fallback_prompt: None,
+            pending_drop_upload: None,
+            drop_upload_generation: 0,
+            drop_upload_timeout_task: None,
             _subscriptions: vec![focus_in, focus_out, window_activation, window_visibility],
         };
         pane.sync_terminal_output_events_enabled();
@@ -2447,6 +2456,18 @@ impl TerminalPane {
                 .set_unicode_width_policy(preferences.unicode_width_policy);
         }
         if self.preferences.trzsz_policy != preferences.trzsz_policy {
+            if preferences.trzsz_policy.is_none()
+                && (self
+                    .drop_fallback_prompt
+                    .as_ref()
+                    .is_some_and(|prompt| prompt.protocol == DropUploadProtocol::Trzsz)
+                    || self
+                        .pending_drop_upload
+                        .as_ref()
+                        .is_some_and(|pending| pending.protocol == DropUploadProtocol::Trzsz))
+            {
+                self.invalidate_drop_fallback_state();
+            }
             self.terminal
                 .lock()
                 .set_trzsz_policy(preferences.trzsz_policy.clone());
@@ -2760,6 +2781,9 @@ impl TerminalPane {
     }
 
     pub fn set_ssh_reconnect_pending(&mut self, pending: bool, cx: &mut Context<Self>) {
+        if pending {
+            self.invalidate_drop_fallback_state();
+        }
         self.ssh_reconnect_state = if pending {
             SshReconnectState::WaitingForConnection
         } else {
@@ -2814,6 +2838,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         self.stop_line_paste();
+        self.invalidate_drop_fallback_state();
         if let Err(error) = self.terminal.lock().reconnect_ssh(config) {
             tracing::warn!(
                 session_kind = ?self.session_kind,
@@ -4721,6 +4746,7 @@ impl TerminalPane {
                     "terminal session restarted"
                 );
                 self.kitty_file_transmission_prompt = None;
+                self.invalidate_drop_fallback_state();
                 self.terminal_exited = false;
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.win32_pressed_keys.clear();
@@ -4750,6 +4776,7 @@ impl TerminalPane {
                     "terminal output processing failed"
                 );
                 self.kitty_file_transmission_prompt = None;
+                self.invalidate_drop_fallback_state();
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.cancel_pending_tmux_mouse();
                 self.notify_trzsz_connection_lost_if_active();
@@ -4774,6 +4801,7 @@ impl TerminalPane {
                     "terminal session startup failed"
                 );
                 self.kitty_file_transmission_prompt = None;
+                self.invalidate_drop_fallback_state();
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.command_fact_ledger.interrupt_audit_commands();
                 self.cancel_pending_tmux_mouse();
@@ -4791,6 +4819,7 @@ impl TerminalPane {
                     "terminal child process exited"
                 );
                 self.kitty_file_transmission_prompt = None;
+                self.invalidate_drop_fallback_state();
                 self.ssh_reconnect_state = SshReconnectState::Idle;
                 self.command_fact_ledger.interrupt_audit_commands();
                 self.cancel_pending_tmux_mouse();
@@ -5281,6 +5310,9 @@ impl TerminalPane {
     }
 
     fn observe_user_input(&mut self, source: &'static str, bytes: &[u8], cx: &mut Context<Self>) {
+        // Any interactive input after arming a drop upload invalidates the pending
+        // handshake so unrelated commands cannot consume stale dropped files.
+        self.invalidate_drop_fallback_state();
         // Only activity crosses into background rendering; input contents stay pane-owned.
         cx.emit(TerminalPaneEvent::InputActivity);
         let now = Instant::now();
@@ -5483,6 +5515,9 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) {
         self.marked_text = (!text.is_empty()).then(|| text.to_string());
+        if self.marked_text.is_some() {
+            self.invalidate_drop_fallback_state();
+        }
         cx.emit(TerminalPaneEvent::InputActivity);
         self.marked_text_caret_utf16 = selected_range_utf16.map(|range| range.end);
         // Composition edits are typing; keep the caret solid like other key input.
@@ -8091,6 +8126,199 @@ mod tests {
                     "{name}: stale confirmation must close"
                 );
             }
+        });
+    }
+
+    #[gpui::test]
+    fn in_band_drop_fallback_requires_confirmation_enforces_guards_and_consumes_once(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let file_a = dir.path().join("nginx.conf");
+        let file_b = dir.path().join("extra.conf");
+        let subdir = dir.path().join("conf.d");
+        std::fs::write(&file_a, b"events {}\n").unwrap();
+        std::fs::write(&file_b, b"http {}\n").unwrap();
+        std::fs::create_dir(&subdir).unwrap();
+
+        let (_, cx) = cx.add_window_view(|_window, _cx| TerminalTestRoot);
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                TerminalPane::new_recording_playback(
+                    DEFAULT_COLS,
+                    DEFAULT_ROWS,
+                    TerminalUiPreferences::default(),
+                    window,
+                    cx,
+                )
+                .expect("test terminal pane")
+            })
+        });
+        let recorded_input = |pane: &mut TerminalPane| -> String {
+            pane.recorder
+                .take()
+                .map(|recorder| {
+                    recorder
+                        .stop()
+                        .lines()
+                        .skip(1)
+                        .filter_map(|line| {
+                            let event = serde_json::from_str::<serde_json::Value>(line).ok()?;
+                            (event[1].as_str() == Some("i"))
+                                .then(|| event[2].as_str().unwrap_or_default().to_owned())
+                        })
+                        .collect::<String>()
+                })
+                .unwrap_or_default()
+        };
+        let reset_recorder = |pane: &mut TerminalPane| {
+            pane.recorder = Some(TerminalRecorder::start(
+                DEFAULT_COLS,
+                DEFAULT_ROWS,
+                TerminalRecordingOptions {
+                    capture_input: true,
+                    title: None,
+                    theme: None,
+                },
+            ));
+        };
+
+        pane.update(cx, |pane, cx| {
+            pane.session_kind = TerminalSessionKind::SshPty;
+            pane.test_accepts_input = true;
+            reset_recorder(pane);
+
+            // Reject directories, multi-file drops, and trzsz when trzsz policy is disabled.
+            pane.request_in_band_drop_upload(
+                oxideterm_settings::TerminalDropFallback::Zmodem,
+                vec![subdir.clone()],
+                cx,
+            );
+            assert!(pane.drop_fallback_prompt.is_none());
+            pane.request_in_band_drop_upload(
+                oxideterm_settings::TerminalDropFallback::Zmodem,
+                vec![file_a.clone(), file_b.clone()],
+                cx,
+            );
+            assert!(pane.drop_fallback_prompt.is_none());
+            pane.request_in_band_drop_upload(
+                oxideterm_settings::TerminalDropFallback::Trzsz,
+                vec![file_a.clone()],
+                cx,
+            );
+            assert!(pane.drop_fallback_prompt.is_none());
+
+            // Reject alternate screen and unfinished partial user input.
+            pane.terminal.lock().feed_recording_output(b"\x1b[?1049h");
+            pane.request_in_band_drop_upload(
+                oxideterm_settings::TerminalDropFallback::Zmodem,
+                vec![file_a.clone()],
+                cx,
+            );
+            assert!(pane.drop_fallback_prompt.is_none());
+            pane.terminal.lock().feed_recording_output(b"\x1b[?1049l");
+
+            pane.input_tracker.value = "rm -rf ".to_string();
+            pane.request_in_band_drop_upload(
+                oxideterm_settings::TerminalDropFallback::Zmodem,
+                vec![file_a.clone()],
+                cx,
+            );
+            assert!(pane.drop_fallback_prompt.is_none());
+            pane.input_tracker.value.clear();
+            assert_eq!(
+                recorded_input(pane),
+                "",
+                "rejected drops must not write PTY"
+            );
+
+            // Valid single file opens pane confirmation without writing rz yet.
+            reset_recorder(pane);
+            pane.request_in_band_drop_upload(
+                oxideterm_settings::TerminalDropFallback::Zmodem,
+                vec![file_a.clone()],
+                cx,
+            );
+            let prompt = pane
+                .drop_fallback_prompt
+                .clone()
+                .expect("confirmation prompt should open");
+            assert_eq!(prompt.file_name, "nginx.conf");
+            assert_eq!(
+                recorded_input(pane),
+                "",
+                "unconfirmed drop must not write PTY"
+            );
+
+            // Confirming writes exact rz\r and arms one-shot ZMODEM upload intent.
+            reset_recorder(pane);
+            pane.resolve_drop_fallback_prompt(&prompt, true, cx);
+            assert!(pane.drop_fallback_prompt.is_none());
+            assert_eq!(recorded_input(pane), "rz\r");
+
+            // Wrong direction discards pending intent and returns None.
+            assert_eq!(
+                pane.consume_pending_drop_upload_for_modem(
+                    &oxideterm_terminal::TerminalModemTransferRequest {
+                        protocol: oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
+                        direction: oxideterm_modem_transfer::ModemTransferDirection::Download,
+                    },
+                    oxideterm_audit::AuditSource::System,
+                ),
+                None
+            );
+            assert!(
+                pane.pending_drop_upload.is_none(),
+                "mismatched handshake must clear pending intent"
+            );
+
+            // Re-arm and verify matching handshake consumes the file exactly once.
+            pane.request_in_band_drop_upload(
+                oxideterm_settings::TerminalDropFallback::Zmodem,
+                vec![file_a.clone()],
+                cx,
+            );
+            let prompt = pane.drop_fallback_prompt.clone().unwrap();
+            pane.resolve_drop_fallback_prompt(&prompt, true, cx);
+            let matched = pane.consume_pending_drop_upload_for_modem(
+                &oxideterm_terminal::TerminalModemTransferRequest {
+                    protocol: oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
+                    direction: oxideterm_modem_transfer::ModemTransferDirection::Upload,
+                },
+                oxideterm_audit::AuditSource::System,
+            );
+            assert_eq!(matched, Some(file_a.clone()));
+            assert_eq!(
+                pane.consume_pending_drop_upload_for_modem(
+                    &oxideterm_terminal::TerminalModemTransferRequest {
+                        protocol: oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
+                        direction: oxideterm_modem_transfer::ModemTransferDirection::Upload,
+                    },
+                    oxideterm_audit::AuditSource::System,
+                ),
+                None
+            );
+
+            // Subsequent user input or session restart invalidates pending upload.
+            pane.request_in_band_drop_upload(
+                oxideterm_settings::TerminalDropFallback::Zmodem,
+                vec![file_a.clone()],
+                cx,
+            );
+            let prompt = pane.drop_fallback_prompt.clone().unwrap();
+            pane.resolve_drop_fallback_prompt(&prompt, true, cx);
+            pane.observe_user_input("text", b"ls\r", cx);
+            assert!(pane.pending_drop_upload.is_none());
+
+            pane.request_in_band_drop_upload(
+                oxideterm_settings::TerminalDropFallback::Zmodem,
+                vec![file_a],
+                cx,
+            );
+            let prompt = pane.drop_fallback_prompt.clone().unwrap();
+            pane.resolve_drop_fallback_prompt(&prompt, true, cx);
+            pane.handle_terminal_event(TerminalEvent::SessionRestarted, cx);
+            assert!(pane.pending_drop_upload.is_none());
         });
     }
 

@@ -564,6 +564,11 @@
         "max_file_count_hint": "Maximum number of files accepted in a single transfer.",
         "max_total_bytes": "Max Total Bytes",
         "max_total_bytes_hint": "Maximum cumulative transfer size in bytes for one transfer session.",
+        "drop_fallback": "Terminal drag-and-drop fallback",
+        "drop_fallback_hint": "When the SSH terminal working directory cannot be detected, confirm and run a receiver command in the terminal to upload a dropped file. Requires the remote tool and an idle shell prompt.",
+        "drop_fallback_off": "Off",
+        "drop_fallback_zmodem": "ZMODEM (rz)",
+        "drop_fallback_trzsz": "trzsz (trz)",
         "runtime_note": "Enabling or disabling trzsz takes effect immediately. Directory and size limits apply to the next transfer that starts after the change."
       },
       "smart_copy": "Smart Ctrl+C Copy",

@@ -12,7 +12,7 @@ use oxideterm_modem_transfer::xymodem_transfer::{
     send_ymodem_stream,
 };
 use oxideterm_modem_transfer::zmodem_transfer::{
-    ZmodemSendStreamEntry, receive_zmodem, send_zmodem_stream,
+    ZmodemSendStreamEntry, receive_zmodem, send_zmodem_stream_with_report,
 };
 use oxideterm_modem_transfer::{
     DetectedModemProtocol, ModemError, ModemTransfer, ModemTransferDirection, ModemTransferError,
@@ -51,6 +51,7 @@ pub(crate) enum ModemFailure {
     FileIo,
     FileTooLarge,
     BufferOverflow,
+    RemoteSkipped,
     WorkerStopped,
 }
 
@@ -271,8 +272,12 @@ fn run_upload(
         }
         DetectedModemProtocol::Zmodem => {
             let mut entries = open_zmodem_entries(paths, event_tx, job.payload_bytes.clone())?;
-            send_zmodem_stream(&mut job.transfer, &mut entries).map_err(worker_error)?;
-            job.completed_files = Some(paths.len() as u64);
+            let report = send_zmodem_stream_with_report(&mut job.transfer, &mut entries)
+                .map_err(worker_error)?;
+            job.completed_files = Some(report.completed_files);
+            if !report.skipped_files.is_empty() {
+                return Err(ModemWorkerError::Failed(ModemFailure::RemoteSkipped));
+            }
         }
     }
     Ok(())
@@ -900,5 +905,43 @@ mod tests {
         );
         assert!(safe_download_file_name("..").is_err());
         assert!(safe_download_file_name("/").is_err());
+    }
+
+    #[test]
+    fn zmodem_upload_remote_skip_emits_remote_skipped_failure_instead_of_completed() {
+        use oxideterm_modem_transfer::zmodem::{ZFrameType, encode_hex_header};
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("nginx.conf");
+        std::fs::write(&file_path, b"worker_processes auto;\n").unwrap();
+        let mut peer_input = encode_hex_header(ZFrameType::ZrInit, [0, 0, 0, 0x23], true);
+        peer_input.extend(encode_hex_header(ZFrameType::ZSkip, [0; 4], false));
+        peer_input.extend(encode_hex_header(ZFrameType::ZFin, [0; 4], false));
+
+        let (sender, receiver) = std::sync::mpsc::channel();
+        run_modem_worker_job(
+            ModemWorkerJob {
+                transfer: ModemTransfer::new(&peer_input),
+                request: TerminalModemTransferRequest {
+                    protocol: DetectedModemProtocol::Zmodem,
+                    direction: ModemTransferDirection::Upload,
+                },
+                selection: ModemPromptSelection::UploadFiles(vec![file_path]),
+                xmodem_block_size: Default::default(),
+                audit: None,
+                connection_lost: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                payload_bytes: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                completed_files: None,
+            },
+            sender,
+        );
+
+        let events: Vec<_> = receiver.into_iter().collect();
+        assert!(
+            matches!(
+                events.last(),
+                Some(ModemWorkerEvent::Failed(ModemFailure::RemoteSkipped))
+            ),
+            "remote ZSkip must not report Completed"
+        );
     }
 }

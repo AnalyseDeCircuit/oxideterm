@@ -156,7 +156,8 @@
       "ymodem_upload": "YMODEM 上傳",
       "ymodem_receive": "YMODEM 接收",
       "zmodem_upload": "ZMODEM 上傳",
-      "zmodem_receive": "ZMODEM 接收"
+      "zmodem_receive": "ZMODEM 接收",
+      "remote_skipped": "遠端略過了該檔案（例如目標檔案已存在）。"
     },
     "serial_control": {
       "serial": "序列埠",
@@ -713,6 +714,18 @@
       "search": "搜尋",
       "image_prepare": "圖片準備",
       "lines_unit": "行"
+    },
+    "drop_fallback": {
+      "confirm_title": "透過 {{command}} 上傳 {{file}}？",
+      "confirm_description": "請確認目前終端機處於閒置的 Shell 提示字元，且沒有未執行的命令。",
+      "confirm_action": "執行 {{command}} 並上傳",
+      "cancel": "取消",
+      "directory_unsupported": "終端機拖放備用上傳僅支援檔案，不支援目錄。",
+      "single_file_only": "終端機拖放備用上傳每次僅支援拖入單一普通檔案。",
+      "terminal_busy": "目前無法執行 {{command}}，請等待全螢幕程式、密碼提示、未完成輸入或進行中的傳輸結束。",
+      "trzsz_disabled": "使用 trzsz 拖放備用上傳前，請先在終端機設定中啟用 trzsz 傳輸。",
+      "handshake_timeout": "未收到 {{command}} 的傳輸請求，請確認遠端已安裝對應工具。",
+      "write_failed": "無法向終端機傳送 {{command}}。"
     }
   },
   "search": {

@@ -156,7 +156,8 @@
       "ymodem_upload": "YMODEM 업로드",
       "ymodem_receive": "YMODEM 수신",
       "zmodem_upload": "ZMODEM 업로드",
-      "zmodem_receive": "ZMODEM 수신"
+      "zmodem_receive": "ZMODEM 수신",
+      "remote_skipped": "원격 피어가 파일을 건너뛰었습니다(예: 파일이 이미 존재함)."
     },
     "serial_control": {
       "serial": "시리얼",
@@ -713,6 +714,18 @@
       "search": "검색",
       "image_prepare": "이미지 준비",
       "lines_unit": "줄"
+    },
+    "drop_fallback": {
+      "confirm_title": "{{command}}로 {{file}}을(를) 업로드할까요?",
+      "confirm_description": "이 터미널이 미완료 명령이 없는 유휴 셸 프롬프트인지 확인하세요.",
+      "confirm_action": "{{command}} 실행 및 업로드",
+      "cancel": "취소",
+      "directory_unsupported": "터미널 드롭 대체 업로드는 파일만 지원하며 디렉터리는 지원하지 않습니다.",
+      "single_file_only": "터미널 드롭 대체 업로드는 한 번에 일반 파일 하나만 업로드할 수 있습니다.",
+      "terminal_busy": "지금은 {{command}}를 실행할 수 없습니다. 전체 화면 앱, 비밀번호 프롬프트, 입력 중 상태 또는 진행 중인 전송이 끝날 때까지 기다려 주세요.",
+      "trzsz_disabled": "trzsz 드롭 대체 방식을 사용하려면 먼저 터미널 설정에서 trzsz 전송을 활성화하세요.",
+      "handshake_timeout": "{{command}}의 전송 요청을 받지 못했습니다. 원격에 해당 도구가 설치되어 있는지 확인하세요.",
+      "write_failed": "터미널에 {{command}}를 보낼 수 없습니다."
     }
   },
   "search": {

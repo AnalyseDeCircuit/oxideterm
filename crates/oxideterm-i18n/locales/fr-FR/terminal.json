@@ -156,7 +156,8 @@
       "ymodem_upload": "Envoi YMODEM",
       "ymodem_receive": "Réception YMODEM",
       "zmodem_upload": "Envoi ZMODEM",
-      "zmodem_receive": "Réception ZMODEM"
+      "zmodem_receive": "Réception ZMODEM",
+      "remote_skipped": "L'hôte distant a ignoré le fichier (par exemple s'il existe déjà)."
     },
     "serial_control": {
       "serial": "Série",
@@ -713,6 +714,18 @@
       "search": "Recherche",
       "image_prepare": "Images",
       "lines_unit": "lignes"
+    },
+    "drop_fallback": {
+      "confirm_title": "Téléverser {{file}} via {{command}} ?",
+      "confirm_description": "Vérifiez que le terminal affiche une invite de shell inactive sans commande inachevée.",
+      "confirm_action": "Exécuter {{command}} et téléverser",
+      "cancel": "Annuler",
+      "directory_unsupported": "Le repli de glisser-déposer du terminal prend uniquement en charge les fichiers, pas les dossiers.",
+      "single_file_only": "Le repli de glisser-déposer du terminal ne téléverse qu'un seul fichier ordinaire à la fois.",
+      "terminal_busy": "Impossible d'exécuter {{command}} maintenant. Attendez la fin des applications plein écran, invites de mot de passe, saisies actives ou transferts en cours.",
+      "trzsz_disabled": "Activez le transfert trzsz dans les paramètres du terminal avant d'utiliser ce repli.",
+      "handshake_timeout": "Aucune demande de transfert reçue de {{command}}. Vérifiez que l'outil distant est installé.",
+      "write_failed": "Impossible d'envoyer {{command}} au terminal."
     }
   },
   "search": {

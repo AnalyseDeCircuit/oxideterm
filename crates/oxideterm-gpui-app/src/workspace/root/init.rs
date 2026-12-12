@@ -1859,6 +1859,7 @@ impl WorkspaceApp {
                 file_error: self.i18n.t("terminal.modem.file_error"),
                 file_too_large: self.i18n.t("terminal.modem.file_too_large"),
                 buffer_overflow: self.i18n.t("terminal.modem.buffer_overflow"),
+                remote_skipped: self.i18n.t("terminal.modem.remote_skipped"),
                 worker_stopped: self.i18n.t("terminal.modem.worker_stopped"),
             },
             control_bar_expand_label: self.i18n.t("terminal.control_bar.show_controls"),
@@ -2017,6 +2018,18 @@ impl WorkspaceApp {
             highlight_rules: terminal_highlight_rules(terminal.effective_highlight_rules()),
             trzsz_policy,
             xmodem_block_size: terminal.xmodem_block_size,
+            drop_fallback_labels: oxideterm_gpui_terminal::TerminalDropFallbackLabels {
+                confirm_title: self.i18n.t("terminal.drop_fallback.confirm_title"),
+                confirm_description: self.i18n.t("terminal.drop_fallback.confirm_description"),
+                confirm_action: self.i18n.t("terminal.drop_fallback.confirm_action"),
+                cancel: self.i18n.t("terminal.drop_fallback.cancel"),
+                directory_unsupported: self.i18n.t("terminal.drop_fallback.directory_unsupported"),
+                single_file_only: self.i18n.t("terminal.drop_fallback.single_file_only"),
+                terminal_busy: self.i18n.t("terminal.drop_fallback.terminal_busy"),
+                trzsz_disabled: self.i18n.t("terminal.drop_fallback.trzsz_disabled"),
+                handshake_timeout: self.i18n.t("terminal.drop_fallback.handshake_timeout"),
+                write_failed: self.i18n.t("terminal.drop_fallback.write_failed"),
+            },
             theme: TerminalUiTheme::from_tokens(self.tokens),
         }
     }

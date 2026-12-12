@@ -75,6 +75,7 @@ const TERMINAL_BEHAVIOR_KEYS: &[&str] = &[
     "commandMarks",
     "highlightRules",
     "inBandTransfer",
+    "terminalDropFallback",
     "xmodemBlockSize",
     "sessionLog",
     "terminalEncoding",
@@ -599,6 +600,7 @@ mod tests {
                 "terminal": {
                     "fontSize": 18,
                     "highlightTabOnNewOutput": false,
+                    "terminalDropFallback": "zmodem",
                     "xmodemBlockSize": "1024"
                 },
                 "ai": { "enabled": true, "enabledConfirmed": true }
@@ -617,12 +619,20 @@ mod tests {
         assert_eq!(merged.terminal.font_size, current.terminal.font_size);
         assert!(!merged.terminal.highlight_tab_on_new_output);
         assert_eq!(
+            merged.terminal.terminal_drop_fallback,
+            crate::TerminalDropFallback::Zmodem
+        );
+        assert_eq!(
             merged.terminal.xmodem_block_size,
             crate::XmodemBlockSize::Bytes1024
         );
         let exported =
             export_oxide_settings_snapshot_json(&merged, Some(&selected), false).unwrap();
         let exported: Value = serde_json::from_str(&exported).unwrap();
+        assert_eq!(
+            exported["settings"]["terminal"]["terminalDropFallback"],
+            "zmodem"
+        );
         assert_eq!(exported["settings"]["terminal"]["xmodemBlockSize"], "1024");
         assert!(merged.ai.enabled);
     }

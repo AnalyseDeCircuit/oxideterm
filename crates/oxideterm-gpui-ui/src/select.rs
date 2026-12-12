@@ -168,6 +168,7 @@ pub enum SelectAnchorId {
     SettingsTerminalCursorStyle,
     SettingsTerminalBellStyle,
     SettingsRemoteShellIntegrationMode,
+    SettingsTerminalDropFallback,
     SettingsXmodemBlockSize,
     SettingsTerminalTriggerMatchMode,
     SettingsTerminalTriggerAction,
@@ -330,6 +331,7 @@ impl SelectAnchorId {
                 | Self::SettingsTerminalDeleteSequence
                 | Self::SettingsTerminalCursorStyle
                 | Self::SettingsRemoteShellIntegrationMode
+                | Self::SettingsTerminalDropFallback
                 | Self::SettingsXmodemBlockSize
                 | Self::SettingsTerminalTriggerMatchMode
                 | Self::SettingsTerminalTriggerAction

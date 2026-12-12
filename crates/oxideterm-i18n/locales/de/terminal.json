@@ -156,7 +156,8 @@
       "ymodem_upload": "YMODEM hochladen",
       "ymodem_receive": "YMODEM empfangen",
       "zmodem_upload": "ZMODEM hochladen",
-      "zmodem_receive": "ZMODEM empfangen"
+      "zmodem_receive": "ZMODEM empfangen",
+      "remote_skipped": "Die Gegenseite hat die Datei übersprungen (z. B. weil sie bereits existiert)."
     },
     "serial_control": {
       "serial": "Seriell",
@@ -713,6 +714,18 @@
       "search": "Suche",
       "image_prepare": "Bild",
       "lines_unit": "Zeilen"
+    },
+    "drop_fallback": {
+      "confirm_title": "{{file}} über {{command}} hochladen?",
+      "confirm_description": "Stellen Sie sicher, dass sich das Terminal an einem freien Shell-Prompt ohne unvollständigen Befehl befindet.",
+      "confirm_action": "{{command}} ausführen & hochladen",
+      "cancel": "Abbrechen",
+      "directory_unsupported": "Der Terminal-Drop-Fallback unterstützt nur Dateien, keine Verzeichnisse.",
+      "single_file_only": "Der Terminal-Drop-Fallback lädt jeweils nur eine reguläre Datei hoch.",
+      "terminal_busy": "{{command}} kann derzeit nicht ausgeführt werden. Warten Sie, bis Vollbildprogramme, Passwortabfragen, aktive Eingaben oder laufende Übertragungen beendet sind.",
+      "trzsz_disabled": "Aktivieren Sie die trzsz-Übertragung in den Terminaleinstellungen, bevor Sie den trzsz-Fallback verwenden.",
+      "handshake_timeout": "Keine Übertragungsanfrage von {{command}} erhalten. Prüfen Sie, ob das Remote-Tool installiert ist.",
+      "write_failed": "{{command}} konnte nicht an das Terminal gesendet werden."
     }
   },
   "search": {

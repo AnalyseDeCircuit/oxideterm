@@ -157,6 +157,33 @@ impl TerminalPane {
                 _ => {}
             }
         }
+        if let Some(prompt) = self.drop_fallback_prompt.clone()
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+        {
+            match key {
+                "enter" => {
+                    self.resolve_drop_fallback_prompt(&prompt, true, cx);
+                    return true;
+                }
+                "escape" => {
+                    self.resolve_drop_fallback_prompt(&prompt, false, cx);
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        if self.pending_drop_upload.is_some()
+            && key == "escape"
+            && !modifiers.platform
+            && !modifiers.control
+            && !modifiers.alt
+        {
+            self.invalidate_drop_fallback_state();
+            cx.notify();
+            return true;
+        }
 
         let has_privilege_prompt_inline_hint = self.privilege_prompt_inline_hint.is_some();
         let privilege_prompt_submit = privilege_prompt_enter_requests_submit(

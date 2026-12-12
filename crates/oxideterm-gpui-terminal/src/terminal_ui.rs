@@ -155,6 +155,7 @@ pub struct TerminalUiPreferences {
     pub highlight_rules: Arc<[TerminalHighlightRule]>,
     pub trzsz_policy: Option<TrzszTransferPolicy>,
     pub xmodem_block_size: oxideterm_settings::XmodemBlockSize,
+    pub drop_fallback_labels: TerminalDropFallbackLabels,
 }
 
 #[derive(Clone, Default)]
@@ -315,6 +316,7 @@ impl Default for TerminalUiPreferences {
             highlight_rules: Arc::from(Vec::<TerminalHighlightRule>::new()),
             trzsz_policy: None,
             xmodem_block_size: oxideterm_settings::XmodemBlockSize::default(),
+            drop_fallback_labels: TerminalDropFallbackLabels::default(),
         }
     }
 }
@@ -596,6 +598,7 @@ pub struct TerminalModemLabels {
     pub file_error: String,
     pub file_too_large: String,
     pub buffer_overflow: String,
+    pub remote_skipped: String,
     pub worker_stopped: String,
 }
 
@@ -618,7 +621,48 @@ impl Default for TerminalModemLabels {
             file_too_large: "The file exceeds this protocol's size limit.".to_string(),
             buffer_overflow: "The peer sent more data than the transfer buffer can hold."
                 .to_string(),
+            remote_skipped: "The remote peer skipped the file (for example, it already exists)."
+                .to_string(),
             worker_stopped: "The transfer worker stopped unexpectedly. Please retry.".to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerminalDropFallbackLabels {
+    pub confirm_title: String,
+    pub confirm_description: String,
+    pub confirm_action: String,
+    pub cancel: String,
+    pub directory_unsupported: String,
+    pub single_file_only: String,
+    pub terminal_busy: String,
+    pub trzsz_disabled: String,
+    pub handshake_timeout: String,
+    pub write_failed: String,
+}
+
+impl Default for TerminalDropFallbackLabels {
+    fn default() -> Self {
+        Self {
+            confirm_title: "Upload {{file}} via {{command}}?".to_string(),
+            confirm_description:
+                "Make sure this terminal is at an idle shell prompt with no unfinished command."
+                    .to_string(),
+            confirm_action: "Run {{command}} & upload".to_string(),
+            cancel: "Cancel".to_string(),
+            directory_unsupported:
+                "Terminal drop fallback supports files only, not directories.".to_string(),
+            single_file_only: "Terminal drop fallback uploads one regular file at a time."
+                .to_string(),
+            terminal_busy: "Cannot run {{command}} right now. Wait until full-screen apps, password prompts, active input, or ongoing transfers finish.".to_string(),
+            trzsz_disabled:
+                "Enable trzsz transfer in Terminal settings before using the trzsz drop fallback."
+                    .to_string(),
+            handshake_timeout:
+                "Did not receive a transfer request from {{command}}. Check that the remote tool is installed."
+                    .to_string(),
+            write_failed: "Could not send {{command}} to the terminal.".to_string(),
         }
     }
 }

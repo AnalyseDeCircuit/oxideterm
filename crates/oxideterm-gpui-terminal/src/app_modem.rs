@@ -9,6 +9,7 @@ impl TerminalPane {
         direction: ModemTransferDirection,
         cx: &mut Context<Self>,
     ) {
+        self.invalidate_drop_fallback_state();
         let request = TerminalModemTransferRequest {
             protocol,
             direction,
@@ -68,45 +69,63 @@ impl TerminalPane {
         self.modem_connection_lost = false;
         self.modem_audit_connection_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.modem_transfer = Some(transfer.clone());
+        let preselected_drop_path = self.consume_pending_drop_upload_for_modem(&request, source);
+        let audit_source = if preselected_drop_path.is_some() {
+            oxideterm_audit::AuditSource::User
+        } else {
+            source
+        };
+        let audit_detail = if preselected_drop_path.is_some() {
+            format!(
+                "protocol={:?}; direction={:?}; selection=drop",
+                request.protocol, request.direction
+            )
+        } else {
+            format!(
+                "protocol={:?}; direction={:?}",
+                request.protocol, request.direction
+            )
+        };
         let audit = self.terminal.lock().audit_context().map(|mut context| {
-            context.source = source;
+            context.source = audit_source;
             context.operation(
                 oxideterm_audit::AuditCategory::File,
                 "file_transfer",
-                Some(&format!(
-                    "protocol={:?}; direction={:?}",
-                    request.protocol, request.direction
-                )),
+                Some(&audit_detail),
             )
         });
         self.modem_audit_operation_id = audit
             .as_ref()
             .and_then(|operation| operation.id().map(str::to_owned));
 
-        let receiver = match request.direction {
-            ModemTransferDirection::Upload => cx.prompt_for_paths(PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: request.protocol
-                    != oxideterm_modem_transfer::DetectedModemProtocol::Xmodem,
-                prompt: Some(SharedString::from(
-                    self.preferences
-                        .trzsz_labels
-                        .select_upload_files_title
-                        .clone(),
-                )),
-            }),
-            ModemTransferDirection::Download => cx.prompt_for_paths(PathPromptOptions {
-                files: false,
-                directories: true,
-                multiple: false,
-                prompt: Some(SharedString::from(
-                    self.preferences
-                        .trzsz_labels
-                        .select_download_directory_title
-                        .clone(),
-                )),
-            }),
+        let receiver = if preselected_drop_path.is_some() {
+            None
+        } else {
+            Some(match request.direction {
+                ModemTransferDirection::Upload => cx.prompt_for_paths(PathPromptOptions {
+                    files: true,
+                    directories: false,
+                    multiple: request.protocol
+                        != oxideterm_modem_transfer::DetectedModemProtocol::Xmodem,
+                    prompt: Some(SharedString::from(
+                        self.preferences
+                            .trzsz_labels
+                            .select_upload_files_title
+                            .clone(),
+                    )),
+                }),
+                ModemTransferDirection::Download => cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some(SharedString::from(
+                        self.preferences
+                            .trzsz_labels
+                            .select_download_directory_title
+                            .clone(),
+                    )),
+                }),
+            })
         };
 
         let connection_lost = self.modem_audit_connection_lost.clone();
@@ -115,16 +134,22 @@ impl TerminalPane {
         // Both manual and detected transfers capture the setting before the worker starts.
         let xmodem_block_size = self.preferences.xmodem_block_size;
         cx.spawn(async move |weak, cx| {
-            let selection = match receiver.await {
-                Ok(Ok(Some(paths))) => match request.direction {
-                    ModemTransferDirection::Upload => ModemPromptSelection::UploadFiles(paths),
-                    ModemTransferDirection::Download => paths
-                        .into_iter()
-                        .next()
-                        .map(ModemPromptSelection::DownloadRoot)
-                        .unwrap_or(ModemPromptSelection::Cancelled),
-                },
-                _ => ModemPromptSelection::Cancelled,
+            let selection = if let Some(path) = preselected_drop_path {
+                ModemPromptSelection::UploadFiles(vec![path])
+            } else if let Some(receiver) = receiver {
+                match receiver.await {
+                    Ok(Ok(Some(paths))) => match request.direction {
+                        ModemTransferDirection::Upload => ModemPromptSelection::UploadFiles(paths),
+                        ModemTransferDirection::Download => paths
+                            .into_iter()
+                            .next()
+                            .map(ModemPromptSelection::DownloadRoot)
+                            .unwrap_or(ModemPromptSelection::Cancelled),
+                    },
+                    _ => ModemPromptSelection::Cancelled,
+                }
+            } else {
+                ModemPromptSelection::Cancelled
             };
             if matches!(&selection, ModemPromptSelection::Cancelled)
                 && !connection_lost.load(std::sync::atomic::Ordering::Acquire)
@@ -294,6 +319,7 @@ impl TerminalPane {
                         ModemFailure::FileIo => &labels.file_error,
                         ModemFailure::FileTooLarge => &labels.file_too_large,
                         ModemFailure::BufferOverflow => &labels.buffer_overflow,
+                        ModemFailure::RemoteSkipped => &labels.remote_skipped,
                         ModemFailure::WorkerStopped => &labels.worker_stopped,
                     }
                     .clone();

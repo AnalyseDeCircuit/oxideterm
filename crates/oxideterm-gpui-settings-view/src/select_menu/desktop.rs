@@ -513,6 +513,41 @@ impl SettingsSelectMenu<'_> {
                 }
                 Some(popup)
             }
+            (SettingsTab::Terminal, SettingsSelect::TerminalDropFallback) => {
+                let mut popup = select_overlay_popup(&self.tokens, width);
+                let trzsz_enabled = settings.terminal.in_band_transfer.enabled;
+                for fallback in [
+                    oxideterm_settings::TerminalDropFallback::Off,
+                    oxideterm_settings::TerminalDropFallback::Zmodem,
+                    oxideterm_settings::TerminalDropFallback::Trzsz,
+                ] {
+                    let disabled = fallback == oxideterm_settings::TerminalDropFallback::Trzsz
+                        && !trzsz_enabled;
+                    let option = select_option(
+                        &self.tokens,
+                        terminal_drop_fallback_label(fallback, &self.i18n),
+                        fallback == settings.terminal.terminal_drop_fallback,
+                    )
+                    .when(disabled, |option| option.opacity(0.5));
+                    popup = popup.child(select_option_action(
+                        option,
+                        disabled,
+                        false,
+                        self.action(move |this, _event, _window, cx| {
+                            this.send(SelectMenuRequest::Close, _window, cx);
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    settings.terminal.terminal_drop_fallback = fallback
+                                })),
+                                _window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
             (SettingsTab::Terminal, SettingsSelect::XmodemBlockSize) => {
                 let mut popup = select_overlay_popup(&self.tokens, width);
                 for size in [

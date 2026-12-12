@@ -559,6 +559,11 @@
         "max_file_count_hint": "Maximale Anzahl an Dateien, die in einer einzelnen Übertragung akzeptiert werden.",
         "max_total_bytes": "Maximale Gesamtbytes",
         "max_total_bytes_hint": "Maximale kumulative Übertragungsgröße in Byte für eine Übertragungssitzung.",
+        "drop_fallback": "Terminal-Drag-and-Drop-Fallback",
+        "drop_fallback_hint": "Wenn das aktuelle Verzeichnis des SSH-Terminals nicht erkannt werden kann, nach Bestätigung einen Empfangsbefehl im Terminal ausführen, um die abgelegte Datei hochzuladen. Erfordert das Remote-Tool und einen freien Shell-Prompt.",
+        "drop_fallback_off": "Aus",
+        "drop_fallback_zmodem": "ZMODEM (rz)",
+        "drop_fallback_trzsz": "trzsz (trz)",
         "runtime_note": "Das Aktivieren oder Deaktivieren von trzsz wird sofort wirksam. Verzeichnis- und Größenlimits gelten für die nächste Übertragung, die nach der Änderung startet."
       },
       "buffer": "Puffer",

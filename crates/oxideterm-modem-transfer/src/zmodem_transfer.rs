@@ -227,10 +227,30 @@ pub fn send_zmodem<I: ModemIo>(
     send_zmodem_stream(io, &mut stream_entries)
 }
 
+/// Outcome of a ZMODEM send stream, separating remotely skipped files from
+/// genuinely completed 0-byte uploads.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ZmodemSendReport {
+    pub bytes_sent: u64,
+    pub completed_files: u64,
+    pub skipped_files: Vec<String>,
+}
+
 pub fn send_zmodem_stream<I, R>(
     io: &mut I,
     entries: &mut [ZmodemSendStreamEntry<R>],
 ) -> Result<u64, ModemTransferError>
+where
+    I: ModemIo,
+    R: Read + Seek,
+{
+    Ok(send_zmodem_stream_with_report(io, entries)?.bytes_sent)
+}
+
+pub fn send_zmodem_stream_with_report<I, R>(
+    io: &mut I,
+    entries: &mut [ZmodemSendStreamEntry<R>],
+) -> Result<ZmodemSendReport, ModemTransferError>
 where
     I: ModemIo,
     R: Read + Seek,
@@ -240,7 +260,7 @@ where
     }
 
     let peer = wait_for_zrinit(io)?;
-    let mut total = 0u64;
+    let mut report = ZmodemSendReport::default();
 
     for entry in entries {
         let header_payload = build_zfile_header(&entry.file_name, entry.file_size);
@@ -283,12 +303,16 @@ where
                                 offset = next_offset;
                                 continue;
                             }
-                            ZmodemSendDataResult::Skip => break,
+                            ZmodemSendDataResult::Skip => {
+                                report.skipped_files.push(entry.file_name.clone());
+                                break;
+                            }
                         }
                         let followup = read_zmodem_header(io)?;
                         match followup.frame_type {
                             ZFrameType::ZrInit => {
-                                total += entry.file_size;
+                                report.bytes_sent += entry.file_size;
+                                report.completed_files += 1;
                                 break;
                             }
                             ZFrameType::ZRpos => {
@@ -299,7 +323,10 @@ where
                                 offset = next_offset;
                                 continue;
                             }
-                            ZFrameType::ZSkip => break,
+                            ZFrameType::ZSkip => {
+                                report.skipped_files.push(entry.file_name.clone());
+                                break;
+                            }
                             ZFrameType::ZAbort | ZFrameType::ZCan => {
                                 return Err(ModemTransferError::Cancelled);
                             }
@@ -308,7 +335,10 @@ where
                     }
                     break;
                 }
-                ZFrameType::ZSkip => break,
+                ZFrameType::ZSkip => {
+                    report.skipped_files.push(entry.file_name.clone());
+                    break;
+                }
                 ZFrameType::ZAbort | ZFrameType::ZCan => {
                     return Err(ModemTransferError::Cancelled);
                 }
@@ -318,7 +348,7 @@ where
     }
 
     finish_zmodem_send(io)?;
-    Ok(total)
+    Ok(report)
 }
 
 pub fn parse_zmodem_header_prefix(bytes: &[u8]) -> Result<Option<ZHeader>, ModemError> {
@@ -1246,5 +1276,67 @@ mod tests {
         let result = send_zmodem_stream(&mut io, &mut entries);
 
         assert!(matches!(result, Err(ModemTransferError::UnexpectedFrame)));
+    }
+
+    #[test]
+    fn send_zmodem_stream_with_report_distinguishes_remote_skip_from_empty_file_upload() {
+        let mut skip_input = encode_hex_header(ZFrameType::ZrInit, ZRINIT_FLAGS, true);
+        skip_input.extend(encode_hex_header(
+            ZFrameType::ZSkip,
+            position_header(0),
+            false,
+        ));
+        skip_input.extend(encode_hex_header(
+            ZFrameType::ZFin,
+            position_header(0),
+            false,
+        ));
+        let mut skip_io = MemoryModemIo::with_input(skip_input);
+        let mut skipped_entries = [ZmodemSendStreamEntry {
+            file_name: "existing.conf".to_string(),
+            file_size: 12,
+            reader: std::io::Cursor::new(b"server=prod\n".to_vec()),
+        }];
+
+        let skipped_report = send_zmodem_stream_with_report(&mut skip_io, &mut skipped_entries)
+            .expect("zmodem skip completes protocol teardown");
+        assert_eq!(
+            skipped_report,
+            ZmodemSendReport {
+                bytes_sent: 0,
+                completed_files: 0,
+                skipped_files: vec!["existing.conf".to_string()],
+            }
+        );
+
+        let mut empty_input = encode_hex_header(ZFrameType::ZrInit, ZRINIT_FLAGS, true);
+        empty_input.extend(encode_hex_header(
+            ZFrameType::ZRpos,
+            position_header(0),
+            true,
+        ));
+        empty_input.extend(encode_hex_header(ZFrameType::ZrInit, ZRINIT_FLAGS, true));
+        empty_input.extend(encode_hex_header(
+            ZFrameType::ZFin,
+            position_header(0),
+            false,
+        ));
+        let mut empty_io = MemoryModemIo::with_input(empty_input);
+        let mut empty_entries = [ZmodemSendStreamEntry {
+            file_name: "empty.conf".to_string(),
+            file_size: 0,
+            reader: std::io::Cursor::new(Vec::new()),
+        }];
+
+        let empty_report = send_zmodem_stream_with_report(&mut empty_io, &mut empty_entries)
+            .expect("0-byte file upload succeeds");
+        assert_eq!(
+            empty_report,
+            ZmodemSendReport {
+                bytes_sent: 0,
+                completed_files: 1,
+                skipped_files: Vec::new(),
+            }
+        );
     }
 }

@@ -386,6 +386,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.in_band_transfer.max_chunk_bytes",
                 "settings_view.terminal.in_band_transfer.max_file_count",
                 "settings_view.terminal.in_band_transfer.max_total_bytes",
+                "settings_view.terminal.in_band_transfer.drop_fallback",
+                "settings_view.terminal.in_band_transfer.drop_fallback_hint",
             ],
         ),
         terminal_search_entry(

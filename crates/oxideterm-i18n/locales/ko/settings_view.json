@@ -559,6 +559,11 @@
         "max_file_count_hint": "단일 전송에서 허용되는 최대 파일 수입니다.",
         "max_total_bytes": "최대 총 바이트",
         "max_total_bytes_hint": "한 번의 전송 세션에서 허용되는 누적 최대 전송 크기(바이트)입니다.",
+        "drop_fallback": "터미널 드래그 앤 드롭 대체 방식",
+        "drop_fallback_hint": "SSH 터미널의 현재 디렉터리를 감지할 수 없을 때 확인 후 터미널에서 수신 명령을 실행해 드롭한 파일을 업로드합니다. 원격 도구와 유휴 셸 프롬프트가 필요합니다.",
+        "drop_fallback_off": "끔",
+        "drop_fallback_zmodem": "ZMODEM (rz)",
+        "drop_fallback_trzsz": "trzsz (trz)",
         "runtime_note": "trzsz를 활성화하거나 비활성화하면 즉시 적용됩니다. 디렉터리 및 크기 제한은 변경 후 시작되는 다음 전송부터 적용됩니다."
       },
       "buffer": "버퍼",

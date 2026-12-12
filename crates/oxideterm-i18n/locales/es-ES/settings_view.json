@@ -559,6 +559,11 @@
         "max_file_count_hint": "Cantidad máxima de archivos aceptados en una sola transferencia.",
         "max_total_bytes": "Máximo total de bytes",
         "max_total_bytes_hint": "Tamaño acumulado máximo de transferencia en bytes para una sesión de transferencia.",
+        "drop_fallback": "Alternativa al arrastrar archivos al terminal",
+        "drop_fallback_hint": "Cuando no se pueda detectar el directorio actual del terminal SSH, confirmar y ejecutar un comando receptor en el terminal para subir el archivo arrastrado. Requiere la herramienta remota y un prompt de shell libre.",
+        "drop_fallback_off": "Desactivado",
+        "drop_fallback_zmodem": "ZMODEM (rz)",
+        "drop_fallback_trzsz": "trzsz (trz)",
         "runtime_note": "Activar o desactivar trzsz surte efecto inmediatamente. Los límites de directorios y tamaño se aplican a la siguiente transferencia que se inicie después del cambio."
       },
       "buffer": "Buffer",

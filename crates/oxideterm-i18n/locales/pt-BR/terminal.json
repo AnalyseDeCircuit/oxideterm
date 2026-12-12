@@ -156,7 +156,8 @@
       "ymodem_upload": "Enviar via YMODEM",
       "ymodem_receive": "Receber via YMODEM",
       "zmodem_upload": "Enviar via ZMODEM",
-      "zmodem_receive": "Receber via ZMODEM"
+      "zmodem_receive": "Receber via ZMODEM",
+      "remote_skipped": "O par remoto ignorou o arquivo (por exemplo, ele já existe)."
     },
     "serial_control": {
       "serial": "Serial",
@@ -713,6 +714,18 @@
       "search": "Busca",
       "image_prepare": "Imagem",
       "lines_unit": "linhas"
+    },
+    "drop_fallback": {
+      "confirm_title": "Enviar {{file}} via {{command}}?",
+      "confirm_description": "Certifique-se de que o terminal esteja em um prompt de shell ocioso sem comandos inacabados.",
+      "confirm_action": "Executar {{command}} e enviar",
+      "cancel": "Cancelar",
+      "directory_unsupported": "O fallback de arrastar e soltar no terminal suporta apenas arquivos, não diretórios.",
+      "single_file_only": "O fallback de arrastar e soltar no terminal envia apenas um arquivo comum por vez.",
+      "terminal_busy": "Não é possível executar {{command}} agora. Aguarde o término de aplicativos em tela cheia, prompts de senha, entrada ativa ou transferências em andamento.",
+      "trzsz_disabled": "Ative a transferência trzsz nas configurações do terminal antes de usar o fallback trzsz.",
+      "handshake_timeout": "Nenhuma solicitação de transferência recebida de {{command}}. Verifique se a ferramenta remota está instalada.",
+      "write_failed": "Não foi possível enviar {{command}} para o terminal."
     }
   },
   "search": {

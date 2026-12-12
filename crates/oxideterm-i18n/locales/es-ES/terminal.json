@@ -156,7 +156,8 @@
       "ymodem_upload": "Subir con YMODEM",
       "ymodem_receive": "Recibir con YMODEM",
       "zmodem_upload": "Subir con ZMODEM",
-      "zmodem_receive": "Recibir con ZMODEM"
+      "zmodem_receive": "Recibir con ZMODEM",
+      "remote_skipped": "El extremo remoto omitió el archivo (por ejemplo, ya existe)."
     },
     "serial_control": {
       "serial": "Serie",
@@ -713,6 +714,18 @@
       "search": "Búsqueda",
       "image_prepare": "Imagen",
       "lines_unit": "líneas"
+    },
+    "drop_fallback": {
+      "confirm_title": "¿Subir {{file}} mediante {{command}}?",
+      "confirm_description": "Asegúrate de que el terminal esté en un prompt de shell libre y sin ningún comando sin terminar.",
+      "confirm_action": "Ejecutar {{command}} y subir",
+      "cancel": "Cancelar",
+      "directory_unsupported": "La subida alternativa por arrastre en el terminal solo admite archivos, no directorios.",
+      "single_file_only": "La subida alternativa por arrastre en el terminal admite un solo archivo normal a la vez.",
+      "terminal_busy": "No se puede ejecutar {{command}} ahora. Espera a que terminen las aplicaciones a pantalla completa, los avisos de contraseña, la entrada activa o las transferencias en curso.",
+      "trzsz_disabled": "Activa la transferencia trzsz en los ajustes del terminal antes de usar esta alternativa.",
+      "handshake_timeout": "No se recibió una solicitud de transferencia de {{command}}. Comprueba que la herramienta remota esté instalada.",
+      "write_failed": "No se pudo enviar {{command}} al terminal."
     }
   },
   "search": {

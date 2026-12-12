@@ -17,52 +17,71 @@ impl TerminalPane {
         self.trzsz_prompt_active = true;
         self.trzsz_connection_lost = false;
         self.trzsz_audit_connection_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let preselected_drop_path = self.consume_pending_drop_upload_for_trzsz(&request);
         let audit = self.terminal.lock().audit_context().map(|mut context| {
-            context.source = oxideterm_audit::AuditSource::System;
+            context.source = if preselected_drop_path.is_some() {
+                oxideterm_audit::AuditSource::User
+            } else {
+                oxideterm_audit::AuditSource::System
+            };
+            let detail = if preselected_drop_path.is_some() {
+                format!(
+                    "protocol=trzsz; direction={:?}; selection=drop",
+                    request.direction
+                )
+            } else {
+                format!(
+                    "protocol=trzsz; direction={:?}; selection={:?}",
+                    request.direction, request.selection
+                )
+            };
             context.operation(
                 oxideterm_audit::AuditCategory::File,
                 "file_transfer",
-                Some(&format!(
-                    "protocol=trzsz; direction={:?}; selection={:?}",
-                    request.direction, request.selection
-                )),
+                Some(&detail),
             )
         });
         self.trzsz_audit_operation_id = audit
             .as_ref()
             .and_then(|operation| operation.id().map(str::to_owned));
-        self.emit_trzsz_prompt_notice(&request);
-        let receiver = match request.direction {
-            TrzszTransferDirection::Upload => {
-                let directory = request.selection == TrzszTransferSelection::Directory;
-                cx.prompt_for_paths(PathPromptOptions {
-                    files: !directory,
-                    directories: directory,
-                    multiple: true,
-                    prompt: Some(SharedString::from(if directory {
+        if preselected_drop_path.is_none() {
+            self.emit_trzsz_prompt_notice(&request);
+        }
+        let receiver = if preselected_drop_path.is_some() {
+            None
+        } else {
+            Some(match request.direction {
+                TrzszTransferDirection::Upload => {
+                    let directory = request.selection == TrzszTransferSelection::Directory;
+                    cx.prompt_for_paths(PathPromptOptions {
+                        files: !directory,
+                        directories: directory,
+                        multiple: true,
+                        prompt: Some(SharedString::from(if directory {
+                            self.preferences
+                                .trzsz_labels
+                                .select_upload_directory_title
+                                .clone()
+                        } else {
+                            self.preferences
+                                .trzsz_labels
+                                .select_upload_files_title
+                                .clone()
+                        })),
+                    })
+                }
+                TrzszTransferDirection::Download => cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some(SharedString::from(
                         self.preferences
                             .trzsz_labels
-                            .select_upload_directory_title
-                            .clone()
-                    } else {
-                        self.preferences
-                            .trzsz_labels
-                            .select_upload_files_title
-                            .clone()
-                    })),
-                })
-            }
-            TrzszTransferDirection::Download => cx.prompt_for_paths(PathPromptOptions {
-                files: false,
-                directories: true,
-                multiple: false,
-                prompt: Some(SharedString::from(
-                    self.preferences
-                        .trzsz_labels
-                        .select_download_directory_title
-                        .clone(),
-                )),
-            }),
+                            .select_download_directory_title
+                            .clone(),
+                    )),
+                }),
+            })
         };
 
         let state = self.trzsz_state.clone();
@@ -73,23 +92,31 @@ impl TerminalPane {
         let cancel_context = self.terminal.lock().audit_context();
         let audit_parent_id = self.trzsz_audit_operation_id.clone();
         cx.spawn(async move |weak, cx| {
-            let selection = match receiver.await {
-                Ok(Ok(Some(paths))) => match request.direction {
-                    TrzszTransferDirection::Upload => TrzszPromptSelection::Upload(
-                        paths
+            let selection = if let Some(path) = preselected_drop_path {
+                TrzszPromptSelection::Upload(vec![path])
+            } else if let Some(receiver) = receiver {
+                match receiver.await {
+                    Ok(Ok(Some(paths))) => match request.direction {
+                        TrzszTransferDirection::Upload => TrzszPromptSelection::Upload(
+                            paths
+                                .into_iter()
+                                .map(|path| path.to_string_lossy().to_string())
+                                .collect(),
+                        ),
+                        TrzszTransferDirection::Download => paths
                             .into_iter()
-                            .map(|path| path.to_string_lossy().to_string())
-                            .collect(),
-                    ),
-                    TrzszTransferDirection::Download => paths
-                        .into_iter()
-                        .next()
-                        .map(|path| {
-                            TrzszPromptSelection::DownloadRoot(path.to_string_lossy().to_string())
-                        })
-                        .unwrap_or(TrzszPromptSelection::Cancelled),
-                },
-                _ => TrzszPromptSelection::Cancelled,
+                            .next()
+                            .map(|path| {
+                                TrzszPromptSelection::DownloadRoot(
+                                    path.to_string_lossy().to_string(),
+                                )
+                            })
+                            .unwrap_or(TrzszPromptSelection::Cancelled),
+                    },
+                    _ => TrzszPromptSelection::Cancelled,
+                }
+            } else {
+                TrzszPromptSelection::Cancelled
             };
             if matches!(&selection, TrzszPromptSelection::Cancelled)
                 && !connection_lost.load(std::sync::atomic::Ordering::Acquire)

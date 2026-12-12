@@ -116,6 +116,7 @@ pub enum SettingsSelect {
     TerminalCursorStyle,
     TerminalBellStyle,
     RemoteShellIntegrationMode,
+    TerminalDropFallback,
     XmodemBlockSize,
     TerminalTriggerMatchMode,
     TerminalTriggerAction,

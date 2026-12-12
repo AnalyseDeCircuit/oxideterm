@@ -559,6 +559,11 @@
         "max_file_count_hint": "Số lượng tệp tối đa được chấp nhận trong một lần truyền.",
         "max_total_bytes": "Tổng số byte tối đa",
         "max_total_bytes_hint": "Tổng kích thước truyền tối đa tính theo byte cho một phiên truyền.",
+        "drop_fallback": "Dự phòng kéo thả tệp vào terminal",
+        "drop_fallback_hint": "Khi không thể phát hiện thư mục hiện tại của terminal SSH, xác nhận và chạy lệnh nhận trong terminal để tải lên tệp đã thả. Cần công cụ tương ứng trên máy chủ và dấu nhắc shell đang rảnh.",
+        "drop_fallback_off": "Tắt",
+        "drop_fallback_zmodem": "ZMODEM (rz)",
+        "drop_fallback_trzsz": "trzsz (trz)",
         "runtime_note": "Việc bật hoặc tắt trzsz có hiệu lực ngay lập tức. Giới hạn thư mục và kích thước sẽ áp dụng cho lần truyền tiếp theo bắt đầu sau thay đổi."
       },
       "buffer": "Buffer",

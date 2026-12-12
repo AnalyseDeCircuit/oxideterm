@@ -559,6 +559,11 @@
         "max_file_count_hint": "1 回の転送で受け付ける最大ファイル数です。",
         "max_total_bytes": "最大合計バイト数",
         "max_total_bytes_hint": "1 回の転送セッションで許可される累積最大転送サイズ（バイト）です。",
+        "drop_fallback": "ターミナルのドラッグ＆ドロップフォールバック",
+        "drop_fallback_hint": "SSH ターミナルの現在のディレクトリを取得できない場合、確認後にターミナルで受信コマンドを実行してドロップしたファイルをアップロードします。リモートツールとアイドル状態のシェルプロンプトが必要です。",
+        "drop_fallback_off": "オフ",
+        "drop_fallback_zmodem": "ZMODEM (rz)",
+        "drop_fallback_trzsz": "trzsz (trz)",
         "runtime_note": "trzsz の有効化または無効化は即時に反映されます。ディレクトリとサイズの制限は、変更後に開始される次回の転送から適用されます。"
       },
       "buffer": "バッファ",

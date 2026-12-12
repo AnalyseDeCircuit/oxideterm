@@ -156,7 +156,8 @@
       "ymodem_upload": "YMODEM アップロード",
       "ymodem_receive": "YMODEM 受信",
       "zmodem_upload": "ZMODEM アップロード",
-      "zmodem_receive": "ZMODEM 受信"
+      "zmodem_receive": "ZMODEM 受信",
+      "remote_skipped": "リモート側がこのファイルをスキップしました（同名ファイルが既に存在する場合など）。"
     },
     "serial_control": {
       "serial": "シリアル",
@@ -713,6 +714,18 @@
       "search": "検索",
       "image_prepare": "画像準備",
       "lines_unit": "行"
+    },
+    "drop_fallback": {
+      "confirm_title": "{{command}} で {{file}} をアップロードしますか？",
+      "confirm_description": "このターミナルが未入力のアイドルなシェルプロンプトであることを確認してください。",
+      "confirm_action": "{{command}} を実行してアップロード",
+      "cancel": "キャンセル",
+      "directory_unsupported": "ターミナルのドロップフォールバックはファイルのみ対応し、ディレクトリは非対応です。",
+      "single_file_only": "ターミナルのドロップフォールバックは一度に 1 つの通常ファイルのみアップロードできます。",
+      "terminal_busy": "現在 {{command}} を実行できません。全画面アプリ、パスワード入力、入力中、または進行中の転送が完了してから再試行してください。",
+      "trzsz_disabled": "trzsz ドロップフォールバックを使う前に、ターミナル設定で trzsz 転送を有効にしてください。",
+      "handshake_timeout": "{{command}} からの転送要求を受信できませんでした。リモートにツールがインストールされているか確認してください。",
+      "write_failed": "ターミナルに {{command}} を送信できませんでした。"
     }
   },
   "search": {

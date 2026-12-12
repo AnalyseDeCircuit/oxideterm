@@ -156,7 +156,8 @@
       "ymodem_upload": "Tải lên YMODEM",
       "ymodem_receive": "Nhận YMODEM",
       "zmodem_upload": "Tải lên ZMODEM",
-      "zmodem_receive": "Nhận ZMODEM"
+      "zmodem_receive": "Nhận ZMODEM",
+      "remote_skipped": "Phía từ xa đã bỏ qua tệp (ví dụ tệp đã tồn tại)."
     },
     "serial_control": {
       "serial": "Serial",
@@ -713,6 +714,18 @@
       "search": "Tìm kiếm",
       "image_prepare": "Ảnh",
       "lines_unit": "dòng"
+    },
+    "drop_fallback": {
+      "confirm_title": "Tải lên {{file}} qua {{command}}?",
+      "confirm_description": "Hãy đảm bảo terminal đang ở dấu nhắc shell rảnh và không có lệnh dở dang.",
+      "confirm_action": "Chạy {{command}} & tải lên",
+      "cancel": "Hủy",
+      "directory_unsupported": "Chế độ kéo thả dự phòng trên terminal chỉ hỗ trợ tệp, không hỗ trợ thư mục.",
+      "single_file_only": "Chế độ kéo thả dự phòng trên terminal chỉ tải lên từng tệp thông thường một.",
+      "terminal_busy": "Không thể chạy {{command}} lúc này. Hãy đợi ứng dụng toàn màn hình, lời nhắc mật khẩu, dữ liệu đang nhập hoặc tiến trình truyền đang chạy kết thúc.",
+      "trzsz_disabled": "Hãy bật truyền tệp trzsz trong cài đặt Terminal trước khi dùng dự phòng trzsz.",
+      "handshake_timeout": "Không nhận được yêu cầu truyền từ {{command}}. Hãy kiểm tra xem công cụ tương ứng đã được cài trên máy chủ chưa.",
+      "write_failed": "Không thể gửi {{command}} tới terminal."
     }
   },
   "search": {

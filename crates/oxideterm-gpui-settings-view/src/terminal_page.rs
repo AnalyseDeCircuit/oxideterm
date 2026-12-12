@@ -454,6 +454,18 @@ impl SettingsControls<'_> {
                         cx,
                     ),
                     self.card_separator(),
+                    self.select_setting_row(
+                        "settings_view.terminal.in_band_transfer.drop_fallback",
+                        "settings_view.terminal.in_band_transfer.drop_fallback_hint",
+                        SettingsSelect::TerminalDropFallback,
+                        terminal_drop_fallback_label(
+                            settings.terminal.terminal_drop_fallback,
+                            &self.i18n,
+                        ),
+                        self.tokens.metrics.settings_select_width,
+                        cx,
+                    ),
+                    self.card_separator(),
                     self.in_band_transfer_runtime_note(),
                 ],
             ),

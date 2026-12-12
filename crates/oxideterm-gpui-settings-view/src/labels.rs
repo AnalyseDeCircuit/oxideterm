@@ -44,6 +44,23 @@ pub fn remote_shell_integration_mode_label(
     }
 }
 
+pub fn terminal_drop_fallback_label(
+    fallback: oxideterm_settings::TerminalDropFallback,
+    i18n: &I18n,
+) -> String {
+    match fallback {
+        oxideterm_settings::TerminalDropFallback::Off => {
+            i18n.t("settings_view.terminal.in_band_transfer.drop_fallback_off")
+        }
+        oxideterm_settings::TerminalDropFallback::Zmodem => {
+            i18n.t("settings_view.terminal.in_band_transfer.drop_fallback_zmodem")
+        }
+        oxideterm_settings::TerminalDropFallback::Trzsz => {
+            i18n.t("settings_view.terminal.in_band_transfer.drop_fallback_trzsz")
+        }
+    }
+}
+
 pub fn xmodem_block_size_label(size: oxideterm_settings::XmodemBlockSize, i18n: &I18n) -> String {
     match size {
         oxideterm_settings::XmodemBlockSize::Bytes128 => {

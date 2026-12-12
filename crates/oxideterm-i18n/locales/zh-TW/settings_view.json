@@ -559,6 +559,11 @@
         "max_file_count_hint": "單次傳輸可接受的最大檔案數。",
         "max_total_bytes": "最大總位元組數",
         "max_total_bytes_hint": "單次傳輸工作階段可接受的累計最大傳輸大小（位元組）。",
+        "drop_fallback": "終端機拖放上傳備用方式",
+        "drop_fallback_hint": "無法取得 SSH 終端機目前目錄時，確認後在終端機中執行接收命令上傳拖入的單一檔案。請確認遠端已安裝對應工具，且終端機處於閒置的 Shell 提示字元。",
+        "drop_fallback_off": "關閉",
+        "drop_fallback_zmodem": "ZMODEM (rz)",
+        "drop_fallback_trzsz": "trzsz (trz)",
         "runtime_note": "啟用或停用 trzsz 會立即生效。目錄與大小限制會套用到變更後開始的下一次傳輸。"
       },
       "buffer": "緩衝區",

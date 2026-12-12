@@ -559,6 +559,11 @@
         "max_file_count_hint": "Nombre maximal de fichiers acceptés dans un seul transfert.",
         "max_total_bytes": "Nombre maximal total d'octets",
         "max_total_bytes_hint": "Taille cumulée maximale de transfert en octets pour une session de transfert.",
+        "drop_fallback": "Repli de glisser-déposer du terminal",
+        "drop_fallback_hint": "Lorsque le répertoire courant du terminal SSH est introuvable, confirmer puis exécuter une commande de réception dans le terminal pour téléverser le fichier déposé. Nécessite l'outil distant et une invite de shell inactive.",
+        "drop_fallback_off": "Désactivé",
+        "drop_fallback_zmodem": "ZMODEM (rz)",
+        "drop_fallback_trzsz": "trzsz (trz)",
         "runtime_note": "L'activation ou la désactivation de trzsz prend effet immédiatement. Les limites de répertoire et de taille s'appliquent au prochain transfert démarré après la modification."
       },
       "buffer": "Tampon",

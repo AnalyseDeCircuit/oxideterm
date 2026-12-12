@@ -156,7 +156,8 @@
       "ymodem_upload": "Carica YMODEM",
       "ymodem_receive": "Ricevi YMODEM",
       "zmodem_upload": "Carica ZMODEM",
-      "zmodem_receive": "Ricevi ZMODEM"
+      "zmodem_receive": "Ricevi ZMODEM",
+      "remote_skipped": "Il peer remoto ha ignorato il file (ad esempio perché esiste già)."
     },
     "serial_control": {
       "serial": "Seriale",
@@ -713,6 +714,18 @@
       "search": "Ricerca",
       "image_prepare": "Immagine",
       "lines_unit": "righe"
+    },
+    "drop_fallback": {
+      "confirm_title": "Caricare {{file}} tramite {{command}}?",
+      "confirm_description": "Assicurati che il terminale sia su un prompt della shell inattivo senza comandi incompleti.",
+      "confirm_action": "Esegui {{command}} e carica",
+      "cancel": "Annulla",
+      "directory_unsupported": "Il fallback di trascinamento nel terminale supporta solo file, non directory.",
+      "single_file_only": "Il fallback di trascinamento nel terminale carica un solo file normale alla volta.",
+      "terminal_busy": "Impossibile eseguire {{command}} ora. Attendi il termine di app a schermo intero, richieste password, input attivi o trasferimenti in corso.",
+      "trzsz_disabled": "Abilita il trasferimento trzsz nelle impostazioni del terminale prima di usare questo fallback.",
+      "handshake_timeout": "Nessuna richiesta di trasferimento ricevuta da {{command}}. Verifica che lo strumento remoto sia installato.",
+      "write_failed": "Impossibile inviare {{command}} al terminale."
     }
   },
   "search": {
