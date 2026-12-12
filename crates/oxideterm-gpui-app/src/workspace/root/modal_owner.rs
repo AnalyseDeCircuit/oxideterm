@@ -1805,7 +1805,7 @@ mod tests {
         assert_eq!(password.key_route("escape").dispatch_owner, Some(password));
 
         let projection = ActiveWindowModalProjection {
-            host_tools_modal: Some(connection_monitor::HostToolsWindowModalSnapshot::ServiceLogs),
+            host_tools_modal: Some(connection_monitor::HostToolsWindowModalSnapshot::ContainerText),
             host_redis_dialog: Some(HostRedisDialogKind::Delete),
             ..Default::default()
         };
