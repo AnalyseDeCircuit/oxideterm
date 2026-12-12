@@ -27,6 +27,7 @@ pub(in crate::workspace) enum WindowIntentAction {
     Quit,
     OpenNativeConnection(NativeConnectionHandoff),
     OpenExternalConnectionUri(NativeConnectionLaunch),
+    OpenOxideFile(std::path::PathBuf),
 }
 
 /// Moves a platform action into the root window adapter exactly once.
@@ -355,6 +356,9 @@ impl WorkspaceWindowIntentEntity {
                 crate::single_instance::SingleInstanceEvent::OpenExternalConnectionUri(launch) => {
                     WindowIntentAction::OpenExternalConnectionUri(launch)
                 }
+                crate::single_instance::SingleInstanceEvent::OpenOxideFile(path) => {
+                    WindowIntentAction::OpenOxideFile(path)
+                }
             };
             cx.emit(WindowIntent::new(action));
         }
@@ -468,6 +472,11 @@ impl WorkspaceApp {
                         "failed to open external connection URI"
                     );
                 }
+                window.activate_window();
+            }
+            WindowIntentAction::OpenOxideFile(path) => {
+                oxideterm_desktop_presence::show_main_window();
+                self.open_oxide_import_dialog_for_path(path, cx);
                 window.activate_window();
             }
         }

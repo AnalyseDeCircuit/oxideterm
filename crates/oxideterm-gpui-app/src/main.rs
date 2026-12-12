@@ -57,6 +57,7 @@ fn main() {
     let single_instance = single_instance::acquire_or_forward(
         native_launch_args.handoff_path.clone(),
         native_launch_args.connection_launch,
+        native_launch_args.oxide_import_path.clone(),
     )
     .unwrap_or_else(|error| {
         eprintln!("failed to initialize OxideTerm single-instance guard: {error}");
@@ -146,6 +147,11 @@ fn main() {
         }
     };
 
+    if let Some(oxide_path) = native_launch_args.oxide_import_path {
+        let _ = single_instance_rx.publish(single_instance::SingleInstanceEvent::OpenOxideFile(
+            oxide_path,
+        ));
+    }
     let application = oxideterm_gpui_platform::application().with_assets(NativeAssets);
     let url_event_receiver = single_instance_rx.clone();
     application.on_open_urls(move |urls, cx| {
@@ -154,8 +160,13 @@ fn main() {
             .unwrap_or_default();
         let default_username = whoami::username();
         let mut launches = Vec::new();
+        let mut oxide_files = Vec::new();
         for url in urls {
             let url = Zeroizing::new(url);
+            if let Some(oxide_path) = file_url_to_oxide_path(&url) {
+                oxide_files.push(oxide_path);
+                continue;
+            }
             if let Some(xshell_path) = oxideterm_ssh_launch::file_url_to_xshell_path(&url) {
                 match oxideterm_ssh_launch::parse_xshell_session_file(
                     &xshell_path,
@@ -181,20 +192,31 @@ fn main() {
             }
         }
         if cx.windows().is_empty()
-            && !launches.is_empty()
-            && let Err(error) = open_primary_window(
+            && (!launches.is_empty() || !oxide_files.is_empty())
+        {
+            let initial_launch = (!launches.is_empty()).then(|| launches.remove(0).into());
+            for oxide_path in oxide_files.drain(..) {
+                let _ = url_event_receiver.publish(
+                    single_instance::SingleInstanceEvent::OpenOxideFile(oxide_path),
+                );
+            }
+            if let Err(error) = open_primary_window(
                 cx,
-                Some(launches.remove(0).into()),
+                initial_launch,
                 desktop_presence_menu_from_settings(),
                 Some(url_event_receiver.clone()),
                 SettingsStore::load_default()
                     .map(|store| store.settings().clone())
                     .unwrap_or_default(),
-            )
-        {
-            let redacted = oxideterm_audit::redact(&format!("{error:#}"));
-            tracing::error!(error = %redacted.as_str(), "failed to open a window for connection URI");
-            return;
+            ) {
+                let redacted = oxideterm_audit::redact(&format!("{error:#}"));
+                tracing::error!(error = %redacted.as_str(), "failed to open a window for connection URI");
+                return;
+            }
+        }
+        for oxide_path in oxide_files {
+            let _ = url_event_receiver
+                .publish(single_instance::SingleInstanceEvent::OpenOxideFile(oxide_path));
         }
         for launch in launches {
             let _ = url_event_receiver
@@ -406,6 +428,7 @@ fn open_primary_window(
 struct NativeLaunchArgs {
     handoff_path: Option<PathBuf>,
     connection_launch: Option<oxideterm_ssh_launch::NativeConnectionLaunch>,
+    oxide_import_path: Option<PathBuf>,
     launch_from_file: bool,
     graphics: StartupGraphicsArgs,
     offline: bool,
@@ -420,6 +443,7 @@ fn parse_native_launch_args(
 ) -> Result<NativeLaunchArgs, String> {
     let mut handoff_path = None;
     let mut connection_launch = None;
+    let mut oxide_import_path = None;
     let mut launch_from_file = false;
     let mut graphics = StartupGraphicsArgs::default();
     let mut offline = false;
@@ -446,6 +470,10 @@ fn parse_native_launch_args(
             continue;
         }
         let candidate_path = PathBuf::from(&arg);
+        if is_oxide_bundle_path(&candidate_path) {
+            oxide_import_path = Some(candidate_path);
+            continue;
+        }
         if oxideterm_ssh_launch::is_xshell_launch_path(&candidate_path) {
             if handoff_path.is_some() || connection_launch.is_some() {
                 return Err("only one native connection launch may be supplied".to_string());
@@ -525,10 +553,26 @@ fn parse_native_launch_args(
     Ok(NativeLaunchArgs {
         handoff_path,
         connection_launch,
+        oxide_import_path,
         launch_from_file,
         graphics,
         offline,
     })
+}
+
+fn is_oxide_bundle_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("oxide"))
+}
+
+fn file_url_to_oxide_path(raw_url: &str) -> Option<PathBuf> {
+    let url = url::Url::parse(raw_url.trim()).ok()?;
+    if url.scheme() != "file" {
+        return None;
+    }
+    let path = url.to_file_path().ok()?;
+    is_oxide_bundle_path(&path).then_some(path)
 }
 
 fn parse_graphics_option<T>(

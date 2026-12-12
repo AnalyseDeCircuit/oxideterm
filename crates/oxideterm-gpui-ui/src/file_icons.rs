@@ -185,6 +185,19 @@ impl FileIcon {
     }
 }
 
+const OXIDE_FILE_ICON_ASSET: &str = "oxide-document.svg";
+const OXIDE_FILE_ICON_SVG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <path d="M8 9.2V6.5a4 4 0 0 1 8 0v2.7" fill="none" stroke="#8C99AE" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M8 9.2V6.5a4 4 0 0 1 8 0v2.7" fill="none" stroke="#C4CFDE" stroke-width="1.1" stroke-linecap="round"/>
+  <rect x="3" y="8" width="18" height="14" rx="3.2" fill="#1B2029" stroke="#5C6880" stroke-width="1.2"/>
+  <g transform="translate(12 15) scale(0.05) translate(-256 -256)" fill="#EE7929">
+    <path d="M179 188 212 154H299L275 197H235L222 210V221L179 196Z"/>
+    <path d="M312 169 332 188V307L289 282V210L283 203Z"/>
+    <path d="M332 318V326L299 359H215L243 316H276L289 303V293Z"/>
+    <path d="M179 207 222 231V304L233 315 204 351 179 326Z"/>
+  </g>
+</svg>"##;
+
 pub fn file_icon(filename: &str) -> FileIcon {
     let name = filename
         .rsplit(['/', '\\'])
@@ -193,6 +206,9 @@ pub fn file_icon(filename: &str) -> FileIcon {
         .to_lowercase();
     if let Some(plugin_icon) = lookup_plugin_file_icon(&name) {
         return plugin_icon;
+    }
+    if name.ends_with(".oxide") && name.len() > ".oxide".len() {
+        return FileIcon::new(OXIDE_FILE_ICON_ASSET, OXIDE_FILE_ICON_ASSET);
     }
     if let Ok(index) = generated::NAMES.binary_search_by_key(&name.as_str(), |(name, _)| *name) {
         return generated::NAMES[index].1.clone();
@@ -232,6 +248,9 @@ pub fn folder_icon(name: &str, expanded: bool) -> FileIcon {
 }
 
 pub fn load_asset(path: &str) -> Option<&'static [u8]> {
+    if path == OXIDE_FILE_ICON_ASSET {
+        return Some(OXIDE_FILE_ICON_SVG);
+    }
     generated::asset(path)
 }
 
@@ -375,5 +394,17 @@ mod tests {
         // Clearing plugin icons restores built-in Elixir icon.
         assert!(set_plugin_file_icons(Vec::new()));
         assert_eq!(file_icon("demo.exs"), builtin_exs);
+    }
+
+    #[test]
+    fn oxide_files_use_dedicated_oxide_document_icon() {
+        let icon = file_icon("/tmp/prod-backup.OXIDE");
+        assert_eq!(icon.path, FileIconSource::Asset(OXIDE_FILE_ICON_ASSET));
+        assert_eq!(icon.light, FileIconSource::Asset(OXIDE_FILE_ICON_ASSET));
+        assert!(load_asset(OXIDE_FILE_ICON_ASSET).is_some_and(|bytes| bytes.starts_with(b"<svg")));
+        assert_ne!(
+            file_icon(".oxide").path,
+            FileIconSource::Asset(OXIDE_FILE_ICON_ASSET)
+        );
     }
 }

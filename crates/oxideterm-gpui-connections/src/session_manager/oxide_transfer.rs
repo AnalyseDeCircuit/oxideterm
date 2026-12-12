@@ -176,6 +176,22 @@ impl SessionManagerState {
         cx.notify();
     }
 
+    pub fn show_oxide_import_dialog_for_path(
+        &mut self,
+        path: PathBuf,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.show_oxide_import_dialog(false, cx);
+        let selection = async move {
+            Some(
+                fs::read(&path)
+                    .map(|bytes| (path, Arc::<[u8]>::from(bytes)))
+                    .map_err(|error| error.to_string()),
+            )
+        };
+        self.start_import_file_picker(selection, cx);
+    }
+
     fn show_oxide_export_dialog(
         &mut self,
         dialog: OxideExportDialogState,

@@ -50,6 +50,11 @@ CLI_PACKAGE = "oxideterm-cli"
 CLI_BIN = "oxideterm"
 CONNECTION_URI_SCHEMES = ("ssh", "telnet", "mosh", "rdp", "vnc", "spice", "jms")
 SESSION_FILE_EXTENSIONS = ("xsh", "xrdp")
+OXIDE_BUNDLE_EXTENSION = "oxide"
+OXIDE_BUNDLE_MIME_TYPE = "application/x-oxideterm-bundle"
+OXIDE_BUNDLE_ICON_NAME = "application-x-oxideterm-bundle"
+OXIDE_DOCUMENT_ICNS_NAME = "oxide-document.icns"
+OXIDE_DOCUMENT_ICO_NAME = "oxide-document.ico"
 UPDATE_HELPER_PACKAGE = "oxideterm-update"
 UPDATE_HELPER_BIN = "oxideterm-update-helper"
 UPDATE_HELPER_DIR = "tools"
@@ -458,10 +463,11 @@ def copy_icon_resources(dst: Path, target: str) -> None:
                 shutil.copy2(item, variants_dst / item.name)
 
     if is_windows:
-        win_ico = src_root / "icon.ico"
-        if win_ico.is_file():
-            dst.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(win_ico, dst / win_ico.name)
+        for icon_name in ("icon.ico", OXIDE_DOCUMENT_ICO_NAME):
+            win_ico = src_root / icon_name
+            if win_ico.is_file():
+                dst.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(win_ico, dst / win_ico.name)
 
 
 def copy_runtime_resources(dst: Path, target: str) -> None:
@@ -702,10 +708,30 @@ def build_macos_info_plist(version: str, identity: ReleaseIdentity) -> dict:
         ],
         "CFBundleDocumentTypes": [
             {
+                "CFBundleTypeName": "OxideTerm Configuration Archive",
+                "CFBundleTypeRole": "Editor",
+                "LSHandlerRank": "Owner",
+                "CFBundleTypeIconFile": OXIDE_DOCUMENT_ICNS_NAME,
+                "LSItemContentTypes": [f"{identity.app_identifier}.oxide-bundle"],
+                "CFBundleTypeExtensions": [OXIDE_BUNDLE_EXTENSION],
+            },
+            {
                 "CFBundleTypeName": "Xshell Session",
                 "CFBundleTypeRole": "Viewer",
                 "LSHandlerRank": "Alternate",
                 "CFBundleTypeExtensions": list(SESSION_FILE_EXTENSIONS),
+            },
+        ],
+        "UTExportedTypeDeclarations": [
+            {
+                "UTTypeIdentifier": f"{identity.app_identifier}.oxide-bundle",
+                "UTTypeDescription": "OxideTerm Configuration Archive",
+                "UTTypeConformsTo": ["public.data"],
+                "UTTypeIconFile": OXIDE_DOCUMENT_ICNS_NAME,
+                "UTTypeTagSpecification": {
+                    "public.filename-extension": [OXIDE_BUNDLE_EXTENSION],
+                    "public.mime-type": [OXIDE_BUNDLE_MIME_TYPE],
+                },
             }
         ],
     }
@@ -1256,6 +1282,20 @@ def windows_protocol_registration_script(
                 f'  WriteRegStr HKCU "{capabilities_key}\\URLAssociations" "{scheme}" "{prog_id}"',
             ]
         )
+    oxide_prog_id = f"{identity.app_identifier}.{OXIDE_BUNDLE_EXTENSION}"
+    oxide_class_key = f"Software\\Classes\\{oxide_prog_id}"
+    oxide_icon = f"$INSTDIR\\resources\\icons\\{OXIDE_DOCUMENT_ICO_NAME},0"
+    lines.extend(
+        [
+            f'  WriteRegStr HKCU "{oxide_class_key}" "" "{identity.app_name} Configuration Archive (.{OXIDE_BUNDLE_EXTENSION})"',
+            f'  WriteRegStr HKCU "{oxide_class_key}\\DefaultIcon" "" "{oxide_icon}"',
+            rf'  WriteRegStr HKCU "{oxide_class_key}\shell\open\command" "" "$\"$INSTDIR\{binary_name}$\" $\"%1$\""',
+            f'  WriteRegStr HKCU "Software\\Classes\\.{OXIDE_BUNDLE_EXTENSION}" "" "{oxide_prog_id}"',
+            f'  WriteRegStr HKCU "Software\\Classes\\.{OXIDE_BUNDLE_EXTENSION}" "Content Type" "{OXIDE_BUNDLE_MIME_TYPE}"',
+            f'  WriteRegStr HKCU "Software\\Classes\\.{OXIDE_BUNDLE_EXTENSION}\\OpenWithProgids" "{oxide_prog_id}" ""',
+            f'  WriteRegStr HKCU "{capabilities_key}\\FileAssociations" ".{OXIDE_BUNDLE_EXTENSION}" "{oxide_prog_id}"',
+        ]
+    )
     for ext in SESSION_FILE_EXTENSIONS:
         prog_id = f"{identity.app_identifier}.{ext}"
         class_key = f"Software\\Classes\\{prog_id}"
@@ -1267,6 +1307,8 @@ def windows_protocol_registration_script(
                 f'  WriteRegStr HKCU "{capabilities_key}\\FileAssociations" ".{ext}" "{prog_id}"',
             ]
         )
+    # Notify Windows Explorer immediately so newly associated .oxide file icons appear.
+    lines.append("  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'")
     return "\n".join(lines)
 
 
@@ -1278,10 +1320,18 @@ def windows_protocol_unregistration_script(identity: ReleaseIdentity) -> str:
         lines.append(
             f'  DeleteRegKey HKCU "Software\\Classes\\{identity.app_identifier}.{scheme}"'
         )
+    oxide_prog_id = f"{identity.app_identifier}.{OXIDE_BUNDLE_EXTENSION}"
+    lines.extend(
+        [
+            f'  DeleteRegValue HKCU "Software\\Classes\\.{OXIDE_BUNDLE_EXTENSION}\\OpenWithProgids" "{oxide_prog_id}"',
+            f'  DeleteRegKey HKCU "Software\\Classes\\{oxide_prog_id}"',
+        ]
+    )
     for ext in SESSION_FILE_EXTENSIONS:
         lines.append(
             f'  DeleteRegKey HKCU "Software\\Classes\\{identity.app_identifier}.{ext}"'
         )
+    lines.append("  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'")
     return "\n".join(lines)
 
 
@@ -1520,6 +1570,9 @@ def stage_macos_app(
     shutil.copy2(binary, app_binary)
     make_executable(app_binary)
     shutil.copy2(RESOURCE_DIR / "icons" / "icon.icns", resources / "icon.icns")
+    oxide_doc_icns = RESOURCE_DIR / "icons" / OXIDE_DOCUMENT_ICNS_NAME
+    if oxide_doc_icns.is_file():
+        shutil.copy2(oxide_doc_icns, resources / OXIDE_DOCUMENT_ICNS_NAME)
     copy_runtime_resources(resources, target)
     copy_release_documents(resources / "licenses")
     write_package_version(resources / "licenses", version)
@@ -1723,7 +1776,10 @@ def write_linux_desktop_file(path: Path, identity: ReleaseIdentity, exec_value: 
                 "Categories=Development;TerminalEmulator;Network;",
                 "MimeType="
                 + ";".join(
-                    f"x-scheme-handler/{scheme}" for scheme in CONNECTION_URI_SCHEMES
+                    [
+                        *(f"x-scheme-handler/{scheme}" for scheme in CONNECTION_URI_SCHEMES),
+                        OXIDE_BUNDLE_MIME_TYPE,
+                    ]
                 )
                 + ";",
                 "StartupNotify=true",
@@ -1755,6 +1811,38 @@ def copy_linux_icons(root: Path, identity: ReleaseIdentity) -> None:
             RESOURCE_DIR / "icons" / source_name,
             icon_dir / f"{identity.linux_icon_name}.png",
         )
+    doc_icon_sources = {
+        "32x32": "oxide-document-32.png",
+        "64x64": "oxide-document-64.png",
+        "128x128": "oxide-document-128.png",
+        "256x256": "oxide-document-256.png",
+    }
+    for size, source_name in doc_icon_sources.items():
+        src = RESOURCE_DIR / "icons" / source_name
+        if src.is_file():
+            mime_icon_dir = root / "usr" / "share" / "icons" / "hicolor" / size / "mimetypes"
+            mime_icon_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, mime_icon_dir / f"{OXIDE_BUNDLE_ICON_NAME}.png")
+    mime_packages_dir = root / "usr" / "share" / "mime" / "packages"
+    mime_packages_dir.mkdir(parents=True, exist_ok=True)
+    (mime_packages_dir / f"{identity.linux_package_name}-oxide.xml").write_text(
+        "\n".join(
+            [
+                '<?xml version="1.0" encoding="UTF-8"?>',
+                '<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">',
+                f'  <mime-type type="{OXIDE_BUNDLE_MIME_TYPE}">',
+                "    <comment>OxideTerm Configuration Archive</comment>",
+                '    <comment xml:lang="zh_CN">OxideTerm 配置归档</comment>',
+                '    <comment xml:lang="zh_TW">OxideTerm 設定封存檔</comment>',
+                f'    <icon name="{OXIDE_BUNDLE_ICON_NAME}"/>',
+                f'    <glob pattern="*.{OXIDE_BUNDLE_EXTENSION}"/>',
+                "  </mime-type>",
+                "</mime-info>",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
 
 
 def linux_dynamic_libraries(binary: Path) -> dict[str, Path]:
@@ -2082,6 +2170,8 @@ cp -a \"{payload_path}/.\" %{{buildroot}}/
 /opt/{identity.linux_install_dir}
 /usr/share/applications/{identity.linux_desktop_id}.desktop
 /usr/share/icons/hicolor/*/apps/{identity.linux_icon_name}.png
+/usr/share/icons/hicolor/*/mimetypes/{OXIDE_BUNDLE_ICON_NAME}.png
+/usr/share/mime/packages/{identity.linux_package_name}-oxide.xml
 /usr/share/doc/{identity.linux_package_name}
 """
     spec_path = top_dir / "SPECS" / f"{identity.linux_package_name}.spec"

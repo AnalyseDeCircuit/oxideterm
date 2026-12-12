@@ -69,6 +69,7 @@ pub(crate) enum SingleInstanceEvent {
     ShowMainWindow,
     OpenNativeConnection(NativeConnectionHandoff),
     OpenExternalConnectionUri(NativeConnectionLaunch),
+    OpenOxideFile(PathBuf),
 }
 
 pub(crate) struct SingleInstanceGuard {
@@ -101,6 +102,8 @@ struct InstanceRequest {
     connection_launch_file: Option<PathBuf>,
     #[serde(default)]
     connection_launch: Option<NativeConnectionLaunch>,
+    #[serde(default)]
+    oxide_import_path: Option<PathBuf>,
 }
 
 #[derive(Serialize)]
@@ -108,6 +111,7 @@ struct InstanceRequestWire<'a> {
     token: &'a str,
     connection_launch_file: Option<&'a Path>,
     connection_launch: Option<&'a NativeConnectionLaunch>,
+    oxide_import_path: Option<&'a Path>,
 }
 
 #[derive(Deserialize, Eq, PartialEq)]
@@ -172,6 +176,7 @@ pub(crate) fn single_instance_runtime_paths_for_data_dir(data_dir: &Path) -> [Pa
 pub(crate) fn acquire_or_forward(
     connection_launch_path: Option<PathBuf>,
     connection_launch: Option<NativeConnectionLaunch>,
+    oxide_import_path: Option<PathBuf>,
 ) -> Result<SingleInstanceOutcome> {
     let settings_path = oxideterm_settings::default_settings_path();
     let data_dir = settings_path
@@ -182,6 +187,7 @@ pub(crate) fn acquire_or_forward(
         InstancePaths::for_data_dir(data_dir, current_instance_scope()),
         connection_launch_path,
         connection_launch,
+        oxide_import_path,
     )
 }
 
@@ -189,6 +195,7 @@ fn acquire_or_forward_with_paths(
     paths: InstancePaths,
     connection_launch_path: Option<PathBuf>,
     connection_launch: Option<NativeConnectionLaunch>,
+    oxide_import_path: Option<PathBuf>,
 ) -> Result<SingleInstanceOutcome> {
     let data_dir = paths
         .lock_path
@@ -218,13 +225,18 @@ fn acquire_or_forward_with_paths(
         Ok(()) => start_primary(lock_file, paths, connection_launch),
         // Windows reports ERROR_LOCK_VIOLATION, which is not mapped to WouldBlock.
         Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
-            forward_to_primary(&paths.state_path, connection_launch_path, connection_launch)
-                .with_context(|| {
-                    format!(
-                        "failed to forward launch request through {}",
-                        paths.state_path.display()
-                    )
-                })?;
+            forward_to_primary(
+                &paths.state_path,
+                connection_launch_path,
+                connection_launch,
+                oxide_import_path,
+            )
+            .with_context(|| {
+                format!(
+                    "failed to forward launch request through {}",
+                    paths.state_path.display()
+                )
+            })?;
             Ok(SingleInstanceOutcome::Forwarded)
         }
         Err(error) => Err(error).with_context(|| {
@@ -291,6 +303,7 @@ fn forward_to_primary(
     state_path: &Path,
     connection_launch_path: Option<PathBuf>,
     connection_launch: Option<NativeConnectionLaunch>,
+    oxide_import_path: Option<PathBuf>,
 ) -> Result<()> {
     let mut last_error = None;
     for _ in 0..FORWARD_RETRY_COUNT {
@@ -299,6 +312,7 @@ fn forward_to_primary(
                 &state,
                 connection_launch_path.as_deref(),
                 connection_launch.as_ref(),
+                oxide_import_path.as_deref(),
             )
         }) {
             Ok(()) => return Ok(()),
@@ -327,6 +341,7 @@ fn send_instance_request(
     state: &InstanceState,
     connection_launch_path: Option<&Path>,
     connection_launch: Option<&NativeConnectionLaunch>,
+    oxide_import_path: Option<&Path>,
 ) -> Result<()> {
     let mut stream = TcpStream::connect(("127.0.0.1", state.port))
         .context("failed to connect to existing OxideTerm instance")?;
@@ -334,6 +349,7 @@ fn send_instance_request(
         token: state.token.expose_secret(),
         connection_launch_file: connection_launch_path,
         connection_launch,
+        oxide_import_path,
     };
     let bytes =
         Zeroizing::new(serde_json::to_vec(&request).context("failed to encode launch request")?);
@@ -409,6 +425,10 @@ fn events_from_stream(
             events.push(SingleInstanceEvent::OpenExternalConnectionUri(launch));
         }
     }
+    if let Some(oxide_path) = request.oxide_import_path {
+        events.push(SingleInstanceEvent::ShowMainWindow);
+        events.push(SingleInstanceEvent::OpenOxideFile(oxide_path));
+    }
     if events.is_empty() {
         events.push(SingleInstanceEvent::ShowMainWindow);
     }
@@ -466,12 +486,12 @@ mod tests {
                     _guard: guard,
                     receiver,
                     ..
-                } = acquire_or_forward_with_paths(paths.clone(), None, None).unwrap()
+                } = acquire_or_forward_with_paths(paths.clone(), None, None, None).unwrap()
                 else {
                     panic!("primary")
                 };
                 assert!(matches!(
-                    acquire_or_forward_with_paths(paths, None, Some(launch)).unwrap(),
+                    acquire_or_forward_with_paths(paths, None, Some(launch), None).unwrap(),
                     SingleInstanceOutcome::Forwarded
                 ));
                 let receiver = receiver.lock().unwrap();
@@ -490,7 +510,7 @@ mod tests {
                     _guard: guard,
                     startup_launch: Some(launch),
                     ..
-                } = acquire_or_forward_with_paths(paths, None, Some(launch)).unwrap()
+                } = acquire_or_forward_with_paths(paths, None, Some(launch), None).unwrap()
                 else {
                     panic!("startup launch")
                 };
@@ -547,13 +567,13 @@ mod tests {
             _guard: guard,
             receiver,
             ..
-        } = acquire_or_forward_with_paths(paths.clone(), None, None).unwrap()
+        } = acquire_or_forward_with_paths(paths.clone(), None, None, None).unwrap()
         else {
             panic!("first launch should become the primary instance");
         };
         let workspace_receiver = receiver.clone();
         drop(workspace_receiver);
-        let forwarded = acquire_or_forward_with_paths(paths, None, None).unwrap();
+        let forwarded = acquire_or_forward_with_paths(paths, None, None, None).unwrap();
         assert!(matches!(forwarded, SingleInstanceOutcome::Forwarded));
 
         assert!(matches!(
@@ -580,7 +600,7 @@ mod tests {
             _guard: guard,
             receiver,
             ..
-        } = acquire_or_forward_with_paths(paths.clone(), None, None).unwrap()
+        } = acquire_or_forward_with_paths(paths.clone(), None, None, None).unwrap()
         else {
             panic!("first launch should become the primary instance");
         };
@@ -590,7 +610,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            acquire_or_forward_with_paths(paths, None, Some(launch)).unwrap(),
+            acquire_or_forward_with_paths(paths, None, Some(launch), None).unwrap(),
             SingleInstanceOutcome::Forwarded
         ));
 
@@ -621,9 +641,9 @@ mod tests {
             // Synthetic credentials exercise the secret-bearing CLI handoff without a network.
             fs::write(&request_path, br#"{"kind":"ssh","username":"cli-user","host":"example.test","port":2222,"password":"handoff-test"}"#).unwrap();
             let primary = if already_running {
-                acquire_or_forward_with_paths(paths.clone(), None, None).unwrap()
+                acquire_or_forward_with_paths(paths.clone(), None, None, None).unwrap()
             } else {
-                acquire_or_forward_with_paths(paths.clone(), Some(request_path.clone()), None)
+                acquire_or_forward_with_paths(paths.clone(), Some(request_path.clone()), None, None)
                     .unwrap()
             };
             let SingleInstanceOutcome::Primary {
@@ -636,7 +656,8 @@ mod tests {
             };
             let launch = if already_running {
                 assert!(matches!(
-                    acquire_or_forward_with_paths(paths, Some(request_path.clone()), None).unwrap(),
+                    acquire_or_forward_with_paths(paths, Some(request_path.clone()), None, None)
+                        .unwrap(),
                     SingleInstanceOutcome::Forwarded
                 ));
                 let receiver = receiver.lock().unwrap();
