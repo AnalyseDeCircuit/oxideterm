@@ -302,6 +302,10 @@
       "player_empty": "No playback output yet"
     },
     "session_log": {
+      "select_directory": "Select session log folder",
+      "directory_prompt_title": "Confirm log save location",
+      "remember_directory": "Remember this location and don’t ask again",
+      "remember_failed": "Could not remember the log save location",
       "title": "Session log",
       "started": "Session logging started",
       "start_failed": "Could not start session logging",

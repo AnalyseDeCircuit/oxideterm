@@ -211,6 +211,10 @@
       "player_empty": "No playback output yet"
     },
     "session_log": {
+      "select_directory": "Chọn thư mục nhật ký phiên",
+      "directory_prompt_title": "Xác nhận nơi lưu nhật ký",
+      "remember_directory": "Ghi nhớ vị trí này và không hỏi lại",
+      "remember_failed": "Không thể ghi nhớ nơi lưu nhật ký",
       "title": "Nhật ký phiên",
       "started": "Đã bắt đầu nhật ký phiên",
       "start_failed": "Không thể bắt đầu nhật ký phiên",

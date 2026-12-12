@@ -211,6 +211,10 @@
       "player_empty": "No playback output yet"
     },
     "session_log": {
+      "select_directory": "セッションログのフォルダーを選択",
+      "directory_prompt_title": "ログの保存先を確認",
+      "remember_directory": "この場所を記憶して次回から確認しない",
+      "remember_failed": "ログの保存先を記憶できませんでした",
       "title": "セッションログ",
       "started": "セッションログを開始しました",
       "start_failed": "セッションログを開始できませんでした",

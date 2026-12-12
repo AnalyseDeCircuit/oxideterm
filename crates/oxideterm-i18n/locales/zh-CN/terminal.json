@@ -302,6 +302,10 @@
       "player_empty": "暂无回放输出"
     },
     "session_log": {
+      "select_directory": "选择会话日志文件夹",
+      "directory_prompt_title": "确认日志保存位置",
+      "remember_directory": "记住此位置，不再提示",
+      "remember_failed": "无法记住日志保存位置",
       "title": "会话日志",
       "started": "会话日志已开始",
       "start_failed": "无法开始会话日志",

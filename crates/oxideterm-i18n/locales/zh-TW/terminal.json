@@ -211,6 +211,10 @@
       "player_empty": "尚無回放輸出"
     },
     "session_log": {
+      "select_directory": "選擇工作階段日誌資料夾",
+      "directory_prompt_title": "確認日誌儲存位置",
+      "remember_directory": "記住此位置，不再提示",
+      "remember_failed": "無法記住日誌儲存位置",
       "title": "工作階段日誌",
       "started": "工作階段日誌已開始",
       "start_failed": "無法開始工作階段日誌",

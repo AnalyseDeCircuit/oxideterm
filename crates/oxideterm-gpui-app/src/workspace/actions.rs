@@ -3285,13 +3285,170 @@ impl WorkspaceApp {
             .is_some_and(|pane| pane.read(cx).session_log_available())
     }
 
-    pub(super) fn start_active_terminal_session_log(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn start_active_terminal_session_log(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.dismiss_terminal_recording_menu();
-        let Some(pane) = self.active_pane(cx) else {
+        let Some(pane_id) = self.active_pane_id(cx) else {
             return;
         };
-        let result = pane.update(cx, |pane, cx| pane.start_session_log(cx));
-        let (title_key, variant) = if result.is_ok() {
+        let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() else {
+            return;
+        };
+        if !self
+            .settings_store
+            .settings()
+            .terminal
+            .session_log
+            .ask_directory
+        {
+            self.start_terminal_session_log_on_pane(&pane, None, cx);
+            return;
+        }
+        if !pane.update(cx, |pane, _| pane.begin_session_log_selection()) {
+            return;
+        }
+        let source_session = Arc::downgrade(&pane.read(cx).shared_session());
+        let weak_pane = pane.downgrade();
+        let window_handle = window.window_handle();
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(self.i18n.t("terminal.session_log.select_directory").into()),
+        });
+        cx.spawn(async move |workspace, cx| {
+            let outcome = async {
+                let directory = match selection.await {
+                    Ok(Ok(Some(paths))) => paths.into_iter().next()?,
+                    Ok(Ok(None)) => return None,
+                    Ok(Err(_)) | Err(_) => {
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.notify_session_log_start(false, cx);
+                        });
+                        return None;
+                    }
+                };
+                let prompt = window_handle
+                    .update(cx, |_, window, cx| {
+                        // Another prompt may have opened while the native picker was pending.
+                        if window.has_pending_prompt() {
+                            return None;
+                        }
+                        workspace
+                            .update(cx, |this, cx| {
+                                let pane = weak_pane.upgrade()?;
+                                let current = this.tab_host.read(cx).panes().get(&pane_id)?.clone();
+                                let source = source_session.upgrade()?;
+                                if current != pane
+                                    || !Arc::ptr_eq(&source, &pane.read(cx).shared_session())
+                                    || !pane.read(cx).session_log_available()
+                                    || pane.read(cx).session_log_status().state
+                                        != TerminalSessionLogState::Idle
+                                {
+                                    return None;
+                                }
+                                Some(oxideterm_gpui_terminal::prompt_session_log_directory(
+                                    this.tokens,
+                                    oxideterm_gpui_terminal::SessionLogDirectoryPrompt {
+                                        title: this
+                                            .i18n
+                                            .t("terminal.session_log.directory_prompt_title"),
+                                        directory: directory.to_string_lossy().to_string(),
+                                        remember: this
+                                            .i18n
+                                            .t("terminal.session_log.remember_directory"),
+                                        cancel: this.i18n.t("common.actions.cancel"),
+                                        confirm: this.i18n.t("common.actions.confirm"),
+                                    },
+                                    window,
+                                    cx,
+                                ))
+                            })
+                            .ok()
+                            .flatten()
+                    })
+                    .ok()
+                    .flatten()?;
+                let remember = prompt.await?;
+                Some((directory, remember))
+            }
+            .await;
+            let _ = workspace.update(cx, |this, cx| {
+                let Some(pane) = weak_pane.upgrade() else {
+                    return;
+                };
+                pane.update(cx, |pane, _| pane.end_session_log_selection());
+                let Some((directory, remember)) = outcome else {
+                    return;
+                };
+                let Some(current) = this.tab_host.read(cx).panes().get(&pane_id).cloned() else {
+                    return;
+                };
+                let Some(source) = source_session.upgrade() else {
+                    return;
+                };
+                if current != pane
+                    || !Arc::ptr_eq(&source, &pane.read(cx).shared_session())
+                    || !pane.read(cx).session_log_available()
+                    || pane.read(cx).session_log_status().state != TerminalSessionLogState::Idle
+                {
+                    return;
+                }
+                if !this.start_terminal_session_log_on_pane(&pane, Some(directory.clone()), cx) {
+                    return;
+                }
+                if remember {
+                    let previous = this.settings_store.settings().clone();
+                    let saved = directory.to_str().is_some_and(|path| {
+                        let settings = &mut this.settings_store.settings_mut().terminal.session_log;
+                        settings.directory = Some(path.to_owned());
+                        settings.ask_directory = false;
+                        settings.directory_cleanup_safe = false;
+                        this.settings_store.save().is_ok()
+                    });
+                    if saved {
+                        let settings = this.settings_store.settings().clone();
+                        this.apply_loaded_settings_to_runtime(&previous, &settings, cx);
+                        this.settings_workspace
+                            .update(cx, |state, _| state.acknowledge_external_store_state());
+                    } else {
+                        *this.settings_store.settings_mut() = previous;
+                        this.push_workspace_notice(
+                            TerminalNotice {
+                                title: this.i18n.t("terminal.session_log.remember_failed"),
+                                description: None,
+                                status_text: None,
+                                progress: None,
+                                variant: TerminalNoticeVariant::Error,
+                            },
+                            cx,
+                        );
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn start_terminal_session_log_on_pane(
+        &mut self,
+        pane: &gpui::Entity<TerminalPane>,
+        directory: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let result = pane.update(cx, |pane, cx| {
+            pane.start_session_log_in_directory(directory, cx)
+        });
+        let started = result.is_ok();
+        self.notify_session_log_start(started, cx);
+        started
+    }
+
+    fn notify_session_log_start(&self, started: bool, cx: &mut Context<Self>) {
+        let (title_key, variant) = if started {
             (
                 "terminal.session_log.started",
                 TerminalNoticeVariant::Success,

@@ -65,7 +65,7 @@ pub use checkbox::{CheckboxOptions, CheckboxState, checkbox, checkbox_with, chec
 pub use command_panel::{CommandPanelOptions, command_panel, command_panel_body};
 pub use confirm::{
     ConfirmDialogAction, ConfirmDialogVariant, ConfirmDialogView, confirm_dialog,
-    confirm_dialog_with_focus,
+    confirm_dialog_with_focus, confirm_dialog_with_focus_motion,
 };
 pub use entity_row::{EntityListRowDensity, EntityListRowOptions, entity_list_row};
 pub use form_field::form_field;

@@ -798,7 +798,7 @@ impl WorkspaceApp {
                     false,
                     ContextMenuActionableStyle::default(),
                     |this| this.terminal_recording_menu_open = false,
-                    |this, _event, _window, cx| this.start_active_terminal_session_log(cx),
+                    |this, _event, window, cx| this.start_active_terminal_session_log(window, cx),
                     cx,
                 ))
             }

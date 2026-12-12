@@ -73,13 +73,16 @@ impl WorkspaceApp {
             settings.terminal.session_log.directory.as_deref(),
         );
         let session_log_retention_days = settings.terminal.session_log.retention_days.max(0) as u64;
-        cx.background_executor()
-            .spawn(async move {
-                // Cleanup is one-shot and non-fatal; it never owns or observes a terminal connection.
-                let _ =
-                    prune_terminal_session_logs(&session_log_directory, session_log_retention_days);
-            })
-            .detach();
+        if settings.terminal.session_log.directory_cleanup_safe {
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = prune_terminal_session_logs(
+                        &session_log_directory,
+                        session_log_retention_days,
+                    );
+                })
+                .detach();
+        }
         oxideterm_network_proxy::install_application_proxy_policy_from_settings(
             &settings,
             &connection_store,
@@ -1916,6 +1919,7 @@ impl WorkspaceApp {
                 directory_template: session_log_settings.directory_template.clone(),
                 include_control_sequences: session_log_settings.include_control_sequences,
                 retention_days: session_log_settings.retention_days.max(0) as u64,
+                allow_retention_cleanup: session_log_settings.directory_cleanup_safe,
                 // Zero is the explicit unlimited setting; positive values keep a byte boundary.
                 max_file_bytes: u64::try_from(session_log_settings.max_file_size_mib)
                     .ok()
