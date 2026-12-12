@@ -14,8 +14,8 @@ fn quick_command_description_edit_previews_persists_and_skips_unchanged() {
     // Use portable mode so CLI startup does not provision a system keychain entry.
     fs::hard_link(binary, &isolated_binary).unwrap();
     fs::write(config.path().join(PORTABLE_MARKER_FILENAME), b"").unwrap();
-    let run = |args: &[&str]| -> Value {
-        let output = Command::new(&isolated_binary)
+    let invoke = |args: &[&str]| {
+        Command::new(&isolated_binary)
             .env_remove("APPIMAGE")
             .env_remove("OXIDETERM_VAULT_PASSWORD")
             .arg("--config-dir")
@@ -24,7 +24,10 @@ fn quick_command_description_edit_previews_persists_and_skips_unchanged() {
             .args(args)
             .arg("--json")
             .output()
-            .unwrap();
+            .unwrap()
+    };
+    let run = |args: &[&str]| -> Value {
+        let output = invoke(args);
         assert!(output.status.success(), "{args:?}: {output:?}");
         let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(envelope["ok"], true);
@@ -39,6 +42,8 @@ fn quick_command_description_edit_previews_persists_and_skips_unchanged() {
         "uptime",
         "--description",
         "old",
+        "--protocol",
+        "ssh",
         "--yes",
     ]);
     let preview = run(&["edit", "DemoUptime", "--description", "new", "--dry-run"]);
@@ -57,10 +62,31 @@ fn quick_command_description_edit_previews_persists_and_skips_unchanged() {
     let saved = run(&["show", "DemoUptime"]);
     assert_eq!(saved["command"]["description"], "new");
 
-    for description in ["new", " new "] {
-        let unchanged = run(&["edit", "DemoUptime", "--description", description, "--yes"]);
+    let equivalent_edits: &[&[&str]] = &[
+        &["edit", "DemoUptime", "--description", "new", "--yes"],
+        &["edit", "DemoUptime", "--description", " new ", "--yes"],
+        &[
+            "edit",
+            "DemoUptime",
+            "--protocol",
+            "ssh",
+            "--protocol",
+            "ssh",
+            "--yes",
+        ],
+    ];
+    for args in equivalent_edits {
+        let unchanged = run(args);
         assert_eq!(unchanged["applied"], false);
         assert_eq!(unchanged["changes"], json!([]));
         assert_eq!(run(&["show", "DemoUptime"])["command"], saved["command"]);
+    }
+
+    let too_long = "x".repeat(1025);
+    for mode in ["--dry-run", "--yes"] {
+        let output = invoke(&["edit", "DemoUptime", "--description", &too_long, mode]);
+        assert!(!output.status.success());
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["error"]["code"], "quick_commands_write_failed");
     }
 }

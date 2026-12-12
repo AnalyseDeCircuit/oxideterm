@@ -165,14 +165,14 @@ fn create(args: QuickCommandCreateArgs) -> CliResult<i32> {
 
 fn edit(args: QuickCommandEditArgs) -> CliResult<i32> {
     let mut snapshot = read_snapshot(args.write.json)?;
-    let command = find_command_mut(&mut snapshot.commands, &args.query).ok_or_else(|| {
+    let stored = find_command_mut(&mut snapshot.commands, &args.query).ok_or_else(|| {
         CliError::new(
             "quick_command_not_found",
             format!("Quick Command '{}' was not found", args.query),
             args.write.json,
         )
     })?;
-    let before = command.clone();
+    let mut command = stored.clone();
     if let Some(name) = args.name {
         command.name = name;
     }
@@ -185,8 +185,7 @@ fn edit(args: QuickCommandEditArgs) -> CliResult<i32> {
     if args.clear_description {
         command.description = None;
     } else if let Some(description) = args.description {
-        let description = description.trim();
-        command.description = (!description.is_empty()).then(|| description.to_owned());
+        command.description = Some(description);
     }
     if args.clear_host_patterns {
         command.availability.host_patterns.clear();
@@ -208,8 +207,15 @@ fn edit(args: QuickCommandEditArgs) -> CliResult<i32> {
     if let Some(confirmation) = args.confirmation {
         command.confirmation = core_confirmation(confirmation);
     }
-    validate_command_template(command, args.write.json)?;
-    if *command == before {
+    validate_command_template(&command, args.write.json)?;
+    let category_ids = snapshot
+        .categories
+        .iter()
+        .map(|category| category.id.clone())
+        .collect();
+    let mut command = oxideterm_quick_commands::store::sanitize_command(command, &category_ids)
+        .map_err(|error| CliError::new("quick_commands_write_failed", error, args.write.json))?;
+    if command == *stored {
         return finish_write(args.write, Vec::new(), snapshot);
     }
 
@@ -218,9 +224,10 @@ fn edit(args: QuickCommandEditArgs) -> CliResult<i32> {
     let change = QuickCommandChange {
         action: "edit",
         target: command.id.clone(),
-        before: Some(format_quick_command_identity(&before)),
-        after: Some(format_quick_command_identity(command)),
+        before: Some(format_quick_command_identity(stored)),
+        after: Some(format_quick_command_identity(&command)),
     };
+    *stored = command;
     finish_write(args.write, vec![change], snapshot)
 }
 

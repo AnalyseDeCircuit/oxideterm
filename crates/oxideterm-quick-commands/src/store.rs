@@ -732,7 +732,8 @@ fn sanitize_category(category: QuickCommandCategory) -> Result<QuickCommandCateg
     })
 }
 
-fn sanitize_command(
+/// Applies the same field limits and normalization to edit previews as to saved commands.
+pub fn sanitize_command(
     command: QuickCommand,
     category_ids: &HashSet<String>,
 ) -> Result<QuickCommand, String> {
