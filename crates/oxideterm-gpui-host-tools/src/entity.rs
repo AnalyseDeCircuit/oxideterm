@@ -92,6 +92,7 @@ pub struct HostToolsEntity {
     selector_open: bool,
     selector_highlighted_index: Option<usize>,
     selector_focus_origin: Option<BrowserFocusOrigin>,
+    selector_scroll_handle: gpui::ScrollHandle,
     // Tool state survives sidebar navigation and visibility changes.
     active_tool: ContextSidebarTool,
     // Visibility is an Entity lifecycle input. It controls only page-scoped
@@ -350,6 +351,7 @@ impl HostToolsEntity {
             selector_open: false,
             selector_highlighted_index: None,
             selector_focus_origin: None,
+            selector_scroll_handle: gpui::ScrollHandle::new(),
             active_tool: ContextSidebarTool::Monitor,
             visibility: HostToolsVisibility::Hidden,
             lifecycle_runtime: None,
@@ -1041,6 +1043,10 @@ impl HostToolsEntity {
         self.selector_focus_origin
     }
 
+    pub(crate) fn selector_scroll_handle(&self) -> &gpui::ScrollHandle {
+        &self.selector_scroll_handle
+    }
+
     pub fn close_selector(&mut self, clear_focus: bool, cx: &mut Context<Self>) -> bool {
         let changed = self.selector_open
             || self.selector_highlighted_index.is_some()
@@ -1068,6 +1074,7 @@ impl HostToolsEntity {
         } else {
             self.selector_open = true;
             self.selector_highlighted_index = Some(selected_index);
+            self.selector_scroll_handle.scroll_to_item(selected_index);
         }
         cx.notify();
     }
@@ -1088,6 +1095,7 @@ impl HostToolsEntity {
         self.selector_open = true;
         self.selector_highlighted_index = Some(selected_index);
         self.selector_focus_origin = Some(BrowserFocusOrigin::Keyboard);
+        self.selector_scroll_handle.scroll_to_item(selected_index);
         cx.notify();
     }
 
@@ -1101,6 +1109,7 @@ impl HostToolsEntity {
     fn highlight_selector_from_keyboard(&mut self, index: usize, cx: &mut Context<Self>) {
         self.selector_highlighted_index = Some(index);
         self.selector_focus_origin = Some(BrowserFocusOrigin::Keyboard);
+        self.selector_scroll_handle.scroll_to_item(index);
         cx.notify();
     }
 

@@ -7,9 +7,8 @@ use oxideterm_gpui_ui::select::{
 use oxideterm_gpui_ui::text_input::{TextInputView, text_input_anchor_probe};
 
 const HOST_TOOLS_CONNECTION_ROW_HEIGHT: f32 = 32.0;
-const HOST_TOOLS_SELECTOR_OPTION_HEIGHT: f32 = 36.0;
-const HOST_TOOLS_SELECTOR_MENU_PADDING_Y: f32 = 8.0;
-const HOST_TOOLS_SELECTOR_VISIBLE_OPTIONS: usize = 4;
+const HOST_TOOLS_SELECTOR_MENU_BORDER_Y: f32 = 2.0;
+const HOST_TOOLS_SELECTOR_VISIBLE_OPTIONS: usize = 6;
 const HOST_TOOLS_SELECTOR_GAP: f32 = 8.0;
 
 #[derive(Clone, Copy)]
@@ -136,6 +135,13 @@ impl HostToolsEntity {
         let selector_focus_origin = self.selector_focus_origin();
         let focus_visible =
             browser_focus_visible(selector_focus_origin.is_some(), selector_focus_origin);
+        // Size the menu from the live option-row metric so whole rows fit
+        // without clipping when the list stays within the visible cap.
+        let option_height = tokens.metrics.ui_control_height;
+        let menu_padding = tokens.metrics.ui_menu_padding;
+        let menu_padding_y = menu_padding * 2.0;
+        let popup_viewport_max_height =
+            menu_padding_y + (HOST_TOOLS_SELECTOR_VISIBLE_OPTIONS as f32 * option_height);
         // The selector owns its pointer state and connection transition. The
         // selectable text snapshot is a transient workspace text service and
         // is never retained by HostToolsEntity.
@@ -144,8 +150,9 @@ impl HostToolsEntity {
                 .len()
                 .clamp(1, HOST_TOOLS_SELECTOR_VISIBLE_OPTIONS)
                 as f32;
-            HOST_TOOLS_SELECTOR_MENU_PADDING_Y
-                + (visible_options * HOST_TOOLS_SELECTOR_OPTION_HEIGHT)
+            menu_padding_y
+                + HOST_TOOLS_SELECTOR_MENU_BORDER_Y
+                + (visible_options * option_height)
                 + (HOST_TOOLS_SELECTOR_GAP * 2.0)
         } else {
             0.0
@@ -215,36 +222,27 @@ impl HostToolsEntity {
             .child(trigger);
         if can_switch && self.selector_open() {
             let highlighted = self.selector_highlighted_index().unwrap_or(selected_index);
-            let mut popup = select_event_boundary(
-                div()
-                    .absolute()
-                    .top(px(
-                        HOST_TOOLS_CONNECTION_ROW_HEIGHT + HOST_TOOLS_SELECTOR_GAP
-                    ))
-                    .left_0()
-                    .right_0()
-                    .overflow_hidden()
-                    .max_h(px(HOST_TOOLS_SELECTOR_MENU_PADDING_Y
-                        + (HOST_TOOLS_SELECTOR_VISIBLE_OPTIONS as f32
-                            * HOST_TOOLS_SELECTOR_OPTION_HEIGHT)))
-                    .rounded(px(tokens.radii.md))
-                    .border_1()
-                    .border_color(rgb(tokens.ui.border))
-                    .bg(rgb(tokens.ui.bg_panel))
-                    .p_1()
-                    .shadow_lg(),
-            );
+            let mut options = div()
+                .id("host-tools-connection-selector-scroll")
+                .w_full()
+                .max_h(px(popup_viewport_max_height))
+                .flex()
+                .flex_col()
+                .overflow_y_scroll()
+                .track_scroll(self.selector_scroll_handle())
+                .p(px(menu_padding));
             for (index, connection) in connections.iter().enumerate() {
                 let connection_id = connection.connection_id.clone();
                 let selected = connection.connection_id == selected_id;
                 let highlighted = highlighted == index;
-                popup = popup.child(select_option_action(
+                options = options.child(select_option_action(
                     select_option_highlighted(
                         tokens,
                         monitor_connection_label(connection),
                         selected,
                         highlighted,
                     )
+                    .flex_none()
                     .font_family(mono_font_family.clone())
                     .on_mouse_move(cx.listener(move |host_tools, _event, _window, cx| {
                         host_tools.highlight_selector_index(index, cx);
@@ -266,6 +264,26 @@ impl HostToolsEntity {
                     }),
                 ));
             }
+            // Keep the scroll viewport inside the outer event boundary so wheel
+            // scrolling updates this list without leaking to the panel behind
+            // while the scrollbar stays pinned to the visible frame.
+            let popup = select_event_boundary(
+                div()
+                    .absolute()
+                    .top(px(
+                        HOST_TOOLS_CONNECTION_ROW_HEIGHT + HOST_TOOLS_SELECTOR_GAP
+                    ))
+                    .left_0()
+                    .right_0()
+                    .overflow_hidden()
+                    .rounded(px(tokens.radii.md))
+                    .border_1()
+                    .border_color(rgb(tokens.ui.border))
+                    .bg(rgb(tokens.ui.bg_panel))
+                    .shadow_lg(),
+            )
+            .child(options)
+            .vertical_scrollbar(self.selector_scroll_handle());
             wrapper = wrapper.child(popup);
         }
         wrapper.into_any_element()
