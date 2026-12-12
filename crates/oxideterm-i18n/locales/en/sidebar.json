@@ -74,9 +74,7 @@
       "services": "Services",
       "logs": "Logs",
       "tmux": "Terminal multiplexers",
-      "docker": "Docker",
       "tmux_management": "Terminal multiplexers",
-      "docker_management": "Docker Management",
       "session_manager": "Session Manager",
       "open_session_manager": "Open Session Manager",
       "plugins": "Plugins",
@@ -214,68 +212,8 @@
       }
     },
     "host_docker": {
-      "daemon_unavailable": "Docker is not running or cannot be reached. Check that the Docker service is running, then retry.",
-      "search_placeholder": "Search containers...",
-      "count_suffix": "containers",
-      "sampling": "Sampling Docker containers...",
-      "empty": "No containers match",
-      "unavailable": "Docker is not available on this host.",
-      "error": "Docker command failed: {{error}}",
-      "incomplete": "Could not retrieve a complete container list. Refresh to retry.",
-      "output_limit": "Host sampling exceeded the output limit. The container list could not be loaded.",
-      "columns": {
-        "container": "Container / Image",
-        "image": "Image",
-        "state": "State",
-        "ports": "Ports"
-      },
-      "states": {
-        "running": "Running",
-        "exited": "Exited",
-        "created": "Created",
-        "paused": "Paused",
-        "restarting": "Restarting",
-        "removing": "Removing",
-        "dead": "Dead",
-        "unknown": "Unknown"
-      },
-      "actions": {
-        "refresh": "Refresh containers",
-        "logs": "View logs",
-        "follow_logs": "Follow logs",
-        "exec": "Open shell",
-        "start": "Start",
-        "stop": "Stop",
-        "restart": "Restart",
-        "pause": "Pause",
-        "unpause": "Unpause",
-        "remove": "Remove"
-      },
-      "exec_title": "Docker: {{name}}",
-      "follow_title": "Docker logs: {{name}}",
-      "logs": {
-        "title": "Logs: {{name}}",
-        "loading": "Loading logs...",
-        "empty": "No recent logs.",
-        "close": "Close logs"
-      },
-      "confirm": {
-        "title": "Confirm Docker action",
-        "cancel": "Cancel",
-        "start_desc": "Start container {{name}} ({{id}})?",
-        "stop_desc": "Stop container {{name}} ({{id}})? Running work inside the container may be interrupted.",
-        "restart_desc": "Restart container {{name}} ({{id}})? Running work inside the container will be interrupted.",
-        "pause_desc": "Pause container {{name}} ({{id}})?",
-        "unpause_desc": "Resume container {{name}} ({{id}})?",
-        "remove_desc": "Remove container {{name}} ({{id}})? This cannot be undone."
-      },
       "toast": {
         "action_already_running": "A Docker action is already running.",
-        "logs_already_running": "Docker logs are already loading.",
-        "logs_failed": "Failed to load Docker logs.",
-        "exec_terminal_missing": "No live SSH terminal route is available for this container.",
-        "exec_opened": "Opened shell for {{name}}.",
-        "follow_opened": "Following logs for {{name}}.",
         "connection_missing": "The selected connection is no longer available.",
         "action_failed": "Docker action failed.",
         "action_succeeded": "Docker action completed for {{name}}."

@@ -160,8 +160,6 @@ impl Render for HostToolsDialogs {
             .size_full()
             .children(self.render_existing_confirm(ConfirmPortal::Process, cx))
             .children(self.render_package_confirm(cx))
-            .children(self.render_existing_confirm(ConfirmPortal::Docker, cx))
-            .children(self.render_logs_dialog(LogsPortal::Docker, cx))
             .children(self.render_container_confirm(cx))
             .children(self.render_host_container_text_dialog(cx))
             .children(self.render_host_container_input_dialog(cx))

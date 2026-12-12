@@ -131,6 +131,7 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         detected_at: 1,
     }));
     let connection_id = handle.connection_id().to_string();
+    handle.set_physical(Arc::new("first transport"));
     let shell_open_count = Arc::new(AtomicUsize::new(0));
     let shell_close_count = Arc::new(AtomicUsize::new(0));
     let test_sampler: Arc<dyn ResourceSampler> = Arc::new(VisibilityCountingSampler {
@@ -293,6 +294,12 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
             &[ContextSidebarTool::Services]
         );
     });
+    // A fast reconnect can replace the transport between two pool snapshots.
+    handle.set_physical(Arc::new("replacement transport"));
+    entity.update(cx, |entity, cx| {
+        entity.refresh_pool_snapshot(cx);
+        assert_eq!(entity.profiler_registry.state(&connection_id), None);
+    });
     assert_eq!(handle.info().ref_count, 1);
     assert_eq!(handle.info().consumers, vec![node_consumer]);
 }
@@ -382,7 +389,8 @@ fn process_action_state_and_delivery_are_entity_owned_and_redacted(cx: &mut Test
 }
 
 #[gpui::test]
-fn docker_actions_and_logs_are_entity_owned_and_redacted(cx: &mut TestAppContext) {
+fn docker_actions_reject_missing_hosts_and_ignore_superseded_results(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Runtime::new().expect("create test runtime");
     let (profiler_update_tx, profiler_update_rx) = tokio::sync::mpsc::channel(1);
     let entity = cx.new(|cx| {
         HostToolsEntity::new(
@@ -393,68 +401,51 @@ fn docker_actions_and_logs_are_entity_owned_and_redacted(cx: &mut TestAppContext
         )
     });
     let mut events = cx.events(&entity);
-    let logs_request = HostDockerLogsRequest {
-        connection_id: "connection-1".to_string(),
-        container_id: "abc123".to_string(),
-        container_name: "web".to_string(),
-        failure_fallback: "Docker logs failed".to_string(),
-        empty_fallback: "No Docker logs".to_string(),
-    };
-    let logs_delivery_tx = entity.update(cx, |entity, _cx| {
-        entity.host_docker_operations.logs_dialog = Some(HostDockerLogsDialog {
-            request: logs_request.clone(),
-            output: None,
-            error: None,
-            loading: true,
-        });
-        entity.reliable_delivery_tx.clone()
-    });
-    let secret_marker = "Bearer should-not-reach-docker-dialog";
-
-    logs_delivery_tx
-        .send(super::delivery::HostToolsReliableDelivery::DockerLogs(
-            HostDockerLogsDelivery {
-                request: logs_request,
-                result: Ok(SshCommandOutput {
-                    stdout: secret_marker.to_string(),
-                    stderr: secret_marker.to_string(),
-                    exit_code: Some(1),
-                    truncated: false,
-                }),
-            },
-        ))
-        .unwrap();
-    cx.run_until_parked();
-
-    entity.read_with(cx, |entity, _cx| {
-        let dialog = entity.host_docker_operations.logs_dialog.as_ref().unwrap();
-        assert!(!dialog.loading);
-        assert!(dialog.output.is_none());
-        assert_eq!(dialog.error.as_deref(), Some("Docker logs failed"));
-        assert!(!dialog.error.as_deref().unwrap().contains(secret_marker));
-    });
-    assert!(events.try_recv().is_err());
-
     let action_request = HostDockerActionRequest {
-        connection_id: "connection-1".to_string(),
-        container_id: "abc123".to_string(),
+        connection_id: LOCAL_HOST_CONNECTION_ID.to_string(),
+        container_id: "abc123def456".to_string(),
         container_name: "web".to_string(),
         action: DockerActionKind::Restart,
     };
     let (action_delivery_tx, action_delivery) = entity.update(cx, |entity, cx| {
+        // Without a registered node the action is rejected before capture.
+        entity.lifecycle_runtime = Some(runtime.handle().clone());
         assert!(
             entity
-                .open_docker_action_confirm(action_request.clone(), cx)
-                .is_none()
+                .execute_ai_action(
+                    "missing".into(),
+                    "docker",
+                    "restart",
+                    &action_request.container_id,
+                    None,
+                    cx
+                )
+                .is_err()
         );
-        assert!(entity.docker_confirm_view().is_some());
-        entity.dismiss_docker_confirm(cx);
-        assert!(entity.docker_confirm_view().is_none());
-        entity.host_docker_operations.action_running = Some(action_request.clone());
+        entity.select_connection(action_request.connection_id.clone(), None, cx);
+        let old = Arc::new(action_request.clone());
+        entity.host_docker_operations.action_running = Some(old.clone());
+        // The guard also covers AI-triggered actions, which never open a dialog.
+        assert_eq!(
+            entity.start_docker_action(action_request.clone(), runtime.handle().clone(), cx),
+            vec![HostToolsNotice::DockerActionAlreadyRunning]
+        );
+        entity.select_connection("other".into(), None, cx);
+        assert!(entity.host_docker_operations.action_running.is_none());
+        entity.select_connection(action_request.connection_id.clone(), None, cx);
+        let retry = Arc::new(action_request);
+        entity.host_docker_operations.action_running = Some(retry.clone());
+        entity.finish_host_docker_action(
+            HostDockerActionDelivery {
+                request: old,
+                result: Ok(true),
+            },
+            cx,
+        );
         (
             entity.reliable_delivery_tx.clone(),
             HostDockerActionDelivery {
-                request: action_request,
+                request: retry,
                 // Captured Docker output cannot enter this delivery type.
                 result: Ok(false),
             },
@@ -471,6 +462,10 @@ fn docker_actions_and_logs_are_entity_owned_and_redacted(cx: &mut TestAppContext
     entity.read_with(cx, |entity, _cx| {
         assert!(entity.host_docker_operations.action_running.is_none());
     });
+    assert_eq!(
+        events.try_recv().unwrap(),
+        HostToolsEvent::ShowNotice(HostToolsNotice::DockerConnectionMissing)
+    );
     assert_eq!(
         events.try_recv().unwrap(),
         HostToolsEvent::ShowNotice(HostToolsNotice::DockerActionFinished {

@@ -8,7 +8,6 @@ pub(super) fn host_target(input: HostToolsTextInput) -> WorkspaceImeTarget {
     match input {
         HostToolsTextInput::ProcessSearch => WorkspaceImeTarget::HostProcessSearch,
         HostToolsTextInput::ProcessRenice => WorkspaceImeTarget::HostProcessRenice,
-        HostToolsTextInput::DockerSearch => WorkspaceImeTarget::HostDockerSearch,
         HostToolsTextInput::ServiceSearch => WorkspaceImeTarget::HostServiceSearch,
         HostToolsTextInput::LogSearch => WorkspaceImeTarget::HostLogSearch,
         HostToolsTextInput::TmuxSearch => WorkspaceImeTarget::HostTmuxSearch,

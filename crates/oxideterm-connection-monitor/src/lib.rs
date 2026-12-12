@@ -35,17 +35,14 @@ mod tmux;
 mod windows;
 
 pub use action::{
-    HostToolActionOutcome, host_tool_capture_failure_message, interpret_docker_action_output,
-    interpret_process_action_output, interpret_scheduled_task_action_output,
-    interpret_service_action_output, interpret_tmux_action_output,
+    HostToolActionOutcome, host_tool_capture_failure_message, interpret_process_action_output,
+    interpret_scheduled_task_action_output, interpret_service_action_output,
+    interpret_tmux_action_output,
 };
 pub use docker::{
-    DockerActionAvailability, DockerActionCommand, DockerActionKind, DockerCaptureCommand,
-    ResourceDockerContainer, ResourceDockerSnapshot, ResourceDockerStatus,
-    build_docker_action_command, build_docker_exec_shell_command, build_docker_follow_logs_command,
-    build_docker_logs_command, docker_action_availability, docker_action_failure_message,
-    docker_action_succeeded, docker_action_success_message, docker_row_signature,
-    docker_sample_command, docker_state_label_key, parse_docker_snapshot, visible_docker_rows,
+    DockerActionCommand, DockerActionKind, ResourceDockerContainer, ResourceDockerSnapshot,
+    ResourceDockerStatus, build_docker_action_command, docker_sample_command,
+    parse_docker_snapshot,
 };
 pub use filesystem::{
     FilesystemCaptureCommand, FilesystemCommandCapability, FilesystemEntrySeverity,

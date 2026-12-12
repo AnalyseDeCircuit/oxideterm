@@ -74,9 +74,7 @@
       "services": "Servicios",
       "logs": "Registros",
       "tmux": "Multiplexores de terminal",
-      "docker": "Docker",
       "tmux_management": "Multiplexores de terminal",
-      "docker_management": "Gestión de Docker",
       "session_manager": "Gestor de sesiones",
       "open_session_manager": "Abrir gestor de sesiones",
       "plugins": "Complementos",
@@ -214,68 +212,8 @@
       }
     },
     "host_docker": {
-      "daemon_unavailable": "Docker no está en ejecución o no se puede conectar. Comprueba que el servicio de Docker esté en ejecución y vuelve a intentarlo.",
-      "search_placeholder": "Buscar contenedores...",
-      "count_suffix": "contenedores",
-      "sampling": "Muestreando contenedores Docker...",
-      "empty": "No hay contenedores coincidentes",
-      "unavailable": "Docker no está disponible en este host.",
-      "error": "El comando Docker falló: {{error}}",
-      "incomplete": "No se pudo obtener la lista completa de contenedores. Actualiza para reintentar.",
-      "output_limit": "La consulta del host superó el límite de salida. No se pudo cargar la lista de contenedores.",
-      "columns": {
-        "container": "Contenedor / Imagen",
-        "image": "Imagen",
-        "state": "Estado",
-        "ports": "Puertos"
-      },
-      "states": {
-        "running": "En ejecución",
-        "exited": "Finalizado",
-        "created": "Creado",
-        "paused": "Pausado",
-        "restarting": "Reiniciando",
-        "removing": "Eliminando",
-        "dead": "Muerto",
-        "unknown": "Desconocido"
-      },
-      "actions": {
-        "refresh": "Actualizar contenedores",
-        "logs": "Ver registros",
-        "follow_logs": "Seguir registros",
-        "exec": "Abrir shell",
-        "start": "Iniciar",
-        "stop": "Detener",
-        "restart": "Reiniciar",
-        "pause": "Pausar",
-        "unpause": "Reanudar",
-        "remove": "Eliminar"
-      },
-      "exec_title": "Docker: {{name}}",
-      "follow_title": "Registros Docker: {{name}}",
-      "logs": {
-        "title": "Registros: {{name}}",
-        "loading": "Cargando registros...",
-        "empty": "No hay registros recientes.",
-        "close": "Cerrar registros"
-      },
-      "confirm": {
-        "title": "Confirmar acción de Docker",
-        "cancel": "Cancelar",
-        "start_desc": "¿Iniciar el contenedor {{name}} ({{id}})?",
-        "stop_desc": "¿Detener el contenedor {{name}} ({{id}})? El trabajo en ejecución dentro del contenedor puede interrumpirse.",
-        "restart_desc": "¿Reiniciar el contenedor {{name}} ({{id}})? El trabajo en ejecución dentro del contenedor se interrumpirá.",
-        "pause_desc": "¿Pausar el contenedor {{name}} ({{id}})?",
-        "unpause_desc": "¿Reanudar el contenedor {{name}} ({{id}})?",
-        "remove_desc": "¿Eliminar el contenedor {{name}} ({{id}})? Esto no se puede deshacer."
-      },
       "toast": {
         "action_already_running": "Ya hay una acción de Docker en curso.",
-        "logs_already_running": "Los registros de Docker ya se están cargando.",
-        "logs_failed": "No se pudieron cargar los registros de Docker.",
-        "exec_terminal_missing": "No hay una ruta de terminal SSH activa disponible para este contenedor.",
-        "exec_opened": "Shell abierto para {{name}}.",
-        "follow_opened": "Siguiendo registros de {{name}}.",
         "connection_missing": "La conexión seleccionada ya no está disponible.",
         "action_failed": "La acción de Docker falló.",
         "action_succeeded": "La acción de Docker para {{name}} se completó."

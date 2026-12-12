@@ -109,10 +109,6 @@ pub(in crate::workspace) enum ActiveWindowModalOwner {
     HostProcessConfirm {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
-    HostDockerConfirm {
-        phase: oxideterm_gpui_ui::motion::ExitPhase,
-    },
-    HostDockerLogs,
     HostContainerConfirm {
         phase: oxideterm_gpui_ui::motion::ExitPhase,
     },
@@ -215,8 +211,6 @@ pub(super) enum DesktopPortal {
     TabClose,
     HostProcessConfirm,
     HostPackageConfirm,
-    HostDockerConfirm,
-    HostDockerLogs,
     HostContainerConfirm,
     HostContainerText,
     HostContainerInput,
@@ -286,8 +280,6 @@ impl ActiveWindowModalOwner {
             Self::TabClose { .. } => DesktopPortal::TabClose,
             Self::HostProcessConfirm { .. } => DesktopPortal::HostProcessConfirm,
             Self::HostPackageConfirm { .. } => DesktopPortal::HostPackageConfirm,
-            Self::HostDockerConfirm { .. } => DesktopPortal::HostDockerConfirm,
-            Self::HostDockerLogs => DesktopPortal::HostDockerLogs,
             Self::HostContainerConfirm { .. } => DesktopPortal::HostContainerConfirm,
             Self::HostContainerText => DesktopPortal::HostContainerText,
             Self::HostContainerInput => DesktopPortal::HostContainerInput,
@@ -352,7 +344,6 @@ impl ActiveWindowModalOwner {
             | Self::NodeDisconnect { phase }
             | Self::TabClose { phase }
             | Self::HostProcessConfirm { phase }
-            | Self::HostDockerConfirm { phase }
             | Self::HostContainerConfirm { phase }
             | Self::HostServiceConfirm { phase }
             | Self::HostTmuxConfirm { phase }
@@ -376,7 +367,6 @@ impl ActiveWindowModalOwner {
             | Self::KeyboardInteractiveChallenge
             | Self::RemoteShellIntegration
             | Self::TerminalTriggerQuickCommand
-            | Self::HostDockerLogs
             | Self::HostContainerText
             | Self::HostContainerInput
             | Self::HostRedisPassword
@@ -429,7 +419,6 @@ impl ActiveWindowModalOwner {
                 | Self::HostMuxInput
                 | Self::HostContainerInput
                 | Self::HostRedisPassword
-                | Self::HostDockerLogs
                 | Self::HostContainerText
                 | Self::HostServiceLogs
                 | Self::HostScheduleLogs
@@ -617,12 +606,6 @@ impl ActiveWindowModalProjection {
         let host_tools_owner = self.host_tools_modal.map(|snapshot| match snapshot {
             connection_monitor::HostToolsWindowModalSnapshot::ProcessConfirm(phase) => {
                 ActiveWindowModalOwner::HostProcessConfirm { phase }
-            }
-            connection_monitor::HostToolsWindowModalSnapshot::DockerConfirm(phase) => {
-                ActiveWindowModalOwner::HostDockerConfirm { phase }
-            }
-            connection_monitor::HostToolsWindowModalSnapshot::DockerLogs => {
-                ActiveWindowModalOwner::HostDockerLogs
             }
             connection_monitor::HostToolsWindowModalSnapshot::ContainerConfirm(phase) => {
                 ActiveWindowModalOwner::HostContainerConfirm { phase }
@@ -1415,8 +1398,6 @@ impl WorkspaceApp {
             }
             ActiveWindowModalOwner::HostProcessConfirm { .. }
             | ActiveWindowModalOwner::HostPackageConfirm { .. }
-            | ActiveWindowModalOwner::HostDockerConfirm { .. }
-            | ActiveWindowModalOwner::HostDockerLogs
             | ActiveWindowModalOwner::HostContainerConfirm { .. }
             | ActiveWindowModalOwner::HostContainerText
             | ActiveWindowModalOwner::HostContainerInput
@@ -1824,7 +1805,7 @@ mod tests {
         assert_eq!(password.key_route("escape").dispatch_owner, Some(password));
 
         let projection = ActiveWindowModalProjection {
-            host_tools_modal: Some(connection_monitor::HostToolsWindowModalSnapshot::DockerLogs),
+            host_tools_modal: Some(connection_monitor::HostToolsWindowModalSnapshot::ContainerText),
             host_redis_dialog: Some(HostRedisDialogKind::Delete),
             ..Default::default()
         };

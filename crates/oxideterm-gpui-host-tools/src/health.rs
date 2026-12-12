@@ -289,7 +289,6 @@ impl HostToolsEntity {
 
 // Each Host Tools module owns its complete UI and request lifecycle.
 pub(crate) mod container;
-mod docker;
 mod filesystems;
 mod gpu;
 mod logs;

@@ -44,8 +44,8 @@ impl HostToolsEntity {
                 self.start_docker_action(
                     HostDockerActionRequest {
                         connection_id,
-                        container_id: entity_id.to_string(),
-                        container_name: entity_id.to_string(),
+                        container_id: entity_id.trim().to_string(),
+                        container_name: entity_id.trim().to_string(),
                         action,
                     },
                     runtime,
@@ -176,8 +176,12 @@ impl HostToolsEntity {
             }
             _ => return Err("The requested Host Tools resource is unsupported.".to_string()),
         };
+        let docker_rejected = resource == "docker" && !notices.is_empty();
         for notice in notices {
             cx.emit(HostToolsEvent::ShowNotice(notice));
+        }
+        if docker_rejected {
+            return Err("The Docker action was not started.".to_string());
         }
         Ok(())
     }

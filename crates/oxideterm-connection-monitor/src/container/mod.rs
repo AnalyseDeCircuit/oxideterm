@@ -56,7 +56,6 @@ mod sampling;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use sampler::start_container_sampling_on;
 pub use sampling::{
-    CONTAINER_SAMPLING_INTERVAL_MAX_SECS, CONTAINER_SAMPLING_INTERVAL_MIN_SECS,
     CONTAINER_SAMPLING_INTERVALS, ContainerEngineSnapshot, ContainerSamplingSnapshot,
     DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS, clamp_interval, clamp_interval_secs,
 };

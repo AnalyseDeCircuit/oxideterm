@@ -37,18 +37,8 @@ pub(crate) fn host_scaled_px(tokens: &ThemeTokens, base: f32) -> f32 {
 pub(crate) const HOST_PROCESS_SEPARATE_USER_COLUMN_MIN_WIDTH: f32 = 620.0;
 pub(crate) const HOST_PROCESS_ACTION_TIMEOUT: Duration = Duration::from_secs(8);
 pub(crate) const HOST_PROCESS_ACTION_MAX_OUTPUT_SIZE: usize = 4096;
-pub(crate) const HOST_DOCKER_LIST_ESTIMATED_ROW_HEIGHT: f32 = 64.0;
-pub(crate) const HOST_DOCKER_TABLE_HEADER_HEIGHT: f32 = 28.0;
-pub(crate) const HOST_DOCKER_TABLE_MAIN_ROW_HEIGHT: f32 = 36.0;
-pub(crate) const HOST_DOCKER_STATE_COLUMN_WIDTH: f32 = 72.0;
-pub(crate) const HOST_DOCKER_PORTS_COLUMN_MIN_WIDTH: f32 = 92.0;
-pub(crate) const HOST_DOCKER_CONTEXT_COLUMNS_MIN_WIDTH: f32 = 560.0;
 pub(crate) const HOST_DOCKER_ACTION_TIMEOUT: Duration = Duration::from_secs(12);
 pub(crate) const HOST_DOCKER_ACTION_MAX_OUTPUT_SIZE: usize = 4096;
-pub(crate) const HOST_DOCKER_LOGS_TIMEOUT: Duration = Duration::from_secs(8);
-pub(crate) const HOST_DOCKER_LOGS_MAX_OUTPUT_SIZE: usize = 128 * 1024;
-pub(crate) const HOST_DOCKER_LOGS_DIALOG_WIDTH: f32 = 760.0;
-pub(crate) const HOST_DOCKER_LOGS_DIALOG_MAX_HEIGHT: f32 = 520.0;
 pub(crate) const HOST_SERVICE_LIST_ESTIMATED_ROW_HEIGHT: f32 = 64.0;
 pub(crate) const HOST_SERVICE_TABLE_HEADER_HEIGHT: f32 = 28.0;
 pub(crate) const HOST_SERVICE_TABLE_MAIN_ROW_HEIGHT: f32 = 36.0;
@@ -365,45 +355,38 @@ pub struct HostDockerActionRequest {
 }
 
 pub struct HostDockerActionDelivery {
-    pub request: HostDockerActionRequest,
+    pub request: Arc<HostDockerActionRequest>,
     pub result: Result<bool, ()>,
 }
 
-#[derive(Clone, Eq, PartialEq)]
-pub struct HostDockerLogsRequest {
-    pub connection_id: String,
-    pub container_id: String,
-    pub container_name: String,
-    pub failure_fallback: String,
-    pub empty_fallback: String,
+#[derive(PartialEq)]
+pub(crate) enum DockerTarget {
+    #[cfg(not(target_family = "wasm"))]
+    Ssh(oxideterm_ssh::SshTransportIdentity),
+    LocalOrBridge,
 }
 
-pub struct HostDockerLogsDelivery {
-    pub request: HostDockerLogsRequest,
-    pub result: Result<HostCommandOutput, ()>,
-}
-
-#[derive(Clone, Eq, PartialEq)]
-pub struct HostDockerLogsDialog {
-    pub request: HostDockerLogsRequest,
-    // Docker output stays in one shared zeroizing buffer while rendered.
-    pub output: Option<Arc<zeroize::Zeroizing<String>>>,
-    pub error: Option<String>,
-    pub loading: bool,
-}
-
+/// Each allocation identifies one invocation, even for identical retries.
 pub struct HostDockerOperationsState {
-    pub pending_confirm: Option<HostToolConfirmState<HostDockerActionRequest>>,
-    pub action_running: Option<HostDockerActionRequest>,
-    pub logs_dialog: Option<HostDockerLogsDialog>,
+    pub action_running: Option<Arc<HostDockerActionRequest>>,
+    pub(crate) task: Option<HostCaptureTask>,
+    pub(crate) target: DockerTarget,
 }
 
 impl HostDockerOperationsState {
     pub fn new() -> Self {
         Self {
-            pending_confirm: None,
             action_running: None,
-            logs_dialog: None,
+            task: None,
+            target: DockerTarget::LocalOrBridge,
+        }
+    }
+}
+
+impl Drop for HostDockerOperationsState {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
         }
     }
 }
@@ -1180,8 +1163,6 @@ pub enum HostSnapshotFeedback {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HostToolsWindowModalSnapshot {
     ProcessConfirm(oxideterm_gpui_ui::motion::ExitPhase),
-    DockerConfirm(oxideterm_gpui_ui::motion::ExitPhase),
-    DockerLogs,
     ContainerConfirm(oxideterm_gpui_ui::motion::ExitPhase),
     ContainerText,
     ContainerInput,
@@ -1533,7 +1514,6 @@ pub struct HostTmuxInputDialog {
 pub enum HostToolsTextInput {
     ProcessSearch,
     ProcessRenice,
-    DockerSearch,
     ServiceSearch,
     LogSearch,
     TmuxSearch,
@@ -1944,10 +1924,6 @@ pub struct HostToolsUiState {
     pub host_process_list_state: ListState,
     pub host_process_list_cache: RefCell<VirtualListSignatureCache>,
     pub host_process_renice_value: String,
-    pub host_docker_search_query: String,
-    pub host_docker_expanded_id: Option<String>,
-    pub host_docker_list_state: ListState,
-    pub host_docker_list_cache: RefCell<VirtualListSignatureCache>,
     pub host_service_search_query: String,
     pub host_service_expanded_id: Option<String>,
     pub host_service_list_state: ListState,
@@ -1996,14 +1972,6 @@ impl HostToolsUiState {
             ),
             host_process_list_cache: RefCell::new(VirtualListSignatureCache::default()),
             host_process_renice_value: "0".to_string(),
-            host_docker_search_query: String::new(),
-            host_docker_expanded_id: None,
-            host_docker_list_state: tauri_virtual_list_state(
-                0,
-                ListAlignment::Top,
-                TauriVirtualListSpec::new(px(HOST_DOCKER_LIST_ESTIMATED_ROW_HEIGHT), 8),
-            ),
-            host_docker_list_cache: RefCell::new(VirtualListSignatureCache::default()),
             host_service_search_query: String::new(),
             host_service_expanded_id: None,
             host_service_list_state: tauri_virtual_list_state(
@@ -2115,7 +2083,6 @@ impl HostToolsUiState {
         match input {
             HostToolsTextInput::ProcessSearch => Some(&self.host_process_search_query),
             HostToolsTextInput::ProcessRenice => Some(&self.host_process_renice_value),
-            HostToolsTextInput::DockerSearch => Some(&self.host_docker_search_query),
             HostToolsTextInput::ServiceSearch => Some(&self.host_service_search_query),
             HostToolsTextInput::LogSearch => Some(&self.host_log_search_query),
             HostToolsTextInput::TmuxSearch => Some(&self.host_tmux_search_query),
@@ -2264,7 +2231,6 @@ impl HostToolsUiState {
         match input {
             HostToolsTextInput::ProcessSearch => Some(&mut self.host_process_search_query),
             HostToolsTextInput::ProcessRenice => Some(&mut self.host_process_renice_value),
-            HostToolsTextInput::DockerSearch => Some(&mut self.host_docker_search_query),
             HostToolsTextInput::ServiceSearch => Some(&mut self.host_service_search_query),
             HostToolsTextInput::LogSearch => Some(&mut self.host_log_search_query),
             HostToolsTextInput::TmuxSearch => Some(&mut self.host_tmux_search_query),

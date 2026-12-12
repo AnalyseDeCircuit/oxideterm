@@ -47,7 +47,6 @@ impl HostToolsEntity {
         match route {
             HostToolsKeyRoute::WindowModal(
                 ProcessConfirm(phase)
-                | DockerConfirm(phase)
                 | ContainerConfirm(phase)
                 | ServiceConfirm(phase)
                 | TmuxConfirm(phase)
@@ -123,7 +122,6 @@ impl HostToolsEntity {
                 Some(
                     ProcessSearch
                         | ProcessRenice
-                        | DockerSearch
                         | ContainerSearch
                         | ServiceSearch
                         | LogSearch
@@ -157,7 +155,7 @@ impl HostToolsEntity {
             ContainerInput | TmuxInput | MuxInput => {
                 return self.handle_dialog_input_key(modal, key, i18n, window, cx);
             }
-            DockerLogs | ServiceLogs | ScheduleLogs => {
+            ServiceLogs | ScheduleLogs => {
                 if self.ui.input_is_focused(HostToolsTextInput::LogSearch)
                     && self.blur_search_on_escape(key, cx)
                 {
@@ -165,7 +163,6 @@ impl HostToolsEntity {
                 }
                 if key.key == "escape" {
                     match modal {
-                        DockerLogs => self.dismiss_docker_logs_dialog(cx),
                         ServiceLogs => self.dismiss_service_logs_dialog(cx),
                         ScheduleLogs => self.dismiss_schedule_logs_dialog(cx),
                         _ => unreachable!(),
@@ -198,7 +195,6 @@ impl HostToolsEntity {
             HostToolsConfirmKey::Cancel => {
                 match modal {
                     ProcessConfirm(_) => self.begin_process_confirm_exit(delay, cx),
-                    DockerConfirm(_) => self.begin_docker_confirm_exit(delay, cx),
                     ContainerConfirm(_) => self.begin_container_confirm_exit(delay, cx),
                     ServiceConfirm(_) => self.begin_service_confirm_exit(delay, cx),
                     TmuxConfirm(_) => self.begin_tmux_confirm_exit(delay, cx),
@@ -212,7 +208,6 @@ impl HostToolsEntity {
                 ProcessConfirm(_) => {
                     outcome.notices = self.confirm_process_action(delay, runtime.clone(), cx)
                 }
-                DockerConfirm(_) => self.confirm_docker_action_from_view(delay, cx),
                 ContainerConfirm(_) => self.confirm_container_action_from_view(delay, cx),
                 ServiceConfirm(_) => {
                     outcome.notices = self.confirm_service_action(delay, runtime.clone(), cx)

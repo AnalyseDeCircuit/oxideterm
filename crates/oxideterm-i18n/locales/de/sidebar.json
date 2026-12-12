@@ -74,9 +74,7 @@
       "services": "Dienste",
       "logs": "Protokolle",
       "tmux": "Terminal-Multiplexer",
-      "docker": "Docker",
       "tmux_management": "Terminal-Multiplexer",
-      "docker_management": "Docker-Verwaltung",
       "session_manager": "Sitzungsmanager",
       "open_session_manager": "Sitzungsmanager öffnen",
       "plugins": "Plugins",
@@ -214,68 +212,8 @@
       }
     },
     "host_docker": {
-      "daemon_unavailable": "Docker läuft nicht oder ist nicht erreichbar. Prüfen Sie, ob der Docker-Dienst läuft, und versuchen Sie es erneut.",
-      "search_placeholder": "Container suchen...",
-      "count_suffix": "Container",
-      "sampling": "Docker-Container werden erfasst...",
-      "empty": "Keine passenden Container",
-      "unavailable": "Docker ist auf diesem Host nicht verfügbar.",
-      "error": "Docker-Befehl fehlgeschlagen: {{error}}",
-      "incomplete": "Die vollständige Containerliste konnte nicht abgerufen werden. Bitte aktualisieren.",
-      "output_limit": "Die Host-Abfrage hat das Ausgabelimit überschritten. Die Containerliste konnte nicht geladen werden.",
-      "columns": {
-        "container": "Container / Image",
-        "image": "Image",
-        "state": "Status",
-        "ports": "Ports"
-      },
-      "states": {
-        "running": "Läuft",
-        "exited": "Beendet",
-        "created": "Erstellt",
-        "paused": "Pausiert",
-        "restarting": "Startet neu",
-        "removing": "Wird entfernt",
-        "dead": "Tot",
-        "unknown": "Unbekannt"
-      },
-      "actions": {
-        "refresh": "Container aktualisieren",
-        "logs": "Logs anzeigen",
-        "follow_logs": "Logs verfolgen",
-        "exec": "Shell öffnen",
-        "start": "Starten",
-        "stop": "Stoppen",
-        "restart": "Neu starten",
-        "pause": "Pausieren",
-        "unpause": "Fortsetzen",
-        "remove": "Entfernen"
-      },
-      "exec_title": "Docker: {{name}}",
-      "follow_title": "Docker-Logs: {{name}}",
-      "logs": {
-        "title": "Logs: {{name}}",
-        "loading": "Logs werden geladen...",
-        "empty": "Keine aktuellen Logs.",
-        "close": "Logs schließen"
-      },
-      "confirm": {
-        "title": "Docker-Aktion bestätigen",
-        "cancel": "Abbrechen",
-        "start_desc": "Container {{name}} ({{id}}) starten?",
-        "stop_desc": "Container {{name}} ({{id}}) stoppen? Laufende Arbeit im Container kann unterbrochen werden.",
-        "restart_desc": "Container {{name}} ({{id}}) neu starten? Laufende Arbeit im Container wird unterbrochen.",
-        "pause_desc": "Container {{name}} ({{id}}) pausieren?",
-        "unpause_desc": "Container {{name}} ({{id}}) fortsetzen?",
-        "remove_desc": "Container {{name}} ({{id}}) entfernen? Dies kann nicht rückgängig gemacht werden."
-      },
       "toast": {
         "action_already_running": "Es läuft bereits eine Docker-Aktion.",
-        "logs_already_running": "Docker-Logs werden bereits geladen.",
-        "logs_failed": "Docker-Logs konnten nicht geladen werden.",
-        "exec_terminal_missing": "Für diesen Container ist keine aktive SSH-Terminalroute verfügbar.",
-        "exec_opened": "Shell für {{name}} geöffnet.",
-        "follow_opened": "Logs für {{name}} werden verfolgt.",
         "connection_missing": "Die ausgewählte Verbindung ist nicht mehr verfügbar.",
         "action_failed": "Docker-Aktion fehlgeschlagen.",
         "action_succeeded": "Docker-Aktion für {{name}} abgeschlossen."

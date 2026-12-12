@@ -3,6 +3,8 @@ use super::*;
 pub(super) struct DesktopHost {
     pub(super) profiler_update_tx: tokio::sync::mpsc::Sender<()>,
     pub(super) registry: SshConnectionRegistry,
+    pub(super) profiler_transports:
+        std::collections::HashMap<String, oxideterm_ssh::SshTransportIdentity>,
     ssh_consumer_context: Option<HostToolsSshConsumerContext>,
 }
 #[derive(Clone)]
@@ -20,6 +22,7 @@ impl DesktopHost {
         Self {
             profiler_update_tx,
             registry,
+            profiler_transports: Default::default(),
             ssh_consumer_context: None,
         }
     }
@@ -132,6 +135,13 @@ impl HostToolsEntity {
             ));
         }
         let handle = host.registry.get(id)?;
+        use oxideterm_ssh::ConnectionState;
+        if !matches!(
+            handle.state(),
+            ConnectionState::Active | ConnectionState::Idle | ConnectionState::Connecting
+        ) {
+            return None;
+        }
         // Environment detection owns the dialect used by both samplers.
         let os = handle.remote_env()?.os_type;
         #[cfg(test)]
