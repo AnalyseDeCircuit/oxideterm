@@ -165,14 +165,14 @@ fn create(args: QuickCommandCreateArgs) -> CliResult<i32> {
 
 fn edit(args: QuickCommandEditArgs) -> CliResult<i32> {
     let mut snapshot = read_snapshot(args.write.json)?;
-    let command = find_command_mut(&mut snapshot.commands, &args.query).ok_or_else(|| {
+    let stored = find_command_mut(&mut snapshot.commands, &args.query).ok_or_else(|| {
         CliError::new(
             "quick_command_not_found",
             format!("Quick Command '{}' was not found", args.query),
             args.write.json,
         )
     })?;
-    let before = format_quick_command_identity(command);
+    let mut command = stored.clone();
     if let Some(name) = args.name {
         command.name = name;
     }
@@ -207,20 +207,28 @@ fn edit(args: QuickCommandEditArgs) -> CliResult<i32> {
     if let Some(confirmation) = args.confirmation {
         command.confirmation = core_confirmation(confirmation);
     }
-    validate_command_template(command, args.write.json)?;
-    command.updated_at = now_ms();
-    let after = format_quick_command_identity(command);
-    snapshot.updated_at = command.updated_at;
-    let changes = (before != after)
-        .then(|| QuickCommandChange {
-            action: "edit",
-            target: command.id.clone(),
-            before: Some(before),
-            after: Some(after),
-        })
-        .into_iter()
+    validate_command_template(&command, args.write.json)?;
+    let category_ids = snapshot
+        .categories
+        .iter()
+        .map(|category| category.id.clone())
         .collect();
-    finish_write(args.write, changes, snapshot)
+    let mut command = oxideterm_quick_commands::store::sanitize_command(command, &category_ids)
+        .map_err(|error| CliError::new("quick_commands_write_failed", error, args.write.json))?;
+    if command == *stored {
+        return finish_write(args.write, Vec::new(), snapshot);
+    }
+
+    command.updated_at = now_ms();
+    snapshot.updated_at = command.updated_at;
+    let change = QuickCommandChange {
+        action: "edit",
+        target: command.id.clone(),
+        before: Some(format_quick_command_identity(stored)),
+        after: Some(format_quick_command_identity(&command)),
+    };
+    *stored = command;
+    finish_write(args.write, vec![change], snapshot)
 }
 
 fn parse_parameters_json(
