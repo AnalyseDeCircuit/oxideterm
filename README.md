@@ -326,12 +326,6 @@ The release page also has portable archives, signatures and a `sha256sums.txt` f
 brew install --cask AnalyseDeCircuit/tap/oxideterm
 ```
 
-If you install from the DMG manually and Gatekeeper blocks the app, remove the quarantine flag:
-
-```bash
-xattr -cr /Applications/OxideTerm.app
-```
-
 ### Windows
 
 ```powershell

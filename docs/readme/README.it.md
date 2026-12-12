@@ -328,12 +328,6 @@ La pagina della versione include archivi portatili, firme e `sha256sums.txt` per
 brew install --cask AnalyseDeCircuit/tap/oxideterm
 ```
 
-Se installi il DMG manualmente e Gatekeeper blocca l'app, rimuovi il flag di quarantena:
-
-```bash
-xattr -cr /Applications/OxideTerm.app
-```
-
 ### Windows
 
 ```powershell

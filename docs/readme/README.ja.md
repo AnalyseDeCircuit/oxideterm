@@ -328,12 +328,6 @@ Bash、Zsh、Fish、PowerShell、Elvish の補完に対応。全コマンドは 
 brew install --cask AnalyseDeCircuit/tap/oxideterm
 ```
 
-DMG から手動でインストールし、Gatekeeper にブロックされた場合は、隔離属性を解除してください。
-
-```bash
-xattr -cr /Applications/OxideTerm.app
-```
-
 ### Windows
 
 ```powershell

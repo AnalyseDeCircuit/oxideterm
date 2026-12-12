@@ -328,12 +328,6 @@ Trang phát hành còn có bản nén di động, chữ ký và `sha256sums.txt`
 brew install --cask AnalyseDeCircuit/tap/oxideterm
 ```
 
-Nếu bạn cài đặt thủ công từ DMG và Gatekeeper chặn ứng dụng, hãy xóa cờ cách ly:
-
-```bash
-xattr -cr /Applications/OxideTerm.app
-```
-
 ### Windows
 
 ```powershell

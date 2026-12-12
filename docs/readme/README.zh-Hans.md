@@ -328,12 +328,6 @@ oxideterm oxide export ./profile.oxide --connection prod --password-stdin
 brew install --cask AnalyseDeCircuit/tap/oxideterm
 ```
 
-如果手动安装 DMG 时 Gatekeeper 阻止打开应用，请移除隔离标记：
-
-```bash
-xattr -cr /Applications/OxideTerm.app
-```
-
 ### Windows
 
 ```powershell
