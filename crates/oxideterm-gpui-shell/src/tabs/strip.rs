@@ -417,6 +417,10 @@ impl Render for MeasuredTabStrip {
             .overflow_hidden()
             .border_b_1()
             .border_color(frame.divider)
+            .when(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
+                |bar| bar.backdrop_blur(px(16.0)),
+            )
             .bg(frame.background);
         // Tauri's scroll container measures the full inline-flex tab row as
         // scrollWidth. GPUI's ScrollHandle computes max_offset from direct

@@ -242,6 +242,8 @@ impl WorkspaceApp {
             .on_click(cx.listener(|this, _, _, cx| this.toggle_zen_mode(cx)))
             .into_any_element()
         });
+        let translucent = self.window_background_preferences().is_some()
+            || oxideterm_gpui_ui::in_app_frosted_glass_enabled();
         TabStripFrame {
             tokens: self.tokens,
             layout,
@@ -252,7 +254,7 @@ impl WorkspaceApp {
             divider: self.workspace_chrome_divider(),
             active_background: self.workspace_tab_background(true),
             idle_background: self.workspace_tab_background(false),
-            translucent: self.window_background_preferences().is_some(),
+            translucent,
             leading_margin: if zen { self.tabbar_left_x(window) } else { 0. },
             filler: Some(self.render_window_drag_region("workspace-tabbar-drag-region", cx)),
             quick_actions,
@@ -260,7 +262,10 @@ impl WorkspaceApp {
         }
     }
     fn workspace_tab_background(&self, active: bool) -> Rgba {
-        if !active && self.window_background_preferences().is_some() {
+        if !active
+            && (self.window_background_preferences().is_some()
+                || oxideterm_gpui_ui::in_app_frosted_glass_enabled())
+        {
             // The strip owns the idle fill; only the selected tab adds a surface.
             rgba(0x00000000)
         } else {

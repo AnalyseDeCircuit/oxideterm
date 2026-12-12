@@ -20,7 +20,9 @@ impl WorkspaceApp {
         const COMMAND_BAR_BORDER_ALPHA: u32 = 0xb3; // Tauri border-theme-border/70
 
         let theme = self.tokens.ui;
-        let command_bar_background = if self.window_background_preferences().is_some() {
+        let command_bar_background = if self.window_background_preferences().is_some()
+            || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+        {
             self.workspace_chrome_background(theme.bg)
         } else {
             rgba((theme.bg << 8) | COMMAND_BAR_BG_ALPHA)
@@ -125,6 +127,10 @@ impl WorkspaceApp {
             .flex_none()
             .border_t_1()
             .border_color(self.workspace_divider_color(theme.border, COMMAND_BAR_BORDER_ALPHA))
+            .when(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
+                |bar| bar.backdrop_blur(px(14.0)),
+            )
             .bg(command_bar_background)
             .px(px(12.0))
             .py(px(4.0))
@@ -1427,6 +1433,10 @@ impl WorkspaceApp {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
+                .when(
+                    oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
+                    |bar| bar.backdrop_blur(px(14.0)),
+                )
                 .bg(self.workspace_chrome_background(theme.bg))
                 .border_b_1()
                 .border_color(self.workspace_chrome_divider())

@@ -1826,6 +1826,11 @@ impl WorkspaceApp {
         let button_layout = sidebar::client_titlebar_button_layout(cx);
         let supported_controls = window.window_controls();
         let show_window_controls = self.window_titlebar_controls_visible(window);
+        let titlebar_bg = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+            self.workspace_chrome_background(theme.bg)
+        } else {
+            oxideterm_gpui_ui::color_for_background(theme.bg, has_background_image, 0xd9)
+        };
         div()
             .h(px(self.tokens.metrics.titlebar_height))
             .flex_none()
@@ -1833,12 +1838,12 @@ impl WorkspaceApp {
             .flex()
             .items_center()
             .border_b_1()
-            .border_color(rgb(theme.border))
-            .bg(oxideterm_gpui_ui::color_for_background(
-                theme.bg,
-                has_background_image,
-                0xd9,
-            ))
+            .border_color(self.workspace_chrome_divider())
+            .when(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
+                |bar| bar.backdrop_blur(px(16.0)),
+            )
+            .bg(titlebar_bg)
             // Linux controls must begin at the configured edge; keep the
             // existing traffic-light/title inset on the other desktop shells.
             .when(!cfg!(target_os = "linux") && show_window_controls, |bar| {

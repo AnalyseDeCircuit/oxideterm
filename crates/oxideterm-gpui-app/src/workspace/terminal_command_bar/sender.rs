@@ -232,7 +232,9 @@ impl WorkspaceApp {
             .command_bar
             .quick_commands_enabled;
         let quick_commands_open = self.terminal.read(cx).quick_commands.is_open();
-        let background = if self.window_background_preferences().is_some() {
+        let background = if self.window_background_preferences().is_some()
+            || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+        {
             self.workspace_chrome_background(theme.bg)
         } else {
             rgba((theme.bg << 8) | TERMINAL_SENDER_COMPACT_BACKGROUND_ALPHA)
@@ -297,6 +299,10 @@ impl WorkspaceApp {
                 ((if focused { theme.accent } else { theme.border }) << 8)
                     | TERMINAL_SENDER_COMPACT_BORDER_ALPHA,
             ))
+            .when(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
+                |row| row.backdrop_blur(px(14.0)),
+            )
             .bg(background)
             .when(show_suggestions, |row| {
                 row.child(self.render_terminal_command_sender_suggestions(

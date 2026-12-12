@@ -135,7 +135,9 @@ impl WorkspaceApp {
                     ),
             )
             .into_any_element();
-        if self.window_background_preferences().is_some() {
+        if self.window_background_preferences().is_some()
+            || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+        {
             oxideterm_gpui_ui::surface::tab_surface(&self.tokens, region)
         } else {
             region
@@ -286,7 +288,9 @@ impl WorkspaceApp {
                 sidebar.child(self.render_active_sessions_footer(cx))
             })
             .into_any_element();
-        if self.window_background_preferences().is_some() {
+        if self.window_background_preferences().is_some()
+            || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+        {
             oxideterm_gpui_ui::surface::tab_surface(&self.tokens, sidebar)
         } else {
             sidebar

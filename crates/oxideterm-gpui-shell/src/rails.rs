@@ -604,7 +604,11 @@ pub fn activity_rail<H: ShellHost>(
         .h_full()
         .flex()
         .flex_col()
-        .items_center();
+        .items_center()
+        .when(
+            oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
+            |bar| bar.backdrop_blur(px(16.0)),
+        );
     if left {
         bar.child(header).child(body).into_any_element()
     } else {
