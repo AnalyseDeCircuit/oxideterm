@@ -185,7 +185,8 @@ fn edit(args: QuickCommandEditArgs) -> CliResult<i32> {
     if args.clear_description {
         command.description = None;
     } else if let Some(description) = args.description {
-        command.description = Some(description);
+        let description = description.trim();
+        command.description = (!description.is_empty()).then(|| description.to_owned());
     }
     if args.clear_host_patterns {
         command.availability.host_patterns.clear();

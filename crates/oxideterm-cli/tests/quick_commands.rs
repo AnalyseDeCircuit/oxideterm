@@ -57,8 +57,10 @@ fn quick_command_description_edit_previews_persists_and_skips_unchanged() {
     let saved = run(&["show", "DemoUptime"]);
     assert_eq!(saved["command"]["description"], "new");
 
-    let unchanged = run(&["edit", "DemoUptime", "--description", "new", "--yes"]);
-    assert_eq!(unchanged["applied"], false);
-    assert_eq!(unchanged["changes"], json!([]));
-    assert_eq!(run(&["show", "DemoUptime"])["command"], saved["command"]);
+    for description in ["new", " new "] {
+        let unchanged = run(&["edit", "DemoUptime", "--description", description, "--yes"]);
+        assert_eq!(unchanged["applied"], false);
+        assert_eq!(unchanged["changes"], json!([]));
+        assert_eq!(run(&["show", "DemoUptime"])["command"], saved["command"]);
+    }
 }
