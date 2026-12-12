@@ -185,6 +185,7 @@ pub fn execute_portable_update(
 
     Ok(NativeInstallOutcome {
         status: NativeInstallStatus::ReplacementScheduled,
+        detail: plan.detail(),
         message: plan.summary.clone(),
         should_quit_app: true,
     })

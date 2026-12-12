@@ -36,8 +36,8 @@ pub use history::{
 };
 pub use install::{
     InstallActionKind, InstallPackageKind, InstallStrategy, NativeInstallContext,
-    NativeInstallOutcome, NativeInstallPlan, NativeInstallStatus, execute_install_plan,
-    plan_native_install,
+    NativeInstallDetail, NativeInstallOutcome, NativeInstallPlan, NativeInstallStatus,
+    execute_install_plan, plan_native_install,
 };
 pub use manifest::{NativeUpdateAsset, NativeUpdateManifest, NativeUpdatePackage};
 pub use platform::{InstallFlavor, PlatformTarget, current_platform_target};

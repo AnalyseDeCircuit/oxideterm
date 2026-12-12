@@ -86,10 +86,10 @@ pub enum NativeUpdateRenderState {
     Downloading(Option<oxideterm_update::ResumableUpdateStatus>),
     Verifying(Option<oxideterm_update::ResumableUpdateStatus>),
     Downloaded,
-    Installing(Option<String>),
+    Installing(Option<oxideterm_update::NativeInstallDetail>),
     InstallFinished {
         status: oxideterm_update::NativeInstallStatus,
-        message: String,
+        detail: oxideterm_update::NativeInstallDetail,
     },
     Error(String),
 }
@@ -287,15 +287,12 @@ impl SettingsWorkspaceEntity {
             }
             NativeUpdateUiState::Downloaded(_) => NativeUpdateRenderState::Downloaded,
             NativeUpdateUiState::Installing(plan) => {
-                NativeUpdateRenderState::Installing(plan.as_ref().and_then(|plan| {
-                    (plan.strategy != oxideterm_update::InstallStrategy::PortableReplaceArchive)
-                        .then(|| plan.summary.clone())
-                }))
+                NativeUpdateRenderState::Installing(plan.as_ref().map(|plan| plan.detail()))
             }
             NativeUpdateUiState::InstallFinished(outcome) => {
                 NativeUpdateRenderState::InstallFinished {
                     status: outcome.status.clone(),
-                    message: outcome.message.clone(),
+                    detail: outcome.detail.clone(),
                 }
             }
             NativeUpdateUiState::Error(error) => NativeUpdateRenderState::Error(error.clone()),
@@ -332,10 +329,12 @@ impl SettingsWorkspaceEntity {
         Some(NativeUpdateReleaseNotes { body, description })
     }
 
-    pub fn native_update_message(&self) -> Option<&str> {
+    pub fn localized_native_update_message(&self, i18n: &oxideterm_i18n::I18n) -> Option<String> {
         match &self.native_update.state {
-            NativeUpdateUiState::InstallFinished(outcome) => Some(&outcome.message),
-            NativeUpdateUiState::Error(error) => Some(error),
+            NativeUpdateUiState::InstallFinished(outcome) => {
+                Some(localized_native_install_detail(&outcome.detail, i18n))
+            }
+            NativeUpdateUiState::Error(error) => Some(error.clone()),
             _ => None,
         }
     }
@@ -830,6 +829,54 @@ impl SettingsWorkspaceEntity {
     }
 }
 
+pub fn localized_native_install_detail(
+    detail: &oxideterm_update::NativeInstallDetail,
+    i18n: &oxideterm_i18n::I18n,
+) -> String {
+    use oxideterm_update::{InstallStrategy, NativeInstallDetail};
+    match detail {
+        NativeInstallDetail::PlanStrategy {
+            strategy,
+            requires_app_exit,
+        } => match strategy {
+            InstallStrategy::MacOpenDmg => i18n.t("settings_view.help.install_open_dmg"),
+            InstallStrategy::PortableReplaceArchive
+            | InstallStrategy::MacReplaceAppBundle
+            | InstallStrategy::MacReplaceAppArchive
+            | InstallStrategy::LinuxReplaceAppImage
+            | InstallStrategy::LinuxReplaceAppImageArchive => {
+                i18n.t("settings_view.help.replacement_scheduled_hint")
+            }
+            InstallStrategy::WindowsRunInstaller if *requires_app_exit => {
+                i18n.t("settings_view.help.replacement_scheduled_hint")
+            }
+            InstallStrategy::WindowsRunInstaller
+            | InstallStrategy::WindowsExtractAndRunInstaller => {
+                i18n.t("settings_view.help.installer_launched_hint")
+            }
+            InstallStrategy::LinuxOpenPackage | InstallStrategy::OpenPackage => {
+                i18n.t("settings_view.help.install_open_package")
+            }
+        },
+        NativeInstallDetail::WindowsExeStaged => {
+            i18n.t("settings_view.help.replacement_scheduled_hint")
+        }
+        NativeInstallDetail::WindowsInstallerLaunched { package_path } => i18n
+            .t("settings_view.help.install_windows_launched_retry")
+            .replace("{{path}}", &package_path.display().to_string()),
+        NativeInstallDetail::MacBundleUnavailable => {
+            i18n.t("settings_view.help.install_mac_bundle_unavailable")
+        }
+        NativeInstallDetail::MacBundleNotWritable {
+            bundle_path,
+            package_path,
+        } => i18n
+            .t("settings_view.help.install_mac_bundle_not_writable")
+            .replace("{{bundle}}", &bundle_path.display().to_string())
+            .replace("{{path}}", &package_path.display().to_string()),
+    }
+}
+
 pub fn native_update_progress_ratio(
     status: &oxideterm_update::ResumableUpdateStatus,
 ) -> Option<f32> {
@@ -886,5 +933,53 @@ mod tests {
         assert_eq!(delay(3_700), Duration::from_secs(23 * 3_600));
         assert_eq!(delay(86_499), Duration::from_secs(8));
         assert_eq!(delay(86_501), Duration::from_secs(8));
+    }
+
+    #[test]
+    fn localized_install_details_use_active_locale_and_replace_placeholders() {
+        use oxideterm_update::{InstallStrategy, NativeInstallDetail};
+
+        let i18n = oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::ZhCn);
+        let cases = [
+            (
+                NativeInstallDetail::PlanStrategy {
+                    strategy: InstallStrategy::MacReplaceAppArchive,
+                    requires_app_exit: true,
+                },
+                "OxideTerm 会退出，让暂存安装器替换当前版本并重新启动。",
+            ),
+            (
+                NativeInstallDetail::PlanStrategy {
+                    strategy: InstallStrategy::MacOpenDmg,
+                    requires_app_exit: false,
+                },
+                "请在访达中打开 DMG 完成安装。",
+            ),
+            (
+                NativeInstallDetail::WindowsExeStaged,
+                "OxideTerm 会退出，让暂存安装器替换当前版本并重新启动。",
+            ),
+            (
+                NativeInstallDetail::WindowsInstallerLaunched {
+                    package_path: PathBuf::from("C:/updates/OxideTerm.msi"),
+                },
+                "Windows 安装器已启动。若安装被取消或失败，可重新运行：C:/updates/OxideTerm.msi",
+            ),
+            (
+                NativeInstallDetail::MacBundleUnavailable,
+                "当前程序不在 .app 应用包内，已打开更新包供手动安装。",
+            ),
+            (
+                NativeInstallDetail::MacBundleNotWritable {
+                    bundle_path: PathBuf::from("/Applications/OxideTerm.app"),
+                    package_path: PathBuf::from("/tmp/OxideTerm.app.tar.gz"),
+                },
+                "无法写入 /Applications/OxideTerm.app，已打开已校验的更新包供手动安装：/tmp/OxideTerm.app.tar.gz",
+            ),
+        ];
+
+        for (detail, expected) in cases {
+            assert_eq!(localized_native_install_detail(&detail, &i18n), expected);
+        }
     }
 }

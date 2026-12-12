@@ -3,7 +3,8 @@ use crate::{
     components::SettingsCalloutTone,
     entity::SettingsWorkspaceEntity,
     native_update::{
-        NativeUpdateRenderState, native_update_progress_hint, native_update_progress_ratio,
+        NativeUpdateRenderState, localized_native_install_detail, native_update_progress_hint,
+        native_update_progress_ratio,
     },
 };
 use gpui::{Entity, relative};
@@ -185,9 +186,10 @@ impl HelpPage<'_> {
                 None,
                 self.tokens.ui.text_muted,
             ),
-            NativeUpdateRenderState::Installing(summary) => (
-                summary
-                    .clone()
+            NativeUpdateRenderState::Installing(detail) => (
+                detail
+                    .as_ref()
+                    .map(|detail| localized_native_install_detail(detail, &self.i18n))
                     .unwrap_or_else(|| self.i18n.t("settings_view.help.installing")),
                 None,
                 self.tokens.ui.text_muted,

@@ -24,7 +24,8 @@ use crate::{
     dialog::settings_dialog_transition,
     entity::{SettingsWorkspaceEntity, SettingsWorkspaceEvent},
     native_update::{
-        NativeUpdateRenderState, native_update_progress_hint, native_update_progress_ratio,
+        NativeUpdateRenderState, localized_native_install_detail, native_update_progress_hint,
+        native_update_progress_ratio,
     },
 };
 
@@ -204,13 +205,15 @@ impl NativeUpdateNotice<'_> {
                 None,
                 ToastVariant::Success,
             ),
-            NativeUpdateRenderState::Installing(summary) => (
+            NativeUpdateRenderState::Installing(detail) => (
                 self.i18n.t("settings_view.help.installing"),
-                summary.clone(),
+                detail
+                    .as_ref()
+                    .map(|detail| localized_native_install_detail(detail, self.i18n)),
                 None,
                 ToastVariant::Default,
             ),
-            NativeUpdateRenderState::InstallFinished { status, message } => {
+            NativeUpdateRenderState::InstallFinished { status, detail } => {
                 let (title_key, variant) = match status {
                     oxideterm_update::NativeInstallStatus::ManualActionRequired => (
                         "settings_view.help.update_downloaded",
@@ -225,14 +228,12 @@ impl NativeUpdateNotice<'_> {
                         ToastVariant::Success,
                     ),
                 };
-                let status_text = if self.portable
-                    && *status == oxideterm_update::NativeInstallStatus::ReplacementScheduled
-                {
-                    None
-                } else {
-                    Some(message.clone())
-                };
-                (self.i18n.t(title_key), status_text, None, variant)
+                (
+                    self.i18n.t(title_key),
+                    Some(localized_native_install_detail(detail, self.i18n)),
+                    None,
+                    variant,
+                )
             }
             NativeUpdateRenderState::Error(error) => (
                 self.i18n.t("settings_view.help.update_error"),
