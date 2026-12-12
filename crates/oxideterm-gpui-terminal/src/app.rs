@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     env,
     ops::Range,
@@ -507,7 +508,7 @@ pub struct TerminalPane {
     theme: TerminalUiTheme,
     theme_transition: Option<TerminalThemeTransition>,
     theme_dilation_settle_row: Option<usize>,
-    cursor_trail: crate::cursor_trail::CursorTrailState,
+    cursor_trail: Rc<RefCell<crate::cursor_trail::CursorTrailState>>,
     snapshot: TerminalSnapshot,
     render_mode: TermMode,
     snapshot_dirty: bool,
@@ -1466,7 +1467,7 @@ impl TerminalPane {
             theme: preferences.theme.clone(),
             theme_transition: None,
             theme_dilation_settle_row: None,
-            cursor_trail: crate::cursor_trail::CursorTrailState::default(),
+            cursor_trail: Rc::default(),
             snapshot,
             render_mode,
             snapshot_dirty: false,

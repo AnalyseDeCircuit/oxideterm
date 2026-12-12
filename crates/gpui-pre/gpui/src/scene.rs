@@ -15,7 +15,10 @@ use std::{
     iter::Peekable,
     ops::{Add, Range, Sub},
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 #[cfg(all(test, feature = "bench"))]
@@ -84,8 +87,11 @@ impl From<GlyphEdgeEnhancement> for u32 {
 #[expect(missing_docs)]
 pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
+    pub(crate) animated_paths: Vec<AnimatedPathSlot>,
+    retained_path_scene_id: Option<u64>,
     primitive_bounds: BoundsTree<ScaledPixels>,
-    layer_stack: Vec<DrawOrder>,
+    layer_stack: Vec<Option<DrawOrder>>,
+    next_path_id: usize,
     scale_stack: Vec<(f32, Point<ScaledPixels>)>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
@@ -103,8 +109,11 @@ pub struct Scene {
 impl Scene {
     pub fn clear(&mut self) {
         self.paint_operations.clear();
+        self.animated_paths.clear();
+        self.retained_path_scene_id = None;
         self.primitive_bounds.clear();
         self.layer_stack.clear();
+        self.next_path_id = 0;
         self.scale_stack.clear();
         self.paths.clear();
         self.shadows.clear();
@@ -132,7 +141,7 @@ impl Scene {
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
         let order = self.primitive_bounds.insert(bounds);
-        self.layer_stack.push(order);
+        self.layer_stack.push(Some(order));
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
     }
@@ -188,6 +197,7 @@ impl Scene {
             self.layer_stack
                 .last()
                 .copied()
+                .flatten()
                 .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds))
         };
         match &mut primitive {
@@ -201,7 +211,8 @@ impl Scene {
             }
             Primitive::Path(path) => {
                 path.order = order;
-                path.id = PathId(self.paths.len());
+                path.id = PathId(self.next_path_id);
+                self.next_path_id += 1;
                 self.paths.push(path.clone());
             }
             Primitive::Underline(underline) => {
@@ -248,6 +259,88 @@ impl Scene {
         ));
     }
 
+    /// Identifies a window-owned paint whose paths may move while other primitives stay fixed.
+    /// Renderers may retain commands for this paint; a normal view draw assigns a new ID.
+    /// Externally assembled scenes never opt into this immutable-paint contract.
+    pub fn retained_path_scene_id(&self) -> Option<u64> {
+        self.retained_path_scene_id
+    }
+
+    pub(crate) fn retain_path_scene(&mut self) {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        self.retained_path_scene_id = (self.animated_paths.len() == 1 && self.next_path_id == 1)
+            .then(|| NEXT_ID.fetch_add(1, Ordering::Relaxed));
+    }
+
+    // OxideTerm: reserve the mask's full extent so moving paths stay below later text/overlays.
+    pub(crate) fn insert_animated_path(
+        &mut self,
+        animation: crate::AnimatedPathId,
+        path: Path<ScaledPixels>,
+    ) -> bool {
+        let transforms = self.scale_stack.clone();
+        let order_bounds = scale_bounds_with_stack(path.content_mask.bounds, &transforms);
+        if order_bounds.is_empty() {
+            return false;
+        }
+        // Split all enclosing layers here. Reusing their order after this path
+        // would sort later quads before it, even after popping a nested layer.
+        let order = if self.layer_stack.is_empty() {
+            self.primitive_bounds.insert(order_bounds)
+        } else {
+            self.layer_stack.fill(None);
+            self.primitive_bounds.insert_above_all(order_bounds)
+        };
+        let slot = AnimatedPathSlot {
+            animation,
+            path_id: PathId(self.next_path_id),
+            order,
+            operation: self.paint_operations.len(),
+            transforms,
+        };
+        self.next_path_id += 1;
+        if let Some(visible) = slot.visible_path(&path) {
+            self.paths.push(visible);
+        }
+        self.paint_operations
+            .push(PaintOperation::AnimatedPath { animation, path });
+        self.animated_paths.push(slot);
+        true
+    }
+
+    pub(crate) fn update_animated_path(&mut self, index: usize, path: Option<Path<ScaledPixels>>) {
+        let slot = &self.animated_paths[index];
+        let Some(path) = path else {
+            // Keep replay indices stable but remove the primitive from backend path batches.
+            self.paint_operations[slot.operation] = PaintOperation::OmittedAnimatedPath;
+            self.paths.retain(|path| path.id != slot.path_id);
+            self.retained_path_scene_id = None;
+            return;
+        };
+        let PaintOperation::AnimatedPath { path: previous, .. } =
+            &mut self.paint_operations[slot.operation]
+        else {
+            unreachable!("animated paths keep their replay operation");
+        };
+        *previous = path;
+        // Only the visible batch changes when crossing the clip edge. A returning
+        // path must rejoin the already sorted scene at its original order.
+        let painted = self.paths.iter().position(|path| path.id == slot.path_id);
+        match (painted, slot.visible_path(previous)) {
+            (Some(i), Some(path)) => self.paths[i] = path,
+            (Some(i), None) => {
+                self.paths.remove(i);
+            }
+            (None, Some(path)) => {
+                let i = self
+                    .paths
+                    .partition_point(|other| other.order <= slot.order);
+                self.paths.insert(i, path);
+            }
+            (None, None) => {}
+        }
+    }
+
     /// Expands a cached glyph batch into sprites while retaining one replay operation.
     #[cfg(test)]
     pub(crate) fn insert_prepared_glyph_batch(
@@ -277,7 +370,7 @@ impl Scene {
         enhance_glyph_edges: GlyphEdgeEnhancement,
         color_override: Option<SceneHsla>,
     ) {
-        let layer_order = self.layer_stack.last().copied();
+        let layer_order = self.layer_stack.last().copied().flatten();
         let effective_mask = scale_content_mask(content_mask, &self.scale_stack);
         let fully_visible = batch.bounds().is_some_and(|bounds| {
             let bounds = scale_bounds_with_stack(bounds + origin, &self.scale_stack);
@@ -385,6 +478,10 @@ impl Scene {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+                PaintOperation::AnimatedPath { animation, path } => {
+                    self.insert_animated_path(*animation, path.clone());
+                }
+                PaintOperation::OmittedAnimatedPath => {}
                 PaintOperation::PreparedGlyphBatch {
                     batch,
                     origin,
@@ -523,6 +620,11 @@ pub(crate) enum PrimitiveKind {
 
 pub(crate) enum PaintOperation {
     Primitive(Primitive),
+    AnimatedPath {
+        animation: crate::AnimatedPathId,
+        path: Path<ScaledPixels>,
+    },
+    OmittedAnimatedPath,
     PreparedGlyphBatch {
         batch: Arc<PreparedGlyphBatch>,
         origin: Point<ScaledPixels>,
@@ -533,6 +635,30 @@ pub(crate) enum PaintOperation {
     },
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
+}
+
+pub(crate) struct AnimatedPathSlot {
+    pub animation: crate::AnimatedPathId,
+    path_id: PathId,
+    order: DrawOrder,
+    operation: usize,
+    transforms: Vec<(f32, Point<ScaledPixels>)>,
+}
+
+impl AnimatedPathSlot {
+    fn visible_path(&self, path: &Path<ScaledPixels>) -> Option<Path<ScaledPixels>> {
+        let mut primitive = Primitive::Path(path.clone());
+        apply_scale_to_primitive(&mut primitive, &self.transforms);
+        let Primitive::Path(mut path) = primitive else {
+            unreachable!()
+        };
+        if path.clipped_bounds().is_empty() || path.vertices.is_empty() {
+            return None;
+        }
+        path.id = self.path_id;
+        path.order = self.order;
+        Some(path)
+    }
 }
 
 #[inline]

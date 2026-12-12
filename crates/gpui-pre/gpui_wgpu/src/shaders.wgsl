@@ -1243,6 +1243,85 @@ fn fs_path(input: PathVarying) -> @location(0) vec4<f32> {
     return sample;
 }
 
+// OxideTerm: small solid meshes use analytic edge coverage in the main pass.
+// Shared tessellation edges are omitted so translucent fills have no diagonal seam.
+struct SimplePath {
+    content_mask: Bounds,
+    color: Hsla,
+    vertices: array<vec2<f32>, 6>,
+    expanded_vertices: array<vec2<f32>, 6>,
+    boundary_edges: u32,
+    pad: array<u32, 3>,
+}
+
+struct SimplePathVarying {
+    @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) path_id: u32,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+    @location(2) clip_distances: vec4<f32>,
+}
+
+@vertex
+fn vs_simple_path(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) instance_id: u32) -> SimplePathVarying {
+    let path = load_simple_path(instance_id);
+    let position = path.expanded_vertices[vertex_id];
+    var out: SimplePathVarying;
+    out.position = to_device_position_impl(position);
+    out.path_id = instance_id;
+    out.color = hsla_to_rgba(path.color);
+    out.clip_distances = distance_from_clip_rect_impl(position, path.content_mask);
+    return out;
+}
+
+fn path_cross(a: vec2<f32>, b: vec2<f32>, p: vec2<f32>) -> f32 {
+    let edge = b - a;
+    let delta = p - a;
+    return edge.x * delta.y - edge.y * delta.x;
+}
+
+fn path_triangle_contains(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> bool {
+    let sides = vec3<f32>(path_cross(a, b, p), path_cross(b, c, p), path_cross(c, a, p));
+    return path_cross(a, b, c) != 0.0 && (all(sides >= vec3<f32>(0.0)) || all(sides <= vec3<f32>(0.0)));
+}
+
+@fragment
+fn fs_simple_path(input: SimplePathVarying) -> @location(0) vec4<f32> {
+    if (any(input.clip_distances < vec4<f32>(0.0))) { return vec4<f32>(0.0); }
+    let path = load_simple_path(input.path_id);
+    let p = input.position.xy;
+    let inside = path_triangle_contains(p, path.vertices[0], path.vertices[1], path.vertices[2])
+        || path_triangle_contains(p, path.vertices[3], path.vertices[4], path.vertices[5]);
+    var distance_squared = 1e20;
+    for (var triangle = 0u; triangle < 2u; triangle += 1u) {
+        for (var edge_index = 0u; edge_index < 3u; edge_index += 1u) {
+            let index = triangle * 3u + edge_index;
+            if ((path.boundary_edges & (1u << index)) == 0u) { continue; }
+            let a = path.vertices[index];
+            let b = path.vertices[triangle * 3u + (edge_index + 1u) % 3u];
+            let edge = b - a;
+            let delta = p - a;
+            let closest = delta - edge * saturate(dot(delta, edge) / max(dot(edge, edge), 1e-20));
+            distance_squared = min(distance_squared, dot(closest, closest));
+        }
+    }
+    let distance = sqrt(distance_squared);
+    let coverage = saturate(0.5 + select(-distance, distance, inside));
+    let alpha = input.color.a * coverage;
+    return vec4<f32>(input.color.rgb * alpha, alpha);
+}
+
+// OxideTerm: preserve premultiplied backdrop pixels before drawing the animated path.
+@vertex
+fn vs_cached_prefix(@builtin(vertex_index) vertex_id: u32) -> @builtin(position) vec4<f32> {
+    let unit = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
+    return vec4<f32>(unit.x * 2.0 - 1.0, 1.0 - unit.y * 2.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_cached_prefix(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    return textureLoad(t_sprite, vec2<i32>(position.xy), 0);
+}
+
 // --- underlines --- //
 
 struct Underline {

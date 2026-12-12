@@ -47,6 +47,8 @@ pub struct WgpuTextureInfo {
     pub view: wgpu::TextureView,
     /// Distinguishes new textures that reuse an [`AtlasTextureId`].
     pub generation: u64,
+    /// Changes when queued pixels reach this allocation, without rebinding its view.
+    pub(crate) content_version: u64,
 }
 
 impl WgpuAtlas {
@@ -98,6 +100,7 @@ impl WgpuAtlas {
         Some(WgpuTextureInfo {
             view: texture.view.clone(),
             generation: texture.generation,
+            content_version: texture.content_version,
         })
     }
 
@@ -313,6 +316,7 @@ impl WgpuAtlasTextures {
                 kind,
             },
             generation,
+            content_version: 0,
             allocator: BucketedAtlasAllocator::new(device_size_to_etagere(size)),
             format,
             texture,
@@ -396,7 +400,11 @@ impl WgpuAtlasTextures {
 
     fn flush_uploads(&mut self) {
         for upload in self.pending_uploads.drain(..) {
-            let Some(texture) = self.storage.get(upload.id) else {
+            let Some(texture) = self.storage[upload.id.kind]
+                .textures
+                .get_mut(upload.id.index as usize)
+                .and_then(Option::as_mut)
+            else {
                 continue;
             };
             let bytes_per_pixel = texture.bytes_per_pixel();
@@ -424,6 +432,8 @@ impl WgpuAtlasTextures {
                     depth_or_array_layers: 1,
                 },
             );
+            // Version flushed writes, not pending updates that a frame cannot sample yet.
+            texture.content_version = texture.content_version.wrapping_add(1);
         }
     }
 }
@@ -468,6 +478,7 @@ impl WgpuAtlasStorage {
 struct WgpuAtlasTexture {
     id: AtlasTextureId,
     generation: u64,
+    content_version: u64,
     allocator: BucketedAtlasAllocator,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
@@ -695,9 +706,11 @@ mod tests {
         let size = texture_size(2, 2);
         let initial_bytes = vec![0; 2 * 2 * 4];
         let mut build = || Ok(Some((size, Cow::Borrowed(initial_bytes.as_slice()))));
-        atlas
+        let tile = atlas
             .get_or_insert_with(key.clone(), &mut build)?
             .expect("dynamic texture should be allocated");
+        atlas.before_frame();
+        let before = atlas.get_texture_info(tile.texture_id).unwrap();
 
         let dirty_bytes = [0x10, 0x20, 0x30, 0x40, 0xAA, 0xBB, 0xCC, 0xDD];
         atlas.update(&key, texture_bounds(1, 0, 1, 2), &dirty_bytes)?;
@@ -713,6 +726,11 @@ mod tests {
             upload.data,
             vec![0x30, 0x20, 0x10, 0x40, 0xCC, 0xBB, 0xAA, 0xDD]
         );
+        drop(lock);
+        atlas.before_frame();
+        let after = atlas.get_texture_info(tile.texture_id).unwrap();
+        assert_eq!(after.generation, before.generation);
+        assert_ne!(after.content_version, before.content_version);
         Ok(())
     }
 

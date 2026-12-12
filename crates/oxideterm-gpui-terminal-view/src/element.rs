@@ -79,6 +79,8 @@ pub use layout::*;
 use paint::*;
 pub use paint::{TerminalGhostTextSegment, ghost_text_grid_segments};
 
+type CursorTrailUpdate = Box<dyn FnMut(&Window, &App) -> Option<TerminalCursorTrail>>;
+
 pub struct TerminalElement<H> {
     snapshot: TerminalSnapshot,
     rendered_images: Vec<TerminalRenderedImage>,
@@ -88,7 +90,7 @@ pub struct TerminalElement<H> {
     transition_colors: Option<TerminalTransitionColors>,
     dilation_settle_row: Option<usize>,
     cursor_visible: bool,
-    cursor_trail: Option<TerminalCursorTrail>,
+    cursor_trail: Option<(TerminalCursorTrail, CursorTrailUpdate)>,
     marked_text: Option<String>,
     marked_text_caret_utf16: Option<usize>,
     ghost_text: Option<String>,
@@ -995,8 +997,12 @@ impl<H: 'static> TerminalElement<H> {
         self
     }
 
-    pub fn cursor_trail(mut self, trail: Option<TerminalCursorTrail>) -> Self {
-        self.cursor_trail = trail;
+    pub fn cursor_trail(
+        mut self,
+        trail: TerminalCursorTrail,
+        update: impl FnMut(&Window, &App) -> Option<TerminalCursorTrail> + 'static,
+    ) -> Self {
+        self.cursor_trail = Some((trail, Box::new(update)));
         self
     }
 
@@ -1269,8 +1275,8 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         );
                     }
                 }
-                if let Some(trail) = self.cursor_trail {
-                    paint_cursor_trail(trail, origin, window);
+                if let Some((trail, update)) = self.cursor_trail.take() {
+                    paint_cursor_trail(trail, origin, window, update);
                 }
                 let glyph_edge_mode = if cfg!(target_os = "macos")
                     && !self.transparent_background
