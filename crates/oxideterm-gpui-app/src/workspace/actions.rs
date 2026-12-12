@@ -3268,16 +3268,30 @@ impl WorkspaceApp {
         let source_session = Arc::downgrade(&pane.read(cx).shared_session());
         let weak_pane = pane.downgrade();
         let window_handle = window.window_handle();
-        let selection = oxideterm_gpui_settings_view::entity::picker::pick_path(
-            cx,
-            self.i18n.t("terminal.session_log.select_directory"),
-            true,
-        );
+        let selection = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(self.i18n.t("terminal.session_log.select_directory").into()),
+        });
         cx.spawn(async move |workspace, cx| {
             let outcome = async {
-                let directory = selection.await?;
+                let directory = match selection.await {
+                    Ok(Ok(Some(paths))) => paths.into_iter().next()?,
+                    Ok(Ok(None)) => return None,
+                    Ok(Err(_)) | Err(_) => {
+                        let _ = workspace.update(cx, |this, cx| {
+                            this.notify_session_log_start(false, cx);
+                        });
+                        return None;
+                    }
+                };
                 let prompt = window_handle
                     .update(cx, |_, window, cx| {
+                        // Another prompt may have opened while the native picker was pending.
+                        if window.has_pending_prompt() {
+                            return None;
+                        }
                         workspace
                             .update(cx, |this, cx| {
                                 let pane = weak_pane.upgrade()?;
@@ -3384,6 +3398,11 @@ impl WorkspaceApp {
             pane.start_session_log_in_directory(directory, cx)
         });
         let started = result.is_ok();
+        self.notify_session_log_start(started, cx);
+        started
+    }
+
+    fn notify_session_log_start(&self, started: bool, cx: &mut Context<Self>) {
         let (title_key, variant) = if started {
             (
                 "terminal.session_log.started",
@@ -3406,7 +3425,6 @@ impl WorkspaceApp {
             cx,
         );
         cx.notify();
-        started
     }
 
     pub(super) fn pause_active_terminal_session_log(&mut self, cx: &mut Context<Self>) {

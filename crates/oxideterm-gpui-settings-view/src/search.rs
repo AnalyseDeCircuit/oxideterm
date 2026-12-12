@@ -394,6 +394,7 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             "settings_view.terminal.session_log_title",
             &[
                 "settings_view.terminal.session_log_automatic",
+                "settings_view.terminal.session_log_ask_directory",
                 "settings_view.terminal.session_log_file_name_template",
                 "settings_view.terminal.session_log_file_mode",
                 "settings_view.terminal.session_log_content_template",
@@ -1169,6 +1170,12 @@ mod settings_search_tests {
                 SettingsTab::Terminal,
                 Some(TerminalSettingsPage::Input),
                 SettingsSectionId::TerminalInputClipboard,
+            ),
+            (
+                "Ask Where to Save Manual Logs",
+                SettingsTab::Terminal,
+                Some(TerminalSettingsPage::Logging),
+                SettingsSectionId::TerminalLoggingSession,
             ),
             (
                 "Deploy Path",
