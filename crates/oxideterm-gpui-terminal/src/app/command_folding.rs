@@ -130,6 +130,27 @@ impl TerminalPane {
             && y < self.snapshot.rows as f32 * self.metrics.line_height_f32()
     }
 
+    fn command_gutter_visible_rows(
+        &self,
+        mark: &TerminalCommandMark,
+        top: usize,
+    ) -> Option<(usize, usize)> {
+        self.foldable_output(mark)?;
+        let visible_start = self.command_folding.visible_line(mark.start_line);
+        let end_line = self.selectable_command_mark_end_line(mark);
+        let visible_end = self
+            .command_folding
+            .visible_line(end_line)
+            .max(visible_start);
+        let viewport_end = top.saturating_add(self.snapshot.rows);
+        if visible_end < top || visible_start > viewport_end {
+            return None;
+        }
+        let start_row = visible_start.saturating_sub(top);
+        let end_row = visible_end.min(viewport_end).saturating_sub(top);
+        Some((start_row, end_row))
+    }
+
     pub(super) fn render_command_gutter_controls(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         if !self.preferences.command_folding_enabled
             || !self.command_actions_available(self.render_mode)
@@ -139,27 +160,23 @@ impl TerminalPane {
         let offset = self.smooth_scroll_display_offset();
         let base = offset.ceil() as usize;
         let top = self.visible_scroll_history().saturating_sub(base);
-        let y_offset = (offset - base as f32) * self.metrics.line_height_f32();
+        let line_height = self.metrics.line_height_f32();
+        let y_offset = (offset - base as f32) * line_height;
+        let gutter_width = self.command_mark_gutter_width();
         self.command_marks
             .iter()
             .filter_map(|mark| {
-                self.foldable_output(mark)?;
-                let row = self
-                    .command_folding
-                    .visible_line(mark.start_line)
-                    .checked_sub(top)?;
-                if row > self.snapshot.rows {
-                    return None;
-                }
+                let (start_row, end_row) = self.command_gutter_visible_rows(mark, top)?;
+                let row_count = end_row - start_row + 1;
                 let id = mark.command_id.clone();
                 Some(
                     div()
                         .absolute()
                         .left(px(TERMINAL_CONTENT_PADDING + self.timestamp_gutter_width()
                             - f32::from(self.horizontal_scroll_offset_px)))
-                        .top(px(y_offset + row as f32 * self.metrics.line_height_f32()))
-                        .w(self.metrics.cell_width)
-                        .h(self.metrics.line_height)
+                        .top(px(y_offset + start_row as f32 * line_height))
+                        .w(px(gutter_width))
+                        .h(px(row_count as f32 * line_height))
                         .cursor_pointer()
                         .on_mouse_down(
                             MouseButton::Left,
@@ -586,7 +603,7 @@ impl TerminalPane {
             return;
         }
         self.memory_stats_dirty = true;
-        let anchor = self.displayed_absolute_line(0);
+        let mut anchor = self.displayed_absolute_line(0);
         let now = Instant::now();
         let was_collapsed = self.command_folding.collapsed.contains(id);
         let current_rotation = self
@@ -598,6 +615,15 @@ impl TerminalPane {
         self.command_folding.next_epoch = self.command_folding.next_epoch.wrapping_add(1);
         let epoch = self.command_folding.next_epoch;
         let collapsed_now = !was_collapsed;
+        if collapsed_now
+            && let Some(mark) = self.command_marks.iter().find(|mark| mark.command_id == id)
+            && anchor > mark.start_line
+            && anchor <= self.selectable_command_mark_end_line(mark)
+        {
+            // When collapsing from the middle or bottom of a long output whose header
+            // scrolled off-screen, anchor to the command header so it stays visible.
+            anchor = mark.start_line;
+        }
         if collapsed_now {
             self.command_folding.collapsed.insert(id.to_owned());
             self.command_folding
@@ -941,6 +967,125 @@ mod tests {
                 pane.command_folding.marker_rotations.is_empty(),
                 "disabled motion must snap marker rotation directly"
             );
+        });
+    }
+
+    #[gpui::test]
+    fn command_gutter_visible_rows_covers_mid_and_bottom_viewport_slices(cx: &mut TestAppContext) {
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            TerminalPane::new_recording_playback(
+                40,
+                10,
+                TerminalUiPreferences {
+                    command_folding_enabled: true,
+                    ..Default::default()
+                },
+                window,
+                cx,
+            )
+            .expect("test terminal pane")
+        });
+
+        pane.update(cx, |pane, cx| {
+            let mut output = String::new();
+            for line in 0..120 {
+                output.push_str(&format!("line-{line}\r\n"));
+            }
+            let snap = {
+                let mut terminal = pane.terminal.lock();
+                terminal.feed_recording_output(output.as_bytes());
+                terminal.snapshot()
+            };
+            pane.snapshot = pane.stamp_snapshot(snap);
+
+            let mut long_mark = foldable_mark("cmd-long");
+            long_mark.start_line = 5;
+            long_mark.command_line = 5;
+            long_mark.output_start = Some(TerminalCommandPosition { line: 6, column: 0 });
+            // Real OSC 133 D arrives on the next prompt line (105, col 0) while end_line is 104.
+            long_mark.output_end = Some(TerminalCommandPosition {
+                line: 105,
+                column: 0,
+            });
+            long_mark.end_line = Some(104);
+
+            let mut running_mark = foldable_mark("cmd-running");
+            running_mark.start_line = 106;
+            running_mark.command_line = 106;
+            running_mark.is_closed = false;
+            running_mark.end_line = None;
+
+            pane.command_marks.push(long_mark.clone());
+            pane.command_marks.push(running_mark.clone());
+
+            // Mid-output viewport (header off-screen above): full visible rail is clickable.
+            assert_eq!(
+                pane.command_gutter_visible_rows(&long_mark, 40),
+                Some((0, 10))
+            );
+            // Bottom-of-output viewport: hitbox stops cleanly at end_line (104 - 100 = 4).
+            assert_eq!(
+                pane.command_gutter_visible_rows(&long_mark, 100),
+                Some((0, 4))
+            );
+            // Non-foldable running command gets no fold rail hitbox.
+            assert_eq!(pane.command_gutter_visible_rows(&running_mark, 105), None);
+
+            // Collapsed block exposes both its command header (row 5) and summary row (row 6).
+            pane.toggle_command_fold("cmd-long", cx);
+            assert_eq!(
+                pane.command_gutter_visible_rows(&long_mark, 0),
+                Some((5, 6))
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn collapsing_from_mid_output_brings_command_header_into_view(cx: &mut TestAppContext) {
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            TerminalPane::new_recording_playback(
+                40,
+                10,
+                TerminalUiPreferences {
+                    command_folding_enabled: true,
+                    ..Default::default()
+                },
+                window,
+                cx,
+            )
+            .expect("test terminal pane")
+        });
+
+        pane.update(cx, |pane, cx| {
+            let mut output = String::new();
+            for line in 0..60 {
+                output.push_str(&format!("row-{line}\r\n"));
+            }
+            let snap = {
+                let mut terminal = pane.terminal.lock();
+                terminal.feed_recording_output(output.as_bytes());
+                // Scroll so line 20 sits at row 0 (middle of cmd-long, header line 5 off-screen).
+                let total_history = terminal.snapshot().scrollback_lines;
+                terminal.scroll_to_display_offset(total_history.saturating_sub(20));
+                terminal.snapshot()
+            };
+            pane.snapshot = pane.stamp_snapshot(snap);
+
+            let mut long_mark = foldable_mark("cmd-long");
+            long_mark.start_line = 5;
+            long_mark.command_line = 5;
+            long_mark.output_start = Some(TerminalCommandPosition { line: 6, column: 0 });
+            long_mark.output_end = Some(TerminalCommandPosition {
+                line: 40,
+                column: 0,
+            });
+            long_mark.end_line = Some(40);
+            pane.command_marks.push(long_mark);
+
+            assert_eq!(pane.displayed_absolute_line(0), 20);
+            pane.toggle_command_fold("cmd-long", cx);
+            assert!(pane.command_folding.collapsed.contains("cmd-long"));
+            assert_eq!(pane.displayed_absolute_line(0), 5);
         });
     }
 }
