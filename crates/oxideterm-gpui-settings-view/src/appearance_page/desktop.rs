@@ -178,6 +178,7 @@ impl AppearancePage<'_> {
             cx,
         ));
         if settings.appearance.in_app_frosted_glass {
+            let glass_opacity = settings.appearance.in_app_frosted_glass_opacity.clamp(0.0, 1.0);
             rows.push(self.appearance_row(
                 "settings_view.appearance.in_app_frosted_glass_opacity",
                 "settings_view.appearance.in_app_frosted_glass_opacity_hint",
@@ -186,8 +187,8 @@ impl AppearancePage<'_> {
                     SelectAnchorId::SettingsAppearanceFrostedGlassOpacitySlider,
                     0.0,
                     1.0,
-                    window_opacity_slider_position(settings.appearance.in_app_frosted_glass_opacity),
-                    window_opacity_label(settings.appearance.in_app_frosted_glass_opacity),
+                    glass_opacity as f32,
+                    format!("{}%", (glass_opacity * 100.0).round() as i64),
                     cx,
                 ),
             ));

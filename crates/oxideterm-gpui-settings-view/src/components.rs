@@ -302,7 +302,7 @@ impl SettingsComponents<'_> {
     pub fn settings_panel_background(&self, color: u32) -> Rgba {
         if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
             let alpha = ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.06)
-                .clamp(0.55, 1.0)
+                .clamp(0.06, 1.0)
                 * 255.0)
                 .round() as u32;
             rgba((color << 8) | alpha)

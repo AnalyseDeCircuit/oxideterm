@@ -90,7 +90,7 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
     // Toasts float over arbitrary terminal and sidebar text, so semantic variants
     // must keep an elevated opaque/frosted backing instead of raw low-alpha tinting.
     let toast = if crate::modal::in_app_frosted_glass_enabled() {
-        let alpha = ((crate::modal::in_app_frosted_glass_opacity() + 0.08).clamp(0.58, 1.0)
+        let alpha = ((crate::modal::in_app_frosted_glass_opacity() + 0.12).clamp(0.12, 1.0)
             * 255.0)
             .round() as u32;
         if crate::modal::in_app_frosted_glass_blur_active() {

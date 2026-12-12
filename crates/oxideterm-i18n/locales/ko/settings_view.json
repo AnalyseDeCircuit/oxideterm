@@ -1056,7 +1056,7 @@
       "in_app_frosted_glass": "앱 내 반투명 유리",
       "in_app_frosted_glass_hint": "렌더링 프로필에서 허용될 때 사이드바, 제목 표시줄, 설정 화면, 대화상자 및 팝오버에 반투명 유리 효과를 적용합니다.",
       "in_app_frosted_glass_opacity": "반투명 유리 불투명도",
-      "in_app_frosted_glass_opacity_hint": "반투명 유리 패널과 대화상자의 배경 불투명도를 조절합니다(50%–100%). 100%에서는 GPU 흐림을 자동으로 생략합니다."
+      "in_app_frosted_glass_opacity_hint": "반투명 유리 패널과 대화상자의 배경 불투명도를 조절합니다(0%–100%). 100%에서는 GPU 흐림을 자동으로 생략합니다."
     },
     "custom_theme": {
       "create": "새 테마",

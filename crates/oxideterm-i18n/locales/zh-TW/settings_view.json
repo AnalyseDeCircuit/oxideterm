@@ -1056,7 +1056,7 @@
       "in_app_frosted_glass": "介面毛玻璃",
       "in_app_frosted_glass_hint": "在目前算繪設定允許時，為頂欄、左右側邊欄、設定頁底板、對話框與浮層啟用磨砂玻璃效果。",
       "in_app_frosted_glass_opacity": "毛玻璃透明度",
-      "in_app_frosted_glass_opacity_hint": "調整毛玻璃面板與對話框的底色不透明度（50%–100%）。設為 100% 時自動略過 GPU 模糊。"
+      "in_app_frosted_glass_opacity_hint": "調整毛玻璃面板與對話框的底色不透明度（0%–100%）。設為 100% 時自動略過 GPU 模糊。"
     },
     "custom_theme": {
       "create": "新增主題",

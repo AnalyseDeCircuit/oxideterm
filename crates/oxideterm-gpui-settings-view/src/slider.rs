@@ -105,7 +105,7 @@ impl SettingsWorkspaceEntity {
                     .then_some(SliderEdit::WindowOpacity(value))
             }
             AppearanceFrostedGlassOpacity => {
-                let value = window_opacity_from_slider_position(position);
+                let value = f64::from(scale(0.0, 100.0)) / SETTINGS_PERCENT_SCALE;
                 (settings.appearance.in_app_frosted_glass_opacity != value).then(|| {
                     SliderEdit::Settings(Box::new(move |settings| {
                         settings.appearance.in_app_frosted_glass_opacity = value

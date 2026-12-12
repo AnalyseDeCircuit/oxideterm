@@ -37,7 +37,7 @@ const TAB_HOVER_MAX_ALPHA: f32 = 0.5;
 /// inside saturated cards.
 pub fn tab_surface(tokens: &ThemeTokens, content: AnyElement) -> AnyElement {
     let max_alpha = if crate::modal::in_app_frosted_glass_enabled() {
-        (crate::modal::in_app_frosted_glass_opacity() + 0.08).clamp(0.55, 1.0)
+        (crate::modal::in_app_frosted_glass_opacity() + 0.08).clamp(0.08, 1.0)
     } else {
         tokens.metrics.panel_vibrancy_alpha.clamp(0.0, 1.0)
     };
@@ -172,12 +172,12 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
             MaterialRole::StickyHeader => (tokens.ui.bg, glass_opacity, 10.0),
             MaterialRole::Popover => (
                 tokens.ui.bg_elevated,
-                (glass_opacity + 0.08).clamp(0.55, 1.0),
+                (glass_opacity + 0.12).clamp(0.12, 1.0),
                 16.0,
             ),
             MaterialRole::Dialog => (
                 tokens.ui.bg_elevated,
-                (glass_opacity + 0.08).clamp(0.58, 1.0),
+                (glass_opacity + 0.12).clamp(0.12, 1.0),
                 16.0,
             ),
         };

@@ -1056,7 +1056,7 @@
       "in_app_frosted_glass": "Milchglas in der Oberfläche",
       "in_app_frosted_glass_hint": "Wendet Milchglas-Weichzeichnung auf Seitenleisten, Titelleiste, Einstellungsfläche, Dialoge und Popovers an, sofern das Renderprofil dies erlaubt.",
       "in_app_frosted_glass_opacity": "Milchglas-Deckkraft",
-      "in_app_frosted_glass_opacity_hint": "Passt die Hintergrund-Deckkraft von Milchglas-Flächen und Dialogen an (50%–100%). Bei 100% wird der GPU-Blur automatisch übersprungen."
+      "in_app_frosted_glass_opacity_hint": "Passt die Hintergrund-Deckkraft von Milchglas-Flächen und Dialogen an (0%–100%). Bei 100% wird der GPU-Blur automatisch übersprungen."
     },
     "custom_theme": {
       "create": "Neues Design",

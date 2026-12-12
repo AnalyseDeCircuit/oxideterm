@@ -1056,7 +1056,7 @@
       "in_app_frosted_glass": "Verre dépoli dans l’interface",
       "in_app_frosted_glass_hint": "Applique le flou verre dépoli aux barres latérales, à la barre de titre, aux paramètres, aux dialogues et aux menus flottants si le profil de rendu l’autorise.",
       "in_app_frosted_glass_opacity": "Opacité du verre dépoli",
-      "in_app_frosted_glass_opacity_hint": "Règle l’opacité de fond des panneaux et dialogues dépolis (50%–100%). À 100%, le flou GPU est automatiquement ignoré."
+      "in_app_frosted_glass_opacity_hint": "Règle l’opacité de fond des panneaux et dialogues dépolis (0%–100%). À 100%, le flou GPU est automatiquement ignoré."
     },
     "custom_theme": {
       "create": "Nouveau thème",

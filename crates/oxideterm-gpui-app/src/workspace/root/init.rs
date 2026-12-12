@@ -2099,7 +2099,8 @@ impl WorkspaceApp {
         // and Host Tools roots stay transparent so opacity cannot stack.
         context_sidebar_inner_surface_background(
             color,
-            self.window_background_preferences().is_some(),
+            self.window_background_preferences().is_some()
+                || oxideterm_gpui_ui::in_app_frosted_glass_enabled(),
         )
     }
 

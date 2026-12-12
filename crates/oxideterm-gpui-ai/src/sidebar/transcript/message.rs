@@ -2569,13 +2569,13 @@ impl AiAssistantSidebarView {
 
         let ui = self.tokens.ui;
         let active_alpha = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
-            ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.08).clamp(0.55, 1.0) * 255.0)
+            ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.08).clamp(0.10, 1.0) * 255.0)
                 .round() as u32
         } else {
             0xd9
         };
         let settled_alpha = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
-            (oxideterm_gpui_ui::in_app_frosted_glass_opacity().clamp(0.50, 1.0) * 255.0).round()
+            (oxideterm_gpui_ui::in_app_frosted_glass_opacity().clamp(0.0, 1.0) * 255.0).round()
                 as u32
         } else {
             0x99
@@ -2794,7 +2794,7 @@ impl AiAssistantSidebarView {
         };
         let ui = self.tokens.ui;
         let card_alpha = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
-            ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.08).clamp(0.55, 1.0) * 255.0)
+            ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.08).clamp(0.10, 1.0) * 255.0)
                 .round() as u32
         } else {
             0xd9

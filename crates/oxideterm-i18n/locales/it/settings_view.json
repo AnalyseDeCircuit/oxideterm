@@ -1056,7 +1056,7 @@
       "in_app_frosted_glass": "Vetro smerigliato nell’interfaccia",
       "in_app_frosted_glass_hint": "Applica la sfocatura vetro smerigliato a barre laterali, barra del titolo, impostazioni, finestre di dialogo e popover quando consentito dal profilo di rendering.",
       "in_app_frosted_glass_opacity": "Opacità vetro smerigliato",
-      "in_app_frosted_glass_opacity_hint": "Regola l’opacità di sfondo di pannelli e dialoghi smerigliati (50%–100%). Al 100%, la sfocatura GPU viene saltata automaticamente."
+      "in_app_frosted_glass_opacity_hint": "Regola l’opacità di sfondo di pannelli e dialoghi smerigliati (0%–100%). Al 100%, la sfocatura GPU viene saltata automaticamente."
     },
     "custom_theme": {
       "create": "Nuovo tema",

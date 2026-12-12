@@ -1056,7 +1056,7 @@
       "in_app_frosted_glass": "アプリ内すりガラス",
       "in_app_frosted_glass_hint": "描画プロファイルが許可する場合、サイドバー、タイトルバー、設定画面、ダイアログ、ポップオーバーにすりガラス効果を適用します。",
       "in_app_frosted_glass_opacity": "すりガラスの不透明度",
-      "in_app_frosted_glass_opacity_hint": "すりガラスパネルとダイアログの背景不透明度を調整します（50%–100%）。100% では GPU ブラーを自動的に省略します。"
+      "in_app_frosted_glass_opacity_hint": "すりガラスパネルとダイアログの背景不透明度を調整します（0%–100%）。100% では GPU ブラーを自動的に省略します。"
     },
     "custom_theme": {
       "create": "新規テーマ",

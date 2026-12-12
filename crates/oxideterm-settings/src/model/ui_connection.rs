@@ -210,7 +210,7 @@ pub const DEFAULT_WINDOW_OPACITY: f64 = 1.0;
 pub const MIN_WINDOW_OPACITY: f64 = 0.5;
 pub const MAX_WINDOW_OPACITY: f64 = 1.0;
 pub const DEFAULT_IN_APP_FROSTED_GLASS_OPACITY: f64 = 0.78;
-pub const MIN_IN_APP_FROSTED_GLASS_OPACITY: f64 = 0.5;
+pub const MIN_IN_APP_FROSTED_GLASS_OPACITY: f64 = 0.0;
 pub const MAX_IN_APP_FROSTED_GLASS_OPACITY: f64 = 1.0;
 
 fn default_ui_font_size() -> i64 {

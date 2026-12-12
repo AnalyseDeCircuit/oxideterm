@@ -78,7 +78,7 @@ pub fn set_tauri_backdrop_blur_allowed(allowed: bool) {
 
 pub fn set_in_app_frosted_glass_state(enabled: bool, opacity: f32) {
     let clamped = if opacity.is_finite() {
-        opacity.clamp(0.50, 1.00)
+        opacity.clamp(0.0, 1.0)
     } else {
         0.78
     };
@@ -91,7 +91,7 @@ pub fn in_app_frosted_glass_enabled() -> bool {
 }
 
 pub fn in_app_frosted_glass_opacity() -> f32 {
-    f32::from_bits(IN_APP_FROSTED_GLASS_OPACITY_BITS.load(Ordering::Relaxed)).clamp(0.50, 1.00)
+    f32::from_bits(IN_APP_FROSTED_GLASS_OPACITY_BITS.load(Ordering::Relaxed)).clamp(0.0, 1.0)
 }
 
 /// True when GPU backdrop blur should actually sample behind outer chrome and overlays.
