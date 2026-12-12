@@ -1131,6 +1131,11 @@
       "default_username": "Nome Utente Predefinito",
       "default_port": "Porta Predefinita",
       "expand_groups_by_default": "Espandi i gruppi per impostazione predefinita",
+      "show_connection_type_badges": "Mostra badge del tipo di connessione",
+      "show_connection_type_badges_hint": "Mostra badge di protocollo compatti per le connessioni non SSH nel gestore connessioni e nelle sessioni attive.",
+      "display": {
+        "title": "Visualizzazione"
+      },
       "groups": {
         "title": "Gruppi",
         "description": "Gestisci gruppi di connessione.",

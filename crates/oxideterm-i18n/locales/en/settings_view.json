@@ -1131,6 +1131,11 @@
       "default_username": "Default Username",
       "default_port": "Default Port",
       "expand_groups_by_default": "Expand groups by default",
+      "show_connection_type_badges": "Show connection type badges",
+      "show_connection_type_badges_hint": "Show compact protocol badges for non-SSH connections in the connection manager and active sessions.",
+      "display": {
+        "title": "Display"
+      },
       "groups": {
         "title": "Groups",
         "description": "Manage connection groups.",

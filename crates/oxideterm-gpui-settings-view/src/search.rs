@@ -564,6 +564,15 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
         settings_search_entry(
             SettingsTab::Connections,
+            SettingsSectionId::ConnectionsDisplay,
+            "settings_view.connections.display.title",
+            &[
+                "settings_view.connections.show_connection_type_badges",
+                "settings_view.connections.show_connection_type_badges_hint",
+            ],
+        ),
+        settings_search_entry(
+            SettingsTab::Connections,
             SettingsSectionId::ConnectionsIdleTimeout,
             "settings_view.connections.idle_timeout.title",
             &[

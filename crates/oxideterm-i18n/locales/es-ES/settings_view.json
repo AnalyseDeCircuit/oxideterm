@@ -1131,6 +1131,11 @@
       "default_username": "Usuario predeterminado",
       "default_port": "Puerto predeterminado",
       "expand_groups_by_default": "Expandir grupos de forma predeterminada",
+      "show_connection_type_badges": "Mostrar insignias de tipo de conexión",
+      "show_connection_type_badges_hint": "Muestra insignias compactas de protocolo para conexiones que no son SSH en el gestor de conexiones y las sesiones activas.",
+      "display": {
+        "title": "Visualización"
+      },
       "groups": {
         "title": "Grupos",
         "description": "Gestiona grupos de conexiones.",

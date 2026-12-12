@@ -1131,6 +1131,11 @@
       "default_username": "預設使用者名稱",
       "default_port": "預設連接埠",
       "expand_groups_by_default": "預設展開群組",
+      "show_connection_type_badges": "顯示連線類型標籤",
+      "show_connection_type_badges_hint": "在連線管理器與使用中工作階段中為非 SSH 連線顯示精簡協定標籤。",
+      "display": {
+        "title": "顯示"
+      },
       "groups": {
         "title": "群組",
         "description": "管理連線群組。",

@@ -1456,3 +1456,117 @@ fn multi_select_mode_select_all_and_group_toggle_ignore_collapsed_visibility(
         assert!(!state.multi_select_mode);
     });
 }
+
+#[test]
+fn catalog_protocol_badges_mark_non_ssh_types_and_keep_ssh_silent() {
+    use oxideterm_gpui_ui::StatusTone;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store_path = directory.path().join("connections.json");
+    std::fs::write(
+        &store_path,
+        br#"{"connections":[
+            {"id":"ssh-1","name":"SSH Host","host":"ssh.test","port":22,"username":"ops","auth":{"type":"agent"},"group":"Prod","created_at":"2026-01-01T00:00:00Z"}
+        ],
+        "plugin_profiles":[
+            {"id":"plugin-1","plugin_id":"hosts","type_id":"ssm","name":"SSM Host","group":"Prod","config":{},"credential_refs":{},"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}
+        ]}"#,
+    )
+    .unwrap();
+    let mut store = ConnectionStore::load(&store_path).unwrap();
+    store
+        .upsert_mosh_profile(mosh_member("mosh-1", "Mosh Host", "mosh.test", "Prod"))
+        .unwrap();
+    store
+        .upsert_et_profile(et_member("et-1", "ET Host", "et.test", "Prod"))
+        .unwrap();
+    store
+        .upsert_standalone_sftp_profile(sftp_member("sftp-1", "SFTP Host", "Prod"))
+        .unwrap();
+    let ftp_plain = FtpProfile::new(
+        "FTP Plain".into(),
+        "ftp.test".into(),
+        "ops".into(),
+        FtpSecurity::Plain,
+    );
+    store
+        .upsert_ftp_profile(SaveFtpProfileRequest {
+            profile: ftp_plain,
+            password: None,
+            clear_password: false,
+        })
+        .unwrap();
+    let ftp_tls = FtpProfile::new(
+        "FTPS TLS".into(),
+        "ftps.test".into(),
+        "ops".into(),
+        FtpSecurity::ExplicitTls,
+    );
+    store
+        .upsert_ftp_profile(SaveFtpProfileRequest {
+            profile: ftp_tls,
+            password: None,
+            clear_password: false,
+        })
+        .unwrap();
+    store
+        .upsert_remote_desktop_profile(SaveRemoteDesktopProfileRequest {
+            id: Some("rdp-1".into()),
+            name: "RDP Host".into(),
+            protocol: oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp,
+            host: "rdp.test".into(),
+            port: 3389,
+            ..SaveRemoteDesktopProfileRequest::default()
+        })
+        .unwrap();
+    store
+        .upsert_container_profile(SaveContainerProfileRequest {
+            id: Some("kube-1".into()),
+            name: "Kube Pod".into(),
+            group: None,
+            engine: oxideterm_docker::EngineTarget::Kube {
+                context: Some("prod".into()),
+                namespace: "default".into(),
+            },
+            container_name: "api-0".into(),
+            notes: None,
+            icon: None,
+            color: None,
+            icon_background_color: None,
+            namespace: Some("default".into()),
+            pod_container: None,
+            user: None,
+            working_dir: None,
+            launch: oxideterm_docker::ContainerLaunchMode::Shell { shell: None },
+            terminal: ConnectionTerminalOptions::default(),
+        })
+        .unwrap();
+
+    let state = SessionManagerState::default();
+    let rows: HashMap<String, CatalogRow> = state
+        .display_catalog(&store, Vec::new())
+        .into_iter()
+        .map(CatalogRow::from)
+        .map(|row| (row.name.clone(), row))
+        .collect();
+
+    let expected: [(&str, Option<&str>, StatusTone); 9] = [
+        ("SSH Host", None, StatusTone::Neutral),
+        ("SSM Host", Some("SSM"), StatusTone::Neutral),
+        ("Mosh Host", Some("MOSH"), StatusTone::Neutral),
+        ("ET Host", Some("ET"), StatusTone::Neutral),
+        ("SFTP Host", Some("SFTP"), StatusTone::Warning),
+        ("FTP Plain", Some("FTP"), StatusTone::Warning),
+        ("FTPS TLS", Some("FTPS"), StatusTone::Warning),
+        ("RDP Host", Some("RDP"), StatusTone::Info),
+        ("Kube Pod", Some("KUBE"), StatusTone::Success),
+    ];
+
+    for (name, badge, tone) in expected {
+        let row = rows
+            .get(name)
+            .unwrap_or_else(|| panic!("missing catalog row for {name}"));
+        assert_eq!(row.protocol_badge.as_deref(), badge, "badge for {name}");
+        assert_eq!(row.protocol_badge_tone(), tone, "tone for {name}");
+    }
+}

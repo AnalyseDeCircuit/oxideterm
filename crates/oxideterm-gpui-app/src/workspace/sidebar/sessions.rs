@@ -75,6 +75,36 @@ impl standalone_connections::StandaloneConnectionKind {
             standalone_connections::StandaloneConnectionKind::Spice => LucideIcon::Gpu,
         }
     }
+
+    fn protocol_badge(
+        self,
+        record: Option<&standalone_connections::StandaloneConnectionRecord>,
+    ) -> (&'static str, oxideterm_gpui_ui::StatusTone) {
+        use oxideterm_gpui_ui::StatusTone;
+        use standalone_connections::{
+            StandaloneConnectionKind as Kind, StandaloneConnectionLaunch,
+        };
+        match self {
+            Kind::Mosh => ("MOSH", StatusTone::Neutral),
+            Kind::Et => ("ET", StatusTone::Neutral),
+            Kind::Telnet => ("TELNET", StatusTone::Neutral),
+            Kind::Rdp => ("RDP", StatusTone::Info),
+            Kind::Vnc => ("VNC", StatusTone::Info),
+            Kind::Spice => ("SPICE", StatusTone::Info),
+            Kind::Serial => ("SERIAL", StatusTone::Success),
+            Kind::Ble => ("BLE", StatusTone::Success),
+            Kind::Container => {
+                let is_kube = record.is_some_and(|record| match &record.launch {
+                    StandaloneConnectionLaunch::Container { config, .. }
+                    | StandaloneConnectionLaunch::SavedContainer { config, .. } => {
+                        matches!(config.engine, oxideterm_docker::EngineTarget::Kube { .. })
+                    }
+                    _ => false,
+                });
+                (if is_kube { "KUBE" } else { "DOCKER" }, StatusTone::Success)
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -3331,16 +3361,20 @@ impl WorkspaceApp {
         let Some(session) = row.standalone_session else {
             return div().into_any_element();
         };
-        let serial_details = self
-            .standalone_connections
-            .record(&session.connection_id)
-            .and_then(|record| match &record.launch {
-                standalone_connections::StandaloneConnectionLaunch::Serial { config, .. }
-                | standalone_connections::StandaloneConnectionLaunch::SavedSerial {
-                    config, ..
-                } => Some(format!("{} · {}", config.port_path, config.baud_rate)),
-                _ => None,
-            });
+        let record = self.standalone_connections.record(&session.connection_id);
+        let serial_details = record.and_then(|record| match &record.launch {
+            standalone_connections::StandaloneConnectionLaunch::Serial { config, .. }
+            | standalone_connections::StandaloneConnectionLaunch::SavedSerial { config, .. } => {
+                Some(format!("{} · {}", config.port_path, config.baud_rate))
+            }
+            _ => None,
+        });
+        let protocol_badge = self
+            .settings_store
+            .settings()
+            .sidebar_ui
+            .show_connection_type_badges
+            .then(|| session.kind.protocol_badge(record));
         let theme = self.tokens.ui;
         let node_height = self.session_tree_node_height();
         let text_size = self.tokens.metrics.ui_text_xs;
@@ -3521,6 +3555,11 @@ impl WorkspaceApp {
                         )
                     }),
             )
+            .when_some(protocol_badge, |row, (label, tone)| {
+                row.child(div().ml(px(6.0)).flex_none().child(
+                    oxideterm_gpui_ui::protocol_micro_badge(&self.tokens, label, tone),
+                ))
+            })
             .child(self.render_session_status_dot(status))
             .on_click(
                 cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {

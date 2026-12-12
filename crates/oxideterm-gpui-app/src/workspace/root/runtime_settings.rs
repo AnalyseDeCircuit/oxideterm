@@ -33,6 +33,13 @@ impl WorkspaceApp {
         {
             self.apply_host_list_expand_groups_default(cx);
         }
+        if previous_settings.sidebar_ui.show_connection_type_badges
+            != settings.sidebar_ui.show_connection_type_badges
+        {
+            self.connections.session_manager.update(cx, |_, cx| {
+                cx.notify();
+            });
+        }
         if previous_settings.keybindings != settings.keybindings {
             crate::keybindings::install_context_keybindings(&settings.keybindings.overrides, cx);
             #[cfg(target_os = "macos")]

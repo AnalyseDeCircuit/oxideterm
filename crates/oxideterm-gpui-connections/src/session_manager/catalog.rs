@@ -94,6 +94,18 @@ impl CatalogRow {
         }
     }
 
+    /// Maps each connection family to a subtle semantic tone for its micro-badge.
+    pub fn protocol_badge_tone(&self) -> oxideterm_gpui_ui::StatusTone {
+        use SessionManagerOpenTarget as Open;
+        use oxideterm_gpui_ui::StatusTone;
+        match &self.target {
+            Open::RemoteDesktop(_) => StatusTone::Info,
+            Open::StandaloneSftp(_) | Open::Ftp(_) => StatusTone::Warning,
+            Open::Serial(_) | Open::Ble(_) | Open::Container(_) => StatusTone::Success,
+            _ => StatusTone::Neutral,
+        }
+    }
+
     /// The row lives in `group` itself or a nested subgroup; `None` matches
     /// every row, mirroring an unfiltered catalog view.
     pub(super) fn in_group(&self, group: Option<&str>) -> bool {

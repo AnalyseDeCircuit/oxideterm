@@ -83,8 +83,20 @@ impl CatalogView {
             theme,
             Rc::new(move |include_items, cx| {
                 let frame = catalog(include_items, cx)?;
+                let show_protocol_badges = frame.show_protocol_badges;
                 Some(CatalogFrame {
-                    items: frame.items.into_iter().map(CatalogRow::from).collect(),
+                    items: frame
+                        .items
+                        .into_iter()
+                        .map(|item| {
+                            let mut row = CatalogRow::from(item);
+                            // Keep virtual-list signatures in sync when protocol badges toggle.
+                            if !show_protocol_badges {
+                                row.protocol_badge = None;
+                            }
+                            row
+                        })
+                        .collect(),
                     tunnel_status: frame
                         .tunnel_status
                         .into_iter()
@@ -101,6 +113,7 @@ impl CatalogView {
                     sidebar_sort_anchor: frame.sidebar_sort_anchor,
                     horizontal_chrome_width: frame.horizontal_chrome_width,
                     has_background: frame.has_background,
+                    show_protocol_badges,
                 })
             }),
             bindings.ime.clone(),

@@ -1131,6 +1131,11 @@
       "default_username": "Usuário padrão",
       "default_port": "Porta padrão",
       "expand_groups_by_default": "Expandir grupos por padrão",
+      "show_connection_type_badges": "Mostrar selos de tipo de conexão",
+      "show_connection_type_badges_hint": "Mostra selos compactos de protocolo para conexões que não são SSH no gerenciador de conexões e nas sessões ativas.",
+      "display": {
+        "title": "Exibição"
+      },
       "groups": {
         "title": "Grupos",
         "description": "Gerenciar grupos de conexões.",

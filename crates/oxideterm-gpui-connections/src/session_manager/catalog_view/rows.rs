@@ -35,10 +35,13 @@ enum TreeGroupKind {
 }
 
 impl CatalogView {
-    fn catalog_name(&self, label: Div, item: &CatalogRow) -> Div {
-        use oxideterm_gpui_ui::badge::{StatusPillOptions, StatusTone, status_pill};
+    fn catalog_name(&self, label: Div, item: &CatalogRow, show_inline_badge: bool) -> Div {
+        use oxideterm_gpui_ui::protocol_micro_badge;
+        let badge = (show_inline_badge && self.environment.show_protocol_badges)
+            .then(|| item.protocol_badge.clone())
+            .flatten();
         let label = label.child(item.name.clone());
-        if !item.active && item.protocol_badge.is_none() {
+        if !item.active && badge.is_none() {
             return label;
         }
         div()
@@ -55,12 +58,12 @@ impl CatalogView {
                         .bg(rgb(self.tokens.ui.success)),
                 )
             })
-            .child(label)
-            .when_some(item.protocol_badge.clone(), |row, badge| {
-                row.child(status_pill(
+            .child(label.min_w_0())
+            .when_some(badge, |row, badge| {
+                row.child(protocol_micro_badge(
                     &self.tokens,
                     badge,
-                    StatusPillOptions::new(StatusTone::Neutral).compact(),
+                    item.protocol_badge_tone(),
                 ))
             })
     }
@@ -539,7 +542,7 @@ impl CatalogView {
                             } else {
                                 theme.text
                             }))
-                            .map(|label| self.catalog_name(label, item)),
+                            .map(|label| self.catalog_name(label, item, true)),
                     )
                     .child(
                         div()
@@ -684,7 +687,7 @@ impl CatalogView {
                             } else {
                                 theme.text
                             }))
-                            .map(|label| self.catalog_name(label, item)),
+                            .map(|label| self.catalog_name(label, item, true)),
                     )
                     .child(
                         div()
@@ -1889,19 +1892,49 @@ impl CatalogView {
                             } else {
                                 theme.text
                             }))
-                            .map(|label| self.catalog_name(label, item)),
+                            .map(|label| self.catalog_name(label, item, !sidebar)),
                     )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(if sidebar {
-                                self.tokens.metrics.ui_text_2xs
-                            } else {
-                                MANAGER_ROW_META_TEXT_SIZE
-                            }))
-                            .text_color(rgb(theme.text_muted))
-                            .child(subtitle),
-                    ),
+                    .child({
+                        let sidebar_badge = (sidebar && self.environment.show_protocol_badges)
+                            .then(|| item.protocol_badge.clone())
+                            .flatten();
+                        let meta_size = if sidebar {
+                            self.tokens.metrics.ui_text_2xs
+                        } else {
+                            MANAGER_ROW_META_TEXT_SIZE
+                        };
+                        if let Some(badge) = sidebar_badge {
+                            // Keep the narrow sidebar title line unobstructed by
+                            // leading the metadata line with the compact badge.
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(5.0))
+                                .child(oxideterm_gpui_ui::protocol_micro_badge(
+                                    &self.tokens,
+                                    badge,
+                                    item.protocol_badge_tone(),
+                                ))
+                                .when(!subtitle.is_empty(), |meta| {
+                                    meta.child(
+                                        div()
+                                            .min_w_0()
+                                            .flex_1()
+                                            .truncate()
+                                            .text_size(px(meta_size))
+                                            .text_color(rgb(theme.text_muted))
+                                            .child(subtitle),
+                                    )
+                                })
+                        } else {
+                            div()
+                                .truncate()
+                                .text_size(px(meta_size))
+                                .text_color(rgb(theme.text_muted))
+                                .child(subtitle)
+                        }
+                    }),
             )
             .when(!sidebar, |row| {
                 row.child(

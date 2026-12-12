@@ -266,6 +266,10 @@ fn default_show_app_lock_icon() -> bool {
     true
 }
 
+fn default_show_connection_type_badges() -> bool {
+    true
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionSortOrder {
@@ -308,6 +312,8 @@ pub struct SidebarUiState {
     pub show_app_lock_icon: bool,
     #[serde(default)]
     pub expand_groups_by_default: bool,
+    #[serde(default = "default_show_connection_type_badges")]
+    pub show_connection_type_badges: bool,
     #[serde(flatten)]
     pub extra: ExtraFields,
 }
@@ -328,6 +334,7 @@ impl Default for SidebarUiState {
             zen_mode: false,
             show_app_lock_icon: true,
             expand_groups_by_default: false,
+            show_connection_type_badges: true,
             extra: ExtraFields::new(),
         }
     }

@@ -1131,6 +1131,11 @@
       "default_username": "Tên người dùng mặc định",
       "default_port": "Cổng mặc định",
       "expand_groups_by_default": "Mở rộng nhóm theo mặc định",
+      "show_connection_type_badges": "Hiển thị nhãn loại kết nối",
+      "show_connection_type_badges_hint": "Hiển thị nhãn giao thức gọn nhẹ cho các kết nối không phải SSH trong trình quản lý kết nối và phiên đang hoạt động.",
+      "display": {
+        "title": "Hiển thị"
+      },
       "groups": {
         "title": "Nhóm",
         "description": "Quản lý nhóm kết nối.",

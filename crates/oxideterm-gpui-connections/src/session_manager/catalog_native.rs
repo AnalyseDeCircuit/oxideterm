@@ -567,6 +567,38 @@ impl SessionManagerDisplayItem {
         }
     }
 
+    pub fn protocol_badge(&self) -> Option<String> {
+        match self {
+            // Keep default SSH / SSH Config / discovery rows visually quiet.
+            Self::Connection(_) | Self::SshConfig(_) | Self::Discovery(_) => None,
+            Self::Mosh(_) => Some("MOSH".to_owned()),
+            Self::Et(_) => Some("ET".to_owned()),
+            Self::Telnet(_) => Some("TELNET".to_owned()),
+            Self::Tunnel(_) => Some("TUNNEL".to_owned()),
+            Self::LocalTerminal(_) => Some("LOCAL".to_owned()),
+            Self::Plugin(profile) => {
+                let label = profile.type_id.trim();
+                (!label.is_empty()).then(|| label.to_ascii_uppercase())
+            }
+            Self::StandaloneSftp(_) => Some("SFTP".to_owned()),
+            Self::Ftp(profile) => Some(match profile.security {
+                oxideterm_connections::FtpSecurity::ExplicitTls => "FTPS".to_owned(),
+                oxideterm_connections::FtpSecurity::Plain => "FTP".to_owned(),
+            }),
+            Self::RemoteDesktop(profile) => Some(match profile.protocol {
+                oxideterm_remote_desktop::RemoteDesktopProtocol::Rdp => "RDP".to_owned(),
+                oxideterm_remote_desktop::RemoteDesktopProtocol::Vnc => "VNC".to_owned(),
+                oxideterm_remote_desktop::RemoteDesktopProtocol::Spice => "SPICE".to_owned(),
+            }),
+            Self::Serial(_) => Some("SERIAL".to_owned()),
+            Self::Ble(_) => Some("BLE".to_owned()),
+            Self::Container(profile) => Some(match &profile.engine {
+                oxideterm_docker::EngineTarget::DockerSocket { .. } => "DOCKER".to_owned(),
+                oxideterm_docker::EngineTarget::Kube { .. } => "KUBE".to_owned(),
+            }),
+        }
+    }
+
     pub fn subtitle(&self) -> String {
         match self {
             Self::Tunnel(item) => {
@@ -1015,7 +1047,7 @@ impl From<SessionManagerDisplayItem> for CatalogRow {
                 SessionManagerDisplayItem::Discovery(entry) => entry.tags.clone(),
                 _ => Vec::new(),
             },
-            protocol_badge: None,
+            protocol_badge: item.protocol_badge(),
             active: false,
             target: item.open_target(),
             name: item.name().to_owned(),

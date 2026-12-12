@@ -51,6 +51,7 @@ impl WorkspaceApp {
                 .select_anchors
                 .get(&SelectAnchorId::SessionManagerSidebarSort)
                 .copied(),
+            show_protocol_badges: settings.sidebar_ui.show_connection_type_badges,
             ..catalog
         }
     }

@@ -71,6 +71,7 @@ pub struct CatalogFrame<Row, Status> {
     pub sidebar_background: Rgba,
     pub sidebar_sort_anchor: Option<OverlayAnchor>,
     pub stored_groups: Vec<String>,
+    pub show_protocol_badges: bool,
 }
 
 impl<R, S> Default for CatalogFrame<R, S> {
@@ -89,6 +90,7 @@ impl<R, S> Default for CatalogFrame<R, S> {
             sidebar_background: Default::default(),
             sidebar_sort_anchor: None,
             stored_groups: Default::default(),
+            show_protocol_badges: true,
         }
     }
 }

@@ -1131,6 +1131,11 @@
       "default_username": "기본 사용자명",
       "default_port": "기본 포트",
       "expand_groups_by_default": "기본적으로 그룹 확장",
+      "show_connection_type_badges": "연결 유형 배지 표시",
+      "show_connection_type_badges_hint": "연결 관리자와 활성 세션에서 SSH 이외의 연결에 간결한 프로토콜 배지를 표시합니다.",
+      "display": {
+        "title": "표시"
+      },
       "groups": {
         "title": "그룹",
         "description": "연결 그룹 관리.",

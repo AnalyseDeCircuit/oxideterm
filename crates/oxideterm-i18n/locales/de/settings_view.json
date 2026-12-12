@@ -1131,6 +1131,11 @@
       "default_username": "Standard-Benutzername",
       "default_port": "Standard-Port",
       "expand_groups_by_default": "Gruppen standardmäßig aufklappen",
+      "show_connection_type_badges": "Verbindungstyp-Badges anzeigen",
+      "show_connection_type_badges_hint": "Zeigt kompakte Protokoll-Badges für Nicht-SSH-Verbindungen im Verbindungsmanager und in aktiven Sitzungen an.",
+      "display": {
+        "title": "Anzeige"
+      },
       "groups": {
         "title": "Gruppen",
         "description": "Verbindungsgruppen verwalten.",

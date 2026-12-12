@@ -1131,6 +1131,11 @@
       "default_username": "デフォルトユーザー名",
       "default_port": "デフォルトポート",
       "expand_groups_by_default": "グループをデフォルトで展開",
+      "show_connection_type_badges": "接続タイプバッジを表示",
+      "show_connection_type_badges_hint": "接続マネージャーとアクティブセッションで、SSH 以外の接続にコンパクトなプロトコルバッジを表示します。",
+      "display": {
+        "title": "表示"
+      },
       "groups": {
         "title": "グループ",
         "description": "接続グループを管理します。",

@@ -1131,6 +1131,11 @@
       "default_username": "默认用户名",
       "default_port": "默认端口",
       "expand_groups_by_default": "默认展开分组",
+      "show_connection_type_badges": "显示连接类型标签",
+      "show_connection_type_badges_hint": "在连接管理器和活动会话中为非 SSH 连接显示紧凑协议标签。",
+      "display": {
+        "title": "显示"
+      },
       "groups": {
         "title": "分组",
         "description": "管理连接分组。",

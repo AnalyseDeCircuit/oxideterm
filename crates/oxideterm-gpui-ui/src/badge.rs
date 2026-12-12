@@ -115,6 +115,33 @@ pub fn status_pill(
     status_pill_element(tokens, label.into(), options)
 }
 
+/// Compact borderless protocol chip for tight list rows (sidebars and cards).
+pub fn protocol_micro_badge(
+    tokens: &ThemeTokens,
+    label: impl Into<String>,
+    tone: StatusTone,
+) -> Div {
+    let colors = status_pill_colors(tokens, tone, false);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .max_w(px(72.0))
+        .px(px(4.0))
+        .py(px(1.0))
+        .rounded(px(tokens.radii.xs))
+        .bg(colors.background)
+        .text_color(colors.text)
+        .text_size(px(9.5))
+        .line_height(px(12.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .truncate()
+        .child(label.into())
+}
+
 pub fn status_pill_element(
     tokens: &ThemeTokens,
     child: impl IntoElement,

@@ -132,6 +132,17 @@ impl ConnectionPage<'_> {
                     cx,
                 )],
             ),
+            ConnectionsDisplay => self.settings_card(
+                "settings_view.connections.display.title",
+                "",
+                vec![self.bool_row(
+                    "settings_view.connections.show_connection_type_badges",
+                    "settings_view.connections.show_connection_type_badges_hint",
+                    self.settings.sidebar_ui.show_connection_type_badges,
+                    |settings, enabled| settings.sidebar_ui.show_connection_type_badges = enabled,
+                    cx,
+                )],
+            ),
             ConnectionsIdleTimeout => self.settings_card(
                 "settings_view.connections.idle_timeout.title",
                 "settings_view.connections.idle_timeout.description",

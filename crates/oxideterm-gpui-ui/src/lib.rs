@@ -52,7 +52,8 @@ pub mod virtual_list;
 pub use action_row::{ActionSlotRowAlignment, ActionSlotRowOptions, action_slot_row};
 pub use badge::{
     IconBadgeMetrics, StatusPillColors, StatusPillOptions, StatusPillSize, StatusTone, icon_badge,
-    icon_badge_metrics_from_tokens, status_pill, status_pill_colors, status_pill_element,
+    icon_badge_metrics_from_tokens, protocol_micro_badge, status_pill, status_pill_colors,
+    status_pill_element,
 };
 pub use bounds_probe::BoundsProbe;
 pub use button::{
