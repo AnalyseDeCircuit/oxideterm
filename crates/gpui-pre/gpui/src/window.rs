@@ -50,6 +50,9 @@ use raw_window_handle::{HandleError, HasDisplayHandle, HasWindowHandle};
 use refineable::Refineable;
 use scheduler::Instant;
 use slotmap::SlotMap;
+mod animated_path;
+use animated_path::AnimatedPath;
+pub(crate) use animated_path::AnimatedPathId;
 use smallvec::SmallVec;
 use std::{
     any::{Any, TypeId},
@@ -1288,6 +1291,8 @@ pub struct Window {
     sprite_atlas: Arc<dyn PlatformAtlas>,
     animation_tiles: FxHashSet<RenderImageParams>,
     animation_frame_timers: FxHashMap<EntityId, (Instant, Task<()>)>,
+    animated_paths: SlotMap<AnimatedPathId, AnimatedPath>,
+    path_animation_frame_pending: bool,
     // Cached scenes may only reference atlas tiles from this resource generation.
     rendered_resource_generation: u64,
     text_system: Rc<WindowTextSystem>,
@@ -2496,6 +2501,8 @@ impl Window {
             sprite_atlas,
             animation_tiles: FxHashSet::default(),
             animation_frame_timers: FxHashMap::default(),
+            animated_paths: SlotMap::with_key(),
+            path_animation_frame_pending: false,
             rendered_resource_generation,
             text_system,
             text_rendering_mode: cx.text_rendering_mode.clone(),
@@ -3960,6 +3967,15 @@ impl Window {
         self.layout_engine.as_mut().unwrap().clear();
         self.text_system().finish_frame();
         self.next_frame.finish(&mut self.rendered_frame);
+        self.next_frame.scene.retain_path_scene();
+        // Cached scene replay retains path motion; omitted paths release their callbacks.
+        self.animated_paths.retain(|id, _| {
+            self.next_frame
+                .scene
+                .animated_paths
+                .iter()
+                .any(|path| path.animation == id)
+        });
         self.animation_frame_timers.retain(|view, _| {
             self.next_frame
                 .dispatch_tree

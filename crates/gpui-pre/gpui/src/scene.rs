@@ -15,7 +15,10 @@ use std::{
     iter::Peekable,
     ops::{Add, Range, Sub},
     slice,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 #[cfg(all(test, feature = "bench"))]
@@ -84,6 +87,8 @@ impl From<GlyphEdgeEnhancement> for u32 {
 #[expect(missing_docs)]
 pub struct Scene {
     pub(crate) paint_operations: Vec<PaintOperation>,
+    pub(crate) animated_paths: Vec<AnimatedPathSlot>,
+    retained_path_scene_id: Option<u64>,
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
     scale_stack: Vec<(f32, Point<ScaledPixels>)>,
@@ -103,6 +108,8 @@ pub struct Scene {
 impl Scene {
     pub fn clear(&mut self) {
         self.paint_operations.clear();
+        self.animated_paths.clear();
+        self.retained_path_scene_id = None;
         self.primitive_bounds.clear();
         self.layer_stack.clear();
         self.scale_stack.clear();
@@ -248,6 +255,85 @@ impl Scene {
         ));
     }
 
+    /// Identifies a window-owned paint whose paths may move while other primitives stay fixed.
+    /// Renderers may retain commands for this paint; a normal view draw assigns a new ID.
+    /// Externally assembled scenes never opt into this immutable-paint contract.
+    pub fn retained_path_scene_id(&self) -> Option<u64> {
+        self.retained_path_scene_id
+    }
+
+    pub(crate) fn retain_path_scene(&mut self) {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        self.retained_path_scene_id =
+            (!self.animated_paths.is_empty()).then(|| NEXT_ID.fetch_add(1, Ordering::Relaxed));
+    }
+
+    // OxideTerm: reserve the mask's full extent so moving paths stay below later text/overlays.
+    pub(crate) fn insert_animated_path(
+        &mut self,
+        animation: crate::AnimatedPathId,
+        path: Path<ScaledPixels>,
+    ) -> bool {
+        let transforms = self.scale_stack.clone();
+        let order_bounds = scale_bounds_with_stack(path.content_mask.bounds, &transforms);
+        let order = self.primitive_bounds.insert(order_bounds);
+        // The replay operation owns this reservation; recording layer operations here
+        // would add another nested layer on every cached replay.
+        self.layer_stack
+            .push(self.layer_stack.last().copied().unwrap_or(order));
+        let operation = self.paint_operations.len();
+        let path_id = PathId(self.paths.len());
+        self.insert_primitive(path);
+        self.layer_stack.pop();
+        let Some(PaintOperation::Primitive(Primitive::Path(path))) =
+            self.paint_operations.get(operation)
+        else {
+            return false;
+        };
+        self.paint_operations[operation] = PaintOperation::AnimatedPath {
+            animation,
+            path: path.clone(),
+        };
+        self.animated_paths.push(AnimatedPathSlot {
+            animation,
+            path_id,
+            operation,
+            transforms,
+        });
+        true
+    }
+
+    pub(crate) fn update_animated_path(&mut self, index: usize, path: Option<Path<ScaledPixels>>) {
+        let slot = &self.animated_paths[index];
+        let Some(path) = path else {
+            // Keep replay indices stable but remove the primitive from backend path batches.
+            self.paint_operations[slot.operation] = PaintOperation::OmittedAnimatedPath;
+            self.paths.retain(|path| path.id != slot.path_id);
+            self.retained_path_scene_id = None;
+            return;
+        };
+        let PaintOperation::AnimatedPath { path: previous, .. } =
+            &mut self.paint_operations[slot.operation]
+        else {
+            unreachable!("animated paths keep their replay operation");
+        };
+        *previous = path;
+        let mut primitive = Primitive::Path(previous.clone());
+        apply_scale_to_primitive(&mut primitive, &slot.transforms);
+        let Primitive::Path(mut path) = primitive else {
+            unreachable!();
+        };
+        // Scene::finish sorts by draw order, so a path ID is not a vector index.
+        let painted = self
+            .paths
+            .iter_mut()
+            .find(|path| path.id == slot.path_id)
+            .unwrap();
+        path.id = painted.id;
+        path.order = painted.order;
+        *painted = path;
+    }
+
     /// Expands a cached glyph batch into sprites while retaining one replay operation.
     #[cfg(test)]
     pub(crate) fn insert_prepared_glyph_batch(
@@ -385,6 +471,10 @@ impl Scene {
         for operation in &prev_scene.paint_operations[range] {
             match operation {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
+                PaintOperation::AnimatedPath { animation, path } => {
+                    self.insert_animated_path(*animation, path.clone());
+                }
+                PaintOperation::OmittedAnimatedPath => {}
                 PaintOperation::PreparedGlyphBatch {
                     batch,
                     origin,
@@ -523,6 +613,11 @@ pub(crate) enum PrimitiveKind {
 
 pub(crate) enum PaintOperation {
     Primitive(Primitive),
+    AnimatedPath {
+        animation: crate::AnimatedPathId,
+        path: Path<ScaledPixels>,
+    },
+    OmittedAnimatedPath,
     PreparedGlyphBatch {
         batch: Arc<PreparedGlyphBatch>,
         origin: Point<ScaledPixels>,
@@ -533,6 +628,13 @@ pub(crate) enum PaintOperation {
     },
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
+}
+
+pub(crate) struct AnimatedPathSlot {
+    pub animation: crate::AnimatedPathId,
+    path_id: PathId,
+    operation: usize,
+    transforms: Vec<(f32, Point<ScaledPixels>)>,
 }
 
 #[inline]

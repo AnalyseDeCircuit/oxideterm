@@ -1340,6 +1340,7 @@ pub(crate) fn paint_cursor_trail(
     trail: super::TerminalCursorTrail,
     origin: gpui::Point<Pixels>,
     window: &mut Window,
+    mut update: impl FnMut(&Window, &App) -> Option<super::TerminalCursorTrail> + 'static,
 ) {
     let opacity = trail.opacity.clamp(0.0, 1.0);
     if opacity <= 0.001 {
@@ -1347,16 +1348,16 @@ pub(crate) fn paint_cursor_trail(
     }
     let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u32;
     let color: gpui::Hsla = rgba((trail.color << 8) | alpha).into();
-    let corners = [
-        origin + point(px(trail.vertices[0].0), px(trail.vertices[0].1)),
-        origin + point(px(trail.vertices[1].0), px(trail.vertices[1].1)),
-        origin + point(px(trail.vertices[2].0), px(trail.vertices[2].1)),
-        origin + point(px(trail.vertices[3].0), px(trail.vertices[3].1)),
-    ];
-    let mut builder = PathBuilder::fill();
-    builder.add_polygon(&corners, true);
-    if let Ok(path) = builder.build() {
-        window.paint_path(path, color);
+    let build_path = move |trail: super::TerminalCursorTrail| {
+        let corners = trail.vertices.map(|(x, y)| origin + point(px(x), px(y)));
+        let mut builder = PathBuilder::fill();
+        builder.add_polygon(&corners, true);
+        builder.build().ok()
+    };
+    if let Some(path) = build_path(trail) {
+        window.paint_animated_path(path, color, move |window, cx| {
+            update(window, cx).and_then(build_path)
+        });
     }
 }
 

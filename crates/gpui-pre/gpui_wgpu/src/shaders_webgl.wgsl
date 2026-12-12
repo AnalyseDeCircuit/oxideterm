@@ -74,6 +74,22 @@ fn read_bounds(cursor: ptr<function, InstanceCursor>) -> Bounds {
     return Bounds(read_vec2_f32(cursor), read_vec2_f32(cursor));
 }
 
+fn load_simple_path(instance_id: u32) -> SimplePath {
+    var cursor = instance_cursor(instance_id * 36u);
+    var path: SimplePath;
+    path.content_mask = read_bounds(&cursor);
+    path.color = read_hsla(&cursor);
+    for (var index = 0u; index < 6u; index += 1u) {
+        path.vertices[index] = read_vec2_f32(&cursor);
+    }
+    for (var index = 0u; index < 6u; index += 1u) {
+        path.expanded_vertices[index] = read_vec2_f32(&cursor);
+    }
+    path.boundary_edges = read_word(&cursor);
+    path.pad = array<u32, 3>(read_word(&cursor), read_word(&cursor), read_word(&cursor));
+    return path;
+}
+
 fn read_corners(cursor: ptr<function, InstanceCursor>) -> Corners {
     return Corners(
         read_f32(cursor),

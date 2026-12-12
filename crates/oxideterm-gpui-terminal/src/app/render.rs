@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, BoxShadow, ClipboardItem, Context,
@@ -645,6 +645,7 @@ impl Render for TerminalPane {
             window.request_animation_frame();
         }
         let cursor_trail_allowed = self.preferences.cursor_trail.enabled
+            && self.preferences.cursor_trail.opacity > 0.001
             && self.preferences.render_policy.allow_animations
             && self.theme.tokens.motion.enabled
             && !cx.reduce_motion();
@@ -687,15 +688,12 @@ impl Render for TerminalPane {
                 line_height,
             }
         });
-        let cursor_trail = self.cursor_trail.advance(
+        let cursor_trail = self.cursor_trail.borrow_mut().advance(
             cursor_trail_input,
             &self.preferences.cursor_trail,
             self.theme.header_foreground,
             now,
         );
-        if cursor_trail.is_some() {
-            window.request_animation_frame();
-        }
         let terminal_element = TerminalElement::new_with_images_and_bidi(
             snapshot,
             rendered_images,
@@ -765,12 +763,31 @@ impl Render for TerminalPane {
         .scrollbar_active(scrollbar_active)
         .scrollbar_opacity(scrollbar_opacity)
         .scrollbar_emphasis(scrollbar_emphasis)
-        .cursor_trail(cursor_trail)
         .scroll_y_offset(smooth_scroll_y_offset)
         .scroll_x_offset(self.horizontal_scroll_offset_px)
         .performance_metrics_enabled(performance_metrics_enabled)
         .command_mark_gutter_width(self.command_mark_gutter_width())
         .layout_cache(self.layout_cache.clone());
+        let terminal_element = if let Some(trail) = cursor_trail {
+            let state = Rc::downgrade(&self.cursor_trail);
+            let settings = self.preferences.cursor_trail.clone();
+            let color = self.theme.header_foreground;
+            let focus = self.focus_handle.clone();
+            terminal_element.cursor_trail(trail, move |window, cx| {
+                let state = state.upgrade()?;
+                let input = cursor_trail_input.filter(|_| {
+                    window.is_visible()
+                        && window.is_window_active()
+                        && focus.is_focused(window)
+                        && !cx.reduce_motion()
+                });
+                state
+                    .borrow_mut()
+                    .advance(input, &settings, color, Instant::now())
+            })
+        } else {
+            terminal_element
+        };
         let accepts_local_path_drop =
             cfg!(target_os = "macos") && self.session_kind() == TerminalSessionKind::LocalPty;
         let accepts_ssh_path_drop = self.session_kind() == TerminalSessionKind::SshPty;

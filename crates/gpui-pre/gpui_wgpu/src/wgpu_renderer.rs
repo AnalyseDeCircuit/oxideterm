@@ -1,6 +1,8 @@
 // OxideTerm vendor modification: preserve virtual-adapter metadata for render policy.
 // OxideTerm modification: coordinate non-blocking device-loss recovery across windows.
 // OxideTerm modification: use product-owned font rendering environment variables.
+// OxideTerm modification: retain GPU commands between bounded path animation frames.
+mod retained_scene;
 use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext, WgpuDeviceRequirements};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
@@ -13,6 +15,7 @@ use gpui::{
     TransformationMatrix, Underline, get_gamma_correction_ratios,
 };
 use log::warn;
+use retained_scene::{RetainedScene, simple_path};
 
 /// The largest blur radius in a scene-space filter chain, in device pixels — used to size the
 /// blur kernel and the dilated region the blur passes are scissored to.
@@ -87,7 +90,7 @@ fn least_common_multiple(left: u64, right: u64) -> u64 {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 struct GlobalParams {
     viewport_size: [f32; 2],
     premultiplied_alpha: u32,
@@ -161,7 +164,7 @@ struct BlurParams {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
+#[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
 struct GammaParams {
     gamma_ratios: [f32; 4],
     grayscale_enhanced_contrast: f32,
@@ -512,6 +515,17 @@ struct GpuInstanceScratch {
 
 #[derive(Clone, Copy, Pod, Zeroable)]
 #[repr(C)]
+struct GpuSimplePath {
+    content_mask: PodBounds,
+    color: GpuHsla,
+    vertices: [[f32; 2]; 6],
+    expanded_vertices: [[f32; 2]; 6],
+    boundary_edges: u32,
+    pad: [u32; 3],
+}
+
+#[derive(Clone, Copy, Pod, Zeroable)]
+#[repr(C)]
 struct PathSprite {
     bounds: PodBounds,
 }
@@ -553,6 +567,8 @@ struct WgpuPipelines {
     shadows: wgpu::RenderPipeline,
     path_rasterization: wgpu::RenderPipeline,
     paths: wgpu::RenderPipeline,
+    simple_paths: wgpu::RenderPipeline,
+    cached_prefix: wgpu::RenderPipeline,
     underlines: wgpu::RenderPipeline,
     mono_sprites: wgpu::RenderPipeline,
     subpixel_sprites: Option<wgpu::RenderPipeline>,
@@ -567,6 +583,7 @@ struct WgpuPipelines {
 /// One frame allocation of instance data, ready to bind.
 struct InstanceBinding {
     bind_group: wgpu::BindGroup,
+    offset: u64,
     /// Index of the allocation's first instance within the bound data. Always
     /// zero on the storage-buffer path, where the binding offset already
     /// positions the array; on the WebGL texture path the shader indexes the
@@ -844,6 +861,9 @@ const BLUR_PARAMS_SLOTS: u64 = 256;
 
 struct WgpuRendererCore {
     resources: WgpuResources,
+    retained_scene: Option<RetainedScene>,
+    instance_generation: u64,
+    uploaded_frame_uniforms: Option<(GlobalParams, GlobalParams, GammaParams)>,
     instance_scratch: GpuInstanceScratch,
     blur_params_stride: u64,
     blur_params_slot: std::cell::Cell<u64>,
@@ -1456,7 +1476,11 @@ impl WgpuRendererCore {
                     let mut groups = vec![Some(globals_layout), Some(data_layout)];
                     if matches!(
                         name,
-                        "paths" | "mono_sprites" | "subpixel_sprites" | "poly_sprites"
+                        "paths"
+                            | "mono_sprites"
+                            | "subpixel_sprites"
+                            | "poly_sprites"
+                            | "cached_prefix"
                     ) {
                         groups.push(Some(&layouts.texture));
                     }
@@ -1564,6 +1588,38 @@ impl WgpuRendererCore {
             &layouts.instances,
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(color_target.clone())],
+            1,
+            &shader_module,
+        );
+
+        let simple_paths = create_pipeline(
+            "simple_paths",
+            "vs_simple_path",
+            "fs_simple_path",
+            &layouts.globals,
+            &layouts.instances,
+            wgpu::PrimitiveTopology::TriangleList,
+            &[Some(wgpu::ColorTargetState {
+                format: surface_format,
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            1,
+            &shader_module,
+        );
+
+        let cached_prefix = create_pipeline(
+            "cached_prefix",
+            "vs_cached_prefix",
+            "fs_cached_prefix",
+            &layouts.globals,
+            &layouts.instances,
+            wgpu::PrimitiveTopology::TriangleStrip,
+            &[Some(wgpu::ColorTargetState {
+                format: surface_format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
             1,
             &shader_module,
         );
@@ -1695,6 +1751,8 @@ impl WgpuRendererCore {
             shadows,
             path_rasterization,
             paths,
+            simple_paths,
+            cached_prefix,
             underlines,
             mono_sprites,
             subpixel_sprites,
@@ -1785,6 +1843,7 @@ impl WgpuRenderer {
         let Some(core) = self.core_mut() else {
             return;
         };
+        core.retained_scene = None;
         let resources = &mut core.resources;
 
         // Wait for any in-flight GPU work to complete before destroying textures
@@ -1835,6 +1894,7 @@ impl WgpuRenderer {
         let Some(core) = self.core_mut() else {
             return;
         };
+        core.retained_scene = None;
         let resources = &mut core.resources;
         resources.pipelines = WgpuRendererCore::create_pipelines(
             &resources.device,
@@ -1920,6 +1980,7 @@ impl WgpuRenderer {
             );
 
             if self.failed_frame_count > 5 {
+                core.retained_scene = None;
                 core.resources.invalidate_intermediate_textures();
                 self.atlas.clear();
                 self.needs_redraw = true;
@@ -2136,6 +2197,9 @@ impl WgpuRendererCore {
             },
             atlas,
             instance_scratch: GpuInstanceScratch::default(),
+            retained_scene: None,
+            instance_generation: 0,
+            uploaded_frame_uniforms: None,
             blur_params_stride,
             blur_params_slot: std::cell::Cell::new(0),
             frame_size: Size {
@@ -2168,32 +2232,35 @@ impl WgpuRendererCore {
         &mut self.resources
     }
 
-    fn ensure_path_intermediate_textures(&mut self, size: Size<DevicePixels>) {
-        if self.resources.path_intermediate_texture.is_some() {
-            return;
-        }
-        let width = size.width.0 as u32;
-        let height = size.height.0 as u32;
-        let format = self.target_format;
-        let path_sample_count = self.rendering_params.path_sample_count;
+    fn ensure_path_intermediate(&mut self) {
         let resources = &mut self.resources;
+        if resources.path_intermediate_texture.is_none() {
+            let (texture, view) = Self::create_path_intermediate(
+                &resources.device,
+                self.target_format,
+                self.frame_size.width.0 as u32,
+                self.frame_size.height.0 as u32,
+            );
+            resources.path_intermediate_texture = Some(texture);
+            resources.path_intermediate_view = Some(view);
+        }
+    }
 
-        let (texture, view) =
-            Self::create_path_intermediate(&resources.device, format, width, height);
-        resources.path_intermediate_texture = Some(texture);
-        resources.path_intermediate_view = Some(view);
-
-        let (path_msaa_texture, path_msaa_view) = Self::create_msaa_if_needed(
-            &resources.device,
-            format,
-            width,
-            height,
-            path_sample_count,
-        )
-        .map(|(texture, view)| (Some(texture), Some(view)))
-        .unwrap_or((None, None));
-        resources.path_msaa_texture = path_msaa_texture;
-        resources.path_msaa_view = path_msaa_view;
+    fn ensure_path_intermediate_textures(&mut self) {
+        self.ensure_path_intermediate();
+        let resources = &mut self.resources;
+        if resources.path_msaa_texture.is_none()
+            && let Some((texture, view)) = Self::create_msaa_if_needed(
+                &resources.device,
+                self.target_format,
+                self.frame_size.width.0 as u32,
+                self.frame_size.height.0 as u32,
+                self.rendering_params.path_sample_count,
+            )
+        {
+            resources.path_msaa_texture = Some(texture);
+            resources.path_msaa_view = Some(view);
+        }
     }
 
     fn render_frame(
@@ -2218,13 +2285,9 @@ impl WgpuRendererCore {
         self.frame_size = size;
         self.atlas.before_frame();
         if self.resources.intermediate_texture_size != Some(size) {
+            self.retained_scene = None;
             self.resources.invalidate_intermediate_textures();
             self.resources.intermediate_texture_size = Some(size);
-        }
-        if scene.paths.is_empty() {
-            self.resources.release_path_textures();
-        } else {
-            self.ensure_path_intermediate_textures(size);
         }
         if !scene.backdrop_filters.is_empty() || !scene.filter_boundaries.is_empty() {
             self.ensure_blur_textures();
@@ -2254,21 +2317,28 @@ impl WgpuRendererCore {
             premultiplied_alpha: 0,
             ..globals
         };
-        self.resources.queue.write_buffer(
-            &self.resources.globals_buffer,
-            0,
-            bytemuck::bytes_of(&globals),
-        );
-        self.resources.queue.write_buffer(
-            &self.resources.globals_buffer,
-            self.path_globals_offset,
-            bytemuck::bytes_of(&path_globals),
-        );
-        self.resources.queue.write_buffer(
-            &self.resources.globals_buffer,
-            self.gamma_offset,
-            bytemuck::bytes_of(&gamma_params),
-        );
+        let uniforms = (globals, path_globals, gamma_params);
+        if scene.retained_path_scene_id().is_none()
+            || self.uploaded_frame_uniforms != Some(uniforms)
+        {
+            self.retained_scene = None;
+            self.resources.queue.write_buffer(
+                &self.resources.globals_buffer,
+                0,
+                bytemuck::bytes_of(&globals),
+            );
+            self.resources.queue.write_buffer(
+                &self.resources.globals_buffer,
+                self.path_globals_offset,
+                bytemuck::bytes_of(&path_globals),
+            );
+            self.resources.queue.write_buffer(
+                &self.resources.globals_buffer,
+                self.gamma_offset,
+                bytemuck::bytes_of(&gamma_params),
+            );
+            self.uploaded_frame_uniforms = Some(uniforms);
+        }
 
         self.record_frame(scene, target_view, clear_color)
             .inspect_err(|_| {
@@ -2283,6 +2353,26 @@ impl WgpuRendererCore {
         frame_view: &wgpu::TextureView,
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
+        if let [path] = scene.paths.as_slice()
+            && !path.vertices.is_empty()
+            && let Some(id) = scene.retained_path_scene_id()
+            && scene.backdrop_filters.is_empty()
+            && scene.filter_boundaries.is_empty()
+            && scene.surfaces.is_empty()
+            && let Some(instance) = simple_path(path)
+        {
+            // Analytic coverage only needs the single-sample texture for the backdrop.
+            self.resources.path_msaa_texture = None;
+            self.resources.path_msaa_view = None;
+            self.ensure_path_intermediate();
+            return self.render_retained_scene(scene, id, instance, frame_view, clear_color);
+        }
+        self.retained_scene = None;
+        if scene.paths.is_empty() {
+            self.resources.release_path_textures();
+        } else {
+            self.ensure_path_intermediate_textures();
+        }
         let mut cursor = InstanceCursor::default();
         // Reset the blur-params bump cursor each (re)render of the scene.
         self.blur_params_slot.set(0);
@@ -2525,11 +2615,14 @@ impl WgpuRendererCore {
             self.blit_to_frame(&mut encoder, scene_color_view, &frame_view);
         }
 
+        let index = self.submit_frame(encoder.finish());
+        self.record_frame_usage(cursor.previous_bytes + cursor.offset);
+        Ok(index)
+    }
+
+    fn submit_frame(&self, commands: wgpu::CommandBuffer) -> wgpu::SubmissionIndex {
         let submissions = self.atlas.take_gpu_submissions();
-        let index = self
-            .resources()
-            .queue
-            .submit(std::iter::once(encoder.finish()));
+        let index = self.resources().queue.submit(std::iter::once(commands));
         if !submissions.is_empty() {
             #[cfg(not(target_family = "wasm"))]
             let progress = submissions.clone();
@@ -2558,8 +2651,7 @@ impl WgpuRendererCore {
             #[cfg(target_family = "wasm")]
             let _ = self.resources().device.poll(wgpu::PollType::Poll);
         }
-        self.record_frame_usage(cursor.previous_bytes + cursor.offset);
-        Ok(index)
+        index
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -3424,6 +3516,7 @@ impl WgpuRendererCore {
             });
         Ok(InstanceBinding {
             bind_group,
+            offset,
             first_instance,
         })
     }
@@ -3561,6 +3654,8 @@ impl WgpuRendererCore {
     }
 
     fn resize_instance_data(&mut self, capacity: u64) {
+        self.instance_generation = self.instance_generation.wrapping_add(1);
+        self.retained_scene = None;
         (self.resources.instance_data, self.instance_data_capacity) = Self::create_instance_data(
             &self.resources.device,
             self.uses_webgl_instance_data,
@@ -3610,6 +3705,7 @@ impl WgpuRenderer {
         };
         // Drop intermediate textures since they reference the old surface size.
         if let Some(core) = self.core_mut() {
+            core.retained_scene = None;
             core.resources.invalidate_intermediate_textures();
         }
     }
@@ -3665,6 +3761,7 @@ impl WgpuRenderer {
             }
         };
         surface.configure(&core.resources.device, &self.surface_config);
+        core.retained_scene = None;
         core.resources.invalidate_intermediate_textures();
         self.state = RendererState::Ready { surface, core };
 
@@ -4750,6 +4847,9 @@ mod tests {
             xy_position, st_position, color, bounds
         });
         assert_struct_layout!(&module, PathSprite => "PathSprite" { bounds });
+        assert_struct_layout!(&module, GpuSimplePath => "SimplePath" {
+            content_mask, color, vertices, expanded_vertices, boundary_edges, pad
+        });
         assert_struct_layout!(&module, GpuUnderline => "Underline" {
             order, pad, bounds, content_mask, color, thickness, wavy
         });
@@ -4805,6 +4905,7 @@ mod tests {
                 "MonochromeSprite",
                 "PathRasterizationVertex",
                 "PathSprite",
+                "SimplePath",
                 "PolychromeSprite",
                 "Quad",
                 "Shadow",
@@ -4818,6 +4919,7 @@ mod tests {
             &[
                 "b_mono_sprites",
                 "b_path_sprites",
+                "b_simple_paths",
                 "b_path_vertices",
                 "b_poly_sprites",
                 "b_quads",
@@ -4840,6 +4942,7 @@ mod tests {
             "PathRasterizationVertex",
         );
         assert_storage_array_stride::<PathSprite>(&module, "b_path_sprites", "PathSprite");
+        assert_storage_array_stride::<GpuSimplePath>(&module, "b_simple_paths", "SimplePath");
         assert_storage_array_stride::<GpuUnderline>(&module, "b_underlines", "Underline");
         assert_storage_array_stride::<GpuTextSprite>(&module, "b_mono_sprites", "MonochromeSprite");
         assert_storage_array_stride::<GpuPolychromeSprite>(
@@ -4878,6 +4981,7 @@ mod tests {
                 "MonochromeSprite",
                 "PathRasterizationVertex",
                 "PathSprite",
+                "SimplePath",
                 "PolychromeSprite",
                 "Quad",
                 "Shadow",
@@ -4892,6 +4996,7 @@ mod tests {
             &[
                 "b_mono_sprites",
                 "b_path_sprites",
+                "b_simple_paths",
                 "b_path_vertices",
                 "b_poly_sprites",
                 "b_quads",

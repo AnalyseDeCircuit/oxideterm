@@ -375,6 +375,21 @@ The behavior is an independent implementation informed by `zed-industries/zed#60
 reduce it to a window-local boolean because the safety invariant spans arena allocation, generic
 frame dispatch, presentation, IME updates, and multiple windows.
 
+### Bounded path animation and WGPU scene reuse
+
+The terminal owns cursor appearance, motion preferences, and the motion state.
+GPUI's `Window::paint_animated_path` owns the presentation callback and reserves the
+content mask's paint order. It updates the rendered scene on the existing frame callback
+without invalidating the view. Ending an animation removes its path batch and prevents
+cached paint replay from restoring it.
+
+WGPU retains draw commands only for a window-owned scene with one compatible solid path.
+It keeps the backdrop in a single-sample texture and composes foreground batches after
+the animated path. Filters, external surfaces, and other geometry use the regular
+encoder. Resource generation changes, resizing, a full view paint, and path removal
+invalidate the retained commands. Other native renderers receive the same scene updates
+through their existing path implementation.
+
 ### Metal intermediate texture lifetime
 
 `crates/gpui-pre/gpui_apple/src/metal_renderer.rs` allocates its full-window intermediate
