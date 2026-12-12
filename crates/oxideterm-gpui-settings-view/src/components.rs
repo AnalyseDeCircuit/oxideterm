@@ -300,25 +300,36 @@ impl SettingsComponents<'_> {
     }
 
     pub fn settings_panel_background(&self, color: u32) -> Rgba {
-        if self.has_background {
+        if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+            let alpha = ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.06)
+                .clamp(0.55, 1.0)
+                * 255.0)
+                .round() as u32;
+            rgba((color << 8) | alpha)
+        } else if self.has_background {
             rgba((color << 8) | oxideterm_gpui_ui::theme_glass_card_background_alpha(&self.tokens))
         } else {
             rgb(color)
         }
     }
 
-    pub fn settings_card_surface(&self, card: Div, _color: u32) -> Div {
+    pub fn settings_card_surface(&self, card: Div, color: u32) -> Div {
         let chrome = oxideterm_gpui_ui::surface_chrome(
             &self.tokens,
             oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::Inspector)
                 .padding(oxideterm_gpui_ui::SurfacePadding::None)
                 .has_background_image(self.has_background),
         );
+        let background = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+            self.settings_panel_background(color)
+        } else {
+            chrome.background
+        };
         // Settings cards sit flat in the Z=0 ground plane with a crisp border
         // and translucent glass fallback when custom background media is active.
         card.rounded(px(chrome.radius.max(10.0)))
             .border_color(chrome.border)
-            .bg(chrome.background)
+            .bg(background)
     }
 
     pub fn text_badge(&self, label: String, color: u32) -> AnyElement {

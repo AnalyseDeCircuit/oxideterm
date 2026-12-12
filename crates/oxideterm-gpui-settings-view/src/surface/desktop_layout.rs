@@ -233,6 +233,9 @@ fn hash_settings_section_layout(
             settings.sftp.speed_limit_enabled.hash(hasher);
         }
         SettingsTab::Appearance => {
+            if section == Some(SettingsSectionId::AppearanceEffects) {
+                settings.appearance.in_app_frosted_glass.hash(hasher);
+            }
             if matches!(
                 section,
                 Some(SettingsSectionId::AppearanceTheme | SettingsSectionId::AppearanceBackground)

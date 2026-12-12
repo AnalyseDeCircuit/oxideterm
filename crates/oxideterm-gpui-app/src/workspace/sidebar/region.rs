@@ -68,6 +68,10 @@ impl WorkspaceApp {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
+                    .when(
+                        oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
+                        |region| region.backdrop_blur(px(16.0)),
+                    )
                     .child(
                         div()
                             .w_full()
@@ -216,6 +220,10 @@ impl WorkspaceApp {
             .h_full()
             .flex()
             .flex_col()
+            .when(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
+                |sidebar| sidebar.backdrop_blur(px(16.0)),
+            )
             // The overlaid resize hotzone owns the seam without reserving an
             // untinted layout border between the sidebar and main content.
             .child(self.render_sidebar_header(cx))

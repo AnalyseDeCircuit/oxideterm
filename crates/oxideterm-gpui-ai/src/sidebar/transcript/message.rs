@@ -1666,6 +1666,19 @@ impl AiAssistantSidebarView {
             let risk = ai_tool_risk_from_value(call.get("risk"), &name);
             let arguments_value = serde_json::from_str::<serde_json::Value>(&arguments).ok();
             let result = call.get("result").filter(|value| !value.is_null());
+            if name == "ask_user"
+                && let Some(card) = self.render_ask_user_question_card(
+                    approval_generation,
+                    &id,
+                    status,
+                    arguments_value.as_ref(),
+                    result,
+                    cx,
+                )
+            {
+                block = block.child(card);
+                continue;
+            }
             let recovery_code = result
                 .and_then(|value| value.pointer("/error/code"))
                 .and_then(serde_json::Value::as_str);
@@ -2091,58 +2104,6 @@ impl AiAssistantSidebarView {
                 item = item.child(prompt);
             }
 
-            if name == "ask_user" {
-                let active = self.state.read(cx).active_user_question()
-                    == Some((approval_generation, id.clone()));
-                if active {
-                    if let Some(question) = result
-                        .and_then(|value| value.get("question"))
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        let mut prompt = div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(self.tokens.spacing.two))
-                            .p(px(self.tokens.spacing.three))
-                            .text_size(px(12.0))
-                            .child(question.to_owned());
-                        for (index, option) in result
-                            .and_then(|value| value.get("options"))
-                            .and_then(serde_json::Value::as_array)
-                            .into_iter()
-                            .flatten()
-                            .filter_map(serde_json::Value::as_str)
-                            .enumerate()
-                        {
-                            let answer = option.to_owned();
-                            let call_id = id.clone();
-                            prompt = prompt.child(self.agent_button(
-                                format!("ai-question-{approval_generation}-{id}-{index}"),
-                                option.to_owned(),
-                                move |this, _, cx| {
-                                    this.state.update(cx, |ai, _| {
-                                        ai.resolve_user_question(
-                                            approval_generation,
-                                            &call_id,
-                                            zeroize::Zeroizing::new(answer.clone()),
-                                        );
-                                    });
-                                    cx.notify();
-                                },
-                                cx,
-                            ));
-                        }
-                        prompt = prompt.child(
-                            div()
-                                .text_size(px(10.0))
-                                .text_color(rgb(self.tokens.ui.text_muted))
-                                .child(self.i18n.t("ai.questions.hint")),
-                        );
-                        item = item.child(prompt);
-                    }
-                }
-            }
-
             if status == AiToolStatus::PendingApproval {
                 let wait_expired = result
                     .and_then(|value| value.get("waitTimedOut"))
@@ -2563,6 +2524,259 @@ impl AiAssistantSidebarView {
         tool_display_name(&self.i18n, name)
     }
 
+    fn render_ask_user_question_card(
+        &self,
+        approval_generation: u64,
+        id: &str,
+        status: AiToolStatus,
+        arguments_value: Option<&serde_json::Value>,
+        result: Option<&serde_json::Value>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let question = result
+            .and_then(|value| value.get("question"))
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| {
+                arguments_value
+                    .and_then(|value| value.get("question"))
+                    .and_then(serde_json::Value::as_str)
+            })?
+            .trim();
+        if question.is_empty() {
+            return None;
+        }
+        let active = self.state.read(cx).active_user_question()
+            == Some((approval_generation, id.to_owned()));
+        let answer = result
+            .and_then(|value| value.get("answer"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let options: Vec<&str> = result
+            .and_then(|value| value.get("options"))
+            .and_then(serde_json::Value::as_array)
+            .or_else(|| {
+                arguments_value
+                    .and_then(|value| value.get("options"))
+                    .and_then(serde_json::Value::as_array)
+            })
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|option| !option.is_empty())
+            .collect();
+
+        let ui = self.tokens.ui;
+        let active_alpha = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+            ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.08).clamp(0.55, 1.0) * 255.0)
+                .round() as u32
+        } else {
+            0xd9
+        };
+        let settled_alpha = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+            (oxideterm_gpui_ui::in_app_frosted_glass_opacity().clamp(0.50, 1.0) * 255.0).round()
+                as u32
+        } else {
+            0x99
+        };
+        let (border_color, card_bg, header_icon, header_color, header_label) = if active {
+            (
+                rgba((ui.accent << 8) | 0x66),
+                rgba((ui.bg_card << 8) | active_alpha),
+                LucideIcon::HelpCircle,
+                ui.accent,
+                self.i18n.t("ai.questions.waiting"),
+            )
+        } else if answer.is_some() || status == AiToolStatus::Completed {
+            (
+                rgba((ui.border << 8) | 0x66),
+                rgba((ui.bg_card << 8) | settled_alpha),
+                LucideIcon::CheckCircle,
+                ui.success,
+                self.ai_tool_display_name("ask_user"),
+            )
+        } else {
+            (
+                rgba((ui.border << 8) | 0x66),
+                rgba((ui.bg_card << 8) | settled_alpha),
+                LucideIcon::AlertCircle,
+                if status == AiToolStatus::Error {
+                    ui.error
+                } else {
+                    ui.text_muted
+                },
+                self.ai_tool_status_label(status),
+            )
+        };
+
+        let mut card = div()
+            .w_full()
+            .min_w_0()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(border_color)
+            .bg(card_bg)
+            .p(px(self.tokens.spacing.three))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(Self::render_lucide_icon(
+                        header_icon,
+                        13.0,
+                        rgb(header_color),
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .text_size(px(11.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(if active { ui.accent } else { ui.text_muted }))
+                            .child(header_label),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(px(13.0))
+                    .font_weight(if active {
+                        gpui::FontWeight::MEDIUM
+                    } else {
+                        gpui::FontWeight::NORMAL
+                    })
+                    .line_height(px(19.0))
+                    .text_color(rgb(if active { ui.text } else { ui.text_muted }))
+                    .child(question.to_owned()),
+            );
+
+        if active && !options.is_empty() {
+            let mut list = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(6.0));
+            for (index, option) in options.into_iter().enumerate() {
+                let answer_value = option.to_owned();
+                let call_id = id.to_owned();
+                let option_row = div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.0))
+                    .rounded(px(self.tokens.radii.md))
+                    .border_1()
+                    .border_color(rgba((ui.border << 8) | 0x80))
+                    .bg(rgba((ui.bg_panel << 8) | 0xa6))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        style
+                            .bg(rgba((ui.accent << 8) | 0x1f))
+                            .border_color(rgba((ui.accent << 8) | 0x88))
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(18.0))
+                            .h(px(18.0))
+                            .mt(px(0.5))
+                            .rounded(px(self.tokens.radii.sm))
+                            .bg(rgba((ui.accent << 8) | 0x22))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(10.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(ui.accent))
+                            .child((index + 1).to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.0))
+                            .line_height(px(17.0))
+                            .text_color(rgb(ui.text))
+                            .child(option.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(3.0))
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::ArrowRight,
+                                12.0,
+                                rgba((ui.text_muted << 8) | 0x99),
+                            )),
+                    );
+                list = list.child(self.agent_control(
+                    format!("ai-question-{approval_generation}-{id}-{index}"),
+                    option.to_owned(),
+                    option_row,
+                    move |this, _, cx| {
+                        this.state.update(cx, |ai, _| {
+                            ai.resolve_user_question(
+                                approval_generation,
+                                &call_id,
+                                zeroize::Zeroizing::new(answer_value.clone()),
+                            );
+                        });
+                        cx.notify();
+                    },
+                    cx,
+                ));
+            }
+            card = card.child(list);
+        } else if let Some(answer) = answer {
+            card = card.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_start()
+                    .gap(px(6.0))
+                    .rounded(px(self.tokens.radii.sm))
+                    .bg(rgba((ui.accent << 8) | 0x16))
+                    .px(px(9.0))
+                    .py(px(6.0))
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(2.0))
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::CheckCircle,
+                                12.0,
+                                rgb(ui.success),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.0))
+                            .line_height(px(17.0))
+                            .text_color(rgb(ui.text))
+                            .child(answer.to_owned()),
+                    ),
+            );
+        }
+
+        Some(card.into_any_element())
+    }
+
     fn render_cursor_request(
         &self,
         generation: u64,
@@ -2578,9 +2792,20 @@ impl AiAssistantSidebarView {
             }
             (request.clone(), selections.to_vec())
         };
+        let ui = self.tokens.ui;
+        let card_alpha = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+            ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.08).clamp(0.55, 1.0) * 255.0)
+                .round() as u32
+        } else {
+            0xd9
+        };
         let mut body = div()
             .w_full()
             .min_w_0()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((ui.accent << 8) | 0x66))
+            .bg(rgba((ui.bg_card << 8) | card_alpha))
             .flex()
             .flex_col()
             .gap(px(self.tokens.spacing.two))
@@ -2589,10 +2814,25 @@ impl AiAssistantSidebarView {
         match &request {
             oxideterm_ai::CursorRequest::Questions(request) => {
                 if let Some(title) = &request.title {
-                    body = body.child(title.clone());
+                    body = body.child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(ui.accent))
+                            .child(title.clone()),
+                    );
                 }
                 for (question_index, question) in request.questions.iter().enumerate() {
-                    body = body.child(question.prompt.clone());
+                    body = body.child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .line_height(px(19.0))
+                            .text_color(rgb(ui.text))
+                            .child(question.prompt.clone()),
+                    );
                     for (option_index, option) in question.options.iter().enumerate() {
                         let selected = selections[question_index].contains(&option.id);
                         let call_id = id.to_owned();

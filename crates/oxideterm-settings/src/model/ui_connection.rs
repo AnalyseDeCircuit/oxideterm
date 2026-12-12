@@ -153,6 +153,10 @@ pub struct AppearanceSettings {
     pub window_opacity: f64,
     pub animation_speed: AnimationSpeed,
     pub frosted_glass: FrostedGlassMode,
+    #[serde(default)]
+    pub in_app_frosted_glass: bool,
+    #[serde(default = "default_in_app_frosted_glass_opacity")]
+    pub in_app_frosted_glass_opacity: f64,
     pub render_profile: RenderProfile,
     #[serde(default)]
     pub gpu_backend: GpuBackendPreference,
@@ -181,6 +185,8 @@ impl Default for AppearanceSettings {
             window_opacity: DEFAULT_WINDOW_OPACITY,
             animation_speed: AnimationSpeed::Normal,
             frosted_glass: FrostedGlassMode::Off,
+            in_app_frosted_glass: false,
+            in_app_frosted_glass_opacity: DEFAULT_IN_APP_FROSTED_GLASS_OPACITY,
             render_profile: RenderProfile::Auto,
             gpu_backend: GpuBackendPreference::Auto,
             display_protocol: DisplayProtocolPreference::Auto,
@@ -203,6 +209,9 @@ pub const DEFAULT_UI_FONT_SIZE: i64 = 14;
 pub const DEFAULT_WINDOW_OPACITY: f64 = 1.0;
 pub const MIN_WINDOW_OPACITY: f64 = 0.5;
 pub const MAX_WINDOW_OPACITY: f64 = 1.0;
+pub const DEFAULT_IN_APP_FROSTED_GLASS_OPACITY: f64 = 0.78;
+pub const MIN_IN_APP_FROSTED_GLASS_OPACITY: f64 = 0.5;
+pub const MAX_IN_APP_FROSTED_GLASS_OPACITY: f64 = 1.0;
 
 fn default_ui_font_size() -> i64 {
     DEFAULT_UI_FONT_SIZE
@@ -214,6 +223,10 @@ fn default_show_window_titlebar() -> bool {
 
 fn default_window_opacity() -> f64 {
     DEFAULT_WINDOW_OPACITY
+}
+
+fn default_in_app_frosted_glass_opacity() -> f64 {
+    DEFAULT_IN_APP_FROSTED_GLASS_OPACITY
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

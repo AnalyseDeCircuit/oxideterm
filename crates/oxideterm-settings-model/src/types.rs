@@ -384,6 +384,7 @@ pub enum SettingsSlider {
     OnboardingBorderRadius,
     VersionMigrationBorderRadius,
     AppearanceWindowOpacity,
+    AppearanceFrostedGlassOpacity,
     AppearanceBackgroundOpacity,
     AppearanceBackgroundBlur,
     BackgroundSurfaceOpacity,

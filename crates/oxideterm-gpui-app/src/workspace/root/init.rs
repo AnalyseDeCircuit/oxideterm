@@ -175,6 +175,10 @@ impl WorkspaceApp {
         // Tauri drops backdrop-blur classes under safe render profiles; keep
         // the GPUI shared backdrop layer tied to the same render-policy switch.
         set_tauri_backdrop_blur_allowed(render_policy.allow_background_blur);
+        set_in_app_frosted_glass_state(
+            settings.appearance.in_app_frosted_glass,
+            settings.appearance.in_app_frosted_glass_opacity as f32,
+        );
         let ssh_registry = SshConnectionRegistry::new(ConnectionPoolConfig {
             idle_timeout: settings.connection_pool.idle_timeout(),
             ..ConnectionPoolConfig::default()
@@ -2061,6 +2065,7 @@ impl WorkspaceApp {
         let background = &self.active_background;
         let translucent = appearance.window_opacity < 1.0
             || appearance.frosted_glass != FrostedGlassMode::Off
+            || appearance.in_app_frosted_glass
             || (background.enabled && (background.image.is_some() || background.effect.is_some()));
         // Decorative seams should not cut through translucent surfaces like control outlines.
         let alpha = if translucent {
@@ -2076,10 +2081,16 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn workspace_sidebar_background(&self, color: u32) -> Rgba {
+        let glass = oxideterm_gpui_ui::in_app_frosted_glass_enabled();
+        let alpha = if glass {
+            oxideterm_gpui_ui::in_app_frosted_glass_opacity()
+        } else {
+            self.tokens.metrics.sidebar_vibrancy_alpha
+        };
         sidebar_surface_background(
             color,
-            self.window_background_preferences().is_some(),
-            self.tokens.metrics.sidebar_vibrancy_alpha,
+            self.window_background_preferences().is_some() || glass,
+            alpha,
         )
     }
 

@@ -1052,7 +1052,11 @@
       "display_protocol_hint": "Chọn Wayland hoặc X11 trên Linux. Khởi động lại ứng dụng để áp dụng.",
       "display_protocol_auto": "Tự động",
       "display_protocol_wayland": "Wayland",
-      "display_protocol_x11": "X11"
+      "display_protocol_x11": "X11",
+      "in_app_frosted_glass": "Kính mờ trong giao diện",
+      "in_app_frosted_glass_hint": "Áp dụng hiệu ứng kính mờ cho thanh bên, thanh tiêu đề, nền cài đặt, hộp thoại và lớp nổi khi cấu hình hiển thị cho phép.",
+      "in_app_frosted_glass_opacity": "Độ mờ đục kính mờ",
+      "in_app_frosted_glass_opacity_hint": "Điều chỉnh độ mờ đục nền của bảng và hộp thoại kính mờ (50%–100%). Ở mức 100%, làm mờ GPU sẽ tự động bỏ qua."
     },
     "custom_theme": {
       "create": "Chủ đề mới",

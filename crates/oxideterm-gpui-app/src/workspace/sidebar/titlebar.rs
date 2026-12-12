@@ -535,6 +535,10 @@ impl WorkspaceApp {
             .flex()
             .flex_row()
             .items_center()
+            .when(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
+                |bar| bar.backdrop_blur(px(14.0)),
+            )
             .bg(self.workspace_chrome_background(titlebar_bg))
             .border_b_1()
             .border_color(self.workspace_chrome_divider())

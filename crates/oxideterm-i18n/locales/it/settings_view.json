@@ -1052,7 +1052,11 @@
       "display_protocol_hint": "Scegli tra Wayland e X11 su Linux. Riavvia per applicare la modifica.",
       "display_protocol_auto": "Automatico",
       "display_protocol_wayland": "Wayland",
-      "display_protocol_x11": "X11"
+      "display_protocol_x11": "X11",
+      "in_app_frosted_glass": "Vetro smerigliato nell’interfaccia",
+      "in_app_frosted_glass_hint": "Applica la sfocatura vetro smerigliato a barre laterali, barra del titolo, impostazioni, finestre di dialogo e popover quando consentito dal profilo di rendering.",
+      "in_app_frosted_glass_opacity": "Opacità vetro smerigliato",
+      "in_app_frosted_glass_opacity_hint": "Regola l’opacità di sfondo di pannelli e dialoghi smerigliati (50%–100%). Al 100%, la sfocatura GPU viene saltata automaticamente."
     },
     "custom_theme": {
       "create": "Nuovo tema",

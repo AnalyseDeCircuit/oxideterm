@@ -1052,7 +1052,11 @@
       "display_protocol_hint": "Linux で使用するディスプレイプロトコルを Wayland と X11 から選択します。変更は再起動後に適用されます。",
       "display_protocol_auto": "自動",
       "display_protocol_wayland": "Wayland",
-      "display_protocol_x11": "X11"
+      "display_protocol_x11": "X11",
+      "in_app_frosted_glass": "アプリ内すりガラス",
+      "in_app_frosted_glass_hint": "描画プロファイルが許可する場合、サイドバー、タイトルバー、設定画面、ダイアログ、ポップオーバーにすりガラス効果を適用します。",
+      "in_app_frosted_glass_opacity": "すりガラスの不透明度",
+      "in_app_frosted_glass_opacity_hint": "すりガラスパネルとダイアログの背景不透明度を調整します（50%–100%）。100% では GPU ブラーを自動的に省略します。"
     },
     "custom_theme": {
       "create": "新規テーマ",

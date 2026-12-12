@@ -228,6 +228,11 @@ impl WorkspaceApp {
         // Modal/command-palette backdrop blur follows the active render profile
         // just like Tauri's linuxBackdropBlurClass compatibility gate.
         set_tauri_backdrop_blur_allowed(self.render_policy.allow_background_blur);
+        let appearance = &self.settings_store.settings().appearance;
+        set_in_app_frosted_glass_state(
+            appearance.in_app_frosted_glass,
+            appearance.in_app_frosted_glass_opacity as f32,
+        );
         if self.needs_active_pane_focus
             && !window.has_active_prompt()
             && active_tab_projection.as_ref().is_some_and(|(_, kind, _)| {

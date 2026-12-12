@@ -4,7 +4,12 @@ use oxideterm_theme::ThemeTokens;
 /// Uniform base tint painted behind non-terminal tab content when an image or
 /// shader background is active, matching the sidebar vibrancy level.
 pub fn tab_base_background(tokens: &ThemeTokens) -> Rgba {
-    let alpha = (tokens.metrics.sidebar_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() as u32;
+    let opacity = if crate::modal::in_app_frosted_glass_enabled() {
+        crate::modal::in_app_frosted_glass_opacity()
+    } else {
+        tokens.metrics.sidebar_vibrancy_alpha
+    };
+    let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
     color_with_alpha(tokens.ui.bg, alpha)
 }
 
@@ -12,14 +17,17 @@ pub fn tab_base_background(tokens: &ThemeTokens) -> Rgba {
 /// tint budget so raw background imagery never shows through un-tinted while
 /// cards and nested panels step cleanly up to `panel_vibrancy_alpha`.
 pub fn tab_canvas_surface(tokens: &ThemeTokens, content: AnyElement) -> AnyElement {
-    tab_surface(
-        tokens,
-        div()
-            .size_full()
-            .bg(tab_base_background(tokens))
-            .child(content)
-            .into_any_element(),
-    )
+    let canvas = div()
+        .size_full()
+        .when(crate::modal::in_app_frosted_glass_blur_active(), |canvas| {
+            // Single outer pass blurs the wallpaper behind settings/manager tabs
+            // without incurring per-card GPU blur passes.
+            canvas.backdrop_blur(px(12.0))
+        })
+        .bg(tab_base_background(tokens))
+        .child(content)
+        .into_any_element();
+    tab_surface(tokens, canvas)
 }
 
 const TAB_HOVER_MAX_ALPHA: f32 = 0.5;
@@ -28,9 +36,14 @@ const TAB_HOVER_MAX_ALPHA: f32 = 0.5;
 /// fills are capped independently so they stay translucent without vanishing
 /// inside saturated cards.
 pub fn tab_surface(tokens: &ThemeTokens, content: AnyElement) -> AnyElement {
+    let max_alpha = if crate::modal::in_app_frosted_glass_enabled() {
+        (crate::modal::in_app_frosted_glass_opacity() + 0.08).clamp(0.55, 1.0)
+    } else {
+        tokens.metrics.panel_vibrancy_alpha.clamp(0.0, 1.0)
+    };
     TabSurface {
         content,
-        limit: (tokens.metrics.panel_vibrancy_alpha.clamp(0.0, 1.0) * 255.0).round() / 255.0,
+        limit: (max_alpha * 255.0).round() / 255.0,
         colors: Some(
             [
                 tokens.ui.bg,
@@ -152,6 +165,32 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
     // wallpaper, so keep a minimum tint even when the user lowers background
     // surface opacity toward 0%.
     const FLOATING_OVERLAY_MIN_ALPHA: f32 = 0.72;
+    if crate::modal::in_app_frosted_glass_enabled() {
+        let glass_opacity = crate::modal::in_app_frosted_glass_opacity();
+        let blur_active = crate::modal::in_app_frosted_glass_blur_active();
+        let (color, opacity, blur) = match role {
+            MaterialRole::StickyHeader => (tokens.ui.bg, glass_opacity, 10.0),
+            MaterialRole::Popover => (
+                tokens.ui.bg_elevated,
+                (glass_opacity + 0.08).clamp(0.55, 1.0),
+                16.0,
+            ),
+            MaterialRole::Dialog => (
+                tokens.ui.bg_elevated,
+                (glass_opacity + 0.08).clamp(0.58, 1.0),
+                16.0,
+            ),
+        };
+        if blur_active {
+            return surface
+                .backdrop_blur(px(blur))
+                .bg(rgba((color << 8) | (opacity * 255.0).round() as u32));
+        }
+        if crate::modal::backdrop_blur_allowed() || role == MaterialRole::StickyHeader {
+            return surface.bg(rgba((color << 8) | (opacity * 255.0).round() as u32));
+        }
+        return surface.bg(rgb(color));
+    }
     let (color, opacity, blur) = match role {
         MaterialRole::StickyHeader => (tokens.ui.bg, tokens.metrics.sidebar_vibrancy_alpha, 8.0),
         MaterialRole::Popover => (

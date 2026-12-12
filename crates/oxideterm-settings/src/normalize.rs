@@ -979,6 +979,12 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
             MIN_WINDOW_OPACITY,
             MAX_WINDOW_OPACITY,
         ),
+        (
+            "appearance.inAppFrostedGlassOpacity",
+            DEFAULT_IN_APP_FROSTED_GLASS_OPACITY,
+            MIN_IN_APP_FROSTED_GLASS_OPACITY,
+            MAX_IN_APP_FROSTED_GLASS_OPACITY,
+        ),
     ] {
         let segments: Vec<_> = path.split('.').collect();
         if let Some(value) = get_path_mut(&mut settings, &segments) {

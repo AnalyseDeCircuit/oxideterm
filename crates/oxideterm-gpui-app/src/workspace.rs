@@ -158,7 +158,7 @@ use oxideterm_gpui_terminal::{
 use oxideterm_gpui_ui::scroll::ScrollableElement;
 use oxideterm_gpui_ui::{
     ConfirmDialogAction, ConfirmDialogVariant, ConfirmDialogView, checkbox,
-    modal::{popover_backdrop, set_tauri_backdrop_blur_allowed},
+    modal::{popover_backdrop, set_in_app_frosted_glass_state, set_tauri_backdrop_blur_allowed},
     text_input::TextInputView,
     toast::ToastVariant,
 };

@@ -1052,7 +1052,11 @@
       "display_protocol_hint": "Choose between Wayland and X11 on Linux. Restart to apply.",
       "display_protocol_auto": "Auto",
       "display_protocol_wayland": "Wayland",
-      "display_protocol_x11": "X11"
+      "display_protocol_x11": "X11",
+      "in_app_frosted_glass": "In-App Frosted Glass",
+      "in_app_frosted_glass_hint": "Apply frosted glass blur to sidebars, titlebar, settings canvas, dialogs, and floating overlays when supported by the render profile.",
+      "in_app_frosted_glass_opacity": "Frosted Glass Opacity",
+      "in_app_frosted_glass_opacity_hint": "Adjust fill opacity of frosted panels and dialogs (50%–100%). At 100%, GPU blur is skipped automatically."
     },
     "custom_theme": {
       "create": "New Theme",

@@ -104,6 +104,14 @@ impl SettingsWorkspaceEntity {
                 (settings.appearance.window_opacity != value)
                     .then_some(SliderEdit::WindowOpacity(value))
             }
+            AppearanceFrostedGlassOpacity => {
+                let value = window_opacity_from_slider_position(position);
+                (settings.appearance.in_app_frosted_glass_opacity != value).then(|| {
+                    SliderEdit::Settings(Box::new(move |settings| {
+                        settings.appearance.in_app_frosted_glass_opacity = value
+                    }))
+                })
+            }
             AppearanceBackgroundOpacity => {
                 let min = (MIN_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32;
                 let max = (MAX_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32;

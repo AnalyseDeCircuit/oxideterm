@@ -1052,7 +1052,11 @@
       "display_protocol_hint": "Elige entre Wayland y X11 en Linux. Reinicia para aplicar el cambio.",
       "display_protocol_auto": "Automático",
       "display_protocol_wayland": "Wayland",
-      "display_protocol_x11": "X11"
+      "display_protocol_x11": "X11",
+      "in_app_frosted_glass": "Vidrio esmerilado en la interfaz",
+      "in_app_frosted_glass_hint": "Aplica efecto de vidrio esmerilado a barras laterales, barra de título, ajustes, diálogos y menús flotantes cuando el perfil de renderizado lo permite.",
+      "in_app_frosted_glass_opacity": "Opacidad del vidrio esmerilado",
+      "in_app_frosted_glass_opacity_hint": "Ajusta la opacidad de fondo de paneles y diálogos esmerilados (50%–100%). Al 100%, el desenfoque de GPU se omite automáticamente."
     },
     "custom_theme": {
       "create": "Nuevo tema",

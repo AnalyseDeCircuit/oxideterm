@@ -1052,7 +1052,11 @@
       "display_protocol_hint": "在 Linux 上选择 Wayland 或 X11 显示协议，重启后生效。",
       "display_protocol_auto": "自动",
       "display_protocol_wayland": "Wayland",
-      "display_protocol_x11": "X11"
+      "display_protocol_x11": "X11",
+      "in_app_frosted_glass": "界面毛玻璃",
+      "in_app_frosted_glass_hint": "在当前渲染配置允许时，为顶栏、左右侧边栏、设置页底板、弹窗和浮层启用磨砂玻璃效果。",
+      "in_app_frosted_glass_opacity": "毛玻璃透明度",
+      "in_app_frosted_glass_opacity_hint": "调节毛玻璃面板与弹窗的底色不透明度（50%–100%）。设为 100% 时自动跳过 GPU 模糊。"
     },
     "custom_theme": {
       "create": "新建主题",

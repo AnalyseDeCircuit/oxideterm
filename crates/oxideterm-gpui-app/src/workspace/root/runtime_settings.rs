@@ -124,6 +124,10 @@ impl WorkspaceApp {
         // Settings changes can flip the render profile while a modal is open;
         // update the shared backdrop gate before the next top-layer render.
         set_tauri_backdrop_blur_allowed(self.render_policy.allow_background_blur);
+        set_in_app_frosted_glass_state(
+            settings.appearance.in_app_frosted_glass,
+            settings.appearance.in_app_frosted_glass_opacity as f32,
+        );
         self.sftp_transfer_manager
             .apply_settings(sftp_runtime_settings_from_settings(&settings));
         if settings.sftp.follow_terminal_directory

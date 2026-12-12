@@ -1052,7 +1052,11 @@
       "display_protocol_hint": "Choisissez Wayland ou X11 sous Linux. Redémarrez pour appliquer le changement.",
       "display_protocol_auto": "Automatique",
       "display_protocol_wayland": "Wayland",
-      "display_protocol_x11": "X11"
+      "display_protocol_x11": "X11",
+      "in_app_frosted_glass": "Verre dépoli dans l’interface",
+      "in_app_frosted_glass_hint": "Applique le flou verre dépoli aux barres latérales, à la barre de titre, aux paramètres, aux dialogues et aux menus flottants si le profil de rendu l’autorise.",
+      "in_app_frosted_glass_opacity": "Opacité du verre dépoli",
+      "in_app_frosted_glass_opacity_hint": "Règle l’opacité de fond des panneaux et dialogues dépolis (50%–100%). À 100%, le flou GPU est automatiquement ignoré."
     },
     "custom_theme": {
       "create": "Nouveau thème",

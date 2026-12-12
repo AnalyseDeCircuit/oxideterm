@@ -128,6 +128,7 @@ pub enum SelectAnchorId {
     SettingsAppearanceBorderRadiusSlider,
     OnboardingBorderRadiusSlider,
     SettingsAppearanceWindowOpacitySlider,
+    SettingsAppearanceFrostedGlassOpacitySlider,
     VersionMigrationBorderRadiusSlider,
     SettingsAppearanceAnimation,
     SettingsAppearanceRenderProfile,

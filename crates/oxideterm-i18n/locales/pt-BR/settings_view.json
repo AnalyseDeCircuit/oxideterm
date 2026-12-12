@@ -1052,7 +1052,11 @@
       "display_protocol_hint": "Escolha entre Wayland e X11 no Linux. Reinicie o aplicativo para aplicar a alteração.",
       "display_protocol_auto": "Automático",
       "display_protocol_wayland": "Wayland",
-      "display_protocol_x11": "X11"
+      "display_protocol_x11": "X11",
+      "in_app_frosted_glass": "Vidro fosco na interface",
+      "in_app_frosted_glass_hint": "Aplica efeito de vidro fosco às barras laterais, barra de título, configurações, diálogos e menus flutuantes quando permitido pelo perfil de renderização.",
+      "in_app_frosted_glass_opacity": "Opacidade do vidro fosco",
+      "in_app_frosted_glass_opacity_hint": "Ajusta a opacidade de fundo de painéis e diálogos foscos (50%–100%). Em 100%, o desfoque de GPU é ignorado automaticamente."
     },
     "custom_theme": {
       "create": "Novo tema",
