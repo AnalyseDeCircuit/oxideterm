@@ -172,7 +172,7 @@ fn edit(args: QuickCommandEditArgs) -> CliResult<i32> {
             args.write.json,
         )
     })?;
-    let before = format_quick_command_identity(command);
+    let before = command.clone();
     if let Some(name) = args.name {
         command.name = name;
     }
@@ -208,19 +208,19 @@ fn edit(args: QuickCommandEditArgs) -> CliResult<i32> {
         command.confirmation = core_confirmation(confirmation);
     }
     validate_command_template(command, args.write.json)?;
+    if *command == before {
+        return finish_write(args.write, Vec::new(), snapshot);
+    }
+
     command.updated_at = now_ms();
-    let after = format_quick_command_identity(command);
     snapshot.updated_at = command.updated_at;
-    let changes = (before != after)
-        .then(|| QuickCommandChange {
-            action: "edit",
-            target: command.id.clone(),
-            before: Some(before),
-            after: Some(after),
-        })
-        .into_iter()
-        .collect();
-    finish_write(args.write, changes, snapshot)
+    let change = QuickCommandChange {
+        action: "edit",
+        target: command.id.clone(),
+        before: Some(format_quick_command_identity(&before)),
+        after: Some(format_quick_command_identity(command)),
+    };
+    finish_write(args.write, vec![change], snapshot)
 }
 
 fn parse_parameters_json(

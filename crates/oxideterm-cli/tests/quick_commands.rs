@@ -1,0 +1,64 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use std::{fs, path::Path, process::Command};
+
+use oxideterm_portable_runtime::PORTABLE_MARKER_FILENAME;
+use serde_json::{Value, json};
+
+#[test]
+fn quick_command_description_edit_previews_persists_and_skips_unchanged() {
+    let binary = Path::new(env!("CARGO_BIN_EXE_oxideterm"));
+    let config = tempfile::tempdir_in(binary.parent().unwrap()).unwrap();
+    let isolated_binary = config.path().join(binary.file_name().unwrap());
+    // Use portable mode so CLI startup does not provision a system keychain entry.
+    fs::hard_link(binary, &isolated_binary).unwrap();
+    fs::write(config.path().join(PORTABLE_MARKER_FILENAME), b"").unwrap();
+    let run = |args: &[&str]| -> Value {
+        let output = Command::new(&isolated_binary)
+            .env_remove("APPIMAGE")
+            .env_remove("OXIDETERM_VAULT_PASSWORD")
+            .arg("--config-dir")
+            .arg(config.path())
+            .arg("quick-commands")
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        let envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(envelope["ok"], true);
+        envelope["data"].clone()
+    };
+
+    run(&[
+        "create",
+        "--name",
+        "DemoUptime",
+        "--command",
+        "uptime",
+        "--description",
+        "old",
+        "--yes",
+    ]);
+    let preview = run(&["edit", "DemoUptime", "--description", "new", "--dry-run"]);
+    assert_eq!(preview["dryRun"], true);
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["changes"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["changes"][0]["action"], "edit");
+    assert_eq!(
+        run(&["show", "DemoUptime"])["command"]["description"],
+        "old"
+    );
+
+    let applied = run(&["edit", "DemoUptime", "--description", "new", "--yes"]);
+    assert_eq!(applied["applied"], true);
+    assert_eq!(applied["changes"], preview["changes"]);
+    let saved = run(&["show", "DemoUptime"]);
+    assert_eq!(saved["command"]["description"], "new");
+
+    let unchanged = run(&["edit", "DemoUptime", "--description", "new", "--yes"]);
+    assert_eq!(unchanged["applied"], false);
+    assert_eq!(unchanged["changes"], json!([]));
+    assert_eq!(run(&["show", "DemoUptime"])["command"], saved["command"]);
+}
