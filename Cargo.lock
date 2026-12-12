@@ -7528,10 +7528,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "oxideterm-atomic-file",
  "oxideterm-connections",
  "oxideterm-plugin-protocol",
  "oxideterm-settings",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "tokio-util",

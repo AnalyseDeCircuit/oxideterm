@@ -447,6 +447,9 @@ pub struct DiscoverySource {
     // Manual refresh can retain the user's interval without arming a timer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_refresh_minutes: Option<std::num::NonZeroU32>,
+    // Device-local copy of the last complete catalog; it never enters cloud sync or .oxide exports.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub persist_catalog: bool,
     pub config: Value,
     #[serde(skip_serializing_if = "DiscoverySshPreferences::is_default")]
     pub ssh_preferences: DiscoverySshPreferences,
@@ -476,6 +479,7 @@ impl Default for DiscoverySource {
             retired_secret_revisions: Vec::new(),
             refresh_minutes: None,
             last_refresh_minutes: None,
+            persist_catalog: false,
             config: Value::Object(Map::new()),
             ssh_preferences: Default::default(),
         }

@@ -17,6 +17,7 @@
       "description": "管理临时连接的发现来源。",
       "interval": "刷新间隔（分钟）",
       "scheduled_refresh": "定时刷新",
+      "persist_catalog": "在本机保留目标列表副本",
       "add": "添加来源",
       "save_before_action": "请先保存并启用此来源，再使用当前配置执行此操作。",
       "unavailable": "来源不可用",

@@ -17,6 +17,7 @@
       "description": "管理臨時連線的探索來源。",
       "interval": "重新整理間隔（分鐘）",
       "scheduled_refresh": "定時重新整理",
+      "persist_catalog": "在本機保留目標清單副本",
       "add": "新增來源",
       "save_before_action": "請先儲存並啟用此來源，再使用目前設定執行此操作。",
       "unavailable": "來源無法使用",

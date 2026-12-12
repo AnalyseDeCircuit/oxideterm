@@ -9,9 +9,12 @@ version = "0.1.0"
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
 oxideterm-plugin-protocol = { path = "../oxideterm-plugin-protocol" }
 oxideterm-settings = { path = "../oxideterm-settings" }
+serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true

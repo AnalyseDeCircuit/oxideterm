@@ -17,6 +17,7 @@
       "description": "Gérez les sources de connexions temporaires.",
       "interval": "Intervalle d’actualisation (minutes)",
       "scheduled_refresh": "Actualisation automatique",
+      "persist_catalog": "Conserver une copie locale de la liste des cibles",
       "add": "Ajouter une source",
       "save_before_action": "Enregistrez et activez cette source pour utiliser cette action avec les paramètres affichés.",
       "unavailable": "Source indisponible",

@@ -17,6 +17,7 @@
       "description": "Gestisci le origini delle connessioni temporanee.",
       "interval": "Intervallo di aggiornamento (minuti)",
       "scheduled_refresh": "Aggiornamento automatico",
+      "persist_catalog": "Mantieni una copia locale dell'elenco delle destinazioni",
       "add": "Aggiungi origine",
       "save_before_action": "Salva e attiva questa origine per usare questa azione con le impostazioni visualizzate.",
       "unavailable": "Origine non disponibile",

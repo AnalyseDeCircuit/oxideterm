@@ -17,6 +17,7 @@
       "description": "임시 연결을 검색할 소스를 관리합니다.",
       "interval": "새로 고침 간격(분)",
       "scheduled_refresh": "주기적 새로 고침",
+      "persist_catalog": "대상 목록의 로컬 사본 유지",
       "add": "소스 추가",
       "save_before_action": "표시된 설정으로 이 작업을 수행하려면 소스를 저장하고 활성화하세요.",
       "unavailable": "소스를 사용할 수 없음",
