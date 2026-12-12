@@ -2150,6 +2150,16 @@ def create_linux_rpm(
     build_arch_line = (
         f"BuildArch: {linux_rpm_arch(target)}\n" if target == host_triple() else ""
     )
+    has_mime_icons = any(
+        (payload_root / "usr" / "share" / "icons" / "hicolor").glob(
+            f"*/mimetypes/{OXIDE_BUNDLE_ICON_NAME}.png"
+        )
+    )
+    mime_icon_files_line = (
+        f"/usr/share/icons/hicolor/*/mimetypes/{OXIDE_BUNDLE_ICON_NAME}.png\n"
+        if has_mime_icons
+        else ""
+    )
     spec = f"""Name: {identity.linux_package_name}
 Version: {rpm_version}
 Release: {rpm_release}
@@ -2170,8 +2180,7 @@ cp -a \"{payload_path}/.\" %{{buildroot}}/
 /opt/{identity.linux_install_dir}
 /usr/share/applications/{identity.linux_desktop_id}.desktop
 /usr/share/icons/hicolor/*/apps/{identity.linux_icon_name}.png
-/usr/share/icons/hicolor/*/mimetypes/{OXIDE_BUNDLE_ICON_NAME}.png
-/usr/share/mime/packages/{identity.linux_package_name}-oxide.xml
+{mime_icon_files_line}/usr/share/mime/packages/{identity.linux_package_name}-oxide.xml
 /usr/share/doc/{identity.linux_package_name}
 """
     spec_path = top_dir / "SPECS" / f"{identity.linux_package_name}.spec"

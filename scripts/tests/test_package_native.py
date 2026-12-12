@@ -946,6 +946,10 @@ class LinuxPackagingTests(unittest.TestCase):
                 "64x64.png",
                 "128x128.png",
                 "128x128@2x.png",
+                "oxide-document-32.png",
+                "oxide-document-64.png",
+                "oxide-document-128.png",
+                "oxide-document-256.png",
             ):
                 icon_path = resource_dir / "icons" / icon_name
                 icon_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1014,6 +1018,14 @@ class LinuxPackagingTests(unittest.TestCase):
             )
             self.assertIn("/opt/oxideterm/PACKAGE_KIND", package_listing)
             self.assertIn("/opt/oxideterm/oxideterm-native", package_listing)
+            self.assertIn(
+                "/usr/share/mime/packages/oxideterm-oxide.xml",
+                package_listing,
+            )
+            self.assertIn(
+                "/usr/share/icons/hicolor/32x32/mimetypes/application-x-oxideterm-bundle.png",
+                package_listing,
+            )
             self.assertNotIn("/opt/oxideterm/resources/agents", package_listing)
             recommendations = subprocess.check_output(
                 ["rpm", "-qp", "--recommends", str(artifact)],
