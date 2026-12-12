@@ -14,8 +14,6 @@ use crate::container::{Container, ContainerInstance, ContainerStatus};
 /// Debounce cadence offered by the panel. The first value is also the minimum.
 pub const CONTAINER_SAMPLING_INTERVALS: [u64; 4] = [5, 15, 30, 60];
 pub const DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS: u64 = 15;
-pub const CONTAINER_SAMPLING_INTERVAL_MIN_SECS: u64 = 5;
-pub const CONTAINER_SAMPLING_INTERVAL_MAX_SECS: u64 = 60;
 
 /// Latest inventory of one engine.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

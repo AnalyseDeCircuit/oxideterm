@@ -1,5 +1,4 @@
-use std::collections::{HashMap, hash_map::DefaultHasher};
-use std::hash::{Hash, Hasher};
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -48,44 +47,8 @@ pub enum DockerActionKind {
     Remove,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DockerActionAvailability {
-    pub can_start: bool,
-    pub can_stop: bool,
-    pub can_restart: bool,
-    pub can_pause: bool,
-    pub can_unpause: bool,
-    /// Removal is limited to containers that never ran or fully exited, so a
-    /// destructive remove never sits behind a running workload.
-    pub can_remove: bool,
-    /// Live log reads tolerate a paused freezer; exec does not.
-    pub can_use_live_tools: bool,
-    pub can_exec: bool,
-}
-
-/// Returns the actions supported by the container's current lifecycle state.
-pub fn docker_action_availability(state: &str) -> DockerActionAvailability {
-    let state = state.trim().to_ascii_lowercase();
-    let is_live = matches!(state.as_str(), "running" | "restarting" | "paused");
-    DockerActionAvailability {
-        can_start: !is_live,
-        can_stop: is_live,
-        can_restart: matches!(state.as_str(), "running" | "paused"),
-        can_pause: state == "running",
-        can_unpause: state == "paused",
-        can_remove: matches!(state.as_str(), "exited" | "created" | "dead"),
-        can_use_live_tools: is_live,
-        can_exec: state == "running",
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DockerActionCommand {
-    pub command: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DockerCaptureCommand {
     pub command: String,
 }
 
@@ -250,41 +213,6 @@ pub fn parse_docker_snapshot(output: &str) -> ResourceDockerSnapshot {
     }
 }
 
-pub fn visible_docker_rows(
-    containers: &[ResourceDockerContainer],
-    query: &str,
-) -> Vec<ResourceDockerContainer> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return containers.to_vec();
-    }
-    containers
-        .iter()
-        .filter(|container| docker_container_matches_query(container, &query))
-        .cloned()
-        .collect()
-}
-
-/// Produces a stable identity signature without treating sampled status as row geometry.
-pub fn docker_row_signature(container: &ResourceDockerContainer) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    container.id.hash(&mut hasher);
-    hasher.finish()
-}
-
-pub fn docker_state_label_key(state: &str) -> &'static str {
-    match state.trim().to_lowercase().as_str() {
-        "running" => "sidebar.host_docker.states.running",
-        "exited" => "sidebar.host_docker.states.exited",
-        "created" => "sidebar.host_docker.states.created",
-        "paused" => "sidebar.host_docker.states.paused",
-        "restarting" => "sidebar.host_docker.states.restarting",
-        "removing" => "sidebar.host_docker.states.removing",
-        "dead" => "sidebar.host_docker.states.dead",
-        _ => "sidebar.host_docker.states.unknown",
-    }
-}
-
 pub fn build_docker_action_command(
     os_type: &str,
     container_id: &str,
@@ -303,29 +231,6 @@ pub fn build_docker_action_command(
     Ok(DockerActionCommand { command })
 }
 
-pub fn build_docker_logs_command(
-    os_type: &str,
-    container_id: &str,
-) -> Result<DockerCaptureCommand, String> {
-    let container_id = validated_container_id(container_id)?;
-    let command = build_docker_cli_command(os_type, "logs --tail 200 --timestamps", container_id);
-    Ok(DockerCaptureCommand { command })
-}
-
-pub fn build_docker_exec_shell_command(container_id: &str) -> Result<String, String> {
-    let container_id = validated_container_id(container_id)?;
-    Ok(format!(
-        "docker exec -it {container_id} sh -lc \"if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi\""
-    ))
-}
-
-pub fn build_docker_follow_logs_command(container_id: &str) -> Result<String, String> {
-    let container_id = validated_container_id(container_id)?;
-    Ok(format!(
-        "docker logs -f --tail 200 --timestamps {container_id}"
-    ))
-}
-
 fn build_docker_cli_command(os_type: &str, operation: &str, container_id: &str) -> String {
     match os_type {
         "Windows" | "windows" => format!(
@@ -336,26 +241,6 @@ fn build_docker_cli_command(os_type: &str, operation: &str, container_id: &str) 
             docker_unix_runner!()
         )),
     }
-}
-
-pub fn docker_action_succeeded(exit_code: Option<i32>) -> bool {
-    exit_code.unwrap_or(0) == 0
-}
-
-pub fn docker_action_success_message(stdout: &str, stderr: &str) -> String {
-    compact_docker_command_message(stdout)
-        .or_else(|| compact_docker_command_message(stderr))
-        .unwrap_or_else(|| "Docker action completed.".to_string())
-}
-
-pub fn docker_action_failure_message(stdout: &str, stderr: &str, exit_code: Option<i32>) -> String {
-    compact_docker_command_message(stderr)
-        .or_else(|| compact_docker_command_message(stdout))
-        .unwrap_or_else(|| {
-            exit_code
-                .map(|code| format!("Docker action failed with exit code {code}."))
-                .unwrap_or_else(|| "Docker action failed.".to_string())
-        })
 }
 
 fn parse_docker_container_line(line: &str) -> Option<ResourceDockerContainer> {
@@ -483,17 +368,6 @@ fn docker_inspect_for_container<'a>(
     })
 }
 
-fn docker_container_matches_query(container: &ResourceDockerContainer, query: &str) -> bool {
-    container.id.to_lowercase().contains(query)
-        || container.name.to_lowercase().contains(query)
-        || container.image.to_lowercase().contains(query)
-        || container.state.to_lowercase().contains(query)
-        || container
-            .ports
-            .as_deref()
-            .is_some_and(|ports| ports.to_lowercase().contains(query))
-}
-
 pub(crate) fn validated_container_id(container_id: &str) -> Result<&str, String> {
     let container_id = container_id.trim();
     if container_id.len() < 12
@@ -532,17 +406,6 @@ fn clean_error_marker_message(value: &str) -> String {
     } else {
         value.chars().take(180).collect()
     }
-}
-
-pub(crate) fn compact_docker_command_message(value: &str) -> Option<String> {
-    let summary = value
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())?
-        .chars()
-        .take(180)
-        .collect::<String>();
-    Some(summary)
 }
 
 fn extract_section<'a>(output: &'a str, name: &str) -> Option<&'a str> {
@@ -610,12 +473,6 @@ mod tests {
                         .unwrap()
                         .command,
                 ),
-                (
-                    "logs",
-                    build_docker_logs_command("Linux", "abc123def456")
-                        .unwrap()
-                        .command,
-                ),
             ] {
                 let output = std::process::Command::new("sh")
                     .args(["-c", &command])
@@ -669,9 +526,6 @@ mod tests {
             for command in [
                 docker_sample_command("Linux").to_string(),
                 build_docker_action_command("Linux", "abc123def456", DockerActionKind::Restart)
-                    .unwrap()
-                    .command,
-                build_docker_logs_command("Linux", "abc123def456")
                     .unwrap()
                     .command,
             ] {
@@ -784,64 +638,19 @@ mod tests {
     }
 
     #[test]
-    fn docker_status_text_preserves_actions_when_inspect_is_unavailable() {
-        for (status, state, live, label) in [
-            (
-                "Up 2 hours",
-                "running",
-                true,
-                "sidebar.host_docker.states.running",
-            ),
-            (
-                "Up 2 hours (healthy)",
-                "running",
-                true,
-                "sidebar.host_docker.states.running",
-            ),
-            (
-                "Up 2 hours (unhealthy)",
-                "running",
-                true,
-                "sidebar.host_docker.states.running",
-            ),
-            (
-                "Up 2 hours (Paused)",
-                "paused",
-                true,
-                "sidebar.host_docker.states.paused",
-            ),
-            (
-                "Restarting (1) 5 seconds ago",
-                "restarting",
-                true,
-                "sidebar.host_docker.states.restarting",
-            ),
-            (
-                "Exited (0) 3 days ago",
-                "exited",
-                false,
-                "sidebar.host_docker.states.exited",
-            ),
-            (
-                "Created",
-                "created",
-                false,
-                "sidebar.host_docker.states.created",
-            ),
-            (
-                "Removal In Progress",
-                "removing",
-                false,
-                "sidebar.host_docker.states.removing",
-            ),
-            ("Dead", "dead", false, "sidebar.host_docker.states.dead"),
-            ("", "unknown", false, "sidebar.host_docker.states.unknown"),
-            (
-                "Unexpected status",
-                "unknown",
-                false,
-                "sidebar.host_docker.states.unknown",
-            ),
+    fn docker_status_text_resolves_container_state() {
+        for (status, state) in [
+            ("Up 2 hours", "running"),
+            ("Up 2 hours (healthy)", "running"),
+            ("Up 2 hours (unhealthy)", "running"),
+            ("Up 2 hours (Paused)", "paused"),
+            ("Restarting (1) 5 seconds ago", "restarting"),
+            ("Exited (0) 3 days ago", "exited"),
+            ("Created", "created"),
+            ("Removal In Progress", "removing"),
+            ("Dead", "dead"),
+            ("", "unknown"),
+            ("Unexpected status", "unknown"),
         ] {
             let output = format!(
                 "===DOCKER===\nPS\t{{\"ID\":\"abc123def456\",\"Names\":\"web\",\"Image\":\"nginx:alpine\",\"Status\":{}}}\n===DOCKER_END===",
@@ -858,25 +667,6 @@ mod tests {
                     status: if status.is_empty() { "-" } else { status }.into(),
                     ports: None,
                 }],
-                "{status}"
-            );
-            assert_eq!(
-                docker_action_availability(&snapshot.containers[0].state),
-                DockerActionAvailability {
-                    can_start: !live,
-                    can_stop: live,
-                    can_restart: matches!(state, "running" | "paused"),
-                    can_pause: state == "running",
-                    can_unpause: state == "paused",
-                    can_remove: matches!(state, "exited" | "created" | "dead"),
-                    can_use_live_tools: live,
-                    can_exec: state == "running",
-                },
-                "{status}"
-            );
-            assert_eq!(
-                docker_state_label_key(&snapshot.containers[0].state),
-                label,
                 "{status}"
             );
         }
@@ -980,68 +770,6 @@ mod tests {
         let remove =
             build_docker_action_command("Linux", "abc123def456", DockerActionKind::Remove).unwrap();
         assert!(remove.command.contains("docker rm abc123def456"));
-    }
-
-    #[test]
-    fn docker_availability_splits_exec_from_paused_live_tools() {
-        let running = docker_action_availability("running");
-        assert!(running.can_pause && running.can_exec && running.can_use_live_tools);
-        assert!(!running.can_unpause && !running.can_remove);
-
-        let paused = docker_action_availability("paused");
-        assert!(paused.can_unpause && paused.can_use_live_tools);
-        assert!(paused.can_stop && paused.can_restart);
-        assert!(!paused.can_exec && !paused.can_pause && !paused.can_remove);
-
-        // Docker rejects `pause` while a restart is in flight, but stopping must remain available during a restart loop.
-        let restarting = docker_action_availability("restarting");
-        assert!(!restarting.can_pause && restarting.can_stop && !restarting.can_restart);
-        // Docker refuses `exec` while the container restarts.
-        assert!(!restarting.can_unpause && restarting.can_use_live_tools && !restarting.can_exec);
-
-        let exited = docker_action_availability("exited");
-        assert!(exited.can_start && exited.can_remove && !exited.can_exec);
-    }
-
-    #[test]
-    fn docker_logs_and_exec_commands_validate_container_ids() {
-        let logs = build_docker_logs_command("Linux", "abc123def456").unwrap();
-        assert!(
-            logs.command
-                .contains("docker logs --tail 200 --timestamps abc123def456")
-        );
-
-        let exec = build_docker_exec_shell_command("abc123def456").unwrap();
-        assert!(exec.contains("docker exec -it abc123def456"));
-        assert!(build_docker_exec_shell_command("abc123;bad").is_err());
-
-        let follow = build_docker_follow_logs_command("abc123def456").unwrap();
-        assert_eq!(
-            follow,
-            "docker logs -f --tail 200 --timestamps abc123def456"
-        );
-        assert!(build_docker_follow_logs_command("abc123;bad").is_err());
-    }
-
-    #[test]
-    fn docker_search_checks_operational_fields() {
-        let snapshot = parse_docker_snapshot(
-            "===DOCKER===\nabc123def456\tweb\tnginx:alpine\trunning\tUp\t80/tcp\nfff111eee222\tdb\tpostgres:16\texited\tExited\t\n===DOCKER_END===",
-        );
-
-        for (query, expected) in [
-            ("nginx", vec!["web"]),
-            ("exited", vec!["db"]),
-            ("missing", vec![]),
-            ("", vec!["web", "db"]),
-        ] {
-            let rows = visible_docker_rows(&snapshot.containers, query);
-            assert_eq!(
-                rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
-                expected,
-                "{query}"
-            );
-        }
     }
 
     #[test]

@@ -74,9 +74,7 @@
       "services": "서비스",
       "logs": "로그",
       "tmux": "터미널 멀티플렉서",
-      "docker": "Docker",
       "tmux_management": "터미널 멀티플렉서",
-      "docker_management": "Docker 관리",
       "session_manager": "세션 관리자",
       "open_session_manager": "세션 관리자 열기",
       "plugins": "플러그인",
@@ -212,68 +210,8 @@
       }
     },
     "host_docker": {
-      "daemon_unavailable": "Docker가 실행 중이 아니거나 연결할 수 없습니다. Docker 서비스 상태를 확인한 후 다시 시도하세요.",
-      "search_placeholder": "컨테이너 검색...",
-      "count_suffix": "개 컨테이너",
-      "sampling": "Docker 컨테이너를 수집 중...",
-      "empty": "일치하는 컨테이너가 없습니다",
-      "unavailable": "이 호스트에서 Docker를 사용할 수 없습니다.",
-      "error": "Docker 명령 실패: {{error}}",
-      "incomplete": "전체 컨테이너 목록을 가져오지 못했습니다. 새로고침하여 다시 시도하세요.",
-      "output_limit": "호스트 데이터 수집이 출력 한도를 초과하여 컨테이너 목록을 불러오지 못했습니다.",
-      "columns": {
-        "container": "컨테이너 / 이미지",
-        "image": "이미지",
-        "state": "상태",
-        "ports": "포트"
-      },
-      "states": {
-        "running": "실행 중",
-        "exited": "종료됨",
-        "created": "생성됨",
-        "paused": "일시 중지됨",
-        "restarting": "재시작 중",
-        "removing": "삭제 중",
-        "dead": "비정상 종료",
-        "unknown": "알 수 없음"
-      },
-      "actions": {
-        "refresh": "컨테이너 새로고침",
-        "logs": "로그 보기",
-        "follow_logs": "로그 따라가기",
-        "exec": "셸 열기",
-        "start": "시작",
-        "stop": "중지",
-        "restart": "재시작",
-        "pause": "일시 중지",
-        "unpause": "재개",
-        "remove": "제거"
-      },
-      "exec_title": "Docker: {{name}}",
-      "follow_title": "Docker 로그: {{name}}",
-      "logs": {
-        "title": "로그: {{name}}",
-        "loading": "로그를 불러오는 중...",
-        "empty": "최근 로그가 없습니다.",
-        "close": "로그 닫기"
-      },
-      "confirm": {
-        "title": "Docker 작업 확인",
-        "cancel": "취소",
-        "start_desc": "컨테이너 {{name}}({{id}})를 시작할까요?",
-        "stop_desc": "컨테이너 {{name}}({{id}})를 중지할까요? 컨테이너 안에서 실행 중인 작업이 중단될 수 있습니다.",
-        "restart_desc": "컨테이너 {{name}}({{id}})를 재시작할까요? 컨테이너 안에서 실행 중인 작업이 중단됩니다.",
-        "pause_desc": "컨테이너 {{name}}({{id}})을(를) 일시 중지할까요?",
-        "unpause_desc": "컨테이너 {{name}}({{id}})을(를) 재개할까요?",
-        "remove_desc": "컨테이너 {{name}}({{id}})을(를) 제거할까요? 되돌릴 수 없습니다."
-      },
       "toast": {
         "action_already_running": "Docker 작업이 이미 실행 중입니다.",
-        "logs_already_running": "Docker 로그를 불러오는 중입니다.",
-        "logs_failed": "Docker 로그를 불러오지 못했습니다.",
-        "exec_terminal_missing": "이 컨테이너에 사용할 수 있는 실시간 SSH 터미널 경로가 없습니다.",
-        "exec_opened": "{{name}}의 셸을 열었습니다.",
-        "follow_opened": "{{name}}의 로그를 따라가는 중입니다.",
         "connection_missing": "선택한 연결을 사용할 수 없습니다.",
         "action_failed": "Docker 작업에 실패했습니다.",
         "action_succeeded": "{{name}}의 Docker 작업을 완료했습니다."

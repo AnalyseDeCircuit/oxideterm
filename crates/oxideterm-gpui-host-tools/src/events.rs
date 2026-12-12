@@ -141,10 +141,8 @@ pub enum HostToolsNotice {
         succeeded: bool,
     },
     DockerActionAlreadyRunning,
-    DockerLogsAlreadyRunning,
     DockerConnectionMissing,
     DockerActionFailed,
-    DockerLogsFailed,
     DockerActionFinished {
         container_name: String,
         succeeded: bool,

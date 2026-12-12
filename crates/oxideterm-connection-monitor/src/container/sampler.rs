@@ -172,16 +172,21 @@ async fn run_sampling(
             };
             match discovery {
                 Err(message) => {
-                    record(
-                        &registry,
-                        &update_tx,
-                        &connection_id,
-                        generation,
-                        ContainerSamplingSnapshot::unavailable(
-                            now_ms(),
-                            ContainerStatus::Error { message },
-                        ),
-                    );
+                    // A failed rediscovery must not erase the inventory that
+                    // was already published; keep the last snapshot until a
+                    // successful probe or the next full sample replaces it.
+                    if registry.container_snapshot(&connection_id).is_none() {
+                        record(
+                            &registry,
+                            &update_tx,
+                            &connection_id,
+                            generation,
+                            ContainerSamplingSnapshot::unavailable(
+                                now_ms(),
+                                ContainerStatus::Error { message },
+                            ),
+                        );
+                    }
                     // Keep known instances for a retry on a still-usable channel.
                     ticks_since_discovery = DISCOVERY_EVERY_TICKS;
                 }
@@ -544,10 +549,14 @@ mod tests {
         BrokenDiscovery,
         BrokenInventory,
         Healthy,
+        /// Healthy inventory, but the second discovery probe fails in a way
+        /// that keeps the channel usable.
+        HealthyThenReusableLimit,
     }
 
     struct ScriptedShell {
         closes: Arc<AtomicUsize>,
+        discovery_calls: Arc<AtomicUsize>,
         sample_delay: Option<Duration>,
         script: Script,
     }
@@ -565,6 +574,7 @@ mod tests {
         > {
             let delay = self.sample_delay;
             let script = self.script;
+            let discovery_calls = self.discovery_calls.clone();
             Box::pin(async move {
                 if let Some(delay) = delay {
                     tokio::time::sleep(delay).await;
@@ -584,6 +594,19 @@ mod tests {
                             channel_reusable: false,
                         })
                     }
+                    (
+                        Script::HealthyThenReusableLimit,
+                        CONTAINER_DISCOVERY_END_MARKER,
+                    ) => match discovery_calls.fetch_add(1, Ordering::SeqCst) {
+                        0 => Ok(concat!(
+                            "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n",
+                            "===CONTAINER_DISCOVER_END==="
+                        )
+                        .into()),
+                        _ => Err(ResourceSampleError::OutputLimit {
+                            channel_reusable: true,
+                        }),
+                    },
                     (_, CONTAINER_DISCOVERY_END_MARKER) => Ok(concat!(
                         "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n",
                         "===CONTAINER_DISCOVER_END==="
@@ -609,6 +632,7 @@ mod tests {
     struct ScriptedSampler {
         opens: Arc<AtomicUsize>,
         closes: Arc<AtomicUsize>,
+        discovery_calls: Arc<AtomicUsize>,
         sample_delay: Option<Duration>,
         script: Script,
     }
@@ -622,6 +646,7 @@ mod tests {
         {
             let opened = self.opens.fetch_add(1, Ordering::SeqCst);
             let closes = self.closes.clone();
+            let discovery_calls = self.discovery_calls.clone();
             let sample_delay = self.sample_delay;
             let script = match self.script {
                 Script::BrokenDiscovery | Script::BrokenInventory if opened > 0 => Script::Healthy,
@@ -630,6 +655,7 @@ mod tests {
             Box::pin(async move {
                 Ok(Box::new(ScriptedShell {
                     closes,
+                    discovery_calls,
                     sample_delay,
                     script,
                 }) as Box<dyn ResourceSampleShell>)
@@ -646,6 +672,7 @@ mod tests {
         Arc::new(ScriptedSampler {
             opens: opens.clone(),
             closes: closes.clone(),
+            discovery_calls: Arc::new(AtomicUsize::new(0)),
             sample_delay,
             script,
         })
@@ -841,6 +868,51 @@ mod tests {
         })
         .await
         .expect("stopping must close the shell without waiting for the sample timeout");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rediscovery_failure_keeps_the_last_published_inventory() {
+        let registry = ProfilerRegistry::new();
+        assert!(registry.start("conn"));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let refresh = Arc::new(Notify::new());
+        let (tx, mut updates) = mpsc::channel(4);
+        let _task = start_container_sampling_on(
+            "conn".into(),
+            sampler_fixture(&opens, &closes, None, Script::HealthyThenReusableLimit),
+            "Linux".into(),
+            15,
+            registry.clone(),
+            Some(tx),
+            refresh.clone(),
+            0,
+        );
+
+        tokio::time::timeout(Duration::from_secs(1), updates.recv())
+            .await
+            .expect("initial inventory must arrive")
+            .unwrap();
+        assert_eq!(
+            registry.container_snapshot("conn").unwrap().engines[0].containers[0].name,
+            "web"
+        );
+
+        refresh.notify_one();
+        tokio::time::timeout(Duration::from_secs(1), updates.recv())
+            .await
+            .expect("the healthy inventory update must arrive")
+            .unwrap();
+        let snapshot = registry.container_snapshot("conn").unwrap();
+        assert!(matches!(snapshot.status, ContainerStatus::Available));
+        assert_eq!(snapshot.engines[0].containers[0].name, "web");
+        // The failed rediscovery must not publish an empty error snapshot
+        // before the next inventory sample replaces it.
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), updates.recv())
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test(start_paused = true)]

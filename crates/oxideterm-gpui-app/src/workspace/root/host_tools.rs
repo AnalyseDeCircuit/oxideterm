@@ -340,21 +340,12 @@ impl WorkspaceApp {
                     .t("sidebar.host_docker.toast.action_already_running"),
                 TerminalNoticeVariant::Warning,
             ),
-            HostToolsNotice::DockerLogsAlreadyRunning => (
-                self.i18n
-                    .t("sidebar.host_docker.toast.logs_already_running"),
-                TerminalNoticeVariant::Warning,
-            ),
             HostToolsNotice::DockerConnectionMissing => (
                 self.i18n.t("sidebar.host_docker.toast.connection_missing"),
                 TerminalNoticeVariant::Error,
             ),
             HostToolsNotice::DockerActionFailed => (
                 self.i18n.t("sidebar.host_docker.toast.action_failed"),
-                TerminalNoticeVariant::Error,
-            ),
-            HostToolsNotice::DockerLogsFailed => (
-                self.i18n.t("sidebar.host_docker.toast.logs_failed"),
                 TerminalNoticeVariant::Error,
             ),
             HostToolsNotice::DockerActionFinished {

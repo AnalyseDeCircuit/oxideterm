@@ -3,6 +3,7 @@ use oxideterm_gpui_ui::select::{BrowserSelectKeyDirection, browser_select_next_i
 
 mod ai;
 mod capture;
+mod docker_actions;
 
 use gpui::Task;
 #[cfg(not(target_family = "wasm"))]
@@ -248,12 +249,6 @@ impl HostToolsEntity {
             Some(HostToolsWindowModalSnapshot::ServiceConfirm(
                 confirm.presence.phase(),
             ))
-        } else if self.host_docker_operations.logs_dialog.is_some() {
-            Some(HostToolsWindowModalSnapshot::DockerLogs)
-        } else if let Some(confirm) = self.host_docker_operations.pending_confirm.as_ref() {
-            Some(HostToolsWindowModalSnapshot::DockerConfirm(
-                confirm.presence.phase(),
-            ))
         } else if self.ui.host_container_input_dialog.is_some() {
             Some(HostToolsWindowModalSnapshot::ContainerInput)
         } else if self.host_container.text_dialog.is_some() {
@@ -440,7 +435,6 @@ impl HostToolsEntity {
         // surface; command inputs preserve their surrounding action state.
         match input {
             HostToolsTextInput::ProcessSearch => self.ui.host_process_expanded_pid = None,
-            HostToolsTextInput::DockerSearch => self.ui.host_docker_expanded_id = None,
             HostToolsTextInput::ServiceSearch => self.ui.host_service_expanded_id = None,
             HostToolsTextInput::LogSearch => self.host_logs.expanded_index = None,
             HostToolsTextInput::TmuxSearch => {
@@ -1240,7 +1234,6 @@ impl HostToolsEntity {
     ) {
         self.select_connection(connection_id, focus_origin, cx);
         self.dismiss_process_confirm(cx);
-        self.dismiss_docker_confirm(cx);
         self.dismiss_container_confirm(cx);
         // Switching hosts also cancels a running capture: its output belongs
         // to the host that was selected when it was requested.

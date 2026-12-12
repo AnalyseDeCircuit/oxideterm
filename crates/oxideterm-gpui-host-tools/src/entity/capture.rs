@@ -355,40 +355,6 @@ impl HostToolsEntity {
         true
     }
 
-    pub(crate) fn spawn_docker_logs_capture(
-        &self,
-        command: String,
-        request: HostDockerLogsRequest,
-        timeout: Duration,
-        max_output_size: usize,
-        runtime: HostToolsRuntime,
-    ) -> bool {
-        let Some(target) = self.capture_target(
-            &request.connection_id,
-            #[cfg(not(target_family = "wasm"))]
-            Some(self.host_tool_audit(
-                AuditCaptureKind::Query,
-                &request.connection_id,
-                "query_container_logs",
-                Some(&format!("container_id={}", request.container_id)),
-            )),
-        ) else {
-            return false;
-        };
-        let delivery_tx = self.reliable_delivery_tx.clone();
-        // Raw logs remain inside the Entity delivery and dialog state.
-        runtime.spawn(async move {
-            let result = target
-                .run_command_capture(&command, timeout, max_output_size)
-                .await
-                .map_err(|_| ());
-            let _ = delivery_tx.send(super::delivery::HostToolsReliableDelivery::DockerLogs(
-                HostDockerLogsDelivery { request, result },
-            ));
-        });
-        true
-    }
-
     pub(crate) fn spawn_service_snapshot_capture(
         &self,
         command: String,

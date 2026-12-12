@@ -669,7 +669,6 @@ fn current_input_value(e: &HostToolsEntity, input: HostToolsTextInput) -> String
     match input {
         HostToolsTextInput::ProcessSearch => e.ui.host_process_search_query.clone(),
         HostToolsTextInput::ProcessRenice => e.ui.host_process_renice_value.clone(),
-        HostToolsTextInput::DockerSearch => e.ui.host_docker_search_query.clone(),
         HostToolsTextInput::ContainerSearch => e.ui.host_container_search_query.clone(),
         HostToolsTextInput::ServiceSearch => e.ui.host_service_search_query.clone(),
         HostToolsTextInput::LogSearch => e.ui.host_log_search_query.clone(),

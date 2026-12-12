@@ -74,9 +74,7 @@
       "services": "Serviços",
       "logs": "Logs",
       "tmux": "Multiplexadores de terminal",
-      "docker": "Docker",
       "tmux_management": "Multiplexadores de terminal",
-      "docker_management": "Gerenciamento do Docker",
       "session_manager": "Gerenciador de sessões",
       "open_session_manager": "Abrir gerenciador de sessões",
       "plugins": "Plugins",
@@ -212,68 +210,8 @@
       }
     },
     "host_docker": {
-      "daemon_unavailable": "O Docker não está em execução ou está inacessível. Verifique se o serviço Docker está em execução e tente novamente.",
-      "search_placeholder": "Buscar contêineres...",
-      "count_suffix": "contêineres",
-      "sampling": "Coletando contêineres Docker...",
-      "empty": "Nenhum contêiner correspondente",
-      "unavailable": "Docker não está disponível neste host.",
-      "error": "Comando Docker falhou: {{error}}",
-      "incomplete": "Não foi possível obter a lista completa de contêineres. Atualize para tentar novamente.",
-      "output_limit": "A coleta de dados do host excedeu o limite de saída. Não foi possível carregar a lista de contêineres.",
-      "columns": {
-        "container": "Contêiner / Imagem",
-        "image": "Imagem",
-        "state": "Estado",
-        "ports": "Portas"
-      },
-      "states": {
-        "running": "Em execução",
-        "exited": "Finalizado",
-        "created": "Criado",
-        "paused": "Pausado",
-        "restarting": "Reiniciando",
-        "removing": "Removendo",
-        "dead": "Inativo",
-        "unknown": "Desconhecido"
-      },
-      "actions": {
-        "refresh": "Atualizar contêineres",
-        "logs": "Ver logs",
-        "follow_logs": "Acompanhar logs",
-        "exec": "Abrir shell",
-        "start": "Iniciar",
-        "stop": "Parar",
-        "restart": "Reiniciar",
-        "pause": "Pausar",
-        "unpause": "Retomar",
-        "remove": "Remover"
-      },
-      "exec_title": "Docker: {{name}}",
-      "follow_title": "Logs Docker: {{name}}",
-      "logs": {
-        "title": "Logs: {{name}}",
-        "loading": "Carregando logs...",
-        "empty": "Nenhum log recente.",
-        "close": "Fechar logs"
-      },
-      "confirm": {
-        "title": "Confirmar ação do Docker",
-        "cancel": "Cancelar",
-        "start_desc": "Iniciar o contêiner {{name}} ({{id}})?",
-        "stop_desc": "Parar o contêiner {{name}} ({{id}})? O trabalho em execução dentro do contêiner pode ser interrompido.",
-        "restart_desc": "Reiniciar o contêiner {{name}} ({{id}})? O trabalho em execução dentro do contêiner será interrompido.",
-        "pause_desc": "Pausar o contêiner {{name}} ({{id}})?",
-        "unpause_desc": "Retomar o contêiner {{name}} ({{id}})?",
-        "remove_desc": "Remover o contêiner {{name}} ({{id}})? Isso não pode ser desfeito."
-      },
       "toast": {
         "action_already_running": "Uma ação Docker já está em execução.",
-        "logs_already_running": "Os logs do Docker já estão sendo carregados.",
-        "logs_failed": "Falha ao carregar os logs do Docker.",
-        "exec_terminal_missing": "Nenhuma rota de terminal SSH ativa está disponível para este contêiner.",
-        "exec_opened": "Shell aberto para {{name}}.",
-        "follow_opened": "Acompanhando logs de {{name}}.",
         "connection_missing": "A conexão selecionada não está mais disponível.",
         "action_failed": "A ação Docker falhou.",
         "action_succeeded": "A ação Docker para {{name}} foi concluída."

@@ -146,7 +146,6 @@ pub(super) enum WorkspaceImeTarget {
     TerminalCastSearch,
     HostProcessSearch,
     HostProcessRenice,
-    HostDockerSearch,
     HostServiceSearch,
     HostLogSearch,
     HostTmuxSearch,
@@ -401,7 +400,6 @@ pub(super) fn workspace_ime_target_for_plain_host_tools_input(
     match input {
         HostToolsTextInput::ProcessSearch => Some(WorkspaceImeTarget::HostProcessSearch),
         HostToolsTextInput::ProcessRenice => Some(WorkspaceImeTarget::HostProcessRenice),
-        HostToolsTextInput::DockerSearch => Some(WorkspaceImeTarget::HostDockerSearch),
         HostToolsTextInput::ServiceSearch => Some(WorkspaceImeTarget::HostServiceSearch),
         HostToolsTextInput::LogSearch => Some(WorkspaceImeTarget::HostLogSearch),
         HostToolsTextInput::TmuxSearch => Some(WorkspaceImeTarget::HostTmuxSearch),
@@ -540,7 +538,6 @@ impl WorkspaceImeTarget {
             Self::TerminalCastSearch => 3,
             Self::HostProcessSearch => 6,
             Self::HostProcessRenice => 7,
-            Self::HostDockerSearch => 8,
             Self::HostServiceSearch => 9,
             Self::HostLogSearch => 10,
             Self::HostTmuxSearch => 11,
@@ -1270,7 +1267,6 @@ impl WorkspaceApp {
         match target {
             WorkspaceImeTarget::HostProcessSearch
             | WorkspaceImeTarget::HostProcessRenice
-            | WorkspaceImeTarget::HostDockerSearch
             | WorkspaceImeTarget::HostServiceSearch
             | WorkspaceImeTarget::HostLogSearch
             | WorkspaceImeTarget::HostTmuxSearch
@@ -2683,12 +2679,6 @@ impl WorkspaceApp {
                 .ui
                 .input_value(HostToolsTextInput::ProcessRenice)
                 .map(str::to_string),
-            WorkspaceImeTarget::HostDockerSearch => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::DockerSearch)
-                .map(str::to_string),
             WorkspaceImeTarget::HostServiceSearch => self
                 .host_tools
                 .read(cx)
@@ -3780,14 +3770,6 @@ impl WorkspaceApp {
             WorkspaceImeTarget::HostProcessRenice => {
                 self.replace_host_tools_text_input(
                     HostToolsTextInput::ProcessRenice,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostDockerSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::DockerSearch,
                     replacement_range,
                     text,
                     cx,
@@ -4977,7 +4959,6 @@ mod tests {
         let inputs = [
             HostToolsTextInput::ProcessSearch,
             HostToolsTextInput::ProcessRenice,
-            HostToolsTextInput::DockerSearch,
             HostToolsTextInput::ServiceSearch,
             HostToolsTextInput::LogSearch,
             HostToolsTextInput::TmuxSearch,

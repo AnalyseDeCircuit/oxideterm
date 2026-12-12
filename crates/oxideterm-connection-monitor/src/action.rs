@@ -1,5 +1,4 @@
 use crate::{
-    docker_action_failure_message, docker_action_succeeded, docker_action_success_message,
     process_action_failure_message, process_action_succeeded, process_action_success_message,
     service_action_failure_message, service_action_succeeded, service_action_success_message,
     tmux_action_failure_message, tmux_action_succeeded, tmux_action_success_message,
@@ -9,22 +8,6 @@ use crate::{
 pub enum HostToolActionOutcome {
     Succeeded { message: String },
     Failed { message: String },
-}
-
-pub fn interpret_docker_action_output(
-    stdout: &str,
-    stderr: &str,
-    exit_code: Option<i32>,
-) -> HostToolActionOutcome {
-    if docker_action_succeeded(exit_code) {
-        HostToolActionOutcome::Succeeded {
-            message: docker_action_success_message(stdout, stderr),
-        }
-    } else {
-        HostToolActionOutcome::Failed {
-            message: docker_action_failure_message(stdout, stderr, exit_code),
-        }
-    }
 }
 
 pub fn interpret_process_action_output(

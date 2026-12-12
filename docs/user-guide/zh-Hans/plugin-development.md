@@ -1887,7 +1887,7 @@ interface HostCall {
 | `theme.getTokens` | 默认 | `{}` | 完整有效终端、界面、指标、圆角、间距和动效 token |
 | `theme.getAvailable` | 默认 | `{}` | 当前、内置和自定义主题标识 |
 | `theme.setActive` | `theme.write` | `{ themeId: string }` | `{ queued: true }` |
-| `hostTools.getSnapshot` | `host_tools.read` | `{ nodeId: string }` | 缓存的系统信息、指标、进程、Docker 和服务状态；不含完整进程参数 |
+| `hostTools.getSnapshot` | `host_tools.read` | `{ nodeId: string }` | 缓存的系统信息、指标、进程、Docker 采样和服务状态，以及启用容器采样时的引擎无关 `containers` 清单；不含完整进程参数 |
 | `hostTools.getExtensions` | 默认 | `{}` | 当前插件声明的监控元数据，不含命令字符串 |
 | `hostTools.capture` | `host_tools.read` | `{ nodeId, osType, resource, preset?, limit? }` | `docker`、`services`、`logs`、`tmux`、`ports`、`filesystems`、`packages` 或 `scheduledTasks` 的类型化快照 |
 | `hostTools.execute` | `host_tools.write` | `{ nodeId, osType, resource, action, target, ...actionArgs }` | `{ success, exitCode, truncated }` |
@@ -1905,6 +1905,8 @@ interface HostCall {
 快捷命令参数使用 `{ name, label, kind?, defaultValue?, choices?, required? }`；`kind` 可取 `text` 或 `choice`。`protocols` 支持 `local`、`ssh`、`mosh`、`telnet`、`serial` 和 `tmux`，`confirmation` 可取 `inherit` 或 `always`。模板中的 `{{param.name}}` 会原样插入；需要把值作为一个 POSIX Shell 参数引用时，请使用 `{{param.name|sh}}`。
 
 Host Tools 不会创建第二条 SSH 连接。它通过 `NodeRouter` 解析当前 `nodeId`，复用现有连接，以产品命令构建器验证每个参数，并省略原始标准错误；采集错误会在序列化前脱敏。
+
+`hostTools.getSnapshot` 在 `docker` 中提供 Docker 采样数据，在 `containers` 中提供统一的容器清单。`containers` 与容器面板使用同一契约（`sampledAtMs`、`status`、`engines[]`，其中每项包含 engine、transport、serverVersion、status 和 containers）；错误与不可用详情会脱敏，容器采样器发布首个快照前该字段不存在。
 
 插件可以通过 `contributes.hostMonitors` 声明静态监控命令，把监控范围扩展到内置集合之外：
 

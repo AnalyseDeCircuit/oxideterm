@@ -7,7 +7,6 @@ use oxideterm_gpui_ui::{
 
 pub(super) enum ConfirmPortal {
     Process,
-    Docker,
     RedisDelete,
     Service,
     Mux,
@@ -15,7 +14,6 @@ pub(super) enum ConfirmPortal {
 }
 
 pub(super) enum LogsPortal {
-    Docker,
     Service,
     Schedule,
 }
@@ -31,9 +29,6 @@ impl HostToolsDialogs {
         self.host_tools.update(cx, |host, cx| match portal {
             ConfirmPortal::Process => {
                 host.render_host_process_confirm_dialog(tokens, i18n, focus, cx)
-            }
-            ConfirmPortal::Docker => {
-                host.render_host_docker_confirm_dialog(tokens, i18n, focus, cx)
             }
             ConfirmPortal::RedisDelete => {
                 host.render_host_redis_delete_dialog(tokens, i18n, focus, cx)
@@ -55,16 +50,12 @@ impl HostToolsDialogs {
     ) -> Option<AnyElement> {
         let host = self.host_tools.read(cx);
         let connection_id = match portal {
-            LogsPortal::Docker => host.docker_logs_connection_id(),
             LogsPortal::Service => host.service_logs_connection_id(),
             LogsPortal::Schedule => host.schedule_logs_connection_id(),
         }?;
         let available = self.window.terminal_available(connection_id, cx);
         let (tokens, i18n, font) = (&self.tokens, &self.i18n, self.mono_font.clone());
         self.host_tools.update(cx, |host, cx| match portal {
-            LogsPortal::Docker => {
-                host.render_host_docker_logs_dialog(available, tokens, i18n, font, cx)
-            }
             LogsPortal::Service => {
                 host.render_host_service_logs_dialog(available, tokens, i18n, font, cx)
             }

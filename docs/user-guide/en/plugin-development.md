@@ -1948,7 +1948,7 @@ Workspace mutations return `{ queued: true }` after schema and permission prefli
 | `theme.getTokens` | baseline | `{}` | Complete effective terminal/UI/metric/radius/spacing/motion tokens |
 | `theme.getAvailable` | baseline | `{}` | Active, built-in, and custom theme identifiers |
 | `theme.setActive` | `theme.write` | `{ themeId: string }` | `{ queued: true }` |
-| `hostTools.getSnapshot` | `host_tools.read` | `{ nodeId: string }` | Cached system identity, metrics, processes, Docker, and service state; no full process arguments |
+| `hostTools.getSnapshot` | `host_tools.read` | `{ nodeId: string }` | Cached system identity, metrics, processes, Docker sampling, and service state, plus the engine-agnostic `containers` inventory when container sampling is enabled; no full process arguments |
 | `hostTools.getExtensions` | baseline | `{}` | This plugin's monitor metadata, with command strings omitted |
 | `hostTools.capture` | `host_tools.read` | `{ nodeId, osType, resource, preset?, limit? }` | Typed snapshot for `docker`, `services`, `logs`, `tmux`, `ports`, `filesystems`, `packages`, or `scheduledTasks` |
 | `hostTools.execute` | `host_tools.write` | `{ nodeId, osType, resource, action, target, ...actionArgs }` | `{ success, exitCode, truncated }` |
@@ -1966,6 +1966,8 @@ Workspace mutations return `{ queued: true }` after schema and permission prefli
 Quick Command parameters use `{ name, label, kind?, defaultValue?, choices?, required? }`; `kind` is `text` or `choice`. `protocols` accepts `local`, `ssh`, `mosh`, `telnet`, `serial`, and `tmux`, while `confirmation` is `inherit` or `always`. Templates insert `{{param.name}}` verbatim; use `{{param.name|sh}}` when the value must be quoted as one POSIX shell word.
 
 Host Tools never creates a second SSH transport. It resolves the current `nodeId` through `NodeRouter`, uses the existing connection, validates every command argument with product command builders, and omits raw standard error. Capture errors are redacted before serialization.
+
+`hostTools.getSnapshot` exposes Docker sampling under `docker` and the unified container inventory under `containers`. The `containers` field mirrors the Container panel contract (`sampledAtMs`, `status`, `engines[]` with engine, transport, serverVersion, status, and containers); error and unavailable details are redacted, and the field is absent until the container sampler publishes its first snapshot.
 
 Plugins can extend Host Tools beyond the built-in monitor set by declaring static monitor commands in `contributes.hostMonitors`:
 

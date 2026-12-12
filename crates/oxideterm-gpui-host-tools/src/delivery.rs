@@ -11,7 +11,6 @@ pub(crate) enum HostToolsReliableDelivery {
     // crosses the typed GPUI event boundary or a Debug formatter.
     ProcessAction(HostProcessActionDelivery),
     DockerAction(HostDockerActionDelivery),
-    DockerLogs(HostDockerLogsDelivery),
     ContainerCapture(HostContainerCaptureDelivery),
     ContainerAction(HostContainerConfirmDelivery),
     ServiceSnapshot(HostServiceSnapshotDelivery),
@@ -183,9 +182,6 @@ impl HostToolsEntity {
                 }
                 HostToolsReliableDelivery::DockerAction(delivery) => {
                     self.finish_host_docker_action(delivery, cx);
-                }
-                HostToolsReliableDelivery::DockerLogs(delivery) => {
-                    self.finish_host_docker_logs(delivery, cx);
                 }
                 HostToolsReliableDelivery::ContainerCapture(delivery) => {
                     self.finish_host_container_capture(delivery, cx);
