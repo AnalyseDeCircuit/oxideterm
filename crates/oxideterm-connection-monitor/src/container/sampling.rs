@@ -42,6 +42,24 @@ pub struct ContainerSamplingSnapshot {
 }
 
 impl ContainerSamplingSnapshot {
+    /// Remote diagnostics are untrusted, including messages nested in individual engines.
+    pub fn into_redacted_json(mut self) -> serde_json::Value {
+        fn redact_status(status: &mut ContainerStatus) {
+            match status {
+                ContainerStatus::Unavailable { detail: Some(text) }
+                | ContainerStatus::Error { message: text } => *text = "<redacted>".into(),
+                _ => {}
+            }
+        }
+
+        redact_status(&mut self.status);
+        for engine in &mut self.engines {
+            redact_status(&mut engine.status);
+        }
+        self.error = self.error.map(|_| "<redacted>".into());
+        serde_json::to_value(self).unwrap_or_default()
+    }
+
     pub(crate) fn unavailable(sampled_at_ms: u64, status: ContainerStatus) -> Self {
         Self {
             sampled_at_ms,

@@ -665,10 +665,6 @@ impl HostToolsEntity {
     }
 
     pub fn select_tool(&mut self, tool: ContextSidebarTool, cx: &mut Context<Self>) -> bool {
-        if self.active_tool == tool {
-            return false;
-        }
-        self.active_tool = tool;
         if tool == ContextSidebarTool::Container {
             // Opening the panel is the on-demand re-probe trigger for hosts that
             // released their sampling shell because no engine was found.
@@ -676,6 +672,10 @@ impl HostToolsEntity {
                 self.request_container_sampling_refresh(&connection_id);
             }
         }
+        if self.active_tool == tool {
+            return false;
+        }
+        self.active_tool = tool;
         cx.notify();
         true
     }

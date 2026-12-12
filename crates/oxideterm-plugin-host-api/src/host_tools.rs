@@ -71,7 +71,7 @@ pub fn native_plugin_host_tools_snapshot_array(
                     .collect::<Vec<_>>();
                 let containers = registry
                     .container_snapshot(connection_id)
-                    .map(|snapshot| serde_json::to_value(snapshot).unwrap_or(Value::Null))
+                    .map(|snapshot| snapshot.into_redacted_json())
                     .unwrap_or(Value::Null);
                 let mut entry = json!({
                     "nodeId": node_id,
@@ -771,12 +771,28 @@ mod tests {
 
     #[test]
     fn typed_snapshot_errors_are_redacted_before_crossing_plugin_boundary() {
+        use oxideterm_connection_monitor::container::{ContainerSamplingSnapshot, ContainerStatus};
+
+        let containers = ContainerSamplingSnapshot {
+            sampled_at_ms: 42,
+            status: ContainerStatus::Unavailable {
+                detail: Some("password=private".into()),
+            },
+            engines: Vec::new(),
+            error: Some("token=private".into()),
+        };
         let mut snapshot = json!({
+            "containers": containers.into_redacted_json(),
             "status": { "error": { "message": "token=private" } },
             "entries": [{ "message": "credential-like remote output" }],
         });
         redact_snapshot_error_messages(&mut snapshot);
         assert_eq!(snapshot["status"]["error"]["message"], "<redacted>");
+        assert_eq!(
+            snapshot["containers"]["status"]["unavailable"]["detail"],
+            "<redacted>"
+        );
+        assert_eq!(snapshot["containers"]["error"], "<redacted>");
         assert_eq!(
             snapshot["entries"][0]["message"],
             "credential-like remote output"

@@ -203,7 +203,7 @@ impl HostToolsEntity {
                 .map(|metrics| serde_json::to_value(metrics.docker).unwrap_or_default())
                 .unwrap_or(serde_json::Value::Null),
             "containers" => container_snapshot
-                .map(|snapshot| serde_json::to_value(snapshot).unwrap_or_default())
+                .map(|snapshot| snapshot.into_redacted_json())
                 .unwrap_or(serde_json::Value::Null),
             "services" => self
                 .host_services
@@ -305,7 +305,7 @@ impl HostToolsEntity {
                 self.start_profiler(connection_id.clone(), self.sampling_config, runtime, cx);
                 // The inventory has its own cadence; wake its sampler even when
                 // the metrics profiler was already running.
-                self.request_container_sampling_refresh(&connection_id);
+                return self.request_container_sampling_refresh(&connection_id);
             }
             "overview" | "processes" | "docker" => {
                 if !self.visibility.sidebar_is_visible() {

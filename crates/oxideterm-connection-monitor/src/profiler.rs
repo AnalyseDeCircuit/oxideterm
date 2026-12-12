@@ -219,6 +219,18 @@ pub enum ResourceSampleError {
     Failed(String),
 }
 
+#[cfg(not(target_family = "wasm"))]
+impl ResourceSampleError {
+    pub(crate) fn channel_reusable(&self) -> bool {
+        matches!(
+            self,
+            Self::OutputLimit {
+                channel_reusable: true
+            }
+        )
+    }
+}
+
 impl From<String> for ResourceSampleError {
     fn from(message: String) -> Self {
         Self::Failed(message)
@@ -435,7 +447,7 @@ impl ProfilerRegistry {
         let os_type = os_type.into();
         let (stop_tx, stop_rx) = oneshot::channel();
         let refresh = Arc::new(Notify::new());
-        let container_refresh = Arc::new(Notify::new());
+        let container_refresh = config.containers.then(|| Arc::new(Notify::new()));
         let container_generation = self
             .next_container_generation
             .fetch_add(1, Ordering::AcqRel)
@@ -464,7 +476,7 @@ impl ProfilerRegistry {
                     container_generation,
                     stop_tx: Some(stop_tx),
                     refresh: Some(refresh.clone()),
-                    container_refresh: Some(container_refresh.clone()),
+                    container_refresh: container_refresh.clone(),
                     task: None,
                 },
             );
@@ -476,20 +488,18 @@ impl ProfilerRegistry {
             // Container inventory runs in its own shell task so a slow engine
             // probe never delays CPU/memory samples. Dropping the handle when
             // the profiler loop ends closes that shell and stops the task.
-            let _container_task = if config.containers {
-                Some(crate::container::start_container_sampling_on(
+            let _container_task = container_refresh.map(|refresh| {
+                crate::container::start_container_sampling_on(
                     task_connection_id.clone(),
                     sampler.clone(),
                     os_type.clone(),
                     config.container_interval_secs,
                     registry.clone(),
                     update_tx.clone(),
-                    container_refresh.clone(),
+                    refresh,
                     container_generation,
-                ))
-            } else {
-                None
-            };
+                )
+            });
             sample_loop(
                 registry,
                 task_connection_id,
@@ -1166,12 +1176,7 @@ async fn sample_loop(
                 record_and_emit(&registry, &update_tx, connection_id.clone(), metrics);
             }
             Err(error) => {
-                let channel_reusable = matches!(
-                    error,
-                    ResourceSampleError::OutputLimit {
-                        channel_reusable: true
-                    }
-                );
+                let channel_reusable = error.channel_reusable();
                 registry.record_failure(&connection_id, ProfilerFailure::ReadSample);
                 consecutive_failures = consecutive_failures.saturating_add(1);
                 let mut failed_metrics = empty_metrics_with_cached_system_info(

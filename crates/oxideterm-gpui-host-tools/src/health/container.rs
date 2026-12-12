@@ -479,31 +479,24 @@ impl HostToolsEntity {
             .as_ref()
             .filter(|_| snapshot_matches);
         let tab = self.host_container.tab;
-        let status = if tab == HostContainerTab::Containers {
-            // Only a healthy sample may stand in for the manual inventory; a
-            // failed background probe must not mask a successful manual one.
+        let manual = snapshot.map(|snapshot| (&snapshot.status, snapshot.containers.as_slice()));
+        let inventory = if tab == HostContainerTab::Containers {
             sampled_engine
-                .filter(|engine| matches!(engine.status, ContainerStatus::Available))
-                .map(|engine| engine.status.clone())
-                .or_else(|| snapshot.map(|snapshot| snapshot.status.clone()))
-                .or_else(|| sampled_engine.map(|engine| engine.status.clone()))
-                .or_else(|| sampling.as_ref().map(|sampling| sampling.status.clone()))
-                .unwrap_or_default()
+                .filter(|engine| {
+                    manual.is_none() || matches!(engine.status, ContainerStatus::Available)
+                })
+                .map(|engine| (&engine.status, engine.containers.as_slice()))
+                .or(manual)
         } else {
-            snapshot
-                .map(|snapshot| snapshot.status.clone())
-                .unwrap_or_default()
+            manual
         };
+        let status = inventory
+            .map(|(status, _)| status.clone())
+            .unwrap_or_default();
         let query = self.ui.host_container_search_query.trim().to_lowercase();
-        let tab = self.host_container.tab;
         let mut rows = Vec::new();
         if tab == HostContainerTab::Containers {
-            // The sampler updates containers only; the manual snapshot remains
-            // the fallback when no sample covers the selected engine.
-            let source = sampled_engine
-                .map(|engine| engine.containers.as_slice())
-                .or_else(|| snapshot.map(|snapshot| snapshot.containers.as_slice()));
-            if let Some(source) = source {
+            if let Some((_, source)) = inventory {
                 let mut containers = source
                     .iter()
                     .filter(|container| container.matches_query(&query))
