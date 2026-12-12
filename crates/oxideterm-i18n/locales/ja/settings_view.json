@@ -17,6 +17,7 @@
       "description": "一時接続の検出元を管理します。",
       "interval": "更新間隔（分）",
       "scheduled_refresh": "定期更新",
+      "persist_catalog": "対象リストのローカルコピーを保持",
       "add": "検出元を追加",
       "save_before_action": "表示中の設定でこの操作を行うには、ソースを保存して有効にしてください。",
       "unavailable": "検出元を利用できません",

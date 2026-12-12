@@ -17,6 +17,7 @@
       "description": "Quellen für temporäre Verbindungen verwalten.",
       "interval": "Aktualisierungsintervall (Minuten)",
       "scheduled_refresh": "Automatisch aktualisieren",
+      "persist_catalog": "Lokale Kopie der Zielliste behalten",
       "add": "Quelle hinzufügen",
       "save_before_action": "Speichern und aktivieren Sie diese Quelle, um die Aktion mit den angezeigten Einstellungen auszuführen.",
       "unavailable": "Quelle nicht verfügbar",

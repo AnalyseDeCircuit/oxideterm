@@ -17,6 +17,7 @@
       "description": "Gestiona las fuentes de conexiones temporales.",
       "interval": "Intervalo de actualización (minutos)",
       "scheduled_refresh": "Actualización automática",
+      "persist_catalog": "Mantener una copia local de la lista de destinos",
       "add": "Añadir fuente",
       "save_before_action": "Guarda y activa esta fuente para usar esta acción con la configuración mostrada.",
       "unavailable": "Fuente no disponible",

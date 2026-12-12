@@ -17,6 +17,7 @@
       "description": "Quản lý nguồn kết nối tạm thời.",
       "interval": "Khoảng làm mới (phút)",
       "scheduled_refresh": "Làm mới định kỳ",
+      "persist_catalog": "Giữ bản sao cục bộ của danh sách đích",
       "add": "Thêm nguồn",
       "save_before_action": "Lưu và bật nguồn này để thực hiện thao tác với cấu hình đang hiển thị.",
       "unavailable": "Nguồn không khả dụng",

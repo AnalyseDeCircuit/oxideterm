@@ -1,8 +1,13 @@
 use crate::{DiscoveryFailure, DiscoveryPage, DiscoveryProvider, DiscoverySource, DiscoveryTarget};
+mod persistence;
+use persistence::{PERSISTED_CATALOG_DIR, validate_targets};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, Mutex, Weak},
+    sync::{
+        Arc, LazyLock, Mutex, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 use tokio::{
@@ -143,10 +148,19 @@ struct Slot {
     authority: CancellationToken,
     pending: Option<watch::Sender<()>>,
     drained: watch::Receiver<()>,
+    copy_removed: Arc<AtomicBool>,
+    keep_copy: bool,
+    live_listing: bool,
     refresh: Arc<Notify>,
     reschedule: Arc<Notify>,
     suspended: bool,
     epoch: Uuid,
+    // Identifies the pending read of the local copy; a replaced slot, an opted-out source or
+    // a completed round clears it so a late result cannot publish state that no longer
+    // belongs to the source.
+    catalog_restore: Option<Uuid>,
+    // Visibility was requested while the copy was still being read.
+    catalog_restore_deferred: bool,
 }
 
 struct DirectoryTarget {
@@ -184,6 +198,21 @@ impl Slot {
         self.refresh.notify_one();
         true
     }
+
+    /// Only a waiting tree needs a replacement request when the read is abandoned.
+    fn abandon_catalog_restore(&mut self) {
+        let pending = self.catalog_restore.take().is_some();
+        let deferred = std::mem::take(&mut self.catalog_restore_deferred);
+        if pending
+            && deferred
+            && self.source.enabled
+            && !self.suspended
+            && self.provider.is_some()
+            && self.snapshot.failure.is_none()
+        {
+            self.queue_refresh();
+        }
+    }
 }
 
 impl Drop for Slot {
@@ -201,6 +230,9 @@ pub struct DiscoveryService {
         CancellationToken,
     )>,
     changes: watch::Sender<u64>,
+    // Local catalog copies stay beside the library this service schedules and never leave the device.
+    catalog_dir: PathBuf,
+    owner: Weak<Self>,
 }
 
 static SERVICES: LazyLock<Mutex<HashMap<PathBuf, Weak<DiscoveryService>>>> =
@@ -208,18 +240,33 @@ static SERVICES: LazyLock<Mutex<HashMap<PathBuf, Weak<DiscoveryService>>>> =
 
 impl DiscoveryService {
     pub fn shared(path: &Path, runtime: &Arc<Runtime>) -> Arc<Self> {
-        let path = path.canonicalize().unwrap_or_else(|_| path.to_owned());
+        // The library file may not exist yet. Resolve its parent so aliases still share a worker.
+        let path = path.canonicalize().unwrap_or_else(|_| {
+            let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+            match (
+                absolute.parent().and_then(|p| p.canonicalize().ok()),
+                absolute.file_name(),
+            ) {
+                (Some(parent), Some(name)) => parent.join(name),
+                _ => absolute,
+            }
+        });
         let mut services = SERVICES.lock().unwrap();
         if let Some(owner) = services.get(&path).and_then(Weak::upgrade) {
             return owner;
         }
         services.retain(|_, owner| owner.strong_count() > 0);
-        let service = Arc::new(Self {
+        let service = Arc::new_cyclic(|owner| Self {
             runtime: runtime.clone(),
             sources: Mutex::new(BTreeMap::new()),
             changes: watch::channel(0).0,
             leases: Mutex::new(HashMap::new()),
             global_proxy: Default::default(),
+            catalog_dir: path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .join(PERSISTED_CATALOG_DIR),
+            owner: owner.clone(),
         });
         services.insert(path, Arc::downgrade(&service));
         service
@@ -429,7 +476,7 @@ impl DiscoveryService {
             // leave active grants, workers and the caller's settings intact.
             settings.replace_discovery_sources(sources)?;
         }
-        slot.pending.take();
+        slot.keep_copy = false;
         slot.directory_targets.clear();
         slot.epoch = Uuid::new_v4();
         slot.suspended = true;
@@ -437,6 +484,7 @@ impl DiscoveryService {
         slot.source.removal_pending = true;
         slot.snapshot.refreshing = false;
         slot.cancel.cancel();
+        self.start_copy_removal(slot);
         let drained = slot.drained.clone();
         drop(slots);
         self.changed();
@@ -464,15 +512,23 @@ impl DiscoveryService {
             source.removal_pending && !source.enabled,
             "Source deletion has not started"
         );
-        let drained =
-            self.sources.lock().unwrap().get(id).is_some_and(|slot| {
-                slot.source.removal_pending && slot.drained.has_changed().is_err()
-            });
-        anyhow::ensure!(drained, "Provider cleanup is still in progress");
+        let mut slots = self.sources.lock().unwrap();
+        let slot = slots
+            .get(id)
+            .ok_or_else(|| anyhow::anyhow!("Unknown source"))?;
+        anyhow::ensure!(
+            slot.source.removal_pending && slot.drained.has_changed().is_err(),
+            "Source cleanup is still in progress"
+        );
+        anyhow::ensure!(
+            slot.copy_removed.load(Ordering::Acquire),
+            "Local catalog cleanup failed"
+        );
         let mut updated = settings.settings().discovery_sources.clone();
         updated.retain(|s| s.id != id);
         settings.replace_discovery_sources(updated)?;
-        self.sources.lock().unwrap().remove(id);
+        slots.remove(id);
+        drop(slots);
         self.leases.lock().unwrap().remove(id);
         self.changed();
         Ok(())
@@ -579,6 +635,9 @@ impl DiscoveryService {
         slots.retain(|id, _| {
             let keep = ids.contains(id);
             changed |= !keep;
+            if !keep {
+                self.discard_persisted_catalog(id);
+            }
             keep
         });
         for (mut source, availability) in sources {
@@ -590,6 +649,14 @@ impl DiscoveryService {
             };
             if source.removal_pending {
                 source.enabled = false;
+            }
+            let keep_copy =
+                source.enabled && source.persist_catalog && !source.removal_pending && approved;
+            if !keep_copy
+                && !source.removal_pending
+                && slots.get(&source.id).is_none_or(|old| old.keep_copy)
+            {
+                self.discard_persisted_catalog(&source.id);
             }
             if let Some(slot) = slots.get_mut(&source.id) {
                 if slot.source.removal_pending {
@@ -604,10 +671,12 @@ impl DiscoveryService {
                 }
                 let same_provider = slot.provider.as_ref().map(|p| p.generation())
                     == provider.as_ref().map(|p| p.generation());
+                slot.keep_copy = keep_copy;
                 if same_provider && slot.source == source {
                     continue;
                 }
                 if same_provider
+                    && !source.removal_pending
                     && slot.source.plugin_id == source.plugin_id
                     && slot.source.provider_id == source.provider_id
                     && slot.source.enabled == source.enabled
@@ -619,7 +688,13 @@ impl DiscoveryService {
                     let changed_open_preferences =
                         slot.source.ssh_preferences != source.ssh_preferences;
                     let changed_interval = slot.source.refresh_minutes != source.refresh_minutes;
+                    let newly_copied = source.persist_catalog && !slot.source.persist_catalog;
                     slot.source = source;
+                    if !slot.source.persist_catalog {
+                        // A read started for a copy this source no longer keeps must not
+                        // publish it, even if the source is opted back in before it returns.
+                        slot.abandon_catalog_restore();
+                    }
                     if changed_config || changed_open_preferences {
                         slot.epoch = Uuid::new_v4();
                         for target in slot.directory_targets.values_mut() {
@@ -632,6 +707,22 @@ impl DiscoveryService {
                         slot.reschedule.notify_one();
                     }
                     changed = true;
+                    if newly_copied
+                        && keep_copy
+                        && slot.live_listing
+                        && !slot.suspended
+                        && slot.snapshot.complete
+                        && let Some(provider) = provider.as_ref()
+                    {
+                        // The live catalog already is the latest complete success for this request.
+                        self.persist_catalog(
+                            &slot.source,
+                            provider,
+                            slot.epoch,
+                            Arc::clone(&slot.snapshot.targets),
+                            slot.snapshot.refreshed_at,
+                        );
+                    }
                     continue;
                 }
             }
@@ -650,7 +741,7 @@ impl DiscoveryService {
                 .get(&source.id)
                 .filter(|old| old.suspended)
                 .and_then(|old| old.snapshot.failure.clone());
-            let slot = Slot {
+            let mut slot = Slot {
                 source,
                 provider,
                 pending,
@@ -664,10 +755,20 @@ impl DiscoveryService {
                 },
                 directory_targets: HashMap::new(),
                 suspended,
+                keep_copy,
+                live_listing: false,
+                copy_removed: Arc::default(),
+                catalog_restore: None,
+                catalog_restore_deferred: false,
                 refresh: Arc::new(Notify::new()),
                 reschedule: Arc::new(Notify::new()),
                 epoch: Uuid::new_v4(),
             };
+            if slot.source.removal_pending {
+                self.start_copy_removal(&mut slot);
+            } else if keep_copy && !slot.suspended && slot.provider.is_some() {
+                self.restore_catalog(&mut slot);
+            }
             if slot.source.enabled && slot.provider.is_some() {
                 self.start_directory(&slot);
             }
@@ -682,20 +783,28 @@ impl DiscoveryService {
 
     pub fn request_directory(&self, source_id: &str, force: bool) {
         let mut slots = self.sources.lock().unwrap();
+        let mut changed = false;
         if let Some(slot) = slots.get_mut(source_id)
             && slot.source.enabled
             && slot.provider.is_some()
-            && (force
+        {
+            if !force && slot.catalog_restore.is_some() {
+                // The copy satisfies this request unless it turns out unusable, in which
+                // case landing it queues the listing that was deferred here.
+                slot.catalog_restore_deferred = true;
+            } else if force
                 || (!slot.snapshot.complete
                     && !slot.snapshot.refreshing
                     && !slot.suspended
-                    && slot.snapshot.failure.is_none()))
-        {
-            let changed = slot.queue_refresh();
-            drop(slots);
-            if changed {
-                self.changed();
+                    && slot.snapshot.failure.is_none())
+            {
+                slot.catalog_restore_deferred = false;
+                changed = slot.queue_refresh();
             }
+        }
+        drop(slots);
+        if changed {
+            self.changed();
         }
     }
 
@@ -738,6 +847,8 @@ impl DiscoveryService {
         {
             if error.suspends_source() {
                 apply_failure(slot, error);
+                // Revoked access invalidates the local copy at once.
+                self.discard_persisted_catalog(id);
             } else if slot.suspended || !error.target_changed() || !slot.queue_refresh() {
                 return;
             }
@@ -843,16 +954,35 @@ impl DiscoveryService {
                             .collect();
                         slot.snapshot.targets = listing.targets.into();
                         slot.snapshot.complete = true;
+                        slot.live_listing = true;
                         slot.snapshot.refreshed_at = Some(SystemTime::now());
                         slot.snapshot.failure = None;
                         slot.suspended = false;
+                        // A completed round holds newer data than any copy still being read.
+                        slot.catalog_restore = None;
+                        slot.catalog_restore_deferred = false;
                         tracing::debug!(
                             source_id = %slot.source.id,
                             targets = slot.snapshot.targets.len(),
                             "discovery catalog refreshed"
                         );
+                        if slot.keep_copy {
+                            // Only a complete success replaces the device-local copy.
+                            host.persist_catalog(
+                                &slot.source,
+                                &provider,
+                                slot.epoch,
+                                Arc::clone(&slot.snapshot.targets),
+                                slot.snapshot.refreshed_at,
+                            );
+                        }
                     }
-                    Err(failure) => apply_failure(slot, failure),
+                    Err(failure) => {
+                        apply_failure(slot, failure);
+                        if slot.suspended {
+                            host.discard_persisted_catalog(&id);
+                        }
+                    }
                 }
                 drop(slots);
                 host.changed();
@@ -920,16 +1050,7 @@ async fn enumerate(
                 targets: page,
                 next_cursor,
             } = listing;
-            for target in page {
-                if target.id.is_empty() || target.label.is_empty() {
-                    return Err(DiscoveryFailure::InvalidResponse);
-                }
-                if let Some(previous) = targets.insert(target.id.clone(), target.clone())
-                    && previous != target
-                {
-                    return Err(DiscoveryFailure::InvalidResponse);
-                }
-            }
+            validate_targets(&mut targets, page)?;
             match next_cursor {
                 None => {
                     return Ok(DiscoveryPage {

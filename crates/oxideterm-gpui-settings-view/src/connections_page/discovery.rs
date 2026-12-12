@@ -308,6 +308,7 @@ enum Slot {
     Name,
     ScheduledRefresh,
     Minutes,
+    PersistCatalog,
     SharedLogin,
     SshAuth,
     IdentityAgent,
@@ -378,6 +379,12 @@ impl SourceEditor {
                     .or(source.last_refresh_minutes)
                     .or(provider.definition.recommended_refresh_interval_minutes)
                     .map_or(DEFAULT_REFRESH_INTERVAL_MINUTES, |minutes| minutes.get()),
+            ),
+            EditorField::new(
+                Slot::PersistCatalog,
+                "settings_view.discovery.persist_catalog",
+                "checkbox",
+                source.persist_catalog,
             ),
         ];
         let def = &provider.definition;
@@ -531,6 +538,7 @@ impl SourceEditor {
                 Slot::Name if !text.is_empty() => source.name = text.into(),
                 Slot::Name => return None,
                 Slot::ScheduledRefresh => {}
+                Slot::PersistCatalog => source.persist_catalog = text == "true",
                 Slot::Minutes if self.scheduled_refresh() => {
                     source.refresh_minutes = Some(text.parse().ok()?);
                     source.last_refresh_minutes = None;
@@ -1507,5 +1515,41 @@ mod tests {
             editor.validated().unwrap().refresh_minutes,
             NonZeroU32::new(2)
         );
+    }
+
+    #[test]
+    fn discovery_catalog_copy_is_opt_in_and_round_trips_the_saved_switch() {
+        let i18n = I18n::new(oxideterm_i18n::Locale::En);
+        let (source, choice) = inventory_fixture();
+        let set_copy = |editor: &mut SourceEditor, enabled: bool| {
+            editor
+                .fields
+                .iter_mut()
+                .find(|f| matches!(f.slot, Slot::PersistCatalog))
+                .unwrap()
+                .value = enabled.to_string();
+        };
+        let mut editor = SourceEditor::new(source, &choice, &EditorChoices::default(), &i18n);
+        assert!(!editor.validated().unwrap().persist_catalog);
+        set_copy(&mut editor, true);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let save_and_reload = |editor: &SourceEditor| {
+            let mut settings = oxideterm_settings::SettingsStore::load_from_path(&path).unwrap();
+            settings
+                .replace_discovery_sources(vec![editor.validated().unwrap()])
+                .unwrap();
+            let loaded = oxideterm_settings::SettingsStore::load_from_path(&path).unwrap();
+            loaded.settings().discovery_sources[0].clone()
+        };
+        let mut reopened = SourceEditor::new(
+            save_and_reload(&editor),
+            &choice,
+            &EditorChoices::default(),
+            &i18n,
+        );
+        assert!(reopened.validated().unwrap().persist_catalog);
+        set_copy(&mut reopened, false);
+        assert!(!save_and_reload(&reopened).persist_catalog);
     }
 }

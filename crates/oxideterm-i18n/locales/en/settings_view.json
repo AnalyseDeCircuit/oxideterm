@@ -17,6 +17,7 @@
       "description": "Manage sources of temporary connections.",
       "interval": "Refresh interval (minutes)",
       "scheduled_refresh": "Scheduled refresh",
+      "persist_catalog": "Keep a local copy of the target list",
       "add": "Add source",
       "save_before_action": "Save and enable this source to use this action with the displayed settings.",
       "unavailable": "Source unavailable",

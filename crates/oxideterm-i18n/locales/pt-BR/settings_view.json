@@ -17,6 +17,7 @@
       "description": "Gerencie as fontes de conexões temporárias.",
       "interval": "Intervalo de atualização (minutos)",
       "scheduled_refresh": "Atualização automática",
+      "persist_catalog": "Manter uma cópia local da lista de destinos",
       "add": "Adicionar fonte",
       "save_before_action": "Salve e ative esta fonte para usar esta ação com as configurações exibidas.",
       "unavailable": "Fonte indisponível",
