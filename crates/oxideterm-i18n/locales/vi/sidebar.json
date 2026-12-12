@@ -106,7 +106,9 @@
       "sort": "Sắp xếp",
       "lock_app": "Khóa OxideTerm",
       "setup_app_lock": "Thiết lập khóa ứng dụng",
-      "collapse": "Thu gọn"
+      "collapse": "Thu gọn",
+      "privacy_mode_enable": "Bật chế độ riêng tư (ẩn địa chỉ máy chủ)",
+      "privacy_mode_disable": "Tắt chế độ riêng tư (hiện địa chỉ máy chủ)"
     },
     "active_sessions": "Phiên hoạt động",
     "session_removed_count": "Đã xóa {{count}} mục",

@@ -31,7 +31,14 @@ impl WorkspaceApp {
         // The visible chip and completion providers share Tauri's target-label
         // inference so local shells that are currently inside SSH show the
         // remote identity consistently in both places.
-        let target_label = self.terminal_command_active_target_label(cx);
+        let target_label = {
+            let raw = self.terminal_command_active_target_label(cx);
+            if self.privacy_mode {
+                oxideterm_gpui_ui::mask_text_endpoints(&raw)
+            } else {
+                raw
+            }
+        };
         let cwd_display_enabled = self.terminal_current_directory_awareness_enabled()
             && self
                 .settings_store

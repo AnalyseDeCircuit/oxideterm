@@ -205,7 +205,8 @@
     "cmd_open_serial_terminal": "シリアルターミナルを開く",
     "cmd_open_telnet_terminal": "Telnet ターミナルを開く",
     "cmd_open_rdp_preview": "RDP プレビューを開く",
-    "cmd_open_vnc_preview": "VNC プレビューを開く"
+    "cmd_open_vnc_preview": "VNC プレビューを開く",
+    "cmd_privacy_mode": "プライバシーモード切替"
   },
   "common": {
     "enabled": "有効",

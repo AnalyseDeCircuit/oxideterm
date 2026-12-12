@@ -498,10 +498,24 @@ impl WorkspaceApp {
             mono_font: settings_mono_font_family(self.settings_store.settings()),
             divider: self.workspace_chrome_divider(),
             has_background: self.window_background_preferences().is_some(),
-            current: self.terminal_command_active_target_label(cx),
+            current: {
+                let raw = self.terminal_command_active_target_label(cx);
+                if self.privacy_mode {
+                    oxideterm_gpui_ui::mask_text_endpoints(&raw)
+                } else {
+                    raw
+                }
+            },
             targets: entries
                 .into_iter()
-                .map(|(target, label, _)| (target.pane_id, label))
+                .map(|(target, label, _)| {
+                    let label = if self.privacy_mode {
+                        oxideterm_gpui_ui::mask_text_endpoints(&label)
+                    } else {
+                        label
+                    };
+                    (target.pane_id, label)
+                })
                 .collect(),
             groups: self
                 .terminal_broadcast_groups()

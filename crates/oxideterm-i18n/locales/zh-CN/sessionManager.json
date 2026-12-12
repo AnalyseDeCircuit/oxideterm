@@ -6,7 +6,8 @@
     "title": "会话管理器",
     "toolbar": {
       "search_placeholder": "搜索连接...",
-      "new_connection": "新建连接"
+      "new_connection": "新建连接",
+      "privacy_mode": "隐私模式"
     },
     "folder_tree": {
       "all_connections": "所有连接",

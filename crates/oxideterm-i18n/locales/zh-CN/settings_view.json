@@ -2023,7 +2023,8 @@
       "update_proxy_no_proxy_hint": "用逗号分隔不经过代理的主机。",
       "update_proxy_legal_hint": "请遵守当地法律规定使用代理功能。",
       "third_party_notices": "第三方声明",
-      "third_party_notices_description": "随应用附带的依赖与图形资源署名，以及原始许可证链接。"
+      "third_party_notices_description": "随应用附带的依赖与图形资源署名，以及原始许可证链接。",
+      "shortcut_privacy_mode": "切换隐私模式"
     },
     "errors": {
       "create_group_failed": "创建分组失败: {{error}}",
@@ -2349,7 +2350,8 @@
         "terminal.terminateTask": "终止当前任务",
         "terminal.killTask": "强制结束当前任务",
         "terminal.aiSubmit": "发送提示／执行回答",
-        "terminal.aiInsert": "将回答插入终端"
+        "terminal.aiInsert": "将回答插入终端",
+        "app.privacyMode": "切换隐私模式"
       },
       "scope_editor": "编辑器",
       "scope_sftp": "SFTP",

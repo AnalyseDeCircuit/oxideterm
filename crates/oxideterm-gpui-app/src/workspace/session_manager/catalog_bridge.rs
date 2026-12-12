@@ -53,6 +53,7 @@ impl WorkspaceApp {
                 .copied(),
             show_protocol_badges: settings.sidebar_ui.show_connection_type_badges,
             sftp_console_enabled: settings.sftp.console_enabled,
+            privacy_mode: self.privacy_mode,
             ..catalog
         }
     }
@@ -135,6 +136,7 @@ impl WorkspaceApp {
                 return;
             }
             CatalogAction::ShowBatchAdd => return self.open_batch_add_dialog(cx),
+            CatalogAction::TogglePrivacyMode => return self.toggle_privacy_mode(cx),
             CatalogAction::SaveGroup => return self.submit_session_group_editor(cx),
             CatalogAction::ConfirmDelete => return self.confirm_session_manager_delete(cx),
             CatalogAction::MoveSelected(group) => {

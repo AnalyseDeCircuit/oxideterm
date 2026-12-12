@@ -106,7 +106,9 @@
       "sort": "Ordina",
       "lock_app": "Blocca OxideTerm",
       "setup_app_lock": "Configura blocco applicazione",
-      "collapse": "Comprimi"
+      "collapse": "Comprimi",
+      "privacy_mode_enable": "Attiva modalità privacy (nascondi indirizzi host)",
+      "privacy_mode_disable": "Disattiva modalità privacy (mostra indirizzi host)"
     },
     "active_sessions": "Sessioni attive",
     "session_removed_count": "Eliminate: {{count}}",

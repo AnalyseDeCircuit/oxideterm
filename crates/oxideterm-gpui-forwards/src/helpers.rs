@@ -100,7 +100,7 @@ pub(super) fn forwards_transparent() -> gpui::Rgba {
 }
 
 pub(super) fn forward_addresses(rule: &ForwardRule) -> (String, String) {
-    match rule.forward_type {
+    let (local, remote) = match rule.forward_type {
         ForwardType::Remote => (
             format!("{}:{}", rule.target_host, rule.target_port),
             format!("{}:{}", rule.bind_address, rule.bind_port),
@@ -109,6 +109,14 @@ pub(super) fn forward_addresses(rule: &ForwardRule) -> (String, String) {
             format!("{}:{}", rule.bind_address, rule.bind_port),
             format!("{}:{}", rule.target_host, rule.target_port),
         ),
+    };
+    if oxideterm_gpui_ui::privacy_mode_enabled() {
+        (
+            oxideterm_gpui_ui::mask_endpoint(&local),
+            oxideterm_gpui_ui::mask_endpoint(&remote),
+        )
+    } else {
+        (local, remote)
     }
 }
 

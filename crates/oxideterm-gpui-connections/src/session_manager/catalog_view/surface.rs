@@ -189,20 +189,43 @@ impl CatalogView {
                 .flex_none(),
             )
             .when(self.host_tools, |toolbar| {
-                toolbar.child(
-                    self.render_toolbar_button(
-                        LucideIcon::Layers,
-                        self.i18n.t("sessionManager.batchAdd.button"),
-                        ButtonVariant::Ghost,
-                        has_background,
-                        show_primary_labels,
-                        cx.listener(|this, _event, _window, cx| {
-                            this.action(CatalogAction::ShowBatchAdd, None, cx);
-                            cx.stop_propagation();
-                        }),
+                toolbar
+                    .child(
+                        self.render_toolbar_button(
+                            LucideIcon::Layers,
+                            self.i18n.t("sessionManager.batchAdd.button"),
+                            ButtonVariant::Ghost,
+                            has_background,
+                            show_primary_labels,
+                            cx.listener(|this, _event, _window, cx| {
+                                this.action(CatalogAction::ShowBatchAdd, None, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .flex_none(),
                     )
-                    .flex_none(),
-                )
+                    .child(
+                        self.render_toolbar_button(
+                            if self.environment.privacy_mode {
+                                LucideIcon::EyeOff
+                            } else {
+                                LucideIcon::Eye
+                            },
+                            self.i18n.t("sessionManager.toolbar.privacy_mode"),
+                            if self.environment.privacy_mode {
+                                ButtonVariant::Default
+                            } else {
+                                ButtonVariant::Ghost
+                            },
+                            has_background,
+                            show_secondary_labels,
+                            cx.listener(|this, _event, _window, cx| {
+                                this.action(CatalogAction::TogglePrivacyMode, None, cx);
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .flex_none(),
+                    )
             })
             .child(
                 div()

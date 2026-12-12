@@ -2023,7 +2023,8 @@
       "update_proxy_no_proxy_hint": "Hôtes séparés par des virgules qui doivent contourner le proxy.",
       "update_proxy_legal_hint": "Veuillez utiliser la fonction proxy conformément aux lois et réglementations locales.",
       "third_party_notices": "Mentions de tiers",
-      "third_party_notices_description": "Attribution des dépendances et illustrations incluses, avec des liens vers leurs licences originales."
+      "third_party_notices_description": "Attribution des dépendances et illustrations incluses, avec des liens vers leurs licences originales.",
+      "shortcut_privacy_mode": "Basculer le mode confidentialité"
     },
     "errors": {
       "create_group_failed": "Échec de la création du groupe : {{error}}",
@@ -2349,7 +2350,8 @@
         "terminal.terminateTask": "Terminer la tâche courante",
         "terminal.killTask": "Forcer l’arrêt de la tâche courante",
         "terminal.aiSubmit": "Envoyer la demande / exécuter la réponse",
-        "terminal.aiInsert": "Insérer la réponse dans le terminal"
+        "terminal.aiInsert": "Insérer la réponse dans le terminal",
+        "app.privacyMode": "Basculer le mode confidentialité"
       },
       "scope_editor": "Éditeur",
       "scope_sftp": "SFTP",

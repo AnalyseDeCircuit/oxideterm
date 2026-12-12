@@ -2023,7 +2023,8 @@
       "update_proxy_no_proxy_hint": "プロキシを使わないホストをカンマ区切りで指定します。",
       "update_proxy_legal_hint": "プロキシ機能は現地の法令に従って使用してください。",
       "third_party_notices": "第三者に関する表記",
-      "third_party_notices_description": "同梱の依存ライブラリと画像の帰属表示、および原ライセンスへのリンク。"
+      "third_party_notices_description": "同梱の依存ライブラリと画像の帰属表示、および原ライセンスへのリンク。",
+      "shortcut_privacy_mode": "プライバシーモード切替"
     },
     "errors": {
       "create_group_failed": "グループの作成に失敗しました: {{error}}",
@@ -2349,7 +2350,8 @@
         "terminal.terminateTask": "現在のタスクを終了",
         "terminal.killTask": "現在のタスクを強制終了",
         "terminal.aiSubmit": "プロンプトを送信／応答を実行",
-        "terminal.aiInsert": "応答をターミナルに挿入"
+        "terminal.aiInsert": "応答をターミナルに挿入",
+        "app.privacyMode": "プライバシーモード切替"
       },
       "scope_editor": "エディター",
       "scope_sftp": "SFTP",

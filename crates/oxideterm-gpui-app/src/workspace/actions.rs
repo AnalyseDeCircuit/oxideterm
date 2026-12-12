@@ -1266,6 +1266,18 @@ impl WorkspaceApp {
         pane.update(cx, |pane, cx| pane.cut_to_clipboard(cx))
     }
 
+    pub(super) fn toggle_privacy_mode(&mut self, cx: &mut Context<Self>) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        self.privacy_mode = !self.privacy_mode;
+        oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
+        self.connections
+            .session_manager
+            .update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
     pub(super) fn toggle_zen_mode(&mut self, cx: &mut Context<Self>) {
         if self.onboarding_disclaimer_locked() {
             return;
@@ -1477,6 +1489,7 @@ impl WorkspaceApp {
             "app.toggleSidebar" => self.toggle_sidebar(cx),
             "app.commandPalette" => self.open_command_palette(window, cx),
             "app.zenMode" => self.toggle_zen_mode(cx),
+            "app.privacyMode" => self.toggle_privacy_mode(cx),
             "app.nextTab" => self.next_tab(true, window, cx),
             "app.prevTab" => self.next_tab(false, window, cx),
             "app.navBack" => self.navigate_tab_history(false, window, cx),

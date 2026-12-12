@@ -2795,6 +2795,18 @@ impl WorkspaceApp {
                     )),
             );
         let header = if group.user_level {
+            let group_label = if self.privacy_mode {
+                "•••".to_string()
+            } else {
+                group.label.clone()
+            };
+            let masked_connection_name = group.connection_name.as_ref().map(|name| {
+                if self.privacy_mode {
+                    oxideterm_gpui_ui::mask_display_name(name, None)
+                } else {
+                    name.clone()
+                }
+            });
             header
                 .child(
                     div()
@@ -2806,9 +2818,9 @@ impl WorkspaceApp {
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(theme.text))
                         .debug_selector(move || title_selector)
-                        .child(group.label.clone()),
+                        .child(group_label),
                 )
-                .when_some(group.connection_name.as_ref(), |header, connection_name| {
+                .when_some(masked_connection_name, |header, connection_name| {
                     header.child(
                         div()
                             .ml(px(6.0))
@@ -2817,11 +2829,16 @@ impl WorkspaceApp {
                             .text_size(px(meta_text_size))
                             .text_color(rgb(theme.text_muted))
                             .debug_selector(|| "session-group-connection-name".to_string())
-                            .child(connection_name.clone()),
+                            .child(connection_name),
                     )
                 })
         } else {
             let host_color = mix_rgb(theme.text, theme.text_muted, 0.2);
+            let host_label = if self.privacy_mode {
+                oxideterm_gpui_ui::mask_endpoint(&group.label)
+            } else {
+                group.label.clone()
+            };
             header.child(
                 div()
                     .ml(px(6.0))
@@ -2832,7 +2849,7 @@ impl WorkspaceApp {
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(host_color))
                     .debug_selector(move || title_selector)
-                    .child(group.label.clone()),
+                    .child(host_label),
             )
         };
         let toggle_id = node_id;
@@ -2992,11 +3009,34 @@ impl WorkspaceApp {
         let text_size = self.tokens.metrics.ui_text_xs;
         let meta_text_size = self.tokens.metrics.ui_text_2xs;
         let mono_font_family = settings_mono_font_family(self.settings_store.settings());
-        let route = self.session_group_member_route(member);
-        let endpoint = session_endpoint_label(&member.username, &member.host, member.port);
+        let route = self.session_group_member_route(member).map(|r| {
+            if self.privacy_mode {
+                oxideterm_gpui_ui::mask_endpoint(&r)
+            } else {
+                r
+            }
+        });
+        let endpoint = {
+            let raw = session_endpoint_label(&member.username, &member.host, member.port);
+            if self.privacy_mode {
+                oxideterm_gpui_ui::mask_endpoint(&raw)
+            } else {
+                raw
+            }
+        };
+        let member_title = if self.privacy_mode {
+            oxideterm_gpui_ui::mask_display_name(&member.title, Some(&member.host))
+        } else {
+            member.title.clone()
+        };
+        let member_port_text = if self.privacy_mode {
+            ":••••".to_string()
+        } else {
+            format!(":{}", member.port)
+        };
         let tooltip = format!(
             "{}\n{}",
-            member.title,
+            member_title,
             route.as_deref().unwrap_or(&endpoint)
         );
         let tooltip_id = format!("session-group-member-{}", member.node_id.0);
@@ -3065,7 +3105,7 @@ impl WorkspaceApp {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
                             .debug_selector(move || title_selector)
-                            .child(member.title.clone()),
+                            .child(member_title),
                     )
                     .child(
                         div()
@@ -3073,7 +3113,7 @@ impl WorkspaceApp {
                             .debug_selector(move || port_selector)
                             .child(oxideterm_gpui_ui::monospace_datum(
                                 &self.tokens,
-                                format!(":{}", member.port),
+                                member_port_text,
                                 Some(mono_font_family),
                                 oxideterm_gpui_ui::MonospaceDatumOptions::new(
                                     oxideterm_gpui_ui::MonospaceDatumTone::Muted,
@@ -3558,7 +3598,11 @@ impl WorkspaceApp {
                                 title.line_height(px(node_height / 2.0))
                             })
                             .text_color(rgb(theme.text))
-                            .child(row.title),
+                            .child(if self.privacy_mode {
+                                oxideterm_gpui_ui::mask_display_name(&row.title, None)
+                            } else {
+                                row.title
+                            }),
                     )
                     .when_some(serial_details, |label, details| {
                         label.child(
@@ -3567,7 +3611,11 @@ impl WorkspaceApp {
                                 .text_size(px(meta_text_size))
                                 .line_height(px(node_height / 2.0))
                                 .text_color(rgb(theme.text_muted))
-                                .child(details),
+                                .child(if self.privacy_mode {
+                                    oxideterm_gpui_ui::mask_endpoint(&details)
+                                } else {
+                                    details
+                                }),
                         )
                     }),
             )
@@ -3737,13 +3785,27 @@ impl WorkspaceApp {
                 owns_active_tab,
             )
         };
+        let display_node_title = if !local_group && self.privacy_mode {
+            let host = self
+                .node_router
+                .node_metadata(&node_id)
+                .map(|meta| meta.host);
+            oxideterm_gpui_ui::mask_display_name(&node.title, host.as_deref())
+        } else {
+            node.title
+        };
+        let display_port_text = if self.privacy_mode {
+            ":••••".to_string()
+        } else {
+            port_text
+        };
         self.reorderable_session_row(
             self.session_sidebar_row(selected, accent_bar, node_height),
             node_id.clone(),
             self.node_router
                 .node_metadata(&node_id)
                 .and_then(|node| node.parent_id),
-            node.title.clone(),
+            display_node_title.clone(),
             cx,
         )
         .child(
@@ -3816,7 +3878,7 @@ impl WorkspaceApp {
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(row_text)
                 .debug_selector(move || title_selector)
-                .child(node.title),
+                .child(display_node_title),
         )
         .when(!local_group && node.port != 22, |row| {
             row.child(
@@ -3825,7 +3887,7 @@ impl WorkspaceApp {
                     .flex_none()
                     .child(oxideterm_gpui_ui::monospace_datum(
                         &self.tokens,
-                        port_text,
+                        display_port_text,
                         Some(mono_font_family.clone()),
                         oxideterm_gpui_ui::MonospaceDatumOptions::new(
                             oxideterm_gpui_ui::MonospaceDatumTone::Muted,

@@ -6,7 +6,8 @@
     "title": "Gerenciador de sessões",
     "toolbar": {
       "search_placeholder": "Pesquisar conexões...",
-      "new_connection": "Nova conexão"
+      "new_connection": "Nova conexão",
+      "privacy_mode": "Privacidade"
     },
     "folder_tree": {
       "all_connections": "Todas as conexões",

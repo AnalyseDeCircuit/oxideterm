@@ -84,15 +84,40 @@ impl CatalogView {
             Rc::new(move |include_items, cx| {
                 let frame = catalog(include_items, cx)?;
                 let show_protocol_badges = frame.show_protocol_badges;
+                let privacy_mode = frame.privacy_mode;
                 Some(CatalogFrame {
                     items: frame
                         .items
                         .into_iter()
                         .map(|item| {
+                            let host_hint = if privacy_mode {
+                                match &item {
+                                    SessionManagerDisplayItem::Connection(c) => {
+                                        Some(c.host.clone())
+                                    }
+                                    SessionManagerDisplayItem::Ftp(p) => Some(p.host.clone()),
+                                    SessionManagerDisplayItem::Telnet(p) => Some(p.host.clone()),
+                                    SessionManagerDisplayItem::Mosh(p) => Some(p.host.clone()),
+                                    SessionManagerDisplayItem::Et(p) => Some(p.host.clone()),
+                                    SessionManagerDisplayItem::RemoteDesktop(p) => {
+                                        Some(p.host.clone())
+                                    }
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            };
                             let mut row = CatalogRow::from(item);
-                            // Keep virtual-list signatures in sync when protocol badges toggle.
+                            // Keep virtual-list signatures in sync when protocol badges or privacy mode toggle.
                             if !show_protocol_badges {
                                 row.protocol_badge = None;
+                            }
+                            if privacy_mode {
+                                row.name = oxideterm_gpui_ui::mask_display_name(
+                                    &row.name,
+                                    host_hint.as_deref(),
+                                );
+                                row.subtitle = oxideterm_gpui_ui::mask_endpoint(&row.subtitle);
                             }
                             row
                         })
@@ -115,6 +140,7 @@ impl CatalogView {
                     has_background: frame.has_background,
                     show_protocol_badges,
                     sftp_console_enabled: frame.sftp_console_enabled,
+                    privacy_mode,
                 })
             }),
             bindings.ime.clone(),

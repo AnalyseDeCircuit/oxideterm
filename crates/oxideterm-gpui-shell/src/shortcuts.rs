@@ -123,6 +123,7 @@ gpui::actions!(
         ToggleSidebar,
         CommandPalette,
         ZenMode,
+        TogglePrivacyMode,
         ToggleFullscreen,
         NextTab,
         PrevTab,

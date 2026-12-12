@@ -493,6 +493,7 @@ impl PortableCatalogView {
             A::EditDiscoverySource(source) => E::EditDiscoverySource(source),
             A::OpenImporters => E::OpenImporters,
             A::ShowBatchAdd => E::BatchAdd,
+            A::TogglePrivacyMode => return,
             A::StopTunnel(id) => E::StopTunnel(id),
             A::StartTunnels(ids) => {
                 for id in ids {

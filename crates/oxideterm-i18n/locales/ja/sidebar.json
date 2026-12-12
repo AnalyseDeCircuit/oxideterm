@@ -106,7 +106,9 @@
       "sort": "並べ替え",
       "lock_app": "OxideTerm をロック",
       "setup_app_lock": "アプリロックを設定",
-      "collapse": "折りたたむ"
+      "collapse": "折りたたむ",
+      "privacy_mode_enable": "プライバシーモードを有効化（ホストアドレスを隠す）",
+      "privacy_mode_disable": "プライバシーモードを無効化（ホストアドレスを表示）"
     },
     "active_sessions": "アクティブなセッション",
     "session_removed_count": "{{count}} 件削除しました",

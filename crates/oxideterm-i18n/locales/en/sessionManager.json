@@ -6,7 +6,8 @@
     "title": "Session Manager",
     "toolbar": {
       "search_placeholder": "Search connections...",
-      "new_connection": "New Connection"
+      "new_connection": "New Connection",
+      "privacy_mode": "Privacy Mode"
     },
     "folder_tree": {
       "all_connections": "All Connections",

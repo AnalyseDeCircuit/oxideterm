@@ -2023,7 +2023,8 @@
       "update_proxy_no_proxy_hint": "Comma-separated hosts that should bypass the proxy.",
       "update_proxy_legal_hint": "Please use the proxy feature in compliance with local laws and regulations.",
       "third_party_notices": "Third-party notices",
-      "third_party_notices_description": "Bundled dependency and artwork attribution, with links to their original licenses."
+      "third_party_notices_description": "Bundled dependency and artwork attribution, with links to their original licenses.",
+      "shortcut_privacy_mode": "Toggle Privacy Mode"
     },
     "errors": {
       "create_group_failed": "Failed to create group: {{error}}",
@@ -2349,7 +2350,8 @@
         "terminal.terminateTask": "Terminate current task",
         "terminal.killTask": "Force kill current task",
         "terminal.aiSubmit": "Send prompt / execute response",
-        "terminal.aiInsert": "Insert response into terminal"
+        "terminal.aiInsert": "Insert response into terminal",
+        "app.privacyMode": "Toggle Privacy Mode"
       },
       "scope_editor": "Editor",
       "scope_sftp": "SFTP",

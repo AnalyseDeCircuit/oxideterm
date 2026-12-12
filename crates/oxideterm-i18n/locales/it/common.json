@@ -205,7 +205,8 @@
     "cmd_open_serial_terminal": "Apri terminale seriale",
     "cmd_open_telnet_terminal": "Apri terminale Telnet",
     "cmd_open_rdp_preview": "Apri anteprima RDP",
-    "cmd_open_vnc_preview": "Apri anteprima VNC"
+    "cmd_open_vnc_preview": "Apri anteprima VNC",
+    "cmd_privacy_mode": "Attiva/disattiva modalità privacy"
   },
   "common": {
     "enabled": "Attivato",

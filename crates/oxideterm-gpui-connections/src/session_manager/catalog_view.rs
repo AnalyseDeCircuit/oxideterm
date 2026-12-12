@@ -73,6 +73,7 @@ pub struct CatalogFrame<Row, Status> {
     pub stored_groups: Vec<String>,
     pub show_protocol_badges: bool,
     pub sftp_console_enabled: bool,
+    pub privacy_mode: bool,
 }
 
 impl<R, S> Default for CatalogFrame<R, S> {
@@ -93,6 +94,7 @@ impl<R, S> Default for CatalogFrame<R, S> {
             stored_groups: Default::default(),
             show_protocol_badges: true,
             sftp_console_enabled: false,
+            privacy_mode: false,
         }
     }
 }
@@ -149,6 +151,7 @@ pub enum CatalogAction {
     StopTunnel(String),
     StartTunnels(Vec<String>),
     ShowBatchAdd,
+    TogglePrivacyMode,
     MoveSelected(Option<String>),
     CloseSidebarSort,
     CloseGroupManager,
@@ -221,7 +224,10 @@ impl CatalogView {
         if !self.host_tools
             && matches!(
                 action,
-                Action::Test(_) | Action::ShowBatchAdd | Action::OpenImporters
+                Action::Test(_)
+                    | Action::ShowBatchAdd
+                    | Action::TogglePrivacyMode
+                    | Action::OpenImporters
             )
         {
             return;

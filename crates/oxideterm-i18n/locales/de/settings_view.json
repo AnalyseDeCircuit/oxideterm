@@ -2023,7 +2023,8 @@
       "update_proxy_no_proxy_hint": "Durch Kommas getrennte Hosts, die den Proxy umgehen.",
       "update_proxy_legal_hint": "Bitte verwenden Sie die Proxy-Funktion gemaess den geltenden lokalen Gesetzen.",
       "third_party_notices": "Drittanbieterhinweise",
-      "third_party_notices_description": "Namensnennungen für enthaltene Abhängigkeiten und Grafiken mit Links zu den ursprünglichen Lizenzen."
+      "third_party_notices_description": "Namensnennungen für enthaltene Abhängigkeiten und Grafiken mit Links zu den ursprünglichen Lizenzen.",
+      "shortcut_privacy_mode": "Datenschutzmodus umschalten"
     },
     "errors": {
       "create_group_failed": "Gruppe konnte nicht erstellt werden: {{error}}",
@@ -2349,7 +2350,8 @@
         "terminal.terminateTask": "Aktuelle Aufgabe beenden",
         "terminal.killTask": "Aktuelle Aufgabe zwangsweise beenden",
         "terminal.aiSubmit": "Anfrage senden / Antwort ausführen",
-        "terminal.aiInsert": "Antwort ins Terminal einfügen"
+        "terminal.aiInsert": "Antwort ins Terminal einfügen",
+        "app.privacyMode": "Datenschutzmodus umschalten"
       },
       "scope_editor": "Editor",
       "scope_sftp": "SFTP",

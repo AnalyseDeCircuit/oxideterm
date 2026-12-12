@@ -265,7 +265,8 @@ use crate::{
     SwitchLocaleEnglish, SwitchLocaleFrench, SwitchLocaleGerman, SwitchLocaleItalian,
     SwitchLocaleJapanese, SwitchLocaleKorean, SwitchLocalePortugueseBrazil, SwitchLocaleSpanish,
     SwitchLocaleTraditionalChinese, SwitchLocaleVietnamese, TerminalAiPanel, TerminalClearScreen,
-    TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen, ToggleSidebar, ZenMode,
+    TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen, TogglePrivacyMode, ToggleSidebar,
+    ZenMode,
 };
 use crate::{assets::LucideIcon, bundled_fonts};
 use oxideterm_gpui_connections::form_state::TerminalLaunchOrigin;
@@ -517,6 +518,8 @@ pub(crate) struct WorkspaceApp {
     context_tools_menu_scroll: ScrollHandle,
     session_search_open: bool,
     session_search_query: String,
+    // Session-only presentation toggle; resets to false on restart.
+    privacy_mode: bool,
     // Session manager sidebar search disclosure and sort menu open state.
     // These are sidebar-only flags so the tab's toolbar menus don't conflict.
     // Set only across the tabbar's "show in sidebar" handoff: it closes the

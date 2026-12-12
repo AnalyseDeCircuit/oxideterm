@@ -904,7 +904,11 @@ impl WorkspaceApp {
                             .line_height(px(metrics.sm_line_height))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
-                            .child(connection.name),
+                            .child(if self.privacy_mode {
+                                oxideterm_gpui_ui::mask_display_name(&connection.name, None)
+                            } else {
+                                connection.name
+                            }),
                     )
                     .child(
                         div()
@@ -913,7 +917,11 @@ impl WorkspaceApp {
                             .text_size(px(self.tokens.metrics.ui_text_xs))
                             .line_height(px(metrics.xs_line_height))
                             .text_color(rgb(theme.text_muted))
-                            .child(connection.subtitle),
+                            .child(if self.privacy_mode {
+                                oxideterm_gpui_ui::mask_endpoint(&connection.subtitle)
+                            } else {
+                                connection.subtitle
+                            }),
                     ),
             )
             .child(

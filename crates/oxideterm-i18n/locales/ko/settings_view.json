@@ -2023,7 +2023,8 @@
       "update_proxy_no_proxy_hint": "프록시를 거치지 않을 호스트를 쉼표로 구분해 입력합니다.",
       "update_proxy_legal_hint": "프록시 기능은 현지 법률 및 규정을 준수하여 사용하세요.",
       "third_party_notices": "타사 고지",
-      "third_party_notices_description": "포함된 의존성과 그래픽의 저작자 표시 및 원본 라이선스 링크입니다."
+      "third_party_notices_description": "포함된 의존성과 그래픽의 저작자 표시 및 원본 라이선스 링크입니다.",
+      "shortcut_privacy_mode": "프라이버시 모드 전환"
     },
     "errors": {
       "create_group_failed": "그룹 생성 실패: {{error}}",
@@ -2349,7 +2350,8 @@
         "terminal.terminateTask": "현재 작업 종료",
         "terminal.killTask": "현재 작업 강제 종료",
         "terminal.aiSubmit": "프롬프트 전송 / 응답 실행",
-        "terminal.aiInsert": "응답을 터미널에 삽입"
+        "terminal.aiInsert": "응답을 터미널에 삽입",
+        "app.privacyMode": "프라이버시 모드 전환"
       },
       "scope_editor": "편집기",
       "scope_sftp": "SFTP",

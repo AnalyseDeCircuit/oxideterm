@@ -106,7 +106,9 @@
       "sort": "Sortieren",
       "lock_app": "OxideTerm sperren",
       "setup_app_lock": "Anwendungssperre einrichten",
-      "collapse": "Einklappen"
+      "collapse": "Einklappen",
+      "privacy_mode_enable": "Datenschutzmodus aktivieren (Hostadressen ausblenden)",
+      "privacy_mode_disable": "Datenschutzmodus deaktivieren (Hostadressen anzeigen)"
     },
     "active_sessions": "Aktive Sitzungen",
     "session_removed_count": "{{count}} entfernt",

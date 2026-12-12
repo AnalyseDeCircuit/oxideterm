@@ -205,7 +205,8 @@
     "cmd_open_serial_terminal": "Mở terminal serial",
     "cmd_open_telnet_terminal": "Mở terminal Telnet",
     "cmd_open_rdp_preview": "Mở bản xem trước RDP",
-    "cmd_open_vnc_preview": "Mở bản xem trước VNC"
+    "cmd_open_vnc_preview": "Mở bản xem trước VNC",
+    "cmd_privacy_mode": "Bật/tắt chế độ riêng tư"
   },
   "common": {
     "enabled": "Đã bật",

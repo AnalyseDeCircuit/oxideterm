@@ -106,7 +106,9 @@
       "sort": "排序",
       "lock_app": "锁定 OxideTerm",
       "setup_app_lock": "设置应用锁",
-      "collapse": "折叠"
+      "collapse": "折叠",
+      "privacy_mode_enable": "开启隐私模式（隐藏主机地址）",
+      "privacy_mode_disable": "关闭隐私模式（显示主机地址）"
     },
     "active_sessions": "活动会话",
     "session_removed_count": "已删除 {{count}} 项",

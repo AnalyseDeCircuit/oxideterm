@@ -2023,7 +2023,8 @@
       "update_proxy_no_proxy_hint": "用逗號分隔不經過代理的主機。",
       "update_proxy_legal_hint": "請遵守當地法律規定使用代理功能。",
       "third_party_notices": "第三方聲明",
-      "third_party_notices_description": "應用程式隨附的依賴與圖像資源署名，以及原始授權條款連結。"
+      "third_party_notices_description": "應用程式隨附的依賴與圖像資源署名，以及原始授權條款連結。",
+      "shortcut_privacy_mode": "切換隱私模式"
     },
     "errors": {
       "create_group_failed": "無法建立群組：{{error}}",
@@ -2349,7 +2350,8 @@
         "terminal.terminateTask": "終止目前任務",
         "terminal.killTask": "強制結束目前任務",
         "terminal.aiSubmit": "傳送提示／執行回覆",
-        "terminal.aiInsert": "將回覆插入終端機"
+        "terminal.aiInsert": "將回覆插入終端機",
+        "app.privacyMode": "切換隱私模式"
       },
       "scope_editor": "編輯器",
       "scope_sftp": "SFTP",

@@ -8,8 +8,8 @@ use crate::{
     GoToTab9, NewConnection, NewTerminal, NextTab, OpenSettings, PaletteAiSidebar,
     PaletteBroadcast, PaletteEventLog, Paste, PrevTab, Quit, ShellLauncher, ShowShortcuts,
     SplitHorizontal, SplitNavLeft, SplitNavRight, SplitVertical, TerminalAiPanel,
-    TerminalClearScreen, TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen, ToggleSidebar,
-    ZenMode,
+    TerminalClearScreen, TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen,
+    TogglePrivacyMode, ToggleSidebar, ZenMode,
 };
 
 use oxideterm_gpui_shell::shortcuts::{self, WORKSPACE_CONTEXT as CONTEXT, def};
@@ -401,6 +401,7 @@ fn push_action_binding(bindings: &mut Vec<KeyBinding>, action_id: &str, combo: &
         "app.toggleSidebar" => push_binding!(ToggleSidebar),
         "app.commandPalette" => push_binding!(CommandPalette, workspace_and_global),
         "app.zenMode" => push_binding!(ZenMode),
+        "app.privacyMode" => push_binding!(TogglePrivacyMode),
         "app.toggleFullscreen" => push_binding!(ToggleFullscreen),
         "app.nextTab" => push_binding!(NextTab),
         "app.prevTab" => push_binding!(PrevTab),

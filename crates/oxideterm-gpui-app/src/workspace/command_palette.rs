@@ -1414,7 +1414,8 @@ impl WorkspaceApp {
                     }
                     SessionManagerDisplayItem::Discovery(_) => return None,
                 };
-                let (label, mut detail, action) = match &item {
+                let privacy_mode = oxideterm_gpui_ui::privacy_mode_enabled();
+                let (mut label, mut detail, action) = match &item {
                     SessionManagerDisplayItem::Connection(conn) => {
                         let label = command_palette_connection_label(
                             &conn.name,
@@ -1427,6 +1428,9 @@ impl WorkspaceApp {
                             &conn.host,
                             conn.port,
                         );
+                        if privacy_mode {
+                            detail = oxideterm_gpui_ui::mask_endpoint(&detail);
+                        }
                         for tag in &conn.tags {
                             if !tag.is_empty() {
                                 detail.push(' ');
@@ -1434,24 +1438,41 @@ impl WorkspaceApp {
                             }
                         }
                         (
-                            label,
+                            if privacy_mode {
+                                oxideterm_gpui_ui::mask_display_name(&label, Some(&conn.host))
+                            } else {
+                                label
+                            },
                             detail,
                             PaletteAction::OpenSavedConnection(conn.id.clone()),
                         )
                     }
                     SessionManagerDisplayItem::LocalTerminal(profile) => (
                         profile.name.clone(),
-                        format!(
-                            "{} {}",
-                            profile.shell_id.as_deref().unwrap_or_default(),
-                            profile.cwd.as_deref().unwrap_or_default()
-                        )
-                        .trim()
-                        .to_string(),
+                        {
+                            let raw = format!(
+                                "{} {}",
+                                profile.shell_id.as_deref().unwrap_or_default(),
+                                profile.cwd.as_deref().unwrap_or_default()
+                            )
+                            .trim()
+                            .to_string();
+                            if privacy_mode && profile.cwd.is_some() {
+                                oxideterm_gpui_ui::mask_endpoint(&raw)
+                            } else {
+                                raw
+                            }
+                        },
                         PaletteAction::OpenSavedLocalTerminal(profile.id.clone()),
                     ),
                     _ => {
-                        let mut detail = item.subtitle();
+                        let raw_subtitle = item.subtitle();
+                        let subtitle = if privacy_mode {
+                            oxideterm_gpui_ui::mask_endpoint(&raw_subtitle)
+                        } else {
+                            raw_subtitle
+                        };
+                        let mut detail = subtitle.clone();
                         if let SessionManagerDisplayItem::RemoteDesktop(profile) = &item {
                             detail = format!(
                                 "{} · {detail}",
@@ -1460,6 +1481,8 @@ impl WorkspaceApp {
                         }
                         let label = if item.name().trim().is_empty() {
                             detail.clone()
+                        } else if privacy_mode {
+                            oxideterm_gpui_ui::mask_display_name(item.name(), None)
                         } else {
                             item.name().to_string()
                         };
@@ -1470,6 +1493,9 @@ impl WorkspaceApp {
                         )
                     }
                 };
+                if privacy_mode {
+                    label = oxideterm_gpui_ui::mask_text_endpoints(&label);
+                }
                 if let Some(group) = item.group().filter(|group| !group.is_empty()) {
                     if !detail.is_empty() {
                         detail.push(' ');
@@ -2039,6 +2065,10 @@ impl WorkspaceApp {
                     registry_row("app.settings", "settings_view.help.shortcut_settings"),
                     registry_row("app.zenMode", "settings_view.help.shortcut_zen_mode"),
                     registry_row(
+                        "app.privacyMode",
+                        "settings_view.help.shortcut_privacy_mode",
+                    ),
+                    registry_row(
                         "app.showShortcuts",
                         "settings_view.help.shortcut_keyboard_shortcuts",
                     ),
@@ -2380,6 +2410,12 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             "command_palette.cmd_zen_mode",
             "app.zenMode",
             LucideIcon::AppWindow,
+        ),
+        keybinding_command(
+            "cmd:privacy_mode",
+            "command_palette.cmd_privacy_mode",
+            "app.privacyMode",
+            LucideIcon::EyeOff,
         ),
         keybinding_command(
             "cmd:toggle_ai_sidebar",

@@ -32,8 +32,18 @@ impl WorkspaceApp {
         let target = self.embedded_sftp_target(cx);
         let title = target
             .as_ref()
-            .and_then(|node| self.ssh_nodes.get(node))
-            .map(|node| node.title.clone())
+            .and_then(|node_id| self.ssh_nodes.get(node_id).map(|node| (node_id, node)))
+            .map(|(node_id, node)| {
+                if self.privacy_mode {
+                    let host = self
+                        .node_router
+                        .node_metadata(node_id)
+                        .map(|meta| meta.host);
+                    oxideterm_gpui_ui::mask_display_name(&node.title, host.as_deref())
+                } else {
+                    node.title.clone()
+                }
+            })
             .unwrap_or_else(|| self.i18n.t("sftp.sidebar.remote_host"));
         self.mount_sftp_browser(true, target, title, None, false, cx)
     }
@@ -78,35 +88,42 @@ impl WorkspaceApp {
                 cx,
             );
         }
-        let remote_title = match &remote_id {
-            SftpRemoteId::Ftp(id) => self
-                .connection_store
-                .get_ftp_profile(id)
-                .map(|p| p.name.clone())
-                .or_else(|| {
-                    self.ftp_sessions.get(id).map(|r| {
-                        format!(
-                            "{}@{}:{}",
-                            r.options.username, r.options.host, r.options.port
-                        )
+        let remote_title = {
+            let raw = match &remote_id {
+                SftpRemoteId::Ftp(id) => self
+                    .connection_store
+                    .get_ftp_profile(id)
+                    .map(|p| p.name.clone())
+                    .or_else(|| {
+                        self.ftp_sessions.get(id).map(|r| {
+                            format!(
+                                "{}@{}:{}",
+                                r.options.username, r.options.host, r.options.port
+                            )
+                        })
                     })
-                })
-                .unwrap_or_else(|| id.clone()),
-            SftpRemoteId::Container(id) => self
-                .container_file_sessions
-                .get(id)
-                .map(|r| r.config.label.clone())
-                .unwrap_or_else(|| id.clone()),
-            SftpRemoteId::Node(node_id) => self
-                .ssh_nodes
-                .get(node_id)
-                .map(|node| node.title.clone())
-                .unwrap_or_else(|| node_id.0.clone()),
-            SftpRemoteId::Standalone(endpoint_id) => self
-                .standalone_sftp_sessions
-                .get(endpoint_id)
-                .map(|runtime| runtime.title.clone())
-                .unwrap_or_else(|| endpoint_id.clone()),
+                    .unwrap_or_else(|| id.clone()),
+                SftpRemoteId::Container(id) => self
+                    .container_file_sessions
+                    .get(id)
+                    .map(|r| r.config.label.clone())
+                    .unwrap_or_else(|| id.clone()),
+                SftpRemoteId::Node(node_id) => self
+                    .ssh_nodes
+                    .get(node_id)
+                    .map(|node| node.title.clone())
+                    .unwrap_or_else(|| node_id.0.clone()),
+                SftpRemoteId::Standalone(endpoint_id) => self
+                    .standalone_sftp_sessions
+                    .get(endpoint_id)
+                    .map(|runtime| runtime.title.clone())
+                    .unwrap_or_else(|| endpoint_id.clone()),
+            };
+            if self.privacy_mode {
+                oxideterm_gpui_ui::mask_display_name(&raw, None)
+            } else {
+                raw
+            }
         };
         let pair_primary_title =
             self.sftp_pair_primary_remote_id(cx)

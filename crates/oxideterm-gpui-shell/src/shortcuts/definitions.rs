@@ -58,6 +58,12 @@ pub fn workspace_definitions() -> Vec<ActionDefinition> {
             KeyCombo::ctrl_shift("z"),
         ),
         def(
+            "app.privacyMode",
+            ActionScope::Global,
+            KeyCombo::cmd_shift("h"),
+            KeyCombo::ctrl_shift("h"),
+        ),
+        def(
             "app.toggleFullscreen",
             ActionScope::Global,
             KeyCombo::cmd_ctrl("f"),

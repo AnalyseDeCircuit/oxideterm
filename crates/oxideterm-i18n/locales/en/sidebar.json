@@ -106,7 +106,9 @@
       "sort": "Sort",
       "lock_app": "Lock OxideTerm",
       "setup_app_lock": "Set Up Application Lock",
-      "collapse": "Collapse"
+      "collapse": "Collapse",
+      "privacy_mode_enable": "Enable Privacy Mode (hide host addresses)",
+      "privacy_mode_disable": "Disable Privacy Mode (show host addresses)"
     },
     "active_sessions": "Active Sessions",
     "session_removed_count": "{{count}} removed",

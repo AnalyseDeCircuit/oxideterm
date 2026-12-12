@@ -205,7 +205,8 @@
     "cmd_open_serial_terminal": "Serielles Terminal öffnen",
     "cmd_open_telnet_terminal": "Telnet-Terminal öffnen",
     "cmd_open_rdp_preview": "RDP-Vorschau öffnen",
-    "cmd_open_vnc_preview": "VNC-Vorschau öffnen"
+    "cmd_open_vnc_preview": "VNC-Vorschau öffnen",
+    "cmd_privacy_mode": "Datenschutzmodus umschalten"
   },
   "common": {
     "enabled": "Aktiviert",

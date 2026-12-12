@@ -106,7 +106,9 @@
       "sort": "Ordenar",
       "lock_app": "Bloquear OxideTerm",
       "setup_app_lock": "Configurar bloqueio",
-      "collapse": "Recolher"
+      "collapse": "Recolher",
+      "privacy_mode_enable": "Ativar modo de privacidade (ocultar endereços)",
+      "privacy_mode_disable": "Desativar modo de privacidade (mostrar endereços)"
     },
     "active_sessions": "Sessões ativas",
     "session_removed_count": "Removidas: {{count}}",

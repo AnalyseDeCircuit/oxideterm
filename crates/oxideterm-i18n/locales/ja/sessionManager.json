@@ -6,7 +6,8 @@
     "title": "セッションマネージャー",
     "toolbar": {
       "search_placeholder": "接続を検索...",
-      "new_connection": "新規接続"
+      "new_connection": "新規接続",
+      "privacy_mode": "プライバシー"
     },
     "folder_tree": {
       "all_connections": "すべての接続",

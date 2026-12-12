@@ -106,7 +106,9 @@
       "sort": "정렬",
       "lock_app": "OxideTerm 잠그기",
       "setup_app_lock": "애플리케이션 잠금 설정",
-      "collapse": "접기"
+      "collapse": "접기",
+      "privacy_mode_enable": "프라이버시 모드 켜기(호스트 주소 숨기기)",
+      "privacy_mode_disable": "프라이버시 모드 끄기(호스트 주소 표시)"
     },
     "active_sessions": "활성 세션",
     "session_removed_count": "{{count}}개 삭제됨",

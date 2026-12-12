@@ -205,7 +205,8 @@
     "cmd_open_serial_terminal": "Open Serial Terminal",
     "cmd_open_telnet_terminal": "Open Telnet Terminal",
     "cmd_open_rdp_preview": "Open RDP Preview",
-    "cmd_open_vnc_preview": "Open VNC Preview"
+    "cmd_open_vnc_preview": "Open VNC Preview",
+    "cmd_privacy_mode": "Toggle Privacy Mode"
   },
   "shortcuts_modal": {
     "title": "Keyboard Shortcuts",

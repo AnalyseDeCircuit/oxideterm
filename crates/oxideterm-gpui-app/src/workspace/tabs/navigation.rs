@@ -1560,11 +1560,14 @@ impl WorkspaceApp {
         );
     }
     pub(in crate::workspace) fn tab_display_title(&self, tab: &Tab) -> String {
-        let title = match tab.title_source {
+        let mut title = match tab.title_source {
             TabTitleSource::Static => tab.title.clone(),
             TabTitleSource::I18nKey(key) => self.i18n.t(key),
         }
         .replace(['\r', '\n'], " ");
+        if self.privacy_mode && matches!(tab.title_source, TabTitleSource::Static) {
+            title = oxideterm_gpui_ui::mask_text_endpoints(&title);
+        }
         if is_terminal_tab_kind(&tab.kind) {
             let pane_count = tab.root_pane.as_ref().map_or(1, PaneNode::pane_count);
             if pane_count > 1 {

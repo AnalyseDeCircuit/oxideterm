@@ -6,7 +6,8 @@
     "title": "세션 관리자",
     "toolbar": {
       "search_placeholder": "연결 검색...",
-      "new_connection": "새 연결"
+      "new_connection": "새 연결",
+      "privacy_mode": "프라이버시"
     },
     "folder_tree": {
       "all_connections": "모든 연결",

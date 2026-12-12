@@ -205,7 +205,8 @@
     "cmd_open_serial_terminal": "打开串口终端",
     "cmd_open_telnet_terminal": "打开 Telnet 终端",
     "cmd_open_rdp_preview": "打开 RDP 预览",
-    "cmd_open_vnc_preview": "打开 VNC 预览"
+    "cmd_open_vnc_preview": "打开 VNC 预览",
+    "cmd_privacy_mode": "切换隐私模式"
   },
   "shortcuts_modal": {
     "title": "键盘快捷键",

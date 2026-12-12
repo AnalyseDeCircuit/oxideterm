@@ -6,7 +6,8 @@
     "title": "Sitzungsmanager",
     "toolbar": {
       "search_placeholder": "Verbindungen suchen...",
-      "new_connection": "Neue Verbindung"
+      "new_connection": "Neue Verbindung",
+      "privacy_mode": "Datenschutz"
     },
     "folder_tree": {
       "all_connections": "Alle Verbindungen",

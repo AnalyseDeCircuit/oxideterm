@@ -205,7 +205,8 @@
     "cmd_open_serial_terminal": "開啟序列埠終端機",
     "cmd_open_telnet_terminal": "開啟 Telnet 終端機",
     "cmd_open_rdp_preview": "開啟 RDP 預覽",
-    "cmd_open_vnc_preview": "開啟 VNC 預覽"
+    "cmd_open_vnc_preview": "開啟 VNC 預覽",
+    "cmd_privacy_mode": "切換隱私模式"
   },
   "common": {
     "enabled": "已啟用",

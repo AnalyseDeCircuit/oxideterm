@@ -2023,7 +2023,8 @@
       "update_proxy_no_proxy_hint": "Host separati da virgole che devono evitare il proxy.",
       "update_proxy_legal_hint": "Usa la funzione proxy nel rispetto delle leggi e normative locali.",
       "third_party_notices": "Avvisi di terze parti",
-      "third_party_notices_description": "Attribuzioni delle dipendenze e delle immagini incluse, con collegamenti alle licenze originali."
+      "third_party_notices_description": "Attribuzioni delle dipendenze e delle immagini incluse, con collegamenti alle licenze originali.",
+      "shortcut_privacy_mode": "Attiva/disattiva modalità privacy"
     },
     "errors": {
       "create_group_failed": "Impossibile creare gruppo: {{error}}",
@@ -2349,7 +2350,8 @@
         "terminal.terminateTask": "Termina attività corrente",
         "terminal.killTask": "Forza arresto attività corrente",
         "terminal.aiSubmit": "Invia richiesta / esegui risposta",
-        "terminal.aiInsert": "Inserisci risposta nel terminale"
+        "terminal.aiInsert": "Inserisci risposta nel terminale",
+        "app.privacyMode": "Attiva/disattiva modalità privacy"
       },
       "scope_editor": "Editor",
       "scope_sftp": "SFTP",

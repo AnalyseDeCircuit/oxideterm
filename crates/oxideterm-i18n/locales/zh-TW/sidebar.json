@@ -106,7 +106,9 @@
       "sort": "排序",
       "lock_app": "鎖定 OxideTerm",
       "setup_app_lock": "設定應用程式鎖定",
-      "collapse": "收起"
+      "collapse": "收起",
+      "privacy_mode_enable": "開啟隱私模式（隱藏主機位址）",
+      "privacy_mode_disable": "關閉隱私模式（顯示主機位址）"
     },
     "active_sessions": "使用中的工作階段",
     "session_removed_count": "已刪除 {{count}} 項",

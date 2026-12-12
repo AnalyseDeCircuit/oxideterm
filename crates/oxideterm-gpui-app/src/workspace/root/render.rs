@@ -233,6 +233,7 @@ impl WorkspaceApp {
             appearance.in_app_frosted_glass,
             appearance.in_app_frosted_glass_opacity as f32,
         );
+        oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
         if self.needs_active_pane_focus
             && !window.has_active_prompt()
             && active_tab_projection.as_ref().is_some_and(|(_, kind, _)| {
@@ -966,6 +967,9 @@ impl WorkspaceApp {
             }))
             .on_action(cx.listener(|this, _: &ZenMode, _window, cx| {
                 this.toggle_zen_mode(cx);
+            }))
+            .on_action(cx.listener(|this, _: &TogglePrivacyMode, _window, cx| {
+                this.toggle_privacy_mode(cx);
             }))
             .on_action(cx.listener(|this, _: &NextTab, window, cx| {
                 this.next_tab(true, window, cx);
