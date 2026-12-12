@@ -142,7 +142,10 @@ fn visibility_stops_page_samplers_but_keeps_reliable_actions_and_node_owner(
         cx.new(|cx| HostToolsEntity::new(profiler_update_tx, profiler_update_rx, registry, cx));
     let mut events = cx.events(&entity);
     let monitoring = oxideterm_settings::HostToolsSettings::default();
-    let sampling_config = oxideterm_connection_monitor::ResourceSamplingConfig::default();
+    let sampling_config = oxideterm_connection_monitor::ResourceSamplingConfig {
+        containers: false,
+        ..Default::default()
+    };
 
     entity.update(cx, |entity, cx| {
         assert!(entity.lifecycle_refresh_task.is_none());

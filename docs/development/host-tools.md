@@ -29,6 +29,10 @@ Use [engine capabilities](../../crates/oxideterm-connection-monitor/src/containe
 
 If an engine is missing, distinguish CLI availability on the selected host from daemon reachability, context/permissions, and a missing optional action. A successful inventory fetch from one engine does not establish support for another.
 
+### Background Sampling
+
+The container list also consumes a connection-scoped `ContainerSamplingSnapshot` produced by the profiler's container sampler. It discovers engines with the same probe as the panel, captures only the container inventory per engine, and keeps failures per engine. The panel prefers the sampled instance and falls back to manual discovery when sampling is off. The refresh interval (5/15/30/60 seconds) is persisted as `host_tools.container_sampling_interval_secs`; changing it or the Container power state restarts sampling through `ResourceSamplingConfig`. When discovery finds no engine, the sampler records an unavailable snapshot, closes its shell and re-probes after five minutes or when the panel opens/refreshes; background throttling stretches the cadence threefold. A sampled engine is applied only when `(engine, instance.id())` matches the selected instance. Images, volumes, networks and pods still come from manual discovery/snapshot.
+
 ## Redis Endpoint and Data Boundaries
 
 The [Redis domain module](../../crates/oxideterm-connection-monitor/src/redis.rs) discovers the host's loopback Redis and running Redis-family containers in Docker or Podman; it does not use `nerdctl` or `wslc` for Redis discovery. A container publishing the default Redis port suppresses the duplicate loopback entry. Container-backed requests run `redis-cli` inside the container, so they do not require a published port. Windows host scripts use the [Bash bridge](../../crates/oxideterm-connection-monitor/src/windows.rs). Check CLI/runner availability and the endpoint's authentication state separately.

@@ -147,7 +147,6 @@ pub enum ContextSidebarTool {
     Services,
     Logs,
     Tmux,
-    Docker,
     Container,
     Ports,
     Schedules,

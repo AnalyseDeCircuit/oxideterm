@@ -36,7 +36,6 @@ impl ContextSidebarTool {
             ContextSidebarTool::Services => LucideIcon::ServerCog,
             ContextSidebarTool::Logs => LucideIcon::FileText,
             ContextSidebarTool::Tmux => LucideIcon::SplitSquareHorizontal,
-            ContextSidebarTool::Docker => LucideIcon::Docker,
             ContextSidebarTool::Container => LucideIcon::Container,
             ContextSidebarTool::Ports => LucideIcon::Network,
             ContextSidebarTool::Schedules => LucideIcon::CalendarClock,
@@ -54,7 +53,6 @@ impl ContextSidebarTool {
             Self::Services => "sidebar.panels.services",
             Self::Logs => "sidebar.panels.logs",
             Self::Tmux => "sidebar.panels.tmux",
-            Self::Docker => "sidebar.panels.docker",
             Self::Container => "sidebar.panels.container",
             Self::Ports => "sidebar.panels.ports",
             Self::Schedules => "sidebar.panels.schedules",
@@ -74,7 +72,9 @@ impl ContextSidebarTool {
             Self::Services => settings.services_enabled,
             Self::Logs => settings.logs_enabled,
             Self::Tmux => settings.tmux_enabled,
-            Self::Docker => settings.docker_enabled,
+            // The panel stays available for manual discovery even when
+            // background sampling is paused; its power control writes the
+            // Docker resource sampling switch instead.
             Self::Container => true,
             Self::Ports => settings.ports_enabled,
             Self::Schedules => settings.schedules_enabled,
@@ -97,10 +97,7 @@ impl ContextSidebarTool {
             Self::Services => settings.services_enabled = enabled,
             Self::Logs => settings.logs_enabled = enabled,
             Self::Tmux => settings.tmux_enabled = enabled,
-            Self::Docker => settings.docker_enabled = enabled,
-            // The Container tool detects engines on demand; there is no
-            // persistent probe to enable or disable yet.
-            Self::Container => {}
+            Self::Container => settings.docker_enabled = enabled,
             Self::Ports => settings.ports_enabled = enabled,
             Self::Schedules => settings.schedules_enabled = enabled,
             Self::Filesystems => settings.filesystems_enabled = enabled,

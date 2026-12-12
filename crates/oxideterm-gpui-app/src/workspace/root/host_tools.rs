@@ -247,6 +247,9 @@ impl WorkspaceApp {
             HostToolsWindowIntent::SetMonitoringEnabled { tool, enabled } => {
                 self.set_host_tool_monitoring_enabled(tool, enabled, cx);
             }
+            HostToolsWindowIntent::SetContainerSamplingInterval { secs } => {
+                self.set_host_tool_container_sampling_interval(secs, cx);
+            }
         }
     }
 

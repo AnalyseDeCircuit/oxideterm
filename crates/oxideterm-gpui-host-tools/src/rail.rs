@@ -1,11 +1,10 @@
 use super::ContextSidebarTool;
 use oxideterm_theme::UiMetrics;
 
-pub const TOOLS: [ContextSidebarTool; 13] = [
+pub const TOOLS: [ContextSidebarTool; 12] = [
     ContextSidebarTool::Monitor,
     ContextSidebarTool::Processes,
     ContextSidebarTool::Gpu,
-    ContextSidebarTool::Docker,
     ContextSidebarTool::Container,
     ContextSidebarTool::Services,
     ContextSidebarTool::Logs,
@@ -17,7 +16,7 @@ pub const TOOLS: [ContextSidebarTool; 13] = [
     ContextSidebarTool::Redis,
 ];
 
-pub const MONITORING_TOOL_COUNT: usize = 5;
+pub const MONITORING_TOOL_COUNT: usize = 4;
 
 pub fn visible_tool_count(available_height: f32, row_height: f32, separator_height: f32) -> usize {
     // Reserve More only for overflow, and the second divider only when both groups show.
@@ -59,7 +58,7 @@ mod tests {
         let separator_height = 9.0;
         let stack = |count| tool_stack_height(count, row_height, separator_height);
         // All tools fit exactly without reserving an unnecessary More button.
-        let tall = 14.0 * row_height + 2.0 * separator_height;
+        let tall = 13.0 * row_height + 2.0 * separator_height;
         assert_eq!(
             visible_tool_count(tall, row_height, separator_height),
             TOOLS.len()
@@ -72,7 +71,7 @@ mod tests {
         // Once the stack no longer fits, More needs a row of its own and only
         // trailing tools move into it.
         let tight = visible_tool_count(tall - 1.0, row_height, separator_height);
-        assert_eq!(tight, 11);
+        assert_eq!(tight, 10);
         assert_eq!(
             overflow_tools(tight),
             [ContextSidebarTool::Packages, ContextSidebarTool::Redis]

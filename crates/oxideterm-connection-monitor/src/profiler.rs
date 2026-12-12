@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -142,11 +142,17 @@ pub struct ResourceSamplingConfig {
     pub gpu: bool,
     pub processes: bool,
     pub docker: bool,
+    /// Inventory sampler. It is separate from `docker` so a metrics-only caller
+    /// or test can keep the docker section without opening a second shell.
+    pub containers: bool,
+    /// Container inventory cadence. It is part of this config because changing
+    /// it has to restart the sampler so the new tick is picked up.
+    pub container_interval_secs: u64,
 }
 
 impl ResourceSamplingConfig {
     pub fn is_empty(self) -> bool {
-        !self.system && !self.gpu && !self.processes && !self.docker
+        !self.system && !self.gpu && !self.processes && !self.docker && !self.containers
     }
 }
 
@@ -157,6 +163,8 @@ impl Default for ResourceSamplingConfig {
             gpu: true,
             processes: true,
             docker: true,
+            containers: true,
+            container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
         }
     }
 }
@@ -250,8 +258,19 @@ pub trait ResourceSampler: Send + Sync + 'static {
 struct ConnectionProfilerEntry {
     snapshot: ConnectionProfilerSnapshot,
     config: ResourceSamplingConfig,
+    /// Latest engine-agnostic container inventory. It is stored beside the
+    /// metrics rather than inside them: the list is large, changes on a slower
+    /// cadence, and must not enter metric history or Docker projections.
+    containers: Option<crate::container::ContainerSamplingSnapshot>,
+    /// Identity of the container sampling task that may write `containers`.
+    /// A restarted profiler increments this so a task from the previous entry
+    /// cannot overwrite the new entry's inventory.
+    container_generation: u64,
     stop_tx: Option<oneshot::Sender<()>>,
     refresh: Option<Arc<Notify>>,
+    /// Wakes the container sampler for on-demand refreshes (panel open, panel
+    /// refresh, or a mutation that should not wait for the next tick).
+    container_refresh: Option<Arc<Notify>>,
     task: Option<JoinHandle<()>>,
 }
 
@@ -280,6 +299,7 @@ pub struct ProfilerRegistry {
     profilers: Arc<Mutex<HashMap<String, ConnectionProfilerEntry>>>,
     background_throttled: Arc<AtomicBool>,
     cadence_wake: Arc<Notify>,
+    next_container_generation: Arc<AtomicU64>,
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -293,7 +313,19 @@ impl ProfilerRegistry {
         if previous && !throttled {
             // Returning to foreground focus should promptly re-evaluate wait deadlines.
             self.cadence_wake.notify_waiters();
+            let profilers = lock(&self.profilers);
+            for entry in profilers.values() {
+                if let Some(refresh) = &entry.container_refresh {
+                    refresh.notify_one();
+                }
+            }
         }
+    }
+
+    /// Background throttling stretches the container cadence too, so a 5s
+    /// panel interval does not keep probing the remote host in the background.
+    pub fn background_throttled(&self) -> bool {
+        self.background_throttled.load(Ordering::Acquire)
     }
 
     fn current_sample_interval(&self) -> Duration {
@@ -323,8 +355,11 @@ impl ProfilerRegistry {
             ConnectionProfilerEntry {
                 snapshot: running_snapshot(),
                 config: ResourceSamplingConfig::default(),
+                containers: None,
+                container_generation: 0,
                 stop_tx: None,
                 refresh: None,
+                container_refresh: None,
                 task: None,
             },
         );
@@ -400,6 +435,11 @@ impl ProfilerRegistry {
         let os_type = os_type.into();
         let (stop_tx, stop_rx) = oneshot::channel();
         let refresh = Arc::new(Notify::new());
+        let container_refresh = Arc::new(Notify::new());
+        let container_generation = self
+            .next_container_generation
+            .fetch_add(1, Ordering::AcqRel)
+            + 1;
         {
             let mut profilers = lock(&self.profilers);
             if matches!(
@@ -420,8 +460,11 @@ impl ProfilerRegistry {
                 ConnectionProfilerEntry {
                     snapshot: running_snapshot(),
                     config,
+                    containers: None,
+                    container_generation,
                     stop_tx: Some(stop_tx),
                     refresh: Some(refresh.clone()),
+                    container_refresh: Some(container_refresh.clone()),
                     task: None,
                 },
             );
@@ -430,6 +473,23 @@ impl ProfilerRegistry {
         let registry = self.clone();
         let task_connection_id = connection_id.clone();
         let task_future = async move {
+            // Container inventory runs in its own shell task so a slow engine
+            // probe never delays CPU/memory samples. Dropping the handle when
+            // the profiler loop ends closes that shell and stops the task.
+            let _container_task = if config.containers {
+                Some(crate::container::start_container_sampling_on(
+                    task_connection_id.clone(),
+                    sampler.clone(),
+                    os_type.clone(),
+                    config.container_interval_secs,
+                    registry.clone(),
+                    update_tx.clone(),
+                    container_refresh.clone(),
+                    container_generation,
+                ))
+            } else {
+                None
+            };
             sample_loop(
                 registry,
                 task_connection_id,
@@ -468,6 +528,23 @@ impl ProfilerRegistry {
             return false;
         };
         // Repeated requests during an in-flight sample coalesce into one follow-up.
+        refresh.notify_one();
+        true
+    }
+
+    /// Wake the container sampler without restarting the profiler. Returns
+    /// false when the connection has no running profiler or no sampler.
+    pub fn request_container_refresh(&self, connection_id: &str) -> bool {
+        let profilers = lock(&self.profilers);
+        let Some(entry) = profilers.get(connection_id) else {
+            return false;
+        };
+        if entry.snapshot.state != ProfilerState::Running {
+            return false;
+        }
+        let Some(refresh) = &entry.container_refresh else {
+            return false;
+        };
         refresh.notify_one();
         true
     }
@@ -526,6 +603,36 @@ impl ProfilerRegistry {
         lock(&self.profilers)
             .get(connection_id)
             .and_then(|entry| entry.snapshot.metrics.clone())
+    }
+
+    /// Store an inventory sample without touching metric history; the caller
+    /// also pulses the UI channel because this data has its own cadence.
+    /// `generation` must match the entry's current sampling task, otherwise the
+    /// sample belongs to a profiler that was restarted and is dropped.
+    pub fn record_containers(
+        &self,
+        connection_id: &str,
+        generation: u64,
+        snapshot: crate::container::ContainerSamplingSnapshot,
+    ) -> bool {
+        let mut profilers = lock(&self.profilers);
+        let Some(entry) = profilers.get_mut(connection_id) else {
+            return false;
+        };
+        if entry.container_generation != generation {
+            return false;
+        }
+        entry.containers = Some(snapshot);
+        true
+    }
+
+    pub fn container_snapshot(
+        &self,
+        connection_id: &str,
+    ) -> Option<crate::container::ContainerSamplingSnapshot> {
+        lock(&self.profilers)
+            .get(connection_id)
+            .and_then(|entry| entry.containers.clone())
     }
 
     fn record_failure(&self, connection_id: &str, failure: ProfilerFailure) {
@@ -1300,6 +1407,8 @@ mod tests {
                 gpu: false,
                 processes: true,
                 docker: false,
+                containers: false,
+                container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
             },
         );
 
@@ -1316,6 +1425,8 @@ mod tests {
                 gpu: false,
                 processes: false,
                 docker: true,
+                containers: false,
+                container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
             },
         );
         use base64::Engine as _;
@@ -1378,6 +1489,8 @@ mod tests {
                 gpu: true,
                 processes: false,
                 docker: false,
+                containers: false,
+                container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
             },
         );
         let encoded = command
@@ -1696,13 +1809,12 @@ fi
         let (requests, mut samples) = mpsc::unbounded_channel();
         let (updates, mut updated) = mpsc::channel(1);
         let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        registry.start_with_sampler(
+        registry.start_test_profiler(
             "conn-1",
             Arc::new(ControlledSampler {
                 requests,
                 opens: opens.clone(),
             }),
-            "Darwin",
             Some(updates),
         );
 
@@ -1776,13 +1888,12 @@ fi
         let registry = ProfilerRegistry::new();
         let (requests, mut samples) = mpsc::unbounded_channel();
         let (updates, mut updated) = mpsc::channel(1);
-        registry.start_with_sampler(
+        registry.start_test_profiler(
             "failure-stages",
             Arc::new(ControlledSampler {
                 requests,
                 opens: Default::default(),
             }),
-            "Linux",
             Some(updates),
         );
         for (output, failure, cpu) in [
@@ -1832,14 +1943,22 @@ fi
         let (requests, mut samples) = mpsc::unbounded_channel();
         let (updates, mut updated) = mpsc::channel(1);
         let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        registry.start_with_sampler(
+        registry.start_with_sampler_on_config(
             "docker-limit",
             Arc::new(ControlledSampler {
                 requests,
                 opens: opens.clone(),
             }),
             "Linux",
+            ResourceSamplingConfig {
+                docker: true,
+                // The metrics docker section is under test; the inventory
+                // sampler must not open a second scripted shell.
+                containers: false,
+                ..ResourceSamplingConfig::default()
+            },
             Some(updates),
+            Handle::current(),
         );
         for (output, expected) in [
             (
@@ -1880,6 +1999,32 @@ fi
             1,
             "a drained sample must reuse its channel"
         );
+    }
+
+    impl ProfilerRegistry {
+        /// Existing profiler tests mock the metrics shell; the container
+        /// sampler would open a second one and consume their scripted
+        /// responses, so test profilers opt out of container sampling.
+        fn start_test_profiler(
+            &self,
+            connection_id: &str,
+            sampler: Arc<dyn ResourceSampler>,
+            update_tx: Option<mpsc::Sender<()>>,
+        ) -> bool {
+            let config = ResourceSamplingConfig {
+                docker: false,
+                containers: false,
+                ..ResourceSamplingConfig::default()
+            };
+            self.start_with_sampler_on_config(
+                connection_id,
+                sampler,
+                "Linux",
+                config,
+                update_tx,
+                Handle::current(),
+            )
+        }
     }
 
     struct ControlledSampler {
@@ -1939,7 +2084,7 @@ fi
                 dropped: Some(dropped_tx),
             });
             let owner = Arc::downgrade(&sampler);
-            registry.start_with_sampler("conn-1", sampler, "Linux", None);
+            registry.start_test_profiler("conn-1", sampler, None);
             tokio::time::timeout(Duration::from_secs(1), entered.notified())
                 .await
                 .expect(

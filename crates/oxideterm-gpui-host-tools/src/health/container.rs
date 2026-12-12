@@ -7,8 +7,8 @@
 use super::*;
 
 use oxideterm_connection_monitor::container::{
-    ContainerCapture, ContainerInstance, ContainerStatus, container_action_availability,
-    pod_action_availability,
+    CONTAINER_SAMPLING_INTERVALS, ContainerCapture, ContainerInstance, ContainerStatus,
+    container_action_availability, pod_action_availability,
 };
 use oxideterm_gpui_ui::button::IconButtonOptions;
 
@@ -380,30 +380,97 @@ pub struct HostContainerTextDialogView {
 impl HostToolsEntity {
     // ---- state ----
 
+    /// Background sampling may discover engines before the panel's own
+    /// discovery finishes, so instance selection must use both sources. The
+    /// manual discovery wins when it has rows; an empty manual result is not
+    /// authoritative because it can come from a failed probe.
+    fn container_instances(&self) -> Vec<ContainerInstance> {
+        // The panel's discovery can be the only source before a profile is
+        // selected (tests and the first frame); fall back to the connection
+        // that produced it so rows stay selectable.
+        let Some(connection_id) = self
+            .selected_connection_id_owned()
+            .or_else(|| self.host_container.discovery_connection_id.clone())
+        else {
+            return Vec::new();
+        };
+        let manual = self
+            .host_container
+            .discovery
+            .as_ref()
+            .filter(|_| {
+                self.host_container.discovery_connection_id.as_deref()
+                    == Some(connection_id.as_str())
+            })
+            .map(|discovery| discovery.instances.clone())
+            .filter(|instances| !instances.is_empty());
+        if let Some(instances) = manual {
+            return instances;
+        }
+        self.container_sampling(&connection_id)
+            .map(|sampling| {
+                sampling
+                    .engines
+                    .into_iter()
+                    .map(|engine| engine.instance)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn container_sampling(
+        &self,
+        connection_id: &str,
+    ) -> Option<oxideterm_connection_monitor::container::ContainerSamplingSnapshot> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.profiler_registry.container_snapshot(connection_id)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = connection_id;
+            None
+        }
+    }
+
     fn selected_container_instance(&self) -> Option<ContainerInstance> {
-        let instances = self.host_container.discovery.as_ref()?.instances.as_slice();
+        let instances = self.container_instances();
         if let Some(selected) = self.host_container.selected_instance_id.as_deref()
             && let Some(instance) = instances.iter().find(|instance| instance.id() == selected)
         {
             return Some(instance.clone());
         }
-        oxideterm_connection_monitor::container::preferred_instance(instances).cloned()
+        oxideterm_connection_monitor::container::preferred_instance(&instances).cloned()
     }
 
     fn container_panel_snapshot(&self) -> Option<HostContainerPanelSnapshot> {
         let selected_connection_id = self.selected_connection_id_owned()?;
-        let discovery_matches = self.host_container.discovery_connection_id.as_deref()
-            == Some(selected_connection_id.as_str());
-        let instances = self
-            .host_container
-            .discovery
-            .as_ref()
-            .filter(|_| discovery_matches)
-            .map(|discovery| discovery.instances.clone())
-            .unwrap_or_default();
+        let sampling = self.container_sampling(&selected_connection_id);
+        let instances = self.container_instances();
         let instance = self
-            .selected_container_instance()
-            .filter(|_| discovery_matches);
+            .host_container
+            .selected_instance_id
+            .as_deref()
+            .and_then(|selected| {
+                instances
+                    .iter()
+                    .find(|instance| instance.id() == selected)
+                    .cloned()
+            })
+            .or_else(|| {
+                oxideterm_connection_monitor::container::preferred_instance(&instances).cloned()
+            });
+        // Strict (engine, instance) match: a background sample for the default
+        // instance must never overwrite the containers of another instance the
+        // user selected manually.
+        let sampled_engine = instance.as_ref().and_then(|instance| {
+            sampling.as_ref().and_then(|sampling| {
+                let instance_id = instance.id();
+                sampling.engines.iter().find(|engine| {
+                    engine.instance.engine == instance.engine && engine.instance.id() == instance_id
+                })
+            })
+        });
         let snapshot_matches = self.host_container.snapshot_connection_id.as_deref()
             == Some(selected_connection_id.as_str());
         let snapshot = self
@@ -411,28 +478,46 @@ impl HostToolsEntity {
             .snapshot
             .as_ref()
             .filter(|_| snapshot_matches);
-        let status = snapshot
-            .map(|snapshot| snapshot.status.clone())
-            .unwrap_or_default();
+        let tab = self.host_container.tab;
+        let status = if tab == HostContainerTab::Containers {
+            // Only a healthy sample may stand in for the manual inventory; a
+            // failed background probe must not mask a successful manual one.
+            sampled_engine
+                .filter(|engine| matches!(engine.status, ContainerStatus::Available))
+                .map(|engine| engine.status.clone())
+                .or_else(|| snapshot.map(|snapshot| snapshot.status.clone()))
+                .or_else(|| sampled_engine.map(|engine| engine.status.clone()))
+                .or_else(|| sampling.as_ref().map(|sampling| sampling.status.clone()))
+                .unwrap_or_default()
+        } else {
+            snapshot
+                .map(|snapshot| snapshot.status.clone())
+                .unwrap_or_default()
+        };
         let query = self.ui.host_container_search_query.trim().to_lowercase();
         let tab = self.host_container.tab;
         let mut rows = Vec::new();
-        if let Some(snapshot) = snapshot {
+        if tab == HostContainerTab::Containers {
+            // The sampler updates containers only; the manual snapshot remains
+            // the fallback when no sample covers the selected engine.
+            let source = sampled_engine
+                .map(|engine| engine.containers.as_slice())
+                .or_else(|| snapshot.map(|snapshot| snapshot.containers.as_slice()));
+            if let Some(source) = source {
+                let mut containers = source
+                    .iter()
+                    .filter(|container| container.matches_query(&query))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if let Some(sort) = self.host_container.container_sort {
+                    let stats = self.host_container.stats.as_deref().unwrap_or_default();
+                    sort_containers(&mut containers, sort, stats);
+                }
+                rows.extend(containers.into_iter().map(ContainerRow::Container));
+            }
+        } else if let Some(snapshot) = snapshot {
             let matches = |value: &str| query.is_empty() || value.to_lowercase().contains(&query);
             match tab {
-                HostContainerTab::Containers => {
-                    let mut containers = snapshot
-                        .containers
-                        .iter()
-                        .filter(|container| container.matches_query(&query))
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    if let Some(sort) = self.host_container.container_sort {
-                        let stats = self.host_container.stats.as_deref().unwrap_or_default();
-                        sort_containers(&mut containers, sort, stats);
-                    }
-                    rows.extend(containers.into_iter().map(ContainerRow::Container));
-                }
                 HostContainerTab::Images => {
                     let mut images = snapshot
                         .images
@@ -477,7 +562,7 @@ impl HostToolsEntity {
                 ),
                 // Registries are captured on demand and rendered from their own
                 // snapshot, not from the inventory list.
-                HostContainerTab::Registries => {}
+                HostContainerTab::Registries | HostContainerTab::Containers => {}
             }
         }
         let discovery_error = self
@@ -733,6 +818,68 @@ impl HostToolsEntity {
                 .into_any_element()
         };
 
+        // Web has no background sampler, so the cadence control would do nothing.
+        #[cfg(not(target_family = "wasm"))]
+        let interval_button = {
+            let interval_secs = oxideterm_connection_monitor::container::clamp_interval_secs(
+                self.monitoring.container_sampling_interval_secs,
+            );
+            let next_interval = CONTAINER_SAMPLING_INTERVALS
+                .iter()
+                .position(|secs| *secs == interval_secs)
+                .map(|index| {
+                    CONTAINER_SAMPLING_INTERVALS[(index + 1) % CONTAINER_SAMPLING_INTERVALS.len()]
+                })
+                .unwrap_or(CONTAINER_SAMPLING_INTERVALS[0]);
+            let interval_tooltip = i18n
+                .t("sidebar.host_container.sampling.interval_tooltip")
+                .replace("{{seconds}}", &interval_secs.to_string());
+            let interval_label = i18n
+                .t("sidebar.host_container.sampling.interval")
+                .replace("{{seconds}}", &interval_secs.to_string());
+            let tooltip_tokens = *tokens;
+            Some(
+                div()
+                    .id(gpui::ElementId::from((
+                        gpui::ElementId::from("host-container-sampling-interval"),
+                        panel.selected_connection_id.clone(),
+                    )))
+                    .flex_none()
+                    .h(px(24.0))
+                    .px(px(6.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(tokens.radii.sm))
+                    .bg(rgb(theme.bg_hover))
+                    .text_size(px(tokens.metrics.ui_text_2xs))
+                    .text_color(rgb(theme.text_muted))
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(rgb(theme.bg_panel)).text_color(rgb(theme.text)))
+                    .tooltip(move |_window, cx| {
+                        oxideterm_gpui_ui::tooltip::tooltip_view(
+                            tooltip_tokens,
+                            interval_tooltip.clone(),
+                            None,
+                            cx,
+                        )
+                    })
+                    .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
+                        window.dispatch_action(
+                            Box::new(HostToolsWindowRequest::new(
+                                HostToolsWindowIntent::SetContainerSamplingInterval {
+                                    secs: next_interval,
+                                },
+                            )),
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    })
+                    .child(interval_label),
+            )
+        };
+        #[cfg(target_family = "wasm")]
+        let interval_button: Option<AnyElement> = None;
+
         div()
             .w_full()
             .min_w_0()
@@ -741,6 +888,7 @@ impl HostToolsEntity {
             .justify_between()
             .gap_2()
             .child(div().min_w_0().flex_1().child(selector))
+            .children(interval_button)
             .child(refresh)
             .into_any_element()
     }
@@ -2917,16 +3065,9 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) {
         let Some(instance) = self
-            .host_container
-            .discovery
-            .as_ref()
-            .and_then(|discovery| {
-                discovery
-                    .instances
-                    .iter()
-                    .find(|instance| instance.id() == instance_id)
-            })
-            .cloned()
+            .container_instances()
+            .into_iter()
+            .find(|instance| instance.id() == instance_id)
         else {
             return;
         };
@@ -2953,6 +3094,7 @@ impl HostToolsEntity {
                 self.host_container.selected_row = None;
             }
             if let Some(connection_id) = self.selected_connection_id_owned() {
+                self.request_container_sampling_refresh(&connection_id);
                 self.request_container_snapshot(connection_id.clone(), instance, cx);
                 // The visible capture tab describes the engine that is gone.
                 match self.host_container.tab {
@@ -2991,6 +3133,9 @@ impl HostToolsEntity {
     }
 
     pub(crate) fn refresh_host_container(&mut self, connection_id: String, cx: &mut Context<Self>) {
+        // A manual refresh must also wake the sampler; otherwise the Containers
+        // tab keeps showing the previous background tick.
+        self.request_container_sampling_refresh(&connection_id);
         self.request_container_discovery(connection_id, HostSnapshotFeedback::Toast, cx);
     }
 
@@ -3708,7 +3853,9 @@ impl HostToolsEntity {
             },
         ));
         // Refresh the inventory so the panel never knowingly lies after a
-        // succeeded or partially applied mutation.
+        // succeeded or partially applied mutation. Wake the sampler first: the
+        // Containers tab consumes its snapshot, not the manual one below.
+        self.request_container_sampling_refresh(&delivery.request.connection_id);
         if let Some(instance) = self.selected_container_instance() {
             self.request_container_snapshot(delivery.request.connection_id, instance, cx);
         }

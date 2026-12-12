@@ -69,6 +69,10 @@ pub fn native_plugin_host_tools_snapshot_array(
                         })
                     })
                     .collect::<Vec<_>>();
+                let containers = registry
+                    .container_snapshot(connection_id)
+                    .map(|snapshot| serde_json::to_value(snapshot).unwrap_or(Value::Null))
+                    .unwrap_or(Value::Null);
                 let mut entry = json!({
                     "nodeId": node_id,
                     "timestampMs": metrics.timestamp_ms,
@@ -94,6 +98,7 @@ pub fn native_plugin_host_tools_snapshot_array(
                     },
                     "processes": processes,
                     "docker": metrics.docker,
+                    "containers": containers,
                     "services": metrics.services,
                 });
                 redact_snapshot_error_messages(&mut entry);
@@ -256,6 +261,8 @@ fn capture_command(resource: &str, os_type: &str, args: &Value) -> Result<String
                 gpu: false,
                 processes: false,
                 docker: true,
+                containers: false,
+                container_interval_secs: oxideterm_connection_monitor::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
             },
         )),
         "services" => Ok(build_service_snapshot_command(os_type).command),

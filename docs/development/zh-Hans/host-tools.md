@@ -29,6 +29,10 @@
 
 如果某个引擎未出现，分别检查所选主机上的 CLI 是否可用、守护进程是否可达、上下文和权限是否正确，以及是否只有某项可选操作缺失。一个引擎能成功取回清单，不代表另一个引擎受到支持。
 
+### 后台采样
+
+容器列表还会读取 profiler 的容器采样器生成的连接级 `ContainerSamplingSnapshot`。它与面板使用相同的探测发现引擎，只抓取各引擎的容器清单，并按引擎保留失败信息。面板优先使用采样实例；关闭采样时回退到手动发现。刷新间隔为 5/15/30/60 秒，持久化为 `host_tools.container_sampling_interval_secs`；修改间隔或切换 Container 电源状态时，通过 `ResourceSamplingConfig` 重启采样。发现阶段没有任何引擎时，采样器记录一次不可用状态并关闭 shell，五分钟后或面板打开/刷新时再重探；后台窗口按三倍间隔降频。只有采样的 `(engine, instance.id())` 与当前选中实例完全一致时才应用该结果。镜像、卷、网络和 Pod 仍以手动发现和快照为准。
+
 ## Redis 端点与数据边界
 
 [Redis 领域模块](../../../crates/oxideterm-connection-monitor/src/redis.rs)发现主机回环地址上的 Redis，以及 Docker 或 Podman 中运行的 Redis 系容器；发现 Redis 时不使用 `nerdctl` 或 `wslc`。如果容器已发布 Redis 默认端口，则不再显示重复的回环条目。容器端点的请求在容器内运行 `redis-cli`，无须发布端口。Windows 主机脚本使用 [Bash 桥接](../../../crates/oxideterm-connection-monitor/src/windows.rs)。分别检查 CLI 或执行器的可用性，以及端点的认证状态。

@@ -1,0 +1,71 @@
+// Copyright (C) 2026 jaime.su
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Engine-agnostic container inventory shapes shared by the desktop sampler and
+//! the GPUI panel. These types stay outside the tokio-backed sampler so a wasm
+//! build can render and deserialize the same contract without compiling tasks.
+
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::container::{Container, ContainerInstance, ContainerStatus};
+
+/// Debounce cadence offered by the panel. The first value is also the minimum.
+pub const CONTAINER_SAMPLING_INTERVALS: [u64; 4] = [5, 15, 30, 60];
+pub const DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS: u64 = 15;
+pub const CONTAINER_SAMPLING_INTERVAL_MIN_SECS: u64 = 5;
+pub const CONTAINER_SAMPLING_INTERVAL_MAX_SECS: u64 = 60;
+
+/// Latest inventory of one engine.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerEngineSnapshot {
+    pub instance: ContainerInstance,
+    pub status: ContainerStatus,
+    #[serde(default)]
+    pub containers: Vec<Container>,
+}
+
+/// Latest inventory across every reachable engine on one connection.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContainerSamplingSnapshot {
+    pub sampled_at_ms: u64,
+    pub status: ContainerStatus,
+    #[serde(default)]
+    pub engines: Vec<ContainerEngineSnapshot>,
+    /// Discovery-level failure, e.g. when the Git Bash bridge or the profiler
+    /// shell itself is unavailable. Engine detail lives in `engines[].status`.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl ContainerSamplingSnapshot {
+    pub(crate) fn unavailable(sampled_at_ms: u64, status: ContainerStatus) -> Self {
+        Self {
+            sampled_at_ms,
+            status: status.clone(),
+            engines: Vec::new(),
+            error: match status {
+                ContainerStatus::Unavailable { detail } => detail,
+                ContainerStatus::Error { message } => Some(message),
+                ContainerStatus::Unknown | ContainerStatus::Available => None,
+            },
+        }
+    }
+}
+
+/// Snap to the nearest offered cadence so a persisted or hand-edited value can
+/// never leave the sampler on an interval the panel cannot represent.
+pub fn clamp_interval_secs(interval_secs: u64) -> u64 {
+    CONTAINER_SAMPLING_INTERVALS
+        .iter()
+        .copied()
+        .min_by_key(|value| value.abs_diff(interval_secs))
+        .unwrap_or(DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS)
+}
+
+pub fn clamp_interval(interval_secs: u64) -> Duration {
+    Duration::from_secs(clamp_interval_secs(interval_secs))
+}

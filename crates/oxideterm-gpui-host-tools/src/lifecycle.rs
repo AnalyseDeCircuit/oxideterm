@@ -40,7 +40,7 @@ impl HostToolsEntity {
                     }
                 }
                 Container => self.request_container_discovery_if_needed(cx),
-                Gpu | Processes | Docker => {}
+                Gpu | Processes => {}
                 _ => self.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx),
             }
         }

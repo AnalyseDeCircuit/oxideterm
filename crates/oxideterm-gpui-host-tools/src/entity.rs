@@ -669,8 +669,31 @@ impl HostToolsEntity {
             return false;
         }
         self.active_tool = tool;
+        if tool == ContextSidebarTool::Container {
+            // Opening the panel is the on-demand re-probe trigger for hosts that
+            // released their sampling shell because no engine was found.
+            if let Some(connection_id) = self.selected_connection_id_owned() {
+                self.request_container_sampling_refresh(&connection_id);
+            }
+        }
         cx.notify();
         true
+    }
+
+    /// Wake the background container sampler without restarting the profiler.
+    /// Kept on the entity so every caller compiles on wasm, where the desktop
+    /// profiler registry does not exist.
+    pub(crate) fn request_container_sampling_refresh(&self, connection_id: &str) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.profiler_registry
+                .request_container_refresh(connection_id)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = connection_id;
+            false
+        }
     }
 
     pub(crate) fn spawn_redis_snapshot_capture(
@@ -982,9 +1005,6 @@ impl HostToolsEntity {
         if tool != ContextSidebarTool::Processes {
             self.dismiss_process_confirm(cx);
         }
-        if tool != ContextSidebarTool::Docker {
-            self.dismiss_docker_confirm(cx);
-        }
         if tool != ContextSidebarTool::Container {
             self.dismiss_container_confirm(cx);
             // Leaving the panel cancels the capture it opened.
@@ -1286,7 +1306,6 @@ impl HostToolsEntity {
                 ContextSidebarTool::Monitor
                     | ContextSidebarTool::Gpu
                     | ContextSidebarTool::Processes
-                    | ContextSidebarTool::Docker
                     | ContextSidebarTool::Container
             )
         {
@@ -1374,8 +1393,7 @@ impl HostToolsEntity {
             }
             ContextSidebarTool::Monitor
             | ContextSidebarTool::Gpu
-            | ContextSidebarTool::Processes
-            | ContextSidebarTool::Docker => Vec::new(),
+            | ContextSidebarTool::Processes => Vec::new(),
         };
         for notice in notices {
             cx.emit(HostToolsEvent::ShowNotice(notice));

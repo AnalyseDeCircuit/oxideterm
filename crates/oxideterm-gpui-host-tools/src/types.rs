@@ -2054,9 +2054,6 @@ impl HostToolsUiState {
                 Some(HostToolsTextInput::ProcessSearch | HostToolsTextInput::ProcessRenice),
                 ContextSidebarTool::Processes
             ) | (
-                Some(HostToolsTextInput::DockerSearch),
-                ContextSidebarTool::Docker
-            ) | (
                 Some(HostToolsTextInput::ServiceSearch),
                 ContextSidebarTool::Services
             ) | (

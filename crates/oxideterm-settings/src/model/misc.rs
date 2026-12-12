@@ -505,6 +505,13 @@ pub struct HostToolsSettings {
     pub tmux_enabled: bool,
     #[serde(default = "default_host_tool_enabled")]
     pub docker_enabled: bool,
+    /// Cadence of the unified container inventory sampler. The panel offers
+    /// 5/15/30/60 seconds; loading snaps any other persisted value.
+    #[serde(
+        default = "default_container_sampling_interval_secs",
+        deserialize_with = "deserialize_container_sampling_interval_secs"
+    )]
+    pub container_sampling_interval_secs: u64,
     #[serde(default = "default_host_tool_enabled")]
     pub redis_enabled: bool,
     #[serde(default = "default_host_tool_enabled")]
@@ -530,6 +537,7 @@ impl Default for HostToolsSettings {
             logs_enabled: true,
             tmux_enabled: true,
             docker_enabled: true,
+            container_sampling_interval_secs: default_container_sampling_interval_secs(),
             redis_enabled: true,
             ports_enabled: true,
             schedules_enabled: true,
@@ -542,6 +550,26 @@ impl Default for HostToolsSettings {
 
 fn default_host_tool_enabled() -> bool {
     true
+}
+
+fn default_container_sampling_interval_secs() -> u64 {
+    15
+}
+
+const CONTAINER_SAMPLING_INTERVALS: [u64; 4] = [5, 15, 30, 60];
+
+/// Loading snaps hand-edited or legacy values to the cadences the panel and
+/// sampler expose; writing through the UI already snaps.
+fn deserialize_container_sampling_interval_secs<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let secs = u64::deserialize(deserializer)?;
+    Ok(CONTAINER_SAMPLING_INTERVALS
+        .iter()
+        .copied()
+        .min_by_key(|value| value.abs_diff(secs))
+        .unwrap_or_else(default_container_sampling_interval_secs))
 }
 
 /// Device-local placement for the main application window.
