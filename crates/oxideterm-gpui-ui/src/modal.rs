@@ -127,9 +127,7 @@ pub fn backdrop_effect_with_blur_allowed(
     blur_allowed: bool,
 ) -> TauriBackdropEffect {
     let mut effect = backdrop_source_effect(role);
-    if !blur_allowed
-        || (role == TauriBackdropRole::Dialog && in_app_frosted_glass_blur_active())
-    {
+    if !blur_allowed || (role == TauriBackdropRole::Dialog && in_app_frosted_glass_blur_active()) {
         // Tauri disables these backdrop-blur classes on unsafe Linux webview
         // profiles. When in-app frosted glass is active, the Dialog surface itself
         // owns the blur pass so we avoid paying a second full-window scrim blur.

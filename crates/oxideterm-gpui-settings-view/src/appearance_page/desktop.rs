@@ -178,7 +178,10 @@ impl AppearancePage<'_> {
             cx,
         ));
         if settings.appearance.in_app_frosted_glass {
-            let glass_opacity = settings.appearance.in_app_frosted_glass_opacity.clamp(0.0, 1.0);
+            let glass_opacity = settings
+                .appearance
+                .in_app_frosted_glass_opacity
+                .clamp(0.0, 1.0);
             rows.push(self.appearance_row(
                 "settings_view.appearance.in_app_frosted_glass_opacity",
                 "settings_view.appearance.in_app_frosted_glass_opacity_hint",
