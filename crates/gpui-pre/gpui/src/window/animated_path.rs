@@ -9,6 +9,7 @@ pub(super) struct AnimatedPath {
     color: Background,
     mask: ContentMask<Pixels>,
     scale: f32,
+    due: bool,
 }
 
 // OxideTerm: bounded path motion can reuse the scene without invalidating UI layout.
@@ -16,6 +17,9 @@ impl Window {
     /// Paints a path whose geometry can advance on VSync without rendering the view again.
     ///
     /// The current content mask reserves the path's drawing order and clips every update.
+    /// This ends shared ordering in enclosing paint layers. A clipped frame keeps
+    /// its reservation while the mask is nonempty. A repaint supplies the initial
+    /// geometry instead of also stepping the superseded callback.
     /// Color, opacity and transforms remain fixed until the owning view paints again.
     /// Return `None` to erase the path and stop requesting frames. Callers must also end
     /// decorative motion on reduced motion, lost visibility or focus as appropriate.
@@ -38,6 +42,7 @@ impl Window {
             color,
             mask,
             scale,
+            due: false,
         });
         if self
             .next_frame
@@ -53,18 +58,31 @@ impl Window {
     fn schedule_path_animation_frame(&mut self) {
         if !self.path_animation_frame_pending && !self.animated_paths.is_empty() {
             self.path_animation_frame_pending = true;
-            self.on_next_frame(|window, cx| window.advance_animated_paths(cx));
+            self.on_next_frame(|window, _| {
+                // Other callbacks can still invalidate views. Defer stepping until
+                // we know which owners repainted and which replayed cached paint.
+                window.path_animation_frame_pending = false;
+                for animation in window.animated_paths.values_mut() {
+                    animation.due = true;
+                    window.needs_present.set(true);
+                }
+            });
         }
     }
 
-    fn advance_animated_paths(&mut self, cx: &App) {
-        self.path_animation_frame_pending = false;
+    pub(super) fn advance_animated_paths(&mut self, cx: &App) {
+        if self.animated_paths.is_empty() {
+            return;
+        }
         let mut animations = mem::take(&mut self.animated_paths);
         for index in 0..self.rendered_frame.scene.animated_paths.len() {
             let id = self.rendered_frame.scene.animated_paths[index].animation;
             let Some(animation) = animations.get_mut(id) else {
                 continue;
             };
+            if !mem::take(&mut animation.due) {
+                continue;
+            }
             let path = (animation.update)(self, cx).map(|mut path| {
                 path.color = animation.color;
                 path.content_mask = animation.mask;

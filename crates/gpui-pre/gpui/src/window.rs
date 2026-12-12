@@ -2188,7 +2188,10 @@ impl Window {
                     })
                 } else if needs_present {
                     handle
-                        .update(&mut cx, |_, window, _| window.present())
+                        .update(&mut cx, |_, window, cx| {
+                            window.advance_animated_paths(cx);
+                            window.present();
+                        })
                         .with_context(|| {
                             format!("presenting frame for window {:?}", handle.window_id())
                         })
@@ -3156,6 +3159,9 @@ impl Window {
         for callback in callbacks {
             callback(self, cx);
         }
+        if !self.invalidator.is_dirty() {
+            self.advance_animated_paths(cx);
+        }
         count
     }
 
@@ -4007,6 +4013,7 @@ impl Window {
         let previous_window_active = self.rendered_frame.window_active;
         mem::swap(&mut self.rendered_frame, &mut self.next_frame);
         self.next_frame.clear();
+        self.advance_animated_paths(cx);
         // If recovery races this draw, presentation rejects this generation and requests a clean frame.
         self.rendered_resource_generation = frame_resource_generation;
         let current_focus_path = self.rendered_frame.focus_path();

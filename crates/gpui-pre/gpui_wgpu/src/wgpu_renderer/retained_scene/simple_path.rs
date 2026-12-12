@@ -4,13 +4,23 @@ fn cross(a: [f32; 2], b: [f32; 2], p: [f32; 2]) -> f32 {
     (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
 }
 
-fn strictly_inside(point: [f32; 2], triangle: &[[f32; 2]]) -> bool {
-    let sides = [
-        cross(triangle[0], triangle[1], point),
-        cross(triangle[1], triangle[2], point),
-        cross(triangle[2], triangle[0], point),
-    ];
-    sides.iter().all(|side| *side > 0.0) || sides.iter().all(|side| *side < 0.0)
+// A union shader cannot reproduce repeated alpha blending in overlapping interiors.
+fn shared_edge_mask(vertices: &[[f32; 2]; 6]) -> Option<u32> {
+    for a in 0..3 {
+        let (p, q) = (vertices[a], vertices[(a + 1) % 3]);
+        for b in 0..3 {
+            let (r, s) = (vertices[3 + b], vertices[3 + (b + 1) % 3]);
+            if (p == r && q == s) || (p == s && q == r) {
+                let left = cross(p, q, vertices[(a + 2) % 3]);
+                let right = cross(p, q, vertices[3 + (b + 2) % 3]);
+                return (left.is_finite()
+                    && right.is_finite()
+                    && ((left > 0.0 && right < 0.0) || (left < 0.0 && right > 0.0)))
+                    .then_some((1 << a) | (1 << (3 + b)));
+            }
+        }
+    }
+    None
 }
 
 fn coverage_vertices(
@@ -101,9 +111,6 @@ fn coverage_vertices(
 }
 
 pub(in crate::wgpu_renderer) fn simple_path(path: &Path<ScaledPixels>) -> Option<GpuSimplePath> {
-    if path.vertices.is_empty() {
-        return Some(GpuSimplePath::zeroed());
-    }
     let gpui::BackgroundKind::Solid(color) = path.color.kind() else {
         return None;
     };
@@ -120,58 +127,17 @@ pub(in crate::wgpu_renderer) fn simple_path(path: &Path<ScaledPixels>) -> Option
     for (out, vertex) in vertices.iter_mut().zip(&path.vertices) {
         *out = [vertex.xy_position.x.0, vertex.xy_position.y.0];
     }
-    let mut boundary_edges = (1 << path.vertices.len()) - 1;
-    for triangle in path.vertices.chunks_exact(3) {
-        if cross(
-            [triangle[0].xy_position.x.0, triangle[0].xy_position.y.0],
-            [triangle[1].xy_position.x.0, triangle[1].xy_position.y.0],
-            [triangle[2].xy_position.x.0, triangle[2].xy_position.y.0],
-        ) == 0.0
-        {
+    for triangle in vertices[..path.vertices.len()].chunks_exact(3) {
+        let area = cross(triangle[0], triangle[1], triangle[2]);
+        if !area.is_finite() || area == 0.0 {
             return None;
         }
     }
-    if path.vertices.len() == 6 {
-        // Only non-overlapping triangle interiors have the same alpha as one analytic fill.
-        if vertices[..3]
-            .iter()
-            .any(|point| strictly_inside(*point, &vertices[3..]))
-            || vertices[3..]
-                .iter()
-                .any(|point| strictly_inside(*point, &vertices[..3]))
-        {
-            return None;
-        }
-        let center = |triangle: &[[f32; 2]]| {
-            [
-                (triangle[0][0] + triangle[1][0] + triangle[2][0]) / 3.0,
-                (triangle[0][1] + triangle[1][1] + triangle[2][1]) / 3.0,
-            ]
-        };
-        if strictly_inside(center(&vertices[..3]), &vertices[3..])
-            || strictly_inside(center(&vertices[3..]), &vertices[..3])
-        {
-            return None;
-        }
-        for a in 0..3 {
-            let (p, q) = (vertices[a], vertices[(a + 1) % 3]);
-            for b in 0..3 {
-                let (r, s) = (vertices[3 + b], vertices[3 + (b + 1) % 3]);
-                if (p == r && q == s) || (p == s && q == r) {
-                    if cross(p, q, vertices[(a + 2) % 3]) * cross(p, q, vertices[3 + (b + 2) % 3])
-                        >= 0.0
-                    {
-                        return None;
-                    }
-                    boundary_edges &= !((1 << a) | (1 << (3 + b)));
-                } else if cross(p, q, r) * cross(p, q, s) < 0.0
-                    && cross(r, s, p) * cross(r, s, q) < 0.0
-                {
-                    return None;
-                }
-            }
-        }
-    }
+    let boundary_edges = if path.vertices.len() == 3 {
+        0b111
+    } else {
+        0b111111 & !shared_edge_mask(&vertices)?
+    };
     Some(GpuSimplePath {
         content_mask: path.content_mask.bounds.into(),
         color: GpuHsla::from(SceneHsla::from(color)),
@@ -180,4 +146,42 @@ pub(in crate::wgpu_renderer) fn simple_path(path: &Path<ScaledPixels>) -> Option
         boundary_edges,
         pad: [0; 3],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, px};
+
+    #[test]
+    fn analytic_fill_requires_one_triangle_or_a_full_shared_edge_with_opposite_interiors() {
+        let mesh = |triangles: &[[[f32; 2]; 3]]| {
+            let mut path = Path::new(point(px(0.), px(0.)));
+            path.color = gpui::red().into();
+            let st = point(0., 1.);
+            for triangle in triangles {
+                let [a, b, c] = triangle.map(|[x, y]| point(px(x), px(y)));
+                path.push_triangle((a, b, c), (st, st, st));
+            }
+            path.scale(1.)
+        };
+        let a = [[0., 0.], [10., 0.], [0., 10.]];
+        let quad = [[0., 10.], [10., 0.], [10., 10.]];
+        assert_eq!(simple_path(&mesh(&[a])).unwrap().boundary_edges, 0b111);
+        assert_eq!(
+            simple_path(&mesh(&[a, quad])).unwrap().boundary_edges,
+            0b110101
+        );
+        for b in [
+            [[8., 0.], [14., 0.], [8., 2.]],
+            [a[0], a[1], [4., 1.]],
+            [a[0], a[1], [4., 0.]],
+            [[20., 0.], [30., 0.], [20., 10.]],
+        ] {
+            assert!(simple_path(&mesh(&[a, b])).is_none(), "{b:?}");
+        }
+        let mut invalid = mesh(&[a]);
+        invalid.vertices[0].xy_position.x = ScaledPixels(f32::NAN);
+        assert!(simple_path(&invalid).is_none());
+    }
 }

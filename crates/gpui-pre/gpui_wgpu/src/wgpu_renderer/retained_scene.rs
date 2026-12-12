@@ -3,16 +3,42 @@ use super::*;
 mod simple_path;
 pub(super) use simple_path::simple_path;
 
+struct RetainedTexture {
+    id: AtlasTextureId,
+    generation: Option<u64>,
+    backdrop_version: Option<u64>,
+}
+
 pub(super) struct RetainedScene {
     id: u64,
     instance_generation: u64,
     instance_bytes: u64,
     path_offset: u64,
-    atlas_generations: Vec<(AtlasTextureId, Option<u64>)>,
+    textures: Vec<RetainedTexture>,
     backdrop: wgpu::TextureView,
     backdrop_color: Option<wgpu::Color>,
     backdrop_commands: wgpu::RenderBundle,
     frame_commands: wgpu::RenderBundle,
+}
+
+impl RetainedScene {
+    fn refresh_textures(&mut self, atlas: &WgpuAtlas) -> bool {
+        for texture in &mut self.textures {
+            let info = atlas.get_texture_info(texture.id);
+            if info.as_ref().map(|info| info.generation) != texture.generation {
+                return false;
+            }
+            // An upload changes pixels, not bindings. Replay the backdrop bundle
+            // without re-encoding commands or uploading the static instances.
+            if let (Some(version), Some(info)) = (&mut texture.backdrop_version, info)
+                && *version != info.content_version
+            {
+                *version = info.content_version;
+                self.backdrop_color = None;
+            }
+        }
+        true
+    }
 }
 
 impl WgpuRendererCore {
@@ -69,24 +95,34 @@ impl WgpuRendererCore {
             self.encode_static_batch(&batch, &instances, &mut frame);
         }
 
-        let mut atlas_generations = Vec::new();
+        let mut textures: Vec<RetainedTexture> = Vec::new();
+        let mut in_backdrop = true;
         for batch in scene.batches() {
             let texture = match batch {
                 PrimitiveBatch::MonochromeSprites { texture_id, .. }
                 | PrimitiveBatch::SubpixelSprites { texture_id, .. }
                 | PrimitiveBatch::PolychromeSprites { texture_id, .. } => texture_id,
+                PrimitiveBatch::Paths(_) => {
+                    in_backdrop = false;
+                    continue;
+                }
                 _ => continue,
             };
-            if !atlas_generations
-                .iter()
-                .any(|(previous, _)| *previous == texture)
-            {
-                atlas_generations.push((
-                    texture,
-                    self.atlas
-                        .get_texture_info(texture)
-                        .map(|info| info.generation),
-                ));
+            if !textures.iter().any(|previous| previous.id == texture) {
+                textures.push(RetainedTexture {
+                    id: texture,
+                    generation: resources
+                        .atlas_texture_bind_groups
+                        .get(&texture)
+                        .map(|group| group.texture_generation),
+                    backdrop_version: if in_backdrop {
+                        self.atlas
+                            .get_texture_info(texture)
+                            .map(|info| info.content_version)
+                    } else {
+                        None
+                    },
+                });
             }
         }
 
@@ -95,7 +131,7 @@ impl WgpuRendererCore {
             instance_generation,
             instance_bytes: cursor.previous_bytes + cursor.offset,
             path_offset: path_binding.offset,
-            atlas_generations,
+            textures,
             backdrop,
             backdrop_color: None,
             backdrop_commands: prefix.finish(&wgpu::RenderBundleDescriptor::default()),
@@ -115,12 +151,11 @@ impl WgpuRendererCore {
             cached.id == id
                 && cached.instance_generation == self.instance_generation
                 && self.resources.path_intermediate_view.as_ref() == Some(&cached.backdrop)
-                && cached.atlas_generations.iter().all(|(id, generation)| {
-                    self.atlas.get_texture_info(*id).map(|info| info.generation) == *generation
-                })
         });
 
-        let mut cached = if let Some(cached) = cached {
+        let mut cached = if let Some(mut cached) = cached
+            && cached.refresh_textures(&self.atlas)
+        {
             let data = bytemuck::bytes_of(&path);
             match &self.resources.instance_data {
                 InstanceData::Storage(buffer) => {

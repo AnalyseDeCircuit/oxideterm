@@ -231,6 +231,13 @@ impl Focusable for TerminalPane {
     }
 }
 
+fn cursor_trail_active(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+    focus.is_focused(window)
+        && window.is_visible()
+        && window.is_window_active()
+        && !cx.reduce_motion()
+}
+
 impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current_scale_bits = window.scale_factor().to_bits();
@@ -648,15 +655,14 @@ impl Render for TerminalPane {
             && self.preferences.cursor_trail.opacity > 0.001
             && self.preferences.render_policy.allow_animations
             && self.theme.tokens.motion.enabled
-            && !cx.reduce_motion();
+            && cursor_trail_active(&self.focus_handle, window, cx);
         let cursor_trail_input = (cursor_trail_allowed
             && snapshot.display_offset == 0
             && snapshot.cursor_shape != TerminalCursorShape::Hidden
             && snapshot.cursor_row < viewport_rows
             && snapshot.cursor_col < snapshot.cols
             && self.marked_text.is_none()
-            && smooth_scroll_y_offset == px(0.0)
-            && self.focus_handle.is_focused(window))
+            && smooth_scroll_y_offset == px(0.0))
         .then(|| {
             let (visual_col, cell_span) = snapshot
                 .lines
@@ -775,12 +781,7 @@ impl Render for TerminalPane {
             let focus = self.focus_handle.clone();
             terminal_element.cursor_trail(trail, move |window, cx| {
                 let state = state.upgrade()?;
-                let input = cursor_trail_input.filter(|_| {
-                    window.is_visible()
-                        && window.is_window_active()
-                        && focus.is_focused(window)
-                        && !cx.reduce_motion()
-                });
+                let input = cursor_trail_input.filter(|_| cursor_trail_active(&focus, window, cx));
                 state
                     .borrow_mut()
                     .advance(input, &settings, color, Instant::now())
@@ -4682,6 +4683,35 @@ mod tests {
             assert_eq!(pane.snapshot.display_offset, 0);
             assert!(!pane.selecting);
             assert!(pane.scrollbar_drag.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn cursor_trail_start_and_continuation_require_a_visible_active_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let cx = cx.add_empty_window();
+        let focus = cx.update(|window, cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            window.activate_window();
+            focus
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert!(super::cursor_trail_active(&focus, window, cx));
+            assert!(!super::cursor_trail_active(&cx.focus_handle(), window, cx));
+            cx.set_reduce_motion(true);
+            assert!(!super::cursor_trail_active(&focus, window, cx));
+            cx.set_reduce_motion(false);
+        });
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        assert!(!cx.update(|window, cx| super::cursor_trail_active(&focus, window, cx)));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        cx.deactivate_window();
+        cx.update(|window, cx| {
+            assert!(focus.is_focused(window));
+            assert!(!super::cursor_trail_active(&focus, window, cx));
         });
     }
 

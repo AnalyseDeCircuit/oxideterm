@@ -2354,7 +2354,6 @@ impl WgpuRendererCore {
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
         if let [path] = scene.paths.as_slice()
-            && !path.vertices.is_empty()
             && let Some(id) = scene.retained_path_scene_id()
             && scene.backdrop_filters.is_empty()
             && scene.filter_boundaries.is_empty()
@@ -4354,6 +4353,89 @@ mod upstream_tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn retained_path_moves_over_in_place_dynamic_texture_updates() -> anyhow::Result<()> {
+        use gpui::{AtlasKey, DynamicTexture, DynamicTextureParams, point, px};
+        use std::borrow::Cow;
+
+        let mut renderer = match WgpuHeadlessRenderer::new() {
+            Ok(renderer) => renderer,
+            Err(error) if error.to_string() == "No usable headless GPU adapter found" => {
+                eprintln!("Skipping retained pixel check: {error}");
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let size = device_size(32, 32);
+        let atlas = renderer.sprite_atlas();
+        let key = AtlasKey::DynamicTexture(DynamicTextureParams {
+            texture_id: DynamicTexture::new(size).id,
+        });
+        let tile = atlas
+            .get_or_insert_with(key.clone(), &mut || {
+                Ok(Some((size, Cow::Owned([255, 0, 0, 255].repeat(32 * 32)))))
+            })?
+            .unwrap();
+        let mut scene = Scene::default();
+        let bounds = solid_quad(0., 0., 32., 32., gpui::blue()).bounds;
+        scene.insert_primitive(PolychromeSprite {
+            order: 0,
+            corner_shape: 0,
+            tile,
+            grayscale: false.into(),
+            opacity: 1.,
+            bounds,
+            content_mask: ContentMask { bounds },
+            corner_radii: Corners::default(),
+        });
+        let triangle = |x: f32| {
+            let start = point(px(x), px(0.));
+            let mut path = Path::new(start);
+            let st = point(0., 1.);
+            path.push_triangle(
+                (start, point(px(x + 16.), px(0.)), point(px(x), px(16.))),
+                (st, st, st),
+            );
+            let mut path = path.scale(1.);
+            path.content_mask = ContentMask { bounds };
+            path.color = gpui::red().into();
+            path
+        };
+        scene.insert_primitive(triangle(0.));
+        scene.finish();
+        // Public scenes cannot opt into retention. Initialize the target and uniforms
+        // normally, then exercise the same retained encoder with a stable paint ID.
+        renderer.render(&scene, size)?;
+        let view = renderer.render_target.as_ref().unwrap().view.clone();
+        let mut draw = |x| -> anyhow::Result<_> {
+            renderer.core.atlas.before_frame();
+            renderer.core.render_retained_scene(
+                &scene,
+                1,
+                simple_path(&triangle(x)).unwrap(),
+                &view,
+                wgpu::Color::BLACK,
+            )?;
+            renderer.read_image()
+        };
+        let first = draw(0.)?;
+        assert_pixel(&first, 4, 4, RED);
+        assert_pixel(&first, 20, 4, BLUE);
+        let moved = draw(16.)?;
+        assert_pixel(&moved, 4, 4, BLUE);
+        assert_pixel(&moved, 20, 4, RED);
+        atlas.update(
+            &key,
+            Bounds::new(Point::default(), size),
+            &[0, 255, 0, 255].repeat(32 * 32),
+        )?;
+        let updated = draw(16.)?;
+        assert_pixel(&updated, 4, 4, [0, 255, 0, 255]);
+        assert_pixel(&updated, 20, 4, RED);
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn headless_renderer_captures_each_requested_size() -> anyhow::Result<()> {
         let mut renderer = WgpuHeadlessRenderer::new()?;
         let mut scene = Scene::default();
@@ -4627,6 +4709,7 @@ mod upstream_tests {
         assert_eq!(std::mem::size_of::<GpuShadow>(), 28 * 4);
         assert_eq!(std::mem::size_of::<PathRasterizationVertex>(), 26 * 4);
         assert_eq!(std::mem::size_of::<PathSprite>(), 4 * 4);
+        assert_eq!(std::mem::size_of::<GpuSimplePath>(), 36 * 4);
         assert_eq!(std::mem::size_of::<GpuUnderline>(), 16 * 4);
         assert_eq!(std::mem::size_of::<GpuTextSprite>(), 28 * 4);
         assert_eq!(std::mem::size_of::<GpuPolychromeSprite>(), 24 * 4);

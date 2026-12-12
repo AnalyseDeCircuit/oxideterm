@@ -25,27 +25,29 @@ impl Render for AnimatedView {
         canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
-                window.paint_quad(fill(bounds, rgb(0x0000ff)));
-                if show {
-                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                        window.with_element_opacity(Some(0.5), |window| {
-                            let updates = updates.clone();
-                            window.paint_animated_path(
-                                rectangle(10.0),
-                                rgb(0xff0000),
-                                move |_, _| {
-                                    let frame = updates.get() + 1;
-                                    updates.set(frame);
-                                    (frame < 3).then(|| rectangle(10.0 + frame as f32 * 10.0))
-                                },
-                            );
+                window.paint_layer(bounds, |window| {
+                    window.paint_quad(fill(bounds, rgb(0x0000ff)));
+                    if show {
+                        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                            window.with_element_opacity(Some(0.5), |window| {
+                                let updates = updates.clone();
+                                window.paint_animated_path(
+                                    rectangle(-10.0),
+                                    rgb(0xff0000),
+                                    move |_, _| {
+                                        let frame = updates.get() + 1;
+                                        updates.set(frame);
+                                        (frame < 3).then(|| rectangle(10.0 + frame as f32 * 10.0))
+                                    },
+                                );
+                            });
                         });
-                    });
-                }
-                window.paint_quad(fill(
-                    Bounds::new(point(px(20.0), px(10.0)), size(px(10.0), px(10.0))),
-                    rgb(0xffffff),
-                ));
+                    }
+                    window.paint_quad(fill(
+                        Bounds::new(point(px(20.0), px(10.0)), size(px(10.0), px(10.0))),
+                        rgb(0xffffff),
+                    ));
+                });
             },
         )
         .size(px(100.0))
@@ -67,6 +69,10 @@ fn animated_path_updates_scene_without_rendering_and_releases_omitted_motion(
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let before = renders.get();
     cx.update(|window, cx| {
+        assert!(
+            window.rendered_frame.scene.paths.is_empty(),
+            "initial geometry is outside the mask"
+        );
         let paint = window
             .rendered_frame
             .scene
@@ -161,6 +167,42 @@ fn animated_path_updates_scene_without_rendering_and_releases_omitted_motion(
     );
 }
 
+#[gpui::test]
+fn repaint_owns_the_step_even_when_a_later_frame_callback_invalidates(cx: &mut TestAppContext) {
+    let renders = Rc::new(Cell::new(0));
+    let updates = Rc::new(Cell::new(0));
+    let handle = cx.add_window(|_, _| AnimatedView {
+        renders: renders.clone(),
+        updates: updates.clone(),
+        show: true,
+    });
+    let handle: crate::AnyWindowHandle = handle.into();
+    let native = cx.test_window(handle);
+    handle
+        .update(cx, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.on_next_frame(|window, _| window.refresh());
+        })
+        .unwrap();
+    let before = renders.get();
+    let frame = || {
+        native.simulate_frame_request(crate::RequestFrameOptions {
+            require_presentation: true,
+            ..Default::default()
+        })
+    };
+    frame();
+    assert_eq!(renders.get(), before + 1);
+    assert_eq!(
+        updates.get(),
+        0,
+        "the superseded target must not consume this frame"
+    );
+    frame();
+    assert_eq!(renders.get(), before + 1);
+    assert_eq!(updates.get(), 1);
+}
+
 #[test]
 fn animated_path_replay_preserves_transform_order_and_bounded_operations() {
     let mut ids = SlotMap::<AnimatedPathId, ()>::with_key();
@@ -172,6 +214,7 @@ fn animated_path_replay_preserves_transform_order_and_bounded_operations() {
             size(ScaledPixels(100.0), ScaledPixels(100.0)),
         ),
     };
+    let mask = path.content_mask;
     let mut scene = Scene::default();
     scene.push_scale(2.0, point(ScaledPixels(0.0), ScaledPixels(0.0)));
     assert!(scene.insert_animated_path(animation, path));
@@ -186,12 +229,7 @@ fn animated_path_replay_preserves_transform_order_and_bounded_operations() {
     scene.insert_primitive(distant);
     scene.finish();
     let mut next_path = rectangle(20.0).scale(1.0);
-    next_path.content_mask = ContentMask {
-        bounds: Bounds::new(
-            point(ScaledPixels(0.0), ScaledPixels(0.0)),
-            size(ScaledPixels(100.0), ScaledPixels(100.0)),
-        ),
-    };
+    next_path.content_mask = mask;
     scene.update_animated_path(0, Some(next_path));
     assert_eq!(
         scene
@@ -204,12 +242,22 @@ fn animated_path_replay_preserves_transform_order_and_bounded_operations() {
             .x,
         ScaledPixels(40.0)
     );
-    for _ in 0..5 {
+    let mut clipped = rectangle(-20.0).scale(1.0);
+    clipped.content_mask = mask;
+    scene.update_animated_path(0, Some(clipped));
+    for frame in 0..5 {
         let mut next = Scene::default();
         next.push_scale(3.0, point(ScaledPixels(0.0), ScaledPixels(0.0)));
         next.replay(0..scene.len(), &scene);
         next.pop_scale();
         next.finish();
+        if frame == 0 {
+            assert_eq!(next.paths.len(), 1);
+            assert_eq!(next.paths[0].bounds.origin.x, ScaledPixels(1500.0));
+            let mut visible = rectangle(20.0).scale(1.0);
+            visible.content_mask = mask;
+            next.update_animated_path(0, Some(visible));
+        }
         let animated = next
             .paths
             .iter()

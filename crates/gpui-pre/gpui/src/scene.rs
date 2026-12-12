@@ -90,7 +90,8 @@ pub struct Scene {
     pub(crate) animated_paths: Vec<AnimatedPathSlot>,
     retained_path_scene_id: Option<u64>,
     primitive_bounds: BoundsTree<ScaledPixels>,
-    layer_stack: Vec<DrawOrder>,
+    layer_stack: Vec<Option<DrawOrder>>,
+    next_path_id: usize,
     scale_stack: Vec<(f32, Point<ScaledPixels>)>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
@@ -112,6 +113,7 @@ impl Scene {
         self.retained_path_scene_id = None;
         self.primitive_bounds.clear();
         self.layer_stack.clear();
+        self.next_path_id = 0;
         self.scale_stack.clear();
         self.paths.clear();
         self.shadows.clear();
@@ -139,7 +141,7 @@ impl Scene {
 
     pub fn push_layer(&mut self, bounds: Bounds<ScaledPixels>) {
         let order = self.primitive_bounds.insert(bounds);
-        self.layer_stack.push(order);
+        self.layer_stack.push(Some(order));
         self.paint_operations
             .push(PaintOperation::StartLayer(bounds));
     }
@@ -195,6 +197,7 @@ impl Scene {
             self.layer_stack
                 .last()
                 .copied()
+                .flatten()
                 .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds))
         };
         match &mut primitive {
@@ -208,7 +211,8 @@ impl Scene {
             }
             Primitive::Path(path) => {
                 path.order = order;
-                path.id = PathId(self.paths.len());
+                path.id = PathId(self.next_path_id);
+                self.next_path_id += 1;
                 self.paths.push(path.clone());
             }
             Primitive::Underline(underline) => {
@@ -264,8 +268,8 @@ impl Scene {
 
     pub(crate) fn retain_path_scene(&mut self) {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-        self.retained_path_scene_id =
-            (!self.animated_paths.is_empty()).then(|| NEXT_ID.fetch_add(1, Ordering::Relaxed));
+        self.retained_path_scene_id = (self.animated_paths.len() == 1 && self.next_path_id == 1)
+            .then(|| NEXT_ID.fetch_add(1, Ordering::Relaxed));
     }
 
     // OxideTerm: reserve the mask's full extent so moving paths stay below later text/overlays.
@@ -276,30 +280,31 @@ impl Scene {
     ) -> bool {
         let transforms = self.scale_stack.clone();
         let order_bounds = scale_bounds_with_stack(path.content_mask.bounds, &transforms);
-        let order = self.primitive_bounds.insert(order_bounds);
-        // The replay operation owns this reservation; recording layer operations here
-        // would add another nested layer on every cached replay.
-        self.layer_stack
-            .push(self.layer_stack.last().copied().unwrap_or(order));
-        let operation = self.paint_operations.len();
-        let path_id = PathId(self.paths.len());
-        self.insert_primitive(path);
-        self.layer_stack.pop();
-        let Some(PaintOperation::Primitive(Primitive::Path(path))) =
-            self.paint_operations.get(operation)
-        else {
+        if order_bounds.is_empty() {
             return false;
+        }
+        // Split all enclosing layers here. Reusing their order after this path
+        // would sort later quads before it, even after popping a nested layer.
+        let order = if self.layer_stack.is_empty() {
+            self.primitive_bounds.insert(order_bounds)
+        } else {
+            self.layer_stack.fill(None);
+            self.primitive_bounds.insert_above_all(order_bounds)
         };
-        self.paint_operations[operation] = PaintOperation::AnimatedPath {
+        let slot = AnimatedPathSlot {
             animation,
-            path: path.clone(),
-        };
-        self.animated_paths.push(AnimatedPathSlot {
-            animation,
-            path_id,
-            operation,
+            path_id: PathId(self.next_path_id),
+            order,
+            operation: self.paint_operations.len(),
             transforms,
-        });
+        };
+        self.next_path_id += 1;
+        if let Some(visible) = slot.visible_path(&path) {
+            self.paths.push(visible);
+        }
+        self.paint_operations
+            .push(PaintOperation::AnimatedPath { animation, path });
+        self.animated_paths.push(slot);
         true
     }
 
@@ -318,20 +323,22 @@ impl Scene {
             unreachable!("animated paths keep their replay operation");
         };
         *previous = path;
-        let mut primitive = Primitive::Path(previous.clone());
-        apply_scale_to_primitive(&mut primitive, &slot.transforms);
-        let Primitive::Path(mut path) = primitive else {
-            unreachable!();
-        };
-        // Scene::finish sorts by draw order, so a path ID is not a vector index.
-        let painted = self
-            .paths
-            .iter_mut()
-            .find(|path| path.id == slot.path_id)
-            .unwrap();
-        path.id = painted.id;
-        path.order = painted.order;
-        *painted = path;
+        // Only the visible batch changes when crossing the clip edge. A returning
+        // path must rejoin the already sorted scene at its original order.
+        let painted = self.paths.iter().position(|path| path.id == slot.path_id);
+        match (painted, slot.visible_path(previous)) {
+            (Some(i), Some(path)) => self.paths[i] = path,
+            (Some(i), None) => {
+                self.paths.remove(i);
+            }
+            (None, Some(path)) => {
+                let i = self
+                    .paths
+                    .partition_point(|other| other.order <= slot.order);
+                self.paths.insert(i, path);
+            }
+            (None, None) => {}
+        }
     }
 
     /// Expands a cached glyph batch into sprites while retaining one replay operation.
@@ -363,7 +370,7 @@ impl Scene {
         enhance_glyph_edges: GlyphEdgeEnhancement,
         color_override: Option<SceneHsla>,
     ) {
-        let layer_order = self.layer_stack.last().copied();
+        let layer_order = self.layer_stack.last().copied().flatten();
         let effective_mask = scale_content_mask(content_mask, &self.scale_stack);
         let fully_visible = batch.bounds().is_some_and(|bounds| {
             let bounds = scale_bounds_with_stack(bounds + origin, &self.scale_stack);
@@ -633,8 +640,25 @@ pub(crate) enum PaintOperation {
 pub(crate) struct AnimatedPathSlot {
     pub animation: crate::AnimatedPathId,
     path_id: PathId,
+    order: DrawOrder,
     operation: usize,
     transforms: Vec<(f32, Point<ScaledPixels>)>,
+}
+
+impl AnimatedPathSlot {
+    fn visible_path(&self, path: &Path<ScaledPixels>) -> Option<Path<ScaledPixels>> {
+        let mut primitive = Primitive::Path(path.clone());
+        apply_scale_to_primitive(&mut primitive, &self.transforms);
+        let Primitive::Path(mut path) = primitive else {
+            unreachable!()
+        };
+        if path.clipped_bounds().is_empty() || path.vertices.is_empty() {
+            return None;
+        }
+        path.id = self.path_id;
+        path.order = self.order;
+        Some(path)
+    }
 }
 
 #[inline]
