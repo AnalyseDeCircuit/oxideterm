@@ -66,6 +66,20 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn set_host_tool_container_sampling_interval(
+        &mut self,
+        secs: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let secs = oxideterm_connection_monitor::container::clamp_interval_secs(secs);
+        // edit_settings reapplies HostToolsSettings through the lifecycle, which
+        // restarts the sampler because its ResourceSamplingConfig changed.
+        self.edit_settings(
+            move |settings| settings.host_tools.container_sampling_interval_secs = secs,
+            cx,
+        );
+    }
+
     pub(in crate::workspace) fn handle_host_tools_key(
         &mut self,
         route: HostToolsKeyRoute,

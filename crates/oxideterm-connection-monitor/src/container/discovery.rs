@@ -26,6 +26,17 @@ pub struct ContainerDiscovery {
     pub error: Option<ContainerDiscoveryError>,
 }
 
+impl ContainerDiscovery {
+    /// Keep remote CLI stderr out of the shared background inventory.
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn unavailable_summary(&self) -> String {
+        match self.unavailable.first() {
+            Some(first) => format!("{}: engine unavailable", first.engine.program()),
+            None => "No container engine was found".to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ContainerDiscoveryError {
     /// The POSIX probe never ran because the Windows host has no Bash to run

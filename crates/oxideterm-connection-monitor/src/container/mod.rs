@@ -18,6 +18,8 @@ mod model;
 mod parse;
 pub(crate) mod quote;
 mod registries;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod sampler;
 mod snapshot;
 mod stats;
 mod terminal;
@@ -50,7 +52,15 @@ pub use quote::{DEFAULT_REGISTRY, normalized_registry, qualified_image_reference
 pub use registries::{
     ContainerRegistry, ContainerRegistrySource, parse_registries, registries_command,
 };
-pub use snapshot::snapshot_command;
+mod sampling;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use sampler::start_container_sampling_on;
+pub use sampling::{
+    CONTAINER_SAMPLING_INTERVAL_MAX_SECS, CONTAINER_SAMPLING_INTERVAL_MIN_SECS,
+    CONTAINER_SAMPLING_INTERVALS, ContainerEngineSnapshot, ContainerSamplingSnapshot,
+    DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS, clamp_interval, clamp_interval_secs,
+};
+pub use snapshot::{containers_command, snapshot_command};
 pub use stats::{ContainerStat, parse_stats, stats_command};
 pub use terminal::{ContainerTerminalOp, terminal_command};
 pub use transport::{ContainerTransport, ContainerTransportKind};

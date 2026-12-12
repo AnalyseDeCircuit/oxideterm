@@ -111,7 +111,7 @@ pub(crate) fn extended_application_tool_definitions() -> Vec<AiToolDefinition> {
                         "required": ["kind", "id"],
                         "additionalProperties": false
                     },
-                    "resource": { "type": "string", "enum": ["overview", "processes", "docker", "services", "tmux", "ports", "filesystems", "packages", "schedules", "logs"] },
+                    "resource": { "type": "string", "enum": ["overview", "processes", "docker", "containers", "services", "tmux", "ports", "filesystems", "packages", "schedules", "logs"] },
                     "refresh": { "type": "boolean" }
                 },
                 "required": ["resource"],

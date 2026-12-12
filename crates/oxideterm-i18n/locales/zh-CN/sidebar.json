@@ -280,6 +280,10 @@
       }
     },
     "host_container": {
+      "sampling": {
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "容器列表每 {{seconds}} 秒刷新一次，点击切换间隔。"
+      },
       "engines": {
         "docker": "Docker",
         "nerdctl": "nerdctl",

@@ -15,14 +15,29 @@ use crate::container::instance::ContainerInstance;
 pub fn snapshot_command(os_type: &str, instance: &ContainerInstance) -> Result<String, String> {
     let prefix = instance.cli_prefix()?;
     let posix = posix_snapshot(instance, &prefix);
-    Ok(match os_type {
+    Ok(wrap_for_host(os_type, &posix))
+}
+
+/// Background sampling only needs the container list: it runs on a short
+/// cadence, so pulling images, volumes, networks and pods every tick would
+/// multiply remote I/O for data the panel already fetches on demand.
+pub fn containers_command(os_type: &str, instance: &ContainerInstance) -> Result<String, String> {
+    let prefix = instance.cli_prefix()?;
+    let mut script = String::new();
+    script.push_str(&container_section(instance, &prefix));
+    script.push_str("echo '===CONTAINER_END==='");
+    Ok(wrap_for_host(os_type, &script))
+}
+
+fn wrap_for_host(os_type: &str, posix: &str) -> String {
+    match os_type {
         "Windows" | "windows" => crate::container::windows::posix_via_bash(
-            &posix,
+            posix,
             "CONTAINER",
             "Git Bash (bash.exe) not found",
         ),
-        _ => crate::shell::posix_shell_command(&posix),
-    })
+        _ => crate::shell::posix_shell_command(posix),
+    }
 }
 
 /// Records stay one-per-line on every engine: Docker and `nerdctl` project
@@ -31,26 +46,8 @@ pub fn snapshot_command(os_type: &str, instance: &ContainerInstance) -> Result<S
 /// reader, but they are never the projection here because their pretty-printed
 /// lines cannot be capped without cutting a record.
 fn posix_snapshot(instance: &ContainerInstance, prefix: &str) -> String {
-    let program = instance.engine.program();
+    let mut script = container_section(instance, prefix);
     let pods = instance.engine.supports_pods();
-    let mut script = String::new();
-    script.push_str("echo '===CONTAINER==='; ");
-    // One compact object per line keeps the 500-row cap from cutting a record;
-    // Podman adds status, ports and the running age because its `{{json .}}`
-    // leaves them empty.
-    script.push_str(&format!(
-        "if command -v {program} >/dev/null 2>&1; then \
-         oxide_ctr=$({prefix} ps -a --no-trunc {} 2>/dev/null); oxide_ctr_rc=$?; \
-         if [ \"$oxide_ctr_rc\" -eq 0 ]; then \
-         printf '%s\\n' \"$oxide_ctr\" | head -n 500 | awk '{{print \"CTR\\t\" $0}}'; ",
-        row_format(instance),
-    ));
-    if !instance.engine.supports_pods() {
-        // Docker's `ps` context has no host PID; one batched `inspect` maps the
-        // listed ids. It is best effort: a CLI without `inspect --format`
-        // leaves the rows without a PID instead of failing the whole snapshot.
-        script.push_str(&pid_section(prefix));
-    }
     // Every list reports its own exit code, so a failed inventory is surfaced
     // as an error instead of being piped through `awk` as an empty one.
     script.push_str(&list_section(
@@ -87,13 +84,37 @@ fn posix_snapshot(instance: &ContainerInstance, prefix: &str) -> String {
             "pods",
         ));
     }
+    script.push_str("echo '===CONTAINER_END==='");
+    script
+}
+
+/// The container section shared by the full snapshot and the sampling command.
+fn container_section(instance: &ContainerInstance, prefix: &str) -> String {
+    let program = instance.engine.program();
+    let mut script = String::new();
+    script.push_str("echo '===CONTAINER==='; ");
+    // One compact object per line keeps the 500-row cap from cutting a record;
+    // Podman adds status, ports and the running age because its `{{json .}}`
+    // leaves them empty.
+    script.push_str(&format!(
+        "if command -v {program} >/dev/null 2>&1; then \
+         oxide_ctr=$({prefix} ps -a --no-trunc {} 2>/dev/null); oxide_ctr_rc=$?; \
+         if [ \"$oxide_ctr_rc\" -eq 0 ]; then \
+         printf '%s\\n' \"$oxide_ctr\" | head -n 500 | awk '{{print \"CTR\\t\" $0}}'; ",
+        row_format(instance),
+    ));
+    if !instance.engine.supports_pods() {
+        // Docker's `ps` context has no host PID; one batched `inspect` maps the
+        // listed ids. It is best effort: a CLI without `inspect --format`
+        // leaves the rows without a PID instead of failing the whole snapshot.
+        script.push_str(&pid_section(prefix));
+    }
     script.push_str(
         "else printf 'ERR\\t%s\\n' \"$(printf '%s' \"$oxide_ctr\" | head -n 1 | tr '\\t' ' ')\"; fi; ",
     );
     script.push_str(&format!(
         "else printf 'UNAVAILABLE\\t%s\\n' '{program} CLI not found'; fi; "
     ));
-    script.push_str("echo '===CONTAINER_END==='");
     script
 }
 

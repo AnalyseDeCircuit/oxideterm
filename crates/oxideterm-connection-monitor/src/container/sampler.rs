@@ -1,0 +1,877 @@
+// Copyright (C) 2026 jaime.su
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Background container inventory sampling.
+//!
+//! The shared profiler shell cannot include container discovery: one shell
+//! command is built once per tick, while an engine inventory depends on a
+//! discovery step that must run first and on the number of engines that
+//! answered. This task therefore owns a second shell for the same connection:
+//! it discovers engines, samples one container list per engine, and stores the
+//! aggregate next to the profiler metrics. Nothing here touches the Docker
+//! projection, so MCP, plugins and AI keep reading the same contracts.
+
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+use crate::container::{
+    Container, ContainerDiscovery, ContainerInstance, ContainerStatus, containers_command,
+    discovery_command, parse_discovery, parse_snapshot,
+    sampling::{ContainerEngineSnapshot, ContainerSamplingSnapshot, clamp_interval},
+};
+use crate::profiler::{
+    ProfilerRegistry, RESOURCE_CHANNEL_OPEN_TIMEOUT, RESOURCE_MAX_OUTPUT_SIZE, ResourceSampleError,
+    ResourceSampleShell, ResourceSampler, shell_init_command,
+};
+
+const CONTAINER_DISCOVERY_END_MARKER: &str = "===CONTAINER_DISCOVER_END===";
+const CONTAINER_END_MARKER: &str = "===CONTAINER_END===";
+/// A discovery run probes every engine with its own deadline, so it needs more
+/// room than a single inventory command.
+const CONTAINER_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(60);
+const CONTAINER_SAMPLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Engines do not change between ticks; re-discovering every fourth tick keeps
+/// a daemon that starts after the connection is picked up without paying the
+/// probe cost on every sample.
+const DISCOVERY_EVERY_TICKS: u32 = 4;
+/// A host without any container engine must not keep an extra SSH channel open
+/// forever. Release the shell after discovery and re-probe on this TTL, or
+/// immediately when the panel asks for a refresh.
+const NO_ENGINE_REPROBE: Duration = Duration::from_secs(300);
+/// A failed shell open retries instead of ending the task; the profiler entry
+/// stays alive so the panel can still request a refresh.
+const OPEN_RETRY: Duration = Duration::from_secs(15);
+/// The profiler stretches its cadence in the background; container inventory
+/// follows the same multiplier so a 5s interval does not keep probing remotely.
+const BACKGROUND_INTERVAL_MULTIPLIER: u32 = 3;
+/// Closing a shell can itself hang on a wedged channel; the sampler must not
+/// wait forever for a clean close.
+const SHELL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Owner of the sampling task. Dropping it stops the loop, cancels an in-flight
+/// remote command, and closes the shell.
+pub struct ContainerSamplingTask {
+    stop_tx: Option<oneshot::Sender<()>>,
+    _task: JoinHandle<()>,
+}
+
+impl Drop for ContainerSamplingTask {
+    fn drop(&mut self) {
+        if let Some(stop_tx) = self.stop_tx.take() {
+            let _ = stop_tx.send(());
+        }
+    }
+}
+
+/// Start sampling on the runtime that is already running this connection's
+/// profiler. The caller stores the returned handle; dropping it stops sampling.
+#[allow(clippy::too_many_arguments)]
+pub fn start_container_sampling_on(
+    connection_id: String,
+    sampler: Arc<dyn ResourceSampler>,
+    os_type: String,
+    interval_secs: u64,
+    registry: ProfilerRegistry,
+    update_tx: Option<mpsc::Sender<()>>,
+    refresh: Arc<Notify>,
+    generation: u64,
+) -> ContainerSamplingTask {
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let task = tokio::spawn(run_sampling(
+        connection_id,
+        sampler,
+        os_type,
+        clamp_interval(interval_secs),
+        registry,
+        update_tx,
+        refresh,
+        generation,
+        stop_rx,
+    ));
+    ContainerSamplingTask {
+        stop_tx: Some(stop_tx),
+        _task: task,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_sampling(
+    connection_id: String,
+    sampler: Arc<dyn ResourceSampler>,
+    os_type: String,
+    interval: Duration,
+    registry: ProfilerRegistry,
+    update_tx: Option<mpsc::Sender<()>>,
+    refresh: Arc<Notify>,
+    generation: u64,
+    mut stop_rx: oneshot::Receiver<()>,
+) {
+    let mut shell: Option<Box<dyn ResourceSampleShell>> = None;
+    let mut known: Vec<ContainerInstance> = Vec::new();
+    let mut ticks_since_discovery: u32 = 0;
+    let mut force_discovery = true;
+
+    'run: loop {
+        if shell.is_none() {
+            match open_shell_cancellable(sampler.as_ref(), &os_type, &mut stop_rx).await {
+                Ok(opened) => {
+                    shell = Some(opened);
+                    force_discovery = true;
+                    ticks_since_discovery = 0;
+                }
+                Err(OpenFailure::Stopped) => break 'run,
+                Err(OpenFailure::Failed(error)) => {
+                    record(
+                        &registry,
+                        &update_tx,
+                        &connection_id,
+                        generation,
+                        ContainerSamplingSnapshot::unavailable(
+                            now_ms(),
+                            ContainerStatus::Unavailable {
+                                detail: Some(error.clone()),
+                            },
+                        ),
+                    );
+                    tracing::debug!(
+                        connection_id,
+                        error,
+                        "container sampling shell unavailable; retrying"
+                    );
+                    if !wait_for_reopen(&refresh, &mut stop_rx, OPEN_RETRY).await {
+                        break 'run;
+                    }
+                    force_discovery = true;
+                    ticks_since_discovery = 0;
+                    continue;
+                }
+            }
+        }
+
+        let discovery_due = force_discovery || ticks_since_discovery >= DISCOVERY_EVERY_TICKS;
+        if discovery_due {
+            let result = {
+                let shell_ref = shell.as_mut().expect("shell opened above");
+                discover_cancellable(shell_ref, &os_type, &mut stop_rx).await
+            };
+            let discovery = match result {
+                None => break 'run,
+                Some(Err(error)) => {
+                    if !error.channel_reusable() {
+                        release_shell(&mut shell).await;
+                    }
+                    Err(error.to_string())
+                }
+                Some(Ok(discovery)) => match &discovery.error {
+                    Some(error) => Err(error.message().to_string()),
+                    None => Ok(discovery),
+                },
+            };
+            match discovery {
+                Err(message) => {
+                    record(
+                        &registry,
+                        &update_tx,
+                        &connection_id,
+                        generation,
+                        ContainerSamplingSnapshot::unavailable(
+                            now_ms(),
+                            ContainerStatus::Error { message },
+                        ),
+                    );
+                    // Keep known instances for a retry on a still-usable channel.
+                    ticks_since_discovery = DISCOVERY_EVERY_TICKS;
+                }
+                Ok(discovery) if discovery.instances.is_empty() => {
+                    known.clear();
+                    let detail = discovery.unavailable_summary();
+                    record(
+                        &registry,
+                        &update_tx,
+                        &connection_id,
+                        generation,
+                        ContainerSamplingSnapshot::unavailable(
+                            now_ms(),
+                            ContainerStatus::Unavailable {
+                                detail: Some(detail),
+                            },
+                        ),
+                    );
+                    // Release the second SSH channel until the TTL, a panel
+                    // refresh, or a foreground wake asks for a re-probe.
+                    release_shell(&mut shell).await;
+                    if !wait_for_reopen(&refresh, &mut stop_rx, NO_ENGINE_REPROBE).await {
+                        break 'run;
+                    }
+                    force_discovery = true;
+                    ticks_since_discovery = 0;
+                    continue;
+                }
+                Ok(discovery) => {
+                    known = discovery.instances;
+                    force_discovery = false;
+                    ticks_since_discovery = 0;
+                }
+            }
+        }
+
+        if shell.is_some() && !known.is_empty() {
+            let mut engines = Vec::with_capacity(known.len());
+            for instance in &known {
+                let sampled = {
+                    let shell_ref = shell.as_mut().expect("shell opened above");
+                    sample_engine_cancellable(shell_ref, &os_type, instance, &mut stop_rx).await
+                };
+                let (status, containers) = match sampled {
+                    None => break 'run,
+                    Some(Ok(sample)) => sample,
+                    Some(Err(error)) => {
+                        if !error.channel_reusable() {
+                            release_shell(&mut shell).await;
+                        }
+                        let status = ContainerStatus::Error {
+                            message: error.to_string(),
+                        };
+                        (status, Vec::new())
+                    }
+                };
+                engines.push(ContainerEngineSnapshot {
+                    instance: instance.clone(),
+                    status,
+                    containers,
+                });
+                if shell.is_none() {
+                    break;
+                }
+            }
+            let snapshot = aggregate(now_ms(), engines);
+            if !record(&registry, &update_tx, &connection_id, generation, snapshot) {
+                // The entry is gone or belongs to a restarted profiler.
+                break 'run;
+            }
+        }
+
+        if shell.is_none() {
+            if !wait_for_reopen(&refresh, &mut stop_rx, OPEN_RETRY).await {
+                break 'run;
+            }
+            continue;
+        }
+
+        ticks_since_discovery = ticks_since_discovery.saturating_add(1);
+        let wait = effective_interval(registry.background_throttled(), interval);
+        tokio::select! {
+            biased;
+            _ = &mut stop_rx => break 'run,
+            _ = refresh.notified() => {
+                force_discovery = true;
+                ticks_since_discovery = 0;
+            }
+            _ = tokio::time::sleep(wait) => {}
+        }
+    }
+
+    release_shell(&mut shell).await;
+    tracing::debug!(connection_id, "container sampling stopped");
+}
+
+fn effective_interval(throttled: bool, interval: Duration) -> Duration {
+    if throttled {
+        interval.saturating_mul(BACKGROUND_INTERVAL_MULTIPLIER)
+    } else {
+        interval
+    }
+}
+
+/// Wait for a re-probe trigger. Returns false when the profiler stopped first.
+async fn wait_for_reopen(
+    refresh: &Notify,
+    stop_rx: &mut oneshot::Receiver<()>,
+    ttl: Duration,
+) -> bool {
+    tokio::select! {
+        biased;
+        _ = &mut *stop_rx => false,
+        _ = refresh.notified() => true,
+        _ = tokio::time::sleep(ttl) => true,
+    }
+}
+
+enum OpenFailure {
+    Stopped,
+    Failed(String),
+}
+
+async fn open_shell_cancellable(
+    sampler: &dyn ResourceSampler,
+    os_type: &str,
+    stop_rx: &mut oneshot::Receiver<()>,
+) -> Result<Box<dyn ResourceSampleShell>, OpenFailure> {
+    tokio::select! {
+        biased;
+        _ = &mut *stop_rx => Err(OpenFailure::Stopped),
+        opened = open_shell(sampler, os_type) => opened.map_err(OpenFailure::Failed),
+    }
+}
+
+async fn open_shell(
+    sampler: &dyn ResourceSampler,
+    os_type: &str,
+) -> Result<Box<dyn ResourceSampleShell>, String> {
+    sampler
+        .open_shell(shell_init_command(os_type), RESOURCE_CHANNEL_OPEN_TIMEOUT)
+        .await
+}
+
+async fn discover_cancellable(
+    shell: &mut Box<dyn ResourceSampleShell>,
+    os_type: &str,
+    stop_rx: &mut oneshot::Receiver<()>,
+) -> Option<Result<ContainerDiscovery, ResourceSampleError>> {
+    tokio::select! {
+        biased;
+        _ = &mut *stop_rx => None,
+        result = discover(shell, os_type) => Some(result),
+    }
+}
+
+async fn sample_engine_cancellable(
+    shell: &mut Box<dyn ResourceSampleShell>,
+    os_type: &str,
+    instance: &ContainerInstance,
+    stop_rx: &mut oneshot::Receiver<()>,
+) -> Option<Result<(ContainerStatus, Vec<Container>), ResourceSampleError>> {
+    tokio::select! {
+        biased;
+        _ = &mut *stop_rx => None,
+        result = sample_engine(shell, os_type, instance) => Some(result),
+    }
+}
+
+async fn discover(
+    shell: &mut Box<dyn ResourceSampleShell>,
+    os_type: &str,
+) -> Result<ContainerDiscovery, ResourceSampleError> {
+    let command = submit_line(&discovery_command(os_type));
+    let output = shell
+        .sample_until(
+            &command,
+            CONTAINER_DISCOVERY_END_MARKER,
+            CONTAINER_DISCOVERY_TIMEOUT,
+            RESOURCE_MAX_OUTPUT_SIZE,
+        )
+        .await?;
+    Ok(parse_discovery(&output))
+}
+
+async fn sample_engine(
+    shell: &mut Box<dyn ResourceSampleShell>,
+    os_type: &str,
+    instance: &ContainerInstance,
+) -> Result<(ContainerStatus, Vec<Container>), ResourceSampleError> {
+    let command = match containers_command(os_type, instance) {
+        Ok(command) => submit_line(&command),
+        Err(message) => {
+            return Ok((ContainerStatus::Error { message }, Vec::new()));
+        }
+    };
+    let output = shell
+        .sample_until(
+            &command,
+            CONTAINER_END_MARKER,
+            CONTAINER_SAMPLE_TIMEOUT,
+            RESOURCE_MAX_OUTPUT_SIZE,
+        )
+        .await?;
+    let snapshot = parse_snapshot(&output);
+    Ok((snapshot.status, snapshot.containers))
+}
+
+/// The persistent shell echoes input rather than executing an unterminated
+/// line, so every command must end with a newline.
+fn submit_line(command: &str) -> String {
+    if command.ends_with('\n') {
+        command.to_string()
+    } else {
+        format!("{command}\n")
+    }
+}
+
+/// Close and drop the shell. `take()` removes it from the loop first so a
+/// later failure can never leave a half-closed channel in the sampler.
+async fn release_shell(shell: &mut Option<Box<dyn ResourceSampleShell>>) {
+    if let Some(mut opened) = shell.take() {
+        let _ = tokio::time::timeout(SHELL_CLOSE_TIMEOUT, opened.close()).await;
+    }
+}
+
+/// Aggregate status keeps the panel honest: one healthy engine makes the
+/// snapshot available, while an all-failed sample stays an error.
+fn aggregate(
+    sampled_at_ms: u64,
+    engines: Vec<ContainerEngineSnapshot>,
+) -> ContainerSamplingSnapshot {
+    let status = engines
+        .iter()
+        .find(|engine| matches!(engine.status, ContainerStatus::Available))
+        .map(|engine| engine.status.clone())
+        .or_else(|| {
+            engines.iter().find_map(|engine| match &engine.status {
+                ContainerStatus::Unavailable { .. } => Some(engine.status.clone()),
+                _ => None,
+            })
+        })
+        .or_else(|| engines.first().map(|engine| engine.status.clone()))
+        .unwrap_or_else(|| ContainerStatus::Unavailable { detail: None });
+    ContainerSamplingSnapshot {
+        sampled_at_ms,
+        status,
+        engines,
+        error: None,
+    }
+}
+
+fn record(
+    registry: &ProfilerRegistry,
+    update_tx: &Option<mpsc::Sender<()>>,
+    connection_id: &str,
+    generation: u64,
+    snapshot: ContainerSamplingSnapshot,
+) -> bool {
+    let stored = registry.record_containers(connection_id, generation, snapshot);
+    if stored {
+        if let Some(update_tx) = update_tx {
+            let _ = update_tx.try_send(());
+        }
+    }
+    stored
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn interval_is_clamped_to_the_offered_values() {
+        assert_eq!(clamp_interval(1), Duration::from_secs(5));
+        assert_eq!(clamp_interval(15), Duration::from_secs(15));
+        assert_eq!(clamp_interval(600), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn background_throttling_stretches_the_interval() {
+        assert_eq!(
+            effective_interval(false, Duration::from_secs(5)),
+            Duration::from_secs(5)
+        );
+        assert_eq!(
+            effective_interval(true, Duration::from_secs(5)),
+            Duration::from_secs(15)
+        );
+    }
+
+    #[test]
+    fn aggregate_prefers_an_available_engine() {
+        let docker = ContainerInstance::new(
+            crate::container::ContainerEngine::Docker,
+            crate::container::ContainerTransport::Cli,
+            Some("28.0.1"),
+        );
+        let podman = ContainerInstance::new(
+            crate::container::ContainerEngine::Podman,
+            crate::container::ContainerTransport::Cli,
+            Some("5.0.0"),
+        );
+        let snapshot = aggregate(
+            42,
+            vec![
+                ContainerEngineSnapshot {
+                    instance: docker,
+                    status: ContainerStatus::Error {
+                        message: "daemon down".into(),
+                    },
+                    containers: Vec::new(),
+                },
+                ContainerEngineSnapshot {
+                    instance: podman,
+                    status: ContainerStatus::Available,
+                    containers: vec![Container {
+                        id: "abc".into(),
+                        name: "web".into(),
+                        image: "nginx".into(),
+                        state: "running".into(),
+                        status: "Up".into(),
+                        ports: None,
+                        created: None,
+                        pid: None,
+                    }],
+                },
+            ],
+        );
+        assert_eq!(snapshot.sampled_at_ms, 42);
+        assert!(matches!(snapshot.status, ContainerStatus::Available));
+        assert_eq!(snapshot.engines.len(), 2);
+        assert_eq!(snapshot.engines[1].containers.len(), 1);
+    }
+
+    #[test]
+    fn stale_generation_cannot_overwrite_a_new_entry() {
+        let registry = ProfilerRegistry::new();
+        assert!(registry.start("conn"));
+        let snapshot = ContainerSamplingSnapshot::unavailable(
+            1,
+            ContainerStatus::Unavailable { detail: None },
+        );
+        assert!(!registry.record_containers("conn", 9, snapshot.clone()));
+        assert!(registry.record_containers("conn", 0, snapshot));
+    }
+
+    #[derive(Clone, Copy)]
+    enum Script {
+        Empty,
+        ReusableLimit,
+        BrokenDiscovery,
+        BrokenInventory,
+        Healthy,
+    }
+
+    struct ScriptedShell {
+        closes: Arc<AtomicUsize>,
+        sample_delay: Option<Duration>,
+        script: Script,
+    }
+
+    impl ResourceSampleShell for ScriptedShell {
+        fn sample_until<'a>(
+            &'a mut self,
+            _command: &'a str,
+            end_marker: &'a str,
+            _timeout: Duration,
+            _max_output_size: usize,
+        ) -> crate::profiler::ResourceSamplerFuture<
+            'a,
+            Result<String, crate::profiler::ResourceSampleError>,
+        > {
+            let delay = self.sample_delay;
+            let script = self.script;
+            Box::pin(async move {
+                if let Some(delay) = delay {
+                    tokio::time::sleep(delay).await;
+                }
+                match (script, end_marker) {
+                    // Only inventory updates should wake the lifecycle test.
+                    (_, crate::profiler::RESOURCE_END_MARKER) => std::future::pending().await,
+                    (Script::Empty, _) => Ok(String::new()),
+                    (Script::ReusableLimit, _) => Err(ResourceSampleError::OutputLimit {
+                        channel_reusable: true,
+                    }),
+                    (Script::BrokenDiscovery, CONTAINER_DISCOVERY_END_MARKER) => {
+                        Err(ResourceSampleError::Failed("channel closed".into()))
+                    }
+                    (Script::BrokenInventory, CONTAINER_END_MARKER) => {
+                        Err(ResourceSampleError::OutputLimit {
+                            channel_reusable: false,
+                        })
+                    }
+                    (_, CONTAINER_DISCOVERY_END_MARKER) => Ok(concat!(
+                        "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n",
+                        "===CONTAINER_DISCOVER_END==="
+                    ).into()),
+                    (_, CONTAINER_END_MARKER) => Ok(concat!(
+                        "===CONTAINER===\n",
+                        "CTR\t{\"ID\":\"abc123\",\"Names\":\"web\",\"Image\":\"nginx\",\"State\":\"running\"}\n",
+                        "===CONTAINER_END==="
+                    ).into()),
+                    _ => panic!("unexpected marker: {end_marker}"),
+                }
+            })
+        }
+
+        fn close<'a>(
+            &'a mut self,
+        ) -> crate::profiler::ResourceSamplerFuture<'a, Result<(), String>> {
+            self.closes.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    struct ScriptedSampler {
+        opens: Arc<AtomicUsize>,
+        closes: Arc<AtomicUsize>,
+        sample_delay: Option<Duration>,
+        script: Script,
+    }
+
+    impl ResourceSampler for ScriptedSampler {
+        fn open_shell<'a>(
+            &'a self,
+            _init_command: &'a str,
+            _timeout: Duration,
+        ) -> crate::profiler::ResourceSamplerFuture<'a, Result<Box<dyn ResourceSampleShell>, String>>
+        {
+            let opened = self.opens.fetch_add(1, Ordering::SeqCst);
+            let closes = self.closes.clone();
+            let sample_delay = self.sample_delay;
+            let script = match self.script {
+                Script::BrokenDiscovery | Script::BrokenInventory if opened > 0 => Script::Healthy,
+                script => script,
+            };
+            Box::pin(async move {
+                Ok(Box::new(ScriptedShell {
+                    closes,
+                    sample_delay,
+                    script,
+                }) as Box<dyn ResourceSampleShell>)
+            })
+        }
+    }
+
+    fn sampler_fixture(
+        opens: &Arc<AtomicUsize>,
+        closes: &Arc<AtomicUsize>,
+        sample_delay: Option<Duration>,
+        script: Script,
+    ) -> Arc<ScriptedSampler> {
+        Arc::new(ScriptedSampler {
+            opens: opens.clone(),
+            closes: closes.clone(),
+            sample_delay,
+            script,
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_engine_releases_the_shell_and_reprobes_after_ttl() {
+        let registry = ProfilerRegistry::new();
+        assert!(registry.start("conn"));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let refresh = Arc::new(Notify::new());
+        let sampler = sampler_fixture(&opens, &closes, None, Script::Empty);
+        let task = start_container_sampling_on(
+            "conn".into(),
+            sampler,
+            "Linux".into(),
+            15,
+            registry.clone(),
+            None,
+            refresh,
+            0,
+        );
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert_eq!(closes.load(Ordering::SeqCst), 1);
+        assert!(matches!(
+            registry
+                .container_snapshot("conn")
+                .map(|snapshot| snapshot.status),
+            Some(ContainerStatus::Unavailable { .. })
+        ));
+
+        tokio::time::sleep(NO_ENGINE_REPROBE + Duration::from_secs(1)).await;
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+
+        drop(task);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(closes.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refresh_reopens_without_waiting_for_the_ttl() {
+        let registry = ProfilerRegistry::new();
+        assert!(registry.start("conn"));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let refresh = Arc::new(Notify::new());
+        let sampler = sampler_fixture(&opens, &closes, None, Script::Empty);
+        let task = start_container_sampling_on(
+            "conn".into(),
+            sampler,
+            "Linux".into(),
+            15,
+            registry,
+            None,
+            refresh.clone(),
+            0,
+        );
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        refresh.notify_one();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+
+        drop(task);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn broken_channels_are_replaced_before_retrying_inventory() {
+        for script in [Script::BrokenDiscovery, Script::BrokenInventory] {
+            let registry = ProfilerRegistry::new();
+            assert!(registry.start("conn"));
+            let opens = Arc::new(AtomicUsize::new(0));
+            let closes = Arc::new(AtomicUsize::new(0));
+            let refresh = Arc::new(Notify::new());
+            let (tx, mut updates) = mpsc::channel(2);
+            let _task = start_container_sampling_on(
+                "conn".into(),
+                sampler_fixture(&opens, &closes, None, script),
+                "Linux".into(),
+                60,
+                registry.clone(),
+                Some(tx),
+                refresh.clone(),
+                0,
+            );
+
+            tokio::time::timeout(Duration::from_secs(1), updates.recv())
+                .await
+                .expect("channel failure must be reported")
+                .unwrap();
+            assert!(matches!(
+                registry.container_snapshot("conn").unwrap().status,
+                ContainerStatus::Error { .. }
+            ));
+            assert_eq!(closes.load(Ordering::SeqCst), 1);
+            refresh.notify_one();
+            tokio::time::timeout(Duration::from_secs(1), updates.recv())
+                .await
+                .expect("refresh must bypass the retry delay")
+                .unwrap();
+            assert_eq!(opens.load(Ordering::SeqCst), 2);
+            let snapshot = registry.container_snapshot("conn").unwrap();
+            assert_eq!(snapshot.status, ContainerStatus::Available);
+            assert_eq!(snapshot.engines[0].containers[0].name, "web");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn foreground_wakes_throttled_inventory_and_disabled_sampling_rejects_refresh() {
+        let registry = ProfilerRegistry::new();
+        registry.set_background_throttled(true);
+        let sampler = sampler_fixture(
+            &Arc::new(AtomicUsize::new(0)),
+            &Arc::new(AtomicUsize::new(0)),
+            None,
+            Script::Healthy,
+        );
+        let (tx, mut updates) = mpsc::channel(2);
+        let mut config = crate::profiler::ResourceSamplingConfig {
+            container_interval_secs: 15,
+            ..Default::default()
+        };
+        let start = |config| {
+            registry.start_with_sampler_on_config(
+                "conn",
+                sampler.clone(),
+                "Linux",
+                config,
+                Some(tx.clone()),
+                tokio::runtime::Handle::current(),
+            )
+        };
+        assert!(start(config));
+        tokio::time::timeout(Duration::from_secs(1), updates.recv())
+            .await
+            .expect("initial inventory must arrive")
+            .unwrap();
+        assert_eq!(
+            registry.container_snapshot("conn").unwrap().engines[0].containers[0].name,
+            "web"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_secs(16), updates.recv())
+                .await
+                .is_err()
+        );
+        registry.set_background_throttled(false);
+        tokio::time::timeout(Duration::from_secs(1), updates.recv())
+            .await
+            .expect("foreground must wake inventory before the 45s background deadline")
+            .unwrap();
+
+        config.containers = false;
+        assert!(start(config));
+        assert!(!registry.request_container_refresh("conn"));
+        registry.stop("conn");
+    }
+
+    #[tokio::test]
+    async fn dropping_the_handle_cancels_an_in_flight_sample() {
+        let registry = ProfilerRegistry::new();
+        assert!(registry.start("conn"));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let refresh = Arc::new(Notify::new());
+        let sampler = sampler_fixture(
+            &opens,
+            &closes,
+            Some(Duration::from_secs(60)),
+            Script::Empty,
+        );
+        let task = start_container_sampling_on(
+            "conn".into(),
+            sampler,
+            "Linux".into(),
+            15,
+            registry,
+            None,
+            refresh,
+            0,
+        );
+
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(task);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while closes.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("stopping must close the shell without waiting for the sample timeout");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reusable_discovery_limit_keeps_the_shell_for_a_retry() {
+        let registry = ProfilerRegistry::new();
+        assert!(registry.start("conn"));
+        let opens = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let refresh = Arc::new(Notify::new());
+        let sampler = sampler_fixture(&opens, &closes, None, Script::ReusableLimit);
+        let task = start_container_sampling_on(
+            "conn".into(),
+            sampler,
+            "Linux".into(),
+            15,
+            registry.clone(),
+            None,
+            refresh,
+            0,
+        );
+
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(opens.load(Ordering::SeqCst), 1);
+        assert_eq!(closes.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            registry
+                .container_snapshot("conn")
+                .map(|snapshot| snapshot.status),
+            Some(ContainerStatus::Error { .. })
+        ));
+
+        drop(task);
+    }
+}

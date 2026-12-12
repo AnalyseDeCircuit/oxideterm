@@ -180,6 +180,10 @@ impl WorkspaceApp {
             gpu: host_tools.monitor_enabled && host_tools.gpu_enabled,
             processes: host_tools.processes_enabled,
             docker: host_tools.docker_enabled,
+            // Inventory sampling shares the Docker setting; the panel power
+            // toggle writes `docker_enabled`.
+            containers: host_tools.docker_enabled,
+            container_interval_secs: host_tools.container_sampling_interval_secs,
         }
     }
 }

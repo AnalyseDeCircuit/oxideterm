@@ -230,6 +230,8 @@ fn host_tools_capture_command(
                 gpu: true,
                 processes: false,
                 docker: false,
+                containers: false,
+                container_interval_secs: oxideterm_connection_monitor::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
             },
         ),
         HostToolResource::Processes => build_sample_command_for(
@@ -239,6 +241,8 @@ fn host_tools_capture_command(
                 gpu: false,
                 processes: true,
                 docker: false,
+                containers: false,
+                container_interval_secs: oxideterm_connection_monitor::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
             },
         ),
         HostToolResource::Docker => build_sample_command_for(
@@ -248,6 +252,8 @@ fn host_tools_capture_command(
                 gpu: false,
                 processes: false,
                 docker: true,
+                containers: false,
+                container_interval_secs: oxideterm_connection_monitor::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
             },
         ),
         HostToolResource::Services => build_service_snapshot_command(os_type).command,

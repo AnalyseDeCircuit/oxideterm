@@ -280,6 +280,10 @@
       }
     },
     "host_container": {
+      "sampling": {
+        "interval": "{{seconds}}초",
+        "interval_tooltip": "컨테이너 목록을 {{seconds}}초마다 새로 고칩니다. 클릭하여 간격을 변경하세요."
+      },
       "engines": {
         "docker": "Docker",
         "nerdctl": "nerdctl",

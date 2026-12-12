@@ -738,21 +738,6 @@ impl Render for Monitor {
                     )
                 })
             }
-            ContextSidebarTool::Docker => {
-                let search = self.plain_ime(HostToolsTextInput::DockerSearch, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_docker_panel(
-                        search,
-                        false,
-                        width,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
             ContextSidebarTool::Container => {
                 let search = self.plain_ime(HostToolsTextInput::ContainerSearch, cx);
                 self.entity.update(cx, |s, cx| {

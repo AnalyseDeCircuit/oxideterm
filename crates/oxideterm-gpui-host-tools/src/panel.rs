@@ -144,22 +144,6 @@ impl HostToolsContextPanelView {
                     )
                 })
             }
-            Docker => {
-                let search = ime(DockerSearch, cx);
-                let terminal = has_terminal(cx, true);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_docker_panel(
-                        search,
-                        terminal,
-                        width,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        cx,
-                    )
-                })
-            }
             Container => {
                 let search = ime(ContainerSearch, cx);
                 self.host_tools.update(cx, |host, cx| {
@@ -301,11 +285,13 @@ pub fn render_host_tool_monitoring_toggle(
     settings: &oxideterm_settings::HostToolsSettings,
     tokens: &ThemeTokens,
 ) -> Option<AnyElement> {
-    // Container discovery has no persisted monitoring switch.
-    if tool == ContextSidebarTool::Container {
-        return None;
-    }
-    let enabled = tool.monitoring_enabled(settings);
+    // The unified Container panel remains usable with sampling paused; its
+    // power control reflects the Docker resource sampler instead.
+    let enabled = if tool == ContextSidebarTool::Container {
+        settings.docker_enabled
+    } else {
+        tool.monitoring_enabled(settings)
+    };
     let color = if enabled {
         MONITOR_EMERALD
     } else {
