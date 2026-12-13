@@ -6,7 +6,7 @@ Choose the entry point that owns the change: the native desktop binary, the CLI 
 
 ## Desktop And CLI
 
-Run commands from the repository root. [`rust-toolchain.toml`](../../rust-toolchain.toml) pins Rust 1.97.0 with `rustfmt` and `clippy`; install it through Rustup. The workspace [manifest](../../Cargo.toml) defaults to `oxideterm-gpui-app`. Use the explicit package and binary when launching so the command remains unambiguous:
+Run commands from the repository root. [`rust-toolchain.toml`](../../rust-toolchain.toml) pins Rust 1.100.1 with `rustfmt` and `clippy`; install it through Rustup. The workspace [manifest](../../Cargo.toml) defaults to `oxideterm-gpui-app`. Use the explicit package and binary when launching so the command remains unambiguous:
 
 ```sh
 cargo run -p oxideterm-gpui-app --bin oxideterm-native

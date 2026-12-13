@@ -6,7 +6,7 @@
 
 ## 桌面应用与 CLI
 
-在仓库根目录运行命令。[`rust-toolchain.toml`](../../../rust-toolchain.toml)锁定 Rust 1.97.0，并包含 `rustfmt` 和 `clippy`；使用 Rustup 安装。工作区[清单](../../../Cargo.toml)默认选中 `oxideterm-gpui-app`。启动时显式指定包和二进制，避免选错目标：
+在仓库根目录运行命令。[`rust-toolchain.toml`](../../../rust-toolchain.toml)锁定 Rust 1.100.1，并包含 `rustfmt` 和 `clippy`；使用 Rustup 安装。工作区[清单](../../../Cargo.toml)默认选中 `oxideterm-gpui-app`。启动时显式指定包和二进制，避免选错目标：
 
 ```sh
 cargo run -p oxideterm-gpui-app --bin oxideterm-native
