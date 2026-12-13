@@ -106,7 +106,6 @@ impl Render for PaintView {
                     // The outer layer represents the terminal row; decorated runs
                     // must preserve the reference painter's nested ordering.
                     window.paint_layer(
-                        Bounds::new(Point::default(), size(px(160.), px(80.))),
                         |window| {
                             if state.cached {
                                 state

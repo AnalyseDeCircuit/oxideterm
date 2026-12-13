@@ -68,7 +68,7 @@ jobs:
         run: cargo test -p gpui-pre-apple --features test-support stream_upload_completion --locked
       - name: Compile Windows native surface shaders
         if: steps.scope.outputs.rust == 'true' && runner.os == 'Windows'
-        run: cargo test -p gpui-pre-windows native_surface_shaders_compile_for_d3d11 --locked
+        run: cargo test -p gpui-pre-d3d11 native_surface_shaders_compile_for_d3d11 --locked
       - name: Check Linux GPU completion
         if: steps.scope.outputs.rust == 'true' && runner.os == 'Linux'
         run: cargo check -p gpui-pre-wgpu --locked

@@ -28,12 +28,23 @@ fn window_renderer_resumes_after_failed_swap_chain_recovery() -> Result<()> {
         )?;
         let result = (|| -> Result<()> {
             let devices = DirectXDevices::new()?;
-            let mut renderer = super::DirectXRenderer::new(hwnd, &devices, true)?;
+            let mut renderer = super::D3D11Renderer::new(
+                hwnd,
+                &devices,
+                true,
+                crate::FontRenderingParams {
+                    gamma_ratios: [0.; 4],
+                    grayscale_enhanced_contrast: 0.,
+                    subpixel_enhanced_contrast: 0.,
+                    is_bgr: false,
+                },
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )?;
             let replacement = DirectXDevices::new()?;
             // The real swap-chain constructor rejects a missing window.
             renderer.hwnd = HWND::default();
             assert!(renderer.handle_device_lost(&replacement).is_err());
-            renderer.resize(size(DevicePixels(48), DevicePixels(32)))?;
+            renderer.try_resize(size(DevicePixels(48), DevicePixels(32)))?;
             let scene = Scene::default();
             renderer.draw(&scene, WindowBackgroundAppearance::Opaque)?;
             renderer.hwnd = hwnd;
@@ -75,8 +86,19 @@ fn drawing_releases_completed_media_without_texture_uploads() -> Result<()> {
         )?;
         let result = (|| -> Result<()> {
             let devices = DirectXDevices::new()?;
-            let mut renderer = super::DirectXRenderer::new(hwnd, &devices, true)?;
-            renderer.resize(size(DevicePixels(64), DevicePixels(64)))?;
+            let mut renderer = super::D3D11Renderer::new(
+                hwnd,
+                &devices,
+                true,
+                crate::FontRenderingParams {
+                    gamma_ratios: [0.; 4],
+                    grayscale_enhanced_contrast: 0.,
+                    subpixel_enhanced_contrast: 0.,
+                    is_bgr: false,
+                },
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )?;
+            renderer.try_resize(size(DevicePixels(64), DevicePixels(64)))?;
             let resource = Arc::new([42u8; 16]);
             let retained = Arc::downgrade(&resource);
             let receipt = renderer.atlas.gpu_submission()?;
@@ -122,8 +144,19 @@ fn rounded_clip_preserves_pixels_and_parent_background() -> Result<()> {
         )?;
         let result = (|| -> Result<()> {
             let devices = DirectXDevices::new()?;
-            let mut renderer = super::DirectXRenderer::new(hwnd, &devices, true)?;
-            renderer.resize(size(DevicePixels(64), DevicePixels(64)))?;
+            let mut renderer = super::D3D11Renderer::new(
+                hwnd,
+                &devices,
+                true,
+                crate::FontRenderingParams {
+                    gamma_ratios: [0.; 4],
+                    grayscale_enhanced_contrast: 0.,
+                    subpixel_enhanced_contrast: 0.,
+                    is_bgr: false,
+                },
+                std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            )?;
+            renderer.try_resize(size(DevicePixels(64), DevicePixels(64)))?;
             let bounds = Bounds::new(
                 point(ScaledPixels(0.), ScaledPixels(0.)),
                 size(ScaledPixels(64.), ScaledPixels(64.)),

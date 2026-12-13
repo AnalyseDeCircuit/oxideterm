@@ -63,7 +63,11 @@ impl WgpuRendererCore {
                 .create_render_bundle_encoder(&wgpu::RenderBundleEncoderDescriptor {
                     label: Some("animated_path_scene"),
                     color_formats: &[Some(self.target_format)],
-                    depth_stencil: None,
+                    depth_stencil: Some(wgpu::RenderBundleDepthStencil {
+                        format: DEPTH_FORMAT,
+                        depth_read_only: false,
+                        stencil_read_only: true,
+                    }),
                     sample_count: 1,
                     multiview: None,
                 })
@@ -179,7 +183,7 @@ impl WgpuRendererCore {
                     label: Some("animated_path_frame"),
                 });
         if cached.backdrop_color != Some(clear_color) {
-            Self::execute_retained_bundle(
+            self.execute_retained_bundle(
                 &mut encoder,
                 &cached.backdrop,
                 clear_color,
@@ -187,7 +191,7 @@ impl WgpuRendererCore {
             );
             cached.backdrop_color = Some(clear_color);
         }
-        Self::execute_retained_bundle(
+        self.execute_retained_bundle(
             &mut encoder,
             frame_view,
             clear_color,
@@ -205,6 +209,7 @@ impl WgpuRendererCore {
     }
 
     fn execute_retained_bundle(
+        &self,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         clear: wgpu::Color,
@@ -212,6 +217,18 @@ impl WgpuRendererCore {
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("animated_path_pass"),
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &self
+                    .depth_texture
+                    .as_ref()
+                    .expect("retained frame depth")
+                    .view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0.),
+                    store: wgpu::StoreOp::Discard,
+                }),
+                stencil_ops: None,
+            }),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view,
                 resolve_target: None,
@@ -273,7 +290,8 @@ impl WgpuRendererCore {
                 Some(*texture_id),
             ),
             PrimitiveBatch::Paths(_) => unreachable!(),
-            PrimitiveBatch::Surfaces(_)
+            PrimitiveBatch::NativeViews(_)
+            | PrimitiveBatch::Surfaces(_)
             | PrimitiveBatch::BackdropFilters(_)
             | PrimitiveBatch::FilterBoundary(_) => {
                 unreachable!("filtered and external-surface scenes use the regular encoder")

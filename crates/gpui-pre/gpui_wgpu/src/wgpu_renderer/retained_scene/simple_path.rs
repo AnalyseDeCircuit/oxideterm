@@ -24,7 +24,8 @@ fn shared_edge_mask(vertices: &[[f32; 2]; 6]) -> Option<u32> {
 }
 
 fn coverage_vertices(
-    path: &Path<ScaledPixels>,
+    path: &gpui::PathPaint,
+    count: usize,
     vertices: &[[f32; 2]; 6],
     boundary_edges: u32,
 ) -> [[f32; 2]; 6] {
@@ -39,7 +40,6 @@ fn coverage_vertices(
         [right, top],
         [right, bottom],
     ];
-    let count = path.vertices.len();
     // Convex meshes can cover their AA fringe without shading the empty bounding rectangle.
     for edge_index in 0..count {
         if boundary_edges & (1 << edge_index) == 0 {
@@ -110,38 +110,64 @@ fn coverage_vertices(
     expanded
 }
 
-pub(in crate::wgpu_renderer) fn simple_path(path: &Path<ScaledPixels>) -> Option<GpuSimplePath> {
-    let gpui::BackgroundKind::Solid(color) = path.color.kind() else {
+pub(in crate::wgpu_renderer) fn simple_path(path: &PaintedPath) -> Option<GpuSimplePath> {
+    let (outline, scale, paint) = path.outline();
+    let gpui::BackgroundKind::Solid(color) = paint.color.kind() else {
         return None;
     };
-    if !matches!(path.vertices.len(), 3 | 6)
-        || path.vertices.iter().any(|vertex| {
-            vertex.st_position != gpui::point(0.0, 1.0)
-                || !vertex.xy_position.x.0.is_finite()
-                || !vertex.xy_position.y.0.is_finite()
-        })
-    {
+    // Only closed straight contours qualify. A curve or a disjoint mesh must
+    // keep GPUI's winding rule and use the normal path tile pipeline.
+    let curves = outline.curves();
+    if !matches!(curves.len(), 3 | 4 | 6) {
         return None;
     }
-    let mut vertices = [[0.0; 2]; 6];
-    for (out, vertex) in vertices.iter_mut().zip(&path.vertices) {
-        *out = [vertex.xy_position.x.0, vertex.xy_position.y.0];
+    let mut vertices = [[0.; 2]; 6];
+    let mut end = [0.; 2];
+    for (i, curve) in curves.iter().enumerate() {
+        if curve.a.x != 0. || curve.a.y != 0. {
+            return None;
+        }
+        let (a, b) = if curve.sign < 0. {
+            (curve.p1, curve.p0)
+        } else {
+            (curve.p0, curve.p1)
+        };
+        let start = [a.x * scale, a.y * scale];
+        if i > 0 && (curves.len() != 6 || i != 3) && end != start {
+            return None;
+        }
+        vertices[i] = start;
+        end = [b.x * scale, b.y * scale];
+        if curves.len() == 6 && i == 2 && end != vertices[0] {
+            return None;
+        }
     }
-    for triangle in vertices[..path.vertices.len()].chunks_exact(3) {
+    if end != vertices[if curves.len() == 6 { 3 } else { 0 }] {
+        return None;
+    }
+    if curves.len() == 4 {
+        let [a, b, c, d, ..] = vertices;
+        vertices = [a, b, c, a, c, d];
+        if cross(a, b, c).signum() != cross(a, c, d).signum() {
+            return None;
+        }
+    }
+    let count = if curves.len() == 3 { 3 } else { 6 };
+    for triangle in vertices[..count].chunks_exact(3) {
         let area = cross(triangle[0], triangle[1], triangle[2]);
         if !area.is_finite() || area == 0.0 {
             return None;
         }
     }
-    let boundary_edges = if path.vertices.len() == 3 {
+    let boundary_edges = if count == 3 {
         0b111
     } else {
         0b111111 & !shared_edge_mask(&vertices)?
     };
     Some(GpuSimplePath {
-        content_mask: path.content_mask.bounds.into(),
+        content_mask: paint.content_mask.bounds.into(),
         color: GpuHsla::from(SceneHsla::from(color)),
-        expanded_vertices: coverage_vertices(path, &vertices, boundary_edges),
+        expanded_vertices: coverage_vertices(paint, count, &vertices, boundary_edges),
         vertices,
         boundary_edges,
         pad: [0; 3],
@@ -155,15 +181,22 @@ mod tests {
 
     #[test]
     fn analytic_fill_requires_one_triangle_or_a_full_shared_edge_with_opposite_interiors() {
+        let paint = |path| {
+            PaintedPath::new(
+                path,
+                1.,
+                gpui::ContentMask {
+                    bounds: gpui::Bounds::new(point(px(0.), px(0.)), gpui::size(px(50.), px(50.))),
+                },
+                gpui::red().into(),
+            )
+        };
         let mesh = |triangles: &[[[f32; 2]; 3]]| {
-            let mut path = Path::new(point(px(0.), px(0.)));
-            path.color = gpui::red().into();
-            let st = point(0., 1.);
+            let mut path = gpui::PathBuilder::fill();
             for triangle in triangles {
-                let [a, b, c] = triangle.map(|[x, y]| point(px(x), px(y)));
-                path.push_triangle((a, b, c), (st, st, st));
+                path.add_polygon(&triangle.map(|[x, y]| point(px(x), px(y))), true);
             }
-            path.scale(1.)
+            paint(path.build().unwrap())
         };
         let a = [[0., 0.], [10., 0.], [0., 10.]];
         let quad = [[0., 10.], [10., 0.], [10., 10.]];
@@ -180,8 +213,14 @@ mod tests {
         ] {
             assert!(simple_path(&mesh(&[a, b])).is_none(), "{b:?}");
         }
-        let mut invalid = mesh(&[a]);
-        invalid.vertices[0].xy_position.x = ScaledPixels(f32::NAN);
-        assert!(simple_path(&invalid).is_none());
+        // Lyon requires finite input. A cached path can still be translated
+        // after construction, before it reaches the retained renderer.
+        let triangle = mesh(&[a]);
+        let invalid = triangle
+            .outline()
+            .0
+            .clone()
+            .translated(point(px(f32::NAN), px(0.)));
+        assert!(simple_path(&paint(invalid)).is_none());
     }
 }

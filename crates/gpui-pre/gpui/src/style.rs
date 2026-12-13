@@ -6,7 +6,7 @@ use crate::{
     black, phi, point, px, quad, rems, size,
 };
 use crate::{Hsla, Rgba};
-use collections::HashSet;
+use gpui_util::collections::FxHashSet;
 use refineable::Refineable;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1150,7 +1150,7 @@ pub fn combine_highlights(
     endpoints.sort_unstable_by_key(|(position, _, _)| *position);
     let mut endpoints = endpoints.into_iter().peekable();
 
-    let mut active_styles = HashSet::default();
+    let mut active_styles = FxHashSet::default();
     let mut ix = 0;
     iter::from_fn(move || {
         while let Some((endpoint_ix, highlight_id, is_start)) = endpoints.peek() {

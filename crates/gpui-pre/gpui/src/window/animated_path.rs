@@ -5,7 +5,7 @@ slotmap::new_key_type! {
 }
 
 pub(super) struct AnimatedPath {
-    update: Box<dyn FnMut(&Window, &App) -> Option<Path<Pixels>>>,
+    update: Box<dyn FnMut(&Window, &App) -> Option<Path>>,
     color: Background,
     mask: ContentMask<Pixels>,
     scale: f32,
@@ -27,16 +27,14 @@ impl Window {
     /// when a cached view stops replaying it. No independent task or timer is created.
     pub fn paint_animated_path(
         &mut self,
-        mut path: Path<Pixels>,
+        path: Path,
         color: impl Into<Background>,
-        update: impl FnMut(&Window, &App) -> Option<Path<Pixels>> + 'static,
+        update: impl FnMut(&Window, &App) -> Option<Path> + 'static,
     ) {
         self.invalidator.debug_assert_paint();
         let color = color.into().opacity(self.element_opacity());
         let mask = self.content_mask();
         let scale = self.scale_factor();
-        path.color = color;
-        path.content_mask = mask;
         let id = self.animated_paths.insert(AnimatedPath {
             update: Box::new(update),
             color,
@@ -47,7 +45,7 @@ impl Window {
         if self
             .next_frame
             .scene
-            .insert_animated_path(id, path.scale(scale))
+            .insert_animated_path(id, PaintedPath::new(path, scale, mask, color))
         {
             self.schedule_path_animation_frame();
         } else {
@@ -83,10 +81,8 @@ impl Window {
             if !mem::take(&mut animation.due) {
                 continue;
             }
-            let path = (animation.update)(self, cx).map(|mut path| {
-                path.color = animation.color;
-                path.content_mask = animation.mask;
-                path.scale(animation.scale)
+            let path = (animation.update)(self, cx).map(|path| {
+                PaintedPath::new(path, animation.scale, animation.mask, animation.color)
             });
             let finished = path.is_none();
             self.rendered_frame.scene.update_animated_path(index, path);

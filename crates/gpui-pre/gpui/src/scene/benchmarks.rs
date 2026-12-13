@@ -80,7 +80,7 @@ fn prepared_glyph_batch_expansion() {
                 let mut scene = Scene::default();
                 // Terminal text already has a row layer. Keep its bounds tree stable
                 // and retain vector capacity so allocator growth is outside measurement.
-                scene.push_layer(mask.bounds);
+                scene.push_layer();
                 scene.insert_prepared_glyph_batch(
                     batch.clone(),
                     origin,
