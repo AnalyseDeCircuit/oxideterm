@@ -121,10 +121,7 @@ impl IdeSurface {
                     )),
             )
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
+                modal_body(tokens)
                     .text_size(px(self.tokens.metrics.ui_text_sm))
                     .child(self.render_conflict_time_row(
                         self.labels.your_version.clone(),
@@ -688,57 +685,177 @@ impl IdeSurface {
             return div().into_any_element();
         };
         let tokens = &self.tokens;
+        let theme = tokens.ui;
         let can_delete = confirm.unsaved_tab_count == 0 && !confirm.deleting;
         let affected = confirm.affected_tab_count;
         let unsaved = confirm.unsaved_tab_count;
-        let mut details = div().flex().flex_col().gap_2();
+
+        let mut target_list = div()
+            .id("ide-delete-targets")
+            .w_full()
+            .max_h(px(140.0))
+            .overflow_y_scroll()
+            .rounded(px(tokens.radii.md))
+            .border_1()
+            .border_color(rgba((theme.border << 8) | 0x66))
+            .bg(rgba((theme.bg_hover << 8) | 0x66))
+            .px_3()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_1p5();
+
+        if !confirm.entries.is_empty() {
+            for entry in &confirm.entries {
+                let is_dir = entry.kind == FileKind::Directory;
+                let (icon_path, icon_color) = if is_dir {
+                    ("lucide/folder.svg", TAILWIND_AMBER_400)
+                } else {
+                    ("lucide/file.svg", theme.text_muted)
+                };
+                target_list = target_list.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_none().child(self.icon(icon_path, 14.0, icon_color)))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .font_family(SharedString::from("monospace"))
+                                .text_size(px(tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.text))
+                                .child(entry.name.clone()),
+                        ),
+                );
+            }
+        } else {
+            for line in confirm.name.lines() {
+                target_list = target_list.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_family(SharedString::from("monospace"))
+                        .text_size(px(tokens.metrics.ui_text_xs))
+                        .text_color(rgb(theme.text))
+                        .child(line.to_string()),
+                );
+            }
+        }
+
+        let mut body = modal_body(tokens).child(target_list);
         if confirm.is_directory {
-            details = details.child(
+            body = body.child(
                 div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(rgba((TAILWIND_AMBER_400 << 8) | 0x33))
+                    .bg(rgba((TAILWIND_AMBER_400 << 8) | 0x14))
+                    .text_size(px(tokens.metrics.ui_text_xs))
                     .text_color(rgb(TAILWIND_AMBER_400))
-                    .child(self.labels.delete_folder_warning.clone()),
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(1.0))
+                            .child(self.icon("lucide/alert-triangle.svg", 14.0, TAILWIND_AMBER_400)),
+                    )
+                    .child(div().min_w_0().flex_1().child(self.labels.delete_folder_warning.clone())),
             );
         }
         if affected > 0 && unsaved == 0 {
-            details = details.child(
-                self.labels
-                    .delete_will_close_tabs
-                    .replace("{{count}}", &affected.to_string()),
+            body = body.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(rgba((theme.border << 8) | 0x55))
+                    .bg(rgba((theme.bg_panel << 8) | 0x40))
+                    .text_size(px(tokens.metrics.ui_text_xs))
+                    .text_color(rgb(theme.text_muted))
+                    .child(div().flex_none().child(self.icon("lucide/info.svg", 14.0, theme.text_muted)))
+                    .child(
+                        div().min_w_0().flex_1().child(
+                            self.labels
+                                .delete_will_close_tabs
+                                .replace("{{count}}", &affected.to_string()),
+                        ),
+                    ),
             );
         }
         if unsaved > 0 {
-            details = details.child(
-                div().text_color(rgb(TAILWIND_RED_400)).child(
-                    self.labels
-                        .delete_has_unsaved
-                        .replace("{{count}}", &unsaved.to_string()),
-                ),
+            body = body.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(tokens.radii.sm))
+                    .border_1()
+                    .border_color(rgba((theme.error << 8) | 0x40))
+                    .bg(rgba((theme.error << 8) | 0x18))
+                    .text_size(px(tokens.metrics.ui_text_xs))
+                    .text_color(rgb(theme.error))
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(1.0))
+                            .child(self.icon("lucide/circle-alert.svg", 14.0, theme.error)),
+                    )
+                    .child(
+                        div().min_w_0().flex_1().child(
+                            self.labels
+                                .delete_has_unsaved
+                                .replace("{{count}}", &unsaved.to_string()),
+                        ),
+                    ),
             );
         }
 
         let dialog = dialog_content(tokens)
+            .w(px(420.0))
             .child(
-                dialog_header(tokens)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(self.icon("lucide/alert-triangle.svg", 20.0, TAILWIND_RED_500))
-                            .child(dialog_title(
-                                tokens,
-                                self.labels.delete_confirm_title.clone(),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("ide-delete-targets")
-                            .max_h(px(160.0))
-                            .overflow_y_scroll()
-                            .child(dialog_description(tokens, confirm.name.clone())),
-                    ),
+                dialog_header(tokens).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .size(px(28.0))
+                                .flex_none()
+                                .rounded(px(tokens.radii.md))
+                                .border_1()
+                                .border_color(rgba((theme.error << 8) | 0x38))
+                                .bg(rgba((theme.error << 8) | 0x1a))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(self.icon("lucide/trash-2.svg", 14.0, theme.error)),
+                        )
+                        .child(dialog_title(
+                            tokens,
+                            self.labels.delete_confirm_title.clone(),
+                        )),
+                ),
             )
-            .child(details)
+            .child(body)
             .child(
                 dialog_footer(tokens)
                     .child(
@@ -752,34 +869,45 @@ impl IdeSurface {
                                 disabled: confirm.deleting,
                             },
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _event, _window, cx| {
-                                this.cancel_delete_tree_item(cx);
-                            }),
-                        ),
+                        .when(!confirm.deleting, |button| {
+                            button.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _event, _window, cx| {
+                                    this.cancel_delete_tree_item(cx);
+                                }),
+                            )
+                        }),
                     )
                     .child(
-                        button_with(
+                        toolbar_button(
                             tokens,
                             if confirm.deleting {
                                 self.labels.delete_deleting.clone()
                             } else {
                                 self.labels.delete_confirm.clone()
                             },
-                            ButtonOptions {
-                                variant: ButtonVariant::Destructive,
-                                size: ButtonSize::Default,
-                                radius: ButtonRadius::Md,
-                                disabled: !can_delete,
+                            confirm.deleting.then(|| {
+                                self.spinner_icon("ide-delete-confirm-spinner", 14.0, 0xffffff)
+                            }),
+                            ToolbarButtonOptions {
+                                button: ButtonOptions {
+                                    variant: ButtonVariant::Destructive,
+                                    size: ButtonSize::Default,
+                                    radius: ButtonRadius::Md,
+                                    disabled: !can_delete,
+                                },
+                                loading: confirm.deleting,
+                                ..ToolbarButtonOptions::default()
                             },
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _event, _window, cx| {
-                                this.confirm_delete_tree_item(cx);
-                            }),
-                        ),
+                        .when(can_delete, |button| {
+                            button.on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _event, _window, cx| {
+                                    this.confirm_delete_tree_item(cx);
+                                }),
+                            )
+                        }),
                     ),
             );
 
