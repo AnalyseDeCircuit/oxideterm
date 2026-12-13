@@ -45,7 +45,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
         if: steps.scope.outputs.rust == 'true'
         with:
-          toolchain: 1.97.0
+          toolchain: 1.100.1
       - uses: swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         if: steps.scope.outputs.rust == 'true'
         with:
