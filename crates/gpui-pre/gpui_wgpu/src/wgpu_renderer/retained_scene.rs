@@ -151,6 +151,9 @@ impl WgpuRendererCore {
         frame_view: &wgpu::TextureView,
         clear_color: wgpu::Color,
     ) -> Result<wgpu::SubmissionIndex> {
+        // Regular frames release path intermediates, so retained rendering must
+        // ensure its backdrop target exists regardless of how it is entered.
+        self.ensure_path_intermediate();
         let cached = self.retained_scene.take().filter(|cached| {
             cached.id == id
                 && cached.instance_generation == self.instance_generation

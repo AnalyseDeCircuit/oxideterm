@@ -2357,7 +2357,6 @@ impl WgpuRendererCore {
             && queries.is_none()
             && let Some(instance) = simple_path(path)
         {
-            self.ensure_path_intermediate();
             let globals = GlobalParams {
                 viewport_size: [size.width.0 as f32, size.height.0 as f32],
                 path_paint_base: 0,
@@ -2578,12 +2577,18 @@ impl WgpuRendererCore {
                     PrimitiveBatch::BackdropFilters(range) => {
                         // Interrupt the current pass, blur the content painted so far behind
                         // each backdrop's rounded rect, then resume drawing on top.
+                        if let Some(queries) = queries.as_deref_mut() {
+                            queries.pass_ending(&mut pass);
+                        }
                         drop(pass);
                         for filter in &scene.backdrop_filters[range] {
                             self.draw_backdrop_filter(&mut encoder, filter, &current_target);
                         }
                         pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                             label: Some("main_pass_continued"),
+                            timestamp_writes: queries
+                                .as_deref_mut()
+                                .and_then(|queries| queries.timestamp_writes()),
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                                 view: &current_target,
                                 resolve_target: None,
@@ -2606,6 +2611,9 @@ impl WgpuRendererCore {
 
                             ..Default::default()
                         });
+                        if let Some(queries) = queries.as_deref_mut() {
+                            queries.pass_began(&mut pass);
+                        }
                         pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
                     }
                     PrimitiveBatch::FilterBoundary(ix) => {
@@ -2617,12 +2625,18 @@ impl WgpuRendererCore {
                             // rather than corrupting an outer group.
                             let depth = filter_stack.iter().filter(|entry| entry.2).count();
                             if depth < group_views.len() {
+                                if let Some(queries) = queries.as_deref_mut() {
+                                    queries.pass_ending(&mut pass);
+                                }
                                 drop(pass);
                                 let parent = current_target.clone();
                                 current_target = group_views[depth].clone();
                                 filter_stack.push((boundary, parent, true));
                                 pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                                     label: Some("filter_group"),
+                                    timestamp_writes: queries
+                                        .as_deref_mut()
+                                        .and_then(|queries| queries.timestamp_writes()),
                                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                                         view: &current_target,
                                         resolve_target: None,
@@ -2645,12 +2659,18 @@ impl WgpuRendererCore {
 
                                     ..Default::default()
                                 });
+                                if let Some(queries) = queries.as_deref_mut() {
+                                    queries.pass_began(&mut pass);
+                                }
                                 pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
                             } else {
                                 filter_stack.push((boundary, current_target.clone(), false));
                             }
                         } else if let Some((boundary, parent, isolated)) = filter_stack.pop() {
                             if isolated {
+                                if let Some(queries) = queries.as_deref_mut() {
+                                    queries.pass_ending(&mut pass);
+                                }
                                 drop(pass);
                                 self.blur_and_composite(
                                     &mut encoder,
@@ -2673,6 +2693,9 @@ impl WgpuRendererCore {
                                 current_target = parent;
                                 pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                                     label: Some("main_pass_continued"),
+                                    timestamp_writes: queries
+                                        .as_deref_mut()
+                                        .and_then(|queries| queries.timestamp_writes()),
                                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                                         view: &current_target,
                                         resolve_target: None,
@@ -2695,6 +2718,9 @@ impl WgpuRendererCore {
 
                                     ..Default::default()
                                 });
+                                if let Some(queries) = queries.as_deref_mut() {
+                                    queries.pass_began(&mut pass);
+                                }
                                 pass.set_bind_group(0, &self.resources().globals_bind_group, &[]);
                             }
                         }
