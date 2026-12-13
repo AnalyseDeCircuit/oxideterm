@@ -5,7 +5,6 @@
 ---
 
 [![Última versão](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![Plataformas](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![Licença](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![Comunidade LINUX DO](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
@@ -33,7 +32,7 @@ O OxideTerm é um cliente SSH nativo, gratuito e de código aberto para macOS, W
 ## Por que usar o OxideTerm
 
 - **Traga seus hosts com você.** Importe de `~/.ssh/config` ou do SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell e XTerminal, com pré-visualização antes de salvar.
-- **Mantido ativamente, um ano de uso diário.** Quase um ano de desenvolvimento contínuo, mais de 3.000 commits e mais de 170 versões.
+- **Manutenção ativa e atualizações frequentes.**
 - **Leve na memória.** Desenhado na GPU com [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), o framework por trás do Zed. Sem Electron, sem WebView, sem GC. Cerca de 81 MB em repouso no macOS e 24 MB no Windows, com histórico do terminal comprimido.
 - **Do seu jeito.** Temas separados para o app e o terminal, editor de temas integrado, efeito de vidro fosco, fundos de imagem e vídeo e até 16 painéis divididos por aba.
 - **Roda em todo lugar, conecta a tudo.** macOS, Windows e Linux em x64, ARM64, RISC-V e LoongArch64. SSH, Mosh, Eternal Terminal, SFTP, Docker, serial, Telnet, BLE e RDP/VNC/SPICE, de servidores OpenSSH antigos a KEX pós-quântico e SM2/SM3/SM4 (GMSSL).

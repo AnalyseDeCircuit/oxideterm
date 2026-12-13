@@ -5,7 +5,6 @@
 ---
 
 [![最新リリース](https://img.shields.io/github/v/release/AnalyseDeCircuit/oxideterm?label=release)](https://github.com/AnalyseDeCircuit/oxideterm/releases/latest)
-[![ダウンロード数](https://img.shields.io/github/downloads/AnalyseDeCircuit/oxideterm/total)](https://github.com/AnalyseDeCircuit/oxideterm/releases)
 [![対応プラットフォーム](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue)](#install)
 [![ライセンス](https://img.shields.io/badge/license-GPL--3.0-blue)](../../LICENSE)
 [![LINUX DO コミュニティ](https://img.shields.io/badge/LINUX-DO-FFB003.svg)](https://linux.do/)
@@ -33,7 +32,7 @@ OxideTerm は、macOS、Windows、Linux に対応した無料・オープンソ�
 ## OxideTerm を選ぶ理由
 
 - **ホストをそのまま移行。** `~/.ssh/config` のほか、SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell、XTerminal からインポートでき、保存前にプレビューできます。
-- **活発なメンテナンス、1 年近い実績。** 1 年近い継続開発、3,000 以上のコミット、170 以上のリリース。
+- **継続的なメンテナンスと定期的なアップデート。**
 - **省メモリ。** Zed の基盤でもある [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) で GPU 描画。Electron も WebView も GC もありません。スクロールバックを圧縮し、アイドル時は macOS で約 81 MB、Windows で約 24 MB。
 - **好みに合わせて。** アプリとターミナルで別々のテーマ、内蔵テーマエディター、すりガラス、画像・動画の背景、1 タブあたり最大 16 の分割ペイン。
 - **どこでも動き、何にでもつながる。** macOS、Windows、Linux の x64、ARM64、RISC-V、LoongArch64 に対応。SSH、Mosh、Eternal Terminal、SFTP、Docker、シリアル、Telnet、BLE、RDP/VNC/SPICE をサポートし、古い OpenSSH サーバーから耐量子 KEX、SM2/SM3/SM4（GMSSL）まで接続できます。
