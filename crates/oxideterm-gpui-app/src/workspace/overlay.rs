@@ -1531,10 +1531,7 @@ fn trace_hsla(hex: u32, alpha: f32) -> gpui::Hsla {
     color
 }
 
-fn trace_circle_fill(
-    center: gpui::Point<gpui::Pixels>,
-    radius: f32,
-) -> Option<gpui::Path> {
+fn trace_circle_fill(center: gpui::Point<gpui::Pixels>, radius: f32) -> Option<gpui::Path> {
     if radius <= 0.1 {
         return None;
     }

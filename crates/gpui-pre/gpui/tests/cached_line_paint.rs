@@ -105,36 +105,34 @@ impl Render for PaintView {
                 window.with_content_mask(Some(mask), |window| {
                     // The outer layer represents the terminal row; decorated runs
                     // must preserve the reference painter's nested ordering.
-                    window.paint_layer(
-                        |window| {
-                            if state.cached {
-                                state
-                                    .layout
-                                    .paint_cached(
-                                        origin,
-                                        px(24.),
-                                        &state.decorations,
-                                        &state.cache,
-                                        window,
-                                        cx,
-                                    )
-                                    .unwrap();
-                            } else {
-                                state
-                                    .layout
-                                    .paint(
-                                        origin,
-                                        px(24.),
-                                        TextAlign::Left,
-                                        None,
-                                        &state.decorations,
-                                        window,
-                                        cx,
-                                    )
-                                    .unwrap();
-                            }
-                        },
-                    );
+                    window.paint_layer(|window| {
+                        if state.cached {
+                            state
+                                .layout
+                                .paint_cached(
+                                    origin,
+                                    px(24.),
+                                    &state.decorations,
+                                    &state.cache,
+                                    window,
+                                    cx,
+                                )
+                                .unwrap();
+                        } else {
+                            state
+                                .layout
+                                .paint(
+                                    origin,
+                                    px(24.),
+                                    TextAlign::Left,
+                                    None,
+                                    &state.decorations,
+                                    window,
+                                    cx,
+                                )
+                                .unwrap();
+                        }
+                    });
                 });
             },
         )

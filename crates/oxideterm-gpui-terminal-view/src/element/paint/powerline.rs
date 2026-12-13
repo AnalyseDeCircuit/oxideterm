@@ -376,10 +376,7 @@ fn push_half_circle_arc(
     }
 }
 
-pub(super) fn powerline_background_path(
-    ch: char,
-    bounds: Bounds<Pixels>,
-) -> Option<gpui::Path> {
+pub(super) fn powerline_background_path(ch: char, bounds: Bounds<Pixels>) -> Option<gpui::Path> {
     let separator = powerline_separator(ch)?;
     if !separator.supports_background_cutout() {
         return None;

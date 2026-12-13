@@ -14,8 +14,8 @@ use foldhash::{
 };
 use gpui::{
     App, Bounds, ContentMask, CursorStyle, Element, ElementId, GlobalElementId, Hsla,
-    InspectorElementId, Instant, LayoutId, LineLayout, LinePaintCache, Pixels,
-    SharedString, Style, TextRun, Window, fill, point, px, relative, rgb, rgba, size,
+    InspectorElementId, Instant, LayoutId, LineLayout, LinePaintCache, Pixels, SharedString, Style,
+    TextRun, Window, fill, point, px, relative, rgb, rgba, size,
 };
 use oxideterm_terminal_emulator::{
     TerminalCell, TerminalCursorShape, TerminalSearchMatch, TerminalSnapshot,

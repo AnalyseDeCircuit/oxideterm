@@ -363,7 +363,8 @@ impl ConnectionFormView {
                     should_refresh_ble_adapters = transport == NewConnectionTransport::Ble
                         && form.ble.adapters.is_empty()
                         && !form.ble.adapters_loading;
-                    should_refresh_container_engines = transport == NewConnectionTransport::Container
+                    should_refresh_container_engines = transport
+                        == NewConnectionTransport::Container
                         && form.container.engines.is_empty()
                         && !form.container.engines_loading;
                 }
