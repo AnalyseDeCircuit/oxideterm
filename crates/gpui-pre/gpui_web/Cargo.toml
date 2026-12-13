@@ -12,15 +12,15 @@
 [package]
 edition = "2024"
 name = "gpui-pre-web"
-version = "0.3.12"
+version = "0.3.16"
 build = false
-publish = true
+publish = false
 autolib = false
 autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Zed's `gpui_web` crate (gpui-pre snapshot of zed@d2a4fb6)"
+description = "Zed's `gpui_web` crate (gpui-pre snapshot of zed@344bcda)"
 readme = false
 license = "Apache-2.0"
 repository = "https://github.com/zed-industries/zed"
@@ -32,7 +32,7 @@ ignored = ["scheduler"]
 [package.metadata.gpui-pre]
 zed-crate = "gpui_web"
 zed-version = "0.1.0"
-zed-rev = "d2a4fb6ded7c470be25d1541281da3882495b65b"
+zed-rev = "344bcda06a42124147911e689684d48a8853ef6b"
 
 [features]
 default = ["multithreaded"]
@@ -70,16 +70,20 @@ version = "0.1.7"
 version = "0.3.34"
 
 [target.'cfg(target_family = "wasm")'.dependencies.gpui]
-version = "=0.3.12"
+version = "=0.3.16"
 default-features = false
 package = "gpui-pre"
 
+[target.'cfg(target_family = "wasm")'.dependencies.gpui_util]
+version = "=0.3.16"
+package = "gpui-pre-util"
+
 [target.'cfg(target_family = "wasm")'.dependencies.gpui_wgpu]
-version = "=0.3.12"
+version = "=0.3.16"
 package = "gpui-pre-wgpu"
 
 [target.'cfg(target_family = "wasm")'.dependencies.http_client]
-version = "=0.3.12"
+version = "=0.3.16"
 package = "gpui-pre-http-client"
 
 [target.'cfg(target_family = "wasm")'.dependencies.js-sys]
@@ -97,7 +101,7 @@ version = "0.12.1"
 version = "0.6"
 
 [target.'cfg(target_family = "wasm")'.dependencies.scheduler]
-version = "=0.3.12"
+version = "=0.3.16"
 package = "gpui-pre-scheduler"
 
 [target.'cfg(target_family = "wasm")'.dependencies.smallvec]
@@ -188,9 +192,13 @@ version = "1.1.0"
 version = "1.0.86"
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies.gpui]
-version = "=0.3.12"
+version = "=0.3.16"
 default-features = false
 package = "gpui-pre"
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.gpui_util]
+version = "=0.3.16"
+package = "gpui-pre-util"
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies.smallvec]
 version = "1.6"

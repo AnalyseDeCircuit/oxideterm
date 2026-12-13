@@ -1032,7 +1032,10 @@ impl ConnectionFormView {
                 }
             }
             #[cfg(target_family = "wasm")]
-            NewConnectionSelect::BleAdapter => return None,
+            NewConnectionSelect::BleAdapter
+            | NewConnectionSelect::ContainerEngine
+            | NewConnectionSelect::ContainerNamespace
+            | NewConnectionSelect::ContainerPodContainer => return None,
             #[cfg(not(target_family = "wasm"))]
             NewConnectionSelect::BleAdapter => {
                 let selected_index = self
@@ -1075,6 +1078,7 @@ impl ConnectionFormView {
                     }
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             NewConnectionSelect::ContainerEngine => {
                 let selected_index = self
                     .connection_form_state(cx)
@@ -1116,6 +1120,7 @@ impl ConnectionFormView {
                     }
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             NewConnectionSelect::ContainerNamespace => {
                 let (selected_namespace, context_default, fetched) = self
                     .connection_form_state(cx)
@@ -1195,6 +1200,7 @@ impl ConnectionFormView {
                     ));
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
             NewConnectionSelect::ContainerPodContainer => {
                 // Options come from the selected pod's spec-order containers;
                 // the picker only opens for multi-container pods, so a missing
@@ -1604,13 +1610,14 @@ impl ConnectionFormView {
                     .form
                     .as_ref()
                     .map(|form| {
-                        if matches!(
-                            form.transport,
-                            NewConnectionTransport::LocalTerminal
-                                | NewConnectionTransport::Serial
-                                | NewConnectionTransport::Ble
-                                | NewConnectionTransport::Container
-                        ) {
+                        if crate::form_state::is_container_transport(form.transport)
+                            || matches!(
+                                form.transport,
+                                NewConnectionTransport::LocalTerminal
+                                    | NewConnectionTransport::Serial
+                                    | NewConnectionTransport::Ble
+                            )
+                        {
                             self.i18n.t("modals.new_connection.local_open")
                         } else if form.transport == NewConnectionTransport::StandaloneSftp {
                             self.i18n.t("sftp.standalone.open")

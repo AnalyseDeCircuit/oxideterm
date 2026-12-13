@@ -1,7 +1,7 @@
 use super::*;
 use crate::{PathBuilder, ScaledPixels, Scene, TestAppContext, canvas, fill, rgb};
 
-fn rectangle(x: f32) -> Path<Pixels> {
+fn rectangle(x: f32) -> Path {
     let mut path = PathBuilder::fill();
     path.move_to(point(px(x), px(10.0)));
     path.line_to(point(px(x + 5.0), px(10.0)));
@@ -25,7 +25,7 @@ impl Render for AnimatedView {
         canvas(
             |_, _, _| (),
             move |bounds, _, window, _| {
-                window.paint_layer(bounds, |window| {
+                window.paint_layer(|window| {
                     window.paint_quad(fill(bounds, rgb(0x0000ff)));
                     if show {
                         window.with_content_mask(Some(ContentMask { bounds }), |window| {
@@ -98,12 +98,15 @@ fn animated_path_updates_scene_without_rendering_and_releases_omitted_motion(
         );
         let path = &window.rendered_frame.scene.paths[0];
         assert_eq!(
-            path.bounds.origin,
+            path.paint.bounds.origin,
             point(ScaledPixels(35.0), ScaledPixels(17.5))
         );
-        assert_eq!(path.color, Background::from(rgb(0xff0000)).opacity(0.5));
         assert_eq!(
-            path.content_mask.bounds.size,
+            path.paint.color,
+            Background::from(rgb(0xff0000)).opacity(0.5)
+        );
+        assert_eq!(
+            path.paint.content_mask.bounds.size,
             size(ScaledPixels(175.0), ScaledPixels(175.0))
         );
         assert!(
@@ -126,7 +129,7 @@ fn animated_path_updates_scene_without_rendering_and_releases_omitted_motion(
     cx.update(|window, cx| {
         assert_eq!(window.simulate_next_frame(cx), 1);
         assert_eq!(
-            window.rendered_frame.scene.paths[0].bounds.origin.x,
+            window.rendered_frame.scene.paths[0].paint.bounds.origin.x,
             ScaledPixels(52.5)
         );
         assert_eq!(window.simulate_next_frame(cx), 1);
@@ -207,29 +210,25 @@ fn repaint_owns_the_step_even_when_a_later_frame_callback_invalidates(cx: &mut T
 fn animated_path_replay_preserves_transform_order_and_bounded_operations() {
     let mut ids = SlotMap::<AnimatedPathId, ()>::with_key();
     let animation = ids.insert(());
-    let mut path = rectangle(10.0).scale(1.0);
-    path.content_mask = ContentMask {
-        bounds: Bounds::new(
-            point(ScaledPixels(0.0), ScaledPixels(0.0)),
-            size(ScaledPixels(100.0), ScaledPixels(100.0)),
-        ),
+    let painted = |x, limit| {
+        PaintedPath::new(
+            rectangle(x),
+            1.0,
+            ContentMask {
+                bounds: Bounds::new(point(px(0.), px(0.)), size(px(limit), px(limit))),
+            },
+            rgb(0xff0000).into(),
+        )
     };
-    let mask = path.content_mask;
+    let path = painted(10.0, 100.0);
     let mut scene = Scene::default();
     scene.push_scale(2.0, point(ScaledPixels(0.0), ScaledPixels(0.0)));
     assert!(scene.insert_animated_path(animation, path));
     scene.pop_scale();
-    let mut distant = rectangle(500.0).scale(1.0);
-    distant.content_mask = ContentMask {
-        bounds: Bounds::new(
-            point(ScaledPixels(0.0), ScaledPixels(0.0)),
-            size(ScaledPixels(1000.0), ScaledPixels(1000.0)),
-        ),
-    };
+    let distant = painted(500.0, 1000.0);
     scene.insert_primitive(distant);
     scene.finish();
-    let mut next_path = rectangle(20.0).scale(1.0);
-    next_path.content_mask = mask;
+    let next_path = painted(20.0, 100.0);
     scene.update_animated_path(0, Some(next_path));
     assert_eq!(
         scene
@@ -237,13 +236,13 @@ fn animated_path_replay_preserves_transform_order_and_bounded_operations() {
             .iter()
             .find(|path| path.id == crate::PathId(0))
             .unwrap()
+            .paint
             .bounds
             .origin
             .x,
         ScaledPixels(40.0)
     );
-    let mut clipped = rectangle(-20.0).scale(1.0);
-    clipped.content_mask = mask;
+    let clipped = painted(-20.0, 100.0);
     scene.update_animated_path(0, Some(clipped));
     for frame in 0..5 {
         let mut next = Scene::default();
@@ -253,9 +252,8 @@ fn animated_path_replay_preserves_transform_order_and_bounded_operations() {
         next.finish();
         if frame == 0 {
             assert_eq!(next.paths.len(), 1);
-            assert_eq!(next.paths[0].bounds.origin.x, ScaledPixels(1500.0));
-            let mut visible = rectangle(20.0).scale(1.0);
-            visible.content_mask = mask;
+            assert_eq!(next.paths[0].paint.bounds.origin.x, ScaledPixels(1500.0));
+            let visible = painted(20.0, 100.0);
             next.update_animated_path(0, Some(visible));
         }
         let animated = next
@@ -263,8 +261,11 @@ fn animated_path_replay_preserves_transform_order_and_bounded_operations() {
             .iter()
             .find(|path| path.id == crate::PathId(0))
             .unwrap();
-        assert_eq!(animated.bounds.origin.x, ScaledPixels(60.0));
-        assert_eq!(animated.content_mask.bounds.size.width, ScaledPixels(300.0));
+        assert_eq!(animated.paint.bounds.origin.x, ScaledPixels(60.0));
+        assert_eq!(
+            animated.paint.content_mask.bounds.size.width,
+            ScaledPixels(300.0)
+        );
         assert_eq!(
             next.len(),
             2,

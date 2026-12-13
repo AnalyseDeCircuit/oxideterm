@@ -651,6 +651,7 @@ impl PortableConnectionDraft {
                 }
                 // Container connections depend on a local Docker/kube engine and
                 // are not portable; the portable form never exposes the transport.
+                #[cfg(not(target_family = "wasm"))]
                 Container => return Err("ssh.form.validation_required"),
                 WslGraphics => return Err("ssh.form.validation_required"),
             }

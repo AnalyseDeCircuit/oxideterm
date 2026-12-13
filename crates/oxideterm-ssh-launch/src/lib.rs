@@ -18,10 +18,9 @@ mod jms;
 mod local;
 mod xshell;
 pub use local::{LocalTerminalLaunch, MAX_LOCAL_LAUNCH_BYTES};
-pub use xshell::{
-    file_url_to_xshell_path, is_xshell_launch_path, parse_xshell_session_content,
-    parse_xshell_session_file,
-};
+#[cfg(not(target_family = "wasm"))]
+pub use xshell::file_url_to_xshell_path;
+pub use xshell::{is_xshell_launch_path, parse_xshell_session_content, parse_xshell_session_file};
 
 /// Default port used by temporary SSH launch targets.
 pub const DEFAULT_SSH_PORT: u16 = 22;
@@ -1189,10 +1188,12 @@ mod tests {
             }) if host == "switch.local"
         ));
 
+        #[cfg(not(target_family = "wasm"))]
         assert_eq!(
             file_url_to_xshell_path("file:///tmp/prod.xsh"),
             Some(std::path::PathBuf::from("/tmp/prod.xsh"))
         );
+        #[cfg(not(target_family = "wasm"))]
         assert_eq!(file_url_to_xshell_path("file:///tmp/notes.txt"), None);
     }
 }

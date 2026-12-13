@@ -65,7 +65,7 @@ thread_local! {
 
 pub(super) struct CachedCell {
     fills: Box<[(Bounds<Pixels>, f32)]>,
-    paths: Box<[gpui::Path<Pixels>]>,
+    paths: Box<[gpui::Path]>,
 }
 
 impl CachedCell {
@@ -139,12 +139,7 @@ impl CachedCell {
             window.paint_quad(fill(translated, ink));
         }
         for template in &self.paths {
-            let mut path = template.clone();
-            path.bounds.origin = bounds.origin + path.bounds.origin;
-            for vertex in &mut path.vertices {
-                vertex.xy_position = bounds.origin + vertex.xy_position;
-            }
-            window.paint_path(path, color);
+            window.paint_path(template.clone().translated(bounds.origin), color);
         }
     }
 }

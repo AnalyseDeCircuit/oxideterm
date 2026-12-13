@@ -1,16 +1,16 @@
 use crate::{
-    AnyWindowHandle, AtlasKey, AtlasTextureId, AtlasTile, Bounds, DevicePixels,
-    DispatchEventResult, DisplayId, GpuSpecs, Pixels, PlatformAtlas, PlatformDisplay,
-    PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PromptButton, RequestFrameOptions, Scene, Size, TestDisplay, TestPlatform,
-    TextInputConfiguration, TextInputStateChange, TileId, WindowAppearance,
+    AnyWindowHandle, AtlasKey, AtlasTextureId, AtlasTile, Bounds, Decorations, DevicePixels,
+    DispatchEventResult, DisplayId, GpuSpecs, KeyDownEvent, NativeViewId, Pixels, Platform,
+    PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer, PlatformInput, PlatformInputHandler,
+    PlatformWindow, Point, PromptButton, RequestFrameOptions, Scene, Size, TestDisplay,
+    TestPlatform, TextInputConfiguration, TextInputStateChange, TileId, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
     WindowVisibility,
 };
 #[cfg(test)]
 use crate::{DynamicTextureId, DynamicTextureParams};
-use collections::HashMap;
 use gpui_util::ResultExt as _;
+use gpui_util::collections::FxHashMap as HashMap;
 #[cfg(any(test, feature = "test-support"))]
 use image::RgbaImage;
 use parking_lot::Mutex;
@@ -23,12 +23,14 @@ use std::{
 };
 
 pub(crate) struct TestWindowState {
+    a11y_callbacks: Option<crate::A11yCallbacks>,
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
     pub(crate) title: Option<String>,
     pub(crate) edited: bool,
     pub(crate) document_path: Option<std::path::PathBuf>,
+    pub(crate) previewed_file: Option<(std::path::PathBuf, Vec<crate::KeybindingKeystroke>)>,
     platform: Weak<TestPlatform>,
     // TODO: Replace with `Rc`
     sprite_atlas: Arc<dyn PlatformAtlas>,
@@ -36,6 +38,11 @@ pub(crate) struct TestWindowState {
     pub(crate) should_close_handler: Option<Box<dyn FnMut() -> bool>>,
     close_callback: Option<Box<dyn FnOnce()>>,
     hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
+    attached_native_views: Rc<Cell<usize>>,
+    focused_native_view: Option<NativeViewId>,
+    hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
+    native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
+    key_down_before_native_view_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
     input_callback: Option<Box<dyn FnMut(PlatformInput) -> DispatchEventResult>>,
     active_status_change_callback: Option<Box<dyn FnMut(bool)>>,
     visibility: WindowVisibility,
@@ -61,6 +68,7 @@ pub(crate) struct TestWindowState {
     is_fullscreen: bool,
     scale_factor: f32,
     appearance: WindowAppearance,
+    decorations: Decorations,
     external_drag_files: Vec<(PathBuf, bool)>,
     start_external_drag_result: bool,
 }
@@ -87,6 +95,22 @@ impl HasDisplayHandle for TestWindow {
 }
 
 impl TestWindow {
+    #[cfg(feature = "bench-support")]
+    pub(crate) fn take_gpu_stats(&self) -> anyhow::Result<crate::GpuStats> {
+        match self.0.lock().renderer.as_mut() {
+            Some(renderer) => renderer.take_gpu_stats(),
+            None => Err(crate::GpuStatsUnsupported.into()),
+        }
+    }
+
+    pub(crate) fn simulate_accessibility_activation(&self) {
+        let callbacks = self.0.lock().a11y_callbacks.take();
+        if let Some(callbacks) = callbacks {
+            (callbacks.activation)();
+            self.0.lock().a11y_callbacks = Some(callbacks);
+        }
+    }
+
     pub(crate) fn new(
         handle: AnyWindowHandle,
         params: WindowParams,
@@ -99,6 +123,7 @@ impl TestWindow {
             None => Arc::new(TestAtlas::new()),
         };
         Self(Rc::new(Mutex::new(TestWindowState {
+            a11y_callbacks: None,
             bounds: params.bounds,
             display,
             platform,
@@ -108,6 +133,7 @@ impl TestWindow {
             title: Default::default(),
             edited: false,
             document_path: None,
+            previewed_file: None,
             should_close_handler: None,
             close_callback: None,
             hit_test_window_control_callback: None,
@@ -126,6 +152,11 @@ impl TestWindow {
             moved_callback: None,
             display_changed_callback: None,
             appearance_change_callback: None,
+            attached_native_views: Rc::new(Cell::new(0)),
+            focused_native_view: None,
+            hit_test_native_view_callback: None,
+            native_view_focused_callback: None,
+            key_down_before_native_view_callback: None,
             request_frame_callback: None,
             frame_wake_count: Rc::new(Cell::new(0)),
             frame_scheduled: false,
@@ -137,6 +168,7 @@ impl TestWindow {
             // Preserve the test platform's historical 2x default.
             scale_factor: 2.0,
             appearance: WindowAppearance::Light,
+            decorations: Decorations::default(),
             external_drag_files: Vec::new(),
             start_external_drag_result: false,
         })))
@@ -260,6 +292,47 @@ impl TestWindow {
         self.simulate_resize(size);
     }
 
+    /// How many native views are attached to the window.
+    pub fn attached_native_view_count(&self) -> usize {
+        self.0.lock().attached_native_views.get()
+    }
+
+    /// The native view the window last gave keyboard input to.
+    pub fn focused_native_view(&self) -> Option<NativeViewId> {
+        self.0.lock().focused_native_view
+    }
+
+    /// Asks the window which native view a mouse event at `position` reaches.
+    pub fn hit_test_native_view(&self, position: Point<Pixels>) -> Option<NativeViewId> {
+        let mut callback = self.0.lock().hit_test_native_view_callback.take()?;
+        let id = callback(position);
+        self.0.lock().hit_test_native_view_callback = Some(callback);
+        id
+    }
+
+    /// Acts as if the user pressed a key while a native view had keyboard input,
+    /// and returns whether the window used the key before the view saw it.
+    pub fn simulate_key_down_before_native_view(&self, event: KeyDownEvent) -> bool {
+        let Some(mut callback) = self.0.lock().key_down_before_native_view_callback.take() else {
+            return false;
+        };
+        let handled = callback(event);
+        self.0.lock().key_down_before_native_view_callback = Some(callback);
+        handled
+    }
+
+    /// Acts as if the user moved keyboard input to a native view through the platform.
+    pub fn simulate_native_view_focused(&self, id: NativeViewId) {
+        let mut lock = self.0.lock();
+        lock.focused_native_view = Some(id);
+        let Some(mut callback) = lock.native_view_focused_callback.take() else {
+            return;
+        };
+        drop(lock);
+        callback(id);
+        self.0.lock().native_view_focused_callback = Some(callback);
+    }
+
     pub(crate) fn simulate_active_status_change(&self, active: bool) {
         let mut lock = self.0.lock();
         let Some(mut callback) = lock.active_status_change_callback.take() else {
@@ -273,6 +346,17 @@ impl TestWindow {
     pub fn simulate_appearance_change(&self, appearance: WindowAppearance) {
         let mut lock = self.0.lock();
         lock.appearance = appearance;
+        let Some(mut callback) = lock.appearance_change_callback.take() else {
+            return;
+        };
+        drop(lock);
+        callback();
+        self.0.lock().appearance_change_callback = Some(callback);
+    }
+
+    pub fn simulate_decorations_change(&self, decorations: Decorations) {
+        let mut lock = self.0.lock();
+        lock.decorations = decorations;
         let Some(mut callback) = lock.appearance_change_callback.take() else {
             return;
         };
@@ -319,6 +403,10 @@ impl TestWindow {
 }
 
 impl PlatformWindow for TestWindow {
+    fn a11y_init(&self, callbacks: crate::A11yCallbacks) {
+        self.0.lock().a11y_callbacks = Some(callbacks);
+    }
+
     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
         let state = self.0.lock();
         state
@@ -469,6 +557,18 @@ impl PlatformWindow for TestWindow {
         self.0.lock().document_path = path.map(|p| p.to_path_buf());
     }
 
+    fn can_preview_files(&self) -> bool {
+        true
+    }
+
+    fn preview_file(
+        &self,
+        path: &std::path::Path,
+        dismiss_keystrokes: Vec<crate::KeybindingKeystroke>,
+    ) {
+        self.0.lock().previewed_file = Some((path.to_path_buf(), dismiss_keystrokes));
+    }
+
     fn show_character_palette(&self) {
         unimplemented!()
     }
@@ -482,8 +582,21 @@ impl PlatformWindow for TestWindow {
     }
 
     fn toggle_fullscreen(&self) {
-        let mut lock = self.0.lock();
-        lock.is_fullscreen = !lock.is_fullscreen;
+        let platform = {
+            let mut lock = self.0.lock();
+            lock.is_fullscreen = !lock.is_fullscreen;
+            lock.platform.upgrade()
+        };
+        if let Some(platform) = platform {
+            let mut window = self.clone();
+            platform
+                .foreground_executor()
+                .spawn(async move {
+                    let size = window.0.lock().bounds.size;
+                    window.simulate_resize(size);
+                })
+                .detach();
+        }
     }
 
     fn is_fullscreen(&self) -> bool {
@@ -555,6 +668,45 @@ impl PlatformWindow for TestWindow {
         self.0.lock().hit_test_window_control_callback = Some(callback);
     }
 
+    /// Counts the view as attached without ever reading `_view`, so tests may
+    /// pass a dangling pointer.
+    unsafe fn attach_native_view(
+        &self,
+        _id: NativeViewId,
+        _view: std::ptr::NonNull<std::ffi::c_void>,
+    ) -> Option<Box<dyn std::any::Any>> {
+        struct Attachment(Rc<Cell<usize>>);
+
+        impl Drop for Attachment {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() - 1);
+            }
+        }
+
+        let attached_native_views = self.0.lock().attached_native_views.clone();
+        attached_native_views.set(attached_native_views.get() + 1);
+        Some(Box::new(Attachment(attached_native_views)))
+    }
+
+    fn set_focused_native_view(&self, id: Option<NativeViewId>) {
+        self.0.lock().focused_native_view = id;
+    }
+
+    fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(KeyDownEvent) -> bool>) {
+        self.0.lock().key_down_before_native_view_callback = Some(callback);
+    }
+
+    fn on_hit_test_native_view(
+        &self,
+        callback: Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>,
+    ) {
+        self.0.lock().hit_test_native_view_callback = Some(callback);
+    }
+
+    fn on_native_view_focused(&self, callback: Box<dyn FnMut(NativeViewId)>) {
+        self.0.lock().native_view_focused_callback = Some(callback);
+    }
+
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.lock().appearance_change_callback = Some(callback);
     }
@@ -622,6 +774,10 @@ impl PlatformWindow for TestWindow {
 
     fn gpu_specs(&self) -> Option<GpuSpecs> {
         None
+    }
+
+    fn window_decorations(&self) -> Decorations {
+        self.0.lock().decorations
     }
 }
 
@@ -720,6 +876,24 @@ impl PlatformAtlas for TestAtlas {
         let mut state = self.0.lock();
         state.tiles.remove(key);
         state.updates.retain(|update| &update.key != key);
+    }
+
+    fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
+        let mut state = self.0.lock();
+        state.tiles.retain(|key, _| !predicate(key));
+        let TestAtlasState { tiles, updates, .. } = &mut *state;
+        updates.retain(|update| tiles.contains_key(&update.key));
+    }
+
+    fn texture_bytes(&self, id: AtlasTextureId) -> usize {
+        self.0
+            .lock()
+            .tiles
+            .values()
+            .find(|tile| tile.texture_id == id)
+            .map_or(0, |tile| {
+                (tile.bounds.size.width.0 * tile.bounds.size.height.0) as usize * 4
+            })
     }
 
     fn contains(&self, key: &AtlasKey) -> bool {

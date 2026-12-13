@@ -7,7 +7,7 @@ pub use collection::*;
 pub use context::*;
 
 use crate::{Action, AsKeystroke, Keystroke, Unbind, is_no_action, is_unbind};
-use collections::{HashSet, TypeIdHashMap};
+use gpui_util::collections::{FxHashSet, TypeIdHashMap};
 use smallvec::SmallVec;
 
 /// An opaque identifier of which version of the keymap is currently active.
@@ -201,10 +201,10 @@ impl Keymap {
         let mut pending_bindings = SmallVec::<[(BindingIndex, &KeyBinding); 1]>::new();
 
         for (ix, binding) in keymap_bindings {
-            let Some(depth) = self.binding_enabled(binding, context_stack) else {
+            let Some(pending) = binding.match_keystrokes(input) else {
                 continue;
             };
-            let Some(pending) = binding.match_keystrokes(input) else {
+            let Some(depth) = self.binding_enabled(binding, context_stack) else {
                 continue;
             };
 
@@ -255,7 +255,7 @@ impl Keymap {
             first_binding_index.get_or_insert(ix);
         }
 
-        let mut pending = HashSet::default();
+        let mut pending = FxHashSet::default();
         for (ix, binding) in pending_bindings.into_iter().rev() {
             if let Some(binding_ix) = first_binding_index
                 && binding_ix > ix

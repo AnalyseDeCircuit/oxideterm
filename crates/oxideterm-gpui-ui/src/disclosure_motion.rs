@@ -31,13 +31,6 @@ struct VisualDisclosureElement {
     rendered: Option<AnyElement>,
 }
 
-impl IntoElement for VisualDisclosureElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl gpui::Element for VisualDisclosureElement {
     type RequestLayoutState = ();
     type PrepaintState = ();

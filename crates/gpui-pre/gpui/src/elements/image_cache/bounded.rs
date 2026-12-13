@@ -7,11 +7,11 @@ struct Entry {
 }
 
 pub(crate) struct RecentImageCache {
-    entries: HashMap<u64, Entry>,
+    entries: FxHashMap<u64, Entry>,
     visible: HashSet<u64>,
     clock: u64,
     budget: usize,
-    windows: Option<HashMap<crate::WindowId, WindowImages>>,
+    windows: Option<FxHashMap<crate::WindowId, WindowImages>>,
 }
 
 #[derive(Default)]
@@ -23,7 +23,7 @@ struct WindowImages {
 impl RecentImageCache {
     fn new(budget: usize, cx: &mut App) -> Entity<Self> {
         let entity = cx.new(|_| Self {
-            entries: HashMap::new(),
+            entries: FxHashMap::default(),
             visible: HashSet::new(),
             clock: 0,
             budget,
@@ -47,7 +47,7 @@ impl RecentImageCache {
 
     pub(crate) fn shared(cx: &mut App) -> Entity<Self> {
         let cache = Self::new(64 * 1024 * 1024, cx);
-        cache.update(cx, |cache, _| cache.windows = Some(HashMap::new()));
+        cache.update(cx, |cache, _| cache.windows = Some(FxHashMap::default()));
         cache
     }
 
@@ -225,6 +225,7 @@ impl ImageCacheProvider for RecentProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::IntoElement;
 
     #[gpui::test]
     fn shared_animation_keeps_independent_cursors_and_releases_closed_player(

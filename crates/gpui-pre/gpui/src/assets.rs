@@ -39,7 +39,7 @@ pub struct ImageId(pub usize);
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct DynamicTextureId(pub usize);
 
-#[derive(PartialEq, Eq, Hash, Clone)]
+#[derive(PartialEq, Eq, Hash, Clone, Copy)]
 #[expect(missing_docs)]
 pub struct RenderImageParams {
     pub image_id: ImageId,
@@ -421,6 +421,10 @@ impl RenderImage {
                 ImageFrameData::Compact { delay, .. } => *delay,
             })
             .unwrap_or(Delay::from_numer_denom_ms(100, 1))
+    }
+
+    pub(crate) fn is_protocol_animation(&self) -> bool {
+        self.frame_count() > 1 && matches!(self.data.first(), Some(ImageFrameData::Rgba { .. }))
     }
 
     /// Get the number of frames for this image.

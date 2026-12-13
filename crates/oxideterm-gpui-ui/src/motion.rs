@@ -265,13 +265,6 @@ struct VisualOffsetElement {
     offset: Point<Pixels>,
 }
 
-impl IntoElement for VisualOffsetElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for VisualOffsetElement {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -338,13 +331,6 @@ struct VisualSlideSurface {
     scale: f32,
     transform_origin: Point<f32>,
     rendered: Option<AnyElement>,
-}
-
-impl IntoElement for VisualSlideSurface {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
 }
 
 impl Element for VisualSlideSurface {

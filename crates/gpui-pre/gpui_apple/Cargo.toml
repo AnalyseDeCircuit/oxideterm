@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "gpui-pre-apple"
-version = "0.3.12"
+version = "0.3.16"
 build = "build.rs"
 publish = false
 autolib = false
@@ -20,7 +20,7 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Zed's `gpui_apple` crate (gpui-pre snapshot of zed@d2a4fb6)"
+description = "Zed's `gpui_apple` crate (gpui-pre snapshot of zed@344bcda)"
 readme = false
 license = "Apache-2.0"
 repository = "https://github.com/zed-industries/zed"
@@ -29,7 +29,7 @@ resolver = "2"
 [package.metadata.gpui-pre]
 zed-crate = "gpui_apple"
 zed-version = "0.1.0"
-zed-rev = "d2a4fb6ded7c470be25d1541281da3882495b65b"
+zed-rev = "344bcda06a42124147911e689684d48a8853ef6b"
 
 [features]
 bench-support = ["gpui/bench-support"]
@@ -51,7 +51,7 @@ doctest = false
 
 [dependencies.gpui]
 path = "../gpui"
-version = "=0.3.12"
+version = "=0.3.16"
 default-features = false
 package = "gpui-pre"
 
@@ -63,10 +63,6 @@ version = "4.7"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.block2]
 version = "0.6"
-
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.collections]
-version = "=0.3.12"
-package = "gpui-pre-collections"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.core-foundation]
 version = "0.10"
@@ -107,7 +103,7 @@ optional = true
 version = "0.3.34"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.gpui_util]
-version = "=0.3.12"
+version = "=0.3.16"
 package = "gpui-pre-util"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.image]
@@ -172,6 +168,7 @@ features = [
     "std",
     "CTFont",
     "CTFontDescriptor",
+    "CTParagraphStyle",
 ]
 optional = true
 default-features = false
@@ -230,12 +227,14 @@ features = [
     "std",
     "block2",
     "dispatch2",
+    "objc2-core-foundation",
     "MTLAllocation",
     "MTLBlitCommandEncoder",
     "MTLBuffer",
     "MTLCommandBuffer",
     "MTLCommandEncoder",
     "MTLCommandQueue",
+    "MTLDepthStencil",
     "MTLDevice",
     "MTLDrawable",
     "MTLLibrary",
@@ -254,9 +253,9 @@ version = "0.3.2"
 features = [
     "std",
     "CALayer",
-    "CAMetalDisplayLink",
     "CAMetalLayer",
     "objc2-metal",
+    "CADisplayLink",
     "objc2-core-foundation",
     "objc2-core-graphics",
     "objc2-metal",

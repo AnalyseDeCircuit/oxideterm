@@ -12,6 +12,7 @@ on:
       - 'rustfmt.toml'
       - 'rust-toolchain.toml'
       - 'scripts/release/conpty_runtime.py'
+      - 'scripts/ci/test-conpty.ps1'
       - 'scripts/ci/install-linux-deps.sh'
       - '.github/actions/install-linux-deps/**'
       - '.github/workflows/platform-checks.yml'
@@ -43,7 +44,7 @@ jobs:
         if: steps.scope.outputs.rust == 'true'
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
         with:
-          toolchain: 1.97.0
+          toolchain: 1.100.1
 
       - name: Rust cache
         if: steps.scope.outputs.rust == 'true'
@@ -76,17 +77,13 @@ jobs:
         if: steps.scope.outputs.rust == 'true'
         run: cargo test -p alacritty_terminal --lib tty::windows::blocking::tests
 
-      - name: Stage pinned ConPTY for console input tests
-        if: steps.scope.outputs.rust == 'true'
-        run: python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug/deps
-
       - name: Test negotiated Windows key encoding
         if: steps.scope.outputs.rust == 'true'
-        run: cargo test -p oxideterm-gpui-terminal --lib terminal_view::tests::input_tests
+        run: cargo test -p oxideterm-gpui-terminal-view --lib win32_input_
 
       - name: Test actual ConPTY control and Enter keys
         if: steps.scope.outputs.rust == 'true'
-        run: cargo test -p oxideterm-gpui-terminal --lib bundled_conpty_delivers_distinct_ctrl_j_and_enter_events -- --ignored
+        run: ./scripts/ci/test-conpty.ps1
 
       - name: Check Windows application
         if: steps.scope.outputs.rust == 'true'
@@ -111,7 +108,7 @@ jobs:
         if: steps.scope.outputs.rust == 'true'
         uses: dtolnay/rust-toolchain@4be7066ada62dd38de10e7b70166bc74ed198c30 # stable
         with:
-          toolchain: 1.97.0
+          toolchain: 1.100.1
 
       - name: Rust cache
         if: steps.scope.outputs.rust == 'true'

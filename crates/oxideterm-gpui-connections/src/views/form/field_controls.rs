@@ -140,6 +140,7 @@ fn default_icon_for_transport(transport: NewConnectionTransport) -> LucideIcon {
             LucideIcon::Terminal
         }
         NewConnectionTransport::Serial => LucideIcon::Radio,
+        #[cfg(not(target_family = "wasm"))]
         NewConnectionTransport::Container => LucideIcon::Package,
         NewConnectionTransport::Ble => LucideIcon::Bluetooth,
         NewConnectionTransport::Rdp | NewConnectionTransport::WslGraphics => LucideIcon::Monitor,
@@ -151,12 +152,14 @@ fn default_icon_for_transport(transport: NewConnectionTransport) -> LucideIcon {
 /// Maps a discovered engine onto the listing target. Kube listing scopes to
 /// the context's declared namespace like kubectl (empty means "default"),
 /// while docker-compatible engines address their exact socket.
+#[cfg(not(target_family = "wasm"))]
 fn container_listing_target(
     engine: &oxideterm_docker::EngineInfo,
 ) -> oxideterm_docker::EngineTarget {
     container_listing_target_with_namespace(engine, None)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn container_listing_target_with_namespace(
     engine: &oxideterm_docker::EngineInfo,
     namespace_override: Option<&str>,
@@ -178,6 +181,7 @@ fn container_listing_target_with_namespace(
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn same_container_engine_transport(
     left: &oxideterm_docker::EngineTarget,
     right: &oxideterm_docker::EngineTarget,
@@ -207,6 +211,7 @@ fn same_container_engine_transport(
 /// width per column, derived from the bounds probe's previous-frame table
 /// width, plus the two text sizes the cells render with. `None` widths (first
 /// frame, before the probe reports) keep tooltips off, the safe default.
+#[cfg(not(target_family = "wasm"))]
 pub(in crate::views) struct ContainerCellMetrics {
     pub(in crate::views) name: Option<f32>,
     pub(in crate::views) image: Option<f32>,
@@ -221,6 +226,7 @@ pub(in crate::views) struct ContainerCellMetrics {
 /// One clipped table cell of the container table. The tooltip is attached
 /// only when the render-time measurement says the text overflows its column,
 /// so cells whose text fits stay hint-free.
+#[cfg(not(target_family = "wasm"))]
 pub(in crate::views) fn container_table_cell(
     tokens: ThemeTokens,
     id: &'static str,
@@ -247,18 +253,27 @@ pub(in crate::views) fn container_table_cell(
 
 /// Relative column tracks of the inline container table. The header, rows and
 /// overflow measurements all derive from these so tracks stay aligned.
+#[cfg(not(target_family = "wasm"))]
 const CONTAINER_NAME_TRACK_DOCKER: f32 = 0.40;
+#[cfg(not(target_family = "wasm"))]
 const CONTAINER_NAME_TRACK_KUBE: f32 = 0.30;
+#[cfg(not(target_family = "wasm"))]
 const CONTAINER_NAMESPACE_TRACK: f32 = 0.16;
+#[cfg(not(target_family = "wasm"))]
 const CONTAINER_STATE_TRACK_DOCKER: f32 = 0.18;
+#[cfg(not(target_family = "wasm"))]
 const CONTAINER_STATE_TRACK_KUBE: f32 = 0.16;
+#[cfg(not(target_family = "wasm"))]
 const CONTAINER_CHECK_SLOT_WIDTH: f32 = 18.0;
+#[cfg(not(target_family = "wasm"))]
 const CONTAINER_STATE_DOT_SIZE: f32 = 6.0;
 
+#[cfg(not(target_family = "wasm"))]
 pub(in crate::views) fn container_state_dot_overhead(tokens: &ThemeTokens) -> f32 {
     CONTAINER_STATE_DOT_SIZE + tokens.spacing.one + 1.0
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn container_state_cell(
     tokens: &ThemeTokens,
     id: &'static str,
@@ -287,6 +302,7 @@ fn container_state_cell(
 /// One table row of the inline container table: name, image, state, (for
 /// kube pods) namespace, and trailing selection checkmark matching `tauri_table_row`.
 #[allow(clippy::too_many_arguments)]
+#[cfg(not(target_family = "wasm"))]
 fn container_table_row(
     tokens: &ThemeTokens,
     colors: oxideterm_gpui_ui::TauriTableColors,
@@ -399,6 +415,7 @@ fn container_table_row(
 /// image, state) over the pod's spec-order containers. Shares the cell chrome
 /// and overflow hints with [`container_table_row`] so both tables behave
 /// identically; cell ids differ so popups and inline tables never collide.
+#[cfg(not(target_family = "wasm"))]
 pub(in crate::views) fn pod_container_table_row(
     tokens: &ThemeTokens,
     container: &oxideterm_docker::PodContainerInfo,
@@ -648,6 +665,7 @@ impl ConnectionFormView {
             .into_any_element()
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub(super) fn render_macos_xquartz_status(
         &self,
         status: Option<crate::form_model::MacOsXQuartzStatus>,
@@ -4759,14 +4777,21 @@ impl ConnectionFormView {
                                         .flex()
                                         .items_center()
                                         .gap_2()
-                                        .child(self.workspace_toolbar_action_button(
-                                            self.i18n.t("modals.new_connection.spice_load_ca"),
-                                            None,
-                                            ToolbarButtonOptions::default(),
-                                            cx.listener(|this, _, _, cx| {
-                                                this.pick_spice_ca_cert(cx)
-                                            }),
-                                        ))
+                                        .map(|row| {
+                                            #[cfg(not(target_family = "wasm"))]
+                                            let row = row.child(
+                                                self.workspace_toolbar_action_button(
+                                                    self.i18n
+                                                        .t("modals.new_connection.spice_load_ca"),
+                                                    None,
+                                                    ToolbarButtonOptions::default(),
+                                                    cx.listener(|this, _, _, cx| {
+                                                        this.pick_spice_ca_cert(cx)
+                                                    }),
+                                                ),
+                                            );
+                                            row
+                                        })
                                         .when(!spice.ca_cert_pem.is_empty(), |row| {
                                             row.child(
                                                 self.render_connection_hint(
@@ -5627,7 +5652,11 @@ impl ConnectionFormView {
             .child(port_selector)
             .into_any_element()
     }
+}
 
+// Browser forms share text fields, but have no local engine or Kubernetes runtime.
+#[cfg(not(target_family = "wasm"))]
+impl ConnectionFormView {
     /// Lists reachable container engines. Socket probing is filesystem-only
     /// but still touches `/var/run`, and kubeconfig inference awaits config
     /// loading, so both run on the background runtime like BLE discovery.
@@ -7856,7 +7885,9 @@ impl ConnectionFormView {
             .child(table)
             .into_any_element()
     }
+}
 
+impl ConnectionFormView {
     pub(super) fn render_new_connection_select_control(
         &self,
         select_id: NewConnectionSelect,
@@ -7881,6 +7912,7 @@ impl ConnectionFormView {
                         // Opening the engine picker re-runs the cheap
                         // filesystem discovery; the popup rows re-render from
                         // the refreshed list while it stays open.
+                        #[cfg(not(target_family = "wasm"))]
                         if matches!(select_id, NewConnectionSelect::ContainerEngine) {
                             this.refresh_container_engines(false, cx);
                         }
@@ -8640,7 +8672,7 @@ impl ConnectionFormView {
                 .into_any_element();
         }
         let guomi_preset = self.capabilities.guomi_preset.clone();
-        let has_guomi_preset = !guomi_preset.is_default();
+        let has_guomi_preset = guomi_preset != Default::default();
         let Some((
             connect_timeout_seconds_text,
             keep_alive_interval_seconds_text,
@@ -9023,6 +9055,16 @@ impl ConnectionFormView {
                     && x11_forwarding.enabled
                     && !ssh_channel_strategy.requires_dedicated_consumers(),
                 |content| {
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let _ = (
+                            macos_xquartz_status,
+                            macos_xquartz_check_pending,
+                            macos_xquartz_brew_copied,
+                        );
+                        content
+                    }
+                    #[cfg(not(target_family = "wasm"))]
                     content.child(self.render_macos_xquartz_status(
                         macos_xquartz_status,
                         macos_xquartz_check_pending,

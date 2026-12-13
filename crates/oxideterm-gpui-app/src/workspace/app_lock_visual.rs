@@ -208,11 +208,7 @@ fn hsla_with_alpha(hex: u32, alpha: f32) -> Hsla {
     color
 }
 
-fn circle_path(
-    center: Point<Pixels>,
-    radius: f32,
-    stroke_width: f32,
-) -> Option<gpui::Path<Pixels>> {
+fn circle_path(center: Point<Pixels>, radius: f32, stroke_width: f32) -> Option<gpui::Path> {
     if radius <= 0.5 {
         return None;
     }
@@ -226,7 +222,7 @@ fn circle_path(
     builder.build().ok()
 }
 
-fn filled_circle_path(center: Point<Pixels>, radius: f32) -> Option<gpui::Path<Pixels>> {
+fn filled_circle_path(center: Point<Pixels>, radius: f32) -> Option<gpui::Path> {
     if radius <= 0.5 {
         return None;
     }

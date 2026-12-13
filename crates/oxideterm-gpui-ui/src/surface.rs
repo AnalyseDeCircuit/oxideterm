@@ -79,14 +79,6 @@ struct TabSurface {
     hover: Option<(gpui::Hsla, f32)>,
 }
 
-impl IntoElement for TabSurface {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl gpui::Element for TabSurface {
     type RequestLayoutState = ();
     type PrepaintState = ();

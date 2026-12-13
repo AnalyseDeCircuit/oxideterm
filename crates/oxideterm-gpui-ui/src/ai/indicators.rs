@@ -153,7 +153,7 @@ fn ai_context_usage_fraction(percentage: f32) -> f32 {
     }
 }
 
-fn ai_context_ring_path(bounds: Bounds<Pixels>, fraction: f32) -> Option<Path<Pixels>> {
+fn ai_context_ring_path(bounds: Bounds<Pixels>, fraction: f32) -> Option<Path> {
     if fraction <= 0.0 {
         return None;
     }

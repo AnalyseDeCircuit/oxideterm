@@ -376,10 +376,7 @@ fn push_half_circle_arc(
     }
 }
 
-pub(super) fn powerline_background_path(
-    ch: char,
-    bounds: Bounds<Pixels>,
-) -> Option<gpui::Path<Pixels>> {
+pub(super) fn powerline_background_path(ch: char, bounds: Bounds<Pixels>) -> Option<gpui::Path> {
     let separator = powerline_separator(ch)?;
     if !separator.supports_background_cutout() {
         return None;
@@ -441,20 +438,29 @@ mod powerline_background_tests {
     #[test]
     fn powerline_cutouts_leave_the_glyph_interior_unpainted() {
         let bounds = Bounds::new(point(px(10.0), px(20.0)), size(px(8.0), px(16.0)));
-        let sample_covered = |path: &gpui::Path<Pixels>, x: f32, y: f32| {
-            let sample = point(px(10.0 + x * 8.0), px(20.0 + y * 16.0));
-            path.vertices.chunks_exact(3).any(|triangle| {
-                let cross = |a: Point<Pixels>, b: Point<Pixels>| {
-                    f32::from(b.x - a.x) * f32::from(sample.y - a.y)
-                        - f32::from(b.y - a.y) * f32::from(sample.x - a.x)
-                };
-                let signs = [
-                    cross(triangle[0].xy_position, triangle[1].xy_position),
-                    cross(triangle[1].xy_position, triangle[2].xy_position),
-                    cross(triangle[2].xy_position, triangle[0].xy_position),
-                ];
-                signs.iter().all(|s| *s >= 0.0) || signs.iter().all(|s| *s <= 0.0)
-            })
+        let sample_covered = |path: &gpui::Path, x: f32, y: f32| {
+            // Intersect a ray with the actual monotone outline, including rounded cutouts.
+            let x = 10.0 + x * 8.0;
+            let y = 20.0 + y * 16.0;
+            let mut winding = 0.;
+            for curve in path.curves() {
+                if y < curve.p0.y || y >= curve.p1.y {
+                    continue;
+                }
+                let (mut lo, mut hi) = (0., 1.);
+                for _ in 0..24 {
+                    let t = (lo + hi) * 0.5;
+                    if curve.p0.y + t * (curve.b.y + t * curve.a.y) < y {
+                        lo = t;
+                    } else {
+                        hi = t;
+                    }
+                }
+                if curve.p0.x + hi * (curve.b.x + hi * curve.a.x) > x {
+                    winding += curve.sign;
+                }
+            }
+            winding != 0.
         };
 
         for (ch, left) in [
@@ -464,7 +470,7 @@ mod powerline_background_tests {
             ('\u{e0b6}', true),
         ] {
             let path = powerline_background_path(ch, bounds).expect("filled separator path");
-            // Sample the tessellated paint geometry, not a second implementation of the curve.
+            // Sample the painted outline, not a second implementation of the curve.
             for (x, y, painted) in [
                 (0.1, 0.5, false),
                 (0.7, 0.5, false),

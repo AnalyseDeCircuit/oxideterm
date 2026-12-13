@@ -24,14 +24,6 @@ impl IdeSurfaceInputElement {
     }
 }
 
-impl IntoElement for IdeSurfaceInputElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl gpui::Element for IdeSurfaceInputElement {
     type RequestLayoutState = ();
     type PrepaintState = ();

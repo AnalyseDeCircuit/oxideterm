@@ -612,14 +612,6 @@ impl WorkspaceImeElement {
     }
 }
 
-impl gpui::IntoElement for WorkspaceImeElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for WorkspaceImeElement {
     type RequestLayoutState = ();
     type PrepaintState = ();

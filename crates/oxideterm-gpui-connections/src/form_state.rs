@@ -1299,6 +1299,7 @@ pub struct ContainerFormState {
     /// shared generation so a container list reload during discovery cannot
     /// drop the reply and leave `engines_loading` set forever.
     pub engines_generation: u64,
+    #[cfg(not(target_family = "wasm"))]
     pub engines: Vec<oxideterm_docker::EngineInfo>,
     pub engines_loading: bool,
     pub selected_engine_index: Option<usize>,
@@ -1308,6 +1309,7 @@ pub struct ContainerFormState {
     pub kube_namespaces: Vec<String>,
     pub kube_namespaces_loading: bool,
     pub kube_namespaces_generation: u64,
+    #[cfg(not(target_family = "wasm"))]
     pub containers: Vec<oxideterm_docker::ContainerEntry>,
     pub containers_loading: bool,
     pub selected_container_index: Option<usize>,
@@ -1329,6 +1331,7 @@ pub struct ContainerFormState {
     pub debug_image: String,
     /// Feature parameters (mounts/ports/networks) of the selected container,
     /// refreshed asynchronously with its own generation guard.
+    #[cfg(not(target_family = "wasm"))]
     pub details: Option<oxideterm_docker::ContainerDetails>,
     pub details_loading: bool,
     pub details_generation: u64,
@@ -1340,6 +1343,7 @@ pub struct ContainerFormState {
     /// the current container id at launch time.
     pub profile_id: Option<String>,
     /// Edit backfill: engine target to re-select once discovery returns.
+    #[cfg(not(target_family = "wasm"))]
     pub pending_engine: Option<oxideterm_docker::EngineTarget>,
     /// Edit backfill: container/pod name to pre-select once the list returns.
     pub pending_container_name: Option<String>,
@@ -1352,6 +1356,7 @@ impl Default for ContainerFormState {
         Self {
             generation: 0,
             engines_generation: 0,
+            #[cfg(not(target_family = "wasm"))]
             engines: Vec::new(),
             engines_loading: false,
             selected_engine_index: None,
@@ -1359,6 +1364,7 @@ impl Default for ContainerFormState {
             kube_namespaces: Vec::new(),
             kube_namespaces_loading: false,
             kube_namespaces_generation: 0,
+            #[cfg(not(target_family = "wasm"))]
             containers: Vec::new(),
             containers_loading: false,
             selected_container_index: None,
@@ -1370,11 +1376,13 @@ impl Default for ContainerFormState {
             launch_mode: ContainerFormLaunchMode::Shell,
             custom_command: String::new(),
             debug_image: String::new(),
+            #[cfg(not(target_family = "wasm"))]
             details: None,
             details_loading: false,
             details_generation: 0,
             running_only: false,
             profile_id: None,
+            #[cfg(not(target_family = "wasm"))]
             pending_engine: None,
             pending_container_name: None,
             pending_pod_container: None,
@@ -1382,6 +1390,7 @@ impl Default for ContainerFormState {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl ContainerFormState {
     pub(crate) fn reset_listing(&mut self, entries: Vec<oxideterm_docker::ContainerEntry>) {
         let name = self.pending_container_name.take();
@@ -1404,7 +1413,7 @@ impl ContainerFormState {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 #[test]
 fn container_profile_edit_never_adopts_an_unrelated_only_row() {
     use oxideterm_docker::{ContainerEntry, EngineInfo, EngineKind};
@@ -1434,14 +1443,18 @@ fn container_profile_edit_never_adopts_an_unrelated_only_row() {
 
 impl fmt::Debug for ContainerFormState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ContainerFormState")
+        let mut state = formatter.debug_struct("ContainerFormState");
+        #[cfg(not(target_family = "wasm"))]
+        state
+            .field("engines", &self.engines)
+            .field("containers", &self.containers)
+            .field("pending_engine", &self.pending_engine.is_some())
+            .field("details", &self.details.is_some());
+        state
             .field("generation", &self.generation)
             .field("engines_generation", &self.engines_generation)
-            .field("engines", &self.engines)
             .field("engines_loading", &self.engines_loading)
             .field("selected_engine_index", &self.selected_engine_index)
-            .field("containers", &self.containers)
             .field("containers_loading", &self.containers_loading)
             .field("selected_container_index", &self.selected_container_index)
             .field("pod_container", &self.pod_container)
@@ -1449,12 +1462,10 @@ impl fmt::Debug for ContainerFormState {
             .field("launch_mode", &self.launch_mode)
             .field("has_custom_command", &!self.custom_command.is_empty())
             .field("profile_id", &self.profile_id)
-            .field("pending_engine", &self.pending_engine.is_some())
             .field(
                 "pending_container_name",
                 &self.pending_container_name.is_some(),
             )
-            .field("details", &self.details.is_some())
             .field("details_loading", &self.details_loading)
             .field("details_generation", &self.details_generation)
             .field("running_only", &self.running_only)
@@ -1825,6 +1836,14 @@ impl Default for NewConnectionForm {
             et_jumphost_auth_tab: SshAuthTab::Agent,
             et_jumphost_saved_password_keychain_id: None,
         }
+    }
+}
+
+pub(crate) fn is_container_transport(transport: NewConnectionTransport) -> bool {
+    match transport {
+        #[cfg(not(target_family = "wasm"))]
+        NewConnectionTransport::Container => true,
+        _ => false,
     }
 }
 

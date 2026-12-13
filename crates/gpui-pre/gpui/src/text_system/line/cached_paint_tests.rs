@@ -30,8 +30,8 @@ fn cached_uniform_decorations_preserve_geometry_and_live_styles(cx: &mut TestApp
                 let mut line =
                     underline_test_line(text, &[decoration(text.len())], zero_advance, window);
                 let layout = Arc::get_mut(&mut line.layout).unwrap();
-                for glyph in &mut layout.runs[0].glyphs {
-                    glyph.position.x += px(3.25);
+                for position in layout.runs[0].glyphs.positions_mut() {
+                    position.x += px(3.25);
                 }
                 if leading_empty_run {
                     let font_id = layout.runs[0].font_id;
@@ -39,7 +39,7 @@ fn cached_uniform_decorations_preserve_geometry_and_live_styles(cx: &mut TestApp
                         0,
                         ShapedRun {
                             font_id,
-                            glyphs: Vec::new(),
+                            glyphs: Default::default(),
                         },
                     );
                 }
@@ -62,7 +62,6 @@ fn cached_uniform_decorations_preserve_geometry_and_live_styles(cx: &mut TestApp
                         style.underline = None;
                     }
                     let origin = point(px(20.25), px(12.25));
-                    let row = Bounds::new(point(px(0.), px(0.)), size(px(120.), px(80.)));
                     let mask = ContentMask {
                         bounds: Bounds::new(Point::default(), size(px(50.), px(80.))),
                     };
@@ -71,7 +70,7 @@ fn cached_uniform_decorations_preserve_geometry_and_live_styles(cx: &mut TestApp
                             Some(if variant == 0 { 0.75 } else { 0.25 }),
                             |window| {
                                 window.next_frame.scene.clear();
-                                window.paint_layer(row, |window| {
+                                window.paint_layer(|window| {
                                     line.layout
                                         .paint(
                                             origin,
@@ -86,7 +85,7 @@ fn cached_uniform_decorations_preserve_geometry_and_live_styles(cx: &mut TestApp
                                 });
                                 let reference = window.next_frame.scene.underlines.clone();
                                 window.next_frame.scene.clear();
-                                window.paint_layer(row, |window| {
+                                window.paint_layer(|window| {
                                     if variant == 0 {
                                         line.layout
                                             .paint_cached(
@@ -215,10 +214,9 @@ fn recolored_cached_paint_reuses_glyph_batch_and_updates_scene_colors(cx: &mut T
         let line = underline_test_line(text, std::slice::from_ref(&initial_style), false, window);
         let cache = LinePaintCache::default();
         let origin = point(px(12.0), px(10.0));
-        let row = Bounds::new(Point::default(), size(px(120.), px(40.)));
 
         window.next_frame.scene.clear();
-        window.paint_layer(row, |window| {
+        window.paint_layer(|window| {
             line.layout
                 .paint_cached_in_current_layer(
                     origin,
@@ -241,7 +239,7 @@ fn recolored_cached_paint_reuses_glyph_batch_and_updates_scene_colors(cx: &mut T
         let mut mid_style = initial_style.clone();
         mid_style.color = hsla(0.15, 0.75, 0.45, 1.0);
         window.next_frame.scene.clear();
-        window.paint_layer(row, |window| {
+        window.paint_layer(|window| {
             line.layout
                 .paint_cached_in_current_layer_recolored(
                     origin,
@@ -278,7 +276,7 @@ fn recolored_cached_paint_reuses_glyph_batch_and_updates_scene_colors(cx: &mut T
 
         // Settling back to non-recolored paint rebuilds once at the final color.
         window.next_frame.scene.clear();
-        window.paint_layer(row, |window| {
+        window.paint_layer(|window| {
             line.layout
                 .paint_cached_in_current_layer(
                     origin,

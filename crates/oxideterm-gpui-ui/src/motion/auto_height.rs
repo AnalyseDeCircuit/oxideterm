@@ -54,13 +54,6 @@ impl AutoHeight {
     }
 }
 
-impl IntoElement for AutoHeight {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for AutoHeight {
     type RequestLayoutState = ();
     type PrepaintState = ();
