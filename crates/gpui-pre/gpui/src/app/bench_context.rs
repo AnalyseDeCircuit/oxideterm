@@ -1031,6 +1031,14 @@ impl<'a, 'measurement> BenchAppContext<'a, 'measurement> {
             })
             .expect("cannot benchmark renderer for entity without a current window");
         });
+
+        // Only renderer benchmarks have a view. Walk its final scene once,
+        // outside Criterion's timed loop, so batch accounting is not measured.
+        let report = self.report.clone();
+        self.with_window(view.entity_id(), |window, _| {
+            report.record_scene(&window.rendered_frame.scene);
+        })
+        .expect("cannot inspect renderer scene for entity without a current window");
     }
 
     fn bench_frames(&mut self, method: &str, mut step: impl FnMut()) {
@@ -1058,14 +1066,6 @@ impl<'a, 'measurement> BenchAppContext<'a, 'measurement> {
         bencher.iter(&mut benchmark);
         let events = collector.finish();
         self.report.metrics.record_sample(iterations);
-
-        // Scene accounting walks the batch iterator, so sample the final frame after Criterion's
-        // timed loop instead of charging diagnostic work to every measured render.
-        let report = self.report.clone();
-        self.with_window(view.entity_id(), |window, _| {
-            report.record_scene(&window.rendered_frame.scene);
-        })
-        .expect("cannot inspect renderer scene for entity without a current window");
 
         self.report.record_frame_timings(events.frame_events.iter());
         self.report

@@ -10205,6 +10205,7 @@ mod tests {
         };
         let move_mouse = |platform_window: &mut crate::TestWindow, x| {
             platform_window.simulate_input(PlatformInput::MouseMove(MouseMoveEvent {
+                relative_delta: None,
                 position: point(px(x), px(10.)),
                 pressed_button: None,
                 modifiers: Default::default(),
