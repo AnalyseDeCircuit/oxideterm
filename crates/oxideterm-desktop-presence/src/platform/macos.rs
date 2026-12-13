@@ -16,7 +16,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSString};
 use raw_window_handle::RawWindowHandle;
 
-use crate::{DesktopPresenceDeliverySender, DesktopPresenceMenu};
+use crate::DesktopPresenceMenu;
 
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static KEEP_RUNNING_ON_CLOSE: AtomicBool = AtomicBool::new(true);
@@ -154,7 +154,6 @@ pub(crate) fn install_for_window(
     window: &mut Window,
     cx: &App,
     _menu: DesktopPresenceMenu,
-    _tx: DesktopPresenceDeliverySender,
 ) -> anyhow::Result<()> {
     let presence = MainWindowPresence::new(main_window(window)?, window, cx);
     let previous = MAIN_WINDOW.with(|window| window.replace(Some(presence)));

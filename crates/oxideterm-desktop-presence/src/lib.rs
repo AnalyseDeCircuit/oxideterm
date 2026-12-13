@@ -1,7 +1,7 @@
 //! Native desktop presence integration for OxideTerm.
 //!
-//! This crate owns platform status-entry behavior: Windows notification-area
-//! icons and macOS menu-bar status items. The GPUI app remains responsible for
+//! This crate owns Windows notification-area icons and macOS close-to-background
+//! behavior. The GPUI app remains responsible for
 //! window routing, settings persistence, and business actions.
 
 mod config;
@@ -34,15 +34,15 @@ impl DesktopPresenceReceiver {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 #[derive(Clone)]
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub(crate) struct DesktopPresenceDeliverySender {
     sender: mpsc::Sender<DesktopPresenceEvent>,
     notification: Arc<Notify>,
 }
 
+#[cfg(any(target_os = "windows", test))]
 impl DesktopPresenceDeliverySender {
-    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     fn send(
         &self,
         event: DesktopPresenceEvent,
@@ -53,6 +53,7 @@ impl DesktopPresenceDeliverySender {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn desktop_presence_channel() -> (DesktopPresenceDeliverySender, DesktopPresenceReceiver) {
     let (sender, receiver) = mpsc::channel();
     let notification = Arc::new(Notify::new());
@@ -73,11 +74,17 @@ pub fn install_for_window(
     cx: &App,
     menu: DesktopPresenceMenu,
 ) -> anyhow::Result<Option<DesktopPresenceReceiver>> {
-    let (tx, rx) = desktop_presence_channel();
-    platform::install_for_window(window, cx, menu, tx)?;
-    // Only the Windows tray currently emits application events. macOS keeps
-    // its close-to-background behavior without registering a status item.
-    Ok(cfg!(target_os = "windows").then_some(rx))
+    #[cfg(target_os = "windows")]
+    {
+        let (tx, rx) = desktop_presence_channel();
+        platform::install_for_window(window, cx, menu, tx)?;
+        Ok(Some(rx))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        platform::install_for_window(window, cx, menu)?;
+        Ok(None)
+    }
 }
 
 #[cfg(test)]

@@ -126,6 +126,14 @@ mod tests {
         let registry = SshConnectionRegistry::default();
         let router = NodeRouter::new(registry.clone());
         let node = NodeId::new("node-a");
+        let store = router.runtime_store();
+        let sequencer = router.emitter().sequencer();
+        assert!(store.metadata_snapshots().is_empty());
+        assert_eq!(store.summary().total_nodes, 0);
+        assert_eq!(sequencer.current(&node), 0);
+        assert!(LazyLock::get(&store.nodes).is_none());
+        assert!(LazyLock::get(&sequencer.generations).is_none());
+
         let config = SshConfig::password("host", 22, "me", "pw");
         router.upsert_node(node.clone(), config.clone());
         let terminal = registry.acquire(config, ConnectionConsumer::Terminal("term-a".into()));
@@ -144,6 +152,10 @@ mod tests {
         let state = router.node_state(&node).unwrap();
 
         assert_eq!(state.state.readiness, NodeReadiness::Ready);
+        assert_eq!(
+            store.connection_id_for_node(&node).as_deref(),
+            Some(terminal.connection_id())
+        );
         assert_eq!(resolved.terminal_session_id.as_deref(), Some("term-a"));
         assert!(!resolved.connection_id.is_empty());
     }

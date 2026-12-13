@@ -154,7 +154,7 @@ impl RecordingRuntime {
         )
     }
 
-    fn should_tick(&self) -> bool {
+    pub(super) fn should_tick(&self) -> bool {
         self.active_segments.load(Ordering::Acquire) > 0
             || !self
                 .sinks
@@ -364,6 +364,12 @@ impl AuditClient {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(id, state.clone());
+        if id == 1 {
+            // The first live sink needs policy polling even when output is disabled.
+            let _ = self
+                .sender
+                .try_send(Box::new(super::Request::RecordingSinkOpened));
+        }
         self.recording.sync_ticker();
         RecordingSink { state }
     }

@@ -6,7 +6,7 @@ use oxideterm_ai::tool_resources::{AiActionResultLite, AiOrchestratorRuntimeSnap
 #[cfg(not(target_family = "wasm"))]
 use oxideterm_skills::{SkillDiscoveryOptions, SkillRegistry};
 #[cfg(not(target_family = "wasm"))]
-use parking_lot::{RwLock, RwLockReadGuard};
+use parking_lot::{MappedRwLockReadGuard, RwLock, RwLockReadGuard};
 
 use super::AiWorkspaceEntity;
 
@@ -14,15 +14,25 @@ use super::AiWorkspaceEntity;
 #[derive(Clone)]
 pub struct AiSkillCatalog {
     workspace_root: Option<PathBuf>,
-    registry: Arc<RwLock<SkillRegistry>>,
+    registry: Arc<RwLock<DeferredRegistry>>,
 }
 
 #[cfg(not(target_family = "wasm"))]
+type DeferredRegistry =
+    std::sync::LazyLock<SkillRegistry, Box<dyn FnOnce() -> SkillRegistry + Send + Sync>>;
+
+#[cfg(not(target_family = "wasm"))]
 impl AiSkillCatalog {
+    fn deferred(options: SkillDiscoveryOptions) -> DeferredRegistry {
+        // Capture the workspace roots now, but avoid walking and parsing skill
+        // files until a prompt, tool or settings page actually reads the catalog.
+        DeferredRegistry::new(Box::new(move || SkillRegistry::discover(&options)))
+    }
+
     pub fn discover(options: SkillDiscoveryOptions) -> Self {
         Self {
             workspace_root: options.workspace_root.clone(),
-            registry: Arc::new(RwLock::new(SkillRegistry::discover(&options))),
+            registry: Arc::new(RwLock::new(Self::deferred(options))),
         }
     }
 
@@ -32,7 +42,7 @@ impl AiSkillCatalog {
         plugin_roots: Vec<PathBuf>,
         disabled_paths: HashSet<PathBuf>,
     ) {
-        let registry = SkillRegistry::discover(&SkillDiscoveryOptions {
+        let registry = Self::deferred(SkillDiscoveryOptions {
             workspace_root: self.workspace_root.clone(),
             settings_path: Some(settings_path),
             plugin_roots,
@@ -45,8 +55,8 @@ impl AiSkillCatalog {
         AiSkillCatalogHost::prompt(self, enabled)
     }
 
-    pub fn read(&self) -> RwLockReadGuard<'_, SkillRegistry> {
-        self.registry.read()
+    pub fn read(&self) -> MappedRwLockReadGuard<'_, SkillRegistry> {
+        RwLockReadGuard::map(self.registry.read(), std::sync::LazyLock::force)
     }
 }
 

@@ -1,14 +1,21 @@
 #[derive(Clone, Debug, Default)]
 pub struct NodeRuntimeStore {
-    nodes: Arc<DashMap<NodeId, NodeRuntimeEntry>>,
+    nodes: Arc<LazyLock<DashMap<NodeId, NodeRuntimeEntry>>>,
     root_ids: Arc<parking_lot::RwLock<Vec<NodeId>>>,
     connection_nodes: ConnectionNodeBindings,
 }
 
 impl NodeRuntimeStore {
+    fn node_ref(&self, node_id: &NodeId) -> Option<Ref<'_, NodeId, NodeRuntimeEntry>> {
+        LazyLock::get(&self.nodes)?.get(node_id)
+    }
+
+    fn entries(&self) -> impl Iterator<Item = RefMulti<'_, NodeId, NodeRuntimeEntry>> {
+        LazyLock::get(&self.nodes).into_iter().flatten()
+    }
+
     pub fn shared_login_credential(&self, node_id: &NodeId) -> Option<crate::SharedLoginAuth> {
-        self.nodes
-            .get(node_id)?
+        self.node_ref(node_id)?
             .config
             .auth
             .shared_login_credential()
@@ -81,7 +88,7 @@ impl NodeRuntimeStore {
         node_id: &NodeId,
         mut context: oxideterm_audit::AuditContext,
     ) -> Option<oxideterm_audit::AuditContext> {
-        let node = self.nodes.get(node_id)?;
+        let node = self.node_ref(node_id)?;
         context.session_id = Some(node.audit_session_id.clone());
         context.node_id = Some(oxideterm_audit::redact(&node_id.0));
         context.protocol = Some("ssh".into());
@@ -94,7 +101,7 @@ impl NodeRuntimeStore {
     }
 
     pub fn snapshot(&self, node_id: &NodeId) -> Option<NodeRuntimeSnapshot> {
-        let route = self.nodes.get(node_id)?;
+        let route = self.node_ref(node_id)?;
         Some(NodeRuntimeSnapshot {
             config: route.config.clone(),
             parent_id: route.parent_id.clone(),
@@ -112,8 +119,7 @@ impl NodeRuntimeStore {
 
     fn connection_runtime(&self, node_id: &NodeId) -> Result<NodeConnectionRuntime, RouteError> {
         let route = self
-            .nodes
-            .get(node_id)
+            .node_ref(node_id)
             .ok_or_else(|| RouteError::NodeNotFound(node_id.0.clone()))?;
         let connection_id = route
             .connection_id
@@ -372,8 +378,7 @@ impl NodeRuntimeStore {
         let mut current_id = Some(node_id.clone());
         while let Some(id) = current_id {
             let node = self
-                .nodes
-                .get(&id)
+                .node_ref(&id)
                 .ok_or_else(|| RouteError::NodeNotFound(id.0.clone()))?;
             path.push(id.clone());
             current_id = node.parent_id.clone();
@@ -384,8 +389,7 @@ impl NodeRuntimeStore {
 
     pub fn export_snapshot(&self) -> NodeTreeSnapshot {
         let mut nodes = self
-            .nodes
-            .iter()
+            .entries()
             .map(|entry| {
                 let route = entry.value();
                 NodeTreeSnapshotNode {
@@ -417,8 +421,7 @@ impl NodeRuntimeStore {
 
     pub fn export_persistence_snapshot(&self) -> NodeTreePersistenceSnapshot {
         let mut nodes = self
-            .nodes
-            .iter()
+            .entries()
             .filter_map(|entry| {
                 let route = entry.value();
                 // A discovered node has a live authorization that cannot be restored from disk.
@@ -493,13 +496,12 @@ impl NodeRuntimeStore {
     }
 
     pub fn contains_node(&self, node_id: &NodeId) -> bool {
-        self.nodes.contains_key(node_id)
+        LazyLock::get(&self.nodes).is_some_and(|nodes| nodes.contains_key(node_id))
     }
 
     /// Reads only the non-secret X11 policy needed when opening a new shell.
     pub fn x11_forwarding(&self, node_id: &NodeId) -> Result<Option<X11ForwardPolicy>, RouteError> {
-        self.nodes
-            .get(node_id)
+        self.node_ref(node_id)
             .map(|route| route.config.x11_forwarding)
             .ok_or_else(|| RouteError::NodeNotFound(node_id.0.clone()))
     }
@@ -511,8 +513,7 @@ impl NodeRuntimeStore {
         x11_forwarding: Option<X11ForwardPolicy>,
     ) -> usize {
         let materialized_nodes = self
-            .nodes
-            .iter()
+            .entries()
             .filter_map(|entry| {
                 let route = entry.value();
                 match &route.origin {
@@ -577,18 +578,18 @@ impl NodeRuntimeStore {
         &self,
         node_id: &NodeId,
     ) -> Option<oxideterm_discovery::DiscoveryOrigin> {
-        self.nodes.get(node_id)?.config.discovery_origin.clone()
+        self.node_ref(node_id)?.config.discovery_origin.clone()
     }
 
     pub fn ssh_tools(&self, node_id: &NodeId) -> Option<oxideterm_connections::ConnectionSshTools> {
-        Some(self.nodes.get(node_id)?.config.ssh_tools)
+        Some(self.node_ref(node_id)?.config.ssh_tools)
     }
 
     pub fn available_ssh_tools(
         &self,
         node_id: &NodeId,
     ) -> Option<oxideterm_connections::ConnectionSshTools> {
-        let route = self.nodes.get(node_id)?;
+        let route = self.node_ref(node_id)?;
         let mut tools = route.config.ssh_tools;
         if let Some(origin) = &route.config.discovery_origin {
             let assets = origin.allows_asset_channels();
@@ -616,7 +617,7 @@ impl NodeRuntimeStore {
     }
 
     pub fn metadata_snapshot(&self, node_id: &NodeId) -> Option<NodeMetadataSnapshot> {
-        let route = self.nodes.get(node_id)?;
+        let route = self.node_ref(node_id)?;
         Some(node_metadata_snapshot(node_id.clone(), &route))
     }
 
@@ -641,8 +642,7 @@ impl NodeRuntimeStore {
             .filter(|node_id| self.nodes.contains_key(node_id))
             .collect::<Vec<_>>();
         candidates.sort_by_key(|node_id| {
-            self.nodes
-                .get(node_id)
+            self.node_ref(node_id)
                 .map(|node| (node.depth, node_id.0.clone()))
                 .unwrap_or((u32::MAX, node_id.0.clone()))
         });
@@ -667,8 +667,7 @@ impl NodeRuntimeStore {
                 return true;
             }
             current_id = self
-                .nodes
-                .get(&candidate_id)
+                .node_ref(&candidate_id)
                 .and_then(|node| node.parent_id.clone());
         }
         false
@@ -676,8 +675,7 @@ impl NodeRuntimeStore {
 
     pub fn metadata_snapshots(&self) -> Vec<NodeMetadataSnapshot> {
         let mut nodes = self
-            .nodes
-            .iter()
+            .entries()
             .map(|entry| node_metadata_snapshot(entry.key().clone(), entry.value()))
             .collect::<Vec<_>>();
         nodes.sort_by_key(|node| (node.depth, node.created_at_ms, node.id.0.clone()));
@@ -732,11 +730,12 @@ impl NodeRuntimeStore {
         let ordered_root_ids =
             ordered_snapshot_ids(&snapshot.root_ids, &root_ids_from_nodes(&snapshot.nodes));
         let audit_sessions = self
-            .nodes
-            .iter()
+            .entries()
             .map(|entry| (entry.key().clone(), entry.audit_session_id.clone()))
             .collect::<HashMap<_, _>>();
-        self.nodes.clear();
+        if let Some(nodes) = LazyLock::get(&self.nodes) {
+            nodes.clear();
+        }
         self.connection_nodes.nodes.write().clear();
         {
             let mut root_ids = self.root_ids.write();
@@ -780,7 +779,9 @@ impl NodeRuntimeStore {
     }
 
     pub fn clear(&self) {
-        self.nodes.clear();
+        if let Some(nodes) = LazyLock::get(&self.nodes) {
+            nodes.clear();
+        }
         self.connection_nodes.nodes.write().clear();
         self.root_ids.write().clear();
     }
@@ -806,8 +807,7 @@ impl NodeRuntimeStore {
 
     pub fn summary(&self) -> SessionTreeSummary {
         let nodes = self
-            .nodes
-            .iter()
+            .entries()
             .map(|entry| entry.value().clone())
             .collect::<Vec<_>>();
         SessionTreeSummary {
@@ -822,7 +822,10 @@ impl NodeRuntimeStore {
     }
 
     pub fn reconcile_with_connections(&self, connections: &HashMap<String, ConnectionState>) {
-        for mut route in self.nodes.iter_mut() {
+        let Some(nodes) = LazyLock::get(&self.nodes) else {
+            return;
+        };
+        for mut route in nodes.iter_mut() {
             let Some(connection_id) = route.connection_id.clone() else {
                 route.state.readiness = NodeReadiness::Disconnected;
                 route.state.error = None;
@@ -1262,8 +1265,7 @@ impl NodeRuntimeStore {
     }
 
     pub fn connection_id_for_node(&self, node_id: &NodeId) -> Option<String> {
-        self.nodes
-            .get(node_id)
+        self.node_ref(node_id)
             .and_then(|route| route.connection_id.clone())
     }
 

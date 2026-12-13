@@ -396,6 +396,8 @@ impl BootstrapWindow {
                 launch.desktop_presence_menu,
                 launch.single_instance_rx,
                 launch.window_ui,
+                // Bootstrap may have changed the active store or unlocked the vault.
+                None,
             ) {
                 Ok(()) => {
                     #[cfg(target_os = "windows")]

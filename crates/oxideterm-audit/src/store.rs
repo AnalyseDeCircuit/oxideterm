@@ -508,6 +508,14 @@ impl AuditStore {
         Ok(removed)
     }
 
+    pub(crate) fn release_idle_pages(&self) -> Result<(), AuditError> {
+        // Startup maintenance scans historical pages. Release only this connection's
+        // unused cache, not the hot pages after every periodic prune.
+        self.db
+            .execute_batch("PRAGMA shrink_memory;")
+            .map_err(|_| AuditError::Storage)
+    }
+
     pub fn policy(&self) -> Result<AuditPolicy, AuditError> {
         read_policy(&self.db)
     }

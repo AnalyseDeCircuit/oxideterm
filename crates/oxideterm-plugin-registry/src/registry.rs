@@ -573,6 +573,15 @@ impl NativePluginRegistry {
         Self::fetch_plugin_registry(OFFICIAL_NATIVE_PLUGIN_REGISTRY_V2_URL).await
     }
 
+    /// Reopen the validated summary and installed histories saved by startup discovery.
+    pub fn cached_official_catalog(
+        settings_path: &Path,
+        installed_ids: &[String],
+    ) -> Result<Option<NativePluginRegistryIndex>, String> {
+        let ids = installed_ids.iter().map(String::as_str).collect::<Vec<_>>();
+        load_catalog_cache(settings_path, &ids)
+    }
+
     pub fn cache_official_catalog(
         settings_path: &Path,
         catalog: &NativePluginRegistryIndex,
@@ -676,7 +685,7 @@ impl NativePluginRegistry {
 
     #[allow(dead_code)]
     pub fn check_plugin_updates(
-        registry: NativePluginRegistryIndex,
+        registry: impl std::borrow::Borrow<NativePluginRegistryIndex>,
         installed: &[NativePluginInstalledInfo],
     ) -> Vec<NativePluginRegistryEntry> {
         let installed_versions = installed
@@ -684,8 +693,10 @@ impl NativePluginRegistry {
             .map(|plugin| (plugin.id.as_str(), plugin.version.as_str()))
             .collect::<HashMap<_, _>>();
         registry
+            .borrow()
             .plugins
             .iter()
+            .filter(|entry| installed_versions.contains_key(entry.id.as_str()))
             .filter_map(Self::select_registry_release)
             .filter(|entry| {
                 installed_versions

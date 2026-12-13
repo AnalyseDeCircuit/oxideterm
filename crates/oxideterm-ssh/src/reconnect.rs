@@ -4,10 +4,11 @@
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
+    sync::LazyLock,
     time::{Duration, SystemTime},
 };
 
-use dashmap::DashMap;
+use dashmap::{DashMap, mapref::one::Ref};
 use oxideterm_audit::{
     AuditCategory, AuditContext, AuditEvidence, AuditOperation, AuditOutcome, AuditSource,
 };
@@ -222,8 +223,8 @@ pub struct ReconnectForwardRestorePlan {
 
 #[derive(Debug)]
 pub struct ReconnectOrchestratorStore {
-    jobs: DashMap<String, ReconnectJob>,
-    audit_contexts: DashMap<String, AuditContext>,
+    jobs: LazyLock<DashMap<String, ReconnectJob>>,
+    audit_contexts: LazyLock<DashMap<String, AuditContext>>,
     audit_jobs: Mutex<HashMap<String, AuditOperation>>,
     audit_phases: Mutex<HashMap<String, AuditOperation>>,
     timing: ReconnectTiming,
@@ -233,8 +234,8 @@ pub struct ReconnectOrchestratorStore {
 impl ReconnectOrchestratorStore {
     pub fn new(timing: ReconnectTiming, max_attempts: u32) -> Self {
         Self {
-            jobs: DashMap::new(),
-            audit_contexts: DashMap::new(),
+            jobs: LazyLock::default(),
+            audit_contexts: LazyLock::default(),
             audit_jobs: Mutex::new(HashMap::new()),
             audit_phases: Mutex::new(HashMap::new()),
             timing,
@@ -312,7 +313,9 @@ impl ReconnectOrchestratorStore {
     }
 
     fn begin_audit_phase(&self, node_id: &str, job: &ReconnectJob) {
-        if let Some(context) = self.audit_contexts.get(node_id) {
+        if let Some(contexts) = LazyLock::get(&self.audit_contexts)
+            && let Some(context) = contexts.get(node_id)
+        {
             let operation = context.operation(
                 AuditCategory::Connection,
                 "ssh_reconnect_phase",
@@ -324,6 +327,12 @@ impl ReconnectOrchestratorStore {
             self.audit_phases
                 .lock()
                 .insert(node_id.to_string(), operation);
+        }
+    }
+
+    fn remove_audit_context(&self, node_id: &str) {
+        if let Some(contexts) = LazyLock::get(&self.audit_contexts) {
+            contexts.remove(node_id);
         }
     }
 
@@ -419,18 +428,17 @@ impl ReconnectOrchestratorStore {
                 None,
             );
         }
-        self.audit_contexts.remove(node_id);
+        self.remove_audit_context(node_id);
         Some(finished)
     }
 
     pub fn cleanup_terminal_job(&self, node_id: &str, started_at: SystemTime) -> bool {
         let should_remove = self
-            .jobs
-            .get(node_id)
+            .job_ref(node_id)
             .is_some_and(|job| is_terminal_phase(&job.status) && job.started_at == started_at);
         if should_remove {
             self.jobs.remove(node_id);
-            self.audit_contexts.remove(node_id);
+            self.remove_audit_context(node_id);
             self.audit_phases.lock().remove(node_id);
             self.audit_jobs.lock().remove(node_id);
         }
@@ -438,9 +446,9 @@ impl ReconnectOrchestratorStore {
     }
 
     pub fn enforce_terminal_job_cap(&self, max_retained: usize) {
-        let mut terminal_jobs = self
-            .jobs
-            .iter()
+        let mut terminal_jobs = LazyLock::get(&self.jobs)
+            .into_iter()
+            .flatten()
             .filter(|entry| is_terminal_phase(&entry.status))
             .map(|entry| {
                 (
@@ -457,7 +465,7 @@ impl ReconnectOrchestratorStore {
         let to_remove = terminal_jobs.len() - max_retained;
         for (node_id, _, _) in terminal_jobs.into_iter().take(to_remove) {
             self.jobs.remove(&node_id);
-            self.audit_contexts.remove(&node_id);
+            self.remove_audit_context(&node_id);
             self.audit_phases.lock().remove(&node_id);
             self.audit_jobs.lock().remove(&node_id);
         }
@@ -481,29 +489,32 @@ impl ReconnectOrchestratorStore {
                 None,
             );
         }
-        self.audit_contexts.remove(node_id);
+        self.remove_audit_context(node_id);
         Some(cancelled)
     }
 
+    fn job_ref(&self, node_id: &str) -> Option<Ref<'_, String, ReconnectJob>> {
+        LazyLock::get(&self.jobs)?.get(node_id)
+    }
+
     pub fn job(&self, node_id: &str) -> Option<ReconnectJob> {
-        self.jobs.get(node_id).map(|job| job.clone())
+        self.job_ref(node_id).map(|job| job.clone())
     }
 
     pub fn is_active(&self, node_id: &str) -> bool {
-        self.jobs
-            .get(node_id)
+        self.job_ref(node_id)
             .is_some_and(|job| job.ended_at.is_none())
     }
 
     pub fn is_current(&self, node_id: &str, job_id: &str) -> bool {
-        self.jobs
-            .get(node_id)
+        self.job_ref(node_id)
             .is_some_and(|job| job.ended_at.is_none() && job.job_id == job_id)
     }
 
     pub fn active_node_ids(&self) -> Vec<String> {
-        self.jobs
-            .iter()
+        LazyLock::get(&self.jobs)
+            .into_iter()
+            .flatten()
             .filter(|job| job.ended_at.is_none())
             .map(|job| job.node_id.clone())
             .collect()
@@ -511,7 +522,7 @@ impl ReconnectOrchestratorStore {
 
     pub fn active_attempt(&self, node_id: &str) -> Option<(u32, u32)> {
         // Keep retry scheduling from cloning terminal, transfer, IDE, and forwarding snapshots.
-        self.jobs.get(node_id).and_then(|job| {
+        self.job_ref(node_id).and_then(|job| {
             job.ended_at
                 .is_none()
                 .then_some((job.attempt, job.max_attempts))
@@ -519,14 +530,13 @@ impl ReconnectOrchestratorStore {
     }
 
     pub fn active_job_id(&self, node_id: &str) -> Option<String> {
-        self.jobs
-            .get(node_id)
+        self.job_ref(node_id)
             .and_then(|job| job.ended_at.is_none().then(|| job.job_id.clone()))
     }
 
     pub fn active_progress(&self, node_id: &str) -> Option<ReconnectProgress> {
         // Renderers must never clone the full job because it can contain unsaved IDE contents.
-        self.jobs.get(node_id).and_then(|job| {
+        self.job_ref(node_id).and_then(|job| {
             job.ended_at.is_none().then(|| ReconnectProgress {
                 status: job.status.clone(),
                 attempt: job.attempt,
@@ -537,15 +547,13 @@ impl ReconnectOrchestratorStore {
     }
 
     pub fn has_forward_snapshot(&self, node_id: &str) -> bool {
-        self.jobs
-            .get(node_id)
+        self.job_ref(node_id)
             .is_some_and(|job| !job.snapshot.forward_rules.is_empty())
     }
 
     pub fn terminal_session_ids_for_node(&self, node_id: &str) -> Vec<String> {
         // Prefer the node-scoped snapshot while retaining the legacy fallback.
-        self.jobs
-            .get(node_id)
+        self.job_ref(node_id)
             .map(|job| {
                 job.snapshot
                     .terminal_sessions_by_node
@@ -558,8 +566,7 @@ impl ReconnectOrchestratorStore {
     }
 
     pub fn incomplete_sftp_transfers(&self, node_id: &str) -> Vec<ReconnectNodeTransferSnapshot> {
-        self.jobs
-            .get(node_id)
+        self.job_ref(node_id)
             .map(|job| job.snapshot.incomplete_sftp_transfers_by_node.clone())
             .unwrap_or_default()
     }
@@ -569,7 +576,7 @@ impl ReconnectOrchestratorStore {
         node_id: &str,
     ) -> Option<(ReconnectIdeSnapshot, Option<SystemTime>)> {
         // The timestamp preserves the user-close guard without copying unrelated restore state.
-        self.jobs.get(node_id).and_then(|job| {
+        self.job_ref(node_id).and_then(|job| {
             job.snapshot
                 .ide_snapshot
                 .clone()
@@ -578,8 +585,7 @@ impl ReconnectOrchestratorStore {
     }
 
     pub fn forward_restore_plan(&self, node_id: &str) -> Option<ReconnectForwardRestorePlan> {
-        self.jobs
-            .get(node_id)
+        self.job_ref(node_id)
             .map(|job| ReconnectForwardRestorePlan {
                 job_id: job.job_id.clone(),
                 forward_rules: job.snapshot.forward_rules.clone(),
@@ -588,8 +594,7 @@ impl ReconnectOrchestratorStore {
     }
 
     pub fn forward_rule_snapshots(&self, node_id: &str) -> Vec<ReconnectForwardRuleSnapshot> {
-        self.jobs
-            .get(node_id)
+        self.job_ref(node_id)
             .map(|job| job.snapshot.forward_rules.clone())
             .unwrap_or_default()
     }
@@ -604,7 +609,11 @@ impl ReconnectOrchestratorStore {
     }
 
     pub fn jobs(&self) -> Vec<ReconnectJob> {
-        self.jobs.iter().map(|job| job.clone()).collect()
+        LazyLock::get(&self.jobs)
+            .into_iter()
+            .flatten()
+            .map(|job| job.clone())
+            .collect()
     }
 
     pub fn timing(&self) -> ReconnectTiming {
@@ -810,6 +819,11 @@ mod tests {
     #[test]
     fn narrow_active_queries_do_not_require_job_snapshots() {
         let store = ReconnectOrchestratorStore::default();
+        assert!(store.active_node_ids().is_empty());
+        assert!(!store.is_active("node-a"));
+        assert!(LazyLock::get(&store.jobs).is_none());
+        assert!(LazyLock::get(&store.audit_contexts).is_none());
+
         let snapshot = ReconnectSnapshot {
             terminal_sessions_by_node: vec![ReconnectNodeTerminalSnapshot {
                 node_id: "node-a".to_string(),
@@ -860,6 +874,7 @@ mod tests {
         assert_eq!(store.forward_rule_snapshots("node-a").len(), 1);
 
         store.finish("node-a", Ok(0)).unwrap();
+        assert!(LazyLock::get(&store.audit_contexts).is_none());
         assert!(!store.is_active("node-a"));
         assert!(!store.is_current("node-a", &job.job_id));
         assert!(store.active_node_ids().is_empty());

@@ -10,6 +10,22 @@ impl WorkspaceApp {
         desktop_presence_rx: Option<oxideterm_desktop_presence::DesktopPresenceReceiver>,
         single_instance_rx: Option<crate::single_instance::SingleInstanceReceiver>,
     ) -> Result<Self> {
+        Self::with_settings(
+            window,
+            cx,
+            desktop_presence_rx,
+            single_instance_rx,
+            SettingsStore::load_default()?,
+        )
+    }
+
+    pub(crate) fn with_settings(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        desktop_presence_rx: Option<oxideterm_desktop_presence::DesktopPresenceReceiver>,
+        single_instance_rx: Option<crate::single_instance::SingleInstanceReceiver>,
+        mut settings_store: SettingsStore,
+    ) -> Result<Self> {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         let window_registry = window_registry::WorkspaceWindowRegistry::default();
@@ -24,7 +40,6 @@ impl WorkspaceApp {
         );
         let window_button_layout_subscription =
             cx.observe_button_layout_changed(window, |_workspace, _window, cx| cx.notify());
-        let mut settings_store = SettingsStore::load_default()?;
         let mut connection_store = ConnectionStore::load(default_connections_path())?;
         oxideterm_cloud_sync::sync_v3::RecoveryJournal::recover_pending(
             &mut connection_store,
@@ -50,7 +65,7 @@ impl WorkspaceApp {
             oxideterm_gpui_audit::AuditState::new(oxideterm_audit::AuditService::start(
                 settings_store.path().with_file_name("audit.sqlite3"),
             ));
-        let settings = settings_store.settings().clone();
+        let settings = settings_store.settings();
         let i18n = I18n::new(locale_from_settings(settings.general.language));
         let (terminal_history_store, history_updates) = TerminalHistoryStore::new(
             settings_store
@@ -84,7 +99,7 @@ impl WorkspaceApp {
                 .detach();
         }
         oxideterm_network_proxy::install_application_proxy_policy_from_settings(
-            &settings,
+            settings,
             &connection_store,
         );
         // Native plugin discovery intentionally stops at manifest parsing.
@@ -124,13 +139,13 @@ impl WorkspaceApp {
             },
         );
         // Use fast filesystem/PATH discovery before first frame so external probes
-        // (e.g. wsl.exe) cannot block UI startup; full discovery runs asynchronously below.
+        // (e.g. wsl.exe) cannot block UI startup.
         let local_shells = scan_shells_fast();
         let system_dark = matches!(
             window.appearance(),
             gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
         );
-        let tokens = tokens_from_settings(&settings, system_dark);
+        let tokens = tokens_from_settings(settings, system_dark);
         let audit = Self::mount_audit(audit_state, tokens, &i18n, cx);
         let initial_viewport_width = current_window_size(window).0;
         let initial_sidebar_width = sidebar::clamp_responsive_sidebar_width(
@@ -366,8 +381,8 @@ impl WorkspaceApp {
                 node_router.clone(),
                 forwarding_runtime.clone(),
                 settings.reconnect.enabled,
-                reconnect_timing_from_settings(&settings),
-                reconnect_max_attempts_from_settings(&settings),
+                reconnect_timing_from_settings(settings),
+                reconnect_max_attempts_from_settings(settings),
                 cx,
             )
         });
@@ -479,7 +494,7 @@ impl WorkspaceApp {
             host_tools.clone(),
             tokens,
             i18n.clone(),
-            settings_mono_font_family(&settings),
+            settings_mono_font_family(settings),
             cx,
         );
         let session_manager = connections.session_manager.clone();
@@ -526,7 +541,7 @@ impl WorkspaceApp {
             sftp_transfer_manager.clone(),
             Arc::new(forwarding_service.clone()),
         );
-        sftp_transfer_manager.apply_settings(sftp_runtime_settings_from_settings(&settings));
+        sftp_transfer_manager.apply_settings(sftp_runtime_settings_from_settings(settings));
         let background_transfer_observation =
             Self::observe_background_transfers(sftp_transfer_manager.clone(), cx);
         let sftp_progress_store: Arc<dyn ProgressStore> = {
@@ -540,7 +555,7 @@ impl WorkspaceApp {
         };
         let ai_agent_fs = NodeAgentIdeFileSystem::new(
             node_router.clone(),
-            crate::workspace::ide::node_agent_mode_from_settings(&settings),
+            crate::workspace::ide::node_agent_mode_from_settings(settings),
         );
         let cloud_sync_store = oxideterm_cloud_sync::state::CloudSyncStateStore::load(
             oxideterm_cloud_sync::state::default_cloud_sync_state_path(settings_store.path()),
@@ -1010,7 +1025,7 @@ impl WorkspaceApp {
             palette_surface,
             _command_palette_observation: command_palette_observation,
             version_migration,
-            onboarding: OnboardingState::from_settings(&settings),
+            onboarding: OnboardingState::from_settings(settings),
             onboarding_view,
             shortcuts_modal: ShortcutsModalState {
                 open: false,
@@ -1237,6 +1252,7 @@ impl WorkspaceApp {
             _session_manager_subscription: session_manager_subscription,
             remote_desktop,
             local_shells,
+            #[cfg(target_os = "windows")]
             local_shells_scan: None,
             local_shell_launcher_open: false,
             local_shell_launcher_selected_id: None,
@@ -1345,21 +1361,29 @@ impl WorkspaceApp {
         workspace.sync_active_privilege_prompt_inline_hint(cx);
         workspace.refresh_terminal_trigger_runtime(cx);
         workspace.schedule_automatic_native_update_check(cx);
-        // Complete full local-shell discovery (including bounded WSL probing on Windows)
-        // off the UI thread and merge results once ready.
-        workspace.local_shells_scan = Some(cx.spawn(async move |workspace, cx| {
-            let discovered = cx
-                .background_executor()
-                .spawn(async move { scan_shells() })
-                .await;
-            let _ = workspace.update(cx, |workspace, cx| {
-                workspace.local_shells_scan = None;
-                if workspace.local_shells != discovered {
-                    workspace.local_shells = discovered;
-                    cx.notify();
-                }
-            });
-        }));
+        // Direct launch can bypass the shell picker. Start discovery immediately
+        // for saved WSL targets, including profiles restored at startup.
+        #[cfg(target_os = "windows")]
+        if workspace
+            .settings_store
+            .settings()
+            .local_terminal
+            .default_shell_id
+            .as_deref()
+            .is_some_and(|id| id.starts_with("wsl-"))
+            || workspace
+                .connection_store
+                .local_terminal_profiles()
+                .iter()
+                .any(|profile| {
+                    profile
+                        .shell_id
+                        .as_deref()
+                        .is_some_and(|id| id.starts_with("wsl-"))
+                })
+        {
+            workspace.ensure_wsl_shells(cx);
+        }
         cx.on_release(|workspace, cx| {
             workspace.mosh_plugin_sessions.set_available(false);
             workspace.et_plugin_sessions.set_available(false);

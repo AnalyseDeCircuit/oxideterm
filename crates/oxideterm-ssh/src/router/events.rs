@@ -1,6 +1,6 @@
 #[derive(Clone, Debug, Default)]
 pub struct NodeEventSequencer {
-    generations: Arc<DashMap<NodeId, u64>>,
+    generations: Arc<LazyLock<DashMap<NodeId, u64>>>,
 }
 
 impl NodeEventSequencer {
@@ -11,14 +11,16 @@ impl NodeEventSequencer {
     }
 
     pub fn current(&self, node_id: &NodeId) -> u64 {
-        self.generations
-            .get(node_id)
+        LazyLock::get(&self.generations)
+            .and_then(|generations| generations.get(node_id))
             .map(|generation| *generation)
             .unwrap_or_default()
     }
 
     pub fn reset(&self, node_id: &NodeId) {
-        self.generations.remove(node_id);
+        if let Some(generations) = LazyLock::get(&self.generations) {
+            generations.remove(node_id);
+        }
     }
 }
 

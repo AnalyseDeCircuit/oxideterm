@@ -266,6 +266,32 @@ fn app_icon_variant_ico_resource_path(variant: AppIconVariant) -> PathBuf {
         .join(file_name)
 }
 
+pub(crate) fn install_startup_app_icon(variant: AppIconVariant) {
+    // Only startup can rely on AppKit's initial icon. Switching back from a
+    // custom variant must still replace the previously installed image.
+    #[cfg(target_os = "macos")]
+    if variant == AppIconVariant::Default
+        && std::env::current_exe().is_ok_and(|exe| has_bundle_icon(&exe))
+    {
+        return;
+    }
+    install_runtime_app_icon(variant);
+}
+
+#[cfg(target_os = "macos")]
+fn has_bundle_icon(exe: &std::path::Path) -> bool {
+    let Some(bin) = exe.parent().filter(|dir| dir.ends_with("Contents/MacOS")) else {
+        return false;
+    };
+    let Some(contents) = bin.parent() else {
+        return false;
+    };
+    contents
+        .parent()
+        .is_some_and(|root| root.extension().is_some_and(|ext| ext == "app"))
+        && contents.join("Resources/icon.icns").is_file()
+}
+
 #[cfg(target_os = "macos")]
 pub(crate) fn install_runtime_app_icon(variant: AppIconVariant) {
     use objc2::{AnyThread, MainThreadMarker};
@@ -310,6 +336,19 @@ pub(crate) fn install_runtime_app_icon(_variant: AppIconVariant) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn startup_icon_requires_the_packaged_resource_and_executable_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let contents = dir.path().join("OxideTerm.app/Contents");
+        let exe = contents.join("MacOS/oxideterm-native");
+        assert!(!has_bundle_icon(&exe));
+        std::fs::create_dir_all(contents.join("Resources")).unwrap();
+        std::fs::write(contents.join("Resources/icon.icns"), []).unwrap();
+        assert!(has_bundle_icon(&exe));
+        assert!(!has_bundle_icon(&contents.join("debug/oxideterm-native")));
+    }
 
     #[gpui::test]
     fn icon_preview_minification_filters_detail_and_preserves_transparent_edges(

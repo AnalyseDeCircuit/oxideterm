@@ -147,6 +147,7 @@ fn native_plugin_manager_tab_index(tab: NativePluginManagerTab) -> usize {
 pub(super) enum NativePluginMarketplaceLoadState {
     #[default]
     NotLoaded,
+    Cached,
     Loading,
     Loaded,
     Failed,
@@ -1238,6 +1239,7 @@ impl WorkspaceApp {
                         && matches!(
                             this.plugin_manager_state(cx).marketplace_load_state,
                             NativePluginMarketplaceLoadState::NotLoaded
+                                | NativePluginMarketplaceLoadState::Cached
                                 | NativePluginMarketplaceLoadState::Failed
                         )
                     {
@@ -1581,6 +1583,7 @@ impl WorkspaceApp {
         if visible_entries.is_empty() {
             let (icon, message, color) = match load_state {
                 NativePluginMarketplaceLoadState::NotLoaded
+                | NativePluginMarketplaceLoadState::Cached
                 | NativePluginMarketplaceLoadState::Loading => (
                     LucideIcon::RefreshCw,
                     self.i18n.t("plugin.loading_marketplace"),

@@ -296,6 +296,11 @@ struct QueuedCascadeNode {
     parent_handoff: Option<ConnectionConsumerLease>,
 }
 
+struct NetworkWatch {
+    pending: Arc<AtomicBool>,
+    _subscription: oxideterm_gpui_platform::network_monitor::NetworkChangeSubscription,
+}
+
 /// Owns runtime worker endpoints and reliable delivery independently from tabs.
 pub(in crate::workspace) struct WorkspaceRuntimeEntity {
     ssh_worker_tx: delivery::ActiveDeliverySender<SshConnectionWorkerResult>,
@@ -351,10 +356,8 @@ pub(in crate::workspace) struct WorkspaceRuntimeEntity {
     active_probe_task: Option<tokio::task::AbortHandle>,
     active_probe_timer_generation: u64,
     active_probe_timer_task: Option<Task<()>>,
-    network_change_pending: Arc<AtomicBool>,
+    network_watch: Option<NetworkWatch>,
     _system_wake_subscription: Option<gpui::Subscription>,
-    _network_change_subscription:
-        Option<oxideterm_gpui_platform::network_monitor::NetworkChangeSubscription>,
     latency_monitor: oxideterm_ssh::SshLatencyMonitor,
     latency_timer: Option<Task<()>>,
     reconnect_grace_probe_tasks: HashMap<NodeId, (String, tokio::task::AbortHandle)>,
@@ -417,20 +420,10 @@ impl WorkspaceRuntimeEntity {
         // Node state is a latest-value stream. Its bounded mailbox may retain
         // reliable lifecycle events beyond capacity, while the shared wake
         // lets this Entity drain every runtime source without a root waiter.
-        let emitter_wake = runtime_wake.clone();
+        let emitter_wake = runtime_wake;
         let (node_event_subscription, node_event_rx) = node_router
             .emitter()
             .subscribe_bounded_with_wake(256, Some(Arc::new(move || emitter_wake.mark())));
-        let network_change_pending = Arc::new(AtomicBool::new(false));
-        let network_change_subscription =
-            oxideterm_gpui_platform::network_monitor::subscribe_network_changes({
-                let pending = Arc::clone(&network_change_pending);
-                let wake = runtime_wake;
-                Arc::new(move || {
-                    pending.store(true, Ordering::Release);
-                    wake.mark();
-                })
-            });
         let weak_entity = cx.weak_entity();
         let system_wake_subscription = cx.on_system_wake(move |cx| {
             let _ = weak_entity.update(cx, |entity, cx| {
@@ -491,9 +484,8 @@ impl WorkspaceRuntimeEntity {
             active_probe_task: None,
             active_probe_timer_generation: 0,
             active_probe_timer_task: None,
-            network_change_pending,
+            network_watch: None,
             _system_wake_subscription: Some(system_wake_subscription),
-            _network_change_subscription: Some(network_change_subscription),
             latency_monitor: oxideterm_ssh::SshLatencyMonitor::default(),
             latency_timer: None,
             reconnect_grace_probe_tasks: HashMap::new(),
@@ -523,7 +515,9 @@ impl WorkspaceRuntimeEntity {
         self.reconnect_orchestrator
             .configure(reconnect_timing, reconnect_max_attempts);
         self.reconnect_timing = reconnect_timing;
-        self.schedule_active_probe_after(ACTIVE_PROBE_START_DELAY, cx);
+        if self.sync_network_watch() {
+            self.schedule_active_probe_after(ACTIVE_PROBE_START_DELAY, cx);
+        }
     }
 
     pub(in crate::workspace) fn register_ssh_terminal_session(
@@ -1334,8 +1328,7 @@ impl WorkspaceRuntimeEntity {
         self.active_probe_timer_generation = self.active_probe_timer_generation.wrapping_add(1);
         self.active_probe_timer_task = None;
         self._system_wake_subscription = None;
-        self._network_change_subscription = None;
-        self.network_change_pending.store(false, Ordering::Release);
+        self.network_watch = None;
         self.pending_immediate_active_probe = false;
         self.active_probe_immediate_scheduled = false;
         self.last_immediate_active_probe_at = None;
@@ -2970,18 +2963,46 @@ impl WorkspaceRuntimeEntity {
         }
     }
 
-    fn sync_active_probe_timer(&mut self, cx: &mut Context<Self>) {
-        if self.lifecycle != WorkspaceRuntimeLifecycle::Running {
-            self.active_probe_timer_task = None;
-            return;
-        }
-        let registry_stats = self.ssh_registry.stats();
-        if registry_stats.active == 0 && registry_stats.idle == 0 {
+    fn sync_network_watch(&mut self) -> bool {
+        // The transport pool, not terminal visibility, owns probe demand. Idle
+        // connections and non-terminal consumers still need network changes.
+        let needed = self.lifecycle == WorkspaceRuntimeLifecycle::Running && {
+            let stats = self.ssh_registry.stats();
+            stats.active != 0 || stats.idle != 0
+        };
+        if !needed {
+            self.network_watch = None;
             self.active_probe_timer_task = None;
             self.active_probe_immediate_scheduled = false;
-            return;
+            self.pending_immediate_active_probe = false;
+            self.last_immediate_active_probe_at = None;
+            return false;
         }
-        if !self.ssh_active_probe_in_flight && self.active_probe_timer_task.is_none() {
+        if self.network_watch.is_none() {
+            // A callback already dispatched by a retired watcher must not set
+            // the pending flag of a later pool generation.
+            let pending = Arc::new(AtomicBool::new(false));
+            let signal = pending.clone();
+            let wake = self.active_probe_tx.wake();
+            let subscription = oxideterm_gpui_platform::network_monitor::subscribe_network_changes(
+                Arc::new(move || {
+                    signal.store(true, Ordering::Release);
+                    wake.mark();
+                }),
+            );
+            self.network_watch = Some(NetworkWatch {
+                pending,
+                _subscription: subscription,
+            });
+        }
+        true
+    }
+
+    fn sync_active_probe_timer(&mut self, cx: &mut Context<Self>) {
+        if self.sync_network_watch()
+            && !self.ssh_active_probe_in_flight
+            && self.active_probe_timer_task.is_none()
+        {
             self.schedule_active_probe_after(ACTIVE_PROBE_START_DELAY, cx);
         }
     }
@@ -3047,11 +3068,7 @@ impl WorkspaceRuntimeEntity {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        if self.lifecycle != WorkspaceRuntimeLifecycle::Running {
-            return;
-        }
-        let registry_stats = self.ssh_registry.stats();
-        if registry_stats.active == 0 && registry_stats.idle == 0 {
+        if !self.sync_network_watch() {
             return;
         }
         if self.ssh_active_probe_in_flight {
@@ -3084,6 +3101,9 @@ impl WorkspaceRuntimeEntity {
     }
 
     fn start_active_ssh_probe(&mut self, cx: &mut Context<Self>) {
+        if !self.sync_network_watch() {
+            return;
+        }
         let was_immediate = std::mem::take(&mut self.active_probe_immediate_scheduled);
         if self.ssh_active_probe_in_flight {
             if was_immediate {
@@ -3094,14 +3114,6 @@ impl WorkspaceRuntimeEntity {
             self.schedule_active_probe_after(ACTIVE_PROBE_START_DELAY, cx);
             return;
         }
-        let registry_stats = self.ssh_registry.stats();
-        if registry_stats.active == 0 && registry_stats.idle == 0 {
-            // Avoid waking periodically when no SSH transports exist; connection
-            // registration restarts probing via `sync_background_timers`.
-            self.active_probe_timer_task = None;
-            return;
-        }
-
         if was_immediate {
             self.last_immediate_active_probe_at = Some(std::time::Instant::now());
         }
@@ -3157,9 +3169,8 @@ impl WorkspaceRuntimeEntity {
             self.ssh_active_probe_in_flight = false;
             self.active_probe_task = None;
             let follow_up_needed = std::mem::take(&mut self.pending_immediate_active_probe);
-            if follow_up_needed {
-                let registry_stats = self.ssh_registry.stats();
-                if registry_stats.active > 0 || registry_stats.idle > 0 {
+            if self.sync_network_watch() {
+                if follow_up_needed {
                     let delay = self.immediate_active_probe_delay(std::time::Instant::now());
                     self.schedule_active_probe_after(delay, cx);
                     self.active_probe_immediate_scheduled = true;
@@ -3169,11 +3180,13 @@ impl WorkspaceRuntimeEntity {
                         cx,
                     );
                 }
-            } else {
-                self.schedule_active_probe_after(self.reconnect_timing.ssh_keepalive_interval, cx);
             }
         }
-        if self.network_change_pending.swap(false, Ordering::AcqRel) {
+        if self
+            .network_watch
+            .as_ref()
+            .is_some_and(|watch| watch.pending.swap(false, Ordering::AcqRel))
+        {
             self.request_immediate_active_ssh_probe(cx);
         }
         if active_connections_changed {
@@ -4282,11 +4295,12 @@ mod tests {
     }
 
     #[gpui::test]
-    fn empty_registry_and_timing_changes_reschedule_without_probe(cx: &mut TestAppContext) {
+    fn active_probe_watch_tracks_pooled_transports_without_a_terminal(cx: &mut TestAppContext) {
         let entity = test_runtime_entity(cx);
         let initial_generation = cx.read(|cx| entity.read(cx).active_probe_timer_generation);
 
         entity.update(cx, |entity, cx| {
+            assert!(entity.network_watch.is_none());
             entity.start_active_ssh_probe(cx);
             assert!(!entity.ssh_active_probe_in_flight);
             assert!(entity.active_probe_timer_task.is_none());
@@ -4299,6 +4313,34 @@ mod tests {
                 entity.reconnect_timing.ssh_keepalive_interval,
                 Duration::from_secs(37)
             );
+            assert!(entity.network_watch.is_none());
+            assert!(entity.active_probe_timer_task.is_none());
+
+            let consumer = ConnectionConsumer::Sftp("file-browser".into());
+            let connection = entity
+                .ssh_registry
+                .acquire(SshConfig::default(), consumer.clone());
+            let id = connection.connection_id();
+            connection.set_physical(Arc::new(()));
+            entity.ssh_registry.mark_state(id, ConnectionState::Active);
+            entity.sync_background_timers(cx);
+            let pending = entity.network_watch.as_ref().unwrap().pending.clone();
+
+            entity.ssh_registry.release(id, &consumer);
+            entity.sync_background_timers(cx);
+            assert_eq!(entity.ssh_registry.stats().idle, 1);
+            assert!(Arc::ptr_eq(
+                &pending,
+                &entity.network_watch.as_ref().unwrap().pending
+            ));
+
+            // A completion may arrive after the last pooled connection has expired.
+            entity.ssh_active_probe_in_flight = true;
+            entity.ssh_registry.retire_connection(id);
+            entity.active_probe_tx.send(0).unwrap();
+            entity.drain_worker_results(cx);
+            assert!(entity.network_watch.is_none());
+            assert!(entity.active_probe_timer_task.is_none());
         });
     }
 
@@ -4349,7 +4391,12 @@ mod tests {
             // feeds into the same coalesced immediate-probe path.
             entity.active_probe_immediate_scheduled = false;
             entity.ssh_active_probe_in_flight = true;
-            entity.network_change_pending.store(true, Ordering::Release);
+            entity
+                .network_watch
+                .as_ref()
+                .unwrap()
+                .pending
+                .store(true, Ordering::Release);
             entity.reconnect_worker_tx.wake().mark();
             let _ = cx;
         });
@@ -4357,12 +4404,19 @@ mod tests {
         cx.run_until_parked();
 
         entity.update(cx, |entity, cx| {
-            assert!(!entity.network_change_pending.load(Ordering::Acquire));
+            assert!(
+                !entity
+                    .network_watch
+                    .as_ref()
+                    .unwrap()
+                    .pending
+                    .load(Ordering::Acquire)
+            );
             assert!(entity.pending_immediate_active_probe);
 
             entity.shutdown_workspace_runtime();
             assert!(entity._system_wake_subscription.is_none());
-            assert!(entity._network_change_subscription.is_none());
+            assert!(entity.network_watch.is_none());
             assert!(!entity.pending_immediate_active_probe);
             assert!(!entity.active_probe_immediate_scheduled);
             entity.request_immediate_active_ssh_probe(cx);

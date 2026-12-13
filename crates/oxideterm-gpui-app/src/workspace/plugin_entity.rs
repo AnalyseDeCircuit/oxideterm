@@ -1561,6 +1561,8 @@ impl PluginWorkspaceEntity {
         {
             return false;
         }
+        let cached = self.manager_state.marketplace_load_state
+            == plugin_manager::NativePluginMarketplaceLoadState::Cached;
         self.manager_state.marketplace_load_state =
             plugin_manager::NativePluginMarketplaceLoadState::Loading;
         let delivery_tx = self.manager_delivery_tx.clone();
@@ -1578,6 +1580,25 @@ impl PluginWorkspaceEntity {
             cancellation.cancel();
         }
         self.spawn_owned_task(async move {
+            if cached {
+                // Opening the marketplace after startup should not issue a second
+                // network request or rewrite the same catalog.
+                match plugin_host::NativePluginRegistry::cached_official_catalog(
+                    &settings_path,
+                    &installed_ids,
+                ) {
+                    Ok(Some(registry)) => {
+                        let _ = delivery_tx.send(
+                            plugin_manager::NativePluginManagerDelivery::LoadMarketplace(Some(
+                                registry,
+                            )),
+                        );
+                        return;
+                    }
+                    Ok(None) => {}
+                    Err(error) => drop(Zeroizing::new(error)),
+                }
+            }
             let registry = match tokio::time::timeout(NATIVE_PLUGIN_LIFECYCLE_TIMEOUT, async {
                 let mut registry =
                     plugin_host::NativePluginRegistry::fetch_official_plugin_registry().await?;
@@ -2178,15 +2199,24 @@ impl PluginWorkspaceEntity {
                             .collect::<Vec<_>>();
                         self.manager_state.available_updates =
                             plugin_host::NativePluginRegistry::check_plugin_updates(
-                                registry.clone(),
-                                &installed,
+                                &registry, &installed,
                             );
                         self.manager_state.catalog_version = registry.version;
-                        self.manager_state.marketplace_entries = registry.plugins;
+                        // Discovery already retained language hints, tags, and compatibility
+                        // corrections. A tab opened mid-refresh needs the full result now.
+                        if initial_refresh
+                            && self.manager_state.active_tab
+                                != plugin_manager::NativePluginManagerTab::Marketplace
+                        {
+                            self.manager_state.marketplace_load_state =
+                                plugin_manager::NativePluginMarketplaceLoadState::Cached;
+                        } else {
+                            self.manager_state.marketplace_entries = registry.plugins;
+                            self.manager_state.marketplace_load_state =
+                                plugin_manager::NativePluginMarketplaceLoadState::Loaded;
+                        }
                         self.sync_language_plugins(cx);
                         self.sync_remote_agent_plugins();
-                        self.manager_state.marketplace_load_state =
-                            plugin_manager::NativePluginMarketplaceLoadState::Loaded;
                         self.manager_state.operation_status =
                             plugin_manager::NativePluginManagerOperationStatus::Idle;
                     }
@@ -3337,8 +3367,37 @@ mod tests {
             "version":"1.0.0", "engines":{"oxideterm":">=2.0.0"}, "packages":history.packages
         })).unwrap()];
         entity.update(cx, |entity, cx| {
-            entity.manager_state.catalog_version = 2;
-            entity.manager_state.marketplace_entries = vec![summary.clone()];
+            let catalog = plugin_host::NativePluginRegistryIndex {
+                version: 2,
+                plugins: vec![summary.clone()],
+            };
+            plugin_host::NativePluginRegistry::cache_official_catalog(&settings, &catalog).unwrap();
+            entity.compatibility_refresh_pending = true;
+            entity.apply_manager_delivery(
+                plugin_manager::NativePluginManagerDelivery::LoadMarketplace(Some(catalog)),
+                &settings,
+                &I18n::new(Locale::En),
+                cx,
+            );
+            assert!(entity.manager_state.marketplace_entries.is_empty());
+            assert_eq!(
+                entity.manager_state.marketplace_load_state,
+                plugin_manager::NativePluginMarketplaceLoadState::Cached
+            );
+            let catalog = plugin_host::NativePluginRegistry::cached_official_catalog(
+                &settings,
+                std::slice::from_ref(&summary.id),
+            )
+            .unwrap()
+            .unwrap();
+            entity.manager_state.active_tab = plugin_manager::NativePluginManagerTab::Marketplace;
+            entity.apply_manager_delivery(
+                plugin_manager::NativePluginManagerDelivery::LoadMarketplace(Some(catalog)),
+                &settings,
+                &I18n::new(Locale::En),
+                cx,
+            );
+            assert_eq!(entity.manager_state.marketplace_entries, [summary.clone()]);
             entity.manager_state.history_page_ids = vec![summary.id.clone()];
             entity
                 .manager_state

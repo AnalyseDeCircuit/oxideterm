@@ -17,7 +17,7 @@ use tracing::{
     field::{Field, Visit},
     span,
 };
-use tracing_appender::non_blocking::WorkerGuard;
+use tracing_appender::non_blocking::{ErrorCounter, NonBlockingBuilder, WorkerGuard};
 use tracing_subscriber::{
     EnvFilter, Layer, Registry, fmt,
     layer::{Context as LayerContext, SubscriberExt},
@@ -30,6 +30,8 @@ const LOG_FILE_NAME: &str = "oxideterm-native.log";
 const CRASH_LOG_FILE_NAME: &str = "oxideterm-native-crash.log";
 const LEGACY_LOG_FILE_PREFIX: &str = "oxideterm-native.";
 const MAX_LOG_FILE_BYTES: u64 = 10 * 1024 * 1024;
+// The bounded channel initializes every slot, even before the first log event.
+const LOG_QUEUE_CAPACITY: usize = 8_192;
 const MAX_CRASH_LOG_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_REDACT_LINE_BYTES: usize = 64 * 1024;
 const FLIGHT_RECORDER_CAPACITY: usize = 256;
@@ -163,6 +165,7 @@ static CRASH_LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 static CRASH_LOG_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PANIC_HOOK_INSTALLED: OnceLock<()> = OnceLock::new();
 static FILTER_RELOAD_HANDLE: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
+static FILE_LOG_ERRORS: OnceLock<ErrorCounter> = OnceLock::new();
 static ENV_FILTER_OVERRIDDEN: OnceLock<bool> = OnceLock::new();
 static FLIGHT_RECORDER: OnceLock<Mutex<FlightRecorderRing>> = OnceLock::new();
 
@@ -501,7 +504,10 @@ pub(crate) fn init_file_logging(
         SizeLimitedLogWriter::open(&log_path, MAX_LOG_FILE_BYTES)
             .with_context(|| format!("failed to open log file at {}", log_path.display()))?,
     );
-    let (writer, guard) = tracing_appender::non_blocking(file_writer);
+    let (writer, guard) = NonBlockingBuilder::default()
+        .buffered_lines_limit(LOG_QUEUE_CAPACITY)
+        .finish(file_writer);
+    let errors = writer.error_counter();
     let env_filter = EnvFilter::try_from_default_env().ok();
     let _ = ENV_FILTER_OVERRIDDEN.set(env_filter.is_some());
     let filter = env_filter.unwrap_or_else(|| build_log_filter(settings.diagnostics.debug_logging));
@@ -529,6 +535,7 @@ pub(crate) fn init_file_logging(
         return Ok(None);
     }
     let _ = FILTER_RELOAD_HANDLE.set(reload_handle);
+    let _ = FILE_LOG_ERRORS.set(errors);
 
     tracing::info!(
         log_path = %log_path.display(),
@@ -540,10 +547,16 @@ pub(crate) fn init_file_logging(
     Ok(Some(guard))
 }
 
+fn dropped_log_lines() -> usize {
+    FILE_LOG_ERRORS.get().map_or(0, ErrorCounter::dropped_lines)
+}
+
 fn log_environment_summary(settings: &PersistedSettings, trigger: &'static str) {
     let portable = oxideterm_portable_runtime::is_portable_mode().unwrap_or(false);
     tracing::info!(
         trigger,
+        log_queue_capacity = LOG_QUEUE_CAPACITY,
+        dropped_log_lines = dropped_log_lines(),
         version = oxideterm_environment::app_version(),
         os = std::env::consts::OS,
         arch = std::env::consts::ARCH,
@@ -679,6 +692,7 @@ fn format_panic_report(
          timestamp: {timestamp}\n\
          version: {}\n\
          target: {}/{}\n\
+         dropped_log_lines: {}\n\
          thread: {thread_name}\n\
          location: {location}\n\
          message: {}\n\
@@ -686,6 +700,7 @@ fn format_panic_report(
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS,
         std::env::consts::ARCH,
+        dropped_log_lines(),
         redacted_payload.as_str(),
         redacted_backtrace.as_str().trim_end(),
     );

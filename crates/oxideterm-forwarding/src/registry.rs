@@ -4,14 +4,14 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        Arc,
+        Arc, LazyLock,
         atomic::{AtomicU8, Ordering},
         mpsc::Sender,
     },
     time::Duration,
 };
 
-use dashmap::{DashMap, mapref::entry::Entry};
+use dashmap::{DashMap, mapref::entry::Entry, mapref::multiple::RefMulti};
 use oxideterm_ssh::{ConnectionConsumer, SshConnectionHandle, SshConnectionRegistry};
 
 use crate::{
@@ -32,11 +32,13 @@ pub struct ForwardingShutdownReport {
     pub stopped_managers: usize,
 }
 
+type SharedForwardMap<T> = Arc<LazyLock<DashMap<String, Arc<T>>>>;
+
 #[derive(Clone, Debug, Default)]
 pub struct ForwardingRegistry {
     ssh_registry: Option<SshConnectionRegistry>,
-    managers: Arc<DashMap<String, Arc<ForwardingManager>>>,
-    port_profilers: Arc<DashMap<String, Arc<PortDetectionProfiler>>>,
+    managers: SharedForwardMap<ForwardingManager>,
+    port_profilers: SharedForwardMap<PortDetectionProfiler>,
     event_tx: Option<ForwardEventDeliverySender>,
     saved_store: Option<Arc<SavedForwardStore>>,
     shutdown_state: Arc<AtomicU8>,
@@ -49,12 +51,8 @@ impl ForwardingRegistry {
 
     pub fn new_with_store(saved_store: SavedForwardStore) -> Self {
         Self {
-            ssh_registry: None,
-            managers: Arc::new(DashMap::new()),
-            port_profilers: Arc::new(DashMap::new()),
-            event_tx: None,
             saved_store: Some(Arc::new(saved_store)),
-            shutdown_state: Arc::new(AtomicU8::new(REGISTRY_RUNNING)),
+            ..Self::default()
         }
     }
 
@@ -64,12 +62,8 @@ impl ForwardingRegistry {
 
     pub fn new_with_event_delivery(event_tx: ForwardEventDeliverySender) -> Self {
         Self {
-            ssh_registry: None,
-            managers: Arc::new(DashMap::new()),
-            port_profilers: Arc::new(DashMap::new()),
             event_tx: Some(event_tx),
-            saved_store: None,
-            shutdown_state: Arc::new(AtomicU8::new(REGISTRY_RUNNING)),
+            ..Self::default()
         }
     }
 
@@ -88,12 +82,9 @@ impl ForwardingRegistry {
         saved_store: SavedForwardStore,
     ) -> Self {
         Self {
-            ssh_registry: None,
-            managers: Arc::new(DashMap::new()),
-            port_profilers: Arc::new(DashMap::new()),
             event_tx: Some(event_tx),
             saved_store: Some(Arc::new(saved_store)),
-            shutdown_state: Arc::new(AtomicU8::new(REGISTRY_RUNNING)),
+            ..Self::default()
         }
     }
 
@@ -123,8 +114,14 @@ impl ForwardingRegistry {
             .clone()
     }
 
+    fn manager_entries(
+        &self,
+    ) -> impl Iterator<Item = RefMulti<'_, String, Arc<ForwardingManager>>> {
+        LazyLock::get(&self.managers).into_iter().flatten()
+    }
+
     pub fn get(&self, session_id: &str) -> Option<Arc<ForwardingManager>> {
-        self.managers
+        LazyLock::get(&self.managers)?
             .get(session_id)
             .map(|manager| manager.value().clone())
     }
@@ -220,12 +217,13 @@ impl ForwardingRegistry {
     /// Forget stopped and suspended runtime rules once their logical node leaves the session tree.
     pub fn forget_inactive_session(&self, session_id: &str) {
         // A sibling node can still own the profiler on this physical connection.
-        self.managers
-            .remove_if(session_id, |_, manager| manager.active_forward_count() == 0);
+        if let Some(managers) = LazyLock::get(&self.managers) {
+            managers.remove_if(session_id, |_, manager| manager.active_forward_count() == 0);
+        }
     }
 
     pub async fn remove(&self, session_id: &str) -> Option<Arc<ForwardingManager>> {
-        let (_, manager) = self.managers.remove(session_id)?;
+        let (_, manager) = LazyLock::get(&self.managers)?.remove(session_id)?;
         self.stop_session_port_profiler(
             session_id,
             manager.ssh_connection_handle().connection_id(),
@@ -301,7 +299,7 @@ impl ForwardingRegistry {
 
     /// A node teardown can stop a physical profiler only when no sibling manager shares its route.
     pub fn stop_session_port_profiler(&self, session_id: &str, connection_id: &str) {
-        let shared = self.managers.iter().any(|manager| {
+        let shared = self.manager_entries().any(|manager| {
             manager.key() != session_id
                 && manager.ssh_connection_handle().connection_id() == connection_id
         });
@@ -311,19 +309,23 @@ impl ForwardingRegistry {
     }
 
     pub fn stop_port_profiler(&self, connection_id: &str) {
-        if let Some((_, profiler)) = self.port_profilers.remove(connection_id) {
+        if let Some(profilers) = LazyLock::get(&self.port_profilers)
+            && let Some((_, profiler)) = profilers.remove(connection_id)
+        {
             profiler.stop();
         }
     }
 
     pub fn detected_ports(&self, connection_id: &str) -> Option<PortDetectionSnapshot> {
-        self.port_profilers
+        LazyLock::get(&self.port_profilers)?
             .get(connection_id)
             .map(|profiler| profiler.snapshot())
     }
 
     pub fn ignore_detected_port(&self, connection_id: &str, port: u16) {
-        if let Some(profiler) = self.port_profilers.get(connection_id) {
+        if let Some(profilers) = LazyLock::get(&self.port_profilers)
+            && let Some(profiler) = profilers.get(connection_id)
+        {
             profiler.ignore_port(port);
         }
     }
@@ -371,18 +373,21 @@ impl ForwardingRegistry {
     }
 
     pub async fn stop_all(&self) {
-        let profilers: Vec<Arc<PortDetectionProfiler>> = self
-            .port_profilers
-            .iter()
-            .map(|entry| entry.value().clone())
-            .collect();
-        for profiler in profilers {
-            profiler.stop();
+        if let Some(profilers) = LazyLock::get(&self.port_profilers) {
+            let active: Vec<_> = profilers
+                .iter()
+                .map(|entry| entry.value().clone())
+                .collect();
+            for profiler in active {
+                profiler.stop();
+            }
+            profilers.clear();
         }
-        self.port_profilers.clear();
 
-        let managers: Vec<Arc<ForwardingManager>> = self
-            .managers
+        let Some(registered) = LazyLock::get(&self.managers) else {
+            return;
+        };
+        let managers: Vec<_> = registered
             .iter()
             .map(|entry| entry.value().clone())
             .collect();
@@ -392,7 +397,7 @@ impl ForwardingRegistry {
         // Tauri's global shutdown path drains every manager and then clears the
         // registry map. Keep native from retaining stale manager -> SSH handle
         // ownership after all listeners/profilers have been stopped.
-        self.managers.clear();
+        registered.clear();
     }
 
     /// Stops all session-owned forwarding work once within a caller-defined bound.
@@ -414,19 +419,19 @@ impl ForwardingRegistry {
             };
         }
 
-        let profilers = self
-            .port_profilers
-            .iter()
-            .map(|entry| entry.value().clone())
-            .collect::<Vec<_>>();
-        self.port_profilers.clear();
-        for profiler in profilers {
-            profiler.stop();
+        if let Some(profilers) = LazyLock::get(&self.port_profilers) {
+            let active: Vec<_> = profilers
+                .iter()
+                .map(|entry| entry.value().clone())
+                .collect();
+            profilers.clear();
+            for profiler in active {
+                profiler.stop();
+            }
         }
 
         let session_ids = self
-            .managers
-            .iter()
+            .manager_entries()
             .map(|entry| entry.key().clone())
             .collect::<Vec<_>>();
         let managers = session_ids
@@ -461,7 +466,7 @@ impl ForwardingRegistry {
 
     pub fn active_forward_counts_by_connection(&self) -> HashMap<String, usize> {
         let mut counts = HashMap::new();
-        for manager in self.managers.iter() {
+        for manager in self.manager_entries() {
             let active = manager.active_forward_count();
             if active > 0 {
                 let handle = manager.ssh_connection_handle();
@@ -475,7 +480,7 @@ impl ForwardingRegistry {
         &self,
     ) -> HashMap<String, Vec<ForwardRuleSnapshot>> {
         let mut by_connection: HashMap<String, Vec<ForwardRuleSnapshot>> = HashMap::new();
-        for manager in self.managers.iter() {
+        for manager in self.manager_entries() {
             let snapshots = manager.list_forward_snapshots();
             if snapshots.is_empty() {
                 continue;
@@ -499,8 +504,7 @@ impl ForwardingRegistry {
 
     pub fn session_ids(&self) -> Vec<String> {
         let mut session_ids: Vec<String> = self
-            .managers
-            .iter()
+            .manager_entries()
             .map(|entry| entry.key().clone())
             .collect();
         session_ids.sort();
@@ -694,6 +698,12 @@ mod tests {
     #[tokio::test]
     async fn register_or_rebind_keeps_manager_but_swaps_connection_handle() {
         let registry = ForwardingRegistry::new();
+        let observer = registry.clone();
+        assert!(observer.active_forward_counts_by_connection().is_empty());
+        assert!(observer.detected_ports("unused").is_none());
+        assert!(LazyLock::get(&registry.managers).is_none());
+        assert!(LazyLock::get(&registry.port_profilers).is_none());
+
         let first = test_handle(
             "first.example",
             ConnectionConsumer::PortForward("node:a".into()),
@@ -712,7 +722,7 @@ mod tests {
             first_connection_id
         );
 
-        let (rebound, restored) = registry.register_or_rebind("node:a", second).await;
+        let (rebound, restored) = observer.register_or_rebind("node:a", second).await;
         assert!(restored.is_empty());
         assert!(Arc::ptr_eq(&manager, &rebound));
         assert_eq!(

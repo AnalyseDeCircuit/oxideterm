@@ -254,7 +254,7 @@ impl NodeAgentIdeFileSystem {
 
 /// Fixed backends release their node consumer even when startup is cancelled before UI adoption.
 pub(super) struct BoundNodeOwner {
-    sessions: Arc<DashMap<IdeSessionKey, Arc<IdeRemoteSessionInner>>>,
+    sessions: SharedAgentMap<IdeSessionKey, Arc<IdeRemoteSessionInner>>,
     key: IdeSessionKey,
     session: Arc<IdeRemoteSessionInner>,
 }

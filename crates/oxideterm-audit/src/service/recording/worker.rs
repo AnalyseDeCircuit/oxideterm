@@ -1,16 +1,10 @@
 use super::*;
 use async_channel::{Receiver, Sender};
-use std::{
-    collections::VecDeque,
-    path::{Path, PathBuf},
-    thread::JoinHandle,
-};
+use std::{collections::VecDeque, thread::JoinHandle};
 
 pub(in crate::service) enum RecordingRequest {
     Frame(RecordingMessage),
     Tick,
-    // Box the infrequent attach payload so 400 bounded frame slots stay compact.
-    Attach(Box<AuditStore>, Sender<Result<(), AuditError>>),
     Flush(Sender<Result<(), AuditError>>),
     RefreshPolicy(Sender<Result<(), AuditError>>),
 }
@@ -59,7 +53,7 @@ impl RecordingWorker {
         receiver: Receiver<RecordingRequest>,
         health: Arc<Mutex<HealthState>>,
         stop_at: Arc<Mutex<Option<Instant>>>,
-        path: PathBuf,
+        writer: AuditStore,
     ) -> Result<Self, AuditError> {
         let (done_tx, done) = std::sync::mpsc::channel();
         let worker_runtime = runtime.clone();
@@ -67,7 +61,7 @@ impl RecordingWorker {
             .name("audit-recording-writer".into())
             .spawn(move || {
                 let mut recorder = Recorder::new(worker_runtime.clone(), health.clone());
-                let mut store = Err(AuditError::Storage);
+                let mut store = Ok(writer);
                 let mut ready = ReadyRecordings::default();
                 let mut fence = None;
                 loop {
@@ -105,8 +99,7 @@ impl RecordingWorker {
                                     .unwrap_or_else(|e| e.into_inner())
                                     .missed(AuditError::Closed, 1);
                             }
-                            RecordingRequest::Attach(_, reply)
-                            | RecordingRequest::Flush(reply)
+                            RecordingRequest::Flush(reply)
                             | RecordingRequest::RefreshPolicy(reply) => {
                                 let _ = reply.try_send(Err(AuditError::Closed));
                             }
@@ -115,23 +108,6 @@ impl RecordingWorker {
                         continue;
                     }
                     match request {
-                        RecordingRequest::Attach(writer, reply) => {
-                            store = Ok(*writer);
-                            let writer = store.as_mut().unwrap();
-                            let result = writer
-                                .recover_abandoned_recordings(&path)
-                                .and_then(|_| writer.recover_orphan_recording_files(&path))
-                                .and_then(|_| writer.prune_recordings(crate::model::now_ms()));
-                            {
-                                let mut status = health.lock().unwrap_or_else(|e| e.into_inner());
-                                match result {
-                                    Ok(count) => status.status.expired += count as u64,
-                                    Err(error) => status.status.error = Some(error),
-                                }
-                            }
-                            recorder.policy(&mut store);
-                            let _ = reply.try_send(Ok(()));
-                        }
                         RecordingRequest::Frame(message) => {
                             recorder.handle_queued(message, &mut store);
                         }
@@ -162,16 +138,14 @@ impl RecordingWorker {
                 let _ = done_tx.send(());
             })
             .map_err(|_| AuditError::Storage)?;
-        Ok(Self {
+        let worker = Self {
             runtime,
             done,
             thread: Some(thread),
-        })
-    }
-
-    pub fn attach(&self, store: &AuditStore, path: &Path) -> Result<(), AuditError> {
-        let writer = Box::new(store.recording_writer(path)?);
-        self.barrier(|reply| RecordingRequest::Attach(writer, reply))
+        };
+        // Publish the persisted policy before acknowledging startup or enablement.
+        worker.refresh_policy()?;
+        Ok(worker)
     }
 
     pub fn flush(&self) -> Result<(), AuditError> {

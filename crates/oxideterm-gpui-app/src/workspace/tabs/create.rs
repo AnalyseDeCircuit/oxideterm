@@ -2641,6 +2641,8 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "windows")]
+        self.ensure_wsl_shells(cx);
         let tab_id = if let Some(tab) = self
             .tabs(cx)
             .iter()

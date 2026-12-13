@@ -134,6 +134,8 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "windows")]
+        self.ensure_wsl_shells(cx);
         self.prepare_modal_interaction_boundary(cx);
         self.ssh_tunnels.form = None;
         self.connections.flow.update(cx, |flow, cx| {

@@ -6,13 +6,13 @@ use std::{
     collections::{HashMap, HashSet},
     fmt,
     sync::{
-        Arc, Weak,
+        Arc, LazyLock, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use dashmap::DashMap;
+use dashmap::{DashMap, mapref::multiple::RefMulti};
 use oxideterm_connection_monitor::{
     ConnectionPoolEntryState, ConnectionPoolEntrySummary, ConnectionPoolMonitorStats,
     PoolConnectionMonitorSnapshot, PoolConnectionSummarySnapshot,
@@ -979,16 +979,23 @@ struct ConnectionRegistryState {
     config: Arc<RwLock<ConnectionPoolConfig>>,
     // A route chooses the current shared transport. Older generations remain
     // addressable by ID until their own consumers have finished.
-    by_key: DashMap<String, String>,
-    by_id: DashMap<String, Arc<ConnectionEntry>>,
+    by_key: LazyLock<DashMap<String, String>>,
+    by_id: LazyLock<DashMap<String, Arc<ConnectionEntry>>>,
     idle_task_runtime: RwLock<Option<TokioHandle>>,
     node_event_emitter: RwLock<Option<NodeEventEmitter>>,
+}
+
+impl ConnectionRegistryState {
+    // Startup timers query the pool before any transport exists.
+    fn entries(&self) -> impl Iterator<Item = RefMulti<'_, String, Arc<ConnectionEntry>>> {
+        LazyLock::get(&self.by_id).into_iter().flatten()
+    }
 }
 
 impl Drop for ConnectionRegistryState {
     fn drop(&mut self) {
         // An outstanding connection handle can outlive the pool that owns its timer.
-        for entry in self.by_id.iter() {
+        for entry in self.entries() {
             entry.cancel_idle_timer();
         }
     }
@@ -1016,8 +1023,8 @@ impl SshConnectionRegistry {
             inner: Arc::new(ConnectionRegistryState {
                 audit,
                 config: Arc::new(RwLock::new(config)),
-                by_key: DashMap::new(),
-                by_id: DashMap::new(),
+                by_key: LazyLock::default(),
+                by_id: LazyLock::default(),
                 idle_task_runtime: RwLock::new(None),
                 node_event_emitter: RwLock::new(None),
             }),
@@ -1030,7 +1037,10 @@ impl SshConnectionRegistry {
 
     pub fn set_idle_timeout(&self, idle_timeout: Option<Duration>) {
         self.inner.config.write().idle_timeout = idle_timeout;
-        for entry in self.inner.by_id.iter_mut() {
+        let Some(connections) = LazyLock::get(&self.inner.by_id) else {
+            return;
+        };
+        for entry in connections.iter_mut() {
             entry.cancel_idle_timer();
             if matches!(*entry.state.read(), ConnectionState::Idle)
                 && self.has_only_idle_owners(&entry)
@@ -1976,19 +1986,20 @@ impl SshConnectionRegistry {
 
     pub fn get(&self, connection_id: &str) -> Option<SshConnectionHandle> {
         Some(SshConnectionHandle {
-            entry: self.inner.by_id.get(connection_id)?.clone(),
+            entry: LazyLock::get(&self.inner.by_id)?
+                .get(connection_id)?
+                .clone(),
         })
     }
 
     pub fn list(&self) -> Vec<ConnectionInfo> {
-        self.inner.by_id.iter().map(|entry| entry.info()).collect()
+        self.inner.entries().map(|entry| entry.info()).collect()
     }
 
     pub fn list_connection_summaries(&self) -> Vec<ConnectionPoolEntrySummary> {
         let mut summaries = self
             .inner
-            .by_id
-            .iter()
+            .entries()
             .map(|entry| ConnectionPoolEntrySummary::from_snapshot(entry.summary_snapshot()))
             .collect::<Vec<_>>();
         summaries.sort_by(|left, right| {
@@ -2114,11 +2125,9 @@ impl SshConnectionRegistry {
     }
 
     pub fn stats(&self) -> ConnectionPoolStats {
-        let mut stats = ConnectionPoolStats {
-            total: self.inner.by_id.len(),
-            ..ConnectionPoolStats::default()
-        };
-        for entry in self.inner.by_id.iter() {
+        let mut stats = ConnectionPoolStats::default();
+        for entry in self.inner.entries() {
+            stats.total += 1;
             match &*entry.state.read() {
                 ConnectionState::Active => stats.active += 1,
                 ConnectionState::Idle => stats.idle += 1,
@@ -2143,8 +2152,7 @@ impl SshConnectionRegistry {
             .map(|duration| duration.as_secs());
         let snapshots = self
             .inner
-            .by_id
-            .iter()
+            .entries()
             .map(|entry| entry.monitor_snapshot())
             .collect::<Vec<_>>();
 
@@ -3425,6 +3433,13 @@ mod tests {
     #[test]
     fn registry_preserves_connections_beyond_the_former_display_capacity() {
         let registry = SshConnectionRegistry::default();
+        let observer = registry.clone();
+        assert!(observer.list().is_empty());
+        assert_eq!(observer.stats().total, 0);
+        assert_eq!(observer.monitor_stats().total_connections, 0);
+        assert!(LazyLock::get(&registry.inner.by_id).is_none());
+        assert!(LazyLock::get(&registry.inner.by_key).is_none());
+
         let handles = (0..129)
             .map(|index| {
                 registry.acquire(
@@ -3437,7 +3452,8 @@ mod tests {
                 )
             })
             .collect::<Vec<_>>();
-        let stats = registry.monitor_stats();
+        assert_eq!(observer.stats().total, 129);
+        let stats = observer.monitor_stats();
         assert_eq!(
             (
                 stats.total_connections,

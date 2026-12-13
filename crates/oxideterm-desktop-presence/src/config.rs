@@ -1,4 +1,5 @@
 #[derive(Clone, Debug)]
+#[cfg_attr(not(target_os = "windows"), derive(Default))]
 pub struct DesktopPresenceMenu {
     pub app_name: String,
     pub show_main_window: String,

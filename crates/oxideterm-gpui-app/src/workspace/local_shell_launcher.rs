@@ -10,7 +10,29 @@ const LOCAL_SHELL_LAUNCHER_WIDTH: f32 = 480.0; // Match the Tauri shell launcher
 const LOCAL_SHELL_LAUNCHER_LIST_MAX_HEIGHT: f32 = 300.0; // Keep long shell lists inside the modal.
 
 impl WorkspaceApp {
+    #[cfg(target_os = "windows")]
+    pub(in crate::workspace) fn ensure_wsl_shells(&mut self, cx: &mut Context<Self>) {
+        // Keep the completed task as a one-shot guard, including a valid empty result.
+        if self.local_shells_scan.is_some() {
+            return;
+        }
+        self.local_shells_scan = Some(cx.spawn(async move |workspace, cx| {
+            let discovered = cx
+                .background_executor()
+                .spawn(async move { oxideterm_terminal::scan_shells() })
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                if workspace.local_shells != discovered {
+                    workspace.local_shells = discovered;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
     pub(in crate::workspace) fn open_local_shell_launcher(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "windows")]
+        self.ensure_wsl_shells(cx);
         let settings = self.settings_store.settings();
         let shells = self.effective_local_shells_for_settings(settings);
         self.local_shell_launcher_selected_id = settings
