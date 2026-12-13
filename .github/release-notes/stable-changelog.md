@@ -3,6 +3,84 @@
 Stable releases are listed newest first. The release workflow uses each versioned
 section as the detailed changelog attached to the corresponding GitHub Release.
 
+## 2.5.3
+
+### 中文
+
+OxideTerm 2.5.3 带来隐私优先的 AI 智能导入与多款主流客户端批量迁移、主机列表隐私模式、专属 `.oxide` 加密包图标与双击导入、可选内置交互式 SFTP 控制台、终端跨行链接识别与拖放 `rz`/`trz` 回退、全界面可选毛玻璃与主机工具统一容器采样。
+
+#### 🔗 连接管理、批量迁移与隐私保护
+
+- **AI 智能导入与多客户端批量导入**：新增隐私优先的 **AI 智能导入**（支持本地 Fast Path、脱敏字段骨架与本机声明式解密/映射执行，凭据不离开本机，并支持联网查格式文档与附加本地说明文档），同时原生支持从 **Tabby、WinSCP、PuTTY、SuperPuTTY、Remote Desktop Manager (JSON)、Royal TS、mRemoteNG、FileZilla、Cyberduck、Transmit、ZOC、CSV** 导入连接，升级 Xshell 整目录树与 RDP 连带导入，并支持直接打开 `.xsh` / `.xrdp` 会话文件与 `jms://` 链接。
+- **主机列表隐私模式（Privacy Mode）**：新增纯展示层、重启自动关闭的运行时隐私模式开关（左侧「活动会话 / 连接管理器」标题栏眼睛图标、连接管理器工具栏、命令面板及默认快捷键 `Cmd+Shift+H` / `Ctrl+Shift+H`），一键掩码连接管理器、活动会话（含跳板链路与 Tooltip）、标签栏与窗口标题、欢迎页最近连接、命令面板、终端目标芯片、SFTP 远端标题与端口转发地址中的 IP/域名/账号，同时智能保留语义别名方便投屏演示。
+- **连接分组一键全部连接与默认展开选项**：主机分组右键与卡片菜单新增「连接分组」，可一键批量打开分组下所有可连接成员（PR [#914](https://github.com/AnalyseDeCircuit/oxideterm/pull/914)）；新增「主机列表默认展开分组」设置项以统一控制分组初始折叠状态（PR [#936](https://github.com/AnalyseDeCircuit/oxideterm/pull/936)）。
+- **连接管理器多选批量操作与紧凑协议徽章**：在连接管理器标签页与侧边栏新增多选模式与批量操作（批量移动/删除等）；为连接管理器与活动会话行新增紧凑型协议徽章（SSH / SFTP / RDP 等）并提供统一显隐开关；补齐 32 枚经过授权核验的操作系统与发行版图标及第三方许可声明。
+- **专属 `.oxide` 加密包图标与双击直达导入**：基于 OxideTerm 品牌几何 `O` 标志设计了深色加密挂锁箱图标（含 16px / 24px / 32px 小尺寸独立光学优化），并完成 macOS（`UTExportedTypeDeclarations` + `.icns`）、Windows（NSIS 注册 + `.ico` + 资源管理器图标刷新）、Linux（Shared MIME XML + hicolor 图标）三端关联与应用内文件管理器图标接入；支持在系统文件管理器中直接双击 `.oxide` 文件拉起 OxideTerm 并自动预加载至导入对话框，同时补充 `.oxide` 归档格式说明与离线解包示例文档。
+
+#### ⌨️ 终端体验、SFTP 与 X11 工作流
+
+- **终端跨行 URL 与路径识别修复**：修复软换行场景下跨多行 URL 和文件路径识别截断的问题，支持结合卷动回滚上下文还原完整目标并保持布局缓存一致性（[#941](https://github.com/AnalyseDeCircuit/oxideterm/issues/941)）。
+- **无终端目录时的拖放 `rz` / `trz` 回退与 ZMODEM 跳过修复**：在 **设置 → 终端 → 带内文件传输** 新增默认关闭的「终端拖放上传备用方式」（`关闭` / `ZMODEM (rz)` / `trzsz (trz)`）；当 SSH 终端无法获取当前目录时，在通过全屏/鼠标追踪/密码提示/半截输入等护栏检查并经窗格内确认后，向当前窗格发送固定 `rz` 或 `trz` 并在 10 秒窗口内直传拖入的单个文件（免二次文件选择框）；同时修复 ZMODEM 远端发送 `ZSkip` 跳过同名文件时被误报为上传成功的问题（[#942](https://github.com/AnalyseDeCircuit/oxideterm/issues/942)）。
+- **内置交互式 SFTP 控制台（默认关闭可选开启）**：新增内置交互式 SFTP 命令行控制台，并在 **设置 → 文件传输** 提供默认关闭的 opt-in 开关（关闭时隐藏侧边栏、SFTP 工具栏、会话管理器及命令面板入口）；同步修复输入广播在 `TerminalPane` 更新租约期间重入读取导致的崩溃。
+- **终端扩展能力增强**：
+  - 支持在命令块左侧边轨任意行点击快速折叠/展开长命令输出；
+  - 新增可选的 **DEC Mode 2027** 字素簇宽度支持并修复宽字符占位符选区问题；
+  - 新增可选可配置的光标拖尾效果与动画护栏；
+  - 支持自主选择并记忆终端会话日志保存目录（PR [#937](https://github.com/AnalyseDeCircuit/oxideterm/pull/937)）；
+  - 命令面板支持直接搜索与派发快捷命令（支持单条命令配置是否自动发送回车）；
+  - macOS 新增 **XQuartz** 检测、一键复制安装命令引导与连接时自动拉起，并移除 README 中过时的 `xattr` 隔离指令说明。
+
+#### 🎨 界面视觉、主机工具与性能优化
+
+- **全界面可选毛玻璃与提问卡片重设计**：新增独立开关控制的「界面毛玻璃」及 `0–100%` 线性不透明度滑块，统一覆盖顶部标题栏、标签栏、左右图标栏与侧边栏抽屉、独立窗口标题栏、分屏头、终端底部命令栏/同步头、浮层与 Toast；重设计 AI `ask_user` 交互式提问卡片视觉层级。
+- **主机工具容器采样统一与交互改进**：将主机工具容器监控统一为单一容器采样管线并移除冗余的独立 Docker 工具入口（PR [#940](https://github.com/AnalyseDeCircuit/oxideterm/pull/940)）；右侧主机工具服务器选择器支持滚动，日志弹窗改用双向滚动条，主机工具表格行高跟随 UI 字号令牌自动缩放。
+- **国际化表体积与启动性能及更新文案优化**：`oxideterm-i18n` 改为共享 Key 表与按语种压缩按需解压以显著减小二进制体积与常驻内存；补全原生自动更新安装阶段与状态提示的多语言本地化。
+
+#### 👥 贡献者
+
+感谢以下外部贡献者参与本次更新：
+
+- @yma-het：新增连接分组一键全部连接（PR [#914](https://github.com/AnalyseDeCircuit/oxideterm/pull/914)）及主机列表「默认展开分组」设置项（PR [#936](https://github.com/AnalyseDeCircuit/oxideterm/pull/936)）。
+- @moro-s：新增会话日志目录选择与记忆功能（PR [#937](https://github.com/AnalyseDeCircuit/oxideterm/pull/937)），以及统一主机工具容器采样并移除独立 Docker 工具（PR [#940](https://github.com/AnalyseDeCircuit/oxideterm/pull/940)）。
+
+### English
+
+OxideTerm 2.5.3 introduces privacy-preserving AI Smart Import and 12 new third-party client importers, a session-only Host List Privacy Mode, dedicated `.oxide` encrypted bundle icons with double-click import, an opt-in interactive SFTP console, wrapped terminal link resolution and opt-in `rz`/`trz` drop fallback, full-chrome in-app frosted glass, and unified container sampling.
+
+#### 🔗 Connection Management, Migration & Privacy
+
+- **AI Smart Import and expanded third-party client migration**: Added a privacy-preserving **AI Smart Import** pipeline (local fast paths, redacted structural skeletons, and 100% local declarative decryption/mapping so credentials never leave the machine, with optional online format lookup and user-provided format docs). Added built-in importers for **Tabby, WinSCP, PuTTY, SuperPuTTY, Remote Desktop Manager (JSON), Royal TS, mRemoteNG, FileZilla, Cyberduck, Transmit, ZOC, and CSV**, upgraded Xshell directory-tree and RDP import, and added direct launch support for `.xsh`/`.xrdp` session files and `jms://` URIs.
+- **Host List Privacy Mode**: Added a session-only presentation toggle (resets on restart) via eye icon buttons in the Active Sessions and Session Manager headers, the Session Manager tab toolbar, the Command Palette, and `Cmd+Shift+H` / `Ctrl+Shift+H`. Masks IPs, hostnames, usernames, ports, and jump-host routes across the Session Manager, Active Sessions (including hover tooltips), tab/window titles, Welcome recent connections, Command Palette, terminal target chips, SFTP headers, and Port Forwards while preserving human-readable custom aliases.
+- **Connect Group and "Expand groups by default"**: Added **Connect Group** actions to open every connectable member of a host group at once (PR [#914](https://github.com/AnalyseDeCircuit/oxideterm/pull/914)) and added an **Expand groups by default** preference for the host list (PR [#936](https://github.com/AnalyseDeCircuit/oxideterm/pull/936)).
+- **Multi-select batch actions, protocol badges, and OS icons**: Added multi-select mode and batch actions across both the Session Manager tab and sidebar; added compact connection protocol badges with a global visibility toggle; added 32 verified OS and distribution icons with third-party license notices.
+- **Dedicated `.oxide` encrypted bundle icons and double-click import**: Added custom dark obsidian vault padlock icons for `.oxide` archives (with optically tuned 16/24/32px small sizes) across macOS (`UTExportedTypeDeclarations` + `.icns`), Windows (NSIS file association + `.ico` + Explorer icon refresh), Linux (Shared MIME XML + hicolor mimetype icons), and the in-app file manager. Double-clicking a `.oxide` archive now opens OxideTerm directly into the `.oxide` import dialog with the file preloaded, alongside new `.oxide` format documentation and an offline unpack example.
+
+#### ⌨️ Terminal, SFTP & X11 Workflows
+
+- **Fixed soft-wrapped URL and path detection in terminals**: Resolved wrapped URLs and file paths across soft-wrapped lines (including scrollback continuation context) with coherent per-line cache invalidation ([#941](https://github.com/AnalyseDeCircuit/oxideterm/issues/941)).
+- **Opt-in `rz`/`trz` terminal drop fallback and ZMODEM `ZSkip` fix**: Added an opt-in **Terminal drag-and-drop fallback** setting (`Off` / `ZMODEM (rz)` / `trzsz (trz)`, default `Off`) under **Settings → Terminal → In-Band File Transfer**. When an SSH terminal working directory cannot be resolved, OxideTerm checks safety guards (alt-screen, mouse mode, password prompts, unfinished input, IME composition, active transfers), requests pane-local confirmation, submits fixed `rz`/`trz`, and supplies the dropped file directly on the matching handshake within a 10-second window without opening a second file picker. Also fixed ZMODEM uploads misreporting remotely skipped (`ZSkip`) files as completed ([#942](https://github.com/AnalyseDeCircuit/oxideterm/issues/942)).
+- **Opt-in built-in interactive SFTP console**: Added an interactive SFTP console gated behind an opt-in **Settings → File Transfer** switch (off by default, hiding sidebar, toolbar, Session Manager, and Command Palette entry points when disabled), and fixed a re-entrant `TerminalPane` borrow panic during input broadcast.
+- **Additional terminal and X11 enhancements**:
+  - Click anywhere along a command block's gutter rail to collapse or expand long output;
+  - Added opt-in **DEC Mode 2027** grapheme cluster width support and fixed wide-spacer selection;
+  - Added an optional configurable cursor trail effect with animation guards;
+  - Added choosing and remembering the session log directory (PR [#937](https://github.com/AnalyseDeCircuit/oxideterm/pull/937));
+  - Added searching and dispatching Quick Commands directly from the Command Palette with per-command send-Enter support;
+  - Added macOS **XQuartz** detection, copyable install command guidance, and automatic launch on connect, and removed the outdated `xattr` quarantine workaround from the README.
+
+#### 🎨 Visual Polish, Host Tools & Performance
+
+- **Full-chrome in-app frosted glass and redesigned question cards**: Added an opt-in **In-App Frosted Glass** toggle with a linear `0–100%` opacity slider spanning the titlebar, tab strip, left/right activity rails and sidebars, detached window titlebars, split pane headers, terminal command/sync bars, overlays, and toasts; redesigned the AI `ask_user` interactive question card.
+- **Unified Host Tools container sampling and layout fixes**: Unified container monitoring into a single sampler and removed the redundant standalone Docker tool (PR [#940](https://github.com/AnalyseDeCircuit/oxideterm/pull/940)); made the right-sidebar server selector scrollable, switched Host Tools log dialogs to bidirectional scrollbars, and scaled table row heights with UI font tokens.
+- **i18n compression and localized native updater states**: Deduplicated `oxideterm-i18n` key tables with per-locale lazy decompression to cut binary size and runtime memory, and localized native update installation states and messages.
+
+#### 👥 Contributors
+
+Thank you to the external contributors to this release:
+
+- @yma-het: Added Connect Group to open every member of a host group (PR [#914](https://github.com/AnalyseDeCircuit/oxideterm/pull/914)) and added the "Expand groups by default" host list option (PR [#936](https://github.com/AnalyseDeCircuit/oxideterm/pull/936)).
+- @moro-s: Added choosing and remembering the session log directory (PR [#937](https://github.com/AnalyseDeCircuit/oxideterm/pull/937)), and unified Host Tools container sampling while removing the standalone Docker tool (PR [#940](https://github.com/AnalyseDeCircuit/oxideterm/pull/940)).
+
 ## 2.5.2
 
 ### 中文
