@@ -9,7 +9,7 @@ A product behavior belongs in its owning feature crate. Shared OxideTerm compone
 | Failure boundary | Start here | Evidence to collect |
 | --- | --- | --- |
 | Layout, input dispatch, window contract | [`gpui-pre` core](../../crates/gpui-pre/gpui/src/) | The shared abstraction that fails and its callers or backends. |
-| Windows window, input/cursor, DirectWrite, Direct3D 11 | [`gpui-pre-windows`](../../crates/gpui-pre/gpui_windows/src/) | Windows message order, focus/capture state, or D3D rendering evidence. |
+| Windows window, input/cursor, DirectWrite, Direct3D 11 | [`gpui-pre-windows`](../../crates/gpui-pre/gpui_windows/src/), [`gpui-pre-d3d11`](../../crates/gpui-pre/gpui_d3d11/src/) | Windows message order, focus/capture state, or D3D rendering evidence. |
 | macOS application/window integration and text/Metal | [`gpui-pre-macos`](../../crates/gpui-pre/gpui_macos/src/) and [`gpui-pre-apple`](../../crates/gpui-pre/gpui_apple/src/) | AppKit or Metal symptom on the affected macOS version, window mode and scale. |
 | Linux windowing, keyboard or input method | [`gpui-pre-linux`](../../crates/gpui-pre/gpui_linux/src/linux/); separately patched [`zed-xim`](../../crates/gpui-pre/zed-xim/) and [`xim-ctext`](../../crates/gpui-pre/xim-ctext/) for XIM | Name Wayland or X11; reproduce IME through the affected input method, not under a substitute backend. |
 | WGPU shader, GPU upload or resource recovery | [`gpui-pre-wgpu`](../../crates/gpui-pre/gpui_wgpu/src/) | Separate a compositor/window symptom from renderer input, upload and presentation. |
@@ -19,11 +19,11 @@ For relative-pointer bugs, trace from [the GPUI platform contract](../../crates/
 
 ## Maintain The Recorded Vendor Delta
 
-[The baseline record](../../crates/gpui-pre/gpui/UPSTREAM_BASELINE.toml) pins Longbridge's `gpui-pre` 0.3.12 as used by GPUI Kit v0.9.1, its Zed revision and the seven locally patched `gpui-pre*` packages. Match those seven local paths to the [root manifest's patches](../../Cargo.toml); other `gpui-pre*` packages resolve through the registry. The XIM patches live under the same directory but are separate from the seven-package gpui-pre publication record.
+[The baseline record](../../crates/gpui-pre/gpui/UPSTREAM_BASELINE.toml) pins Longbridge's `gpui-pre` 0.3.16 as used by GPUI Kit v0.13.0, its Zed revision and the eight locally patched `gpui-pre*` packages. Match those eight local paths to the [root manifest's patches](../../Cargo.toml); other `gpui-pre*` packages resolve through the registry. The XIM patches live under the same directory but are separate from the eight-package gpui-pre publication record.
 
 Read [the patch ledger](../../crates/gpui-pre/gpui/OXIDETERM_PATCHES.md) before replacing a framework change. Keep verified OxideTerm and community GPUI-CE behavior and its provenance: filters, extended colors, window capabilities and backend-specific contracts belong to the current implementation, not to the old Blade renderer. For an intentional local change, add the English modification notice near the affected source and a semantic entry in the ledger.
 
-For a vendor refresh, start from the seven pristine registry archives and verify the recorded checksums, package metadata and licenses. Reconcile each recorded patch against upstream equivalents; review Direct3D, Metal, WGPU and the native window routes independently. Do not re-import the old whole-tree GPUI-CE layout or transplant unrelated Zed application source.
+For a vendor refresh, start from the eight pristine registry archives and verify the recorded checksums, package metadata and licenses. Reconcile each recorded patch against upstream equivalents; review Direct3D, Metal, WGPU and the native window routes independently. Do not re-import the old whole-tree GPUI-CE layout or transplant unrelated Zed application source.
 
 ## Verify The Actual Backend
 
