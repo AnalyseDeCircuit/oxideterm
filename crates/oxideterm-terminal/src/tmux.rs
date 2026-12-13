@@ -254,9 +254,7 @@ impl TmuxDisplay {
             for row in &snapshot.lines {
                 let ptr = Arc::as_ptr(&row.cells) as usize;
                 if seen_rows.insert(ptr) {
-                    total = total.saturating_add(
-                        row.cells.capacity() * std::mem::size_of::<crate::TerminalCell>(),
-                    );
+                    total = total.saturating_add(row.cell_storage_bytes());
                 }
             }
         }

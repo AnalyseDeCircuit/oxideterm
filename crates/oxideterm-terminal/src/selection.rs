@@ -30,7 +30,8 @@ mod tests {
                         line: -1,
                         start_col: 4,
                         end_col: 8
-                    }],
+                    }]
+                    .into(),
                 }]
             );
             let snapshot = session.snapshot_with_display_offset(1, 3, None);

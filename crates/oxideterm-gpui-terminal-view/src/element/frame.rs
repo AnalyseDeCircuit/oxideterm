@@ -355,7 +355,7 @@ impl<H: 'static> TerminalElement<H> {
         style_signature: u64,
         cache: Option<&mut TerminalLayoutCache>,
     ) -> Option<BatchedTextRun> {
-        let label = self.row_timestamps.as_ref()?.get(index)?.label.clone();
+        let label = self.row_timestamps.as_ref()?.get(index)?.label();
         let text = SharedString::from(label);
         // Many rows from the same PTY chunk share an identical formatted timestamp; reuse the
         // shaped `LineLayout` and glyph paint cache across both matching rows and consecutive frames.
@@ -601,7 +601,7 @@ impl<H: 'static> TerminalElement<H> {
                     .lines
                     .get(row_index)
                     .and_then(|row| store.get(terminal_row_timestamp_identity(row)))
-                    .map(|timestamp| timestamp.label.as_str());
+                    .map(|timestamp| timestamp.millis);
                 label.hash(&mut hasher);
             }
         } else {

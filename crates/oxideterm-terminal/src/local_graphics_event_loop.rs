@@ -12,7 +12,7 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     fmt::{self, Display, Formatter},
-    io::{self, ErrorKind, Read, Write},
+    io::{self, ErrorKind, Write},
     num::NonZeroUsize,
     rc::Rc,
     sync::{
@@ -40,6 +40,8 @@ use oxideterm_terminal_graphics::{
     GraphicsIngress, GraphicsOptions, TerminalGraphicsEvent, TerminalGraphicsSegment,
 };
 use polling::{Event as PollingEvent, Events, PollMode, Poller};
+#[cfg(not(target_os = "macos"))]
+use std::io::Read;
 use tokio::sync::oneshot;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -697,7 +699,7 @@ where
     fn pty_read(
         &mut self,
         state: &mut LocalGraphicsState,
-        buf: &mut [u8],
+        #[cfg(not(target_os = "macos"))] buf: &mut [u8],
     ) -> io::Result<LocalPtyReadReport> {
         if !state.flush_recording() {
             return Ok(LocalPtyReadReport {
@@ -715,26 +717,54 @@ where
 
         loop {
             #[cfg(target_os = "macos")]
-            let read = self.read_ahead.read(buf);
+            let batch = match self.read_ahead.take_ready() {
+                Ok(Some(batch)) => batch,
+                Ok(None) => {
+                    self.read_eof = true;
+                    break;
+                }
+                Err(err)
+                    if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
+                {
+                    break;
+                }
+                Err(err) => return Err(err),
+            };
+            #[cfg(target_os = "macos")]
+            let bytes = {
+                let remaining = LOCAL_MAX_LOCKED_PARSE_BYTES - raw_bytes;
+                let budget = if state.shell_channel.is_some()
+                    || state.modem_consumer.active_transfer().is_some()
+                {
+                    remaining.min(LOCAL_PTY_READ_BUFFER_BYTES)
+                } else {
+                    remaining
+                };
+                batch.prefix(budget)
+            };
             #[cfg(not(target_os = "macos"))]
             let read = self.pty.reader().read(buf);
-            let chunk_bytes = match read {
+            #[cfg(not(target_os = "macos"))]
+            let bytes = match read {
                 Ok(0) => {
                     self.read_eof = true;
                     break;
                 }
-                Ok(got) => got,
+                Ok(got) => &buf[..got],
                 Err(err) => match err.kind() {
                     ErrorKind::Interrupted | ErrorKind::WouldBlock => break,
                     _ => return Err(err),
                 },
             };
 
+            let chunk_bytes = bytes.len();
             raw_bytes += chunk_bytes;
             let processing_started = Instant::now();
             let mut lock_wait = Duration::ZERO;
             let (parsed_bytes, changed) =
-                self.advance_processed_output(state, &buf[..chunk_bytes], &mut lock_wait);
+                self.advance_processed_output(state, bytes, &mut lock_wait);
+            #[cfg(target_os = "macos")]
+            self.read_ahead.consume(batch, chunk_bytes);
             terminal_lock_wait_duration += lock_wait;
             output_processing_duration += processing_started.elapsed().saturating_sub(lock_wait);
             max_data_chunk_bytes = max_data_chunk_bytes.max(chunk_bytes);
@@ -746,7 +776,11 @@ where
             } else {
                 processed
             };
-            if !state.flush_recording() || budget_used >= LOCAL_MAX_LOCKED_PARSE_BYTES {
+            if !state.flush_recording()
+                || budget_used >= LOCAL_MAX_LOCKED_PARSE_BYTES
+                || (cfg!(target_os = "macos")
+                    && (raw_bytes >= LOCAL_MAX_LOCKED_PARSE_BYTES || state.needs_write()))
+            {
                 budget_exhausted = true;
                 break;
             }
@@ -999,6 +1033,7 @@ where
                 }
                 let mut child_exited = false;
                 let mut trailing_flushed = false;
+                #[cfg(not(target_os = "macos"))]
                 let mut buf = [0u8; LOCAL_PTY_READ_BUFFER_BYTES];
                 let poll_opts = PollMode::Level;
                 #[cfg(target_os = "macos")]
@@ -1072,7 +1107,11 @@ where
                     }
 
                     if pending_reads {
-                        match self.pty_read(&mut state, &mut buf) {
+                        match self.pty_read(
+                            &mut state,
+                            #[cfg(not(target_os = "macos"))]
+                            &mut buf,
+                        ) {
                             Ok(report) => self.send_read_report(report),
                             Err(error) => {
                                 tracing::error!(%error, "local PTY read-ahead failed");
@@ -1104,7 +1143,11 @@ where
                                 }
 
                                 if event.readable && state.flush_recording() {
-                                    match self.pty_read(&mut state, &mut buf) {
+                                    match self.pty_read(
+                                        &mut state,
+                                        #[cfg(not(target_os = "macos"))]
+                                        &mut buf,
+                                    ) {
                                         Ok(report) => self.send_read_report(report),
                                         Err(error) => {
                                             #[cfg(target_os = "linux")]
@@ -1152,7 +1195,11 @@ where
 
                     if child_exited && state.flush_recording() {
                         if self.drain_on_exit && !self.read_eof {
-                            match self.pty_read(&mut state, &mut buf) {
+                            match self.pty_read(
+                                &mut state,
+                                #[cfg(not(target_os = "macos"))]
+                                &mut buf,
+                            ) {
                                 Ok(report) => self.send_read_report(report),
                                 #[cfg(unix)]
                                 Err(error) if error.raw_os_error() == Some(libc::EIO) => {

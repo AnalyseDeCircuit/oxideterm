@@ -1,4 +1,5 @@
 const SSH_OUTPUT_PARSE_SLICE_BYTES: usize = 4 * 1024;
+const SSH_OUTPUT_BULK_SLICE_BYTES: usize = 4 * SSH_OUTPUT_PARSE_SLICE_BYTES;
 
 struct PendingSshOutput {
     chunk: SshOutputChunk,
@@ -460,10 +461,16 @@ impl SshPtyCore {
 
             if let Some(mut output) = self.output_queue.pop_front() {
                 let remaining_budget = budget.max_bytes.saturating_sub(report.drained_bytes);
-                let slice_len = output
-                    .remaining_len()
-                    .min(SSH_OUTPUT_PARSE_SLICE_BYTES)
-                    .min(remaining_budget);
+                // Never wait for another packet or cross a transport sequence boundary.
+                // Small packets and transfers retain the interactive backpressure bound.
+                let available = output.remaining_len().min(remaining_budget);
+                let slice_len = if available >= 2 * SSH_OUTPUT_PARSE_SLICE_BYTES
+                    && self.parser_state.can_parse_bulk_output()
+                {
+                    available.min(SSH_OUTPUT_BULK_SLICE_BYTES)
+                } else {
+                    available.min(SSH_OUTPUT_PARSE_SLICE_BYTES)
+                };
                 let slice_end = output.consumed_bytes.saturating_add(slice_len);
                 report.events_drained += 1;
                 let processing_started = budget.collect_performance_metrics.then(Instant::now);

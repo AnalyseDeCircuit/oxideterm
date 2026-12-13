@@ -428,7 +428,7 @@ impl Render for TerminalPane {
         }
         let row_timestamps = self
             .terminal_timestamps_enabled
-            .then(|| self.row_timestamps.clone());
+            .then(|| Arc::new(self.row_timestamps.for_rows(&snapshot.lines)));
         let search_matches = self.current_search_matches();
         let selection_highlight_query = self.selection_highlight_query();
 

@@ -20,7 +20,7 @@ fn snapshot_keeps_wrap_on_a_wide_spacer_before_the_default_tail() {
         .cell_mut(Column(1))
         .flags
         .insert(Flags::WRAPLINE);
-    let row = snapshot_row_from_term(&term, size, &TerminalPalette::default(), 0, 0);
+    let row = snapshot_row_from_term(&term, size, &TerminalPalette::default(), 0, 0, &mut None);
     assert!(row.wrapped);
     assert!(row.cells[0].wide);
     assert!(!row.cells[1].style_origin.leading_wide_spacer());
@@ -35,8 +35,14 @@ fn snapshot_keeps_wrap_on_a_wide_spacer_before_the_default_tail() {
     };
     let mut wrap_term = Term::new(Config::default(), &wrap_size, VoidListener);
     parser.advance(&mut wrap_term, "abc界".as_bytes());
-    let wrapped_row =
-        snapshot_row_from_term(&wrap_term, wrap_size, &TerminalPalette::default(), 0, 0);
+    let wrapped_row = snapshot_row_from_term(
+        &wrap_term,
+        wrap_size,
+        &TerminalPalette::default(),
+        0,
+        0,
+        &mut None,
+    );
     assert!(wrapped_row.wrapped);
     assert!(wrapped_row.cells[3].style_origin.leading_wide_spacer());
     assert!(!wrapped_row.cells[2].style_origin.leading_wide_spacer());
@@ -299,8 +305,8 @@ fn snapshot_style_runs_preserve_contrast_attributes_and_link_boundaries() {
         vec!["", "", "\u{301}", "", "", "", ""]
     );
     assert!(Arc::ptr_eq(
-        linked[0].extra.as_ref().unwrap(),
-        linked[1].extra.as_ref().unwrap()
+        linked[0].extra().unwrap(),
+        linked[1].extra().unwrap()
     ));
     parser.advance(
         &mut term,
@@ -359,8 +365,8 @@ fn snapshot_style_runs_preserve_contrast_attributes_and_link_boundaries() {
     );
     assert_eq!(ul_cells[4].underline_color(), None);
     assert!(Arc::ptr_eq(
-        ul_cells[2].extra.as_ref().unwrap(),
-        ul_cells[3].extra.as_ref().unwrap()
+        ul_cells[2].extra().unwrap(),
+        ul_cells[3].extra().unwrap()
     ));
 }
 
@@ -375,6 +381,11 @@ fn incremental_snapshot_reuses_undamaged_rows() {
     let mut term = Term::new(Config::default(), &size, VoidListener);
     let graphics = TerminalGraphicsState::default();
     let previous = snapshot_from_term(&term, size, &graphics, &TerminalPalette::default());
+    assert!(Arc::ptr_eq(
+        &previous.lines[1].cells,
+        &previous.lines[2].cells
+    ));
+    assert_ne!(previous.lines[1].source_id, previous.lines[2].source_id);
     term.reset_damage();
 
     let mut parser = Processor::<StdSyncHandler>::new();
@@ -544,6 +555,7 @@ fn incremental_snapshot_clears_the_previous_cursor_cell() {
 
     assert!(!next.lines[0].cells[0].cursor);
     assert!(next.lines[1].cells[0].cursor);
+    assert!(!next.lines[2].cells[0].cursor);
     // Publishing the cursor move must neither alter the old frame nor leave a stale cache key.
     assert!(previous.lines[0].cells[0].cursor);
     assert!(!previous.lines[1].cells[0].cursor);

@@ -311,7 +311,7 @@ impl<T: GridCell + Default> Grid<T> {
 
     fn scroll_up_packing<D>(
         &mut self, region: &Range<Line>, positions: usize,
-        mut pack: impl FnMut(&mut Row<T>, Option<T::History>, usize) -> Option<(Vec<T>, usize)>,
+        mut pack: impl FnMut(&mut Row<T>, Option<T::History>, usize) -> Option<(row::RowData<T>, usize)>,
     )
     where T: ResetDiscriminant<D>, D: PartialEq {
         if positions != 0 && region.start != 0 {

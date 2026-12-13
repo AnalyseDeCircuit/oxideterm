@@ -17,16 +17,48 @@ static ROW_SIGNATURE_HASHER: LazyLock<foldhash::quality::RandomState> =
     LazyLock::new(foldhash::quality::RandomState::default);
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
-pub struct TerminalCell {
+pub struct TerminalCell(CellStorage);
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+enum CellStorage {
+    Inline(TerminalPaint),
+    Decorated(Box<(TerminalPaint, Arc<TerminalCellExtra>)>),
+}
+
+// The scalar's invalid values leave room for the enum tag without a tagged
+// pointer. All snapshot consumers see the same paint fields in either case.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub struct TerminalPaint {
     pub ch: char,
-    pub wide: bool,
     pub fg: TerminalColor,
     pub bg: TerminalColor,
     pub style_origin: TerminalStyleOrigin,
     pub attrs: TerminalAttrs,
-    /// Rare text and link metadata is shared so ordinary cells carry only one optional pointer.
-    pub extra: Option<Arc<TerminalCellExtra>>,
+    pub wide: bool,
     pub cursor: bool,
+}
+
+const _: () = assert!(std::mem::size_of::<TerminalCell>() == 16);
+
+impl std::ops::Deref for TerminalCell {
+    type Target = TerminalPaint;
+
+    fn deref(&self) -> &Self::Target {
+        match &self.0 {
+            CellStorage::Inline(paint) => paint,
+            CellStorage::Decorated(cell) => &cell.0,
+        }
+    }
+}
+
+impl std::ops::DerefMut for TerminalCell {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        match &mut self.0 {
+            CellStorage::Inline(paint) => paint,
+            CellStorage::Decorated(cell) => &mut cell.0,
+        }
+    }
 }
 
 /// Heap-backed metadata omitted from the common single-codepoint, non-hyperlink cell.
@@ -38,81 +70,96 @@ pub struct TerminalCellExtra {
 }
 
 impl TerminalCell {
+    pub fn new(
+        ch: char,
+        fg: TerminalColor,
+        bg: TerminalColor,
+        attrs: TerminalAttrs,
+        style_origin: TerminalStyleOrigin,
+    ) -> Self {
+        Self(CellStorage::Inline(TerminalPaint {
+            ch,
+            fg,
+            bg,
+            attrs,
+            style_origin,
+            wide: false,
+            cursor: false,
+        }))
+    }
+
+    pub fn extra(&self) -> Option<&Arc<TerminalCellExtra>> {
+        match &self.0 {
+            CellStorage::Inline(_) => None,
+            CellStorage::Decorated(cell) => Some(&cell.1),
+        }
+    }
+
+    pub fn set_shared_extra(&mut self, extra: Arc<TerminalCellExtra>) {
+        self.0 = CellStorage::Decorated(Box::new((**self, extra)));
+    }
+
     pub fn zerowidth(&self) -> &str {
-        self.extra
-            .as_deref()
-            .map_or("", |extra| extra.zerowidth.as_str())
+        self.extra().map_or("", |extra| extra.zerowidth.as_str())
     }
 
     pub fn hyperlink(&self) -> Option<&str> {
-        self.extra
-            .as_deref()
-            .and_then(|extra| extra.hyperlink.as_deref())
+        self.extra().and_then(|extra| extra.hyperlink.as_deref())
     }
 
     pub fn underline_color(&self) -> Option<TerminalColor> {
-        self.extra
-            .as_deref()
-            .and_then(|extra| extra.underline_color)
+        self.extra().and_then(|extra| extra.underline_color)
     }
 
-    /// Replaces rare text and link fields while preserving the allocation-free empty state.
     pub fn set_extra(&mut self, zerowidth: String, hyperlink: Option<String>) {
         self.set_extra_with_underline_color(zerowidth, hyperlink, None);
     }
 
-    /// Replaces all rare cell metadata fields while preserving the allocation-free empty state.
     pub fn set_extra_with_underline_color(
         &mut self,
         zerowidth: String,
         hyperlink: Option<String>,
         underline_color: Option<TerminalColor>,
     ) {
-        self.extra = if zerowidth.is_empty() && hyperlink.is_none() && underline_color.is_none() {
-            None
+        if zerowidth.is_empty() && hyperlink.is_none() && underline_color.is_none() {
+            self.0 = CellStorage::Inline(**self);
         } else {
-            Some(Arc::new(TerminalCellExtra {
+            self.set_shared_extra(Arc::new(TerminalCellExtra {
                 zerowidth,
                 hyperlink,
                 underline_color,
-            }))
-        };
+            }));
+        }
+    }
+
+    fn update_extra(&mut self, change: impl FnOnce(&mut TerminalCellExtra)) {
+        match &mut self.0 {
+            CellStorage::Inline(_) => {
+                let mut extra = TerminalCellExtra::default();
+                change(&mut extra);
+                if extra != TerminalCellExtra::default() {
+                    self.set_shared_extra(Arc::new(extra));
+                }
+            }
+            CellStorage::Decorated(cell) => {
+                change(Arc::make_mut(&mut cell.1));
+                if *cell.1 == TerminalCellExtra::default() {
+                    self.0 = CellStorage::Inline(cell.0);
+                }
+            }
+        }
     }
 
     pub fn set_zerowidth(&mut self, zerowidth: String) {
-        if zerowidth.is_empty() && self.hyperlink().is_none() && self.underline_color().is_none() {
-            self.extra = None;
-            return;
-        }
-
-        let extra = self
-            .extra
-            .get_or_insert_with(|| Arc::new(TerminalCellExtra::default()));
-        Arc::make_mut(extra).zerowidth = zerowidth;
+        self.update_extra(|extra| extra.zerowidth = zerowidth);
     }
 
     pub fn set_hyperlink(&mut self, hyperlink: Option<String>) {
-        if hyperlink.is_none() && self.zerowidth().is_empty() && self.underline_color().is_none() {
-            self.extra = None;
-            return;
-        }
-
-        let extra = self
-            .extra
-            .get_or_insert_with(|| Arc::new(TerminalCellExtra::default()));
-        Arc::make_mut(extra).hyperlink = hyperlink;
+        self.update_extra(|extra| extra.hyperlink = hyperlink);
     }
 
     pub fn set_underline_color(&mut self, underline_color: Option<TerminalColor>) {
-        if underline_color.is_none() && self.zerowidth().is_empty() && self.hyperlink().is_none() {
-            self.extra = None;
-            return;
-        }
-
-        let extra = self
-            .extra
-            .get_or_insert_with(|| Arc::new(TerminalCellExtra::default()));
-        Arc::make_mut(extra).underline_color = underline_color;
+        self.update_extra(|extra| extra.underline_color = underline_color);
     }
 }
 
@@ -311,6 +358,18 @@ pub struct TerminalRow {
 }
 
 impl TerminalRow {
+    /// Count the owned paint storage once per shared row. Hyperlink and combining
+    /// metadata can be shared across rows and are not exclusive to this buffer.
+    pub fn cell_storage_bytes(&self) -> usize {
+        let decorated = self
+            .cells
+            .iter()
+            .filter(|cell| cell.extra().is_some())
+            .count();
+        self.cells.capacity() * std::mem::size_of::<TerminalCell>()
+            + decorated * std::mem::size_of::<(TerminalPaint, Arc<TerminalCellExtra>)>()
+    }
+
     pub fn text(&self) -> String {
         let mut text = String::new();
         for cell in self.cells.iter() {
@@ -363,16 +422,13 @@ mod tests {
     use super::*;
 
     fn test_cell(ch: char) -> TerminalCell {
-        TerminalCell {
+        TerminalCell::new(
             ch,
-            wide: false,
-            fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-            bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-            style_origin: TerminalStyleOrigin::default(),
-            attrs: TerminalAttrs::default(),
-            extra: None,
-            cursor: false,
-        }
+            TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+            TerminalColor::rgb(0x0d, 0x0f, 0x12),
+            TerminalAttrs::default(),
+            TerminalStyleOrigin::default(),
+        )
     }
 
     #[test]
@@ -380,7 +436,7 @@ mod tests {
     fn terminal_cell_keeps_common_case_compact() {
         assert_eq!(std::mem::size_of::<TerminalAttrs>(), 1);
         assert_eq!(std::mem::size_of::<TerminalStyleOrigin>(), 1);
-        assert_eq!(std::mem::size_of::<TerminalCell>(), 24);
+        assert_eq!(std::mem::size_of::<TerminalCell>(), 16);
     }
 
     #[test]
@@ -437,17 +493,21 @@ mod tests {
         );
         let mut changed = original.clone();
 
+        changed.cursor = true;
+        changed.ch = 'f';
         changed.set_zerowidth(String::new());
         changed.set_hyperlink(None);
         assert_eq!(changed.underline_color(), Some(red));
-        assert!(changed.extra.is_some());
+        assert!(changed.extra().is_some());
 
         changed.set_underline_color(None);
 
         assert_eq!(original.zerowidth(), "\u{301}");
         assert_eq!(original.hyperlink(), Some("https://example.com"));
         assert_eq!(original.underline_color(), Some(red));
-        assert!(changed.extra.is_none());
+        assert!(changed.extra().is_none());
+        assert_eq!((original.ch, original.cursor), ('e', false));
+        assert_eq!((changed.ch, changed.cursor), ('f', true));
     }
 
     #[test]

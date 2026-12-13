@@ -374,15 +374,14 @@ mod tests {
             absolute_line: 0,
             cells: Arc::new(
                 text.chars()
-                    .map(|ch| TerminalCell {
-                        ch,
-                        wide: false,
-                        fg: TerminalColor::rgb(0xff, 0xff, 0xff),
-                        bg: TerminalColor::rgb(0, 0, 0),
-                        style_origin: Default::default(),
-                        attrs: TerminalAttrs::default(),
-                        extra: None,
-                        cursor: false,
+                    .map(|ch| {
+                        TerminalCell::new(
+                            ch,
+                            TerminalColor::rgb(0xff, 0xff, 0xff),
+                            TerminalColor::rgb(0, 0, 0),
+                            TerminalAttrs::default(),
+                            Default::default(),
+                        )
                     })
                     .collect(),
             ),

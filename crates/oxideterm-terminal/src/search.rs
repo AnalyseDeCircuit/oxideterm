@@ -155,6 +155,14 @@ mod tests {
             .map(|range| (range.line, range.start_col, range.end_col))
             .collect();
         assert_eq!(ranges, vec![(-2, 76, 80), (-1, 0, 2)]);
+
+        let query = TerminalSearchQuery::new("row", TerminalSearchOptions::default()).unwrap();
+        let pending = source.search(&query, &|| false);
+        session.feed_recording_output(b"\x1b[1;1HXXX\x1b[3;1H\r\n");
+        let resolved = source.resolve_search_result(pending);
+        let lines: Vec<_> = resolved.iter().map(|hit| hit.line).collect();
+        // The erased screen hit must disappear while intact history follows the scroll.
+        assert_eq!(lines, (-69..-1).chain([0]).collect::<Vec<_>>());
     }
 
     #[test]

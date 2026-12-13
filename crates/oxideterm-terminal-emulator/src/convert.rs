@@ -107,9 +107,11 @@ pub fn incremental_snapshot_from_term<T: EventListener>(
 
     let mut snapshot = previous.clone();
     let dirty_rows = dirty_rows.expect("partial terminal damage must contain row indexes");
+    let mut blank_cells = None;
     for &row in &dirty_rows {
         let line_id = snapshot.lines[row].line_id;
-        let mut next_row = snapshot_row_from_term(term, size, palette, display_offset, row);
+        let mut next_row =
+            snapshot_row_from_term(term, size, palette, display_offset, row, &mut blank_cells);
         next_row.line_id = line_id;
         snapshot.lines[row] = next_row;
     }
@@ -149,6 +151,7 @@ fn snapshot_from_term_after_scroll_up<T: EventListener>(
     snapshot.display_offset = 0;
     snapshot.scrollback_lines = scrollback_lines;
     let mut dirty_rows = Vec::new();
+    let mut blank_cells = None;
     for (row, rebuild) in rebuild_rows.into_iter().enumerate() {
         let previous_row = row + scroll_up;
         if !rebuild {
@@ -158,7 +161,7 @@ fn snapshot_from_term_after_scroll_up<T: EventListener>(
         }
 
         dirty_rows.push(row);
-        let mut next_row = snapshot_row_from_term(term, size, palette, 0, row);
+        let mut next_row = snapshot_row_from_term(term, size, palette, 0, row, &mut blank_cells);
         if previous_row < previous.lines.len() {
             next_row.line_id = previous.lines[previous_row].line_id;
         }
@@ -229,6 +232,7 @@ pub fn scroll_snapshot_from_term<T: EventListener>(
         }
     };
     let mut rebuilt_rows = Vec::new();
+    let mut blank_cells = None;
     let lines = (0..size.rows)
         .map(|row| {
             previous_row_index(row)
@@ -237,7 +241,14 @@ pub fn scroll_snapshot_from_term<T: EventListener>(
                 .cloned()
                 .unwrap_or_else(|| {
                     rebuilt_rows.push(row);
-                    snapshot_row_from_term(term, size, palette, display_offset, row)
+                    snapshot_row_from_term(
+                        term,
+                        size,
+                        palette,
+                        display_offset,
+                        row,
+                        &mut blank_cells,
+                    )
                 })
         })
         .collect::<Vec<_>>();
@@ -301,6 +312,7 @@ pub fn snapshot_from_term_with_display_offset<T: EventListener>(
         });
     let mut previous_cursor = None;
     let mut rebuilt_rows = Vec::new();
+    let mut blank_cells = None;
     let lines = (0..requested_rows)
         .map(|index| {
             let grid_line = index as i64 - display_offset as i64;
@@ -326,7 +338,7 @@ pub fn snapshot_from_term_with_display_offset<T: EventListener>(
                 }
             }
             rebuilt_rows.push(index);
-            snapshot_row_from_term(term, size, palette, display_offset, index)
+            snapshot_row_from_term(term, size, palette, display_offset, index, &mut blank_cells)
         })
         .collect();
 
@@ -364,15 +376,32 @@ fn snapshot_row_from_term<T: EventListener>(
     palette: &TerminalPalette,
     display_offset: usize,
     row: usize,
+    blank_cells: &mut Option<Arc<Vec<TerminalCell>>>,
 ) -> TerminalRow {
-    let Some(source) = snapshot_row_source(term, size, display_offset, row) else {
-        return blank_snapshot_row(
-            size,
-            display_offset,
-            row,
-            default_terminal_cell(palette, term.colors()),
-        );
-    };
+    let source =
+        snapshot_row_source(term, size, display_offset, row).unwrap_or(SnapshotRowSource {
+            source_id: 0,
+            populated_cols: 0,
+        });
+    if source.populated_cols == 0 {
+        // Rows retain distinct identities. Cursor edits detach just their own buffer
+        // through TerminalRow::cells_mut; palette changes get a fresh frame-local cache.
+        let cells = blank_cells.get_or_insert_with(|| {
+            Arc::new(vec![
+                default_terminal_cell(palette, term.colors());
+                size.cols
+            ])
+        });
+        return TerminalRow {
+            line_id: 0,
+            source_id: source.source_id,
+            absolute_line: row as i64 - display_offset as i64,
+            wrapped: false,
+            active_input: false,
+            signature: 0,
+            cells: Arc::clone(cells),
+        };
+    }
     snapshot_row_from_source(term, size, palette, display_offset, row, source)
 }
 
@@ -469,16 +498,8 @@ fn snapshot_row_from_source<T: EventListener>(
         } else {
             style_origin
         };
-        let mut snapshot_cell = TerminalCell {
-            ch,
-            wide: !spacer && cell.flags.contains(Flags::WIDE_CHAR),
-            fg,
-            bg,
-            style_origin,
-            attrs,
-            extra: None,
-            cursor: false,
-        };
+        let mut snapshot_cell = TerminalCell::new(ch, fg, bg, attrs, style_origin);
+        snapshot_cell.wide = !spacer && cell.flags.contains(Flags::WIDE_CHAR);
         if spacer {
             cells.push(snapshot_cell);
             continue;
@@ -495,7 +516,7 @@ fn snapshot_row_from_source<T: EventListener>(
                 && previous_hyperlink == &hyperlink
                 && previous_underline_color == &underline_color
             {
-                snapshot_cell.extra = Some(Arc::clone(extra));
+                snapshot_cell.set_shared_extra(Arc::clone(extra));
             } else {
                 snapshot_cell.set_extra_with_underline_color(
                     zerowidth.iter().copied().collect(),
@@ -506,7 +527,7 @@ fn snapshot_row_from_source<T: EventListener>(
                     zerowidth,
                     hyperlink,
                     underline_color,
-                    snapshot_cell.extra.as_ref().unwrap().clone(),
+                    snapshot_cell.extra().unwrap().clone(),
                 ));
             }
         }
@@ -546,16 +567,13 @@ pub fn blank_snapshot_row(
 /// Builds an empty cell painted with the emulator's current default colors.
 pub fn default_terminal_cell(palette: &TerminalPalette, overrides: &Colors) -> TerminalCell {
     let (fg, bg) = crate::palette::default_colors(palette, overrides);
-    TerminalCell {
-        ch: ' ',
-        wide: false,
+    TerminalCell::new(
+        ' ',
         fg,
         bg,
-        style_origin: TerminalStyleOrigin::default(),
-        attrs: TerminalAttrs::default(),
-        extra: None,
-        cursor: false,
-    }
+        TerminalAttrs::default(),
+        TerminalStyleOrigin::default(),
+    )
 }
 
 fn refresh_snapshot_metadata<T: EventListener>(

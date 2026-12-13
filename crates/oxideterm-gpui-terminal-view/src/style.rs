@@ -467,16 +467,13 @@ mod tests {
     fn text_runs_propagate_metrics_letter_spacing() {
         let font = gpui::font("monospace");
         let spacing = Some(px(1.0));
-        let cell = TerminalCell {
-            ch: 'a',
-            wide: false,
-            fg: TerminalColor::rgb(255, 255, 255),
-            bg: TerminalColor::rgb(0, 0, 0),
-            style_origin: Default::default(),
-            attrs: Default::default(),
-            extra: None,
-            cursor: false,
-        };
+        let cell = TerminalCell::new(
+            'a',
+            TerminalColor::rgb(255, 255, 255),
+            TerminalColor::rgb(0, 0, 0),
+            Default::default(),
+            Default::default(),
+        );
 
         assert_eq!(
             text_run_for_cell(&cell, gpui::white(), false, &font, spacing).letter_spacing,

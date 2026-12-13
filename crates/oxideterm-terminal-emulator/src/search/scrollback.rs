@@ -72,7 +72,7 @@ struct SearchRow {
     identity: usize,
     start: usize,
     len: usize,
-    text_index: usize,
+    revision: u64,
     wrapped: bool,
     history: bool,
     // ASCII columns are implicit; only width/UTF-8 deviations need coordinates.
@@ -177,7 +177,7 @@ impl SearchRow {
                 identity: row.identity(),
                 start,
                 len: text.len() - start,
-                text_index: 0,
+                revision: row.revision(),
                 wrapped,
                 history: false,
                 adjustments: None,
@@ -216,7 +216,7 @@ impl SearchRow {
             identity: row.identity(),
             start,
             len: text.len() - start,
-            text_index: 0,
+            revision: row.revision(),
             wrapped,
             history: false,
             adjustments: (!adjustments.is_empty()).then(|| Box::new(adjustments)),
@@ -245,10 +245,22 @@ impl SearchRow {
 }
 
 /// Results retain row identities so output arriving during a scan can be reconciled.
+// Immutable history needs only its identity and version. Live rows retain
+// their searchable contents so an unrelated style edit need not discard a hit.
+struct MatchedRow {
+    identity: usize,
+    revision: u64,
+    live: Option<Box<LiveRow>>,
+}
+
+struct LiveRow {
+    text: Box<str>,
+    wrapped: bool,
+    adjustments: Option<Box<ColumnMap>>,
+}
+
 pub struct TerminalSearchResult {
-    rows: Vec<SearchRow>,
-    // Each matched logical line (or complete cross-line subject) owns its text once.
-    text: Vec<Box<str>>,
+    rows: Vec<MatchedRow>,
     matches: Vec<TerminalSearchMatch>,
     cols: usize,
     across_lines: bool,
@@ -270,7 +282,7 @@ impl TerminalSearchResult {
                 return;
             }
             let first = rows.partition_point(|row| row.start + row.len <= start);
-            let mut ranges = Vec::new();
+            let mut ranges = smallvec::SmallVec::<[TerminalSearchRange; 1]>::new();
             for (index, row) in rows.iter().enumerate().skip(first) {
                 if row.start >= end {
                     break;
@@ -312,11 +324,17 @@ impl TerminalSearchResult {
             }
         }
         if self.matches.len() != previous_matches {
-            for row in rows.iter_mut() {
-                row.text_index = self.text.len();
-            }
-            self.rows.append(rows);
-            self.text.push(std::mem::take(text).into_boxed_str());
+            self.rows.extend(rows.drain(..).map(|row| MatchedRow {
+                identity: row.identity,
+                revision: row.revision,
+                live: (!row.history).then(|| {
+                    Box::new(LiveRow {
+                        text: row.text(text).into(),
+                        wrapped: row.wrapped,
+                        adjustments: row.adjustments,
+                    })
+                }),
+            }));
         }
     }
 }
@@ -339,7 +357,6 @@ impl ScrollbackScan {
         Self {
             result: TerminalSearchResult {
                 rows: Vec::new(),
-                text: Vec::new(),
                 matches: Vec::new(),
                 cols,
                 across_lines: query.across_lines,
@@ -474,11 +491,10 @@ impl TerminalSearchResult {
                     return None;
                 }
                 let line = positions.get(&row.identity).copied().flatten()?;
-                // History rows cannot be edited by terminal input; identity and column count
-                // suffice there. Only screen rows require a fresh content comparison.
-                if row.history && line < 0 {
+                if term.grid()[Line(line)].revision() == row.revision {
                     return Some(line);
                 }
+                let live = row.live.as_ref()?;
                 let mut current_text = String::new();
                 let current = SearchRow::from_grid(
                     &term.grid()[Line(line)],
@@ -486,9 +502,9 @@ impl TerminalSearchResult {
                     result.across_lines,
                     &mut current_text,
                 );
-                (current.text(&current_text) == row.text(&result.text[row.text_index])
-                    && current.wrapped == row.wrapped
-                    && current.adjustments == row.adjustments)
+                (current.text(&current_text) == live.text.as_ref()
+                    && current.wrapped == live.wrapped
+                    && current.adjustments == live.adjustments)
                     .then_some(line)
             })
             .collect::<Vec<_>>();
@@ -557,5 +573,22 @@ mod tests {
         let mut text = String::new();
         SearchRow::from_grid(&grid[Line(-1)], 160, false, &mut text);
         assert_eq!(text, format!("a{}", " ".repeat(79)));
+
+        let query = TerminalSearchQuery::new("a", TerminalSearchOptions::default()).unwrap();
+        let mut result = TerminalSearchResult {
+            rows: Vec::new(),
+            matches: Vec::new(),
+            cols: 80,
+            across_lines: false,
+            context_required: false,
+        };
+        text.clear();
+        let mut row = SearchRow::from_grid(&grid[Line(-1)], 80, false, &mut text);
+        row.history = true;
+        result.scan_text(&mut text, &mut vec![row], &query, &|| false);
+        assert_eq!(result.matches[0].ranges[0].start_col, 0);
+        assert_eq!(result.matches[0].ranges[0].end_col, 1);
+        assert!(!result.matches[0].ranges.spilled());
+        assert!(result.rows[0].live.is_none());
     }
 }

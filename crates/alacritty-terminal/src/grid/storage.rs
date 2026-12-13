@@ -1,36 +1,43 @@
 use std::cmp::max;
+use std::collections::VecDeque;
 use std::mem;
 use std::ops::{Index, IndexMut};
+use std::sync::OnceLock;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use super::{GridCell, Row};
+use super::{GridCell, Row, row::RowData};
 use crate::index::Line;
 
 /// Maximum number of buffered lines outside of the grid for performance optimization.
 const MAX_CACHE_SIZE: usize = 1_000;
 
-/// A ring buffer for optimizing indexing and rotation.
-///
-/// The [`Storage::rotate`] and [`Storage::rotate_down`] functions are fast modular additions on
-/// the internal [`zero`] field. As compared with [`slice::rotate_left`] which must rearrange items
-/// in memory.
-///
-/// As a consequence, both [`Index`] and [`IndexMut`] are reimplemented for this type to account
-/// for the zeroth element not always being at the start of the allocation.
-///
-/// Because certain [`Vec`] operations are no longer valid on this type, no [`Deref`]
-/// implementation is provided. Anything from [`Vec`] that should be exposed must be done so
-/// manually.
-///
-/// [`slice::rotate_left`]: https://doc.rust-lang.org/std/primitive.slice.html#method.rotate_left
-/// [`Deref`]: std::ops::Deref
-/// [`zero`]: #structfield.zero
-#[derive(Clone, Debug)]
+// A mutable row borrow may even replace the whole row. Charge its final capacity
+// on the next exclusive access, or read the outstanding delta during a sample.
+#[derive(Debug, Default)]
+struct HeapSample {
+    total: usize,
+    borrowed: Option<(usize, usize)>,
+}
+
+impl HeapSample {
+    fn current<T: GridCell>(&self, rows: &VecDeque<Row<T>>) -> usize {
+        match self.borrowed {
+            Some((index, before)) => self.total - before + rows[index].heap_bytes(),
+            None => self.total,
+        }
+    }
+}
+
+/// Scrolling moves only the logical origin. When growing a wrapped ring,
+/// VecDeque shifts the shorter side instead of rotating the entire history.
+#[derive(Debug)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Storage<T: GridCell> {
-    inner: Vec<Row<T>>,
+    inner: VecDeque<Row<T>>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    sample: OnceLock<HeapSample>,
 
     /// Starting point for the storage of rows.
     ///
@@ -51,6 +58,19 @@ pub struct Storage<T: GridCell> {
     len: usize,
 }
 
+impl<T: GridCell> Clone for Storage<T> {
+    fn clone(&self) -> Self {
+        // Cloned vectors need not have the source allocation's spare capacity.
+        Self {
+            inner: self.inner.clone(),
+            sample: OnceLock::new(),
+            visible_lines: self.visible_lines,
+            zero: self.zero,
+            len: self.len,
+        }
+    }
+}
+
 impl<T: GridCell> PartialEq for Storage<T> {
     fn eq(&self, other: &Self) -> bool {
         // Both storage buffers need to be truncated and zeroed.
@@ -68,10 +88,10 @@ impl<T: GridCell> Storage<T> {
         T: Default,
     {
         // Initialize visible lines; the scrollback buffer is initialized dynamically.
-        let mut inner = Vec::with_capacity(visible_lines);
+        let mut inner = VecDeque::with_capacity(visible_lines);
         inner.resize_with(visible_lines, || Row::new(columns));
 
-        Storage { inner, zero: 0, visible_lines, len: visible_lines }
+        Storage { inner, sample: OnceLock::new(), zero: 0, visible_lines, len: visible_lines }
     }
 
     /// Increase the number of lines in the buffer.
@@ -117,6 +137,9 @@ impl<T: GridCell> Storage<T> {
     pub fn truncate(&mut self) {
         self.rezero();
 
+        if let Some(sample) = self.sample.get_mut() {
+            sample.total -= self.inner.range(self.len..).map(Row::heap_bytes).sum::<usize>();
+        }
         self.inner.truncate(self.len);
     }
 
@@ -140,7 +163,11 @@ impl<T: GridCell> Storage<T> {
             self.rezero();
 
             let realloc_size = self.inner.len() + max(additional_rows, MAX_CACHE_SIZE);
+            let old_len = self.inner.len();
             self.inner.resize_with(realloc_size, || Row::spare(columns));
+            if let Some(sample) = self.sample.get_mut() {
+                sample.total += self.inner.range(old_len..).map(Row::heap_bytes).sum::<usize>();
+            }
         }
 
         self.len += additional_rows;
@@ -155,20 +182,41 @@ impl<T: GridCell> Storage<T> {
     pub fn swap(&mut self, a: Line, b: Line) {
         let a = self.compute_index(a);
         let b = self.compute_index(b);
+        self.settle_borrow();
         self.inner.swap(a, b);
     }
 
     pub fn compact_history<D>(&mut self, history: Line, screen: Line, template: &T,
-        pack: impl FnOnce(&mut Row<T>, Option<T::History>) -> Option<(Vec<T>, usize)>)
+        pack: impl FnOnce(&mut Row<T>, Option<T::History>) -> Option<(RowData<T>, usize)>)
     where T: crate::term::cell::ResetDiscriminant<D>, D: PartialEq {
-        let indices = [self.compute_index(history), self.compute_index(screen)];
-        let [history, screen] = self.inner.get_disjoint_mut(indices)
-            .expect("retained history and exposed screen rows are distinct");
+        let a = self.compute_index(history);
+        let b = self.compute_index(screen);
+        self.settle_borrow();
+        let (front, back) = self.inner.as_mut_slices();
+        let split = front.len();
+        let (history, screen) = match (a < split, b < split) {
+            (true, false) => (&mut front[a], &mut back[b - split]),
+            (false, true) => (&mut back[a - split], &mut front[b]),
+            (same, _) => {
+                let (slice, base) = if same { (front, 0) } else { (back, split) };
+                let [history, screen] = slice.get_disjoint_mut([a - base, b - base])
+                    .expect("retained history and exposed screen rows are distinct");
+                (history, screen)
+            },
+        };
+        let sample = self.sample.get_mut();
+        if let Some(sample) = sample.as_deref() {
+            debug_assert!(sample.total >= history.heap_bytes() + screen.heap_bytes());
+        }
+        let before = sample.as_ref().map(|_| history.heap_bytes() + screen.heap_bytes());
         let reuse = screen.take_history();
         if let Some((buffer, occ)) = pack(history, reuse) {
             screen.recycle(buffer, occ, template);
         } else {
             screen.reset(template);
+        }
+        if let (Some(sample), Some(before)) = (sample, before) {
+            sample.total = sample.total - before + history.heap_bytes() + screen.heap_bytes();
         }
     }
 
@@ -195,7 +243,8 @@ impl<T: GridCell> Storage<T> {
     #[inline]
     pub fn replace_inner(&mut self, vec: Vec<Row<T>>) {
         self.len = vec.len();
-        self.inner = vec;
+        self.sample.take();
+        self.inner = vec.into();
         self.zero = 0;
     }
 
@@ -204,12 +253,9 @@ impl<T: GridCell> Storage<T> {
     pub fn take_all(&mut self) -> Vec<Row<T>> {
         self.truncate();
 
-        let mut buffer = Vec::new();
-
-        mem::swap(&mut buffer, &mut self.inner);
         self.len = 0;
-
-        buffer
+        self.sample.take();
+        mem::take(&mut self.inner).into()
     }
 
     /// Compute actual index in underlying storage given the requested index.
@@ -233,6 +279,7 @@ impl<T: GridCell> Storage<T> {
     /// Rotate the ringbuffer to reset `self.zero` back to index `0`.
     #[inline]
     fn rezero(&mut self) {
+        self.settle_borrow();
         if self.zero == 0 {
             return;
         }
@@ -241,11 +288,22 @@ impl<T: GridCell> Storage<T> {
         self.zero = 0;
     }
 
+    #[inline]
+    fn settle_borrow(&mut self) {
+        if let Some(sample) = self.sample.get_mut() {
+            sample.total = sample.current(&self.inner);
+            sample.borrowed = None;
+        }
+    }
+
     /// Approximate total bytes allocated for this ring buffer and its stored rows.
     pub(super) fn memory_bytes(&self) -> usize {
         let row_slots = self.inner.capacity() * mem::size_of::<Row<T>>();
-        let row_heaps: usize = self.inner.iter().map(Row::heap_bytes).sum();
-        row_slots.saturating_add(row_heaps)
+        let sample = self.sample.get_or_init(|| HeapSample {
+            total: self.inner.iter().map(Row::heap_bytes).sum(),
+            borrowed: None,
+        });
+        row_slots.saturating_add(sample.current(&self.inner))
     }
 }
 
@@ -263,6 +321,12 @@ impl<T: GridCell> IndexMut<Line> for Storage<T> {
     #[inline]
     fn index_mut(&mut self, index: Line) -> &mut Self::Output {
         let index = self.compute_index(index);
+        if let Some(sample) = self.sample.get_mut()
+            && sample.borrowed.is_none_or(|(i, _)| i != index)
+        {
+            sample.total = sample.current(&self.inner);
+            sample.borrowed = Some((index, self.inner[index].heap_bytes()));
+        }
         &mut self.inner[index]
     }
 }
@@ -357,7 +421,8 @@ mod tests {
     fn grow_after_zero() {
         // Setup storage area.
         let mut storage: Storage<char> = Storage {
-            inner: vec![filled_row('0'), filled_row('1'), filled_row('-')],
+            sample: Default::default(),
+            inner: vec![filled_row('0'), filled_row('1'), filled_row('-')].into(),
             zero: 0,
             visible_lines: 3,
             len: 3,
@@ -368,12 +433,13 @@ mod tests {
 
         // Make sure the result is correct.
         let mut expected = Storage {
-            inner: vec![filled_row('0'), filled_row('1'), filled_row('-')],
+            sample: Default::default(),
+            inner: vec![filled_row('0'), filled_row('1'), filled_row('-')].into(),
             zero: 0,
             visible_lines: 4,
             len: 4,
         };
-        expected.inner.append(&mut vec![filled_row('\0'); MAX_CACHE_SIZE]);
+        expected.inner.extend(vec![filled_row('\0'); MAX_CACHE_SIZE]);
 
         assert_eq!(storage.visible_lines, expected.visible_lines);
         assert_eq!(storage.inner, expected.inner);
@@ -398,7 +464,8 @@ mod tests {
     fn grow_before_zero() {
         // Setup storage area.
         let mut storage: Storage<char> = Storage {
-            inner: vec![filled_row('-'), filled_row('0'), filled_row('1')],
+            sample: Default::default(),
+            inner: vec![filled_row('-'), filled_row('0'), filled_row('1')].into(),
             zero: 1,
             visible_lines: 3,
             len: 3,
@@ -409,12 +476,13 @@ mod tests {
 
         // Make sure the result is correct.
         let mut expected = Storage {
-            inner: vec![filled_row('0'), filled_row('1'), filled_row('-')],
+            sample: Default::default(),
+            inner: vec![filled_row('0'), filled_row('1'), filled_row('-')].into(),
             zero: 0,
             visible_lines: 4,
             len: 4,
         };
-        expected.inner.append(&mut vec![filled_row('\0'); MAX_CACHE_SIZE]);
+        expected.inner.extend(vec![filled_row('\0'); MAX_CACHE_SIZE]);
 
         assert_eq!(storage.visible_lines, expected.visible_lines);
         assert_eq!(storage.inner, expected.inner);
@@ -436,7 +504,8 @@ mod tests {
     fn shrink_before_zero() {
         // Setup storage area.
         let mut storage: Storage<char> = Storage {
-            inner: vec![filled_row('2'), filled_row('0'), filled_row('1')],
+            sample: Default::default(),
+            inner: vec![filled_row('2'), filled_row('0'), filled_row('1')].into(),
             zero: 1,
             visible_lines: 3,
             len: 3,
@@ -447,7 +516,8 @@ mod tests {
 
         // Make sure the result is correct.
         let expected = Storage {
-            inner: vec![filled_row('2'), filled_row('0'), filled_row('1')],
+            sample: Default::default(),
+            inner: vec![filled_row('2'), filled_row('0'), filled_row('1')].into(),
             zero: 1,
             visible_lines: 2,
             len: 2,
@@ -472,7 +542,8 @@ mod tests {
     fn shrink_after_zero() {
         // Setup storage area.
         let mut storage: Storage<char> = Storage {
-            inner: vec![filled_row('0'), filled_row('1'), filled_row('2')],
+            sample: Default::default(),
+            inner: vec![filled_row('0'), filled_row('1'), filled_row('2')].into(),
             zero: 0,
             visible_lines: 3,
             len: 3,
@@ -483,7 +554,8 @@ mod tests {
 
         // Make sure the result is correct.
         let expected = Storage {
-            inner: vec![filled_row('0'), filled_row('1'), filled_row('2')],
+            sample: Default::default(),
+            inner: vec![filled_row('0'), filled_row('1'), filled_row('2')].into(),
             zero: 0,
             visible_lines: 2,
             len: 2,
@@ -514,6 +586,7 @@ mod tests {
     fn shrink_before_and_after_zero() {
         // Setup storage area.
         let mut storage: Storage<char> = Storage {
+            sample: Default::default(),
             inner: vec![
                 filled_row('4'),
                 filled_row('5'),
@@ -521,7 +594,7 @@ mod tests {
                 filled_row('1'),
                 filled_row('2'),
                 filled_row('3'),
-            ],
+            ].into(),
             zero: 2,
             visible_lines: 6,
             len: 6,
@@ -532,6 +605,7 @@ mod tests {
 
         // Make sure the result is correct.
         let expected = Storage {
+            sample: Default::default(),
             inner: vec![
                 filled_row('4'),
                 filled_row('5'),
@@ -539,7 +613,7 @@ mod tests {
                 filled_row('1'),
                 filled_row('2'),
                 filled_row('3'),
-            ],
+            ].into(),
             zero: 2,
             visible_lines: 2,
             len: 2,
@@ -566,6 +640,7 @@ mod tests {
     fn truncate_invisible_lines() {
         // Setup storage area.
         let mut storage: Storage<char> = Storage {
+            sample: Default::default(),
             inner: vec![
                 filled_row('4'),
                 filled_row('5'),
@@ -573,7 +648,7 @@ mod tests {
                 filled_row('1'),
                 filled_row('2'),
                 filled_row('3'),
-            ],
+            ].into(),
             zero: 2,
             visible_lines: 1,
             len: 2,
@@ -584,7 +659,8 @@ mod tests {
 
         // Make sure the result is correct.
         let expected = Storage {
-            inner: vec![filled_row('0'), filled_row('1')],
+            sample: Default::default(),
+            inner: vec![filled_row('0'), filled_row('1')].into(),
             zero: 0,
             visible_lines: 1,
             len: 2,
@@ -608,7 +684,8 @@ mod tests {
     fn truncate_invisible_lines_beginning() {
         // Setup storage area.
         let mut storage: Storage<char> = Storage {
-            inner: vec![filled_row('1'), filled_row('2'), filled_row('0')],
+            sample: Default::default(),
+            inner: vec![filled_row('1'), filled_row('2'), filled_row('0')].into(),
             zero: 2,
             visible_lines: 1,
             len: 2,
@@ -619,7 +696,8 @@ mod tests {
 
         // Make sure the result is correct.
         let expected = Storage {
-            inner: vec![filled_row('0'), filled_row('1')],
+            sample: Default::default(),
+            inner: vec![filled_row('0'), filled_row('1')].into(),
             zero: 0,
             visible_lines: 1,
             len: 2,
@@ -658,6 +736,7 @@ mod tests {
     fn shrink_then_grow() {
         // Setup storage area.
         let mut storage: Storage<char> = Storage {
+            sample: Default::default(),
             inner: vec![
                 filled_row('4'),
                 filled_row('5'),
@@ -665,7 +744,7 @@ mod tests {
                 filled_row('1'),
                 filled_row('2'),
                 filled_row('3'),
-            ],
+            ].into(),
             zero: 2,
             visible_lines: 0,
             len: 6,
@@ -676,6 +755,7 @@ mod tests {
 
         // Make sure the result after shrinking is correct.
         let shrinking_expected = Storage {
+            sample: Default::default(),
             inner: vec![
                 filled_row('4'),
                 filled_row('5'),
@@ -683,7 +763,7 @@ mod tests {
                 filled_row('1'),
                 filled_row('2'),
                 filled_row('3'),
-            ],
+            ].into(),
             zero: 2,
             visible_lines: 0,
             len: 3,
@@ -697,6 +777,7 @@ mod tests {
 
         // Make sure the previously freed elements are reused.
         let growing_expected = Storage {
+            sample: Default::default(),
             inner: vec![
                 filled_row('4'),
                 filled_row('5'),
@@ -704,7 +785,7 @@ mod tests {
                 filled_row('1'),
                 filled_row('2'),
                 filled_row('3'),
-            ],
+            ].into(),
             zero: 2,
             visible_lines: 0,
             len: 4,
@@ -719,6 +800,7 @@ mod tests {
     fn initialize() {
         // Setup storage area.
         let mut storage: Storage<char> = Storage {
+            sample: Default::default(),
             inner: vec![
                 filled_row('4'),
                 filled_row('5'),
@@ -726,7 +808,7 @@ mod tests {
                 filled_row('1'),
                 filled_row('2'),
                 filled_row('3'),
-            ],
+            ].into(),
             zero: 2,
             visible_lines: 0,
             len: 6,
@@ -747,7 +829,7 @@ mod tests {
         ];
         let expected_init_size = std::cmp::max(init_size, MAX_CACHE_SIZE);
         expected_inner.append(&mut vec![filled_row('\0'); expected_init_size]);
-        let expected_storage = Storage { inner: expected_inner, zero: 0, visible_lines: 0, len: 9 };
+        let expected_storage = Storage { sample: Default::default(), inner: expected_inner.into(), zero: 0, visible_lines: 0, len: 9 };
 
         assert_eq!(storage.len, expected_storage.len);
         assert_eq!(storage.zero, expected_storage.zero);
@@ -757,7 +839,8 @@ mod tests {
     #[test]
     fn rotate_wrap_zero() {
         let mut storage: Storage<char> = Storage {
-            inner: vec![filled_row('-'), filled_row('-'), filled_row('-')],
+            sample: Default::default(),
+            inner: vec![filled_row('-'), filled_row('-'), filled_row('-')].into(),
             zero: 2,
             visible_lines: 0,
             len: 3,
@@ -766,6 +849,33 @@ mod tests {
         storage.rotate(2);
 
         assert!(storage.zero < storage.inner.len());
+    }
+
+    #[test]
+    fn memory_samples_track_row_replacement_rotation_and_eviction() {
+        use crate::term::cell::Cell;
+        let mut store = Storage::<Cell>::with_capacity(2, 120);
+        let verify = |storage: &Storage<Cell>| {
+            let actual = storage.inner.capacity() * std::mem::size_of::<Row<Cell>>()
+                + storage.inner.iter().map(Row::heap_bytes).sum::<usize>();
+            assert_eq!(storage.memory_bytes(), actual);
+        };
+        verify(&store);
+        for n in 0..1_050 {
+            store[Line(0)].cell_mut(crate::index::Column(0)).c = 'x';
+            if n % 200 == 0 { verify(&store); }
+            store.initialize(1, 120);
+            store.rotate(-1);
+            store.compact_history(Line(-1), Line(1), &Cell::default(), Row::compact_reusing);
+        }
+        verify(&store);
+        store[Line(0)] = Row::from_vec(vec![Cell::default(); 120], 120);
+        store.swap(Line(0), Line(1));
+        verify(&store);
+        verify(&store.clone());
+        store.shrink_lines(1_050);
+        store.shrink_capacity();
+        verify(&store);
     }
 
     #[test]

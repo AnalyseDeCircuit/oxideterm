@@ -1,22 +1,36 @@
 use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
+    collections::{BTreeMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
 };
 
 use crate::metrics::terminal_row_timestamp_identity;
 use oxideterm_terminal_emulator::{TerminalCell, TerminalRow, TerminalSnapshot};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct TerminalRowTimestamp {
-    pub label: String,
+    // Capture local wall time when the row changes, not when history is revisited.
+    pub millis: u32,
     pub signature: u64,
     pub source_signature: u64,
+}
+
+impl TerminalRowTimestamp {
+    pub fn label(&self) -> String {
+        let seconds = self.millis / 1_000;
+        format!(
+            "[{:02}:{:02}:{:02}.{:03}]",
+            seconds / 3_600,
+            seconds / 60 % 60,
+            seconds % 60,
+            self.millis % 1_000
+        )
+    }
 }
 
 /// Visual metadata follows the emulator row, independent of viewport coordinates.
 #[derive(Clone, Default)]
 pub struct TerminalRowTimestampStore {
-    pub entries: HashMap<u64, TerminalRowTimestamp>,
+    pub entries: BTreeMap<u64, TerminalRowTimestamp>,
 }
 
 impl TerminalRowTimestampStore {
@@ -24,12 +38,24 @@ impl TerminalRowTimestampStore {
         self.entries.get(&identity)
     }
 
+    // Old frames must not hold the entire history alive or force a whole-table copy.
+    pub fn for_rows(&self, rows: &[TerminalRow]) -> Self {
+        let entries = rows
+            .iter()
+            .filter_map(|row| {
+                let key = terminal_row_timestamp_identity(row);
+                self.get(key).copied().map(|timestamp| (key, timestamp))
+            })
+            .collect();
+        Self { entries }
+    }
+
     #[cfg(test)]
-    pub fn insert_label(&mut self, identity: u64, label: impl Into<String>) {
+    pub fn insert_millis(&mut self, identity: u64, millis: u32) {
         self.entries.insert(
             identity,
             TerminalRowTimestamp {
-                label: label.into(),
+                millis,
                 signature: 0,
                 source_signature: 0,
             },
@@ -40,7 +66,7 @@ impl TerminalRowTimestampStore {
 pub fn record_timestampable_snapshot_rows(
     store: &mut TerminalRowTimestampStore,
     snapshot: &TerminalSnapshot,
-    label: &str,
+    millis: u32,
 ) {
     for row in &snapshot.lines {
         let key = terminal_row_timestamp_identity(row);
@@ -61,7 +87,7 @@ pub fn record_timestampable_snapshot_rows(
             let timestamp_signature = terminal_row_timestamp_signature(row);
             if let Some(timestamp) = store.entries.get_mut(&key) {
                 if timestamp.signature != timestamp_signature {
-                    timestamp.label = label.to_string();
+                    timestamp.millis = millis;
                     timestamp.signature = timestamp_signature;
                 }
                 timestamp.source_signature = row.signature;
@@ -69,7 +95,7 @@ pub fn record_timestampable_snapshot_rows(
                 store.entries.insert(
                     key,
                     TerminalRowTimestamp {
-                        label: label.to_string(),
+                        millis,
                         signature: timestamp_signature,
                         source_signature: row.signature,
                     },
@@ -84,7 +110,7 @@ pub fn record_timestampable_snapshot_rows(
 }
 
 pub fn trim_row_timestamp_history(
-    row_timestamps: &mut HashMap<u64, TerminalRowTimestamp>,
+    row_timestamps: &mut BTreeMap<u64, TerminalRowTimestamp>,
     retained_rows: usize,
 ) {
     // IDs are process-wide; other terminals can make them arbitrarily sparse.
@@ -92,11 +118,9 @@ pub fn trim_row_timestamp_history(
     if row_timestamps.len() <= retained_rows.saturating_add(1024) {
         return;
     }
-    let mut identities: Vec<_> = row_timestamps.keys().copied().collect();
-    let remove_count = identities.len() - retained_rows;
-    identities.select_nth_unstable(remove_count);
-    let min_identity = identities[remove_count];
-    row_timestamps.retain(|identity, _| *identity >= min_identity);
+    while row_timestamps.len() > retained_rows {
+        row_timestamps.pop_first();
+    }
 }
 
 fn terminal_row_timestamp_signature(row: &TerminalRow) -> u64 {

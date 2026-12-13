@@ -320,16 +320,13 @@ mod tests {
     }
 
     fn styled_cell(ch: char, foreground_explicit: bool, background_explicit: bool) -> TerminalCell {
-        TerminalCell {
+        TerminalCell::new(
             ch,
-            wide: false,
-            fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-            bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-            style_origin: TerminalStyleOrigin::new(foreground_explicit, background_explicit),
-            attrs: TerminalAttrs::default(),
-            extra: None,
-            cursor: false,
-        }
+            TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+            TerminalColor::rgb(0x0d, 0x0f, 0x12),
+            TerminalAttrs::default(),
+            TerminalStyleOrigin::new(foreground_explicit, background_explicit),
+        )
     }
 
     fn snapshot(text: &str, explicit_range: Range<usize>) -> TerminalSnapshot {

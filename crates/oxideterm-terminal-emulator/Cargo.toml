@@ -12,4 +12,5 @@ oxideterm-terminal-graphics = { path = "../oxideterm-terminal-graphics" }
 oxideterm-terminal-model = { path = "../oxideterm-terminal-model" }
 web-time.workspace = true
 regex.workspace = true
+smallvec.workspace = true
 zeroize.workspace = true

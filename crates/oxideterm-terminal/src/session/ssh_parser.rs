@@ -577,6 +577,17 @@ impl SshParser {
         true
     }
 
+    pub(super) fn can_parse_bulk_output(&self) -> bool {
+        self.pending_writes.is_empty()
+            && !self.shell_channel_active()
+            && !self.tmux_display.is_active()
+            && self.modem_consumer.active_transfer().is_none()
+            && !self
+                .trzsz_consumer
+                .as_ref()
+                .is_some_and(TrzszConsumer::is_transferring)
+    }
+
     pub(super) fn transfer_input_full(&self) -> bool {
         self.trzsz_consumer.as_ref().is_some_and(|consumer| {
             consumer.buffered_input_bytes() >= oxideterm_trzsz::MAX_TRANSFER_CHUNK_SIZE * 2

@@ -477,9 +477,14 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                     }
                     progress = true;
                 } else {
+                    // A pending control still drains to its captured boundary in short turns.
+                    let max_bytes = if control.is_some() {
+                        SSH_OUTPUT_PARSE_SLICE_BYTES
+                    } else {
+                        SSH_OUTPUT_BULK_SLICE_BYTES
+                    };
                     let report = core.read_pending_with_budget(
-                        TerminalDrainBudget::new(SSH_OUTPUT_PARSE_SLICE_BYTES, 1)
-                            .with_performance_metrics(true),
+                        TerminalDrainBudget::new(max_bytes, 1).with_performance_metrics(true),
                     );
                     progress |= report.changed || report.drained_bytes > 0;
                     shared

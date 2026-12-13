@@ -19,31 +19,23 @@ pub(super) fn test_snapshot(display_offset: usize, scrollback_lines: usize) -> T
     }
 }
 
+fn test_cell(ch: char) -> TerminalCell {
+    TerminalCell::new(
+        ch,
+        TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+        TerminalColor::rgb(0x0d, 0x0f, 0x12),
+        Default::default(),
+        Default::default(),
+    )
+}
+
 pub(super) fn row_from_text(text: &str, cols: usize) -> TerminalRow {
     let mut cells = Vec::new();
     for ch in text.chars().take(cols) {
-        cells.push(TerminalCell {
-            ch,
-            wide: false,
-            fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-            bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-            style_origin: Default::default(),
-            attrs: Default::default(),
-            extra: None,
-            cursor: false,
-        });
+        cells.push(test_cell(ch));
     }
     while cells.len() < cols {
-        cells.push(TerminalCell {
-            ch: ' ',
-            wide: false,
-            fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-            bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-            style_origin: Default::default(),
-            attrs: Default::default(),
-            extra: None,
-            cursor: false,
-        });
+        cells.push(test_cell(' '));
     }
     let mut row = TerminalRow {
         line_id: 0,
@@ -80,27 +72,11 @@ pub(super) fn row_from_text_with_wide_spacers(text: &str) -> TerminalRow {
                 | 0xff00..=0xff60
                 | 0xffe0..=0xffe6
         );
-        cells.push(TerminalCell {
-            ch,
-            wide,
-            fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-            bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-            style_origin: Default::default(),
-            attrs: Default::default(),
-            extra: None,
-            cursor: false,
-        });
+        let mut cell = test_cell(ch);
+        cell.wide = wide;
+        cells.push(cell);
         if wide {
-            cells.push(TerminalCell {
-                ch: ' ',
-                wide: false,
-                fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-                bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-                style_origin: Default::default(),
-                attrs: Default::default(),
-                extra: None,
-                cursor: false,
-            });
+            cells.push(test_cell(' '));
         }
     }
     let mut row = TerminalRow {

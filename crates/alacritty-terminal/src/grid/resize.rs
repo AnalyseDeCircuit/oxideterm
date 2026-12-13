@@ -39,7 +39,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             drop(self.raw[Line(line)].compact());
         }
         for line in 0..self.lines as i32 {
-            self.raw[Line(line)].make_dense();
+            self.raw[Line(line)].prepare_screen();
         }
 
         // Restore template cell.

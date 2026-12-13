@@ -19,26 +19,14 @@ fn row_with_text_and_cursor(absolute_line: i64, text: &str, cursor_col: usize) -
     let mut cells = text
         .chars()
         .enumerate()
-        .map(|(col, ch)| TerminalCell {
-            ch,
-            wide: false,
-            fg,
-            bg,
-            style_origin: Default::default(),
-            attrs: Default::default(),
-            extra: None,
-            cursor: col == cursor_col,
+        .map(|(col, ch)| {
+            let mut cell = TerminalCell::new(ch, fg, bg, Default::default(), Default::default());
+            cell.cursor = col == cursor_col;
+            cell
         })
         .collect::<Vec<_>>();
-    cells.resize_with(cursor_col.saturating_add(1), || TerminalCell {
-        ch: ' ',
-        wide: false,
-        fg,
-        bg,
-        style_origin: Default::default(),
-        attrs: Default::default(),
-        extra: None,
-        cursor: false,
+    cells.resize_with(cursor_col.saturating_add(1), || {
+        TerminalCell::new(' ', fg, bg, Default::default(), Default::default())
     });
     if let Some(cursor_cell) = cells.get_mut(cursor_col) {
         cursor_cell.cursor = true;
@@ -99,7 +87,7 @@ fn search_overview_survives_thumb_hiding_and_scrolling_until_search_closes() {
         line: -40,
         start_col: 0,
         end_col: 1,
-        ranges: Vec::new(),
+        ranges: Default::default(),
     }]);
     view.selected_search_match = Some(0);
     view.scrollbar_visible = false;
@@ -863,8 +851,8 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
 
     let cache = Rc::new(RefCell::new(TerminalLayoutCache::default()));
     let mut timestamps = TerminalRowTimestampStore::default();
-    timestamps.insert_label(101, "[12:00:00.000]");
-    timestamps.insert_label(102, "[12:00:00.000]");
+    timestamps.insert_millis(101, 43_200_000);
+    timestamps.insert_millis(102, 43_200_000);
 
     let mut view = element(snap)
         .layout_cache(Rc::clone(&cache))
@@ -906,7 +894,7 @@ fn frame_layout_cache_reuses_unchanged_frames_and_invalidates_on_layout_changes(
     );
 
     // Timestamp label change on a visible row must invalidate the frame cache.
-    timestamps.insert_label(102, "[12:00:01.250]");
+    timestamps.insert_millis(102, 43_201_250);
     view.row_timestamps = Some(Arc::new(timestamps));
     let retimestamped = view.cached_layout_for_bounds(bounds);
     assert!(!Arc::ptr_eq(&selected, &retimestamped));
@@ -950,9 +938,9 @@ fn timestamp_runs_share_text_run_cache_across_matching_labels_and_frames() {
     row2.refresh_signature();
 
     let mut timestamps = TerminalRowTimestampStore::default();
-    timestamps.insert_label(201, "[12:34:56.789]");
-    timestamps.insert_label(202, "[12:34:56.789]");
-    timestamps.insert_label(203, "[12:34:57.000]");
+    timestamps.insert_millis(201, 45_296_789);
+    timestamps.insert_millis(202, 45_296_789);
+    timestamps.insert_millis(203, 45_297_000);
 
     let mut cache = TerminalLayoutCache::default();
     let mut view =

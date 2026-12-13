@@ -99,7 +99,7 @@ mod scrollbar_tests {
                 line,
                 start_col: 0,
                 end_col: 1,
-                ranges: Vec::new(),
+                ranges: Default::default(),
             })
             .collect();
         assert_eq!(
@@ -117,7 +117,7 @@ mod scrollbar_tests {
                 line,
                 start_col: 0,
                 end_col: 1,
-                ranges: Vec::new(),
+                ranges: Default::default(),
             })
             .collect();
         assert_eq!(

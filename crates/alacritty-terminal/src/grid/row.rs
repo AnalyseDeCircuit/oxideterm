@@ -8,19 +8,57 @@ use super::history::CellIter;
 use crate::grid::{CellView, GridCell, HistoryCursor, HistoryStorage};
 use crate::index::Column;
 use crate::term::cell::ResetDiscriminant;
-use crate::term::cell::{Cell, PackedHistory};
+use crate::term::cell::{Cell, CellCore, Flags, PackedHistory};
 
 #[derive(Debug)]
 pub struct Row<T: GridCell> {
     identity: usize,
     revision: u64,
-    // In compact rows the final stored cell represents every remaining logical column.
-    inner: Vec<T>,
-    packed: Option<T::History>,
-    packing_rejected: bool,
-    len: usize,
+    len: u32,
     /// Upper bound of cells modified since reset, independent of their physical representation.
-    pub(crate) occ: usize,
+    pub(crate) occ: u32,
+    data: RowData<T>,
+}
+
+// Mutable references and cross-row edits need owned cells. Screen buffers can instead
+// keep copyable cores while history stores only the prefix through the repeated tail.
+#[derive(Clone, Debug)]
+pub(super) enum RowData<T: GridCell> {
+    Owned(Vec<T>),
+    Rejected(Vec<T>),
+    Screen(T::History),
+    Packed(T::History),
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<Row<Cell>>() == 56);
+
+#[inline]
+fn columns32(columns: usize) -> u32 {
+    u32::try_from(columns).expect("row width exceeds the grid's column range")
+}
+
+impl<T: GridCell> RowData<T> {
+    fn stored(&self) -> Option<&T::History> {
+        match self {
+            Self::Screen(cells) | Self::Packed(cells) => Some(cells),
+            _ => None,
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Screen(cells) | Self::Packed(cells) => cells.len(),
+            Self::Owned(cells) | Self::Rejected(cells) => cells.len(),
+        }
+    }
+
+    fn owned_mut(&mut self) -> &mut Vec<T> {
+        match self {
+            Self::Owned(cells) | Self::Rejected(cells) => cells,
+            _ => unreachable!("row must be expanded before borrowing owned cells"),
+        }
+    }
 }
 
 fn next_row_identity() -> usize {
@@ -29,14 +67,85 @@ fn next_row_identity() -> usize {
 }
 
 impl Row<Cell> {
+    #[inline]
+    pub(crate) fn core_cells_mut(&mut self, range: std::ops::Range<usize>) -> Option<&mut [CellCore]> {
+        if !matches!(self.data, RowData::Screen(_)) {
+            return None;
+        }
+        self.invalidate_content();
+        self.occ = self.occ.max(columns32(range.end));
+        let RowData::Screen(screen) = &mut self.data else { unreachable!() };
+        Some(&mut screen.cores_mut()[range])
+    }
+
+    pub(crate) fn write_core_prefix(
+        &mut self, start: usize, write: impl FnOnce(&mut [CellCore]) -> usize,
+    ) -> Option<usize> {
+        let RowData::Screen(screen) = &mut self.data else { return None };
+        let count = write(&mut screen.cores_mut()[start..]);
+        if count != 0 {
+            self.invalidate_content();
+            self.occ = self.occ.max(columns32(start + count));
+        }
+        Some(count)
+    }
+
+    pub(crate) fn mark_wrapped(&mut self, col: Column) {
+        if let Some(cell) = self.core_cells_mut(col.0..col.0 + 1) {
+            cell[0].flags.insert(Flags::WRAPLINE);
+        } else {
+            self.cell_mut(col).flags.insert(Flags::WRAPLINE);
+        }
+    }
+
+    pub(crate) fn clear_cells(&mut self, range: std::ops::Range<usize>, bg: crate::vte::ansi::Color) {
+        let blank = Cell::from(bg);
+        if let Some(cells) = self.core_cells_mut(range.clone()) {
+            cells.fill(CellCore::plain(&blank));
+        } else {
+            let cleared = range.start == 0 && range.end == self.len();
+            self.cells_mut(range).fill(blank);
+            if cleared {
+                self.prepare_screen();
+            }
+        }
+    }
+
+    pub(crate) fn shift_cells(&mut self, start: usize, count: usize, insert: bool, blank: Cell) {
+        if count == 0 {
+            return;
+        }
+        let len = self.len() - start;
+        if let Some(cells) = self.core_cells_mut(start..self.len()) {
+            let blank = CellCore::plain(&blank);
+            if insert {
+                cells.copy_within(..len - count, count);
+                cells[..count].fill(blank);
+            } else {
+                cells.copy_within(count.., 0);
+                cells[len - count..].fill(blank);
+            }
+        } else {
+            // Rotation moves each owned extra with its cell, including overlapping edits.
+            let cells = &mut self.as_mut_slice()[start..];
+            if insert {
+                cells.rotate_right(count);
+                cells[..count].fill(blank);
+            } else {
+                cells.rotate_left(count);
+                cells[len - count..].fill(blank);
+            }
+        }
+    }
+
     /// The row was exposed blank during this batch. Its dense allocation can go
     /// straight back to the screen without clearing the text stored in history.
     pub(super) fn pack_ascii(
         &mut self, line: &str, style: &Cell, reuse: Option<PackedHistory>,
-    ) -> (Vec<Cell>, usize) {
+    ) -> (RowData<Cell>, usize) {
         debug_assert_eq!(self.occ, 0);
         let blank = Cell::from(style.bg);
-        let (prefix, tail) = if line.len() == self.len {
+        let (prefix, tail) = if line.len() == self.len() {
             let last = char::from(line.as_bytes()[line.len() - 1]);
             (&line[..line.trim_end_matches(last).len() + 1], None)
         } else {
@@ -44,16 +153,18 @@ impl Row<Cell> {
             (if same_style { line.trim_end_matches(' ') } else { line }, Some(&blank))
         };
         self.invalidate_content();
-        self.occ = line.len();
-        let buffer = std::mem::take(&mut self.inner);
-        if prefix.len() + usize::from(tail.is_some()) <= 4 {
-            // A few literal cells cost less than a text row and its run table.
-            self.inner = prefix.bytes().map(|c| Cell { c: char::from(c), ..style.clone() })
-                .chain(tail.cloned()).collect();
-            self.packed = None;
+        self.occ = columns32(line.len());
+        let data = if prefix.len() + usize::from(tail.is_some()) <= 4
+            && (style.bg != Cell::default().bg || style.fg != blank.fg
+                || !style.flags.is_empty() || style.extra.is_some())
+        {
+            // A short styled prefix need not pay for a boxed run table.
+            RowData::Owned(prefix.bytes().map(|c| Cell { c: char::from(c), ..style.clone() })
+                .chain(tail.cloned()).collect())
         } else {
-            self.packed = Some(PackedHistory::from_ascii(prefix, style, tail, reuse));
-        }
+            RowData::Packed(PackedHistory::from_ascii(prefix, style, tail, reuse))
+        };
+        let buffer = std::mem::replace(&mut self.data, data);
         (buffer, 0)
     }
 
@@ -66,14 +177,14 @@ impl Row<Cell> {
         wide_count: usize,
         style: &Cell,
         reuse: Option<PackedHistory>,
-    ) -> (Vec<Cell>, usize) {
+    ) -> (RowData<Cell>, usize) {
         if line.is_ascii() {
             return self.pack_ascii(line, style, reuse);
         }
         debug_assert_eq!(self.occ, 0);
-        debug_assert!(cols <= self.len);
+        debug_assert!(cols <= self.len());
         let blank = Cell::from(style.bg);
-        let (prefix, prefix_cols, tail) = if cols == self.len {
+        let (prefix, prefix_cols, tail) = if cols == self.len() {
             (line, cols, None)
         } else {
             let same_style =
@@ -83,9 +194,8 @@ impl Row<Cell> {
             (prefix, prefix_cols, Some(&blank))
         };
         self.invalidate_content();
-        self.occ = cols;
-        let buffer = std::mem::take(&mut self.inner);
-        if prefix_cols + usize::from(tail.is_some()) <= 4 {
+        self.occ = columns32(cols);
+        let data = if prefix_cols + usize::from(tail.is_some()) <= 4 {
             let mut cells = Vec::with_capacity(prefix_cols + usize::from(tail.is_some()));
             for c in prefix.chars() {
                 if crate::term::char_width_fast(c) == Some(2) {
@@ -106,18 +216,18 @@ impl Row<Cell> {
             if let Some(tail) = tail {
                 cells.push(tail.clone());
             }
-            self.inner = cells;
-            self.packed = None;
+            RowData::Owned(cells)
         } else {
-            self.packed = Some(PackedHistory::from_utf8(
+            RowData::Packed(PackedHistory::from_utf8(
                 prefix,
                 prefix_cols,
                 wide_count,
                 style,
                 tail,
                 reuse,
-            ));
-        }
+            ))
+        };
+        let buffer = std::mem::replace(&mut self.data, data);
         (buffer, 0)
     }
 }
@@ -127,9 +237,7 @@ impl<T: GridCell> Default for Row<T> {
         Self {
             identity: next_row_identity(),
             revision: 0,
-            inner: Vec::new(),
-            packed: None,
-            packing_rejected: false,
+            data: RowData::Owned(Vec::new()),
             len: 0,
             occ: 0,
         }
@@ -141,9 +249,7 @@ impl<T: GridCell> Clone for Row<T> {
         Self {
             identity: next_row_identity(),
             revision: 0,
-            inner: self.inner.clone(),
-            packed: self.packed.clone(),
-            packing_rejected: self.packing_rejected,
+            data: self.data.clone(),
             len: self.len,
             occ: self.occ,
         }
@@ -159,16 +265,12 @@ impl<T: GridCell> PartialEq for Row<T> {
 impl<T: GridCell + Default> Row<T> {
     pub fn new(columns: usize) -> Self {
         assert!(columns > 0);
-        let inner = std::iter::repeat_with(T::default).take(columns).collect();
-        Self {
-            identity: next_row_identity(),
-            revision: 0,
-            inner,
-            packed: None,
-            packing_rejected: false,
-            len: columns,
-            occ: 0,
-        }
+        let len = columns32(columns);
+        let data = match T::History::screen(columns) {
+            Some(screen) => RowData::Screen(screen),
+            None => RowData::Owned(std::iter::repeat_with(T::default).take(columns).collect()),
+        };
+        Self { data, len, ..Self::default() }
     }
 
     /// Unused ring slots need a logical blank row, not a full cell allocation.
@@ -177,10 +279,11 @@ impl<T: GridCell + Default> Row<T> {
         Self {
             identity: next_row_identity(),
             revision: 0,
-            inner: vec![T::default()],
-            packed: None,
-            packing_rejected: false,
-            len: columns,
+            data: T::History::spare().map_or_else(
+                || RowData::Owned(vec![T::default()]),
+                RowData::Packed,
+            ),
+            len: columns32(columns),
             occ: 0,
         }
     }
@@ -211,38 +314,34 @@ impl<T: GridCell> Row<T> {
 
     #[inline]
     pub fn occupied_len(&self) -> usize {
-        self.occ
+        self.occ as usize
     }
     #[inline]
     pub fn from_vec(inner: Vec<T>, occ: usize) -> Self {
         Self {
-            identity: next_row_identity(),
-            revision: 0,
-            len: inner.len(),
-            inner,
-            packed: None,
-            packing_rejected: false,
-            occ,
+            len: columns32(inner.len()),
+            occ: columns32(occ),
+            data: RowData::Owned(inner),
+            ..Self::default()
         }
     }
     #[inline]
     pub fn len(&self) -> usize {
-        self.len
+        self.len as usize
     }
     #[inline]
     pub fn last(&self) -> Option<T::View<'_>> {
-        self.len
+        self.len()
             .checked_sub(1)
             .map(|column| self.cell(Column(column)))
     }
     #[inline]
     pub fn iter(&self) -> RowIter<'_, T> {
-        let stored = if let Some(packed) = &self.packed {
-            StoredIter::Packed(packed.iter_cells())
-        } else {
-            StoredIter::Dense(CellIter(self.inner.iter()))
+        let stored = match &self.data {
+            RowData::Screen(row) | RowData::Packed(row) => StoredIter::Packed(row.iter_cells()),
+            RowData::Owned(cells) | RowData::Rejected(cells) => StoredIter::Dense(CellIter(cells.iter())),
         };
-        let tail_len = self.len - stored.len();
+        let tail_len = self.len() - stored.len();
         RowIter {
             stored,
             tail: if tail_len > 0 { self.last() } else { None },
@@ -251,60 +350,63 @@ impl<T: GridCell> Row<T> {
     }
     /// Columns after this prefix repeat the final stored cell.
     pub fn stored_columns(&self) -> usize {
-        self.packed
-            .as_ref()
-            .map_or(self.inner.len(), |packed| packed.len())
+        self.data.len()
     }
 
     /// Exact ASCII columns when available; the last byte repeats through the logical tail.
     pub fn ascii_prefix(&self) -> Option<&str> {
-        self.packed.as_ref()?.ascii_prefix()
+        self.data.stored()?.ascii_prefix()
     }
-    /// Heap bytes owned by this row outside the inline `Row<T>` slot itself.
+
     pub(super) fn heap_bytes(&self) -> usize {
-        self.inner.capacity() * std::mem::size_of::<T>()
-            + self.packed.as_ref().map_or(0, |packed| {
-                packed
-                    .bytes()
-                    .saturating_sub(std::mem::size_of::<T::History>())
-            })
+        match &self.data {
+            RowData::Owned(cells) | RowData::Rejected(cells) => cells.capacity() * std::mem::size_of::<T>(),
+            RowData::Screen(row) | RowData::Packed(row) => row.bytes() - std::mem::size_of::<T::History>(),
+        }
     }
+
     pub fn is_clear(&self) -> bool
     where
         T: GridCell,
     {
         // An implicit tail repeats the final stored cell, so inspecting it again adds no data.
-        match &self.packed {
-            Some(packed) => packed.iter_cells().all(|cell| cell.is_empty()),
-            None => self.inner.iter().all(GridCell::is_empty),
+        match &self.data {
+            RowData::Screen(row) | RowData::Packed(row) => row.iter_cells().all(|cell| cell.is_empty()),
+            RowData::Owned(cells) | RowData::Rejected(cells) => cells.iter().all(GridCell::is_empty),
         }
     }
-}
 
-impl<T: GridCell> Row<T> {
-    /// Mutation may cross the visible/history boundary (for example wide-cell repair).
     #[inline]
     pub(super) fn make_dense(&mut self) {
-        if self.packing_rejected {
-            self.packing_rejected = false;
-        }
-        if self.packed.is_some() || self.inner.len() < self.len {
+        if !matches!(&self.data, RowData::Owned(cells) if cells.len() == self.len()) {
             self.expand();
         }
     }
 
-    // History expansion must stay outside the hot, already-dense screen-write path.
+    // Reflow edits owned cells, but should not permanently enlarge the active grid.
+    pub(super) fn prepare_screen(&mut self) {
+        if matches!(self.data, RowData::Screen(_)) {
+            return;
+        }
+        self.make_dense();
+        if let RowData::Owned(cells) = &self.data
+            && let Some(screen) = T::History::screen_from_cells(cells)
+        {
+            self.data = RowData::Screen(screen);
+        }
+    }
+
     #[cold]
     #[inline(never)]
     fn expand(&mut self) {
-        if self.packed.is_some() {
-            let packed = self.packed.take().unwrap();
-            self.inner = packed.decode(0..packed.len());
+        let mut cells = match &mut self.data {
+            RowData::Packed(row) | RowData::Screen(row) => row.decode(0..row.len()),
+            RowData::Owned(cells) | RowData::Rejected(cells) => std::mem::take(cells),
+        };
+        if cells.len() < self.len() {
+            cells.resize(self.len(), cells.last().unwrap().clone());
         }
-        if self.inner.len() < self.len {
-            self.inner
-                .resize(self.len, self.inner.last().unwrap().clone());
-        }
+        self.data = RowData::Owned(cells);
     }
 
     #[inline]
@@ -312,7 +414,7 @@ impl<T: GridCell> Row<T> {
         self.invalidate_content();
         self.make_dense();
         self.occ = self.len;
-        &mut self.inner
+        self.data.owned_mut()
     }
 
     /// Bounded writes preserve the dirty-cell bound used by reset and compaction.
@@ -320,17 +422,17 @@ impl<T: GridCell> Row<T> {
     pub fn cells_mut(&mut self, range: std::ops::Range<usize>) -> &mut [T] {
         self.invalidate_content();
         self.make_dense();
-        self.occ = max(self.occ, range.end);
-        &mut self.inner[range]
+        self.occ = max(self.occ, columns32(range.end));
+        &mut self.data.owned_mut()[range]
     }
 
     /// A UTF-8 span's cell count is known only after writing its printable prefix.
     pub(crate) fn write_prefix(&mut self, start: usize, write: impl FnOnce(&mut [T]) -> usize) -> usize {
         self.make_dense();
-        let count = write(&mut self.inner[start..]);
+        let count = write(&mut self.data.owned_mut()[start..]);
         if count != 0 {
             self.invalidate_content();
-            self.occ = max(self.occ, start + count);
+            self.occ = max(self.occ, columns32(start + count));
         }
         count
     }
@@ -339,7 +441,7 @@ impl<T: GridCell> Row<T> {
         self.invalidate_content();
         self.make_dense();
         self.occ = self.len;
-        self.inner.last_mut()
+        self.data.owned_mut().last_mut()
     }
 
     pub fn append(&mut self, vec: &mut Vec<T>)
@@ -348,89 +450,103 @@ impl<T: GridCell> Row<T> {
     {
         self.invalidate_content();
         self.make_dense();
-        self.occ += vec.len();
-        self.inner.append(vec);
-        self.len = self.inner.len();
+        self.occ = columns32(self.occupied_len() + vec.len());
+        self.data.owned_mut().append(vec);
+        self.len = columns32(self.data.len());
     }
 
     pub fn append_front(&mut self, mut vec: Vec<T>) {
         self.invalidate_content();
         self.make_dense();
-        self.occ += vec.len();
-        vec.append(&mut self.inner);
-        self.inner = vec;
-        self.len = self.inner.len();
+        self.occ = columns32(self.occupied_len() + vec.len());
+        vec.append(self.data.owned_mut());
+        self.data = RowData::Owned(vec);
+        self.len = columns32(self.data.len());
     }
 
     pub fn front_split_off(&mut self, at: usize) -> Vec<T> {
         self.invalidate_content();
         self.make_dense();
-        self.occ = self.occ.saturating_sub(at);
-        let mut split = self.inner.split_off(at);
-        std::mem::swap(&mut split, &mut self.inner);
-        self.len = self.inner.len();
+        self.occ = self.occ.saturating_sub(columns32(at));
+        let mut split = self.data.owned_mut().split_off(at);
+        std::mem::swap(&mut split, self.data.owned_mut());
+        self.len = columns32(self.data.len());
         split
     }
 
-    /// Returns the old dense allocation for a newly exposed screen row to reuse.
-    pub(super) fn compact(&mut self) -> Option<(Vec<T>, usize)>
-    where
-        T: PartialEq,
-    {
+    /// Return the previous writable allocation for the newly exposed screen row.
+    pub(super) fn compact(&mut self) -> Option<(RowData<T>, usize)> {
         self.compact_reusing(None)
     }
 
-    pub(super) fn compact_reusing(&mut self, reuse: Option<T::History>) -> Option<(Vec<T>, usize)> {
-        // Reflow can leave only a tiny prefix; shared-attribute headers then cost more than cells.
-        if self
-            .packed
-            .as_ref()
-            .is_some_and(|packed| packed.bytes() >= packed.len() * std::mem::size_of::<T>())
-        {
-            let packed = self.packed.take().unwrap();
-            self.inner = packed.decode(0..packed.len());
-        }
-        if self.packed.is_some() || self.inner.len() < self.len || self.len == 0 {
+    pub(super) fn compact_reusing(&mut self, reuse: Option<T::History>) -> Option<(RowData<T>, usize)> {
+        let len = self.len();
+        let occ = self.occupied_len();
+        if len == 0 {
             return None;
         }
-        let tail = self.inner.last().unwrap();
-        // All cells after occ are equal, but written spaces before it may have distinct styles.
-        let end = self.occ.min(self.len - 1);
-        let keep = self.inner[..end]
-            .iter()
-            .rposition(|cell| cell != tail)
-            .map_or(1, |i| i + 2);
-        if !self.packing_rejected {
-            if let Some(packed) = T::History::encode(&self.inner[..keep], reuse) {
-                self.packed = Some(packed);
-                return Some((std::mem::take(&mut self.inner), self.occ));
+        if let RowData::Screen(screen) = &self.data {
+            if let Some(history) = screen.pack_screen(occ, reuse) {
+                return Some((std::mem::replace(&mut self.data, RowData::Packed(history)), occ));
             }
-            self.packing_rejected = true;
-        }
-        // Avoid allocation/copy churn for rows whose tail saves less than a quarter of the row.
-        if self.len - keep < (self.len / 4).max(4) {
+            // High-entropy screen data is already in its most compact representation.
+            let RowData::Screen(screen) = self.take_data() else { unreachable!() };
+            self.data = RowData::Packed(screen);
             return None;
         }
-        let prefix = self.inner[..keep].to_vec();
-        Some((std::mem::replace(&mut self.inner, prefix), self.occ))
+        // Narrowing can leave a boxed run table larger than the literal prefix.
+        if let RowData::Packed(packed) = &self.data
+            && !packed.is_dense_fallback()
+            && self.heap_bytes() >= packed.len() * std::mem::size_of::<T>()
+        {
+            self.data = RowData::Owned(packed.decode(0..packed.len()));
+        }
+        let RowData::Owned(cells) = &self.data else { return None };
+        if cells.len() < len {
+            return None;
+        }
+        let tail = cells.last().unwrap();
+        let keep = cells[..occ.min(len - 1)].iter().rposition(|cell| cell != tail).map_or(1, |i| i + 2);
+        let prefix = &cells[..keep];
+        let data = if let Some(packed) = T::History::encode(prefix, reuse)
+            .or_else(|| T::History::dense_fallback(prefix))
+        {
+            RowData::Packed(packed)
+        } else if len - keep >= (len / 4).max(4) {
+            RowData::Owned(prefix.to_vec())
+        } else {
+            let RowData::Owned(cells) = self.take_data() else { unreachable!() };
+            self.data = RowData::Rejected(cells);
+            return None;
+        };
+        Some((std::mem::replace(&mut self.data, data), occ))
+    }
+
+    fn take_data(&mut self) -> RowData<T> {
+        std::mem::replace(&mut self.data, RowData::Owned(Vec::new()))
     }
 
     pub fn shrink(&mut self, columns: usize) -> Option<Vec<T>>
     where
         T: GridCell,
     {
-        if self.len <= columns {
+        if self.len() <= columns {
             return None;
         }
         self.invalidate_content();
         // Removed columns may contain all the attributes that made packing unprofitable.
-        self.packing_rejected = false;
-        if let Some(packed) = &mut self.packed {
+        if matches!(&self.data, RowData::Rejected(_) | RowData::Screen(_))
+            || self.data.stored().is_some_and(HistoryStorage::is_dense_fallback)
+        {
+            self.make_dense();
+        }
+        let old_len = self.len();
+        if let RowData::Packed(packed) = &mut self.data {
             let stored = packed.len();
             let end = if packed.cell(stored - 1).is_empty() {
                 stored
             } else {
-                self.len
+                old_len
             };
             let tail = packed.cell(stored - 1);
             let mut removed: Vec<T> = if columns >= stored - 1 && tail.is_empty() {
@@ -448,21 +564,21 @@ impl<T: GridCell> Row<T> {
                 .map_or(0, |i| i + 1);
             removed.truncate(kept);
             packed.truncate(columns);
-            self.len = columns;
-            self.occ = min(self.occ, columns);
+            self.len = columns32(columns);
+            self.occ = min(self.occ, columns32(columns));
             return (!removed.is_empty()).then_some(removed);
         }
-        let old_len = self.len;
-        let compact = self.inner.len() < old_len;
-        let mut new_row = if compact && columns >= self.inner.len() {
-            let tail = self.inner.last().unwrap();
+        let cells = self.data.owned_mut();
+        let compact = cells.len() < old_len;
+        let mut new_row = if compact && columns >= cells.len() {
+            let tail = cells.last().unwrap();
             if tail.is_empty() {
                 Vec::new()
             } else {
                 vec![tail.clone(); old_len - columns]
             }
         } else {
-            let mut removed = self.inner.split_off(columns);
+            let mut removed = cells.split_off(columns);
             // Default implicit columns disappear without ever becoming allocated cells.
             // Nonempty tails still participate in upstream's reflow semantics in full.
             if compact
@@ -478,8 +594,8 @@ impl<T: GridCell> Row<T> {
             .rposition(|c| !c.is_empty())
             .map_or(0, |i| i + 1);
         new_row.truncate(index);
-        self.len = columns;
-        self.occ = min(self.occ, columns);
+        self.len = columns32(columns);
+        self.occ = min(self.occ, columns32(columns));
         if new_row.is_empty() {
             None
         } else {
@@ -490,27 +606,29 @@ impl<T: GridCell> Row<T> {
 
 impl<T: GridCell + Default> Row<T> {
     pub fn grow(&mut self, columns: usize) {
-        if self.len >= columns {
+        if self.len() >= columns {
             return;
         }
         self.invalidate_content();
-        if let Some(packed) = &mut self.packed {
+        if let RowData::Packed(packed) = &mut self.data {
             if packed.cell(packed.len() - 1).into_owned() == T::default() {
-                self.len = columns;
+                self.len = columns32(columns);
                 return;
             }
-            packed.extend_tail(self.len);
+            if !packed.is_dense_fallback() {
+                packed.extend_tail(self.len as usize);
+            }
             if packed.push(T::default()) {
-                self.len = columns;
+                self.len = columns32(columns);
                 return;
             }
         }
         // New columns are default cells, not necessarily the existing tail's background.
-        if self.inner.len() == self.len || self.inner.last() != Some(&T::default()) {
+        if self.data.len() == self.len() || self.last().is_some_and(|cell| cell.into_owned() != T::default()) {
             self.make_dense();
-            self.inner.resize_with(columns, T::default);
+            self.data.owned_mut().resize_with(columns, T::default);
         }
-        self.len = columns;
+        self.len = columns32(columns);
     }
 }
 
@@ -520,71 +638,75 @@ impl<T: GridCell> Row<T> {
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
-        // An evicted row may have donated its packed allocation to the new history row.
-        // Its old content is discarded, so initialize directly from the reset template.
-        if self.inner.is_empty() && self.packed.is_none() && self.len != 0 {
-            let mut blank = template.clone();
-            blank.reset(template);
-            self.inner.resize(self.len, blank);
-            self.occ = 0;
-        }
-        self.make_dense();
         self.identity = next_row_identity();
-        if self.inner[self.len - 1].discriminant() != template.discriminant() {
-            self.occ = self.len;
+        let len = self.len();
+        let occ = self.occupied_len();
+        if len == 0 {
+            self.occ = 0;
+            return;
         }
-        for item in &mut self.inner[..self.occ] {
-            item.reset(template);
+        if let RowData::Screen(screen) = &mut self.data {
+            screen.reset_screen(occ, template);
+        } else if self.data.len() != len || matches!(self.data, RowData::Packed(_)) {
+            // Discard evicted content without decoding or filling from the previous tail.
+            if let Some(mut screen) = T::History::screen(len) {
+                screen.reset_screen(0, template);
+                self.data = RowData::Screen(screen);
+            } else {
+                let mut blank = template.clone();
+                blank.reset(template);
+                self.data = RowData::Owned(vec![blank; len]);
+            }
+        } else {
+            self.make_dense();
+            let cells = self.data.owned_mut();
+            let dirty = if cells[len - 1].discriminant() != template.discriminant() { len } else { occ };
+            for item in &mut cells[..dirty] {
+                item.reset(template);
+            }
         }
         self.occ = 0;
     }
 
-    pub(super) fn recycle<D>(&mut self, buffer: Vec<T>, occ: usize, template: &T)
+    pub(super) fn recycle<D>(&mut self, buffer: RowData<T>, occ: usize, template: &T)
     where
         T: ResetDiscriminant<D>,
         D: PartialEq,
     {
-        self.len = buffer.len();
-        self.packed = None;
-        self.inner = buffer;
-        self.occ = occ;
+        self.len = columns32(buffer.len());
+        self.data = buffer;
+        self.occ = columns32(occ);
         self.reset(template);
     }
 
     pub(super) fn take_history(&mut self) -> Option<T::History> {
-        self.packed.take()
+        if !matches!(self.data, RowData::Packed(_)) {
+            return None;
+        }
+        let RowData::Packed(packed) = self.take_data() else { unreachable!() };
+        Some(packed)
     }
-}
 
-impl<T: GridCell> Row<T> {
     #[inline(always)]
-    pub(super) fn cell_with_cursor(
-        &self,
-        index: Column,
-        cursor: &mut HistoryCursor,
-    ) -> T::View<'_> {
-        assert!(index.0 < self.len);
-        if let Some(packed) = &self.packed {
-            packed.cell_with_cursor(index.0.min(packed.len() - 1), cursor)
-        } else {
-            self.inner[index.0.min(self.inner.len() - 1)].view()
+    pub(super) fn cell_with_cursor(&self, index: Column, cursor: &mut HistoryCursor) -> T::View<'_> {
+        assert!(index.0 < self.len());
+        match &self.data {
+            RowData::Screen(row) | RowData::Packed(row) => row.cell_with_cursor(index.0.min(row.len() - 1), cursor),
+            RowData::Owned(cells) | RowData::Rejected(cells) => cells[index.0.min(cells.len() - 1)].view(),
         }
     }
+
     #[inline]
     pub fn cell(&self, index: Column) -> T::View<'_> {
-        assert!(index.0 < self.len);
-        if let Some(packed) = &self.packed {
-            packed.cell(index.0.min(packed.len() - 1))
-        } else {
-            self.inner[index.0.min(self.inner.len() - 1)].view()
-        }
+        self.cell_with_cursor(index, &mut HistoryCursor::default())
     }
+
     #[inline]
     pub fn cell_mut(&mut self, index: Column) -> &mut T {
         self.invalidate_content();
         self.make_dense();
-        self.occ = max(self.occ, index.0 + 1);
-        &mut self.inner[index.0]
+        self.occ = max(self.occ, columns32(index.0 + 1));
+        &mut self.data.owned_mut()[index.0]
     }
 }
 
@@ -746,6 +868,9 @@ impl<'de, T: GridCell + serde::Deserialize<'de>> serde::Deserialize<'de> for Row
             occ: usize,
         }
         let row = Cells::deserialize(d)?;
+        if row.occ > row.inner.len() || u32::try_from(row.inner.len()).is_err() {
+            return Err(serde::de::Error::custom("invalid terminal row bounds"));
+        }
         Ok(Self::from_vec(row.inner, row.occ))
     }
 }
@@ -772,7 +897,7 @@ mod tests {
             ("shrink", |row| { row.shrink(2); }, "ab"),
             ("grow", |row| row.grow(4), "abc "),
             ("reset", |row| row.reset(&Cell::default()), "   "),
-            ("recycle", |row| row.recycle(vec![Cell::default(); 4], 0, &Cell::default()), "    "),
+            ("recycle", |row| row.recycle(RowData::Owned(vec![Cell::default(); 4]), 0, &Cell::default()), "    "),
         ];
         for &(name, mutate, expected) in cases {
             let mut row = Row::from_vec("abc".chars().map(cell).collect(), 3);
@@ -812,8 +937,8 @@ mod tests {
         let identity = row.identity();
         let revision = row.revision();
         let buffer = row.compact().unwrap().0;
-        assert_eq!(row.inner.len(), 4);
-        assert_eq!(row.inner.capacity(), 4);
+        assert_eq!(row.stored_columns(), 4);
+        assert_eq!(row.heap_bytes(), 4 * std::mem::size_of::<Cell>());
         assert_eq!(buffer.len(), 120);
         assert_eq!(row.len(), 120);
         assert_eq!(row.cell(Column(0)).c, '界');
@@ -821,7 +946,7 @@ mod tests {
         assert_eq!(row.cell(Column(2)).zerowidth(), Some(&['\u{301}'][..]));
         assert!(row.iter().skip(3).all(|cell| cell == &tail));
         assert!(row.iter().rev().take(117).all(|cell| cell == &tail));
-        assert_eq!(row.inner.len(), 4, "reading must not expand history");
+        assert_eq!(row.stored_columns(), 4, "reading must not expand history");
         row.make_dense();
         assert_eq!(row.revision(), revision);
         row.cell_mut(Column(118)).flags.insert(Flags::UNDERLINE);
@@ -854,34 +979,39 @@ mod tests {
             drop(row.compact());
             assert_eq!(row.shrink(80), None);
             drop(row.compact());
-            assert_eq!(row.inner.len(), 2);
+            assert_eq!(row.stored_columns(), 2);
             assert!(row.iter().skip(1).all(|cell| cell == &tail));
         }
     }
 
     #[test]
     fn scrolling_recycles_dense_screen_allocation_and_bounds_history_memory() {
+        let buffer_ptr = |row: &Row<Cell>| match &row.data {
+            RowData::Owned(cells) => cells.as_ptr().cast::<()>(),
+            RowData::Screen(screen) => screen.cores().unwrap().as_ptr().cast::<()>(),
+            _ => panic!("expected a writable screen buffer"),
+        };
         let mut grid = Grid::<Cell>::new(3, 400, 20);
         for line in 0..80 {
             grid[Line(2)].cell_mut(Column(0)).c = char::from(b'A' + (line % 26) as u8);
             let leaving_identity = grid[Line(0)].identity();
-            let buffer = grid[Line(0)].inner.as_ptr();
+            let buffer = buffer_ptr(&grid[Line(0)]);
             grid.scroll_up::<Color>(&(Line(0)..Line(3)), 1);
             assert_eq!(grid[Line(-1)].identity(), leaving_identity);
-            assert_eq!(grid[Line(2)].inner.as_ptr(), buffer);
+            assert_eq!(buffer_ptr(&grid[Line(2)]), buffer);
             assert_eq!(grid[Line(2)].cell(Column(0)), Cell::default());
         }
         assert_eq!(grid.history_size(), 20);
         assert_eq!(grid[Line(-1)].cell(Column(0)).c, 'Z');
-        let stored: usize = (-20..0).map(|line| grid[Line(line)].inner.capacity()).sum();
+        let stored: usize = (-20..0).map(|line| grid[Line(line)].heap_bytes()).sum();
         assert!(
-            stored <= 40,
+            stored <= 40 * std::mem::size_of::<Cell>(),
             "short history must not retain full-width allocations: {stored}"
         );
         grid.resize(true, 5, 400);
         assert_eq!(grid[Line(0)].cell(Column(0)).c, 'Y');
         assert_eq!(grid[Line(1)].cell(Column(0)).c, 'Z');
-        assert_eq!(grid[Line(0)].inner.len(), 400);
+        assert_eq!(grid[Line(0)].stored_columns(), 400);
         grid[Line(0)].cell_mut(Column(399)).c = '!';
         assert_eq!(grid[Line(0)].cell(Column(399)).c, '!');
     }
@@ -895,7 +1025,7 @@ mod tests {
             serde_json::to_string(&row).unwrap(),
             "{\"inner\":[1,0,0,0,0,0,0,0],\"occ\":1}"
         );
-        assert_eq!(row.inner.len(), 2);
+        assert_eq!(row.stored_columns(), 2);
         let loaded: Row<usize> =
             serde_json::from_str("{\"inner\":[1,0,0,0,0,0,0,0],\"occ\":1}").unwrap();
         assert_eq!(loaded, row);
@@ -927,7 +1057,7 @@ mod tests {
         cells[399].flags = Flags::WRAPLINE;
         let mut row = Row::from_vec(cells, 400);
         drop(row.compact());
-        assert!(row.packed.as_ref().unwrap().bytes() < 2000);
+        assert!(row.data.stored().unwrap().bytes() < 2000);
         assert_eq!(
             row.iter().map(|cell| cell.c).collect::<String>(),
             format!("aéλzaéλzaé界 {}", "aéλz".repeat(97))
@@ -987,6 +1117,92 @@ mod tests {
     }
 
     #[test]
+    fn default_ascii_retains_only_text_across_ring_growth_and_recycling() {
+        let mut grid = Grid::<Cell>::new(3, 120, 3_011);
+        let style = Cell::default();
+        let line = |n: usize| format!("{n:0119}x");
+        for n in 0..3_150 {
+            let text = line(n);
+            grid.scroll_up_ascii(&(Line(0)..Line(3)), 1, &style, |_| Some(&text));
+        }
+        assert_eq!(grid.history_size(), 3_011);
+        for i in 0..3_011 {
+            let row = &grid[Line(i - 3_011)];
+            let expected = line(i as usize + 139);
+            assert_eq!(row.ascii_prefix(), Some(expected.as_str()));
+            assert_eq!(row.heap_bytes(), 120);
+            assert_eq!(row.occupied_len(), 120);
+        }
+        let row = &mut grid[Line(0)];
+        assert_eq!(row.heap_bytes(), 120 * 16);
+        for (dst, byte) in row.cells_mut(0..120).iter_mut().zip(line(3_150).bytes()) {
+            dst.c = char::from(byte);
+        }
+        grid.scroll_up::<Color>(&(Line(0)..Line(3)), 1);
+        let last = &grid[Line(-1)];
+        assert_eq!(last.ascii_prefix(), Some(line(3_150).as_str()));
+        assert_eq!(last.heap_bytes(), 120);
+        assert_eq!(grid[Line(-3_011)].ascii_prefix(), Some(line(140).as_str()));
+    }
+
+    #[test]
+    fn styled_ascii_keeps_wrap_and_blank_tail_out_of_the_run_table() {
+        let mut row = Row::<Cell>::new(120);
+        let style = Cell { fg: Color::Indexed(42), flags: Flags::BOLD, ..Cell::default() };
+        drop(row.pack_ascii("build passed", &style, None));
+        assert_eq!(row.heap_bytes(), 13);
+        assert_eq!(row.cell(Column(11)).fg, style.fg);
+        assert_eq!(row.cell(Column(12)), Cell::default());
+        assert_eq!(row.cell(Column(119)), Cell::default());
+        row.shrink(10);
+        row.grow(120);
+        assert_eq!(row.cell(Column(9)).flags, Flags::BOLD);
+        assert_eq!(row.cell(Column(10)), Cell::default());
+
+        let mut wrapped = Row::from_vec(vec![Cell { c: 'x', ..style }; 120], 120);
+        wrapped.mark_wrapped(Column(119));
+        drop(wrapped.compact());
+        assert_eq!(wrapped.heap_bytes(), 120);
+        assert_eq!(wrapped.cell(Column(118)).flags, Flags::BOLD);
+        assert_eq!(wrapped.cell(Column(119)).flags, Flags::BOLD | Flags::WRAPLINE);
+        wrapped.shrink(80);
+        assert_eq!(wrapped.last().unwrap().flags, Flags::BOLD);
+        wrapped.clear_cells(0..80, Color::Indexed(5));
+        assert_eq!(wrapped.heap_bytes(), 80 * 16);
+        assert!(wrapped.iter().all(|cell| cell == Cell::from(Color::Indexed(5))));
+    }
+
+    #[test]
+    fn high_color_edits_resolve_row_local_extras_before_crossing_rows() {
+        let packed = |uri: &str| {
+            let mut cells: Vec<_> = (0..120).map(|i| Cell {
+                c: 'x', fg: Color::Indexed(i), ..Cell::default()
+            }).collect();
+            cells[5].set_hyperlink(Some(Hyperlink::new(Some("shared"), uri.to_owned())));
+            cells[5].set_underline_color(Some(Color::Indexed(42)));
+            cells[5].push_zerowidth('\u{301}');
+            cells[6].extra = cells[5].extra.clone();
+            let mut row = Row::from_vec(cells, 120);
+            drop(row.compact());
+            assert!(row.heap_bytes() < 120 * 17);
+            row
+        };
+        let mut left = packed("https://example.test/a");
+        let mut right = packed("https://example.test/b");
+        let copy = right.clone();
+        let mut prefix = right.front_split_off(8);
+        left.append(&mut prefix);
+        left.shift_cells(120, 2, true, Cell::default());
+        left.cell_mut(Column(127)).push_zerowidth('\u{302}');
+        assert_eq!(left.cell(Column(5)).hyperlink().unwrap().uri(), "https://example.test/a");
+        assert_eq!(left.cell(Column(127)).hyperlink().unwrap().uri(), "https://example.test/b");
+        assert_eq!(left.cell(Column(127)).underline_color(), Some(Color::Indexed(42)));
+        assert_eq!(left.cell(Column(127)).zerowidth(), Some(&['\u{301}', '\u{302}'][..]));
+        assert_eq!(copy.cell(Column(5)).zerowidth(), Some(&['\u{301}'][..]));
+        assert_eq!(right.cell(Column(0)).fg, Color::Indexed(8));
+    }
+
+    #[test]
     fn narrowing_reconsiders_a_previously_high_entropy_row() {
         let cells = (0..400)
             .map(|i| Cell {
@@ -1001,13 +1217,11 @@ mod tests {
             .collect();
         let mut row = Row::from_vec(cells, 400);
         drop(row.compact());
+        assert_eq!(row.heap_bytes(), 400 * 16);
         row.shrink(200);
         drop(row.compact());
         assert_eq!(row.len(), 200);
-        let bytes = row.packed.as_ref().map_or(
-            row.inner.capacity() * std::mem::size_of::<Cell>(),
-            HistoryStorage::bytes,
-        );
+        let bytes = row.heap_bytes();
         assert!(
             bytes < 200 * 12,
             "the retained uniform prefix should be packed: {bytes}"

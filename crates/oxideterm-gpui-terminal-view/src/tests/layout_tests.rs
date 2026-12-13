@@ -566,7 +566,8 @@ fn terminal_element_maps_scrollback_search_matches_into_visible_rows() {
                 line: -3,
                 start_col: 8,
                 end_col: 13,
-            }],
+            }]
+            .into(),
         },
         TerminalSearchMatch {
             line: -1,
@@ -576,7 +577,8 @@ fn terminal_element_maps_scrollback_search_matches_into_visible_rows() {
                 line: -1,
                 start_col: 0,
                 end_col: 5,
-            }],
+            }]
+            .into(),
         },
     ];
 
@@ -732,26 +734,24 @@ fn cursor_snapshot() -> TerminalSnapshot {
         active_input: false,
         signature: 0,
         cells: Arc::new(vec![
-            TerminalCell {
-                ch: ' ',
-                wide: false,
-                fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-                bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-                style_origin: Default::default(),
-                attrs: Default::default(),
-                extra: None,
-                cursor: true,
+            {
+                let mut cell = TerminalCell::new(
+                    ' ',
+                    TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+                    TerminalColor::rgb(0x0d, 0x0f, 0x12),
+                    Default::default(),
+                    Default::default(),
+                );
+                cell.cursor = true;
+                cell
             },
-            TerminalCell {
-                ch: 'x',
-                wide: false,
-                fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-                bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-                style_origin: Default::default(),
-                attrs: Default::default(),
-                extra: None,
-                cursor: false,
-            },
+            TerminalCell::new(
+                'x',
+                TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+                TerminalColor::rgb(0x0d, 0x0f, 0x12),
+                Default::default(),
+                Default::default(),
+            ),
         ]),
     }];
     for row in &mut snapshot.lines {

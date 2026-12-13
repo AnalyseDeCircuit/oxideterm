@@ -935,7 +935,7 @@ fn ssh_controls_make_progress_during_continuous_output() {
     let producer = fixture.runtime.spawn(async move {
         while !producer_stop.load(Ordering::Acquire) {
             if peer
-                .data(channel, b"continuous output\r\n".repeat(200))
+                .data(channel, b"continuous output\r\n".repeat(1_024))
                 .await
                 .is_err()
             {
@@ -943,7 +943,16 @@ fn ssh_controls_make_progress_during_continuous_output() {
             }
         }
     });
-    wait_until(|| fixture.terminal.buffer_text().contains("continuous output"));
+    let mut largest = 0;
+    wait_until(|| {
+        let report = fixture
+            .terminal
+            .read_pending_with_budget(TerminalDrainBudget::unlimited());
+        largest = largest.max(report.max_data_chunk_bytes);
+        largest > SSH_OUTPUT_PARSE_SLICE_BYTES
+            && fixture.terminal.buffer_text().contains("continuous output")
+    });
+    assert!(largest <= SSH_OUTPUT_BULK_SLICE_BYTES);
     fixture.terminal.write_text("interactive-input").unwrap();
     assert_eq!(
         fixture

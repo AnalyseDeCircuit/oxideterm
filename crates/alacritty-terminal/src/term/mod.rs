@@ -17,7 +17,7 @@ use crate::event::{Event, EventListener};
 use crate::grid::{Dimensions, Grid, GridIterator, Scroll};
 use crate::index::{self, Boundary, Column, Direction, Line, Point, Side};
 use crate::selection::{Selection, SelectionRange, SelectionType};
-use crate::term::cell::{Cell, Flags, LineLength};
+use crate::term::cell::{Cell, CellCore, Flags, LineLength};
 use crate::term::color::Colors;
 use crate::vi_mode::{ViModeCursor, ViMotion};
 use crate::vte::ansi::{
@@ -126,57 +126,118 @@ fn measure_utf8_single_row(
     Some((cols, wide_count))
 }
 
+// Specialize once per span, not once per character. Owned cells still handle
+// hyperlinks, combining marks and independent underline colors.
+trait SpanCell: Clone {
+    fn flags(&self) -> Flags;
+    fn set_glyph(&mut self, c: char, flags: Flags);
+}
+
+impl SpanCell for CellCore {
+    #[inline]
+    fn flags(&self) -> Flags { self.flags }
+    #[inline]
+    fn set_glyph(&mut self, c: char, flags: Flags) {
+        self.c = c;
+        self.flags = flags;
+    }
+}
+
+impl SpanCell for Cell {
+    #[inline]
+    fn flags(&self) -> Flags { self.flags }
+    #[inline]
+    fn set_glyph(&mut self, c: char, flags: Flags) {
+        self.c = c;
+        self.flags = flags;
+    }
+}
+
 #[inline]
-fn write_utf8_cells_fresh(cells: &mut [Cell], line: &str, template: &Cell) {
-    let mut col = 0;
-    if template.extra.is_none() {
-        let fg = template.fg;
-        let bg = template.bg;
-        let flags = template.flags;
-        let wide_flags = flags | Flags::WIDE_CHAR;
-        let spacer_flags = flags | Flags::WIDE_CHAR_SPACER;
-        for c in line.chars() {
-            let width = char_width_fast(c).unwrap_or(1);
-            let cell = &mut cells[col];
-            cell.c = c;
-            cell.fg = fg;
-            cell.bg = bg;
-            if width == 2 {
-                cell.flags = wide_flags;
-                if cell.extra.is_some() {
-                    cell.extra = None;
-                }
-                let spacer = &mut cells[col + 1];
-                spacer.c = ' ';
-                spacer.fg = fg;
-                spacer.bg = bg;
-                spacer.flags = spacer_flags;
-                if spacer.extra.is_some() {
-                    spacer.extra = None;
-                }
-            } else {
-                cell.flags = flags;
-                if cell.extra.is_some() {
-                    cell.extra = None;
-                }
-            }
-            col += width;
-        }
+fn write_glyph<C: SpanCell>(cells: &mut [C], template: &C, c: char, width: usize) {
+    let flags = template.flags();
+    let mut glyph = template.clone();
+    if width == 2 {
+        glyph.set_glyph(c, flags | Flags::WIDE_CHAR);
+        let mut spacer = template.clone();
+        spacer.set_glyph(' ', flags | Flags::WIDE_CHAR_SPACER);
+        cells[1] = spacer;
     } else {
-        for c in line.chars() {
-            let width = char_width_fast(c).unwrap_or(1);
-            cells[col] = Cell { c, ..template.clone() };
-            if width == 2 {
-                cells[col].flags.insert(Flags::WIDE_CHAR);
-                cells[col + 1] = Cell {
-                    c: ' ',
-                    flags: template.flags | Flags::WIDE_CHAR_SPACER,
-                    ..template.clone()
-                };
+        glyph.set_glyph(c, flags);
+    }
+    cells[0] = glyph;
+}
+
+fn write_fresh_line(row: &mut crate::grid::Row<Cell>, line: &str, cols: usize, template: &Cell) {
+    fn fill<C: SpanCell>(cells: &mut [C], line: &str, template: &C) {
+        if line.is_ascii() {
+            for (dst, byte) in cells.iter_mut().zip(line.bytes()) {
+                let mut cell = template.clone();
+                cell.set_glyph(char::from(byte), template.flags());
+                *dst = cell;
             }
-            col += width;
+        } else {
+            let mut col = 0;
+            for c in line.chars() {
+                let width = char_width_fast(c).unwrap_or(1);
+                write_glyph(&mut cells[col..], template, c, width);
+                col += width;
+            }
         }
     }
+    if template.extra.is_none() && let Some(cells) = row.core_cells_mut(0..cols) {
+        fill(cells, line, &CellCore::plain(template));
+    } else {
+        fill(row.cells_mut(0..cols), line, template);
+    }
+}
+
+fn write_mixed_prefix<const GRAPHEME: bool>(
+    row: &mut crate::grid::Row<Cell>, start: usize, template: &Cell,
+    chars: &mut str::Chars<'_>, slow: &mut Option<char>, last_width: &mut usize,
+) -> usize {
+    fn fill<const GRAPHEME: bool, C: SpanCell>(
+        cells: &mut [C], template: &C, chars: &mut str::Chars<'_>,
+        slow: &mut Option<char>, last_width: &mut usize,
+    ) -> usize {
+        let wide = Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+        let mut used = 0;
+        for c in chars.by_ref() {
+            if GRAPHEME && !grapheme::is_grapheme_fast_path_safe(c) {
+                *slow = Some(c);
+                break;
+            }
+            let width = match char_width_fast(c) {
+                Some(w @ (1 | 2)) if c != '\u{10eeee}' => w,
+                _ => {
+                    *slow = Some(c);
+                    break;
+                },
+            };
+            if used + width > cells.len()
+                || cells[used].flags().intersects(wide)
+                || (width == 2 && cells[used + 1].flags().intersects(wide))
+            {
+                *slow = Some(c);
+                break;
+            }
+            write_glyph(&mut cells[used..], template, c, width);
+            used += width;
+            if GRAPHEME {
+                *last_width = width;
+            }
+        }
+        used
+    }
+
+    if template.extra.is_none()
+        && let Some(count) = row.write_core_prefix(start, |cells| {
+            fill::<GRAPHEME, _>(cells, &CellCore::plain(template), chars, slow, last_width)
+        })
+    {
+        return count;
+    }
+    row.write_prefix(start, |cells| fill::<GRAPHEME, _>(cells, template, chars, slow, last_width))
 }
 
 #[inline]
@@ -1374,16 +1435,17 @@ impl<T> Term<T> {
         trace!("Wrapping input");
 
         let before_line = self.grid.cursor.point.line;
+        let column = self.grid.cursor.point.column;
         let next = before_line + 1;
         let source_line = if next >= self.scroll_region.end {
             if next == self.scroll_region.end {
                 let region_lines = self.scroll_region.end.0 - self.scroll_region.start.0;
                 if region_lines >= 2 {
-                    self.grid.cursor_cell().flags.insert(Flags::WRAPLINE);
+                    self.grid[before_line].mark_wrapped(column);
                     self.linefeed();
                     Some(before_line - 1i32)
                 } else if self.scroll_region.start == Line(0) {
-                    self.grid.cursor_cell().flags.insert(Flags::WRAPLINE);
+                    self.grid[before_line].mark_wrapped(column);
                     self.linefeed();
                     (self.grid.topmost_line() < Line(0)).then_some(Line(-1))
                 } else {
@@ -1393,14 +1455,14 @@ impl<T> Term<T> {
                     None
                 }
             } else if next < self.screen_lines() {
-                self.grid.cursor_cell().flags.insert(Flags::WRAPLINE);
+                self.grid[before_line].mark_wrapped(column);
                 self.linefeed();
                 Some(before_line)
             } else {
                 None
             }
         } else {
-            self.grid.cursor_cell().flags.insert(Flags::WRAPLINE);
+            self.grid[before_line].mark_wrapped(column);
             self.damage_cursor();
             self.grid.cursor.point.line += 1;
             Some(before_line)
@@ -1428,6 +1490,14 @@ impl<T> Term<T> {
             let left = point.column.0.saturating_sub(usize::from(flags.contains(Flags::WIDE_CHAR_SPACER)));
             let right = (point.column.0 + 1 + usize::from(flags.contains(Flags::WIDE_CHAR))).min(self.columns());
             self.erase_sixel(point.line.0, point.line.0 + 1, left, right);
+        }
+        let point = self.grid.cursor.point;
+        if extra.is_none()
+            && let Some(cells) = self.grid[point.line].core_cells_mut(point.column.0..point.column.0 + 1)
+            && !cells[0].flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER)
+        {
+            cells[0] = CellCore::plain(&Cell { c, fg, bg, flags, extra: None });
+            return;
         }
         let mut cursor_cell = self.grid.cursor_cell();
 
@@ -1950,6 +2020,17 @@ impl<T: EventListener> Term<T> {
 
         let point = self.grid.cursor.point;
         let template = self.grid.cursor.template.clone();
+        if template.extra.is_none()
+            && let Some(pair) = self.grid[point.line].core_cells_mut(point.column.0..point.column.0 + 2)
+        {
+            if (pair[0].flags | pair[1].flags).intersects(
+                Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER,
+            ) {
+                return false;
+            }
+            write_glyph(pair, &CellCore::plain(&template), c, 2);
+            return true;
+        }
         let pair = self.grid[point.line].cells_mut(point.column.0..point.column.0 + 2);
         // Overwriting half a wide glyph can also require repairing a neighboring row.
         let wide = Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
@@ -1988,60 +2069,9 @@ impl<T: EventListener> Term<T> {
                 if self.grid.cursor.input_needs_wrap {
                     slow = chars.next();
                 } else {
-                    let written = self.grid[point.line].write_prefix(point.column.0, |cells| {
-                        let mut used = 0;
-                        let no_extra = template.extra.is_none();
-                        let wide_flags = template.flags | Flags::WIDE_CHAR;
-                        let spacer_flags = template.flags | Flags::WIDE_CHAR_SPACER;
-                        for c in chars.by_ref() {
-                            let width = match char_width_fast(c) {
-                                Some(w @ (1 | 2)) if c != '\u{10eeee}' => w,
-                                _ => {
-                                    slow = Some(c);
-                                    break;
-                                },
-                            };
-                            if used + width > cells.len()
-                                || cells[used].flags.intersects(wide)
-                                || (width == 2 && cells[used + 1].flags.intersects(wide))
-                            {
-                                slow = Some(c);
-                                break;
-                            }
-                            if no_extra {
-                                let cell = &mut cells[used];
-                                cell.c = c;
-                                cell.fg = template.fg;
-                                cell.bg = template.bg;
-                                cell.flags = if width == 2 { wide_flags } else { template.flags };
-                                if cell.extra.is_some() {
-                                    cell.extra = None;
-                                }
-                                if width == 2 {
-                                    let spacer = &mut cells[used + 1];
-                                    spacer.c = ' ';
-                                    spacer.fg = template.fg;
-                                    spacer.bg = template.bg;
-                                    spacer.flags = spacer_flags;
-                                    if spacer.extra.is_some() {
-                                        spacer.extra = None;
-                                    }
-                                }
-                            } else {
-                                cells[used] = Cell { c, ..template.clone() };
-                                if width == 2 {
-                                    cells[used].flags.insert(Flags::WIDE_CHAR);
-                                    cells[used + 1] = Cell {
-                                        c: ' ',
-                                        flags: spacer_flags,
-                                        ..template.clone()
-                                    };
-                                }
-                            }
-                            used += width;
-                        }
-                        used
-                    });
+                    let written = write_mixed_prefix::<false>(
+                        &mut self.grid[point.line], point.column.0, &template, &mut chars, &mut slow, &mut 0,
+                    );
                     let end = point.column.0 + written;
                     self.grid.cursor.point.column = Column(end.min(columns - 1));
                     self.grid.cursor.input_needs_wrap = end == columns;
@@ -2069,65 +2099,10 @@ impl<T: EventListener> Term<T> {
                 slow = chars.next();
             } else {
                 let mut last_char_width = 0usize;
-                let written = self.grid[point.line].write_prefix(point.column.0, |cells| {
-                    let mut used = 0;
-                    let no_extra = template.extra.is_none();
-                    let wide_flags = template.flags | Flags::WIDE_CHAR;
-                    let spacer_flags = template.flags | Flags::WIDE_CHAR_SPACER;
-                    for c in chars.by_ref() {
-                        if !grapheme::is_grapheme_fast_path_safe(c) {
-                            slow = Some(c);
-                            break;
-                        }
-                        let width = match char_width_fast(c) {
-                            Some(w @ (1 | 2)) if c != '\u{10eeee}' => w,
-                            _ => {
-                                slow = Some(c);
-                                break;
-                            },
-                        };
-                        if used + width > cells.len()
-                            || cells[used].flags.intersects(wide)
-                            || (width == 2 && cells[used + 1].flags.intersects(wide))
-                        {
-                            slow = Some(c);
-                            break;
-                        }
-                        if no_extra {
-                            let cell = &mut cells[used];
-                            cell.c = c;
-                            cell.fg = template.fg;
-                            cell.bg = template.bg;
-                            cell.flags = if width == 2 { wide_flags } else { template.flags };
-                            if cell.extra.is_some() {
-                                cell.extra = None;
-                            }
-                            if width == 2 {
-                                let spacer = &mut cells[used + 1];
-                                spacer.c = ' ';
-                                spacer.fg = template.fg;
-                                spacer.bg = template.bg;
-                                spacer.flags = spacer_flags;
-                                if spacer.extra.is_some() {
-                                    spacer.extra = None;
-                                }
-                            }
-                        } else {
-                            cells[used] = Cell { c, ..template.clone() };
-                            if width == 2 {
-                                cells[used].flags.insert(Flags::WIDE_CHAR);
-                                cells[used + 1] = Cell {
-                                    c: ' ',
-                                    flags: spacer_flags,
-                                    ..template.clone()
-                                };
-                            }
-                        }
-                        used += width;
-                        last_char_width = width;
-                    }
-                    used
-                });
+                let written = write_mixed_prefix::<true>(
+                    &mut self.grid[point.line], point.column.0, &template, &mut chars,
+                    &mut slow, &mut last_char_width,
+                );
                 let end = point.column.0 + written;
                 self.grid.cursor.point.column = Column(end.min(columns - 1));
                 self.grid.cursor.input_needs_wrap = end == columns;
@@ -2232,58 +2207,30 @@ impl<T: EventListener> Handler for Term<T> {
 
             let template = self.grid.cursor.template.clone();
             let row_fresh = self.grid[line].occupied_len() == 0;
-            // This span will be written by either path. Inspect the writable screen cells
-            // directly instead of paying for history iteration on every ASCII span.
-            let cells = self.grid[line].cells_mut(start..end);
             let src = &bytes[processed..processed + write_len];
             let mut written = 0;
-            // Keep charset mapping, template.extra, and fresh-row checks outside the fill loop.
-            if active_charset == StandardCharset::Ascii && template.extra.is_none() {
-                let fg = template.fg;
-                let bg = template.bg;
-                let flags = template.flags;
-                if row_fresh {
-                    for (cell, &byte) in cells.iter_mut().zip(src) {
-                        cell.c = byte as char;
-                        cell.fg = fg;
-                        cell.bg = bg;
-                        cell.flags = flags;
-                    }
-                    written = write_len;
-                } else {
-                    for (cell, &byte) in cells.iter_mut().zip(src) {
-                        if cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
-                            break;
-                        }
-                        written += 1;
-                        cell.c = byte as char;
-                        cell.fg = fg;
-                        cell.bg = bg;
-                        cell.flags = flags;
-                        if cell.extra.is_some() {
-                            cell.extra = None;
-                        }
-                    }
+            if active_charset == StandardCharset::Ascii && template.extra.is_none()
+                && let Some(cells) = self.grid[line].core_cells_mut(start..end)
+            {
+                let mut core = CellCore::plain(&template);
+                let count = if row_fresh { write_len } else {
+                    cells.iter().position(|cell| cell.flags.intersects(
+                        Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER,
+                    )).unwrap_or(write_len)
+                };
+                for (cell, &byte) in cells[..count].iter_mut().zip(src) {
+                    core.c = char::from(byte);
+                    *cell = core;
                 }
-            } else if active_charset == StandardCharset::Ascii {
-                for (cell, byte) in cells.iter_mut().zip(src) {
-                    if cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
-                        break;
-                    }
-                    written += 1;
-                    cell.c = *byte as char;
-                    cell.fg = template.fg;
-                    cell.bg = template.bg;
-                    cell.flags = template.flags;
-                    cell.extra.clone_from(&template.extra);
-                }
+                written = count;
             } else {
-                for (cell, byte) in cells.iter_mut().zip(src) {
-                    if cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
+                let cells = self.grid[line].cells_mut(start..end);
+                for (cell, &byte) in cells.iter_mut().zip(src) {
+                    if !row_fresh && cell.flags.intersects(Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER) {
                         break;
                     }
                     written += 1;
-                    cell.c = active_charset.map(*byte as char);
+                    cell.c = active_charset.map(char::from(byte));
                     cell.fg = template.fg;
                     cell.bg = template.bg;
                     cell.flags = template.flags;
@@ -2403,16 +2350,7 @@ impl<T: EventListener> Handler for Term<T> {
                     pending.push_back(line);
                     continue;
                 }
-                for (cell, byte) in self.grid[line_index].cells_mut(0..line.len())
-                    .iter_mut()
-                    .zip(line.bytes())
-                {
-                    cell.c = byte as char;
-                    cell.fg = template.fg;
-                    cell.bg = template.bg;
-                    cell.flags = template.flags;
-                    cell.extra.clone_from(&template.extra);
-                }
+                write_fresh_line(&mut self.grid[line_index], line, line.len(), &template);
             }
 
             original_rows -= original;
@@ -2527,7 +2465,7 @@ impl<T: EventListener> Handler for Term<T> {
 
                 for offset in prewritten..batch_lines {
                     let item_idx = cursor_idx;
-                    let (line, cols, wide_count) = fast_lines[item_idx];
+                    let (line, cols, _) = fast_lines[item_idx];
                     cursor_idx += 1;
                     let line_index = first_line + offset as i32;
                     self.erase_sixel(line_index.0, line_index.0 + 1, 0, cols);
@@ -2538,18 +2476,7 @@ impl<T: EventListener> Handler for Term<T> {
                         pending_end = item_idx + 1;
                         continue;
                     }
-                    let cells = self.grid[line_index].cells_mut(0..cols);
-                    if wide_count == 0 && line.is_ascii() {
-                        for (cell, byte) in cells.iter_mut().zip(line.bytes()) {
-                            cell.c = byte as char;
-                            cell.fg = template.fg;
-                            cell.bg = template.bg;
-                            cell.flags = template.flags;
-                            cell.extra.clone_from(&template.extra);
-                        }
-                    } else {
-                        write_utf8_cells_fresh(cells, line, &template);
-                    }
+                    write_fresh_line(&mut self.grid[line_index], line, cols, &template);
                 }
 
                 original_rows -= original;
@@ -2631,24 +2558,12 @@ impl<T: EventListener> Handler for Term<T> {
         let count = cmp::min(count, self.columns() - cursor.point.column.0);
 
         let source = cursor.point.column;
-        let destination = cursor.point.column.0 + count;
-        let num_cells = self.columns() - destination;
 
         let line = cursor.point.line;
         self.shift_sixel_columns(line.0, source.0, count, true);
         self.damage.damage_line(line.0 as usize, 0, self.columns() - 1);
 
-        let row = self.grid[line].as_mut_slice();
-
-        for offset in (0..num_cells).rev() {
-            row.swap(destination + offset, source.0 + offset);
-        }
-
-        // Cells were just moved out toward the end of the line;
-        // fill in between source and dest with blanks.
-        for cell in &mut row[source.0..destination] {
-            *cell = bg.into();
-        }
+        self.grid[line].shift_cells(source.0, count, true, bg.into());
     }
 
     #[inline]
@@ -2993,10 +2908,7 @@ impl<T: EventListener> Handler for Term<T> {
         let line = cursor.point.line;
         self.erase_sixel(line.0, line.0 + 1, start.0, end.0);
         self.damage.damage_line(line.0 as usize, start.0, end.0);
-        let row = &mut self.grid[line];
-        for cell in row.cells_mut(start.0..end.0) {
-            *cell = bg.into();
-        }
+        self.grid[line].clear_cells(start.0..end.0, bg);
     }
 
     #[inline]
@@ -3010,24 +2922,10 @@ impl<T: EventListener> Handler for Term<T> {
         let count = cmp::min(count, columns - cursor.point.column.0);
 
         let start = cursor.point.column.0;
-        let end = start + count;
-        let num_cells = columns - end;
-
         let line = cursor.point.line;
         self.shift_sixel_columns(line.0, start, count, false);
         self.damage.damage_line(line.0 as usize, 0, self.columns() - 1);
-        let row = self.grid[line].as_mut_slice();
-
-        for offset in 0..num_cells {
-            row.swap(start + offset, end + offset);
-        }
-
-        // Clear last `count` cells in the row. If deleting 1 char, need to delete
-        // 1 cell.
-        let end = columns - count;
-        for cell in &mut row[end..] {
-            *cell = bg.into();
-        }
+        self.grid[line].shift_cells(start, count, false, bg.into());
     }
 
     #[inline]
@@ -3123,10 +3021,7 @@ impl<T: EventListener> Handler for Term<T> {
         self.damage.damage_line(point.line.0 as usize, left.0, right.0 - 1);
         self.erase_sixel(point.line.0, point.line.0 + 1, left.0, right.0);
 
-        let row = &mut self.grid[point.line];
-        for cell in row.cells_mut(left.0..right.0) {
-            *cell = bg.into();
-        }
+        self.grid[point.line].clear_cells(left.0..right.0, bg);
 
         let range = self.grid.cursor.point.line..=self.grid.cursor.point.line;
         self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
@@ -3246,9 +3141,7 @@ impl<T: EventListener> Handler for Term<T> {
 
                 // Clear up to the current column in the current line.
                 let end = cmp::min(cursor.column + 1, Column(self.columns()));
-                for cell in self.grid[cursor.line].cells_mut(0..end.0) {
-                    *cell = bg.into();
-                }
+                self.grid[cursor.line].clear_cells(0..end.0, bg);
 
                 let range = Line(0)..=cursor.line;
                 self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
@@ -3258,9 +3151,7 @@ impl<T: EventListener> Handler for Term<T> {
                 let columns = self.columns();
                 self.erase_sixel(cursor.line.0, cursor.line.0 + 1, cursor.column.0, columns);
                 self.erase_sixel(cursor.line.0 + 1, screen_lines as i32, 0, columns);
-                for cell in self.grid[cursor.line].cells_mut(cursor.column.0..columns) {
-                    *cell = bg.into();
-                }
+                self.grid[cursor.line].clear_cells(cursor.column.0..columns, bg);
 
                 if (cursor.line.0 as usize) < screen_lines - 1 {
                     self.grid.reset_region((cursor.line + 1)..);
@@ -4173,6 +4064,24 @@ mod tests {
                 "https://example.com".to_owned(),
             )));
         });
+    }
+
+    #[test]
+    fn insert_and_delete_move_overlapping_spans_and_clear_with_current_background() {
+        let mut term = Term::new(Config::default(), &TermSize::new(10, 2), VoidListener);
+        term.input_text("abcdefghij");
+        term.goto(0, 2);
+        term.grid.cursor.template.bg = Color::Indexed(37);
+        term.insert_blank(3);
+        let text = |row: &crate::grid::Row<Cell>| row.iter().map(|cell| cell.c).collect::<String>();
+        assert_eq!(text(&term.grid[Line(0)]), "ab   cdefg");
+        assert_eq!(term.grid[Line(0)].cell(Column(4)).bg, Color::Indexed(37));
+        term.delete_chars(4);
+        let row = &term.grid[Line(0)];
+        assert_eq!(text(row), "abdefg    ");
+        assert!(row.iter().skip(6).all(|cell| cell == Cell::from(Color::Indexed(37))));
+        term.erase_chars(2);
+        assert_eq!(text(&term.grid[Line(0)]), "ab  fg    ");
     }
 
     #[test]

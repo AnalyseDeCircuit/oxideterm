@@ -22,9 +22,16 @@ const SATURATED_READ_BYTES: usize = 1024;
 const REFILL_RETRIES: usize = 16;
 const GATHER_BUDGET: Duration = Duration::from_millis(3);
 type Buffer = Box<Zeroizing<[u8; BUFFER_BYTES]>>;
-struct Batch {
+pub(super) struct Batch {
     buffer: Buffer,
     len: usize,
+    offset: usize,
+}
+
+impl Batch {
+    pub(super) fn prefix(&self, budget: usize) -> &[u8] {
+        &self.buffer[self.offset..self.len.min(self.offset + budget)]
+    }
 }
 
 /// The PTY event loop owns this reader and joins it when parsing stops. Only
@@ -34,7 +41,6 @@ pub(super) struct PtyReadAhead {
     ready: Receiver<io::Result<Batch>>,
     spare: Sender<Buffer>,
     current: Option<Batch>,
-    offset: usize,
     finish: Arc<AtomicBool>,
     stop: Sender<()>,
     poll: Arc<Poller>,
@@ -105,7 +111,7 @@ impl PtyReadAhead {
                     if len > 0 {
                         select! {
                             recv(stopped) -> _ => return Ok(()),
-                            send(ready_tx, Ok(Batch { buffer, len })) -> sent => if sent.is_err() { return Ok(()); },
+                            send(ready_tx, Ok(Batch { buffer, len, offset: 0 })) -> sent => if sent.is_err() { return Ok(()); },
                         }
                         consumer.notify()?;
                     }
@@ -126,7 +132,6 @@ impl PtyReadAhead {
             ready,
             spare,
             current: None,
-            offset: 0,
             finish,
             stop,
             poll,
@@ -158,29 +163,29 @@ impl PtyReadAhead {
     }
 }
 
-impl Read for PtyReadAhead {
-    fn read(&mut self, destination: &mut [u8]) -> io::Result<usize> {
-        if self.current.is_none() {
-            match self.ready.try_recv() {
-                Ok(batch) => self.current = Some(batch?),
-                Err(TryRecvError::Empty) => return Err(ErrorKind::WouldBlock.into()),
-                Err(TryRecvError::Disconnected) => {
-                    return Ok(0);
-                }
-            }
+impl PtyReadAhead {
+    // Moving the pool handle lets the event loop parse from the batch without
+    // borrowing its own reader or copying terminal bytes into a second buffer.
+    pub(super) fn take_ready(&mut self) -> io::Result<Option<Batch>> {
+        if let Some(batch) = self.current.take() {
+            return Ok(Some(batch));
         }
-        let batch = self.current.as_ref().unwrap();
-        let n = destination.len().min(batch.len - self.offset);
-        destination[..n].copy_from_slice(&batch.buffer[self.offset..self.offset + n]);
-        self.offset += n;
-        if self.offset == batch.len {
-            let mut batch = self.current.take().unwrap();
-            // Buffers containing terminal output are cleared before reuse.
-            batch.buffer[..batch.len].zeroize();
+        match self.ready.try_recv() {
+            Ok(batch) => batch.map(Some),
+            Err(TryRecvError::Empty) => Err(ErrorKind::WouldBlock.into()),
+            Err(TryRecvError::Disconnected) => Ok(None),
+        }
+    }
+
+    pub(super) fn consume(&mut self, mut batch: Batch, count: usize) {
+        let end = batch.offset + count;
+        batch.buffer[batch.offset..end].zeroize();
+        batch.offset = end;
+        if end == batch.len {
             let _ = self.spare.try_send(batch.buffer);
-            self.offset = 0;
+        } else {
+            self.current = Some(batch);
         }
-        Ok(n)
     }
 }
 
@@ -214,11 +219,14 @@ mod tests {
         let bytes = expected.clone();
         let writer = std::thread::spawn(move || write.write_all(&bytes).unwrap());
         let mut actual = Vec::new();
-        let mut buffer = [0; 777];
         while reader.wait_pending().unwrap() {
-            let n = reader.read(&mut buffer).unwrap();
-            actual.extend_from_slice(&buffer[..n]);
+            let batch = reader.take_ready().unwrap().unwrap();
+            let prefix = batch.prefix(777);
+            let n = prefix.len();
+            actual.extend_from_slice(prefix);
+            reader.consume(batch, n);
         }
+        assert!(reader.take_ready().unwrap().is_none());
         writer.join().unwrap();
         assert_eq!(actual, expected);
     }

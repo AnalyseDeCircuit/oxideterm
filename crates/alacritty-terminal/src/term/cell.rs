@@ -10,6 +10,7 @@ use crate::index::Column;
 use crate::vte::ansi::{Color, Hyperlink as VteHyperlink, NamedColor};
 
 mod history;
+pub(crate) use history::CellCore;
 pub use history::{CellRef, PackedHistory};
 
 bitflags! {

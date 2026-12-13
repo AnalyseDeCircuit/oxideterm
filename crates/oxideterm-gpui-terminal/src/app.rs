@@ -519,7 +519,7 @@ pub struct TerminalPane {
     terminal_timestamps_enabled: bool,
     // Visual-only metadata keyed by stable snapshot line identity; never write this
     // into the PTY buffer, copied text, or search/indexed terminal content.
-    row_timestamps: Arc<TerminalRowTimestampStore>,
+    row_timestamps: TerminalRowTimestampStore,
     metrics: TerminalMetrics,
     metrics_dirty: bool,
     metrics_scale_factor_bits: u32,
@@ -1476,7 +1476,7 @@ impl TerminalPane {
             snapshot_generation: 1,
             next_snapshot_line_id,
             terminal_timestamps_enabled: false,
-            row_timestamps: Arc::new(TerminalRowTimestampStore::default()),
+            row_timestamps: TerminalRowTimestampStore::default(),
             metrics,
             metrics_dirty: false,
             metrics_scale_factor_bits,
@@ -1839,14 +1839,14 @@ impl TerminalPane {
     fn record_snapshot_row_timestamps(&mut self, snapshot: &TerminalSnapshot) {
         // Match iTerm-style semantics: a row label is the time that row was
         // last modified, not the time it first became visible in the viewport.
-        let label = current_terminal_timestamp_label();
-        let store = Arc::make_mut(&mut self.row_timestamps);
-        record_timestampable_snapshot_rows(store, snapshot, &label);
+        let now = chrono::Local::now();
+        let millis = now.num_seconds_from_midnight() * 1_000 + now.timestamp_subsec_millis();
+        record_timestampable_snapshot_rows(&mut self.row_timestamps, snapshot, millis);
         self.trim_row_timestamps(snapshot);
     }
 
     fn trim_row_timestamps(&mut self, snapshot: &TerminalSnapshot) {
-        let store = Arc::make_mut(&mut self.row_timestamps);
+        let store = &mut self.row_timestamps;
         if snapshot.lines.is_empty() {
             store.entries.clear();
             return;
@@ -4555,10 +4555,7 @@ impl TerminalPane {
                 // Share-deduplicate Arc<Vec<TerminalCell>> across primary, folded, and smooth-scroll snapshots.
                 let ptr = Arc::as_ptr(&row.cells) as usize;
                 if seen_cell_buffers.insert(ptr) {
-                    snapshot_bytes = snapshot_bytes.saturating_add(
-                        row.cells.capacity()
-                            * std::mem::size_of::<oxideterm_terminal::TerminalCell>(),
-                    );
+                    snapshot_bytes = snapshot_bytes.saturating_add(row.cell_storage_bytes());
                 }
             }
             for image in &snapshot.images {
@@ -5858,22 +5855,6 @@ fn graphics_options_from_preferences(preferences: &TerminalUiPreferences) -> Gra
     }
 }
 
-fn current_terminal_timestamp_label() -> String {
-    let now = chrono::Local::now();
-    terminal_timestamp_label(
-        now.hour(),
-        now.minute(),
-        now.second(),
-        now.timestamp_subsec_millis(),
-    )
-}
-
-fn terminal_timestamp_label(hour: u32, minute: u32, second: u32, millis: u32) -> String {
-    // Bracketed fixed-width labels separate timestamp metadata from terminal
-    // output while keeping the paint-only gutter stable.
-    format!("[{hour:02}:{minute:02}:{second:02}.{millis:03}]")
-}
-
 fn hex_color(color: u32) -> String {
     format!("#{:06x}", color & 0x00ff_ffff)
 }
@@ -5917,7 +5898,7 @@ fn terminal_grid_span_for_viewport(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, collections::HashMap, sync::Arc};
+    use std::{cell::Cell, sync::Arc};
 
     use gpui::{AppContext, IntoElement, Render, TestAppContext, div};
     use oxideterm_terminal::{
@@ -7774,16 +7755,13 @@ mod tests {
     }
 
     fn timestamp_test_cell(ch: char) -> TerminalCell {
-        TerminalCell {
+        TerminalCell::new(
             ch,
-            wide: false,
-            fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-            bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-            style_origin: Default::default(),
-            attrs: TerminalAttrs::default(),
-            extra: None,
-            cursor: false,
-        }
+            TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+            TerminalColor::rgb(0x0d, 0x0f, 0x12),
+            TerminalAttrs::default(),
+            Default::default(),
+        )
     }
 
     fn timestamp_test_row(absolute_line: i64, text: &str) -> TerminalRow {
@@ -7884,43 +7862,44 @@ mod tests {
     fn row_timestamps_track_last_modified_nonblank_content() {
         let mut store = TerminalRowTimestampStore::default();
         let blank_snapshot = timestamp_test_snapshot(timestamp_test_row(42, "   "));
-        record_timestampable_snapshot_rows(&mut store, &blank_snapshot, "10:00:00");
+        record_timestampable_snapshot_rows(&mut store, &blank_snapshot, 36_000_000);
 
         // This fixture uses emulator source identity 42.
         assert!(!store.entries.contains_key(&42));
 
         let content_snapshot = timestamp_test_snapshot(timestamp_test_row(42, "ls"));
-        record_timestampable_snapshot_rows(&mut store, &content_snapshot, "10:00:01");
+        record_timestampable_snapshot_rows(&mut store, &content_snapshot, 36_001_000);
 
         assert_eq!(
-            store.get(42).map(|timestamp| timestamp.label.as_str()),
-            Some("10:00:01")
+            store.get(42).map(|timestamp| timestamp.millis),
+            Some(36_001_000)
         );
 
         let unchanged_snapshot =
             timestamp_test_snapshot(timestamp_test_row_with_cursor(42, "ls", Some(1), true));
-        record_timestampable_snapshot_rows(&mut store, &unchanged_snapshot, "10:00:02");
+        record_timestampable_snapshot_rows(&mut store, &unchanged_snapshot, 36_002_000);
         let unchanged_timestamp = store.get(42).expect("timestamped row");
-        assert_eq!(unchanged_timestamp.label, "10:00:01");
+        assert_eq!(unchanged_timestamp.millis, 36_001_000);
         assert_eq!(
             unchanged_timestamp.source_signature,
             unchanged_snapshot.lines[0].signature
         );
 
         let changed_snapshot = timestamp_test_snapshot(timestamp_test_row(42, "pwd"));
-        record_timestampable_snapshot_rows(&mut store, &changed_snapshot, "10:00:03");
+        let previous_frame = store.for_rows(&content_snapshot.lines);
+        record_timestampable_snapshot_rows(&mut store, &changed_snapshot, 36_003_000);
+        assert_eq!(previous_frame.get(42).unwrap().label(), "[10:00:01.000]");
         assert_eq!(
-            store.get(42).map(|timestamp| timestamp.label.as_str()),
-            Some("10:00:03")
+            store.get(42).map(|timestamp| timestamp.millis),
+            Some(36_003_000)
         );
 
-        // Showing or hiding the timestamp gutter reserves columns and resizes
-        // the grid; the wider row must keep the label of the unchanged content.
+        // Resizing must not restamp an unchanged row.
         let wider_snapshot = timestamp_test_snapshot(timestamp_test_row(42, "pwd        "));
-        record_timestampable_snapshot_rows(&mut store, &wider_snapshot, "10:00:04");
+        record_timestampable_snapshot_rows(&mut store, &wider_snapshot, 36_004_000);
         assert_eq!(
-            store.get(42).map(|timestamp| timestamp.label.as_str()),
-            Some("10:00:03"),
+            store.get(42).map(|timestamp| timestamp.millis),
+            Some(36_003_000),
             "a width-only change must not re-stamp an unchanged row"
         );
         assert_eq!(
@@ -7929,12 +7908,13 @@ mod tests {
             "the cheap invalidation key still follows the snapshot"
         );
 
-        let label = terminal_timestamp_label(1, 2, 3, 4);
+        record_timestampable_snapshot_rows(&mut store, &content_snapshot, 3_723_004);
+        let label = store.get(42).unwrap().label();
         assert_eq!(label, "[01:02:03.004]");
         assert_eq!(label.chars().count(), TERMINAL_TIMESTAMP_LABEL_CELLS);
 
         let cleared_snapshot = timestamp_test_snapshot(timestamp_test_row(42, ""));
-        record_timestampable_snapshot_rows(&mut store, &cleared_snapshot, "10:00:05");
+        record_timestampable_snapshot_rows(&mut store, &cleared_snapshot, 36_005_000);
 
         assert!(!store.entries.contains_key(&42));
     }
@@ -7948,17 +7928,17 @@ mod tests {
             let initial = terminal.snapshot();
             let key = terminal_row_timestamp_identity(&initial.lines[0]);
             let mut store = TerminalRowTimestampStore::default();
-            record_timestampable_snapshot_rows(&mut store, &initial, "old");
+            record_timestampable_snapshot_rows(&mut store, &initial, 1_000);
 
             terminal.feed_recording_output(b"\x1b[1;4H");
             terminal.feed_recording_output(style.as_bytes());
             terminal.feed_recording_output(b" \x1b[0m\x1b]8;;\x07");
-            record_timestampable_snapshot_rows(&mut store, &terminal.snapshot(), "styled");
-            assert_eq!(store.get(key).unwrap().label, "styled", "{style:?}");
+            record_timestampable_snapshot_rows(&mut store, &terminal.snapshot(), 3_000);
+            assert_eq!(store.get(key).unwrap().millis, 3_000, "{style:?}");
 
             terminal.feed_recording_output(b"\x1b[1;4H ");
-            record_timestampable_snapshot_rows(&mut store, &terminal.snapshot(), "cleared");
-            assert_eq!(store.get(key).unwrap().label, "cleared", "{style:?}");
+            record_timestampable_snapshot_rows(&mut store, &terminal.snapshot(), 4_000);
+            assert_eq!(store.get(key).unwrap().millis, 4_000, "{style:?}");
         }
     }
 
@@ -7975,22 +7955,22 @@ mod tests {
             .unwrap();
         let original_key = terminal_row_timestamp_identity(kept);
         let mut store = TerminalRowTimestampStore::default();
-        record_timestampable_snapshot_rows(&mut store, &before, "old");
+        record_timestampable_snapshot_rows(&mut store, &before, 1_000);
         terminal.feed_recording_output(b"\r\nsame\r\nsame\r\nsame\r\nsame");
         let after = terminal.snapshot();
-        record_timestampable_snapshot_rows(&mut store, &after, "new");
+        record_timestampable_snapshot_rows(&mut store, &after, 2_000);
         for row in after.lines.iter().filter(|row| row.text().trim() == "same") {
             assert_eq!(
                 store
                     .get(terminal_row_timestamp_identity(row))
                     .unwrap()
-                    .label,
-                "new"
+                    .millis,
+                2_000
             );
         }
         terminal.scroll_to_top();
         let top = terminal.snapshot();
-        record_timestampable_snapshot_rows(&mut store, &top, "scroll");
+        record_timestampable_snapshot_rows(&mut store, &top, 5_000);
         terminal.scroll_to_display_offset(4);
         let historical = terminal.snapshot();
         let kept = historical
@@ -7998,9 +7978,9 @@ mod tests {
             .iter()
             .find(|row| row.text().trim() == "kept")
             .unwrap();
-        record_timestampable_snapshot_rows(&mut store, &historical, "scroll");
+        record_timestampable_snapshot_rows(&mut store, &historical, 5_000);
         assert_eq!(terminal_row_timestamp_identity(kept), original_key);
-        assert_eq!(store.get(original_key).unwrap().label, "old");
+        assert_eq!(store.get(original_key).unwrap().millis, 1_000);
     }
 
     #[test]
@@ -8010,11 +7990,11 @@ mod tests {
         terminal.feed_recording_output(b"fixed\r\nremoved\r\nkept\r\nlast");
         let before = terminal.snapshot();
         let mut store = TerminalRowTimestampStore::default();
-        record_timestampable_snapshot_rows(&mut store, &before, "old");
+        record_timestampable_snapshot_rows(&mut store, &before, 1_000);
         terminal.feed_recording_output(b"\x1b[2;1H\x1b[M");
         let after = terminal.snapshot();
         assert_eq!(after.scrollback_lines, before.scrollback_lines);
-        record_timestampable_snapshot_rows(&mut store, &after, "new");
+        record_timestampable_snapshot_rows(&mut store, &after, 2_000);
         for text in ["fixed", "kept", "last"] {
             let row = after
                 .lines
@@ -8025,8 +8005,8 @@ mod tests {
                 store
                     .get(terminal_row_timestamp_identity(row))
                     .unwrap()
-                    .label,
-                "old",
+                    .millis,
+                1_000,
                 "{text}"
             );
         }
@@ -8035,13 +8015,13 @@ mod tests {
     #[test]
     fn timestamp_cache_bounds_sparse_identities_and_revisited_history() {
         let timestamp = |id: u64| TerminalRowTimestamp {
-            label: id.to_string(),
+            millis: u32::try_from(id).unwrap(),
             signature: id,
             source_signature: id,
         };
         let mut entries = (0..1100)
             .map(|id| (id * 1000, timestamp(id)))
-            .collect::<HashMap<_, _>>();
+            .collect::<std::collections::BTreeMap<_, _>>();
         trim_row_timestamp_history(&mut entries, 50);
         assert_eq!(entries.len(), 50);
         assert!(entries.contains_key(&1_099_000));

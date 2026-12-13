@@ -1,5 +1,7 @@
 pub mod scrollback;
 
+use smallvec::SmallVec;
+
 use alacritty_terminal::{
     event::EventListener,
     grid::Dimensions,
@@ -19,7 +21,7 @@ pub struct TerminalSearchMatch {
     pub line: i32,
     pub start_col: usize,
     pub end_col: usize,
-    pub ranges: Vec<TerminalSearchRange>,
+    pub ranges: SmallVec<[TerminalSearchRange; 1]>,
 }
 
 pub fn search_matches_from_term<T: EventListener>(
@@ -71,10 +73,14 @@ pub fn search_logical_line_matches(
         return Vec::new();
     }
 
+    let mut previous_byte = 0;
+    let mut previous_char = 0;
     text.match_indices(query)
         .filter_map(|(start_byte, matched)| {
-            let start_index = text[..start_byte].chars().count();
+            let start_index = previous_char + text[previous_byte..start_byte].chars().count();
             let end_index = start_index + matched.chars().count();
+            previous_byte = start_byte + matched.len();
+            previous_char = end_index;
             TerminalSearchMatch::from_cell_map(cell_map, start_index, end_index, max_cols)
         })
         .collect()
@@ -92,7 +98,7 @@ impl TerminalSearchMatch {
             return None;
         }
 
-        let mut ranges: Vec<TerminalSearchRange> = Vec::new();
+        let mut ranges = SmallVec::<[TerminalSearchRange; 1]>::new();
         for &(line, col, end_col) in cell_map
             .iter()
             .skip(start_index)

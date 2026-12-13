@@ -51,11 +51,11 @@ fn decode_wide_char_flags(
     (c, run_flags)
 }
 
-fn can_use_wide_spacers(source: &[Cell]) -> bool {
+fn can_use_wide_spacers(source: &[impl SourceCell]) -> bool {
     let mut i = 0;
     let mut has_wide = false;
     while i < source.len() {
-        let cell = &source[i];
+        let cell = source[i].read();
         if cell.c == '\0' {
             return false;
         }
@@ -63,7 +63,7 @@ fn can_use_wide_spacers(source: &[Cell]) -> bool {
             return false;
         }
         if cell.flags.contains(Flags::WIDE_CHAR) {
-            let Some(next) = source.get(i + 1) else {
+            let Some(next) = source.get(i + 1).map(SourceCell::read) else {
                 return false;
             };
             let base_flags = cell.flags - Flags::WIDE_CHAR;
@@ -97,6 +97,11 @@ fn plain_cell(cell: &Cell) -> bool {
 }
 
 impl TextHistory {
+    pub(super) fn cheaper_than(columns: usize, runs: usize, payload: usize) -> bool {
+        runs <= MAX_TEXT_RUNS
+            && columns + runs * std::mem::size_of::<Run>() + std::mem::size_of::<Self>() < payload
+    }
+
     pub(super) fn set_ascii(&mut self, text: &str, style: &Cell, tail: Option<&Cell>) {
         self.text.clear();
         self.text.reserve_exact(text.len() + usize::from(tail.is_some()));
@@ -220,7 +225,7 @@ impl TextHistory {
             back_run: self.runs.len() - 1,
         }
     }
-    fn plan_runs<const FLAGS_MASK: u16>(source: &[Cell], budget: usize) -> Option<RunLayout> {
+    fn plan_runs<const FLAGS_MASK: u16>(source: &[impl SourceCell], budget: usize) -> Option<RunLayout> {
         // Compare against even the smallest indexed table before allocating a text candidate.
         // Many alternating styles therefore keep their compact random-access representation.
         let mut layout = RunLayout {
@@ -233,7 +238,7 @@ impl TextHistory {
             if layout.count > MAX_TEXT_RUNS
                 || source.len()
                     + layout.count * std::mem::size_of::<Run>()
-                    + std::mem::size_of::<PackedHistory>()
+                    + std::mem::size_of::<Self>()
                     >= budget
             {
                 return None;
@@ -245,11 +250,11 @@ impl TextHistory {
         Some(layout)
     }
 
-    pub(super) fn encode(source: &[Cell], reuse: Option<Self>) -> Option<Self> {
+    pub(super) fn encode(source: &[impl SourceCell], reuse: Option<Box<Self>>) -> Option<Box<Self>> {
         let budget = (source.len() * 8
             + std::mem::size_of::<Attributes>()
             + std::mem::size_of::<IndexedHistory>())
-        .min(std::mem::size_of_val(source) * 3 / 4);
+        .min(storage_budget(source.len()));
         // If the recycled row already held wide spacers, try coalesced wide runs first
         // to avoid a wasted normal pass on steady CJK/Unicode streams; otherwise try
         // the normal path first so ASCII/ANSI rows pay zero wide-char pre-scan.
@@ -265,11 +270,11 @@ impl TextHistory {
     }
 
     fn encode_inner(
-        source: &[Cell],
-        reuse: Option<Self>,
+        source: &[impl SourceCell],
+        reuse: Option<Box<Self>>,
         budget: usize,
         wide_spacers: bool,
-    ) -> Result<Self, Option<Self>> {
+    ) -> Result<Box<Self>, Option<Box<Self>>> {
         // Recycled text rows already have run storage. Build it in one scan; without reusable
         // storage, reject expensive candidates before allocating or cloning their attributes.
         let layout = if reuse.is_none() {
@@ -294,11 +299,11 @@ impl TextHistory {
         let mut plain = !wide_spacers;
         let mut start = 0;
         while start < source.len() {
-            let cell = &source[start];
+            let cell = source[start].read();
             if stored.runs.len() == MAX_TEXT_RUNS
                 || source.len()
                     + (stored.runs.len() + 1) * std::mem::size_of::<Run>()
-                    + std::mem::size_of::<PackedHistory>()
+                    + std::mem::size_of::<Self>()
                     >= budget
             {
                 return Err(Some(stored));
@@ -326,7 +331,7 @@ impl TextHistory {
                 attributes: Attributes {
                     fg: cell.fg,
                     bg: cell.bg,
-                    extra: cell.extra.clone(),
+                    extra: cell.extra.cloned(),
                 },
                 flags: run_flags,
             });
@@ -339,7 +344,7 @@ impl TextHistory {
         let mut bytes = stored.text.into_bytes();
         bytes.reserve_exact(source.len());
         let mut utf8_start = None;
-        for (index, cell) in source.iter().enumerate() {
+        for (index, cell) in source.iter().map(SourceCell::read).enumerate() {
             if !cell.c.is_ascii()
                 || (wide_spacers && cell.flags.contains(Flags::WIDE_CHAR_SPACER))
             {
@@ -353,7 +358,7 @@ impl TextHistory {
         stored.text = unsafe { String::from_utf8_unchecked(bytes) };
         let ascii = utf8_start.is_none();
         if let Some(first_utf8) = utf8_start {
-            for cell in &source[first_utf8..] {
+            for cell in source[first_utf8..].iter().map(SourceCell::read) {
                 if wide_spacers && cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                     stored.text.push('\0');
                 } else {
@@ -365,9 +370,7 @@ impl TextHistory {
         stored.plain = plain && ascii && nonzero;
         stored.wide_spacers = wide_spacers;
         stored.reclaim();
-        if stored.bytes() + std::mem::size_of::<PackedHistory>() - std::mem::size_of::<Self>()
-            < budget
-        {
+        if stored.bytes() < budget {
             Ok(stored)
         } else {
             Err(Some(stored))

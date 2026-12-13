@@ -36,6 +36,14 @@ pub trait HistoryStorage<T: GridCell>: Clone + Debug {
         Self: 'a,
         T: 'a;
     fn encode(cells: &[T], reuse: Option<Self>) -> Option<Self>;
+    // Cell types with a smaller writable representation can recycle it across scrolls.
+    fn spare() -> Option<Self> { None }
+    fn screen(_columns: usize) -> Option<Self> { None }
+    fn screen_from_cells(_cells: &[T]) -> Option<Self> { None }
+    fn reset_screen(&mut self, _occ: usize, _template: &T) {}
+    fn pack_screen(&self, _occ: usize, _reuse: Option<Self>) -> Option<Self> { None }
+    fn dense_fallback(_cells: &[T]) -> Option<Self> { None }
+    fn is_dense_fallback(&self) -> bool { false }
     fn iter_cells(&self) -> Self::Iter<'_>;
     fn len(&self) -> usize;
     fn bytes(&self) -> usize;

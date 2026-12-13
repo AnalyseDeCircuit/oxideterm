@@ -178,16 +178,13 @@ mod tests {
     use super::*;
 
     fn test_cell(ch: char) -> TerminalCell {
-        TerminalCell {
+        TerminalCell::new(
             ch,
-            wide: false,
-            fg: TerminalColor::rgb(0xe6, 0xe8, 0xeb),
-            bg: TerminalColor::rgb(0x0d, 0x0f, 0x12),
-            style_origin: TerminalStyleOrigin::default(),
-            attrs: TerminalAttrs::default(),
-            extra: None,
-            cursor: false,
-        }
+            TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+            TerminalColor::rgb(0x0d, 0x0f, 0x12),
+            TerminalAttrs::default(),
+            TerminalStyleOrigin::default(),
+        )
     }
 
     #[test]
