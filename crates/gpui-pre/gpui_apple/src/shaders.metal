@@ -100,10 +100,44 @@ vertex QuadVertexOutput quad_vertex(uint unit_vertex_id [[vertex_id]],
       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
 }
 
+// OxideTerm modification: eight 2x4 masks share a quad. Prefix popcounts
+// recover the exact snapped edges, including alternating fractional widths.
+uint braille_edge(uint lane, uint base, uint wide) {
+    return lane * base + popcount(wide & ((1u << lane) - 1u));
+}
+
+float braille_coverage(Quad quad, float2 position) {
+    uint metrics = quad.pad[2];
+    uint base = metrics & 255u;
+    uint wide = (metrics >> 8u) & 255u;
+    uint height = (metrics >> 16u) & 255u;
+    uint side = metrics >> 24u;
+    float2 local = position - float2(quad.bounds.origin.x, quad.bounds.origin.y);
+    uint2 p = uint2(local * (float(height) / quad.bounds.size.height));
+    uint lane = p.x >= braille_edge(4u, base, wide) ? 4u : 0u;
+    lane += p.x >= braille_edge(lane + 2u, base, wide) ? 2u : 0u;
+    lane += p.x >= braille_edge(lane + 1u, base, wide) ? 1u : 0u;
+    uint x = p.x - braille_edge(lane, base, wide);
+    uint width = base + ((wide >> lane) & 1u);
+    uint col = 2u * x + 1u >= width ? 1u : 0u;
+    uint row = (4u * p.y + 2u) / height;
+    uint bit = row == 3u ? 6u + col : row + 3u * col;
+    uint word = lane >= 4u ? quad.pad[1] : quad.pad[0];
+    uint ink = (word >> (8u * (lane & 3u) + bit)) & 1u;
+    uint left = ((2u * col + 1u) * width + 2u - 2u * side) / 4u;
+    uint top = ((2u * row + 1u) * height + 4u - 4u * side) / 8u;
+    return x - left < side && p.y - top < side ? float(ink) : 0.0;
+}
+
 fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
                               constant Quad *quads
                               [[buffer(QuadInputIndex_Quads)]]) {
   Quad quad = quads[input.quad_id];
+  if (quad.pad[2] != 0u) {
+      float4 ink = input.background_solid;
+      ink.a *= braille_coverage(quad, input.position.xy);
+      return ink;
+  }
   float4 background_color = fill_color(quad.background, input.position.xy, quad.bounds,
     input.background_solid, input.background_color0, input.background_color1);
 

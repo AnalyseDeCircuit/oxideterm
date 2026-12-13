@@ -8,6 +8,78 @@ use super::{TerminalView, TerminalViewEvent, ime::TerminalViewInputHandler};
 use crate::tests::test_metrics;
 
 #[gpui::test]
+fn cell_drawing_neighbors_share_the_same_fractional_grid_edge(cx: &mut TestAppContext) {
+    let mut metrics = test_metrics();
+    metrics.cell_width = px(9.3);
+    let (view, cx) = cx.add_window_view(|_, cx| TerminalView::new(Default::default(), metrics, cx));
+    cx.simulate_scale_factor_change(1.25);
+    // Replay one operation at a time so per-cell submissions cannot pass by
+    // producing the same final pixels. The blank still advances one column.
+    let dots = |window: &gpui::Window, top: f32| {
+        let scene = window.rendered_scene();
+        let mut replay = gpui::Scene::default();
+        let mut batches = Vec::new();
+        for i in 0..scene.len() {
+            let start = replay.quads.len();
+            replay.replay(i..i + 1, scene);
+            let strips: Vec<_> = replay.quads[start..]
+                .iter()
+                .filter(|q| q.bounds.top().0 == top && q.pad[2] != 0)
+                .map(|q| (q.bounds.left().0, q.bounds.right().0, q.pad))
+                .collect();
+            if !strips.is_empty() {
+                batches.push(strips);
+            }
+        }
+        batches
+    };
+    // Different block shapes prevent batching across the half-pixel boundary at column 36.
+    view.update(cx, |view, cx| {
+        view.feed_bytes("\x1b[?25l\x1b[36G█▀⣿⠉\r\n⣿⠁\u{2800}⣿⠂⠄⣀⠿⠸".as_bytes(), cx);
+    });
+    cx.update(|window, app| {
+        window.draw(app).clear(app);
+        let mut spans: Vec<_> = window
+            .painted_quads()
+            .into_iter()
+            .filter(|quad| quad.bounds.top().0 < 12.0)
+            .map(|quad| (quad.bounds.left().0, quad.bounds.right().0))
+            .filter(|&(left, _)| left > 0.0)
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // The mixed run contains one shader quad and two separate sparse dots.
+        assert_eq!(
+            spans,
+            [
+                (407.0, 419.0),
+                (419.0, 430.0),
+                (430.0, 442.0),
+                (444.0, 446.0),
+                (449.0, 451.0),
+            ]
+        );
+        let expected = [vec![
+            (0.0, 93.0, [0xff00_01ff, 0x3fc0_0402, 0x020d_b50b]),
+            (93.0, 105.0, [0x38, 0, 0x020d_000c]),
+        ]];
+        assert_eq!(dots(window, 12.0), expected);
+        window.draw(app).clear(app);
+        assert_eq!(dots(window, 12.0), expected);
+    });
+    cx.simulate_scale_factor_change(1.5);
+    cx.update(|window, app| {
+        window.draw(app).clear(app);
+        assert_eq!(
+            dots(window, 15.0),
+            [vec![
+                (0.0, 112.0, [0xff00_01ff, 0x3fc0_0402, 0x020f_000e]),
+                (112.0, 126.0, [0x38, 0, 0x020f_000e]),
+            ]]
+        );
+    });
+}
+
+#[gpui::test]
 fn pane_search_navigates_from_scrollback_without_sending_query_or_keys(cx: &mut TestAppContext) {
     let (view, cx) =
         cx.add_window_view(|_, cx| TerminalView::new(Default::default(), test_metrics(), cx));

@@ -230,6 +230,7 @@ struct TerminalTextRunCache {
     double_cell: bool,
     layout: OnceLock<Option<Arc<LineLayout>>>,
     paint: LinePaintCache,
+    braille: Option<Box<paint::BrailleRunCache>>,
 }
 
 #[derive(Clone)]
@@ -368,6 +369,7 @@ impl PendingTerminalRowTextRun {
             .unwrap_or_else(|| {
                 Arc::new(TerminalTextRunCache {
                     double_cell,
+                    braille: paint::BrailleRunCache::for_text(&self.text, self.cells),
                     ..Default::default()
                 })
             });

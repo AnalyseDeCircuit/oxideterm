@@ -61,20 +61,7 @@ pub(super) fn paint_powerline_separators(
     let paint_metrics = PowerlinePaintMetrics::for_scale_factor(window.scale_factor());
 
     for (offset, ch) in chars.enumerate() {
-        let raw_bounds = Bounds::new(
-            origin
-                + point(
-                    px((run.col + offset) as f32 * metrics.cell_width_f32()),
-                    px(run.row as f32 * metrics.line_height_f32()),
-                ),
-            size(metrics.cell_width, metrics.line_height),
-        );
-        // Background quads snap each edge independently, so custom paths must use the same cell
-        // edges or fractional metrics can leave a one-device-pixel mismatch between directions.
-        let bounds = Bounds::from_corners(
-            window.pixel_snap_point(raw_bounds.origin),
-            window.pixel_snap_point(point(raw_bounds.right(), raw_bounds.bottom())),
-        );
+        let bounds = grid_span_bounds(origin, metrics, run.row, run.col + offset, 1, window);
         let Some(separator) = powerline_separator(ch) else {
             return false;
         };

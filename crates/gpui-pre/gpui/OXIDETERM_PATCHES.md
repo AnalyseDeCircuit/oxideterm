@@ -447,6 +447,17 @@ into persistent per-glyph paint operations. `LineLayout::paint_cached_in_current
 terminal group adjacent style runs under one row-scoped layer; callers must establish a bounded
 layer before using it so draw ordering does not collapse across unrelated rows.
 
+### Procedural braille strips
+
+`scene.rs` and `window.rs` replay a run of braille strips as one operation
+with live translation, clipping, opacity and tint. Scene inspection is available
+to test-support as well as benchmarks. The three trailing words of the existing
+quad record store eight Unicode masks (low byte first), then the base width,
+extra-pixel bitset, height and square dot side as four bytes. A zero final word
+selects ordinary quads. Preserve these words in `wgpu_renderer.rs` and the
+WebGL decoder. Metal, HLSL and WGSL evaluate the same pixel-aligned pattern
+in the quad fragment stage without glyph textures or an extra render pass.
+
 ### Scheduler-owned animation clock
 
 `crates/gpui-pre/gpui/src/elements/animation.rs` advances ordinary and spring

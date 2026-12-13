@@ -4,7 +4,11 @@
 //! Font-independent cell graphics. Coordinates are quantized in device pixels
 //! before conversion back to GPUI pixels, including shared edges between cells.
 
-use gpui::{Bounds, Pixels, Point, point, px};
+use std::{cell::RefCell, rc::Rc};
+
+use gpui::{Bounds, Hsla, PathBuilder, Pixels, Point, Window, fill, point, px, size};
+
+use super::RecentCache;
 
 pub(super) enum CellDrawing {
     Fill(Bounds<Pixels>, f32),
@@ -14,7 +18,18 @@ pub(super) enum CellDrawing {
 }
 
 pub(super) fn is_cell_drawing(ch: char) -> bool {
-    ('\u{2500}'..='\u{259f}').contains(&ch) || ('\u{2800}'..='\u{28ff}').contains(&ch)
+    ('\u{2500}'..='\u{259f}').contains(&ch) || is_braille(ch)
+}
+
+pub(super) fn is_braille(ch: char) -> bool {
+    ('\u{2800}'..='\u{28ff}').contains(&ch)
+}
+
+pub(super) fn braille_dot_side(nominal_width: f32, height: f32) -> f32 {
+    // Keep 5/8 slot coverage and a one-pixel gap where possible. Use the
+    // nominal width so adjacent snapped columns share the same pen size.
+    let pitch = (nominal_width / 2.0).min(height / 4.0);
+    (pitch * 0.625).round().min(pitch.floor() - 1.0).max(1.0)
 }
 
 /// Returns true when consecutive identical cells can be merged into one horizontal span
@@ -32,21 +47,122 @@ pub(super) fn is_horizontally_coalesceable(ch: char) -> bool {
     )
 }
 
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct CellKey {
+    ch: char,
+    width: u32,
+    height: u32,
+    scale: u32,
+    nominal_width: u32,
+}
+
+thread_local! {
+    // Share colorless shapes across panes without retaining rows or window resources.
+    // A fractional grid can have two snapped widths and two heights per glyph.
+    static CELLS: RefCell<RecentCache<CellKey, Rc<CachedCell>>> =
+        RefCell::new(RecentCache::new(4 * (160 + 256)));
+}
+
+pub(super) struct CachedCell {
+    fills: Box<[(Bounds<Pixels>, f32)]>,
+    paths: Box<[gpui::Path<Pixels>]>,
+}
+
+impl CachedCell {
+    pub(super) fn get(
+        ch: char,
+        bounds: Bounds<Pixels>,
+        scale: f32,
+        cell_width: Pixels,
+    ) -> Rc<Self> {
+        let key = CellKey {
+            ch,
+            width: (bounds.size.width.as_f32() * scale).round() as u32,
+            height: (bounds.size.height.as_f32() * scale).round() as u32,
+            scale: scale.to_bits(),
+            nominal_width: cell_width.as_f32().to_bits(),
+        };
+        CELLS.with_borrow_mut(|cache| {
+            cache
+                .get_or_insert_with(key, || Rc::new(Self::build(key)))
+                .0
+        })
+    }
+
+    fn build(key: CellKey) -> Self {
+        let scale = f32::from_bits(key.scale);
+        let cell_width = px(f32::from_bits(key.nominal_width));
+        let bounds = Bounds::new(
+            Point::default(),
+            size(px(key.width as f32 / scale), px(key.height as f32 / scale)),
+        );
+        let mut fills = Vec::new();
+        let mut paths = Vec::new();
+        draw_grid_cell(key.ch, bounds, scale, cell_width, |drawing| match drawing {
+            CellDrawing::Fill(rect, alpha) => fills.push((rect, alpha)),
+            CellDrawing::Line(a, b, width) => {
+                let mut builder = PathBuilder::stroke(width);
+                builder.move_to(a);
+                builder.line_to(b);
+                if let Ok(path) = builder.build() {
+                    paths.push(path);
+                }
+            }
+            CellDrawing::RoundedCorner([v_edge, start, c1, c2, end, h_edge], width) => {
+                let mut builder = PathBuilder::stroke(width);
+                builder.move_to(v_edge);
+                if start != v_edge {
+                    builder.line_to(start);
+                }
+                // GPUI `cubic_bezier_to` takes `(to, control_a, control_b)`.
+                builder.cubic_bezier_to(end, c1, c2);
+                if h_edge != end {
+                    builder.line_to(h_edge);
+                }
+                if let Ok(path) = builder.build() {
+                    paths.push(path);
+                }
+            }
+        });
+
+        Self {
+            fills: fills.into_boxed_slice(),
+            paths: paths.into_boxed_slice(),
+        }
+    }
+
+    pub(super) fn paint(&self, bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+        for &(rect, alpha) in &self.fills {
+            let mut ink = color;
+            ink.a *= alpha;
+            let translated = Bounds::new(bounds.origin + rect.origin, rect.size);
+            window.paint_quad(fill(translated, ink));
+        }
+        for template in &self.paths {
+            let mut path = template.clone();
+            path.bounds.origin = bounds.origin + path.bounds.origin;
+            for vertex in &mut path.vertices {
+                vertex.xy_position = bounds.origin + vertex.xy_position;
+            }
+            window.paint_path(path, color);
+        }
+    }
+}
+
 struct CellGeometry {
     edges: [f32; 4],
     center: [f32; 2],
+    nominal_width: f32,
     stroke: f32,
     scale: f32,
 }
 
 impl CellGeometry {
-    #[cfg(test)]
-    fn new(bounds: Bounds<Pixels>, scale: f32) -> Self {
-        let stroke = (bounds.size.width.as_f32() * scale / 8.0).round().max(1.0);
-        Self::with_stroke(bounds, scale, stroke)
-    }
-
-    fn with_stroke(bounds: Bounds<Pixels>, scale: f32, stroke: f32) -> Self {
+    fn new(bounds: Bounds<Pixels>, scale: f32, cell_width: Pixels) -> Self {
+        // Adjacent columns may snap to different widths. Keep the pen and
+        // dot sizes independent of that rounding and of horizontal batching.
+        let nominal_width = cell_width.as_f32() * scale;
+        let stroke = (nominal_width / 8.0).round().max(1.0);
         let edges = [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
             .map(|value| (value.as_f32() * scale).round());
         let center = [0, 1]
@@ -54,6 +170,7 @@ impl CellGeometry {
         Self {
             edges,
             center,
+            nominal_width,
             stroke,
             scale,
         }
@@ -170,14 +287,14 @@ impl CellGeometry {
     }
 }
 
-pub(super) fn draw_cell_with_stroke(
+pub(super) fn draw_grid_cell(
     ch: char,
     bounds: Bounds<Pixels>,
     scale: f32,
-    stroke: f32,
+    cell_width: Pixels,
     emit: impl FnMut(CellDrawing),
 ) {
-    draw_geometry(ch, CellGeometry::with_stroke(bounds, scale, stroke), emit);
+    draw_geometry(ch, CellGeometry::new(bounds, scale, cell_width), emit);
 }
 
 #[cfg(test)]
@@ -187,7 +304,7 @@ pub(super) fn draw_cell(
     scale: f32,
     emit: impl FnMut(CellDrawing),
 ) {
-    draw_geometry(ch, CellGeometry::new(bounds, scale), emit);
+    draw_grid_cell(ch, bounds, scale, bounds.size.width, emit);
 }
 
 fn draw_geometry(ch: char, geometry: CellGeometry, mut emit: impl FnMut(CellDrawing)) {
@@ -225,7 +342,7 @@ fn draw_geometry(ch: char, geometry: CellGeometry, mut emit: impl FnMut(CellDraw
         0x2504..=0x250b | 0x254c..=0x254f => {
             let base = if code < 0x254c { 0x2504 } else { 0x254c };
             let axis = ((code - base) / 2 % 2) as usize;
-            let count = if base == 0x254c {
+            let count: usize = if base == 0x254c {
                 2
             } else if code < 0x2508 {
                 3
@@ -234,12 +351,17 @@ fn draw_geometry(ch: char, geometry: CellGeometry, mut emit: impl FnMut(CellDraw
             };
             let thickness = geometry.stroke * if code.is_multiple_of(2) { 1.0 } else { 2.0 };
             let length = geometry.edges[axis + 2] - geometry.edges[axis];
+            // Reserve a gap in every period, including the join with the next cell.
+            // At small sizes keep distinct marks rather than rounding them into a solid line.
+            let count = count.min((length / 2.0).floor().max(1.0) as usize);
+            let period = length / count as f32;
+            let gap = (period / 3.0).round();
+            let inset = (gap / 2.0).floor();
+            let edge = |i: usize| geometry.edges[axis] + (period * i as f32).round() + inset;
             for dash in 0..count {
                 let mut rectangle = [0.0; 4];
-                rectangle[axis] =
-                    geometry.edges[axis] + length * (2 * dash) as f32 / (2 * count - 1) as f32;
-                rectangle[axis + 2] =
-                    geometry.edges[axis] + length * (2 * dash + 1) as f32 / (2 * count - 1) as f32;
+                rectangle[axis] = edge(dash);
+                rectangle[axis + 2] = edge(dash + 1) - gap;
                 rectangle[1 - axis] = geometry.center[1 - axis] - thickness / 2.0;
                 rectangle[3 - axis] = geometry.center[1 - axis] + thickness / 2.0;
                 geometry.rectangle(rectangle, 1.0, &mut emit);
@@ -303,18 +425,17 @@ fn draw_geometry(ch: char, geometry: CellGeometry, mut emit: impl FnMut(CellDraw
                 (0x20, 1, 2),
                 (0x80, 1, 3),
             ];
-            const COL_SPANS: [(f32, f32); 2] = [(0.125, 0.4375), (0.5625, 0.875)];
-            const ROW_SPANS: [(f32, f32); 4] = [
-                (0.0625, 0.21875),
-                (0.3125, 0.46875),
-                (0.5625, 0.71875),
-                (0.8125, 0.96875),
-            ];
+            let [left, top, right, bottom] = geometry.edges;
+            let dx = (right - left) / 2.0;
+            let dy = (bottom - top) / 4.0;
+            let side = braille_dot_side(geometry.nominal_width, bottom - top);
+            let offset =
+                |index: usize, step: f32| (index as f32 * step + (step - side) / 2.0).round();
             for (mask, col, row) in DOT_MASKS {
                 if bits & mask != 0 {
-                    let (x0, x1) = COL_SPANS[col];
-                    let (y0, y1) = ROW_SPANS[row];
-                    geometry.fraction([x0, y0, x1, y1], 1.0, &mut emit);
+                    let x = left + offset(col, dx);
+                    let y = top + offset(row, dy);
+                    geometry.rectangle([x, y, x + side, y + side], 1.0, &mut emit);
                 }
             }
         }
@@ -346,7 +467,6 @@ const BOX_CONNECTIONS: [u8; 128] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::size;
 
     fn shapes(ch: char, scale: f32) -> Vec<CellDrawing> {
         let bounds = Bounds::new(point(px(2.25), px(3.5)), size(px(9.5), px(21.0)));
@@ -378,7 +498,7 @@ mod tests {
                     point(px(2.25 + column as f32 * 9.5), px(3.5)),
                     size(px(9.5), px(21.0)),
                 );
-                draw_cell_with_stroke('─', bounds, scale, stroke, |shape| {
+                draw_grid_cell('─', bounds, scale, px(9.5), |shape| {
                     if let CellDrawing::Fill(bounds, _) = shape {
                         target.push(bounds);
                     }
@@ -393,7 +513,7 @@ mod tests {
             // Coalesced multi-cell horizontal span emits one quad matching individual edges.
             let span_bounds = Bounds::new(point(px(2.25), px(3.5)), size(px(9.5 * 4.0), px(21.0)));
             let mut span_fills = Vec::new();
-            draw_cell_with_stroke('─', span_bounds, scale, stroke, |shape| {
+            draw_grid_cell('─', span_bounds, scale, px(9.5), |shape| {
                 if let CellDrawing::Fill(bounds, _) = shape {
                     span_fills.push(bounds);
                 }
@@ -406,7 +526,7 @@ mod tests {
             // Rounded corner `╭` connects continuously from bottom edge to right edge at the same centerline.
             let corner_bounds = Bounds::new(point(px(2.25), px(3.5)), size(px(9.5), px(21.0)));
             let mut corners = Vec::new();
-            draw_cell_with_stroke('╭', corner_bounds, scale, stroke, |shape| {
+            draw_grid_cell('╭', corner_bounds, scale, px(9.5), |shape| {
                 if let CellDrawing::RoundedCorner(pts, width) = shape {
                     corners.push((pts, width));
                 }
@@ -435,7 +555,7 @@ mod tests {
     #[test]
     fn light_corners_do_not_extend_past_the_joining_stroke() {
         let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(16.0), px(24.0)));
-        let geometry = CellGeometry::new(bounds, 1.0);
+        let geometry = CellGeometry::new(bounds, 1.0, bounds.size.width);
         let mut minimum = [f32::MAX; 2];
         draw_cell('┌', bounds, 1.0, |shape| {
             if let CellDrawing::Fill(rectangle, _) = shape {
@@ -452,7 +572,7 @@ mod tests {
     #[test]
     fn double_intersections_leave_the_center_open() {
         let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(12.0), px(20.0)));
-        let center = CellGeometry::new(bounds, 1.0).center;
+        let center = CellGeometry::new(bounds, 1.0, bounds.size.width).center;
         let center = point(px(center[0]), px(center[1]));
         for ch in ['╬', '╔', '╗', '╚', '╝'] {
             draw_cell(ch, bounds, 1.0, |shape| {
@@ -492,19 +612,86 @@ mod tests {
     }
 
     #[test]
+    fn tiled_dashes_keep_a_gap_across_cell_boundaries() {
+        for (ch, vertical, count) in [
+            ('╌', false, 2),
+            ('┄', false, 3),
+            ('┈', false, 4),
+            ('╏', true, 2),
+            ('┇', true, 3),
+            ('┋', true, 4),
+        ] {
+            let mut spans = Vec::new();
+            for start in [0.0, 12.0] {
+                let bounds = Bounds::new(point(px(start), px(start)), size(px(12.0), px(12.0)));
+                draw_cell(ch, bounds, 1.0, |shape| {
+                    let CellDrawing::Fill(rect, _) = shape else {
+                        panic!("expected a dash for {ch}");
+                    };
+                    spans.push(if vertical {
+                        (rect.top(), rect.bottom())
+                    } else {
+                        (rect.left(), rect.right())
+                    });
+                });
+            }
+            assert_eq!(spans.len(), count * 2, "{ch}");
+            let gap = spans[1].0 - spans[0].1;
+            assert!(gap >= px(1.0), "{ch}");
+            assert!(
+                spans.windows(2).all(|pair| pair[1].0 - pair[0].1 == gap),
+                "{ch}"
+            );
+        }
+    }
+
+    #[test]
     fn braille_patterns_emit_pixel_aligned_dots_for_every_non_blank_codepoint() {
         assert!(shapes('\u{2800}', 1.0).is_empty());
+        // At six pixels wide the old independently rounded dot edges met in the middle.
+        let mut columns = Vec::new();
+        let narrow = Bounds::new(point(px(0.0), px(0.0)), size(px(6.0), px(16.0)));
+        draw_cell('⠉', narrow, 1.0, |shape| {
+            if let CellDrawing::Fill(rect, _) = shape {
+                columns.push((rect.left(), rect.right()));
+            }
+        });
+        assert_eq!(columns, [(px(1.0), px(3.0)), (px(4.0), px(6.0))]);
+        let bounds = Bounds::new(point(px(8.0), px(16.0)), size(px(6.4), px(12.8)));
+        // Both advances snap to eight pixels but produce different pen sizes.
+        assert_eq!(braille_dot_side(6.2 * 1.25, 16.0), 2.0);
+        assert_eq!(braille_dot_side(6.4 * 1.25, 16.0), 3.0);
         for code in 0x2801..=0x28ff {
             let ch = char::from_u32(code).unwrap();
             let expected_dots = (code - 0x2800).count_ones() as usize;
+            // The CPU path for unsupported strip sizes uses the same Unicode slots.
+            let cached = CachedCell::get(ch, bounds, 1.25, px(6.4));
+            for y in 0..16 {
+                for x in 0..8 {
+                    let bit = [[0, 3], [1, 4], [2, 5], [6, 7]][y / 4][x / 4];
+                    let ink = code & (1 << bit) != 0 && x % 4 >= 1 && y % 4 >= 1;
+                    let center = |p: usize| px((p as f32 + 0.5) / 1.25);
+                    let sample = point(center(x), center(y));
+                    assert_eq!(
+                        cached.fills.iter().any(|(rect, _)| rect.contains(&sample)),
+                        ink,
+                        "{ch} at {x},{y}"
+                    );
+                }
+            }
             for scale in [1.0, 1.25, 1.5, 2.0] {
                 let dots = shapes(ch, scale);
                 assert_eq!(dots.len(), expected_dots, "U+{code:04X} at {scale}");
+                let mut side = None;
                 for dot in dots {
                     let CellDrawing::Fill(bounds, alpha) = dot else {
                         panic!("braille dot must emit fill");
                     };
                     assert_eq!(alpha, 1.0);
+                    let width = (bounds.size.width.as_f32() * scale).round();
+                    let height = (bounds.size.height.as_f32() * scale).round();
+                    assert_eq!(width, height, "U+{code:04X} at {scale}");
+                    assert_eq!(width, *side.get_or_insert(width), "U+{code:04X} at {scale}");
                     for value in [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()] {
                         let device = value.as_f32() * scale;
                         assert!((device - device.round()).abs() < 0.0001);

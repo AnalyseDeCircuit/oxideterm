@@ -341,6 +341,46 @@ impl Scene {
         }
     }
 
+    // OxideTerm modification: retain one replay operation for a whole braille run.
+    /// Submit non-overlapping strips with positions relative to a snapped device origin.
+    pub fn insert_braille_batch(
+        &mut self,
+        strips: Arc<[BrailleStrip]>,
+        origin: Point<ScaledPixels>,
+        content_mask: ContentMask<ScaledPixels>,
+        color: crate::Hsla,
+    ) {
+        let mask = scale_content_mask(content_mask, &self.scale_stack);
+        let background = Background::from(color);
+        for strip in strips.iter() {
+            let bounds = scale_bounds_with_stack(strip.bounds + origin, &self.scale_stack);
+            let clipped = bounds.intersect(&mask.bounds);
+            if clipped.is_empty() {
+                continue;
+            }
+            let order = self
+                .layer_stack
+                .last()
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| self.primitive_bounds.insert(clipped));
+            self.quads.push(Quad {
+                bounds,
+                background,
+                order,
+                content_mask: mask,
+                pad: strip.words,
+                ..Default::default()
+            });
+        }
+        self.paint_operations.push(PaintOperation::BrailleBatch {
+            strips,
+            origin,
+            content_mask,
+            color,
+        });
+    }
+
     /// Expands a cached glyph batch into sprites while retaining one replay operation.
     #[cfg(test)]
     pub(crate) fn insert_prepared_glyph_batch(
@@ -482,6 +522,14 @@ impl Scene {
                     self.insert_animated_path(*animation, path.clone());
                 }
                 PaintOperation::OmittedAnimatedPath => {}
+                PaintOperation::BrailleBatch {
+                    strips,
+                    origin,
+                    content_mask,
+                    color,
+                } => {
+                    self.insert_braille_batch(strips.clone(), *origin, *content_mask, *color);
+                }
                 PaintOperation::PreparedGlyphBatch {
                     batch,
                     origin,
@@ -625,6 +673,12 @@ pub(crate) enum PaintOperation {
         path: Path<ScaledPixels>,
     },
     OmittedAnimatedPath,
+    BrailleBatch {
+        strips: Arc<[BrailleStrip]>,
+        origin: Point<ScaledPixels>,
+        content_mask: ContentMask<ScaledPixels>,
+        color: crate::Hsla,
+    },
     PreparedGlyphBatch {
         batch: Arc<PreparedGlyphBatch>,
         origin: Point<ScaledPixels>,
@@ -1222,6 +1276,49 @@ impl CornerShape {
     }
 }
 
+/// Up to eight Unicode braille cells sharing one tint and dot size.
+pub struct BrailleStrip {
+    bounds: Bounds<ScaledPixels>,
+    words: [u32; 3],
+}
+
+impl BrailleStrip {
+    /// Two 32-bit words each hold four Unicode dot patterns.
+    pub const CAPACITY: usize = 8;
+
+    /// Pack (dot pattern, snapped width) pairs. Return None for grids that
+    /// cannot be encoded exactly; the caller can still draw individual dots.
+    pub fn new(offset: u32, height: u32, side: u32, cells: &[(u8, u32)]) -> Option<Self> {
+        let base = cells.iter().map(|&(_, width)| width).min()?;
+        if cells.len() > Self::CAPACITY
+            || !(2..=255).contains(&base)
+            || !(4..=255).contains(&height)
+            || !(1..=base / 2).contains(&side)
+            || side > height / 4
+        {
+            return None;
+        }
+        let mut words = [0, 0, base | (height << 16) | (side << 24)];
+        let mut width = 0;
+        for (i, &(pattern, cell_width)) in cells.iter().enumerate() {
+            // Adjacent snapped widths differ by at most one device pixel.
+            if cell_width > base + 1 {
+                return None;
+            }
+            words[i / 4] |= u32::from(pattern) << (8 * (i % 4));
+            words[2] |= (cell_width - base) << (8 + i);
+            width += cell_width;
+        }
+        Some(Self {
+            bounds: Bounds::new(
+                point(ScaledPixels(offset as f32), ScaledPixels(0.0)),
+                Size::new(ScaledPixels(width as f32), ScaledPixels(height as f32)),
+            ),
+            words,
+        })
+    }
+}
+
 #[derive(Default, Debug, Copy, Clone)]
 #[repr(C)]
 #[expect(missing_docs)]
@@ -1235,6 +1332,8 @@ pub struct Quad {
     pub corner_radii: Corners<ScaledPixels>,
     pub border_widths: Edges<ScaledPixels>,
     pub corner_shape: u32,
+    // Original ABI padding: two groups of four dot masks and one metric word
+    // (base width, wide-column bits, height, dot side). Zero for ordinary quads.
     pub pad: [u32; 3],
 }
 

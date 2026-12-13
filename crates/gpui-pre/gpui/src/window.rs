@@ -3304,9 +3304,9 @@ impl Window {
             .render_to_image(&self.rendered_frame.scene)
     }
 
-    /// Borrows the most recently rendered frame's scene, so benchmarks can validate their
+    /// Borrows the most recently rendered frame's scene, so tests and benchmarks can validate their
     /// output and report batch counts without cloning it.
-    #[cfg(feature = "bench-support")]
+    #[cfg(any(feature = "test-support", feature = "bench-support"))]
     pub fn rendered_scene(&self) -> &Scene {
         &self.rendered_frame.scene
     }
@@ -5648,6 +5648,23 @@ impl Window {
     #[inline]
     pub(crate) fn glyph_dilation_for_color(&self, color: Hsla) -> u8 {
         self.text_system().glyph_dilation_for_color(color)
+    }
+
+    // OxideTerm modification: braille strips need no atlas or font resources.
+    /// Replay a pixel-aligned run using the current transform, clip and foreground.
+    pub fn paint_braille_batch(
+        &mut self,
+        origin: Point<Pixels>,
+        strips: Arc<[crate::BrailleStrip]>,
+        color: Hsla,
+    ) {
+        self.invalidator.debug_assert_paint();
+        let origin = origin.map(|p| ScaledPixels(round_to_device_pixel(p.0, self.scale_factor())));
+        let mask = self.snapped_content_mask();
+        let color = color.opacity(self.element_opacity());
+        self.next_frame
+            .scene
+            .insert_braille_batch(strips, origin, mask, color);
     }
 
     /// Resolves a monochrome glyph to an atlas tile and stores bounds relative to a batch origin.

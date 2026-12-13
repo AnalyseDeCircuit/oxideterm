@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use gpui::{
     App, Bounds, Corners, DecorationRun, Hsla, PathBuilder, Pixels, Point, Rgba, SharedString,
     TextAlign, TextRun, Window, fill, point, px, rgb, rgba, size,
@@ -7,7 +9,8 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use super::cell_drawing::{
-    CellDrawing, draw_cell_with_stroke, is_cell_drawing, is_horizontally_coalesceable,
+    CachedCell, CellDrawing, braille_dot_side, draw_grid_cell, is_braille, is_cell_drawing,
+    is_horizontally_coalesceable,
 };
 use crate::element::{
     BatchedTextRun, CustomUnderline, TerminalCommandMarkOverlay, TerminalCursor,
@@ -61,11 +64,23 @@ pub(crate) fn paint_terminal_row_rect(
     );
 }
 
-fn pixel_snap_bounds(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
-    Bounds::from_corners(
-        window.pixel_snap_point(bounds.origin),
-        window.pixel_snap_point(point(bounds.right(), bounds.bottom())),
-    )
+fn grid_span_bounds(
+    origin: Point<Pixels>,
+    metrics: &TerminalMetrics,
+    row: usize,
+    col: usize,
+    cells: usize,
+    window: &Window,
+) -> Bounds<Pixels> {
+    // Adding a span to a rounded float can shift the shared edge across a half pixel.
+    let corner = |x: usize, y: usize| {
+        let offset = point(
+            metrics.cell_width * x as f32,
+            metrics.line_height * y as f32,
+        );
+        window.pixel_snap_point(origin + offset)
+    };
+    Bounds::from_corners(corner(col, row), corner(col + cells, row + 1))
 }
 
 fn device_aligned_stroke(logical_px: f32, scale_factor: f32) -> Pixels {
@@ -112,22 +127,7 @@ fn paint_terminal_rect_at(
     metrics: &TerminalMetrics,
     window: &mut Window,
 ) {
-    // Snap all cell background edges consistently so normal quads and Powerline
-    // cutouts meet on the same device pixels without fractional seams.
-    let bounds = pixel_snap_bounds(
-        Bounds::new(
-            origin
-                + point(
-                    px(col as f32 * metrics.cell_width_f32()),
-                    px(row as f32 * metrics.line_height_f32()),
-                ),
-            size(
-                px(cells as f32 * metrics.cell_width_f32()),
-                metrics.line_height,
-            ),
-        ),
-        window,
-    );
+    let bounds = grid_span_bounds(origin, metrics, row, col, cells, window);
     if let Some(ch) = powerline_cutout {
         if let Some(path) = powerline_background_path(ch, bounds) {
             window.paint_path(path, color);
@@ -160,15 +160,11 @@ pub(crate) fn paint_terminal_underline(
         (f32::from(metrics.font_size) / 14.0).clamp(1.0, 2.0),
         window.scale_factor(),
     );
-    let y =
-        px(rect.row as f32 * metrics.line_height_f32()) + underline_top_offset(metrics, thickness);
-    let bounds = pixel_snap_bounds(
-        Bounds::new(
-            origin + point(px(rect.col as f32 * metrics.cell_width_f32()), y),
-            size(px(rect.cells as f32 * metrics.cell_width_f32()), thickness),
-        ),
-        window,
+    let mut bounds = grid_span_bounds(origin, metrics, rect.row, rect.col, rect.cells, window);
+    bounds.origin.y = window.pixel_snap(
+        origin.y + metrics.line_height * rect.row as f32 + underline_top_offset(metrics, thickness),
     );
+    bounds.size.height = thickness;
     window.paint_quad(fill(bounds, rect.color));
 }
 
@@ -178,20 +174,7 @@ pub(crate) fn paint_terminal_outline(
     metrics: &TerminalMetrics,
     window: &mut Window,
 ) {
-    let bounds = pixel_snap_bounds(
-        Bounds::new(
-            origin
-                + point(
-                    px(rect.col as f32 * metrics.cell_width_f32()),
-                    px(rect.row as f32 * metrics.line_height_f32()),
-                ),
-            size(
-                px(rect.cells as f32 * metrics.cell_width_f32()),
-                metrics.line_height,
-            ),
-        ),
-        window,
-    );
+    let bounds = grid_span_bounds(origin, metrics, rect.row, rect.col, rect.cells, window);
     let stroke = device_aligned_stroke(1.0, window.scale_factor());
     paint_cell_outline(bounds, stroke, rect.color, window);
 }
@@ -958,20 +941,18 @@ fn paint_custom_underline(
     window: &mut Window,
 ) {
     let scale = window.scale_factor();
-    let raw_left = origin.x + metrics.cell_width * run.col as f32;
-    let raw_right = origin.x + metrics.cell_width * (run.col + run.cells) as f32;
+    let bounds = grid_span_bounds(origin, metrics, run.row, run.col, run.cells, window);
     let row_top = origin.y + metrics.line_height * run.row as f32;
-    let row_bottom = row_top + metrics.line_height;
 
-    let x0 = (raw_left.as_f32() * scale).round();
-    let x1 = (raw_right.as_f32() * scale).round();
+    let x0 = (bounds.left().as_f32() * scale).round();
+    let x1 = (bounds.right().as_f32() * scale).round();
     if x1 <= x0 {
         return;
     }
 
     let stroke = scale.round().max(1.0);
-    let bottom_px = (row_bottom.as_f32() * scale).round();
-    let top_px = (row_top.as_f32() * scale).round();
+    let bottom_px = (bounds.bottom().as_f32() * scale).round();
+    let top_px = (bounds.top().as_f32() * scale).round();
     // Place the underline slightly below the font baseline while keeping double lines inside the row.
     let baseline_px = ((row_top + metrics.primary_ascent).as_f32() * scale).round();
     let base_y = (baseline_px + stroke * 1.5).round();
@@ -1020,22 +1001,114 @@ fn paint_custom_underline(
     }
 }
 
+#[derive(Default)]
+pub(super) struct BrailleRunCache(std::sync::Mutex<Option<PreparedBraille>>);
+
+struct PreparedBraille {
+    grid_x: Pixels,
+    advance: Pixels,
+    height: u32,
+    scale: f32,
+    batch: Arc<[gpui::BrailleStrip]>,
+}
+
+impl BrailleRunCache {
+    pub(super) fn for_text(text: &str, cells: usize) -> Option<Box<Self>> {
+        // The enclosing run cache is reused only for identical text and starting
+        // column. Allocate nothing for ordinary text or purely sparse dot runs.
+        if !text.starts_with(is_braille) || text.len() != cells * '\u{2800}'.len_utf8() {
+            return None;
+        }
+        let mut dense = false;
+        for ch in text.chars() {
+            if !is_braille(ch) {
+                return None;
+            }
+            dense |= (ch as u8).count_ones() >= 4;
+        }
+        dense.then(Box::default)
+    }
+
+    fn paint(
+        &self,
+        run: &TerminalPaintRun<'_>,
+        origin: Point<Pixels>,
+        metrics: &TerminalMetrics,
+        window: &mut Window,
+    ) -> bool {
+        let scale = window.scale_factor();
+        let first = grid_span_bounds(origin, metrics, run.row, run.col, 1, window);
+        let height = (first.size.height.as_f32() * scale).round() as u32;
+        let mut prepared = self.0.lock().expect("braille run cache poisoned");
+        // Horizontal snapping depends on the original grid origin, not just
+        // the first snapped edge. Vertical scrolling only changes translation
+        // when the new row has the same physical height.
+        if let Some(previous) = prepared.as_ref()
+            && previous.grid_x == origin.x
+            && previous.advance == metrics.cell_width
+            && previous.height == height
+            && previous.scale == scale
+        {
+            window.paint_braille_batch(first.origin, previous.batch.clone(), run.color);
+            return true;
+        }
+
+        // Snap each edge from the grid origin, not from a rounded strip width.
+        let side = braille_dot_side(metrics.cell_width.as_f32() * scale, height as f32) as u32;
+        const CAPACITY: usize = gpui::BrailleStrip::CAPACITY;
+        let mut strips = Vec::with_capacity(run.cells.div_ceil(CAPACITY));
+        let mut cells = [(0u8, 0u32); CAPACITY];
+        let mut left = 0;
+        let mut start = 0;
+        for (offset, ch) in run.text.chars().enumerate() {
+            let edge = origin.x + metrics.cell_width * (run.col + offset + 1) as f32;
+            let right = ((window.pixel_snap(edge) - first.left()).as_f32() * scale).round() as u32;
+            let lane = offset % CAPACITY;
+            cells[lane] = (ch as u8, right - left);
+            left = right;
+            if lane + 1 == CAPACITY || offset + 1 == run.cells {
+                let group = &cells[..=lane];
+                if group.iter().any(|&(bits, _)| bits != 0) {
+                    let Some(strip) = gpui::BrailleStrip::new(start, height, side, group) else {
+                        return false;
+                    };
+                    strips.push(strip);
+                }
+                start = right;
+            }
+        }
+        let batch: Arc<[gpui::BrailleStrip]> = strips.into();
+        window.paint_braille_batch(first.origin, batch.clone(), run.color);
+        *prepared = Some(PreparedBraille {
+            grid_x: origin.x,
+            advance: metrics.cell_width,
+            height,
+            scale,
+            batch,
+        });
+        true
+    }
+}
+
 fn paint_cell_drawing_run(
     run: &TerminalPaintRun<'_>,
     origin: Point<Pixels>,
     metrics: &TerminalMetrics,
     window: &mut Window,
 ) -> bool {
-    if !run.text.starts_with(is_cell_drawing)
-        || run.text.chars().count() != run.cells
-        || !run.text.chars().all(is_cell_drawing)
-    {
+    // Decoration-only passes reuse this run's cache but substitute spaces.
+    if !run.text.starts_with(is_cell_drawing) {
+        return false;
+    }
+    if let Some(cache) = run.cache.and_then(|cache| cache.braille.as_deref()) {
+        if cache.paint(run, origin, metrics, window) {
+            return true;
+        }
+    } else if run.text.chars().count() != run.cells || !run.text.chars().all(is_cell_drawing) {
         return false;
     }
     let scale = window.scale_factor();
-    // Stroke weight is based on the nominal cell width so neighboring cells
-    // with differently rounded edges still join with the same line thickness.
-    let stroke = (metrics.cell_width.as_f32() * scale / 8.0).round().max(1.0);
+    let cell_width = metrics.cell_width;
     let mut chars = run.text.chars().enumerate().peekable();
     while let Some((start_col, ch)) = chars.next() {
         let mut span = 1usize;
@@ -1051,51 +1124,34 @@ fn paint_cell_drawing_run(
         if ch == '\u{2800}' {
             continue;
         }
-        let raw = Bounds::new(
-            origin
-                + point(
-                    metrics.cell_width * (run.col + start_col) as f32,
-                    metrics.line_height * run.row as f32,
-                ),
-            size(metrics.cell_width * span as f32, metrics.line_height),
-        );
-        let bounds = Bounds::from_corners(
-            window.pixel_snap_point(raw.origin),
-            window.pixel_snap_point(point(raw.right(), raw.bottom())),
-        );
+        let bounds = grid_span_bounds(origin, metrics, run.row, run.col + start_col, span, window);
         if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
             continue;
         }
-        draw_cell_with_stroke(ch, bounds, scale, stroke, |drawing| match drawing {
-            CellDrawing::Fill(rect, alpha) => {
-                let mut color = run.color;
-                color.a *= alpha;
-                window.paint_quad(fill(rect, color));
+        // A mixed box-drawing run cannot use the whole-run cache.
+        if is_braille(ch) && (ch as u8).count_ones() >= 4 {
+            let height = (bounds.size.height.as_f32() * scale).round();
+            let width = (bounds.size.width.as_f32() * scale).round() as u32;
+            let side = braille_dot_side(cell_width.as_f32() * scale, height);
+            if let Some(strip) =
+                gpui::BrailleStrip::new(0, height as u32, side as u32, &[(ch as u8, width)])
+            {
+                window.paint_braille_batch(bounds.origin, Arc::from([strip]), run.color);
+                continue;
             }
-            CellDrawing::Line(a, b, width) => {
-                let mut builder = PathBuilder::stroke(width);
-                builder.move_to(a);
-                builder.line_to(b);
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, run.color);
+        }
+        if span > 1 {
+            // Coalesced spans already cost one or two fills and have arbitrary widths.
+            draw_grid_cell(ch, bounds, scale, cell_width, |drawing| {
+                if let CellDrawing::Fill(rect, alpha) = drawing {
+                    let mut color = run.color;
+                    color.a *= alpha;
+                    window.paint_quad(fill(rect, color));
                 }
-            }
-            CellDrawing::RoundedCorner([v_edge, start, c1, c2, end, h_edge], width) => {
-                let mut builder = PathBuilder::stroke(width);
-                builder.move_to(v_edge);
-                if start != v_edge {
-                    builder.line_to(start);
-                }
-                // GPUI `cubic_bezier_to` takes `(to, control_a, control_b)`.
-                builder.cubic_bezier_to(end, c1, c2);
-                if h_edge != end {
-                    builder.line_to(h_edge);
-                }
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, run.color);
-                }
-            }
-        });
+            });
+        } else {
+            CachedCell::get(ch, bounds, scale, cell_width).paint(bounds, run.color, window);
+        }
     }
     true
 }
@@ -1368,21 +1424,9 @@ pub(crate) fn paint_cursor(
     cursor_color: u32,
     window: &mut Window,
 ) {
-    let cell_width = metrics.cell_width_f32();
-    let line_height = metrics.line_height_f32();
     let scale = window.scale_factor();
     let color: gpui::Hsla = rgb(cursor_color).into();
-    let cell_bounds = pixel_snap_bounds(
-        Bounds::new(
-            origin
-                + point(
-                    px(cursor.col as f32 * cell_width),
-                    px(cursor.row as f32 * line_height),
-                ),
-            size(metrics.cell_width, metrics.line_height),
-        ),
-        window,
-    );
+    let cell_bounds = grid_span_bounds(origin, metrics, cursor.row, cursor.col, 1, window);
     match cursor.shape {
         TerminalCursorShape::Block | TerminalCursorShape::Hidden => {}
         TerminalCursorShape::Underline => {

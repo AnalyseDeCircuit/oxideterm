@@ -648,6 +648,34 @@ fn vs_quad(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index) insta
     return out;
 }
 
+// OxideTerm modification: eight 2x4 masks share a quad. Prefix popcounts
+// recover the exact snapped edges, including alternating fractional widths.
+fn braille_edge(lane: u32, base: u32, wide: u32) -> u32 {
+    return lane * base + countOneBits(wide & ((1u << lane) - 1u));
+}
+
+fn braille_coverage(quad: Quad, position: vec2<f32>) -> f32 {
+    let metrics = quad.pad[2];
+    let base = metrics & 255u;
+    let wide = (metrics >> 8u) & 255u;
+    let height = (metrics >> 16u) & 255u;
+    let side = metrics >> 24u;
+    let p = vec2<u32>((position - quad.bounds.origin) * (f32(height) / quad.bounds.size.y));
+    var lane = select(0u, 4u, p.x >= braille_edge(4u, base, wide));
+    lane += select(0u, 2u, p.x >= braille_edge(lane + 2u, base, wide));
+    lane += select(0u, 1u, p.x >= braille_edge(lane + 1u, base, wide));
+    let x = p.x - braille_edge(lane, base, wide);
+    let width = base + ((wide >> lane) & 1u);
+    let col = select(0u, 1u, 2u * x + 1u >= width);
+    let row = (4u * p.y + 2u) / height;
+    let bit = select(row + 3u * col, 6u + col, row == 3u);
+    let word = select(quad.pad[0], quad.pad[1], lane >= 4u);
+    let ink = (word >> (8u * (lane & 3u) + bit)) & 1u;
+    let left = ((2u * col + 1u) * width + 2u - 2u * side) / 4u;
+    let top = ((2u * row + 1u) * height + 4u - 4u * side) / 8u;
+    return select(0.0, f32(ink), x - left < side && p.y - top < side);
+}
+
 @fragment
 fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     // Alpha clip first, since we don't have `clip_distance`.
@@ -656,6 +684,9 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
     }
 
     let quad = load_quad(input.quad_id);
+    if (quad.pad[2] != 0u) {
+        return blend_color(input.background_solid, braille_coverage(quad, input.position.xy));
+    }
 
     let background_color = gradient_color(quad.background, input.position.xy, quad.bounds,
         input.background_solid, input.background_color0, input.background_color1);

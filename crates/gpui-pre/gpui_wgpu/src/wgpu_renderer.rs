@@ -370,7 +370,8 @@ impl From<&Quad> for GpuQuad {
             corner_radii: (&quad.corner_radii).into(),
             border_widths: (&quad.border_widths).into(),
             corner_shape: quad.corner_shape,
-            pad: [0; 3],
+            // OxideTerm modification: the last three words carry the braille strip.
+            pad: quad.pad,
         }
     }
 }
@@ -4646,7 +4647,7 @@ mod upstream_tests {
                 left: 33.0.into(),
             },
             corner_shape: 1,
-            pad: [0; 3],
+            pad: [0xff00_01ff, 0x3fc0_0402, 0x020d_b50b],
         };
 
         let encoded = GpuQuad::from(&quad);
@@ -4696,9 +4697,9 @@ mod upstream_tests {
                 32.0_f32.to_bits(),
                 33.0_f32.to_bits(),
                 1,
-                0,
-                0,
-                0,
+                0xff00_01ff,
+                0x3fc0_0402,
+                0x020d_b50b,
             ]
         );
     }

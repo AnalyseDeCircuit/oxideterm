@@ -2617,6 +2617,50 @@ pub struct SurfaceBounds {
 mod tests {
     use super::*;
 
+    // OxideTerm modification: check the compiled fragment shader, not a CPU decoder.
+    #[test]
+    fn braille_strips_preserve_all_unicode_patterns_across_unequal_widths() {
+        let mut renderer = MetalRenderer::new_headless(Default::default()).unwrap();
+        renderer.opaque = false;
+        let mut scene = Scene::default();
+        let origin = point(ScaledPixels(0.0), ScaledPixels(0.0));
+        let mask = ContentMask {
+            bounds: Bounds::new(origin, size(ScaledPixels(60.0), ScaledPixels(512.0))),
+        };
+        // Each row has four 7+8 pixel pairs. Reverse the bit order so both
+        // halves of each packed word exercise all dot positions.
+        for row in 0..32u8 {
+            let cells: [_; 8] = std::array::from_fn(|column| {
+                let bits = (row * 8 + column as u8).reverse_bits();
+                (bits, 7 + column as u32 % 2)
+            });
+            let strip = gpui::BrailleStrip::new(0, 16, 2, &cells).unwrap();
+            scene.insert_braille_batch(
+                Arc::from([strip]),
+                point(ScaledPixels(0.0), ScaledPixels(f32::from(row) * 16.0)),
+                mask,
+                gpui::white(),
+            );
+        }
+        scene.finish();
+        let image = renderer
+            .render_scene_to_image(&scene, size(DevicePixels(60), DevicePixels(512)))
+            .unwrap();
+        for (x, y, pixel) in image.enumerate_pixels() {
+            let odd = x % 15 >= 7;
+            let column = x / 15 * 2 + u32::from(odd);
+            let bits = ((y / 16 * 8 + column) as u8).reverse_bits();
+            let [left, right] = [[1, 8], [2, 16], [4, 32], [64, 128]][(y % 16 / 4) as usize];
+            let dot = match x % 15 {
+                1 | 2 | 8 | 9 => left,
+                4 | 5 | 12 | 13 => right,
+                _ => 0,
+            };
+            let ink = bits & dot != 0 && matches!(y % 4, 1 | 2);
+            assert_eq!(pixel.0[3], if ink { 255 } else { 0 }, "at {x},{y}");
+        }
+    }
+
     #[test]
     fn dark_glyph_edge_enhancement_changes_only_opted_in_partial_coverage() {
         use gpui::{
