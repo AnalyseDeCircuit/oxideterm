@@ -4899,7 +4899,7 @@ mod upstream_tests {
         scene.finish();
         // Public scenes cannot opt into retention. Initialize the target and uniforms
         // normally, then exercise the same retained encoder with a stable paint ID.
-        renderer.render(&scene, size)?;
+        renderer.render(&scene, size, false)?;
         let view = renderer.render_target.as_ref().unwrap().view.clone();
         let mut draw = |x| -> anyhow::Result<_> {
             renderer.core.atlas.before_frame();

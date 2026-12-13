@@ -196,6 +196,10 @@ version = "=0.3.16"
 default-features = false
 package = "gpui-pre"
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.gpui_util]
+version = "=0.3.16"
+package = "gpui-pre-util"
+
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies.smallvec]
 version = "1.6"
 features = [
