@@ -144,9 +144,8 @@ impl Render for DetachedTabWindow {
                 )
             })
         } else {
-            // GPUI draws a newly opened window synchronously. Wait one frame
-            // before reading Workspace so creation never re-enters the source
-            // Workspace update that opened this detached window.
+            // GPUI draws before the open task returns a handle. Wait for the
+            // workspace to commit the mount before reading detached content.
             div().size_full().bg(rgb(0x0b0d12)).into_any_element()
         };
 

@@ -365,6 +365,7 @@ mod terminal_search_tests {
                 workspace.detach_tab_to_window(TabId(100), None, window, cx);
             });
         });
+        cx.run_until_parked();
         let detached = workspace.read_with(cx, |workspace, cx| {
             workspace
                 .tab_host

@@ -318,7 +318,7 @@ impl ConnectionFormView {
             && !duplicate_mode
             && !edit_properties_mode
             && !drill_down_mode
-            && form.transport == NewConnectionTransport::Container;
+            && crate::form_state::is_container_transport(form.transport);
         let telnet_mode = !prompt_mode
             && !duplicate_mode
             && !edit_properties_mode
@@ -881,6 +881,9 @@ impl ConnectionFormView {
                                             }
                                         })
                                         .when(container_mode, |content| {
+                                            #[cfg(target_family = "wasm")]
+                                            { content }
+                                            #[cfg(not(target_family = "wasm"))]
                                             content.child(self.render_container_form_branch(
                                                 form.active_drawer,
                                                 studio_layout,

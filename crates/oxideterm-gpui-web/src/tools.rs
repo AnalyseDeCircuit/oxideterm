@@ -453,7 +453,7 @@ impl Workspace {
     fn target(&self) -> Option<QuickCommandTargetContext> {
         self.target_context(self.active_session()?)
     }
-    fn target_context(
+    pub(crate) fn target_context(
         &self,
         id: oxideterm_workspace::TerminalSessionId,
     ) -> Option<QuickCommandTargetContext> {

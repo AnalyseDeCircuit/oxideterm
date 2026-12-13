@@ -128,14 +128,6 @@ pub fn text_input_anchor_probe(
     }
 }
 
-impl IntoElement for TextInputAnchorProbe {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for TextInputAnchorProbe {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -801,14 +793,6 @@ impl TextInputOverlayValue {
             bounds.size.width,
             px(self.caret_width),
         )
-    }
-}
-
-impl IntoElement for TextInputOverlayValue {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
     }
 }
 

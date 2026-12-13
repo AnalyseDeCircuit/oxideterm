@@ -183,6 +183,7 @@ impl ConnectionFormView {
                 LucideIcon::AppWindow,
                 self.i18n.t("modals.new_connection.transport_wsl_graphics"),
             ),
+            #[cfg(not(target_family = "wasm"))]
             NewConnectionTransport::Container => (
                 LucideIcon::Package,
                 self.i18n.t("modals.new_connection.transport_container"),
@@ -277,6 +278,7 @@ impl ConnectionFormView {
         let mut should_refresh_ports = false;
         #[cfg(not(target_family = "wasm"))]
         let mut should_refresh_ble_adapters = false;
+        #[cfg(not(target_family = "wasm"))]
         let mut should_refresh_container_engines = false;
         self.update_connection_form_state(cx, |state| {
             if let Some(form) = state.form.as_mut() {
@@ -323,6 +325,7 @@ impl ConnectionFormView {
                     form.ble.inspect_error = None;
                     form.ble.selected_service_uuid = None;
                 }
+                #[cfg(not(target_family = "wasm"))]
                 if transport != NewConnectionTransport::Container {
                     form.container.generation += 1;
                     form.container.engines_generation += 1;
@@ -360,10 +363,10 @@ impl ConnectionFormView {
                     should_refresh_ble_adapters = transport == NewConnectionTransport::Ble
                         && form.ble.adapters.is_empty()
                         && !form.ble.adapters_loading;
+                    should_refresh_container_engines = transport == NewConnectionTransport::Container
+                        && form.container.engines.is_empty()
+                        && !form.container.engines_loading;
                 }
-                should_refresh_container_engines = transport == NewConnectionTransport::Container
-                    && form.container.engines.is_empty()
-                    && !form.container.engines_loading;
             }
         });
         self.close_new_connection_select(cx);
@@ -374,6 +377,7 @@ impl ConnectionFormView {
         if should_refresh_ble_adapters {
             self.refresh_ble_adapters(cx);
         }
+        #[cfg(not(target_family = "wasm"))]
         if should_refresh_container_engines {
             // Initial entry resets the selection and chains into the first
             // engine's container list.
@@ -436,6 +440,7 @@ impl ConnectionFormView {
                     NewConnectionTransport::Serial,
                     NewConnectionField::SerialPortPath,
                 ),
+                #[cfg(not(target_family = "wasm"))]
                 ProtocolEntry::BuiltIn(
                     NewConnectionTransport::Container,
                     NewConnectionField::ContainerShell,

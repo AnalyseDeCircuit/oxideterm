@@ -692,14 +692,6 @@ struct NativeAuditInput {
     input: AuditInput,
 }
 
-impl IntoElement for NativeAuditInput {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for NativeAuditInput {
     type RequestLayoutState = ();
     type PrepaintState = ();

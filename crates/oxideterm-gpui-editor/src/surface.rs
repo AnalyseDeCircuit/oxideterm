@@ -141,14 +141,6 @@ impl EditorBoundsProbe {
     }
 }
 
-impl IntoElement for EditorBoundsProbe {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for EditorBoundsProbe {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -2665,7 +2657,7 @@ mod tests {
             .set(Arc::new(gpui::LineLayout {
                 runs: vec![gpui::ShapedRun {
                     font_id: gpui::FontId(0),
-                    glyphs: Vec::with_capacity(
+                    glyphs: gpui::ShapedGlyphs::with_capacity(
                         HighlightChunkCache::BYTE_BUDGET / std::mem::size_of::<gpui::ShapedGlyph>()
                             + 1,
                     ),

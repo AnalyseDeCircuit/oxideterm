@@ -65,14 +65,6 @@ pub fn inline_presence(
     }
 }
 
-impl IntoElement for InlinePresence {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for InlinePresence {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -284,14 +276,6 @@ pub fn status_crossfade(
         text: text.into(),
         render_label: Some(Box::new(render_label)),
         rendered: None,
-    }
-}
-
-impl IntoElement for StatusCrossfade {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

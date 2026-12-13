@@ -1,15 +1,12 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    collections::BTreeMap,
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{collections::BTreeMap, fs, path::Path};
 
 use encoding_rs::Encoding;
-use url::Url;
 use zeroize::Zeroizing;
+#[cfg(not(target_family = "wasm"))]
+use {std::path::PathBuf, url::Url};
 
 use crate::{
     DEFAULT_RDP_PORT, DEFAULT_SSH_PORT, DEFAULT_TELNET_PORT, NativeConnectionLaunch,
@@ -23,6 +20,7 @@ pub fn is_xshell_launch_path(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("xsh") || ext.eq_ignore_ascii_case("xrdp"))
 }
 
+#[cfg(not(target_family = "wasm"))]
 /// Converts a `file://` URL pointing to a `.xsh` / `.xrdp` session file into a local path.
 pub fn file_url_to_xshell_path(raw_url: &str) -> Option<PathBuf> {
     let url = Url::parse(raw_url.trim()).ok()?;

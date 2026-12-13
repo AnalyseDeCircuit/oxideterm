@@ -53,7 +53,7 @@ fn open_workspace(
                 .expect("bundled workspace fonts");
             // Hosts serving CJK fonts can fetch their own licensed subset asynchronously,
             // register the bytes here via add_fonts, then refresh the window. Demo stays offline.
-            cx.open_window(
+            let opening = cx.open_window(
                 WindowOptions {
                     kind: WindowKind::Normal,
                     ..Default::default()
@@ -69,7 +69,10 @@ fn open_workspace(
                         })
                     })
                 },
-            )
-            .expect("browser workspace");
+            );
+            cx.spawn(async move |_| {
+                opening.await.expect("browser workspace");
+            })
+            .detach();
         });
 }

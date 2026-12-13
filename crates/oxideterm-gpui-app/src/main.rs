@@ -187,6 +187,7 @@ fn main() {
             }
         }
         if cx.windows().is_empty()
+            && !cx.has_global::<OpeningPrimaryWindow>()
             && (!launches.is_empty() || !oxide_files.is_empty())
         {
             let initial_launch = (!launches.is_empty()).then(|| launches.remove(0).into());
@@ -195,16 +196,7 @@ fn main() {
                     single_instance::SingleInstanceEvent::OpenOxideFile(oxide_path),
                 );
             }
-            if let Err(error) = open_primary_window(
-                cx,
-                initial_launch,
-                Some(url_event_receiver.clone()),
-                settings,
-            ) {
-                let redacted = oxideterm_audit::redact(&format!("{error:#}"));
-                tracing::error!(error = %redacted.as_str(), "failed to open a window for connection URI");
-                return;
-            }
+            open_primary_window(cx, initial_launch, Some(url_event_receiver.clone()), settings, false);
         }
         for oxide_path in oxide_files {
             let _ = url_event_receiver
@@ -225,15 +217,13 @@ fn main() {
         // macOS keeps the application alive after closing the last window.
         // Reopening from the Dock should create a fresh workspace window
         // instead of leaving the app windowless.
-        if let Err(error) = open_primary_window(
-            cx,
-            None,
-            Some(reopen_single_instance_rx.clone()),
-            SettingsStore::load_default().ok(),
-        ) {
-            tracing::error!(error = %format!("{error:#}"), "OxideTerm could not reopen a native GPUI window");
-            eprintln!(
-                "OxideTerm could not reopen a native GPUI window: {error:#}\n{GRAPHICS_STARTUP_RETRY_HINT}"
+        if !cx.has_global::<OpeningPrimaryWindow>() {
+            open_primary_window(
+                cx,
+                None,
+                Some(reopen_single_instance_rx.clone()),
+                SettingsStore::load_default().ok(),
+                false,
             );
         }
     });
@@ -249,7 +239,9 @@ fn main() {
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
         }
         app_icon::install_startup_app_icon(startup_settings.appearance.app_icon);
-        if let Err(error) = bundled_fonts::load_ui_startup_fonts(&startup_settings, &cx.text_system()) {
+        if let Err(error) =
+            bundled_fonts::load_ui_startup_fonts(&startup_settings, &cx.text_system())
+        {
             tracing::warn!(
                 error = %format!("{error:#}"),
                 "failed to load selected bundled terminal font; falling back to system fonts"
@@ -264,26 +256,13 @@ fn main() {
         cx.set_menus(platform::app_menus(&startup_settings));
         drop(startup_settings);
 
-        let workspace_opened = match open_primary_window(
+        open_primary_window(
             cx,
             native_connection_launch,
             Some(single_instance_rx),
             startup_settings_store,
-        ) {
-            Ok(workspace_opened) => workspace_opened,
-            Err(err) => {
-                tracing::error!(error = %format!("{err:#}"), "OxideTerm could not open a native GPUI window");
-                eprintln!(
-                    "OxideTerm could not open a native GPUI window: {err:#}\n{GRAPHICS_STARTUP_RETRY_HINT}"
-                );
-                cx.quit();
-                return;
-            }
-        };
-
-        if workspace_opened && let Err(error) = confirm_update_after_initial_workspace() {
-            tracing::warn!(error = %error, "failed to confirm the applied update");
-        }
+            true,
+        );
     });
 }
 
@@ -317,11 +296,11 @@ fn open_main_workspace_window(
     single_instance_rx: Option<single_instance::SingleInstanceReceiver>,
     window_ui: WindowUiState,
     settings_store: Option<SettingsStore>,
-) -> anyhow::Result<()> {
+) -> gpui::Task<anyhow::Result<()>> {
     let window_bounds = initial_window_bounds(cx, &window_ui);
-    cx.open_window(
+    let opening = cx.open_window(
         platform::workspace_window_options_with_bounds(window_bounds),
-        |window, cx| {
+        move |window, cx| {
             let desktop_presence_rx = match oxideterm_desktop_presence::install_for_window(
                 window,
                 cx,
@@ -368,8 +347,8 @@ fn open_main_workspace_window(
             );
             cx.new(|cx| WorkspaceWindowShell::new(session, window, cx))
         },
-    )
-    .map(|_| ())
+    );
+    cx.spawn(async move |_| opening.await.map(|_| ()))
 }
 
 // A failed early read still permits bootstrap. Only a successfully loaded
@@ -382,12 +361,51 @@ fn launch_settings(
         .unwrap_or_default()
 }
 
+// URL and Dock events can arrive before GPUI has inserted the first window.
+// Keep routing subsequent launches through the single-instance queue.
+struct OpeningPrimaryWindow;
+impl gpui::Global for OpeningPrimaryWindow {}
+
 fn open_primary_window(
+    cx: &mut App,
+    launch: Option<oxideterm_ssh_launch::NativeConnectionHandoff>,
+    receiver: Option<single_instance::SingleInstanceReceiver>,
+    store: Option<SettingsStore>,
+    initial: bool,
+) {
+    cx.set_global(OpeningPrimaryWindow);
+    let pending = begin_primary_window(cx, launch, receiver, store);
+    cx.spawn(async move |cx| {
+        let result = match pending {
+            Ok((opening, workspace)) => opening.await.map(|()| workspace),
+            Err(error) => Err(error),
+        };
+        cx.update(|cx| {
+            cx.remove_global::<OpeningPrimaryWindow>();
+            match result {
+                Ok(true) if initial => {
+                    if let Err(error) = confirm_update_after_initial_workspace() {
+                        tracing::warn!(error = %error, "failed to confirm the applied update");
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let redacted = oxideterm_audit::redact(&format!("{error:#}"));
+                    tracing::error!(error = %redacted.as_str(), "OxideTerm could not open a native GPUI window");
+                    eprintln!("OxideTerm could not open a native GPUI window: {}\n{GRAPHICS_STARTUP_RETRY_HINT}", redacted.as_str());
+                    if initial { cx.quit(); }
+                }
+            }
+        });
+    }).detach();
+}
+
+fn begin_primary_window(
     cx: &mut App,
     native_connection_launch: Option<oxideterm_ssh_launch::NativeConnectionHandoff>,
     single_instance_rx: Option<single_instance::SingleInstanceReceiver>,
     store: Option<SettingsStore>,
-) -> anyhow::Result<bool> {
+) -> anyhow::Result<(gpui::Task<anyhow::Result<()>>, bool)> {
     let settings = launch_settings(store.as_ref());
     #[cfg(target_os = "windows")]
     let desktop_presence_menu = desktop_presence_menu(&I18n::new(workspace::locale_from_settings(
@@ -397,7 +415,7 @@ fn open_primary_window(
     let desktop_presence_menu = oxideterm_desktop_presence::DesktopPresenceMenu::default();
     let portable_status = oxideterm_portable_runtime::portable_status_snapshot()?;
     if portable_bootstrap::portable_startup_requires_bootstrap(portable_status.status) {
-        portable_bootstrap::open_portable_bootstrap_window(
+        let opening = portable_bootstrap::open_portable_bootstrap_window(
             cx,
             portable_status,
             settings.into_owned(),
@@ -405,12 +423,12 @@ fn open_primary_window(
             desktop_presence_menu,
             single_instance_rx,
         )?;
-        return Ok(false);
+        return Ok((opening, false));
     }
     if !portable_status.is_portable {
         let vault_status = oxideterm_secret_store::vault::status_snapshot();
         if portable_bootstrap::vault_startup_requires_bootstrap(vault_status.bootstrap_status) {
-            portable_bootstrap::open_vault_bootstrap_window(
+            let opening = portable_bootstrap::open_vault_bootstrap_window(
                 cx,
                 vault_status,
                 settings.into_owned(),
@@ -418,21 +436,21 @@ fn open_primary_window(
                 desktop_presence_menu,
                 single_instance_rx,
             )?;
-            return Ok(false);
+            return Ok((opening, false));
         }
     }
 
     let window_ui = settings.window_ui.clone();
     drop(settings);
-    open_main_workspace_window(
+    let opening = open_main_workspace_window(
         cx,
         native_connection_launch,
         desktop_presence_menu,
         single_instance_rx,
         window_ui,
         store,
-    )?;
-    Ok(true)
+    );
+    Ok((opening, true))
 }
 
 struct NativeLaunchArgs {

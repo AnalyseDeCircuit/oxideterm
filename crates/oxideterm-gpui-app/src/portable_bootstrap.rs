@@ -105,7 +105,7 @@ pub(crate) fn open_portable_bootstrap_window(
     native_connection_launch: Option<oxideterm_ssh_launch::NativeConnectionHandoff>,
     desktop_presence_menu: oxideterm_desktop_presence::DesktopPresenceMenu,
     single_instance_rx: Option<SingleInstanceReceiver>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Task<anyhow::Result<()>>> {
     let action = match status.status {
         PortableBootstrapStatus::NeedsSetup => BootstrapAction::CreatePortable,
         PortableBootstrapStatus::Locked => BootstrapAction::UnlockPortable,
@@ -133,7 +133,7 @@ pub(crate) fn open_vault_bootstrap_window(
     native_connection_launch: Option<oxideterm_ssh_launch::NativeConnectionHandoff>,
     desktop_presence_menu: oxideterm_desktop_presence::DesktopPresenceMenu,
     single_instance_rx: Option<SingleInstanceReceiver>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Task<anyhow::Result<()>>> {
     let action = match status.bootstrap_status {
         VaultBootstrapStatus::NeedsPasswordSetup => BootstrapAction::CreateVault,
         VaultBootstrapStatus::Locked => BootstrapAction::UnlockVault,
@@ -159,7 +159,7 @@ fn open_bootstrap_window(
     native_connection_launch: Option<oxideterm_ssh_launch::NativeConnectionHandoff>,
     desktop_presence_menu: oxideterm_desktop_presence::DesktopPresenceMenu,
     single_instance_rx: Option<SingleInstanceReceiver>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Task<anyhow::Result<()>>> {
     let window_ui = settings.window_ui.clone();
     let bounds = crate::default_window_bounds(cx);
     let mut options = crate::platform::window_options(bounds);
@@ -173,7 +173,7 @@ fn open_bootstrap_window(
         titlebar.traffic_light_position = None;
     }
 
-    cx.open_window(options, |window, cx| {
+    let opening = cx.open_window(options, move |window, cx| {
         cx.new(|cx| {
             BootstrapWindow::new(
                 action,
@@ -189,8 +189,8 @@ fn open_bootstrap_window(
                 cx,
             )
         })
-    })
-    .map(|_| ())
+    });
+    Ok(cx.spawn(async move |_| opening.await.map(|_| ())))
 }
 
 impl BootstrapWindow {
@@ -390,7 +390,7 @@ impl BootstrapWindow {
                 cx.notify();
                 return;
             };
-            match crate::open_main_workspace_window(
+            let opening = crate::open_main_workspace_window(
                 cx,
                 launch.native_connection_launch,
                 launch.desktop_presence_menu,
@@ -398,21 +398,29 @@ impl BootstrapWindow {
                 launch.window_ui,
                 // Bootstrap may have changed the active store or unlocked the vault.
                 None,
-            ) {
-                Ok(()) => {
-                    #[cfg(target_os = "windows")]
-                    if let Err(error) = crate::confirm_update_after_initial_workspace() {
-                        eprintln!("failed to confirm the applied Windows update: {error}");
-                    }
-                    window.remove_window();
-                }
-                Err(error) => {
-                    // The error contains startup structure only; secret drafts
-                    // were moved and zeroized before workspace construction.
-                    self.error = Some(error.to_string());
-                    cx.notify();
-                }
-            }
+            );
+            let window_handle = window.window_handle();
+            self.action_task = Some(cx.spawn(async move |weak, cx| {
+                let result = opening.await;
+                let _ = cx.update_window(window_handle, |_root, window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.action_task = None;
+                        match result {
+                            Ok(()) => {
+                                if let Err(error) = crate::confirm_update_after_initial_workspace() {
+                                    tracing::warn!(error = %error, "failed to confirm the applied update");
+                                }
+                                window.remove_window();
+                            }
+                            Err(error) => {
+                                this.error = Some(error.to_string());
+                                cx.notify();
+                            }
+                        }
+                    });
+                });
+            }));
+            cx.notify();
             return;
         };
 
@@ -784,14 +792,6 @@ impl Render for BootstrapWindow {
 struct BootstrapInputElement {
     entity: gpui::Entity<BootstrapWindow>,
     focus_handle: FocusHandle,
-}
-
-impl IntoElement for BootstrapInputElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for BootstrapInputElement {

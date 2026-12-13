@@ -471,7 +471,21 @@ mod tests {
             WorkspaceWindowShell::new(ws, window, cx)
         });
         let ws = shell.read_with(cx, |shell, _| shell.session_entity());
-        cx.update(|window, cx| {
+        let browse = |ws: &mut WorkspaceApp, client: &_, cx: &App| {
+            let rows = ws.visible_mcp_terminals(cx);
+            ws.public_mcp
+                .browse_visible_terminals(
+                    client,
+                    &BrowseTerminalsArgs {
+                        query: None,
+                        cursor: None,
+                        limit: None,
+                    },
+                    rows,
+                )
+                .unwrap()
+        };
+        let (client, manual) = cx.update(|window, cx| {
             ws.update(cx, |ws, cx| {
                 let client = ws
                     .public_mcp
@@ -496,21 +510,7 @@ mod tests {
                     load_profile: false,
                     ..Default::default()
                 };
-                let browse = |ws: &mut WorkspaceApp, cx: &App| {
-                    let rows = ws.visible_mcp_terminals(cx);
-                    ws.public_mcp
-                        .browse_visible_terminals(
-                            &client,
-                            &BrowseTerminalsArgs {
-                                query: None,
-                                cursor: None,
-                                limit: None,
-                            },
-                            rows,
-                        )
-                        .unwrap()
-                };
-                let before_cli = browse(ws, cx);
+                let before_cli = browse(ws, &client, cx);
                 let audit =
                     oxideterm_audit::AuditService::start(_dir.join("cli-audit.db")).unwrap();
                 let mut parent = oxideterm_audit::AuditContext::new(
@@ -532,7 +532,7 @@ mod tests {
                         )
                         .unwrap();
                     });
-                    assert_eq!(browse(ws, cx), before_cli);
+                    assert_eq!(browse(ws, &client, cx), before_cli);
                 }
                 let mut manual = Vec::new();
                 for _ in 0..2 {
@@ -552,6 +552,12 @@ mod tests {
                 ws.create_local_terminal_tab_with_owned_session(config, "Twin".into(), window, cx)
                     .unwrap();
                 ws.detach_tab_to_window(manual[1].0, None, window, cx);
+                (client, manual)
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
                 let previous_active = ws.active_tab_id(cx);
                 let rows = ws.visible_mcp_terminals(cx);
                 let page = ws
@@ -660,7 +666,7 @@ mod tests {
                     cx,
                 )
                 .unwrap();
-                let page = browse(ws, cx);
+                let page = browse(ws, &client, cx);
                 let row = page["terminals"]
                     .as_array()
                     .unwrap()

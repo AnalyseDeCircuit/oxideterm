@@ -48,14 +48,6 @@ pub fn sftp_native_video_element(
     }
 }
 
-impl IntoElement for SftpNativeVideoElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for SftpNativeVideoElement {
     type RequestLayoutState = ();
     type PrepaintState = ();

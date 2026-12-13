@@ -15,13 +15,12 @@ use crate::{
     ConnectionFormState,
     form_state::{
         CONNECTION_NOTES_LINE_HEIGHT, CONNECTION_NOTES_MIN_HEIGHT,
-        CONNECTION_NOTES_VERTICAL_PADDING, ConnectionRouteTarget, ContainerFormLaunchMode,
-        NewConnectionField, NewConnectionForm, NewConnectionFormMode, NewConnectionProxyHop,
-        NewConnectionSelect, NewConnectionSubmitAction, NewConnectionTransport,
-        NewConnectionUpstreamProxyAuth, NewConnectionUpstreamProxyPolicy,
-        RemoteDesktopSessionFeature, RemoteDesktopVncPreference, SSH_DEFAULT_PORT_TEXT,
-        SavedConnectionPromptAction, SshAuthFamily, SshAuthTab, SshKeyAuthSource,
-        TELNET_DEFAULT_PORT_TEXT, apply_remote_desktop_vnc_preference,
+        CONNECTION_NOTES_VERTICAL_PADDING, ConnectionRouteTarget, NewConnectionField,
+        NewConnectionForm, NewConnectionFormMode, NewConnectionProxyHop, NewConnectionSelect,
+        NewConnectionSubmitAction, NewConnectionTransport, NewConnectionUpstreamProxyAuth,
+        NewConnectionUpstreamProxyPolicy, RemoteDesktopSessionFeature, RemoteDesktopVncPreference,
+        SSH_DEFAULT_PORT_TEXT, SavedConnectionPromptAction, SshAuthFamily, SshAuthTab,
+        SshKeyAuthSource, TELNET_DEFAULT_PORT_TEXT, apply_remote_desktop_vnc_preference,
         apply_transport_default_port, apply_transport_default_username, auth_family_from_tab,
         auth_tab_from_key_source, backspace_current_connection_field, clear_connection_selection,
         clear_current_connection_field, connection_field_is_selected,
@@ -46,6 +45,8 @@ use crate::form_model::{
     ConnectionTerminalEncoding, ConnectionX11ForwardingMode, MoshIpFamily, MoshPredictionMode,
     SavedUpstreamProxyProtocol, StandaloneSftpTransferMode,
 };
+#[cfg(not(target_family = "wasm"))]
+use crate::form_state::ContainerFormLaunchMode;
 use oxideterm_gpui_settings_view::{
     components::ssh_auth::{ssh_agent_status, ssh_two_factor_hints},
     terminal_backspace_sequence_label, terminal_delete_sequence_label, terminal_encoding_label,
@@ -53,24 +54,29 @@ use oxideterm_gpui_settings_view::{
 use oxideterm_gpui_ui::icons::LucideIcon;
 use oxideterm_gpui_ui::select::BrowserFocusOrigin;
 use oxideterm_gpui_ui::{
-    ButtonTone, CheckboxOptions, SwitchOptions, TextInputView, button,
+    ButtonTone, SwitchOptions, TextInputView, button,
     button::{
-        ActionChipOptions, ActionChipTextTone, ButtonOptions, ButtonRadius, ButtonSize,
-        ButtonVariant, IconButtonOptions, ToolbarButtonOptions, action_chip,
-        action_chip_foreground,
+        ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, IconButtonOptions,
+        ToolbarButtonOptions,
     },
-    checkbox, checkbox_with, form_field,
+    checkbox, form_field,
     modal::{dismissible_dialog_backdrop, popover_backdrop},
-    modal_container, modal_footer, segmented_tab, segmented_tabs,
+    modal_container, modal_footer, segmented_tab,
     select::{
-        SelectAnchorId, select_option, select_option_action, select_option_element,
-        select_overlay_popup_with_max_height,
+        SelectAnchorId, select_option, select_option_action, select_overlay_popup_with_max_height,
     },
     switch_with,
     text_input::{
         TextInputContentAlign, text_caret, text_input_value_segments,
         text_input_value_segments_with_marked_range, text_input_with_viewport_and_content_align,
     },
+};
+#[cfg(not(target_family = "wasm"))]
+use oxideterm_gpui_ui::{
+    CheckboxOptions,
+    button::{ActionChipOptions, ActionChipTextTone, action_chip, action_chip_foreground},
+    checkbox_with, segmented_tabs,
+    select::select_option_element,
 };
 use oxideterm_remote_desktop::{
     RemoteDesktopVncCompression, RemoteDesktopVncImageQuality, RemoteDesktopVncSecurityPolicy,
@@ -595,6 +601,7 @@ impl ConnectionFormView {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     fn copy_macos_xquartz_brew_command(&mut self, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(
             crate::form_model::XQUARTZ_HOMEBREW_COMMAND.to_string(),

@@ -14,7 +14,7 @@ use foldhash::{
 };
 use gpui::{
     App, Bounds, ContentMask, CursorStyle, Element, ElementId, GlobalElementId, Hsla,
-    InspectorElementId, Instant, IntoElement, LayoutId, LineLayout, LinePaintCache, Pixels,
+    InspectorElementId, Instant, LayoutId, LineLayout, LinePaintCache, Pixels,
     SharedString, Style, TextRun, Window, fill, point, px, relative, rgb, rgba, size,
 };
 use oxideterm_terminal_emulator::{
@@ -1070,14 +1070,6 @@ impl<H: 'static> TerminalElement<H> {
     }
 }
 
-impl<H: crate::TerminalCanvasHost> IntoElement for TerminalElement<H> {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
     type RequestLayoutState = ();
     type PrepaintState = Arc<TerminalElementLayout>;
@@ -1168,7 +1160,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             |window| {
                 if self.row_timestamps.is_some() {
                     if !layout.timestamp_runs.is_empty() {
-                        window.paint_layer(viewport_mask_bounds, |window| {
+                        window.paint_layer(|window| {
                             paint_text_runs_in_layer(
                                 &layout.timestamp_runs,
                                 timestamp_origin,
@@ -1307,7 +1299,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     // Establish one viewport-scoped layer for all visible terminal rows so GPUI
                     // can batch glyphs, underlines, and box-drawing quads across rows instead of
                     // splitting GPU draw batches at every row boundary.
-                    window.paint_layer(grid_mask_bounds, |window| {
+                    window.paint_layer(|window| {
                         paint_text_runs_in_layer(
                             &layout.text_runs,
                             origin,

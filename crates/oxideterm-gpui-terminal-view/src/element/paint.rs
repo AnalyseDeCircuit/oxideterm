@@ -766,8 +766,12 @@ fn align_han_layout(
     // GPUI normally tolerates a pixel of horizontal drift. Terminal columns are exact,
     // including at font fallback boundaries and with custom character spacing.
     let mut runs = layout.runs.clone();
-    for (i, glyph) in runs.iter_mut().flat_map(|run| &mut run.glyphs).enumerate() {
-        glyph.position.x = advance * i as f32;
+    for (i, position) in runs
+        .iter_mut()
+        .flat_map(|run| run.glyphs.positions_mut())
+        .enumerate()
+    {
+        position.x = advance * i as f32;
     }
     Some(std::sync::Arc::new(gpui::LineLayout {
         width,

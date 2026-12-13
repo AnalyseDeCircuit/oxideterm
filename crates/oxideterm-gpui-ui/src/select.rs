@@ -468,14 +468,6 @@ pub fn select_anchor_probe(
     }
 }
 
-impl IntoElement for SelectAnchorProbe {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for SelectAnchorProbe {
     type RequestLayoutState = ();
     type PrepaintState = ();

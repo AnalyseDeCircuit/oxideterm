@@ -216,12 +216,12 @@ impl Workspace {
                 for target in targets {
                     match target {
                         SessionManagerOpenTarget::Connection(id) => {
-                            self.new_terminal_with_sftp(id, None, None, w, cx);
+                            self.new_terminal_with_sftp(id.clone(), None, None, w, cx);
                         }
                         SessionManagerOpenTarget::Ble(id)
-                            if self.paired_ble_for_profile(&id).is_some() =>
+                            if self.paired_ble_for_profile(id).is_some() =>
                         {
-                            self.new_terminal(id, None, w, cx);
+                            self.new_terminal(id.clone(), None, w, cx);
                         }
                         _ => skipped += 1,
                     }

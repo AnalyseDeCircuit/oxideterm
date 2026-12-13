@@ -57,15 +57,21 @@ impl PortableIdeHost for MemoryFs {
     fn open_project(&self, _: String, p: String) -> FileFuture<'_, IdeProjectInfo> {
         ready(
             self.check_ide_policy()
-                .and_then(|()| self.files.borrow().list(&p).map_err(fs_error))
-                .map(|items| IdeProjectInfo {
+                .and_then(|()| {
+                    self.files
+                        .borrow()
+                        .list(&p)
+                        .map(|items| items.len())
+                        .map_err(fs_error)
+                })
+                .map(|count| IdeProjectInfo {
                     name: Path::new(&p)
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy()
                         .into(),
                     root_path: p,
-                    file_count: items.len() as u32,
+                    file_count: count as u32,
                     is_git_repo: false,
                     git_branch: None,
                 }),

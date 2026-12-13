@@ -25,6 +25,7 @@ pub fn next_connection_field(
     if transport == NewConnectionTransport::WslGraphics {
         return NewConnectionField::Name;
     }
+    #[cfg(not(target_family = "wasm"))]
     if transport == NewConnectionTransport::Container {
         let fields = [
             NewConnectionField::SerialProfileName,

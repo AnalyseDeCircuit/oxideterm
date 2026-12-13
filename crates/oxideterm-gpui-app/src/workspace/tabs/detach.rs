@@ -774,8 +774,7 @@ impl WorkspaceApp {
             oxideterm_gpui_ui::motion::MotionDuration::Overlay,
         );
         let entry_handoff_origin = entry_handoff_origin.filter(|_| self.tokens.motion.enabled);
-        // GPUI constructs and draws the detached window synchronously while
-        // this Workspace update is active, so bootstrap it from scalar values.
+        // Mount ownership is provisional until GPUI finishes creating the window.
         let background_cache_byte_limit = self.render_policy.image_cache_bytes;
         let open_result = cx.open_window(
             oxideterm_gpui_platform::workspace_window_options(bounds),
@@ -796,68 +795,88 @@ impl WorkspaceApp {
             },
         );
 
-        match open_result {
-            Ok(handle) => {
-                let detached_window_handle = handle.into();
-                let window_registered =
-                    self.commit_workspace_window(window_registration, detached_window_handle, cx);
-                if !window_registered {
-                    let _ = detached_window_handle
-                        .update(cx, |_root, window, _cx| window.remove_window());
-                    if let Some(selection) = self.tab_host.update(cx, |tab_host, _cx| {
-                        tab_host.rollback_detach_to_main(tab_id, mount_id)
-                    }) {
-                        self.apply_main_window_active_tab_change(
-                            selection.previous,
-                            selection.current,
+        cx.spawn(async move |weak, cx| {
+            let open_result = open_result.await;
+            let opened = open_result
+                .as_ref()
+                .ok()
+                .map(|handle| gpui::AnyWindowHandle::from(*handle));
+            let updated = weak.update(cx, |workspace, cx| {
+                match open_result {
+                    Ok(handle) => {
+                        let detached_window_handle: gpui::AnyWindowHandle = handle.into();
+                        let window_registered = workspace.commit_workspace_window(
+                            window_registration,
+                            detached_window_handle,
                             cx,
                         );
+                        if !window_registered {
+                            let _ = detached_window_handle
+                                .update(cx, |_root, window, _cx| window.remove_window());
+                            if let Some(selection) =
+                                workspace.tab_host.update(cx, |tab_host, _cx| {
+                                    tab_host.rollback_detach_to_main(tab_id, mount_id)
+                                })
+                            {
+                                workspace.apply_main_window_active_tab_change(
+                                    selection.previous,
+                                    selection.current,
+                                    cx,
+                                );
+                            }
+                            workspace.sync_active_tab_surface(cx);
+                            cx.notify();
+                            return;
+                        }
+                        let committed = workspace.tab_host.update(cx, |tab_host, _cx| {
+                            tab_host.commit_detach(tab_id, mount_id, detached_window_handle)
+                        });
+                        if !committed {
+                            // Closing or reattaching a tab can invalidate the reservation
+                            // while the native window is being constructed.
+                            let _ = detached_window_handle
+                                .update(cx, |_root, window, _cx| window.remove_window());
+                            workspace.release_workspace_window(
+                                window_registration,
+                                detached_window_handle.window_id(),
+                                cx,
+                            );
+                            workspace.sync_active_tab_surface(cx);
+                            cx.notify();
+                            return;
+                        }
+                        workspace.sync_ide_surface_mount(tab_id, cx);
+                        workspace.sync_knowledge_cache_visibility(cx);
+                        workspace.sync_host_tools_lifecycle(false, cx);
+                        workspace.bind_remote_desktop_window(tab_id, detached_window_handle, cx);
+                        workspace.resume_remote_desktop_frame_delivery(tab_id, cx);
+                        if let Some(exiting_visual) = exiting_visual {
+                            workspace.begin_tab_visual_exit(exiting_visual, cx);
+                        }
                     }
-                    self.sync_active_tab_surface(cx);
-                    cx.notify();
-                    return;
+                    Err(_) => {
+                        workspace.rollback_workspace_window(window_registration);
+                        if let Some(selection) = workspace.tab_host.update(cx, |tab_host, _cx| {
+                            tab_host.rollback_detach_to_main(tab_id, mount_id)
+                        }) {
+                            workspace.apply_main_window_active_tab_change(
+                                selection.previous,
+                                selection.current,
+                                cx,
+                            );
+                        }
+                    }
                 }
-                let committed = self.tab_host.update(cx, |tab_host, _cx| {
-                    tab_host.commit_detach(tab_id, mount_id, detached_window_handle)
-                });
-                if !committed {
-                    // A synchronous tab cleanup can invalidate the reservation
-                    // while the native window is being constructed.
-                    let _ = detached_window_handle
-                        .update(cx, |_root, window, _cx| window.remove_window());
-                    self.release_workspace_window(
-                        window_registration,
-                        detached_window_handle.window_id(),
-                        cx,
-                    );
-                    self.sync_active_tab_surface(cx);
-                    cx.notify();
-                    return;
-                }
-                self.sync_ide_surface_mount(tab_id, cx);
-                self.sync_knowledge_cache_visibility(cx);
-                self.sync_host_tools_lifecycle(false, cx);
-                self.bind_remote_desktop_window(tab_id, detached_window_handle, cx);
-                self.resume_remote_desktop_frame_delivery(tab_id, cx);
-                if let Some(exiting_visual) = exiting_visual {
-                    self.begin_tab_visual_exit(exiting_visual, cx);
-                }
+                workspace.sync_active_tab_surface(cx);
+                cx.notify();
+            });
+            if updated.is_err()
+                && let Some(handle) = opened
+            {
+                let _ = cx.update_window(handle, |_root, window, _cx| window.remove_window());
             }
-            Err(_) => {
-                self.rollback_workspace_window(window_registration);
-                if let Some(selection) = self.tab_host.update(cx, |tab_host, _cx| {
-                    tab_host.rollback_detach_to_main(tab_id, mount_id)
-                }) {
-                    self.apply_main_window_active_tab_change(
-                        selection.previous,
-                        selection.current,
-                        cx,
-                    );
-                }
-            }
-        }
-        self.sync_active_tab_surface(cx);
-        cx.notify();
+        })
+        .detach();
     }
 
     pub(in crate::workspace) fn tab_detach_handoff_origin(
@@ -2336,7 +2355,7 @@ mod tests {
             return;
         };
 
-        let (settings_tab_id, detached_handle) = main_cx.update(|window, cx| {
+        let settings_tab_id = main_cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
                 workspace.open_settings_tab(window, cx);
                 let tab_id = workspace
@@ -2346,15 +2365,17 @@ mod tests {
                     .map(|tab| tab.id)
                     .expect("settings tab should open");
                 workspace.detach_tab_to_window(tab_id, None, window, cx);
-                let handle = workspace
-                    .tab_host
-                    .read(cx)
-                    .detached_window_handle(tab_id)
-                    .expect("detached settings window handle");
-                (tab_id, handle)
+                tab_id
             })
         });
         main_cx.run_until_parked();
+        let detached_handle = workspace.read_with(main_cx, |workspace, cx| {
+            workspace
+                .tab_host
+                .read(cx)
+                .detached_window_handle(settings_tab_id)
+                .expect("detached settings window handle")
+        });
 
         let mut detached_cx = gpui::VisualTestContext::from_window(detached_handle, cx);
         // Test windows have no platform frame loop; deliver the next-frame
