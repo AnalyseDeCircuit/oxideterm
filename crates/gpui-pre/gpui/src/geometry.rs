@@ -3184,9 +3184,26 @@ impl From<usize> for DevicePixels {
 /// a single logical pixel may correspond to multiple physical pixels. By using `ScaledPixels`,
 /// dimensions and positions can be specified in a way that scales appropriately across different
 /// display resolutions.
-#[derive(Clone, Copy, Default, Add, AddAssign, Sub, SubAssign, Neg, Div, DivAssign, PartialEq)]
+#[derive(Clone, Copy, Default, Sub, SubAssign, Neg, Div, DivAssign, PartialEq)]
 #[repr(transparent)]
 pub struct ScaledPixels(pub f32);
+
+impl Add for ScaledPixels {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self {
+        // Bounds use total_cmp, which observes the sign and payload of NaNs.
+        // Floating-point addition can propagate either operand's NaN bits.
+        let sum = self.0 + rhs.0;
+        Self(if sum.is_nan() { f32::NAN } else { sum })
+    }
+}
+
+impl AddAssign for ScaledPixels {
+    fn add_assign(&mut self, rhs: Self) {
+        *self = *self + rhs;
+    }
+}
 
 impl ScaledPixels {
     /// Returns the raw `f32` value of this `ScaledPixels`.

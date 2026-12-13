@@ -423,6 +423,10 @@ impl RenderImage {
             .unwrap_or(Delay::from_numer_denom_ms(100, 1))
     }
 
+    pub(crate) fn is_protocol_animation(&self) -> bool {
+        self.frame_count() > 1 && matches!(self.data.first(), Some(ImageFrameData::Rgba { .. }))
+    }
+
     /// Get the number of frames for this image.
     pub fn frame_count(&self) -> usize {
         self.data.len()

@@ -565,7 +565,9 @@ impl TraceScope {
 
     fn finish(mut self) -> TracedEvents {
         TracedEvents {
-            frame_events: self.collector.collect_unseen(),
+            frame_events: self
+                .collector
+                .collect_for_thread(Some(std::thread::current().id())),
             journal_entries: self.journal_collector.collect_unseen().entries,
         }
     }
@@ -1662,6 +1664,7 @@ mod tests {
         counter: Arc<AtomicU64>,
         benchmark: impl Fn(&mut BenchAppContext, &Arc<AtomicU64>),
     ) -> Vec<u64> {
+        let _trace_test_guard = TraceTestGuard::new();
         let platform = bench_platform(None, Arc::new(crate::NoopTextSystem::new()));
         let report = BenchReport::default();
         let mut criterion = criterion::Criterion::default()
@@ -1918,6 +1921,7 @@ mod tests {
 
     #[test]
     fn bench_renderer_records_gpu_stats_and_excludes_setup_frames() {
+        let _trace_test_guard = TraceTestGuard::new();
         let platform = bench_platform(
             Some(Box::new(|| {
                 // Setup frame reports an unmistakable 500ms GPU duration that must be discarded.
@@ -1967,6 +1971,7 @@ mod tests {
 
     #[test]
     fn bench_batched_task_records_gpu_stats_before_output_closes_window() {
+        let _trace_test_guard = TraceTestGuard::new();
         struct ClosingWindow(crate::AsyncWindowContext);
 
         impl Drop for ClosingWindow {
@@ -2041,6 +2046,7 @@ mod tests {
 
     #[test]
     fn bench_renderer_skips_unsupported_gpu_stats_without_failing() {
+        let _trace_test_guard = TraceTestGuard::new();
         struct UnsupportedRenderer {
             atlas: Arc<dyn crate::PlatformAtlas>,
         }

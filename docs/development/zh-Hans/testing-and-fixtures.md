@@ -27,14 +27,13 @@ GPUI 测试可以触发焦点切换、弹窗按键路由和选区操作，并验
 
 ### Windows 控制台集成
 
-默认忽略的 Ctrl+J/Enter 测试会启动隔离的控制台读取进程，验证原生 ConPTY。对于默认的 Windows x64 debug 目标，把运行时放到 Cargo 测试可执行文件旁：
+默认忽略的 Ctrl+J/Enter 测试会启动隔离的控制台读取进程，验证原生 ConPTY。在 Windows x64 上，脚本会根据 Cargo 返回的测试程序路径，将运行时放在程序旁边。
 
-```sh
-python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug/deps
-cargo test -p oxideterm-gpui-terminal --lib bundled_conpty_delivers_distinct_ctrl_j_and_enter_events -- --ignored
+```powershell
+./scripts/ci/test-conpty.ps1
 ```
 
-使用其他构建目录布局时，相应调整目标和目的目录。普通的模拟按键测试不能代替这项验证；[平台工作流](../../../.github/workflows/platform-checks.yml)会运行两类检查。
+[平台工作流](../../../.github/workflows/platform-checks.yml)会运行模拟按键测试和这项控制台验证。
 
 ## 运行对应的测试
 

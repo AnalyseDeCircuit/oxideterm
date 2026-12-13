@@ -1642,11 +1642,12 @@ impl Drop for WindowProfiler {
 
 // Allow 16MiB of frame event entries.
 #[cfg(feature = "profiler")]
-const MAX_FRAME_TIMINGS: usize = (16 * 1024 * 1024) / core::mem::size_of::<FrameEvent>();
+const MAX_FRAME_TIMINGS: usize =
+    (16 * 1024 * 1024) / core::mem::size_of::<(ThreadId, FrameEvent)>();
 
 #[cfg(feature = "profiler")]
 struct FrameTimings {
-    timings: VecDeque<FrameEvent>,
+    timings: VecDeque<(ThreadId, FrameEvent)>,
     total_pushed: u64,
 }
 
@@ -1670,7 +1671,9 @@ pub fn record_frame_event(event: FrameEvent) {
     if frames.timings.len() >= MAX_FRAME_TIMINGS {
         frames.timings.pop_front();
     }
-    frames.timings.push_back(event);
+    frames
+        .timings
+        .push_back((std::thread::current().id(), event));
     frames.total_pushed += 1;
 }
 
@@ -1701,6 +1704,12 @@ impl FrameTimingCollector {
     /// collector was created). If the ring buffer wrapped around since the
     /// previous poll, the evicted entries are lost.
     pub fn collect_unseen(&mut self) -> Vec<FrameEvent> {
+        self.collect_for_thread(None)
+    }
+
+    // Benchmark windows run on one foreground thread. Independent apps can
+    // reuse window IDs and submit unrelated draws to the same profiler.
+    pub(crate) fn collect_for_thread(&mut self, thread: Option<ThreadId>) -> Vec<FrameEvent> {
         let frames = FRAME_TIMINGS.lock();
         let buffer_len = frames.timings.len() as u64;
         let buffer_start = frames.total_pushed.saturating_sub(buffer_len);
@@ -1709,7 +1718,8 @@ impl FrameTimingCollector {
             .timings
             .iter()
             .skip(skip.min(frames.timings.len()))
-            .copied()
+            .filter(|(id, _)| thread.is_none_or(|target| target == *id))
+            .map(|(_, event)| *event)
             .collect();
         self.cursor = frames.total_pushed;
         unseen
@@ -2047,8 +2057,7 @@ mod tests {
                 .lock()
                 .timings
                 .iter()
-                .copied()
-                .any(|event| event_matches_window(event, window_id))
+                .any(|(_, event)| event_matches_window(*event, window_id))
         );
 
         set_trace_enabled(false);

@@ -1286,11 +1286,18 @@ impl Frame {
 
 const MAX_INACTIVE_IMAGE_ATLAS_BYTES: usize = 64 * 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TileRetention {
+    Budgeted,
+    WhileAnimationVisible,
+    CurrentFrame,
+}
+
 struct ResidentImageTile {
     texture_id: AtlasTextureId,
     bytes: usize,
     last_used_frame: u64,
-    evict_when_inactive: bool,
+    retention: TileRetention,
 }
 
 #[derive(Default)]
@@ -1333,15 +1340,24 @@ impl WindowImageAtlasCache {
             .entry(data.id)
             .or_insert_with(|| Arc::downgrade(data));
         let frame_count = data.frame_count();
-        let evict_when_inactive =
-            frame_count > 1 && bytes.saturating_mul(frame_count) > self.max_inactive_bytes;
+        // Terminal protocol animations prepare the complete loop for reuse.
+        // Keep their uploaded frames together until the image leaves the scene.
+        let retention = if frame_count <= 1 {
+            TileRetention::Budgeted
+        } else if data.is_protocol_animation()
+            || bytes.saturating_mul(frame_count) <= self.max_inactive_bytes
+        {
+            TileRetention::WhileAnimationVisible
+        } else {
+            TileRetention::CurrentFrame
+        };
         self.resident_tiles.insert(
             params,
             ResidentImageTile {
                 texture_id,
                 bytes,
                 last_used_frame: self.frame_counter,
-                evict_when_inactive,
+                retention,
             },
         );
     }
@@ -1360,7 +1376,7 @@ impl WindowImageAtlasCache {
             };
             if rendered_painted.contains(&params) || next_painted.contains(&params) {
                 if let Some(tile) = self.resident_tiles.get_mut(&params) {
-                    tile.evict_when_inactive = true;
+                    tile.retention = TileRetention::CurrentFrame;
                 }
             } else {
                 self.resident_tiles.remove(&params);
@@ -1374,6 +1390,7 @@ impl WindowImageAtlasCache {
         &mut self,
         sprite_atlas: &dyn PlatformAtlas,
         rendered_painted: &[RenderImageParams],
+        visible_images: &std::collections::HashSet<ImageId>,
     ) {
         self.frame_counter = self.frame_counter.wrapping_add(1);
         if self.resident_tiles.is_empty() {
@@ -1396,7 +1413,13 @@ impl WindowImageAtlasCache {
             let image_dropped = live_images
                 .get(&params.image_id)
                 .is_some_and(|weak| weak.strong_count() == 0);
-            if tile.evict_when_inactive || image_dropped {
+            if tile.retention == TileRetention::WhileAnimationVisible
+                && visible_images.contains(&params.image_id)
+            {
+                tile.last_used_frame = current_frame;
+                return true;
+            }
+            if tile.retention != TileRetention::Budgeted || image_dropped {
                 sprite_atlas.remove(&AtlasKey::from(*params));
                 return false;
             }
@@ -4477,6 +4500,7 @@ impl Window {
         self.image_atlas_cache.finish_frame(
             self.sprite_atlas.as_ref(),
             &self.rendered_frame.painted_images,
+            &painted,
         );
         let current_focus_path = self.rendered_frame.focus_path();
         let current_window_active = self.rendered_frame.window_active;
@@ -13061,18 +13085,18 @@ mod tests {
             .insert_image_on_texture(params_a, 0)
             .expect("tile a inserted");
         cache.record_painted(&image_a, 0, tile_a.texture_id, 8 * 8 * 4);
-        cache.finish_frame(&atlas, &[params_a]);
+        cache.finish_frame(&atlas, &[params_a], &[image_a.id].into());
 
         let tile_b = atlas
             .insert_image_on_texture(params_b, 1)
             .expect("tile b inserted");
         cache.record_painted(&image_b, 0, tile_b.texture_id, 8 * 8 * 4);
-        cache.finish_frame(&atlas, &[params_b]);
+        cache.finish_frame(&atlas, &[params_b], &[image_b.id].into());
 
         assert!(atlas.contains(&AtlasKey::from(params_a)));
         assert!(atlas.contains(&AtlasKey::from(params_b)));
 
-        cache.finish_frame(&atlas, &[]);
+        cache.finish_frame(&atlas, &[], &Default::default());
 
         assert!(!atlas.contains(&AtlasKey::from(params_a)));
         assert!(atlas.contains(&AtlasKey::from(params_b)));
@@ -13480,6 +13504,18 @@ mod inspector_tests {
                 assert!(window.has_image_frame(large.id, frame));
             }
             window.drop_image(large.clone()).unwrap();
+            // The submitted scene still references its last tile until the next draw.
+            for frame in 0..16 {
+                assert!(!window.has_image_frame(large.id, frame));
+            }
+            assert!(window.has_image_frame(large.id, 16));
+        });
+        root.update(cx, |root, cx| {
+            root.first = None;
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
             for frame in 0..17 {
                 assert!(!window.has_image_frame(large.id, frame));
             }

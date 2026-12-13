@@ -27,14 +27,13 @@ Use small deterministic files, temporary directories, and existing fixture build
 
 ### Windows Console Integration
 
-The ignored Ctrl+J/Enter test launches an isolated console reader and exercises native ConPTY. For the default Windows x64 debug target, stage the runtime beside Cargo's test executable:
+The ignored Ctrl+J/Enter test launches an isolated console reader and exercises native ConPTY. On Windows x64, the script uses Cargo's reported test executable path to stage the runtime beside it.
 
-```sh
-python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug/deps
-cargo test -p oxideterm-gpui-terminal --lib bundled_conpty_delivers_distinct_ctrl_j_and_enter_events -- --ignored
+```powershell
+./scripts/ci/test-conpty.ps1
 ```
 
-Match the destination and target for other build layouts. The ordinary simulated key tests do not replace this check; the [platform workflow](../../.github/workflows/platform-checks.yml) runs both.
+The [platform workflow](../../.github/workflows/platform-checks.yml) runs both the simulated key tests and this console check.
 
 ## Run The Intended Test
 
