@@ -31,7 +31,7 @@ The GitHub checkbox defaults to enabled for manual runs; that default is not the
 
 | Channel | Version | Tag | Changelog | Base notes |
 |---|---|---|---|---|
-| Stable | `X.Y.Z` | `vX.Y.Z` | `.github/release-notes/stable-changelog.md` | `.github/release-notes/stable.md` |
+| Stable | `X.Y.Z` | `vX.Y.Z` | `.github/release-notes/stable-changelog.md` (EN) + `.github/release-notes/stable-changelog.zh.md` (ZH) | `.github/release-notes/stable.md` |
 | Beta | `X.Y.Z-beta.N` | `vX.Y.Z-beta.N` | `.github/release-notes/beta-changelog.md` | `.github/release-notes/beta.md` |
 | GPUI preview | `X.Y.Z-gpui-preview.N` | `gpui-vX.Y.Z-gpui-preview.N` | `.github/release-notes/gpui-preview-changelog.md` | `.github/release-notes/gpui-preview.md` |
 
@@ -114,7 +114,8 @@ Use the PR author, not the person or bot that merged it. For contributor thanks,
 
 Insert `## <version>` as the newest entry in the selected changelog. The heading must exactly match the version because `.github/scripts/compose_release_notes.py` uses it to locate the entry. The heading is an extraction boundary, not necessarily part of the published release body.
 
-Write every version entry as two complete language blocks in this order (Chinese first, English second). The composer adds language jump links at the very top of bilingual release notes for every channel:
+- **Stable** stores English and Chinese separately: add the English `## <version>` entry to `.github/release-notes/stable-changelog.md` and the Chinese `## <version>` entry to `.github/release-notes/stable-changelog.zh.md` (without nested `### 中文` / `### English` headings inside either file). The composer merges both into Chinese-first bilingual release notes with top language jump links.
+- **Beta / GPUI preview** keep both languages in one changelog file with two complete language blocks in this order (Chinese first, English second):
 
 ```markdown
 ## <version>
@@ -226,6 +227,7 @@ python3 .github/scripts/compose_release_notes.py \
   --tag <tag> \
   --base <base-notes> \
   --changelog <channel-changelog> \
+  --changelog-zh .github/release-notes/stable-changelog.zh.md \  # stable only
   --output /tmp/oxideterm-release-notes-<version>.md
 ```
 

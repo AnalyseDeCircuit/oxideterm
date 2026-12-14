@@ -109,7 +109,13 @@ def extract_version_section(
     return section
 
 
-def compose_notes(version: str, tag: str, base_path: Path, changelog_path: Path) -> str:
+def compose_notes(
+    version: str,
+    tag: str,
+    base_path: Path,
+    changelog_path: Path,
+    changelog_zh_path: Path | None = None,
+) -> str:
     base = base_path.read_text(encoding="utf-8")
     if CHANGELOG_MARKER not in base:
         raise ValueError(f"{base_path} is missing {CHANGELOG_MARKER}")
@@ -118,19 +124,33 @@ def compose_notes(version: str, tag: str, base_path: Path, changelog_path: Path)
     # Stable releases already show the version in GitHub's release title, so their
     # body omits the version heading while other channels keep it.
     is_stable_release = DOWNLOADS_MARKER in base
-    section = extract_version_section(
-        changelog, version, include_heading=not is_stable_release
-    )
-    language_blocks = re.split(r"^### (中文|English)\n", section, flags=re.MULTILINE)
-    bilingual = len(language_blocks) == 5 and set(language_blocks[1::2]) == {
-        "中文", "English"
-    }
-    if bilingual:
-        blocks = dict(zip(language_blocks[1::2], language_blocks[2::2]))
-        section = language_blocks[0] + "\n\n".join(
-            f"### {language}\n\n{blocks[language].strip()}"
-            for language in ("中文", "English")
+    if changelog_zh_path is not None:
+        zh_changelog = changelog_zh_path.read_text(encoding="utf-8")
+        zh_section = extract_version_section(zh_changelog, version, include_heading=False)
+        en_section = extract_version_section(changelog, version, include_heading=False)
+        for path, body in ((changelog_zh_path, zh_section), (changelog_path, en_section)):
+            if re.search(r"^### (?:中文|English)\s*$", body, flags=re.MULTILINE):
+                raise ValueError(
+                    f"{path} section {version} must not contain nested ### 中文/### English headings"
+                )
+        heading = "" if is_stable_release else f"## {version}\n\n"
+        section = f"{heading}### 中文\n\n{zh_section}\n\n### English\n\n{en_section}"
+        bilingual = True
+    else:
+        section = extract_version_section(
+            changelog, version, include_heading=not is_stable_release
         )
+        language_blocks = re.split(r"^### (中文|English)\n", section, flags=re.MULTILINE)
+        bilingual = len(language_blocks) == 5 and set(language_blocks[1::2]) == {
+            "中文",
+            "English",
+        }
+        if bilingual:
+            blocks = dict(zip(language_blocks[1::2], language_blocks[2::2]))
+            section = language_blocks[0] + "\n\n".join(
+                f"### {language}\n\n{blocks[language].strip()}"
+                for language in ("中文", "English")
+            )
     notes = base.replace(CHANGELOG_MARKER, section)
     if DOWNLOADS_MARKER in notes:
         notes = notes.replace(DOWNLOADS_MARKER, stable_download_table(version, tag))
@@ -145,11 +165,18 @@ def main() -> int:
     parser.add_argument("--tag", required=True)
     parser.add_argument("--base", required=True, type=Path)
     parser.add_argument("--changelog", required=True, type=Path)
+    parser.add_argument("--changelog-zh", type=Path, default=None)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
 
     try:
-        notes = compose_notes(args.version, args.tag, args.base, args.changelog)
+        notes = compose_notes(
+            args.version,
+            args.tag,
+            args.base,
+            args.changelog,
+            args.changelog_zh,
+        )
     except Exception as error:
         print(f"failed to compose release notes: {error}", file=sys.stderr)
         return 1

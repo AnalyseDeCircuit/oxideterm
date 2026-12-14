@@ -41,4 +41,4 @@ sudo dnf install ./OxideTerm_*_linux_*.rpm
 - Documentation: https://oxideterm.app
 - OxideTerm Mobile: https://github.com/AnalyseDeCircuit/OxideTerm-mobile
 - GitHub Issues: https://github.com/AnalyseDeCircuit/oxideterm/issues
-- Changelog: https://github.com/AnalyseDeCircuit/oxideterm/blob/main/.github/release-notes/stable-changelog.md
+- Changelog: [English](https://github.com/AnalyseDeCircuit/oxideterm/blob/main/.github/release-notes/stable-changelog.md) · [中文](https://github.com/AnalyseDeCircuit/oxideterm/blob/main/.github/release-notes/stable-changelog.zh.md)

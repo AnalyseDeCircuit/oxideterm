@@ -16,6 +16,7 @@ CHANNELS = {
         "tag": lambda version: f"v{version}",
         "tag_pattern": re.compile(r"^v\d+\.\d+\.\d+$"),
         "changelog": ".github/release-notes/stable-changelog.md",
+        "changelog_zh": ".github/release-notes/stable-changelog.zh.md",
         "base": ".github/release-notes/stable.md",
     },
     "beta": {
@@ -129,6 +130,8 @@ def main() -> int:
     print(f"version: {args.version}")
     print(f"tag: {desired_tag}")
     print(f"changelog: {config['changelog']}")
+    if "changelog_zh" in config:
+        print(f"changelog (zh): {config['changelog_zh']}")
     print(f"base notes: {config['base']}")
     print(f"previous tag: {baseline_label}")
     print(f"range: {revision_range}")

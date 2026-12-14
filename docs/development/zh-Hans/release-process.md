@@ -8,7 +8,7 @@
 
 | 应用渠道 | 版本与标签 | 基础发布说明 | 版本历史 |
 | --- | --- | --- | --- |
-| 稳定版 | `X.Y.Z` → `vX.Y.Z` | [`stable.md`](../../../.github/release-notes/stable.md) | [`stable-changelog.md`](../../../.github/release-notes/stable-changelog.md) |
+| 稳定版 | `X.Y.Z` → `vX.Y.Z` | [`stable.md`](../../../.github/release-notes/stable.md) | [`stable-changelog.md`](../../../.github/release-notes/stable-changelog.md) · [`stable-changelog.zh.md`](../../../.github/release-notes/stable-changelog.zh.md) |
 | Beta 版 | `X.Y.Z-beta.N` → `vX.Y.Z-beta.N` | [`beta.md`](../../../.github/release-notes/beta.md) | [`beta-changelog.md`](../../../.github/release-notes/beta-changelog.md) |
 | GPUI 预览版 | `X.Y.Z-gpui-preview.N` → `gpui-vX.Y.Z-gpui-preview.N` | [`gpui-preview.md`](../../../.github/release-notes/gpui-preview.md) | [`gpui-preview-changelog.md`](../../../.github/release-notes/gpui-preview-changelog.md) |
 
@@ -25,7 +25,7 @@
    ```
 
    使用同一渠道上一个可达标签。渠道首次发布可以用此前最新的发布标签作为基线。检查该范围实际交付的改动，包括其来源 PR；如果一个回归在本次发布范围内引入，也在同一范围内修复，就不需要单列一条修复说明。
-3. 在 [`.github/release-notes/`](../../../.github/release-notes/) 下对应的版本历史中添加一个 `## <version>` 小节。按顺序添加完整的 `### 中文`、`### English` 两块，保持结果、限制、升级要求和 PR 引用一致。贡献者署名应与实际引入改动的 PR 一一对应；署名和分叉仓库发布规则见[发布技能](../../../.agents/skills/oxideterm-release/SKILL.md)。
+3. 在 [`.github/release-notes/`](../../../.github/release-notes/) 下对应的版本历史中添加 `## <version>` 小节。稳定版分别将英文写入 `stable-changelog.md`、中文写入 `stable-changelog.zh.md`（无需再嵌套 `### 中文`/`### English` 标题）；Beta 与预览渠道仍在单文件内按顺序写完整的 `### 中文`、`### English` 两块。保持两种语言的结果、限制、升级要求和 PR 引用一致。贡献者署名应与实际引入改动的 PR 一一对应；署名和分叉仓库发布规则见[发布技能](../../../.agents/skills/oxideterm-release/SKILL.md)。
 4. 通过 [`bump_version.py`](../../../scripts/release/bump_version.py)验证并应用版本号。试运行不会写文件或调用 Cargo；正常运行会更新工作区版本，并离线刷新 `Cargo.lock`。不必修改 README 的发布徽章。
 
    ```sh
@@ -42,6 +42,7 @@
      --version "$version" --tag "$tag" \
      --base ".github/release-notes/$channel.md" \
      --changelog ".github/release-notes/$channel-changelog.md" \
+     $([ "$channel" = "stable" ] && printf '%s' "--changelog-zh .github/release-notes/stable-changelog.zh.md") \
      --output "$output"
    ```
 

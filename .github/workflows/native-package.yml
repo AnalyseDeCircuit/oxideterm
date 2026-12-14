@@ -791,25 +791,33 @@ jobs:
           notes_channel="stable"
           notes_base=".github/release-notes/stable.md"
           notes_changelog=".github/release-notes/stable-changelog.md"
+          notes_changelog_zh=".github/release-notes/stable-changelog.zh.md"
 
           if [[ "${RELEASE_TAG}" == gpui-v* || "${RELEASE_VERSION}" == *gpui-preview* || "${RELEASE_VERSION}" == *native-preview* || "${RELEASE_VERSION}" == *rustnative-preview* ]]; then
             notes_channel="gpui-preview"
             notes_base=".github/release-notes/gpui-preview.md"
             notes_changelog=".github/release-notes/gpui-preview-changelog.md"
+            notes_changelog_zh=""
           elif [[ "${RELEASE_TAG}" == beta-v* || "${RELEASE_TAG}" == native-beta-v* || "${RELEASE_VERSION}" == *beta* ]]; then
             notes_channel="beta"
             notes_base=".github/release-notes/beta.md"
             notes_changelog=".github/release-notes/beta-changelog.md"
+            notes_changelog_zh=""
           fi
 
           # Every channel combines channel evergreen text with a single
           # versioned changelog section so release history can stay in Git.
-          python3 .github/scripts/compose_release_notes.py \
-            --version "${RELEASE_VERSION}" \
-            --tag "${RELEASE_TAG}" \
-            --base "${notes_base}" \
-            --changelog "${notes_changelog}" \
+          compose_args=(
+            --version "${RELEASE_VERSION}"
+            --tag "${RELEASE_TAG}"
+            --base "${notes_base}"
+            --changelog "${notes_changelog}"
             --output release-notes.md
+          )
+          if [[ -n "${notes_changelog_zh}" ]]; then
+            compose_args+=(--changelog-zh "${notes_changelog_zh}")
+          fi
+          python3 .github/scripts/compose_release_notes.py "${compose_args[@]}"
 
           echo "channel=${notes_channel}" >> "${GITHUB_OUTPUT}"
           echo "generate_release_notes=false" >> "${GITHUB_OUTPUT}"

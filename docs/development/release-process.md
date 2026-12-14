@@ -8,7 +8,7 @@ Publish the native application through [Native Package](../../.github/workflows/
 
 | Application channel | Version and tag | Base notes | Version history |
 | --- | --- | --- | --- |
-| Stable | `X.Y.Z` → `vX.Y.Z` | [`stable.md`](../../.github/release-notes/stable.md) | [`stable-changelog.md`](../../.github/release-notes/stable-changelog.md) |
+| Stable | `X.Y.Z` → `vX.Y.Z` | [`stable.md`](../../.github/release-notes/stable.md) | [`stable-changelog.md`](../../.github/release-notes/stable-changelog.md) · [`stable-changelog.zh.md`](../../.github/release-notes/stable-changelog.zh.md) |
 | Beta | `X.Y.Z-beta.N` → `vX.Y.Z-beta.N` | [`beta.md`](../../.github/release-notes/beta.md) | [`beta-changelog.md`](../../.github/release-notes/beta-changelog.md) |
 | GPUI preview | `X.Y.Z-gpui-preview.N` → `gpui-vX.Y.Z-gpui-preview.N` | [`gpui-preview.md`](../../.github/release-notes/gpui-preview.md) | [`gpui-preview-changelog.md`](../../.github/release-notes/gpui-preview-changelog.md) |
 
@@ -25,7 +25,7 @@ Stable and beta use the standard installation identity. Beta is a GitHub prerele
    ```
 
    Use the previous reachable tag in the same channel. The first release on a channel can use the newest preceding release tag as its baseline. Inspect what actually shipped across the range, including PR provenance; a regression introduced and fixed entirely within the release range does not need a standalone fix bullet.
-3. Add one `## <version>` section to the matching changelog under [`.github/release-notes/`](../../.github/release-notes/). Use complete `### 中文` and `### English` blocks in that order, with matching outcomes, limitations, upgrade requirements and PR references. Keep contributor credit with the actual originating PRs; use the [release skill](../../.agents/skills/oxideterm-release/SKILL.md) for the attribution and fork-release rules.
+3. Add one `## <version>` section to the matching changelog under [`.github/release-notes/`](../../.github/release-notes/). For stable releases, add the English section to `stable-changelog.md` and the Chinese section to `stable-changelog.zh.md` (without nested `### 中文`/`### English` headings); for beta and preview channels, keep complete `### 中文` and `### English` blocks in that order. Keep outcomes, limitations, upgrade requirements and PR references aligned across both languages. Keep contributor credit with the actual originating PRs; use the [release skill](../../.agents/skills/oxideterm-release/SKILL.md) for the attribution and fork-release rules.
 4. Validate and apply the version through [`bump_version.py`](../../scripts/release/bump_version.py). The dry run does not write files or invoke Cargo. The ordinary run updates the workspace version and refreshes `Cargo.lock` offline. README release badges do not need edits.
 
    ```sh
@@ -42,6 +42,7 @@ Stable and beta use the standard installation identity. Beta is a GitHub prerele
      --version "$version" --tag "$tag" \
      --base ".github/release-notes/$channel.md" \
      --changelog ".github/release-notes/$channel-changelog.md" \
+     $([ "$channel" = "stable" ] && printf '%s' "--changelog-zh .github/release-notes/stable-changelog.zh.md") \
      --output "$output"
    ```
 

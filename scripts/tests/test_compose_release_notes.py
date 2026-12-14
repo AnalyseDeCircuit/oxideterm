@@ -128,6 +128,60 @@ class ComposeReleaseNotesTests(unittest.TestCase):
         self.assertIn("## 2.0.0-preview.1", notes)
         self.assertIn("Preview notes.", notes)
 
+    def test_split_language_changelogs_compose_bilingual_notes_and_require_both(self) -> None:
+        for stable in (True, False):
+            with (
+                self.subTest(stable=stable),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                root = Path(directory)
+                base = root / "base.md"
+                en_changelog = root / "stable-changelog.md"
+                zh_changelog = root / "stable-changelog.zh.md"
+                base.write_text(
+                    "<!-- RELEASE_CHANGELOG -->\n\n<!-- RELEASE_DOWNLOADS -->\n"
+                    if stable
+                    else "# Preview\n\n<!-- RELEASE_CHANGELOG -->\n",
+                    encoding="utf-8",
+                )
+                en_changelog.write_text(
+                    "## 2.5.3\n\nEnglish summary.\n\n#### Changes\n\n- English item.\n",
+                    encoding="utf-8",
+                )
+                zh_changelog.write_text(
+                    "## 2.5.3\n\n中文摘要。\n\n#### 更新\n\n- 中文条目。\n",
+                    encoding="utf-8",
+                )
+                notes = COMPOSE_RELEASE_NOTES.compose_notes(
+                    "2.5.3", "v2.5.3", base, en_changelog, zh_changelog
+                )
+                expected = (
+                    "[中文](#中文) | [English](#english)\n\n"
+                    + ("" if stable else "# Preview\n\n## 2.5.3\n\n")
+                    + "### 中文\n\n中文摘要。\n\n#### 更新\n\n- 中文条目。\n\n"
+                    "### English\n\nEnglish summary.\n\n#### Changes\n\n- English item."
+                )
+                self.assertEqual(
+                    notes.split("\n\n## 📥 Download for your system")[0].rstrip(),
+                    expected,
+                )
+
+                # Missing version in Chinese file must fail rather than shipping English-only.
+                with self.assertRaises(ValueError):
+                    COMPOSE_RELEASE_NOTES.compose_notes(
+                        "2.5.4", "v2.5.4", base, en_changelog, zh_changelog
+                    )
+
+                # Nested language heading in split source must be rejected.
+                zh_changelog.write_text(
+                    "## 2.5.3\n\n### 中文\n\n重复标题。\n",
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ValueError):
+                    COMPOSE_RELEASE_NOTES.compose_notes(
+                        "2.5.3", "v2.5.3", base, en_changelog, zh_changelog
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()
