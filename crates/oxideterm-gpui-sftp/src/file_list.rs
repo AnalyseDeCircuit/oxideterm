@@ -12,6 +12,7 @@ use gpui::{
 use oxideterm_gpui_ui::{
     icons::LucideIcon,
     motion::animated_spinner,
+    scroll::Scrollbar,
     virtual_list::{TauriVirtualListSpec, tauri_virtual_uniform_list},
 };
 use oxideterm_i18n::I18n;
@@ -88,6 +89,7 @@ pub enum SftpFileListRequest {
     BlankPressed {
         pane: SftpPane,
         tree: bool,
+        go_up: bool,
     },
     Menu {
         pane: SftpPane,
@@ -202,6 +204,7 @@ impl SftpFileListView {
         let dispatch = self.dispatch.clone();
         let rows = std::sync::Arc::new(rows);
         let row_count = rows.len();
+        let scrollbar_handle = scroll_handle.0.borrow().base_handle.clone();
         list.child(tauri_virtual_uniform_list(
             ("sftp-file-list-virtual", SftpPane::Remote as u64),
             row_count,
@@ -351,6 +354,7 @@ impl SftpFileListView {
                     .collect::<Vec<_>>()
             },
         ))
+        .child(Scrollbar::new(&scrollbar_handle).id("sftp-tree-vertical-scrollbar"))
         .into_any_element()
     }
 }
@@ -373,8 +377,10 @@ impl Render for SftpFileListView {
             && self.frame.tree_enabled
             && compact
             && data.filter.trim().is_empty();
+        let loading = data.loading;
         let list = div()
             .id(("sftp-file-list-scroll", pane as u64))
+            .relative()
             .flex_1()
             .min_h(px(0.0))
             .bg(if data.drag_over {
@@ -415,10 +421,13 @@ impl Render for SftpFileListView {
             .on_scroll(self.request(|_| SftpFileListRequest::ClearMenu))
             .on_mouse_down(
                 MouseButton::Left,
-                self.request(move |_| SftpFileListRequest::BlankPressed {
-                    pane,
-                    tree: tree_mode,
-                }),
+                self.request(
+                    move |event: &MouseDownEvent| SftpFileListRequest::BlankPressed {
+                        pane,
+                        tree: tree_mode,
+                        go_up: event.click_count >= 2 && !tree_mode && !loading,
+                    },
+                ),
             )
             .on_mouse_down(
                 MouseButton::Right,
@@ -483,6 +492,7 @@ impl Render for SftpFileListView {
         let dispatch = self.dispatch.clone();
         let visible_indices = std::sync::Arc::new(visible_indices);
         let scroll_handle = data.scroll.clone();
+        let scrollbar_handle = scroll_handle.0.borrow().base_handle.clone();
         let row_count = visible_indices.len();
 
         list.child(tauri_virtual_uniform_list(
@@ -645,6 +655,10 @@ impl Render for SftpFileListView {
                     .collect::<Vec<_>>()
             },
         ))
+        .child(
+            Scrollbar::new(&scrollbar_handle)
+                .id(("sftp-file-list-vertical-scrollbar", pane as usize)),
+        )
         .into_any_element()
     }
 }

@@ -338,6 +338,28 @@ impl FileManagerView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let visible_count = files.len();
+        let (total_count, selected_count, selected_size_bytes, loading) = {
+            let file_manager = self.file_manager.read(cx);
+            let mut selected_bytes = 0u64;
+            let mut has_known_file_size = false;
+            if !file_manager.selected.is_empty() {
+                for file in &file_manager.files {
+                    if file_manager.selected.contains(&file.name)
+                        && file.file_type != LocalFileType::Directory
+                    {
+                        selected_bytes = selected_bytes.saturating_add(file.size);
+                        has_known_file_size = true;
+                    }
+                }
+            }
+            (
+                file_manager.files.len(),
+                file_manager.selected.len(),
+                has_known_file_size.then_some(selected_bytes),
+                file_manager.loading,
+            )
+        };
         div()
             .flex_1()
             .min_w(px(0.0))
@@ -355,6 +377,67 @@ impl FileManagerView {
             .child(self.render_file_manager_columns(has_background, cx))
             .child(self.render_file_manager_filter(has_background, cx))
             .child(self.render_file_manager_file_list(files, rows, has_background, cx))
+            .child(self.render_file_manager_footer(
+                total_count,
+                visible_count,
+                selected_count,
+                selected_size_bytes,
+                loading,
+                has_background,
+            ))
+            .into_any_element()
+    }
+
+    fn render_file_manager_footer(
+        &self,
+        total_count: usize,
+        visible_count: usize,
+        selected_count: usize,
+        selected_size_bytes: Option<u64>,
+        loading: bool,
+        has_background: bool,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let count_text = if loading {
+            self.i18n.t("sftp.file_list.loading")
+        } else if visible_count != total_count {
+            self.i18n
+                .t("sftp.file_list.filtered_item_count")
+                .replace("{{visible}}", &visible_count.to_string())
+                .replace("{{total}}", &total_count.to_string())
+        } else {
+            self.i18n
+                .t("sftp.file_list.item_count")
+                .replace("{{count}}", &total_count.to_string())
+        };
+        let selected_text = (selected_count > 0).then(|| {
+            let label = self
+                .i18n
+                .t("sftp.file_list.selected_count")
+                .replace("{{count}}", &selected_count.to_string());
+            match selected_size_bytes {
+                Some(bytes) => format!("{label} · {}", format_file_size(bytes)),
+                None => label,
+            }
+        });
+        div()
+            .h(px(24.0))
+            .flex_none()
+            .px(px(8.0))
+            .border_t_1()
+            .border_color(file_manager_border(theme.border, has_background))
+            .bg(file_manager_panel_bg(theme.bg_panel, has_background, 0xff))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .text_size(px(FILE_MANAGER_TEXT_XS))
+            .text_color(rgb(theme.text_muted))
+            .font_features(oxideterm_gpui_ui::tabular_nums_features())
+            .child(div().truncate().child(count_text))
+            .when_some(selected_text, |footer, text| {
+                footer.child(div().flex_none().child(text))
+            })
             .into_any_element()
     }
 
@@ -859,8 +942,18 @@ impl FileManagerView {
     ) -> AnyElement {
         let tokens = self.tokens;
         let theme = tokens.ui;
+        let (loading, error, list_scroll) = {
+            let file_manager = self.file_manager.read(cx);
+            (
+                file_manager.loading,
+                file_manager.error.clone(),
+                file_manager.list_scroll.clone(),
+            )
+        };
         let list = div()
             .id("file-manager-list-scroll")
+            .debug_selector(|| "file-manager-list-scroll".into())
+            .relative()
             .flex_1()
             .min_h(px(0.0))
             .on_scroll(cx.listener(|this, _event, _window, cx| {
@@ -870,19 +963,38 @@ impl FileManagerView {
                     cx.notify();
                 }
             }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.pointer(FileManagerPointer::Focus, window, cx);
+                    this.dismiss_file_manager_context_menu(cx);
+                    this.blur_file_manager_inline_inputs(cx);
+                    this.clear_file_manager_selection(cx);
+                    if event.click_count >= 2 && !loading {
+                        this.navigate_file_manager_parent(cx);
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.pointer(FileManagerPointer::Focus, window, cx);
+                    this.open_file_manager_context_menu(
+                        None,
+                        f32::from(event.position.x),
+                        f32::from(event.position.y),
+                        cx,
+                    );
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
             .bg(if has_background {
                 rgba(0x00000000)
             } else {
                 rgb(theme.bg)
             });
-        let (loading, error, list_scroll) = {
-            let file_manager = self.file_manager.read(cx);
-            (
-                file_manager.loading,
-                file_manager.error.clone(),
-                file_manager.list_scroll.clone(),
-            )
-        };
         if loading {
             return list
                 .child(
@@ -1005,143 +1117,119 @@ impl FileManagerView {
 
         let file_manager = self.file_manager.clone();
         let row_count = files.len();
+        let scrollbar_handle = list_scroll.0.borrow().base_handle.clone();
         let list_items = files;
         let row_items = rows;
-        list.child(
-            tauri_virtual_uniform_list(
-                "file-manager-list-virtual",
-                row_count,
-                list_scroll,
-                file_manager_list_virtual_spec(),
-                move |range, _window, _cx| {
-                    range
-                        .map(|index| {
-                            let file = &list_items[index];
-                            let row = &row_items[index];
-                            // Selection remains page-owned and is sampled only
-                            // for rows requested by the virtual-list viewport.
-                            let selected = file_manager.read(_cx).selected.contains(&file.name);
-                            div()
-                                .w_full()
-                                .h(px(FILE_MANAGER_ROW_HEIGHT))
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .px(px(8.0))
-                                .py(px(4.0))
-                                .border_b_1()
-                                .border_color(rgba(theme.border << 8))
-                                .text_size(px(FILE_MANAGER_TEXT_XS))
-                                .text_color(if selected {
-                                    rgb(theme.accent)
-                                } else {
-                                    rgb(theme.text)
-                                })
-                                .bg(if selected {
-                                    rgba((theme.accent << 8) | FILE_MANAGER_SELECTED_BG_ALPHA)
-                                } else {
-                                    rgba(theme.bg << 8)
-                                })
-                                .hover(move |row| {
-                                    row.bg(file_manager_hover_bg(theme.bg_hover, has_background))
-                                })
-                                .cursor_pointer()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(row.icon.render(FILE_MANAGER_ICON_MD, &tokens))
-                                        // Tauri marks file rows as `select-none`. Plain text keeps
-                                        // virtual-list scrolling free of per-cell anchor probes.
-                                        .child(div().truncate().child(row.display_name.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(FILE_MANAGER_SIZE_COL))
-                                        .flex_none()
-                                        .text_align(gpui::TextAlign::Right)
-                                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
-                                        .text_color(rgb(theme.text_muted))
-                                        .child(row.size_text.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(FILE_MANAGER_MODIFIED_COL))
-                                        .flex_none()
-                                        .text_align(gpui::TextAlign::Right)
-                                        .font_features(oxideterm_gpui_ui::tabular_nums_features())
-                                        .text_color(rgb(theme.text_muted))
-                                        .child(row.modified_text.clone()),
-                                )
-                                .on_mouse_down(MouseButton::Left, {
-                                    let file_manager = file_manager.clone();
-                                    let visible = list_items.clone();
-                                    let entry = file.clone();
-                                    move |event: &MouseDownEvent, _window, cx| {
-                                        file_manager.update(cx, |file_manager, cx| {
-                                            if event.click_count >= 2 {
-                                                file_manager.activate_entry(entry.clone(), cx);
-                                            } else {
-                                                file_manager.clear_context_menu_immediately();
-                                                file_manager.select_entry(
-                                                    entry.name.clone(),
-                                                    event.modifiers,
-                                                    visible.as_ref(),
-                                                );
-                                                cx.notify();
-                                            }
-                                            cx.stop_propagation();
-                                        });
-                                    }
-                                })
-                                .on_mouse_down(MouseButton::Right, {
-                                    let file_manager = file_manager.clone();
-                                    let entry = file.clone();
-                                    move |event: &MouseDownEvent, _window, cx| {
-                                        file_manager.update(cx, |file_manager, cx| {
-                                            file_manager.open_context_menu(
-                                                Some(entry.clone()),
-                                                f32::from(event.position.x),
-                                                f32::from(event.position.y),
-                                                cx,
+        list.child(tauri_virtual_uniform_list(
+            "file-manager-list-virtual",
+            row_count,
+            list_scroll,
+            file_manager_list_virtual_spec(),
+            move |range, _window, _cx| {
+                range
+                    .map(|index| {
+                        let file = &list_items[index];
+                        let row = &row_items[index];
+                        // Selection remains page-owned and is sampled only
+                        // for rows requested by the virtual-list viewport.
+                        let selected = file_manager.read(_cx).selected.contains(&file.name);
+                        div()
+                            .w_full()
+                            .h(px(FILE_MANAGER_ROW_HEIGHT))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .px(px(8.0))
+                            .py(px(4.0))
+                            .border_b_1()
+                            .border_color(rgba(theme.border << 8))
+                            .text_size(px(FILE_MANAGER_TEXT_XS))
+                            .text_color(if selected {
+                                rgb(theme.accent)
+                            } else {
+                                rgb(theme.text)
+                            })
+                            .bg(if selected {
+                                rgba((theme.accent << 8) | FILE_MANAGER_SELECTED_BG_ALPHA)
+                            } else {
+                                rgba(theme.bg << 8)
+                            })
+                            .hover(move |row| {
+                                row.bg(file_manager_hover_bg(theme.bg_hover, has_background))
+                            })
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(row.icon.render(FILE_MANAGER_ICON_MD, &tokens))
+                                    // Tauri marks file rows as `select-none`. Plain text keeps
+                                    // virtual-list scrolling free of per-cell anchor probes.
+                                    .child(div().truncate().child(row.display_name.clone())),
+                            )
+                            .child(
+                                div()
+                                    .w(px(FILE_MANAGER_SIZE_COL))
+                                    .flex_none()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(row.size_text.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w(px(FILE_MANAGER_MODIFIED_COL))
+                                    .flex_none()
+                                    .text_align(gpui::TextAlign::Right)
+                                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                                    .text_color(rgb(theme.text_muted))
+                                    .child(row.modified_text.clone()),
+                            )
+                            .on_mouse_down(MouseButton::Left, {
+                                let file_manager = file_manager.clone();
+                                let visible = list_items.clone();
+                                let entry = file.clone();
+                                move |event: &MouseDownEvent, _window, cx| {
+                                    file_manager.update(cx, |file_manager, cx| {
+                                        if event.click_count >= 2 {
+                                            file_manager.activate_entry(entry.clone(), cx);
+                                        } else {
+                                            file_manager.clear_context_menu_immediately();
+                                            file_manager.select_entry(
+                                                entry.name.clone(),
+                                                event.modifiers,
+                                                visible.as_ref(),
                                             );
-                                            cx.stop_propagation();
-                                        });
-                                    }
-                                })
-                                .into_any_element()
-                        })
-                        .collect::<Vec<_>>()
-                },
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, window, cx| {
-                    this.pointer(FileManagerPointer::Focus, window, cx);
-                    this.dismiss_file_manager_context_menu(cx);
-                    this.blur_file_manager_inline_inputs(cx);
-                    this.clear_file_manager_selection(cx);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    this.pointer(FileManagerPointer::Focus, window, cx);
-                    this.open_file_manager_context_menu(
-                        None,
-                        f32::from(event.position.x),
-                        f32::from(event.position.y),
-                        cx,
-                    );
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            ),
-        )
+                                            cx.notify();
+                                        }
+                                        cx.stop_propagation();
+                                    });
+                                }
+                            })
+                            .on_mouse_down(MouseButton::Right, {
+                                let file_manager = file_manager.clone();
+                                let entry = file.clone();
+                                move |event: &MouseDownEvent, _window, cx| {
+                                    file_manager.update(cx, |file_manager, cx| {
+                                        file_manager.open_context_menu(
+                                            Some(entry.clone()),
+                                            f32::from(event.position.x),
+                                            f32::from(event.position.y),
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    });
+                                }
+                            })
+                            .into_any_element()
+                    })
+                    .collect::<Vec<_>>()
+            },
+        ))
+        .child(Scrollbar::new(&scrollbar_handle).id("file-manager-list-vertical-scrollbar"))
         .into_any_element()
     }
 
@@ -1314,6 +1402,76 @@ mod tests {
             assert_eq!(
                 view.file_manager.read(cx).path,
                 dir.path().join("a").to_string_lossy()
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn double_clicking_blank_list_area_navigates_to_parent_directory(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let child = dir.path().join("nested");
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join("notes.txt"), "hello").unwrap();
+
+        let (root, cx) = cx.add_window_view(|_, cx| {
+            let views = test_views(&dir.path().join("settings.json"), |_, _| {}, cx);
+            views.body.update(cx, |view, cx| {
+                view.set_file_manager_path(child.to_string_lossy().into_owned(), cx);
+            });
+            TestFileManagerRoot(views.body)
+        });
+        let body = root.read_with(cx, |root, _| root.0.clone());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let list_bounds = cx.debug_bounds("file-manager-list-scroll").unwrap();
+        // Click below the single file row in the empty tail of the list.
+        let blank_point = gpui::point(list_bounds.center().x, list_bounds.bottom() - px(16.0));
+        let modifiers = gpui::Modifiers::default();
+
+        cx.simulate_click(blank_point, modifiers);
+        body.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.file_manager.read(cx).path,
+                child.to_string_lossy(),
+                "single click on blank area must not leave the current folder"
+            );
+        });
+
+        cx.simulate_event(MouseDownEvent {
+            position: blank_point,
+            modifiers,
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        body.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.file_manager.read(cx).path,
+                dir.path().to_string_lossy(),
+                "double-clicking blank area should navigate to the parent directory"
+            );
+        });
+
+        // Empty directories should also navigate to their parent on blank double-click.
+        let empty = dir.path().join("empty");
+        fs::create_dir(&empty).unwrap();
+        body.update(cx, |view, cx| {
+            view.set_file_manager_path(empty.to_string_lossy().into_owned(), cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let empty_bounds = cx.debug_bounds("file-manager-list-scroll").unwrap();
+        cx.simulate_event(MouseDownEvent {
+            position: gpui::point(empty_bounds.center().x, empty_bounds.bottom() - px(16.0)),
+            modifiers,
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        body.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.file_manager.read(cx).path,
+                dir.path().to_string_lossy(),
+                "double-clicking blank area in an empty directory should navigate to its parent"
             );
         });
     }

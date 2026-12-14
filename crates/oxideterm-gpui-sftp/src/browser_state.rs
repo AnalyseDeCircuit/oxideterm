@@ -524,9 +524,52 @@ pub struct SftpPaneRenderSnapshot {
     pub filter: String,
     pub sort_field: SftpSortField,
     pub sort_direction: SftpSortDirection,
+    pub total_count: usize,
+    pub visible_count: usize,
     pub selected_count: usize,
+    pub selected_size_bytes: Option<u64>,
+    pub loading: bool,
     pub path_editing: bool,
     pub path_input: String,
+}
+
+fn pane_counts_and_selected_size(
+    files: &[SftpFileEntry],
+    filter: &str,
+    selected: &HashSet<String>,
+) -> (usize, usize, Option<u64>) {
+    let total_count = files.len();
+    let needle = filter.trim().to_lowercase();
+    let visible_count = if needle.is_empty() {
+        total_count
+    } else {
+        files
+            .iter()
+            .filter(|file| {
+                oxideterm_sftp::display_remote_path(&file.name)
+                    .to_lowercase()
+                    .contains(&needle)
+            })
+            .count()
+    };
+    let mut selected_bytes = 0u64;
+    let mut has_known_file_size = false;
+    if !selected.is_empty() {
+        for file in files {
+            if selected.contains(&file.name)
+                && file.file_type != SftpFileType::Directory
+                && file.size_known
+            {
+                selected_bytes = selected_bytes.saturating_add(file.size);
+                has_known_file_size = true;
+            }
+        }
+    }
+    (
+        total_count,
+        visible_count,
+        has_known_file_size.then_some(selected_bytes),
+    )
 }
 
 pub struct SftpSurfaceRenderSnapshot {
@@ -544,6 +587,16 @@ pub struct SftpSurfaceRenderSnapshot {
 
 impl SftpWorkspaceEntity {
     pub fn surface_render_snapshot(&self) -> SftpSurfaceRenderSnapshot {
+        let (local_total, local_visible, local_selected_bytes) = pane_counts_and_selected_size(
+            &self.local_files,
+            &self.local_filter,
+            &self.local_selected,
+        );
+        let (remote_total, remote_visible, remote_selected_bytes) = pane_counts_and_selected_size(
+            &self.remote_files,
+            &self.remote_filter,
+            &self.remote_selected,
+        );
         SftpSurfaceRenderSnapshot {
             init_error: self.init_error.clone(),
             pane_split_ratio: self.pane_split_ratio,
@@ -558,7 +611,11 @@ impl SftpWorkspaceEntity {
                 filter: self.local_filter.clone(),
                 sort_field: self.local_sort_field,
                 sort_direction: self.local_sort_direction,
+                total_count: local_total,
+                visible_count: local_visible,
                 selected_count: self.local_selected.len(),
+                selected_size_bytes: local_selected_bytes,
+                loading: self.pair_primary_loading,
                 path_editing: self.editing_local_path,
                 path_input: self.local_path_input.clone(),
             },
@@ -567,7 +624,11 @@ impl SftpWorkspaceEntity {
                 filter: self.remote_filter.clone(),
                 sort_field: self.remote_sort_field,
                 sort_direction: self.remote_sort_direction,
+                total_count: remote_total,
+                visible_count: remote_visible,
                 selected_count: self.remote_selected.len(),
+                selected_size_bytes: remote_selected_bytes,
+                loading: self.remote_loading,
                 path_editing: self.editing_remote_path,
                 path_input: self.remote_path_input.clone(),
             },
@@ -590,5 +651,52 @@ impl SftpWorkspaceEntity {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(name: &str, file_type: SftpFileType, size: u64, size_known: bool) -> SftpFileEntry {
+        SftpFileEntry {
+            name: name.to_string(),
+            path: format!("/{name}"),
+            file_type,
+            size,
+            size_known,
+            modified: None,
+            permissions: None,
+            owner: None,
+            group: None,
+            is_symlink: false,
+            symlink_target: None,
+        }
+    }
+
+    #[test]
+    fn pane_counts_and_selected_size_excludes_directories_and_tracks_filtered_rows() {
+        let files = vec![
+            entry("docs", SftpFileType::Directory, 4096, true),
+            entry("report.log", SftpFileType::File, 1_500, true),
+            entry("archive.log", SftpFileType::File, 2_500, true),
+            entry("stream.log", SftpFileType::File, 999, false),
+        ];
+        let dir_only = HashSet::from(["docs".to_string()]);
+        assert_eq!(
+            pane_counts_and_selected_size(&files, "", &dir_only),
+            (4, 4, None)
+        );
+
+        let mixed = HashSet::from([
+            "docs".to_string(),
+            "report.log".to_string(),
+            "archive.log".to_string(),
+            "stream.log".to_string(),
+        ]);
+        assert_eq!(
+            pane_counts_and_selected_size(&files, "LOG", &mixed),
+            (4, 3, Some(4_000))
+        );
     }
 }

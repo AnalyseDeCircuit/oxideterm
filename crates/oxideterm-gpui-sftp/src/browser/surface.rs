@@ -228,6 +228,14 @@ impl SftpBrowserView {
                 cx,
             ))
             .child(self.render_sftp_file_list(SftpPane::Remote, false, cx))
+            .child(self.render_sftp_pane_footer(
+                snapshot.remote.total_count,
+                snapshot.remote.visible_count,
+                snapshot.remote.selected_count,
+                snapshot.remote.selected_size_bytes,
+                snapshot.remote.loading,
+                false,
+            ))
             .child(self.render_sftp_sidebar_transfer_queue(&node_id, cx));
         if !dialog_open && let Some(menu) = context_menu {
             // The menu is window-anchored so it can extend beyond the narrow
@@ -609,7 +617,11 @@ impl SftpBrowserView {
             filter,
             sort_field,
             sort_direction,
+            total_count,
+            visible_count,
             selected_count,
+            selected_size_bytes,
+            loading,
             path_editing,
             path_input,
         } = snapshot;
@@ -680,6 +692,68 @@ impl SftpBrowserView {
             ))
             .child(self.render_sftp_filter(pane, &filter, focused_input, has_background, cx))
             .child(self.render_sftp_file_list(pane, has_background, cx))
+            .child(self.render_sftp_pane_footer(
+                total_count,
+                visible_count,
+                selected_count,
+                selected_size_bytes,
+                loading,
+                has_background,
+            ))
+            .into_any_element()
+    }
+
+    fn render_sftp_pane_footer(
+        &self,
+        total_count: usize,
+        visible_count: usize,
+        selected_count: usize,
+        selected_size_bytes: Option<u64>,
+        loading: bool,
+        has_background: bool,
+    ) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        let count_text = if loading {
+            self.i18n.t("sftp.file_list.loading")
+        } else if visible_count != total_count {
+            self.i18n
+                .t("sftp.file_list.filtered_item_count")
+                .replace("{{visible}}", &visible_count.to_string())
+                .replace("{{total}}", &total_count.to_string())
+        } else {
+            self.i18n
+                .t("sftp.file_list.item_count")
+                .replace("{{count}}", &total_count.to_string())
+        };
+        let selected_text = (selected_count > 0).then(|| {
+            let label = self
+                .i18n
+                .t("sftp.file_list.selected_count")
+                .replace("{{count}}", &selected_count.to_string());
+            match selected_size_bytes {
+                Some(bytes) => format!("{label} · {}", oxideterm_sftp::format_file_size(bytes)),
+                None => label,
+            }
+        });
+        div()
+            .h(px(ui.size(24.0)))
+            .flex_none()
+            .px(px(8.0))
+            .border_t_1()
+            .border_color(sftp_border(theme.border, has_background))
+            .bg(sftp_panel_bg(theme.bg_panel, has_background, 0xff))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .text_size(px(ui.text_xs))
+            .text_color(rgb(theme.text_muted))
+            .font_features(oxideterm_gpui_ui::tabular_nums_features())
+            .child(div().truncate().child(count_text))
+            .when_some(selected_text, |footer, text| {
+                footer.child(div().flex_none().child(text))
+            })
             .into_any_element()
     }
 

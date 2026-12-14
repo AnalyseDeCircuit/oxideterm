@@ -30,7 +30,7 @@ use oxideterm_gpui_ui::{
         TauriBackdropRole, overlay_content_boundary, rounded_shell_child_radius,
         staged_dialog_overlay, staged_overlay_root, staged_overlay_scrim,
     },
-    scroll::ScrollableElement,
+    scroll::{ScrollableElement, Scrollbar},
     surface::{
         MaterialRole, color_for_background, color_with_background_scaled_alpha, material_surface,
     },

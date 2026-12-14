@@ -715,7 +715,7 @@ impl SftpBrowserView {
                     }
                 });
             }
-            SftpFileListRequest::BlankPressed { pane, tree } => {
+            SftpFileListRequest::BlankPressed { pane, tree, go_up } => {
                 window.focus(&self.focus_handle, cx);
                 let menu_changed = self
                     .sftp_view()
@@ -740,7 +740,10 @@ impl SftpBrowserView {
                         }
                         changed
                     });
-                if menu_changed || selection_changed || tree_selection_changed {
+                if *go_up {
+                    self.navigate_path(*pane, "..", cx);
+                    cx.notify();
+                } else if menu_changed || selection_changed || tree_selection_changed {
                     cx.notify();
                 }
             }
