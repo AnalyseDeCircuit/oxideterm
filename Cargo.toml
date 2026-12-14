@@ -133,7 +133,7 @@ gpui-pre-linux = { path = "crates/gpui-pre/gpui_linux" }
 gpui-pre-web = { path = "crates/gpui-pre/gpui_web" }
 gpui-pre-wgpu = { path = "crates/gpui-pre/gpui_wgpu" }
 # Keep the SSH protocol fork independent from application lint and test targets.
-russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "c31ab20ba4e99706aa51c3c5b10c6cf09538767e" }
+russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "d35ab25f6e4123347cfc47fd8fd1a19dde4a0f61" }
 ssh-key = { git = "https://github.com/AnalyseDeCircuit/SSH", rev = "b75c7a5de65e6a974af7cf06980266fce9d494b9" }
 # `serialport` pins nix 0.26, which predates loongarch64 ioctl constants.
 nix = { git = "https://github.com/AnalyseDeCircuit/nix", rev = "429ae9ae96ddecfca671848dc73207835801b067" }

@@ -322,9 +322,7 @@ enum PrivateKeyAuthErrorKind {
 }
 
 fn private_key_text_looks_encrypted(private_key: &str) -> bool {
-    private_key.contains("ENCRYPTED")
-        || private_key.contains("Proc-Type: 4,ENCRYPTED")
-        || private_key.contains("bcrypt")
+    private_key.contains("ENCRYPTED") || private_key.contains("bcrypt")
 }
 
 fn private_key_text_looks_hardware_key(private_key: &str) -> bool {
@@ -334,8 +332,7 @@ fn private_key_text_looks_hardware_key(private_key: &str) -> bool {
         || private_key.contains("id_ed25519_sk")
 }
 
-fn private_key_error_is_passphrase_related(error: &russh::keys::Error) -> bool {
-    let normalized = error.to_string().to_ascii_lowercase();
+fn private_key_error_is_passphrase_related(normalized: &str) -> bool {
     normalized.contains("decrypt")
         || normalized.contains("password")
         || normalized.contains("passphrase")
@@ -354,7 +351,23 @@ fn classify_private_key_decode_error(
     if private_key_text_looks_hardware_key(private_key) {
         return PrivateKeyAuthErrorKind::InvalidSecurityKey;
     }
-    if private_key_error_is_passphrase_related(error)
+    if !passphrase_supplied && matches!(error, russh::keys::Error::KeyIsEncrypted) {
+        return PrivateKeyAuthErrorKind::MissingPassphrase;
+    }
+    let normalized = error.to_string().to_ascii_lowercase();
+    if matches!(
+        error,
+        russh::keys::Error::UnsupportedKeyType { .. } | russh::keys::Error::UnknownAlgorithm(_)
+    ) || normalized.contains("unsupported")
+        || normalized.contains("not supported")
+        || normalized.contains("unknown cipher")
+        || normalized.contains("unknown algorithm")
+        || normalized.contains("unknown key type")
+        || normalized.contains("unknown format")
+    {
+        return PrivateKeyAuthErrorKind::UnsupportedFormat;
+    }
+    if private_key_error_is_passphrase_related(&normalized)
         || private_key_text_looks_encrypted(private_key)
     {
         return if passphrase_supplied {
@@ -364,11 +377,7 @@ fn classify_private_key_decode_error(
         };
     }
 
-    let normalized = error.to_string().to_ascii_lowercase();
-    if normalized.contains("unsupported")
-        || normalized.contains("unknown")
-        || normalized.contains("could not read key")
-    {
+    if normalized.contains("unknown") || normalized.contains("could not read key") {
         PrivateKeyAuthErrorKind::UnsupportedFormat
     } else {
         PrivateKeyAuthErrorKind::Other
@@ -957,13 +966,53 @@ mod private_key_auth_error_tests {
 
     #[test]
     fn private_key_auth_errors_distinguish_passphrases_and_unsupported_material() {
+        // Disposable OpenSSL 3 RSA key exported with `rsa -traditional -des3` (passphrase: "pem-test").
+        const LEGACY_DES_EDE3_RSA_PEM: &str = "-----BEGIN RSA PRIVATE KEY-----\r\n\
+Proc-Type: 4,ENCRYPTED\r\n\
+DEK-Info: DES-EDE3-CBC,F041EFDCDC60E0C8\r\n\
+\r\n\
+8NVBR5wSioJKmG+25qcqT+XK7Z2d42nt93a6cqTrsP/Q6w60SzLjUScQWIWnRYCS\r\n\
+95/urptthnDk5uuByAp1CJOw5bKiAovMku0MUI0+t0WSgaC4owDLNi1cqfDH0W/l\r\n\
+mD2l63h40IsyoM60FXH6ycXn+yCNmrW7QN96/gV0BuHsRVmywFb6tORa1peZMYGl\r\n\
+W5nu4O+o9Uxy6ikLY+ZOdEng41+kObdpWBu8eS5A8wT+AXze1SYRP7R8ybvYlrcb\r\n\
+w2yJe1ZbUkIGGA4/yu7Jzb0fD8fRCRtUA8Kar01btVQ5n6rozWHvjJh9yw1X8P0I\r\n\
+Zw6t5CrOcvAT9GFzD9HLB90absjmSoAuvDAtFxHLSKbmcZu92G1S6RXF1kwYR+4A\r\n\
+9Vdfg+/iJ5LWhlaGkTGvxQ/qIStRXX2KbQTB6qCyFCcQzX/x0xxwz5/Whuf18W+j\r\n\
+0W3wDej2fdDvPVtMVDUIdRU62VhLIQT87AHGtbWKwdnLx5E0j4BTNAGMO9J1xAQh\r\n\
+weKnnba6h220yr49URIQBvEsjCOvxwOkVlGTd5DVS6ZKXiVh50J2cgRel1x7oKIP\r\n\
+0jQH2IKwZqrc/Qeb/wvNksKIG38zruvJi5naO4czsqRRwk0J12htnW5XA3DrVOfp\r\n\
+TWiiDPSdBlge/bcbNEQLSouz71Vl4KfCq8KUHxoXtISNaIokaiS2X+Qp/Hc6Xojv\r\n\
+gfo6lTalkfZklVKDLS8bQb1BBaNcG06AHhQkewSOFjNcnkIMK5LYuREuzuF1jVmC\r\n\
+IvgqDTVuMn2Ybp4p5HH012EC7w7ZBiynOs1jC1q7BdYdKTUC57OqHQ==\r\n\
+-----END RSA PRIVATE KEY-----\r\n";
+        let unsupported_legacy_pem =
+            LEGACY_DES_EDE3_RSA_PEM.replace("DEK-Info: DES-EDE3-CBC,", "DEK-Info: DES-CBC,");
+        let decoded = decode_private_key_for_auth(LEGACY_DES_EDE3_RSA_PEM, Some("pem-test"))
+            .expect("legacy DES-EDE3-CBC RSA PEM should decrypt with the right passphrase");
+        assert!(decoded.algorithm().is_rsa());
+
         let key = generated_key_text(Some("secret-pass"));
         for (input, passphrase, diagnostic) in [
-            (key.as_str(), None, "requires a passphrase"),
+            (key.as_str(), None, "SSH key requires a passphrase"),
             (
                 key.as_str(),
                 Some("wrong-pass"),
                 "Invalid SSH key passphrase",
+            ),
+            (
+                LEGACY_DES_EDE3_RSA_PEM,
+                None,
+                "SSH key requires a passphrase",
+            ),
+            (
+                LEGACY_DES_EDE3_RSA_PEM,
+                Some("wrong-pass"),
+                "Invalid SSH key passphrase",
+            ),
+            (
+                unsupported_legacy_pem.as_str(),
+                Some("pem-test"),
+                "Unsupported SSH private key format",
             ),
             (
                 "not a private key",
@@ -976,6 +1025,39 @@ mod private_key_auth_error_tests {
             assert!(
                 error.to_string().contains(diagnostic),
                 "{diagnostic}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn encrypted_pem_decode_errors_prioritize_explicit_algorithm_failures() {
+        use PrivateKeyAuthErrorKind::*;
+        use russh::keys::Error;
+
+        let pem = "-----BEGIN RSA PRIVATE KEY-----\r\n\
+                   Proc-Type: 4,ENCRYPTED\r\n\
+                   DEK-Info: DES-EDE3-CBC,F041EFDCDC60E0C8\r\n";
+        for (error, supplied, expected) in [
+            (Error::KeyIsEncrypted, false, MissingPassphrase),
+            (Error::KeyIsCorrupt, true, InvalidPassphrase),
+            (
+                Error::IO(std::io::Error::other("Unknown cipher")),
+                true,
+                UnsupportedFormat,
+            ),
+            (
+                Error::UnsupportedKeyType {
+                    key_type_string: "PEM cipher DES-CBC".into(),
+                    key_type_raw: b"DES-CBC".to_vec(),
+                },
+                true,
+                UnsupportedFormat,
+            ),
+        ] {
+            assert_eq!(
+                classify_private_key_decode_error(pem, &error, supplied),
+                expected,
+                "{error}"
             );
         }
     }

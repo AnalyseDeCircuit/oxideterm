@@ -292,18 +292,32 @@ fn decode_managed_private_key(
     private_key: &SecretString,
     passphrase: Option<&SecretString>,
 ) -> Result<PrivateKey> {
-    russh::keys::decode_secret_key(
-        private_key.expose_secret(),
-        passphrase.map(SecretString::expose_secret),
-    )
-    .map_err(|error| {
+    let private_key = private_key.expose_secret();
+    let passphrase = passphrase.map(SecretString::expose_secret);
+    russh::keys::decode_secret_key(private_key, passphrase).map_err(|error| {
+        if passphrase.is_none() && matches!(error, russh::keys::Error::KeyIsEncrypted) {
+            return anyhow::anyhow!("SSH key requires a passphrase");
+        }
         let normalized = error.to_string().to_ascii_lowercase();
-        if normalized.contains("encrypted")
+        if matches!(
+            error,
+            russh::keys::Error::UnsupportedKeyType { .. } | russh::keys::Error::UnknownAlgorithm(_)
+        ) || normalized.contains("unsupported")
+            || normalized.contains("not supported")
+            || normalized.contains("unknown cipher")
+            || normalized.contains("unknown algorithm")
+            || normalized.contains("unknown key type")
+            || normalized.contains("unknown format")
+        {
+            anyhow::anyhow!("Unsupported SSH private key format")
+        } else if normalized.contains("encrypted")
             || normalized.contains("decrypt")
             || normalized.contains("password")
             || normalized.contains("passphrase")
             || normalized.contains("bcrypt")
             || normalized.contains("kdf")
+            || normalized.contains("cryptographic error")
+            || private_key.contains("ENCRYPTED")
         {
             if passphrase.is_some() {
                 anyhow::anyhow!("Invalid SSH key passphrase")

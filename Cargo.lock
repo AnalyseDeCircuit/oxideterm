@@ -10976,7 +10976,7 @@ dependencies = [
 [[package]]
 name = "russh"
 version = "0.66.1"
-source = "git+https://github.com/AnalyseDeCircuit/russh?rev=c31ab20ba4e99706aa51c3c5b10c6cf09538767e#c31ab20ba4e99706aa51c3c5b10c6cf09538767e"
+source = "git+https://github.com/AnalyseDeCircuit/russh?rev=d35ab25f6e4123347cfc47fd8fd1a19dde4a0f61#d35ab25f6e4123347cfc47fd8fd1a19dde4a0f61"
 dependencies = [
  "aes 0.9.1",
  "aws-lc-rs",
