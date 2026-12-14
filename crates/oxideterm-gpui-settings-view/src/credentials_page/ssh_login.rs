@@ -6,7 +6,8 @@ use oxideterm_connections::{
     AuthType, ConnectionCredentialSlot, LoginProfileKind, SavedSshIdentity, SshLoginEndpoint,
 };
 use oxideterm_gpui_ui::{
-    SegmentedControlOptions, segmented_control, segmented_control::sunken_segmented_item, switch,
+    SegmentedControlOptions, StatusPillOptions, StatusTone, segmented_control,
+    segmented_control::sunken_segmented_item, status_pill, switch,
 };
 
 #[derive(Clone)]
@@ -84,16 +85,14 @@ impl CredentialPage<'_> {
         )
     }
 
-    fn login_secret_switch(
+    fn login_switch_row(
         &self,
         label: &'static str,
         selected: bool,
         toggle: impl Fn(&mut crate::entity::SshLoginDraft) + 'static,
-    ) -> Div {
-        switch(self.tokens, label, self.i18n.t(label), selected)
-            .w_full()
-            .flex_row_reverse()
-            .justify_between()
+        cx: &App,
+    ) -> AnyElement {
+        let control = switch(self.tokens, label, "", selected)
             .on_mouse_down(
                 MouseButton::Left,
                 self.select(move |state, cx| {
@@ -104,9 +103,11 @@ impl CredentialPage<'_> {
                     }
                 }),
             )
+            .into_any_element();
+        self.setting_row(label, "", control, cx)
     }
 
-    fn login_secret_field(&self, draft: &crate::entity::SshLoginDraft, cx: &App) -> AnyElement {
+    fn login_secret_row(&self, draft: &crate::entity::SshLoginDraft, cx: &App) -> AnyElement {
         let password = draft.kind == AuthType::Password;
         let retained = !draft.empty_password && draft.saved_secret_ref().is_some() && !draft.forget;
         let label = if password && retained {
@@ -126,31 +127,36 @@ impl CredentialPage<'_> {
             self.i18n.t("ssh.form.passphrase_placeholder")
         };
         let input = if draft.empty_password {
-            div().opacity(0.5).child(oxideterm_gpui_ui::text_input(
-                self.tokens,
-                oxideterm_gpui_ui::TextInputView {
-                    value: "",
-                    placeholder,
-                    focused: false,
-                    caret_visible: false,
-                    secret: true,
-                    selected_all: false,
-                    selected_range: None,
-                    marked_text: None,
-                },
-            ))
+            div()
+                .w(px(CREDENTIAL_CONTROL_WIDTH))
+                .flex_none()
+                .opacity(0.5)
+                .child(oxideterm_gpui_ui::text_input(
+                    self.tokens,
+                    oxideterm_gpui_ui::TextInputView {
+                        value: "",
+                        placeholder,
+                        focused: false,
+                        caret_visible: false,
+                        secret: true,
+                        selected_all: false,
+                        selected_range: None,
+                        marked_text: None,
+                    },
+                ))
+                .into_any_element()
         } else {
-            div().child(self.field(
+            self.field(
                 SettingsInput::LoginSecret,
                 "",
                 placeholder,
-                None,
+                Some(CREDENTIAL_CONTROL_WIDTH),
                 TextInputContentAlign::Start,
                 true,
                 cx,
-            ))
+            )
         };
-        form_field(self.tokens, self.i18n.t(label), input)
+        self.setting_row(label, "", input, cx)
     }
 
     fn auth_tabs(&self, selected: AuthType, choices: &[(AuthType, &str)]) -> Div {
@@ -176,17 +182,20 @@ impl CredentialPage<'_> {
                     .into_any_element()
             })
             .collect();
-        segmented_control(
-            self.tokens,
-            "ssh-login-auth-method",
-            SegmentedControlOptions::new(index, index, choices.len()).sunken(),
-            items,
-        )
+        div()
+            .w(px(CREDENTIAL_CONTROL_WIDTH))
+            .flex_none()
+            .child(segmented_control(
+                self.tokens,
+                "ssh-login-auth-method",
+                SegmentedControlOptions::new(index, index, choices.len()).sunken(),
+                items,
+            ))
     }
 
     fn promotion_sources(&self) -> AnyElement {
         let theme = self.tokens.ui;
-        let mut rows = div().w_full().flex().flex_col().gap(px(2.0)).p(px(6.0));
+        let mut rows = div().w_full().flex().flex_wrap().gap(px(6.0)).p(px(6.0));
         let mut last_owner = None;
         let mut has_sources = false;
         for endpoint in self
@@ -213,14 +222,17 @@ impl CredentialPage<'_> {
                 let endpoint_slot = endpoint.slot;
                 rows = rows.child(
                     div()
-                        .w_full()
+                        .flex_1()
                         .min_w(px(0.0))
-                        .rounded(px(self.tokens.radii.sm))
+                        .flex_basis(px(260.0))
+                        .rounded(px(self.tokens.radii.md))
+                        .border_1()
+                        .border_color(rgba((theme.border << 8) | 0x66))
                         .px(px(10.0))
                         .py(px(8.0))
                         .flex()
                         .items_center()
-                        .gap(px(10.0))
+                        .gap(px(8.0))
                         .cursor_pointer()
                         .hover(move |row| row.bg(rgba((theme.bg_hover << 8) | 0xcc)))
                         .on_mouse_down(
@@ -253,8 +265,9 @@ impl CredentialPage<'_> {
         if !has_sources {
             rows = rows.child(
                 div()
-                    .px(px(10.0))
-                    .py(px(8.0))
+                    .w_full()
+                    .py(px(12.0))
+                    .text_align(gpui::TextAlign::Center)
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .text_color(rgb(theme.text_muted))
                     .child(self.i18n.t("sessionManager.table.no_connections")),
@@ -265,17 +278,17 @@ impl CredentialPage<'_> {
             .id("ssh-login-sources")
             .relative()
             .w_full()
-            .max_h(px(240.0))
+            .max_h(px(220.0))
             .rounded(px(self.tokens.radii.md))
             .border_1()
-            .border_color(rgba((theme.border << 8) | 0x80))
-            .bg(rgba((theme.bg_sunken << 8) | 0x45))
+            .border_color(rgba((theme.border << 8) | 0x73))
+            .bg(rgba((theme.bg_sunken << 8) | 0x38))
             .overflow_hidden()
             .child(
                 div()
                     .id("ssh-login-source-scroll")
                     .w_full()
-                    .max_h(px(240.0))
+                    .max_h(px(220.0))
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
                     .chain_vertical_scroll(&scroll)
@@ -290,260 +303,226 @@ impl CredentialPage<'_> {
         let state = self.state.read(cx);
         let editor_open = state.ssh_login_draft.is_some();
         let entries = self.store.ssh_login_credentials();
-        let mut body = div()
-            .w_full()
-            .min_w(px(0.0))
+
+        let header_actions = div()
             .flex()
-            .flex_col()
-            .gap(px(12.0));
-
-        // Card toolbar: keep primary emphasis on Add only while no inline editor is open.
-        body = body.child(
-            div()
-                .w_full()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.0))
-                .child(self.login_toolbar_button(
-                    self.i18n.t("settings_view.totp.add"),
-                    Some((
-                        "lucide/plus.svg",
-                        if editor_open {
-                            rgb(theme.text_secondary)
-                        } else {
-                            rgb(theme.bg)
-                        },
-                    )),
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(self.login_toolbar_button(
+                self.i18n.t("settings_view.ssh_login.promote"),
+                Some(("lucide/server.svg", rgb(theme.text_muted))),
+                ButtonVariant::Outline,
+                SshLoginAction::PickSource,
+            ))
+            .child(self.login_toolbar_button(
+                self.i18n.t("settings_view.totp.add"),
+                Some((
+                    "lucide/plus.svg",
                     if editor_open {
-                        ButtonVariant::Outline
+                        rgb(theme.text_secondary)
                     } else {
-                        ButtonVariant::Default
+                        rgb(theme.bg)
                     },
-                    SshLoginAction::Edit(None),
-                ))
-                .child(self.login_toolbar_button(
-                    self.i18n.t("settings_view.ssh_login.promote"),
-                    Some(("lucide/server.svg", rgb(theme.text_muted))),
-                    ButtonVariant::Outline,
-                    SshLoginAction::PickSource,
                 )),
-        );
+                if editor_open {
+                    ButtonVariant::Outline
+                } else {
+                    ButtonVariant::Default
+                },
+                SshLoginAction::Edit(None),
+            ))
+            .into_any_element();
 
-        if !entries.is_empty() {
-            let mut list = div()
-                .w_full()
-                .rounded(px(self.tokens.radii.md))
-                .border_1()
-                .border_color(rgba((theme.border << 8) | 0x80))
-                .bg(rgba((theme.bg_sunken << 8) | 0x40))
-                .overflow_hidden()
-                .flex()
-                .flex_col();
-            for (index, entry) in entries.iter().enumerate() {
-                list = list.child(
-                    div()
-                        .w_full()
-                        .min_w(px(0.0))
-                        .px(px(12.0))
-                        .py(px(8.0))
-                        .when(index > 0, |row| {
-                            row.border_t_1()
-                                .border_color(rgba((theme.border << 8) | 0x66))
-                        })
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .child(render_icon("lucide/key-round.svg", 15.0, rgb(theme.accent)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .text_size(px(self.tokens.metrics.ui_text_sm))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(rgb(theme.text))
-                                .child(entry.name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .rounded_full()
-                                .px(px(8.0))
-                                .py(px(2.0))
-                                .bg(rgba((theme.bg_hover << 8) | 0x99))
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .text_color(rgb(theme.text_muted))
-                                .child(self.i18n.t(kind_label(entry.auth.auth_type()))),
-                        )
-                        .child(self.login_toolbar_button(
-                            self.i18n.t("sessionManager.actions.edit"),
-                            None,
-                            ButtonVariant::Ghost,
-                            SshLoginAction::Edit(Some(entry.id.clone())),
-                        ))
-                        .child(self.workspace_icon_action_button(
-                            "lucide/trash-2.svg",
-                            14.0,
-                            rgb(theme.text_muted),
-                            IconButtonOptions {
-                                hover_background: Some(rgb(theme.bg_hover)),
-                                ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Sm)
-                            },
-                            self.press(CredentialRequest::Login(SshLoginAction::Delete(
-                                entry.id.clone(),
-                                entry.revision.clone(),
-                            ))),
-                            cx,
-                        )),
-                );
-            }
-            body = body.child(list);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for entry in entries {
+            rows.push(
+                div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .min_h(px(44.0))
+                    .py(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(render_icon("lucide/key-round.svg", 15.0, rgb(theme.accent)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text))
+                            .child(entry.name.clone()),
+                    )
+                    .child(status_pill(
+                        self.tokens,
+                        self.i18n.t(kind_label(entry.auth.auth_type())),
+                        StatusPillOptions::new(StatusTone::Neutral).compact(),
+                    ))
+                    .child(self.login_toolbar_button(
+                        self.i18n.t("sessionManager.actions.edit"),
+                        None,
+                        ButtonVariant::Ghost,
+                        SshLoginAction::Edit(Some(entry.id.clone())),
+                    ))
+                    .child(self.workspace_icon_action_button(
+                        "lucide/trash-2.svg",
+                        14.0,
+                        rgb(theme.text_muted),
+                        IconButtonOptions {
+                            hover_background: Some(rgb(theme.bg_hover)),
+                            ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Sm)
+                        },
+                        self.press(CredentialRequest::Login(SshLoginAction::Delete(
+                            entry.id.clone(),
+                            entry.revision.clone(),
+                        ))),
+                        cx,
+                    ))
+                    .into_any_element(),
+            );
         }
 
         if let Some(d) = &state.ssh_login_draft {
-            let mut editor = self.credential_editor_shell();
             if d.picking_source {
-                editor = editor.child(self.promotion_sources());
+                rows.push(
+                    div()
+                        .w_full()
+                        .py(px(8.0))
+                        .child(self.promotion_sources())
+                        .into_any_element(),
+                );
             } else {
-                let name_field = self.settings_privilege_text_field(
+                rows.push(self.credential_text_row(
                     "settings_view.totp.name",
+                    "",
                     SettingsInput::LoginName,
                     &d.name,
                     String::new(),
                     false,
+                    CREDENTIAL_CONTROL_WIDTH,
                     cx,
-                );
+                ));
                 if d.promotion.is_none() {
                     let family = match d.kind {
                         AuthType::ManagedKey | AuthType::Certificate => AuthType::Key,
                         kind => kind,
                     };
-                    // Pair Name with an intrinsic-width Auth segmented control so
-                    // neither stretches awkwardly across wide settings layouts.
-                    editor =
-                        editor.child(
+                    rows.push(
+                        self.setting_row(
+                            "ssh.form.authentication",
+                            "",
+                            self.auth_tabs(
+                                family,
+                                &[
+                                    (AuthType::Password, "ssh.auth.password"),
+                                    (AuthType::Key, "ssh.auth.key"),
+                                    (AuthType::Agent, "ssh.auth.agent"),
+                                    (AuthType::KeyboardInteractive, "ssh.auth.two_factor"),
+                                ],
+                            )
+                            .into_any_element(),
+                            cx,
+                        ),
+                    );
+                    if d.kind == AuthType::Agent {
+                        rows.push(self.credential_text_row(
+                            "ssh.form.agent_endpoint",
+                            "ssh.form.agent_endpoint_hint",
+                            SettingsInput::LoginAgentEndpoint,
+                            &d.identity_agent,
+                            self.i18n.t("ssh.form.agent_endpoint_placeholder"),
+                            false,
+                            CREDENTIAL_CONTROL_WIDTH,
+                            cx,
+                        ));
+                        rows.push(
                             div()
                                 .w_full()
-                                .min_w(px(0.0))
+                                .py(px(8.0))
                                 .flex()
-                                .flex_wrap()
-                                .items_end()
-                                .gap(px(12.0))
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(ssh_agent_status(self.tokens, self.i18n, d.agent_available))
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .flex_basis(px(240.0))
-                                        .child(name_field),
-                                )
-                                .child(div().flex_none().w_full().max_w(px(360.0)).child(
-                                    form_field(
-                                        self.tokens,
-                                        self.i18n.t("ssh.form.authentication"),
-                                        self.auth_tabs(
-                                            family,
-                                            &[
-                                                (AuthType::Password, "ssh.auth.password"),
-                                                (AuthType::Key, "ssh.auth.key"),
-                                                (AuthType::Agent, "ssh.auth.agent"),
-                                                (
-                                                    AuthType::KeyboardInteractive,
-                                                    "ssh.auth.two_factor",
-                                                ),
-                                            ],
-                                        ),
+                                    self.settings_privilege_hint(
+                                        self.i18n.t("ssh.form.agent_desc"),
                                     ),
-                                )),
+                                )
+                                .child(
+                                    self.settings_privilege_hint(
+                                        self.i18n.t("ssh.form.agent_hint"),
+                                    ),
+                                )
+                                .into_any_element(),
                         );
-                    if d.kind == AuthType::Agent {
-                        editor = editor
-                            .child(self.settings_privilege_hint(self.i18n.t("ssh.form.agent_desc")))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(6.0))
-                                    .child(self.settings_privilege_text_field(
-                                        "ssh.form.agent_endpoint",
-                                        SettingsInput::LoginAgentEndpoint,
-                                        &d.identity_agent,
-                                        self.i18n.t("ssh.form.agent_endpoint_placeholder"),
-                                        false,
-                                        cx,
-                                    ))
-                                    .child(self.settings_privilege_hint(
-                                        self.i18n.t("ssh.form.agent_endpoint_hint"),
-                                    )),
-                            )
-                            .child(ssh_agent_status(self.tokens, self.i18n, d.agent_available))
-                            .child(
-                                self.settings_privilege_hint(self.i18n.t("ssh.form.agent_hint")),
-                            );
                     }
                     if d.kind == AuthType::KeyboardInteractive {
-                        editor = editor.children(ssh_two_factor_hints(self.tokens, self.i18n));
+                        rows.push(
+                            div()
+                                .w_full()
+                                .py(px(8.0))
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .children(ssh_two_factor_hints(self.tokens, self.i18n))
+                                .into_any_element(),
+                        );
                     }
                     if family == AuthType::Key {
-                        editor = self.login_key_fields(editor, d, cx);
+                        rows = self.login_key_fields(rows, d, cx);
                     }
                     if family == AuthType::Key || d.kind == AuthType::Password {
-                        editor = editor.child(self.login_secret_field(d, cx));
-                        if d.kind == AuthType::ManagedKey {
-                            editor =
-                                editor.child(self.settings_privilege_hint(
-                                    self.i18n.t("ssh.form.managed_key_hint"),
-                                ));
+                        rows.push(self.login_secret_row(d, cx));
+                        if d.kind == AuthType::Password {
+                            rows.push(self.login_switch_row(
+                                "ssh.form.use_empty_password",
+                                d.empty_password,
+                                |draft| {
+                                    draft.empty_password = !draft.empty_password;
+                                    draft.secret = Default::default();
+                                },
+                                cx,
+                            ));
                         }
                         let can_forget = !d.empty_password
                             && d.saved_secret_ref().is_some()
                             && d.secret.is_empty();
-                        if d.kind == AuthType::Password || can_forget {
-                            let mut toggles = div().w_full().flex().flex_col().gap(px(8.0));
-                            if d.kind == AuthType::Password {
-                                toggles = toggles.child(self.login_secret_switch(
-                                    "ssh.form.use_empty_password",
-                                    d.empty_password,
-                                    |draft| {
-                                        draft.empty_password = !draft.empty_password;
-                                        draft.secret = Default::default();
-                                    },
-                                ));
-                            }
-                            if can_forget {
-                                toggles = toggles.child(self.login_secret_switch(
-                                    "settings_view.ssh_login.forget",
-                                    d.forget,
-                                    |draft| {
-                                        draft.forget = !draft.forget;
-                                    },
-                                ));
-                            }
-                            editor = editor.child(self.credential_toggle_bar(toggles));
+                        if can_forget {
+                            rows.push(self.login_switch_row(
+                                "settings_view.ssh_login.forget",
+                                d.forget,
+                                |draft| {
+                                    draft.forget = !draft.forget;
+                                },
+                                cx,
+                            ));
                         }
                     }
-                } else {
-                    editor = editor.child(name_field);
                 }
             }
             if let Some(key) = state.ssh_login_error {
-                editor = editor.child(self.credential_error_banner(self.i18n.t(key)));
+                rows.push(
+                    div()
+                        .w_full()
+                        .py(px(8.0))
+                        .child(self.credential_error_banner(self.i18n.t(key)))
+                        .into_any_element(),
+                );
             }
-            let mut actions = div()
-                .w_full()
-                .border_t_1()
-                .border_color(rgba((theme.border << 8) | 0x70))
-                .pt(px(12.0))
-                .flex()
-                .justify_end()
-                .gap(px(8.0))
-                .child(self.login_toolbar_button(
-                    self.i18n.t("common.actions.cancel"),
-                    None,
-                    ButtonVariant::Ghost,
-                    SshLoginAction::Cancel,
-                ));
+            let mut actions =
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.login_toolbar_button(
+                        self.i18n.t("common.actions.cancel"),
+                        None,
+                        ButtonVariant::Ghost,
+                        SshLoginAction::Cancel,
+                    ));
             if !d.picking_source {
                 actions = actions.child(self.login_toolbar_button(
                     self.i18n.t("ssh.form.save"),
@@ -552,16 +531,28 @@ impl CredentialPage<'_> {
                     SshLoginAction::Save,
                 ));
             }
-            editor = editor.child(actions);
-            body = body.child(editor);
+            rows.push(self.credential_footer_row(actions));
         } else if let Some(key) = state.ssh_login_error {
-            body = body.child(self.credential_error_banner(self.i18n.t(key)));
+            rows.push(
+                div()
+                    .w_full()
+                    .py(px(8.0))
+                    .child(self.credential_error_banner(self.i18n.t(key)))
+                    .into_any_element(),
+            );
         }
 
-        self.settings_card(
+        let card_rows = if rows.is_empty() {
+            Vec::new()
+        } else {
+            self.separated_settings_rows(rows)
+        };
+        self.settings_card_with_header(
             "settings_view.ssh_login.title",
             "settings_view.ssh_login.description",
-            vec![body.into_any_element()],
+            None,
+            Some(header_actions),
+            card_rows,
         )
     }
 }

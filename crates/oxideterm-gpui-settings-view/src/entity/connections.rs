@@ -116,6 +116,7 @@ impl SettingsWorkspaceEntity {
     pub fn connection_import_snapshot(&self) -> ConnectionImportSnapshot {
         ConnectionImportSnapshot {
             source: self.connection_import_source,
+            last_client_source: self.connection_import_last_client_source,
             paths: self.connection_import_paths.clone(),
             preview: self.connection_import_preview.clone(),
             selected_draft_ids: self.selected_connection_import_drafts.clone(),
@@ -124,6 +125,7 @@ impl SettingsWorkspaceEntity {
             staged_password_count: self.connection_import_staged_passwords.len(),
             ai_doc_paths: self.connection_import_ai_doc_paths.clone(),
             ai_docs_expanded: self.connection_import_ai_docs_expanded,
+            ai_external_expanded: self.connection_import_ai_external_expanded,
             ai_has_pasted_text: !self.connection_import_ai_text.trim().is_empty(),
             ai_has_doc_input: !self.connection_import_ai_doc_paths.is_empty()
                 || !self.connection_import_ai_doc_url.trim().is_empty()
@@ -153,7 +155,7 @@ impl SettingsWorkspaceEntity {
         Option<usize>,
         usize,
         &'static str,
-        bool,
+        (bool, Option<bool>),
         usize,
         bool,
         Option<u8>,
@@ -182,7 +184,10 @@ impl SettingsWorkspaceEntity {
                 .map(|preview| preview.drafts.len()),
             self.selected_connection_import_drafts.len(),
             self.connection_import_duplicate_strategy.tag(),
-            self.connection_import_ai_docs_expanded,
+            (
+                self.connection_import_ai_docs_expanded,
+                self.connection_import_ai_external_expanded,
+            ),
             self.connection_import_ai_doc_paths.len(),
             self.connection_import_ai_running,
             stage_code,
@@ -204,6 +209,9 @@ impl SettingsWorkspaceEntity {
         self.connection_import_ai_doc_picker_task = None;
         self.abort_connection_import_ai_task();
         self.connection_import_source = source;
+        if source != ConnectionImportSource::AiSmartImport {
+            self.connection_import_last_client_source = source;
+        }
         self.connection_import_paths.clear();
         self.connection_import_master_password.zeroize();
         self.connection_import_ai_text.zeroize();
@@ -211,6 +219,7 @@ impl SettingsWorkspaceEntity {
         self.connection_import_ai_doc_url.clear();
         self.connection_import_ai_doc_text.clear();
         self.connection_import_ai_docs_expanded = false;
+        self.connection_import_ai_external_expanded = None;
         self.connection_import_ai_feedback = None;
         self.clear_connection_import_preview();
         self.connection_import_status = None;
@@ -376,6 +385,15 @@ impl SettingsWorkspaceEntity {
 
     pub fn toggle_ai_import_docs_expanded(&mut self, cx: &mut Context<Self>) {
         self.connection_import_ai_docs_expanded = !self.connection_import_ai_docs_expanded;
+        cx.notify();
+    }
+
+    pub fn toggle_ai_import_external_expanded(
+        &mut self,
+        currently_expanded: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.connection_import_ai_external_expanded = Some(!currently_expanded);
         cx.notify();
     }
 

@@ -148,6 +148,7 @@ pub enum SettingsSelect {
     AiProviderTemplate,
     AiEmbeddingProvider,
     AiWebSearchProvider,
+    AiSubagentModel,
     KnowledgeCollectionScope,
     KnowledgeDocumentFormat,
     AiMcpTransport,

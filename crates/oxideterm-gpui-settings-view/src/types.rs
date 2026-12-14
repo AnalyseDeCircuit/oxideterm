@@ -128,6 +128,7 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::AiProviderTemplate => SelectAnchorId::SettingsAiProviderTemplate,
             Self::AiEmbeddingProvider => SelectAnchorId::SettingsAiEmbeddingProvider,
             Self::AiWebSearchProvider => SelectAnchorId::SettingsAiWebSearchProvider,
+            Self::AiSubagentModel => SelectAnchorId::SettingsAiSubagentModel,
             Self::KnowledgeCollectionScope => SelectAnchorId::SettingsKnowledgeCollectionScope,
             Self::KnowledgeDocumentFormat => SelectAnchorId::SettingsKnowledgeDocumentFormat,
             Self::AiMcpTransport => SelectAnchorId::SettingsAiMcpTransport,

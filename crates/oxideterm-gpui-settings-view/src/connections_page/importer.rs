@@ -1,28 +1,22 @@
 use super::*;
 use crate::entity::{AiSmartImportFeedback, ConnectionImportSnapshot};
 use oxideterm_ai::{AiSmartImportStage, web_doc_lookup_available};
+use oxideterm_gpui_ui::{
+    SegmentedControlOptions, segmented_control, segmented_control::sunken_segmented_item,
+};
 
 impl ConnectionPage<'_> {
     pub fn connection_importers_section(&self, cx: &App) -> AnyElement {
         let mut importer = self.state.read(cx).connection_import_snapshot();
         let is_ai = importer.source == ConnectionImportSource::AiSmartImport;
+        let last_client_source = importer.last_client_source;
+        let mode_switcher = self.connection_import_mode_switcher(is_ai, last_client_source);
         let mut rows = Vec::new();
 
         if is_ai {
-            rows.push(self.ai_import_legal_callout());
-        }
-
-        rows.push(self.connection_import_input_row(&importer, cx));
-
-        if is_ai {
-            rows.push(self.ai_import_controls_panel(&importer, cx));
-            if importer.ai_running {
-                if let Some(stage) = importer.ai_stage {
-                    rows.push(self.ai_import_stage_callout(stage));
-                }
-            } else if let Some(feedback) = importer.ai_feedback.as_ref() {
-                rows.push(self.ai_import_feedback_callout(feedback));
-            }
+            rows.push(self.ai_import_workflow(&importer, cx));
+        } else {
+            rows.push(self.connection_import_input_row(&importer, cx));
         }
 
         if let Some(preview) = importer.preview.take() {
@@ -66,8 +60,11 @@ impl ConnectionPage<'_> {
         if let Some(status) = importer.status {
             rows.push(self.connection_status_row(status));
         }
+        if is_ai {
+            rows.push(self.ai_import_legal_footer());
+        }
 
-        self.connection_section(
+        self.settings_card_with_header(
             "settings_view.connections.importers.title",
             match importer.source {
                 ConnectionImportSource::AiSmartImport => {
@@ -82,8 +79,57 @@ impl ConnectionPage<'_> {
                 ConnectionImportSource::Csv => "settings_view.connections.importers.csv_hint",
                 _ => "settings_view.connections.importers.description",
             },
+            None,
+            Some(mode_switcher),
             rows,
         )
+    }
+
+    fn connection_import_mode_switcher(
+        &self,
+        is_ai: bool,
+        last_client_source: ConnectionImportSource,
+    ) -> AnyElement {
+        let active_index = usize::from(is_ai);
+        let client_item = sunken_segmented_item(
+            self.tokens,
+            self.i18n
+                .t("settings_view.connections.importers.mode_client"),
+            !is_ai,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            self.select(move |state, cx| {
+                if state.connection_import_source() == ConnectionImportSource::AiSmartImport {
+                    state.set_connection_import_source(last_client_source, cx);
+                }
+            }),
+        )
+        .into_any_element();
+
+        let ai_item = sunken_segmented_item(
+            self.tokens,
+            self.i18n
+                .t("settings_view.connections.importers.sources.ai_smart_import"),
+            is_ai,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            self.select(move |state, cx| {
+                state.set_connection_import_source(ConnectionImportSource::AiSmartImport, cx);
+            }),
+        )
+        .into_any_element();
+
+        div()
+            .flex_none()
+            .child(segmented_control(
+                self.tokens,
+                "connection-import-mode-switcher",
+                SegmentedControlOptions::new(active_index, active_index, 2).sunken(),
+                vec![client_item, ai_item],
+            ))
+            .into_any_element()
     }
 
     fn connection_import_input_row(
@@ -128,12 +174,7 @@ impl ConnectionPage<'_> {
                             .text_color(rgb(self.tokens.ui.text))
                             .child(self.i18n.t("settings_view.connections.importers.paths")),
                     )
-                    .child(self.connection_import_path_toolbar(
-                        source,
-                        can_preview,
-                        importer.ai_running,
-                        cx,
-                    ))
+                    .child(self.connection_import_path_toolbar(source, can_preview, cx))
                     .when(source == ConnectionImportSource::MobaXterm, |column| {
                         column.child(
                             self.field(
@@ -189,10 +230,8 @@ impl ConnectionPage<'_> {
         &self,
         source: ConnectionImportSource,
         can_preview: bool,
-        ai_running: bool,
-        cx: &App,
+        _cx: &App,
     ) -> AnyElement {
-        let is_ai = source == ConnectionImportSource::AiSmartImport;
         div()
             .w_full()
             .min_w_0()
@@ -201,23 +240,15 @@ impl ConnectionPage<'_> {
             .flex_wrap()
             .gap(px(8.0))
             .when(connection_import_supports_files(source), |row| {
-                row.child(self.connection_import_pick_files_button(cx))
+                row.child(self.connection_import_pick_files_button(_cx))
             })
             .when(connection_import_supports_directory(source), |row| {
-                row.child(self.connection_import_pick_directory_button(cx))
+                row.child(self.connection_import_pick_directory_button(_cx))
             })
             .when(source == ConnectionImportSource::Csv, |row| {
-                row.child(self.connection_import_copy_ai_prompt_button(cx))
+                row.child(self.connection_import_copy_ai_prompt_button(_cx))
             })
-            .when(is_ai, |row| {
-                row.child(self.ai_import_paste_clipboard_button(ai_running))
-                    .child(self.ai_import_copy_prompt_button())
-            })
-            .child(if is_ai && ai_running {
-                self.ai_import_cancel_button()
-            } else {
-                self.connection_import_preview_button(is_ai, can_preview, cx)
-            })
+            .child(self.connection_import_preview_button(false, can_preview, _cx))
             .into_any_element()
     }
 
@@ -307,74 +338,19 @@ impl ConnectionPage<'_> {
         .into_any_element()
     }
 
-    fn ai_import_paste_clipboard_button(&self, disabled: bool) -> AnyElement {
-        self.workspace_toolbar_action_button(
-            self.i18n
-                .t("settings_view.connections.importers.ai_from_clipboard"),
-            Some(render_icon(
-                "lucide/file-json.svg",
-                16.0,
-                rgb(if disabled {
-                    self.tokens.ui.text_muted
-                } else {
-                    self.tokens.ui.text
-                }),
-            )),
-            self.connection_import_secondary_button_options(disabled),
-            self.press(ConnectionRequest::Local(ConnectionAction::PasteAiClipboard)),
-        )
-        .into_any_element()
-    }
+    fn ai_import_workflow(&self, importer: &ConnectionImportSnapshot, cx: &App) -> AnyElement {
+        let can_preview = !importer.paths.is_empty() || importer.ai_has_pasted_text;
+        let needs_password_inline = matches!(
+            importer.ai_feedback,
+            Some(AiSmartImportFeedback::NeedsPassword { .. })
+        ) && !importer.ai_running;
+        let builtin_ai_ready =
+            self.settings.ai.enabled
+                && self.settings.ai.providers.iter().any(|provider| {
+                    provider.get("enabled").and_then(|v| v.as_bool()) == Some(true)
+                });
+        let external_expanded = importer.ai_external_expanded.unwrap_or(!builtin_ai_ready);
 
-    fn ai_import_copy_prompt_button(&self) -> AnyElement {
-        self.workspace_toolbar_action_button(
-            self.i18n
-                .t("settings_view.connections.importers.ai_copy_prompt"),
-            Some(render_icon(
-                "lucide/copy.svg",
-                16.0,
-                rgb(self.tokens.ui.text),
-            )),
-            self.connection_import_secondary_button_options(false),
-            self.press(ConnectionRequest::Local(
-                ConnectionAction::CopyAiSmartImportPrompt,
-            )),
-        )
-        .into_any_element()
-    }
-
-    fn ai_import_cancel_button(&self) -> AnyElement {
-        self.workspace_toolbar_action_button(
-            self.i18n.t("settings_view.connections.importers.ai_cancel"),
-            Some(render_icon("lucide/x.svg", 16.0, rgb(self.tokens.ui.text))),
-            self.connection_import_secondary_button_options(false),
-            self.press(ConnectionRequest::Local(ConnectionAction::CancelAiImport)),
-        )
-        .into_any_element()
-    }
-
-    fn ai_import_legal_callout(&self) -> AnyElement {
-        self.settings_callout(
-            SettingsCalloutTone::Info,
-            Some("lucide/shield.svg"),
-            div()
-                .text_size(px(self.tokens.metrics.ui_text_xs))
-                .text_color(rgb(self.tokens.ui.text_muted))
-                .child(
-                    self.i18n
-                        .t("settings_view.connections.importers.ai_legal_notice"),
-                )
-                .into_any_element(),
-        )
-    }
-
-    fn ai_import_controls_panel(
-        &self,
-        importer: &ConnectionImportSnapshot,
-        cx: &App,
-    ) -> AnyElement {
-        let web_available = web_doc_lookup_available(&self.settings.ai);
-        let allow_web_docs = web_available && importer.ai_allow_web_docs;
         let state = self.state.read(cx);
         let pasted_value = state
             .settings_entity_input_value(SettingsInput::ConnectionImportAiText)
@@ -393,25 +369,17 @@ impl ConnectionPage<'_> {
             self.controls.dispatch.clone(),
         );
 
-        div()
+        let input_surface = div()
             .w_full()
             .min_w_0()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+            .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x26))
+            .p(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(12.0))
-            .child(pasted_field)
-            .child(
-                self.field(
-                    SettingsInput::ConnectionImportMasterPassword,
-                    "",
-                    self.i18n
-                        .t("settings_view.connections.importers.ai_passphrase_placeholder"),
-                    None,
-                    TextInputContentAlign::Start,
-                    true,
-                    cx,
-                ),
-            )
+            .gap(px(10.0))
             .child(
                 div()
                     .w_full()
@@ -419,7 +387,101 @@ impl ConnectionPage<'_> {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(16.0))
+                    .gap(px(10.0))
+                    .child(
+                        self.workspace_toolbar_action_button(
+                            self.i18n
+                                .t("settings_view.connections.importers.choose_files"),
+                            Some(render_icon(
+                                "lucide/folder-input.svg",
+                                14.0,
+                                rgb(self.tokens.ui.text),
+                            )),
+                            ToolbarButtonOptions {
+                                button: ButtonOptions {
+                                    variant: ButtonVariant::Outline,
+                                    size: ButtonSize::Sm,
+                                    radius: ButtonRadius::Md,
+                                    disabled: importer.ai_running,
+                                },
+                                icon_gap: Some(6.0),
+                                ..ToolbarButtonOptions::default()
+                            },
+                            self.press(ConnectionRequest::PickImport(false)),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(120.0))
+                            .child(self.connection_import_path_summary(&importer.paths, true)),
+                    ),
+            )
+            .child(pasted_field);
+
+        let advanced_chevron = if importer.ai_docs_expanded {
+            "lucide/chevron-down.svg"
+        } else {
+            "lucide/chevron-right.svg"
+        };
+        let advanced_toggle = div()
+            .h(px(28.0))
+            .px(px(8.0))
+            .rounded(px(self.tokens.radii.md))
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgba((self.tokens.ui.bg_hover << 8) | 0x80)))
+            .on_mouse_down(
+                MouseButton::Left,
+                self.select(|state, cx| state.toggle_ai_import_docs_expanded(cx)),
+            )
+            .child(render_icon(
+                advanced_chevron,
+                13.0,
+                rgb(self.tokens.ui.text_muted),
+            ))
+            .child(
+                div()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(self.tokens.ui.text_secondary))
+                    .child(
+                        self.i18n
+                            .t("settings_view.connections.importers.ai_advanced_options"),
+                    ),
+            )
+            .when(importer.ai_has_doc_input, |row| {
+                row.child(
+                    div()
+                        .px(px(6.0))
+                        .py(px(1.0))
+                        .rounded_full()
+                        .bg(rgba((self.tokens.ui.accent << 8) | 0x20))
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
+                        .text_color(rgb(self.tokens.ui.accent))
+                        .child(
+                            self.i18n
+                                .t("settings_view.connections.importers.ai_docs_attached"),
+                        ),
+                )
+            });
+
+        let action_bar = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(12.0))
                     .child(
                         self.ai_import_option_switch(
                             "ai-import-include-passwords",
@@ -430,22 +492,129 @@ impl ConnectionPage<'_> {
                             self.select(|state, cx| state.toggle_ai_import_include_passwords(cx)),
                         ),
                     )
-                    .child(self.ai_import_option_switch(
-                        "ai-import-allow-web-docs",
-                        if web_available {
-                            self.i18n
-                                .t("settings_view.connections.importers.ai_allow_web_docs")
-                        } else {
-                            self.i18n.t(
-                                "settings_view.connections.importers.ai_allow_web_docs_unavailable",
-                            )
-                        },
-                        allow_web_docs,
-                        !web_available,
-                        self.select(|state, cx| state.toggle_ai_import_allow_web_docs(cx)),
-                    )),
+                    .child(advanced_toggle),
             )
-            .child(self.ai_import_docs_panel(importer, cx))
+            .child(if importer.ai_running {
+                self.ai_import_cancel_button()
+            } else {
+                self.connection_import_preview_button(true, can_preview, cx)
+            });
+
+        let mut stack = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(input_surface)
+            .child(action_bar);
+
+        if importer.ai_running {
+            if let Some(stage) = importer.ai_stage {
+                stack = stack.child(self.ai_import_stage_callout(stage));
+            }
+        } else if let Some(feedback) = importer.ai_feedback.as_ref() {
+            stack = stack.child(self.ai_import_feedback_callout(feedback, cx));
+        }
+
+        if importer.ai_docs_expanded {
+            stack =
+                stack.child(self.ai_import_advanced_panel(importer, !needs_password_inline, cx));
+        }
+
+        stack = stack.child(self.ai_import_external_panel(external_expanded, importer.ai_running));
+
+        stack.into_any_element()
+    }
+
+    fn ai_import_paste_clipboard_button(&self, disabled: bool) -> AnyElement {
+        self.workspace_toolbar_action_button(
+            self.i18n
+                .t("settings_view.connections.importers.ai_from_clipboard"),
+            Some(render_icon(
+                "lucide/file-json.svg",
+                14.0,
+                rgb(if disabled {
+                    self.tokens.ui.text_muted
+                } else {
+                    self.tokens.ui.text
+                }),
+            )),
+            ToolbarButtonOptions {
+                button: ButtonOptions {
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Sm,
+                    radius: ButtonRadius::Md,
+                    disabled,
+                },
+                icon_gap: Some(6.0),
+                ..ToolbarButtonOptions::default()
+            },
+            self.press(ConnectionRequest::Local(ConnectionAction::PasteAiClipboard)),
+        )
+        .into_any_element()
+    }
+
+    fn ai_import_copy_prompt_button(&self) -> AnyElement {
+        self.workspace_toolbar_action_button(
+            self.i18n
+                .t("settings_view.connections.importers.ai_copy_prompt"),
+            Some(render_icon(
+                "lucide/copy.svg",
+                14.0,
+                rgb(self.tokens.ui.text),
+            )),
+            ToolbarButtonOptions {
+                button: ButtonOptions {
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Sm,
+                    radius: ButtonRadius::Md,
+                    disabled: false,
+                },
+                icon_gap: Some(6.0),
+                ..ToolbarButtonOptions::default()
+            },
+            self.press(ConnectionRequest::Local(
+                ConnectionAction::CopyAiSmartImportPrompt,
+            )),
+        )
+        .into_any_element()
+    }
+
+    fn ai_import_cancel_button(&self) -> AnyElement {
+        self.workspace_toolbar_action_button(
+            self.i18n.t("settings_view.connections.importers.ai_cancel"),
+            Some(render_icon("lucide/x.svg", 16.0, rgb(self.tokens.ui.text))),
+            self.connection_import_secondary_button_options(false),
+            self.press(ConnectionRequest::Local(ConnectionAction::CancelAiImport)),
+        )
+        .into_any_element()
+    }
+
+    fn ai_import_legal_footer(&self) -> AnyElement {
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .pt(px(2.0))
+            .child(render_icon(
+                "lucide/shield.svg",
+                12.0,
+                rgb(self.tokens.ui.text_muted),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(
+                        self.i18n
+                            .t("settings_view.connections.importers.ai_legal_notice"),
+                    ),
+            )
             .into_any_element()
     }
 
@@ -472,14 +641,180 @@ impl ConnectionPage<'_> {
             .child(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .text_color(rgb(self.tokens.ui.text))
                     .child(label),
             )
             .into_any_element()
     }
 
-    fn ai_import_docs_panel(&self, importer: &ConnectionImportSnapshot, cx: &App) -> AnyElement {
-        let expanded = importer.ai_docs_expanded;
+    fn ai_import_advanced_panel(
+        &self,
+        importer: &ConnectionImportSnapshot,
+        show_passphrase_field: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let web_available = web_doc_lookup_available(&self.settings.ai);
+        let allow_web_docs = web_available && importer.ai_allow_web_docs;
+        let state = self.state.read(cx);
+        let doc_text_value = state
+            .settings_entity_input_value(SettingsInput::ConnectionImportAiDocText)
+            .unwrap_or_default();
+        let doc_text_frame =
+            self.ime
+                .frame(SettingsInput::ConnectionImportAiDocText, doc_text_value, cx);
+        let doc_text_scroll =
+            (self.scroll)(&format!("multiline-input-{}", doc_text_frame.anchor_id.0));
+        let doc_text_field = crate::components::settings_multiline_patterns_field(
+            self.tokens,
+            doc_text_frame,
+            &self
+                .i18n
+                .t("settings_view.connections.importers.ai_doc_text_placeholder"),
+            &doc_text_scroll,
+            self.controls.dispatch.clone(),
+        );
+        let doc_summary = if importer.ai_doc_paths.is_empty() {
+            None
+        } else {
+            Some(importer.ai_doc_paths.join(" · "))
+        };
+
+        div()
+            .w_full()
+            .min_w_0()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+            .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x26))
+            .p(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(self.ai_import_option_switch(
+                "ai-import-allow-web-docs",
+                if web_available {
+                    self.i18n
+                        .t("settings_view.connections.importers.ai_allow_web_docs")
+                } else {
+                    self.i18n
+                        .t("settings_view.connections.importers.ai_allow_web_docs_unavailable")
+                },
+                allow_web_docs,
+                !web_available,
+                self.select(|state, cx| state.toggle_ai_import_allow_web_docs(cx)),
+            ))
+            .when(show_passphrase_field, |panel| {
+                panel.child(
+                    self.field(
+                        SettingsInput::ConnectionImportMasterPassword,
+                        "",
+                        self.i18n
+                            .t("settings_view.connections.importers.ai_passphrase_placeholder"),
+                        None,
+                        TextInputContentAlign::Start,
+                        true,
+                        cx,
+                    ),
+                )
+            })
+            .child(self.card_separator())
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(self.tokens.ui.text_secondary))
+                            .child(
+                                self.i18n
+                                    .t("settings_view.connections.importers.ai_docs_toggle"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                self.workspace_toolbar_action_button(
+                                    self.i18n.t(
+                                        "settings_view.connections.importers.ai_choose_doc_files",
+                                    ),
+                                    Some(render_icon(
+                                        "lucide/file-text.svg",
+                                        14.0,
+                                        rgb(self.tokens.ui.text),
+                                    )),
+                                    ToolbarButtonOptions {
+                                        button: ButtonOptions {
+                                            variant: ButtonVariant::Outline,
+                                            size: ButtonSize::Sm,
+                                            radius: ButtonRadius::Md,
+                                            disabled: false,
+                                        },
+                                        icon_gap: Some(6.0),
+                                        ..ToolbarButtonOptions::default()
+                                    },
+                                    self.press(ConnectionRequest::PickAiImportDocs),
+                                ),
+                            )
+                            .when(importer.ai_has_doc_input, |row| {
+                                row.child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .text_color(rgb(self.tokens.ui.accent))
+                                        .cursor_pointer()
+                                        .hover(|style| {
+                                            style.text_color(rgb(self.tokens.ui.accent_hover))
+                                        })
+                                        .child(
+                                            self.i18n.t(
+                                                "settings_view.connections.importers.ai_clear_docs",
+                                            ),
+                                        )
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            self.select(|state, cx| state.clear_ai_import_docs(cx)),
+                                        ),
+                                )
+                            }),
+                    ),
+            )
+            .when_some(doc_summary, |panel, summary| {
+                panel.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(self.tokens.ui.text_muted))
+                        .child(summary),
+                )
+            })
+            .child(
+                self.field(
+                    SettingsInput::ConnectionImportAiDocUrl,
+                    "",
+                    self.i18n
+                        .t("settings_view.connections.importers.ai_doc_url_placeholder"),
+                    None,
+                    TextInputContentAlign::Start,
+                    false,
+                    cx,
+                ),
+            )
+            .child(doc_text_field)
+            .into_any_element()
+    }
+
+    fn ai_import_external_panel(&self, expanded: bool, ai_running: bool) -> AnyElement {
         let chevron = if expanded {
             "lucide/chevron-down.svg"
         } else {
@@ -495,39 +830,25 @@ impl ConnectionPage<'_> {
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                self.select(|state, cx| state.toggle_ai_import_docs_expanded(cx)),
+                self.select(move |state, cx| {
+                    state.toggle_ai_import_external_expanded(expanded, cx);
+                }),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(render_icon(chevron, 14.0, rgb(self.tokens.ui.text_muted)))
+                    .child(render_icon(chevron, 13.0, rgb(self.tokens.ui.text_muted)))
                     .child(
                         div()
                             .text_size(px(self.tokens.metrics.ui_text_xs))
                             .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(self.tokens.ui.text))
-                            .child(
-                                self.i18n
-                                    .t("settings_view.connections.importers.ai_docs_toggle"),
-                            ),
-                    )
-                    .when(importer.ai_has_doc_input, |row| {
-                        row.child(
-                            div()
-                                .px(px(6.0))
-                                .py(px(1.0))
-                                .rounded(px(self.tokens.radii.sm))
-                                .bg(rgba((self.tokens.ui.accent << 8) | 0x20))
-                                .text_size(px(self.tokens.metrics.ui_text_2xs))
-                                .text_color(rgb(self.tokens.ui.accent))
-                                .child(
-                                    self.i18n
-                                        .t("settings_view.connections.importers.ai_docs_attached"),
-                                ),
-                        )
-                    }),
+                            .text_color(rgb(self.tokens.ui.text_secondary))
+                            .child(self.i18n.t(
+                                "settings_view.connections.importers.ai_external_workflow_toggle",
+                            )),
+                    ),
             );
 
         let mut panel = div()
@@ -535,105 +856,32 @@ impl ConnectionPage<'_> {
             .min_w_0()
             .rounded(px(self.tokens.radii.md))
             .border_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(self.settings_panel_background(self.tokens.ui.bg_panel))
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
+            .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x1a))
             .px(px(12.0))
-            .py(px(10.0))
+            .py(px(9.0))
             .flex()
             .flex_col()
             .gap(px(10.0))
             .child(header);
 
         if expanded {
-            let state = self.state.read(cx);
-            let doc_text_value = state
-                .settings_entity_input_value(SettingsInput::ConnectionImportAiDocText)
-                .unwrap_or_default();
-            let doc_text_frame =
-                self.ime
-                    .frame(SettingsInput::ConnectionImportAiDocText, doc_text_value, cx);
-            let doc_text_scroll =
-                (self.scroll)(&format!("multiline-input-{}", doc_text_frame.anchor_id.0));
-            let doc_text_field = crate::components::settings_multiline_patterns_field(
-                self.tokens,
-                doc_text_frame,
-                &self
-                    .i18n
-                    .t("settings_view.connections.importers.ai_doc_text_placeholder"),
-                &doc_text_scroll,
-                self.controls.dispatch.clone(),
+            panel = panel.child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(self.ai_import_copy_prompt_button())
+                    .child(render_icon(
+                        "lucide/arrow-right.svg",
+                        13.0,
+                        rgb(self.tokens.ui.text_muted),
+                    ))
+                    .child(self.ai_import_paste_clipboard_button(ai_running)),
             );
-            let doc_summary = if importer.ai_doc_paths.is_empty() {
-                None
-            } else {
-                Some(importer.ai_doc_paths.join(" · "))
-            };
-            panel = panel
-                .child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            self.workspace_toolbar_action_button(
-                                self.i18n
-                                    .t("settings_view.connections.importers.ai_choose_doc_files"),
-                                Some(render_icon(
-                                    "lucide/file-text.svg",
-                                    15.0,
-                                    rgb(self.tokens.ui.text),
-                                )),
-                                self.connection_import_secondary_button_options(false),
-                                self.press(ConnectionRequest::PickAiImportDocs),
-                            ),
-                        )
-                        .when(importer.ai_has_doc_input, |row| {
-                            row.child(
-                                div()
-                                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                                    .text_color(rgb(self.tokens.ui.accent))
-                                    .cursor_pointer()
-                                    .hover(|style| {
-                                        style.text_color(rgb(self.tokens.ui.accent_hover))
-                                    })
-                                    .child(
-                                        self.i18n
-                                            .t("settings_view.connections.importers.ai_clear_docs"),
-                                    )
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        self.select(|state, cx| state.clear_ai_import_docs(cx)),
-                                    ),
-                            )
-                        }),
-                )
-                .when_some(doc_summary, |panel, summary| {
-                    panel.child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(summary),
-                    )
-                })
-                .child(
-                    self.field(
-                        SettingsInput::ConnectionImportAiDocUrl,
-                        "",
-                        self.i18n
-                            .t("settings_view.connections.importers.ai_doc_url_placeholder"),
-                        None,
-                        TextInputContentAlign::Start,
-                        false,
-                        cx,
-                    ),
-                )
-                .child(doc_text_field);
         }
 
         panel.into_any_element()
@@ -671,19 +919,25 @@ impl ConnectionPage<'_> {
         )
     }
 
-    fn ai_import_feedback_callout(&self, feedback: &AiSmartImportFeedback) -> AnyElement {
+    fn ai_import_feedback_callout(&self, feedback: &AiSmartImportFeedback, cx: &App) -> AnyElement {
         match feedback {
             AiSmartImportFeedback::NeedsPassword { file_name, note } => {
-                let mut body = div().flex().flex_col().gap(px(4.0)).child(
-                    div()
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgb(self.tokens.ui.text))
-                        .child(self.i18n.t_with(
-                            "settings_view.connections.importers.ai_needs_password",
-                            &[("file", file_name)],
-                        )),
-                );
+                let mut body = div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(self.tokens.ui.text))
+                            .child(self.i18n.t_with(
+                                "settings_view.connections.importers.ai_needs_password",
+                                &[("file", file_name)],
+                            )),
+                    );
                 if let Some(note) = note.as_deref().filter(|s| !s.trim().is_empty()) {
                     body = body.child(
                         div()
@@ -692,6 +946,52 @@ impl ConnectionPage<'_> {
                             .child(note.to_string()),
                     );
                 }
+                body = body.child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().flex_1().min_w(px(200.0)).child(
+                            self.field(
+                                SettingsInput::ConnectionImportMasterPassword,
+                                "",
+                                self.i18n.t(
+                                    "settings_view.connections.importers.ai_passphrase_placeholder",
+                                ),
+                                None,
+                                TextInputContentAlign::Start,
+                                true,
+                                cx,
+                            ),
+                        ))
+                        .child(
+                            self.workspace_toolbar_action_button(
+                                self.i18n
+                                    .t("settings_view.connections.importers.ai_decrypt_continue"),
+                                Some(render_icon(
+                                    "lucide/key-round.svg",
+                                    14.0,
+                                    rgb(self.tokens.ui.bg),
+                                )),
+                                ToolbarButtonOptions {
+                                    button: ButtonOptions {
+                                        variant: ButtonVariant::Default,
+                                        size: ButtonSize::Sm,
+                                        radius: ButtonRadius::Md,
+                                        disabled: false,
+                                    },
+                                    icon_gap: Some(6.0),
+                                    ..ToolbarButtonOptions::default()
+                                },
+                                self.press(ConnectionRequest::Local(
+                                    ConnectionAction::PreviewImport,
+                                )),
+                            ),
+                        ),
+                );
                 self.settings_callout(
                     SettingsCalloutTone::Warning,
                     Some("lucide/lock.svg"),
@@ -1186,7 +1486,6 @@ impl ConnectionPage<'_> {
 
 pub fn connection_import_source_options() -> &'static [ConnectionImportSource] {
     &[
-        ConnectionImportSource::AiSmartImport,
         ConnectionImportSource::SecureCrt,
         ConnectionImportSource::Xshell,
         ConnectionImportSource::Termius,

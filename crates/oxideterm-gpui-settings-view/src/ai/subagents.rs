@@ -1,20 +1,15 @@
-use std::rc::Rc;
-
-use gpui::{AnyElement, App, Div, Entity, Window, div, prelude::*, px, rgb};
+use gpui::{AnyElement, App, MouseButton, div, prelude::*, px};
 use oxideterm_ai::agent::{
     AgentModel, AgentOptions, DEFAULT_AGENT_CONCURRENCY, MAX_AGENT_CONCURRENCY,
 };
 use oxideterm_gpui_ui::{
-    button::{ButtonOptions, ButtonSize, ButtonVariant, button_with},
-    checkbox::checkbox,
-    tabs::{segmented_tab, segmented_tabs},
+    SegmentedControlOptions, segmented_control, segmented_control::sunken_segmented_item,
 };
 use oxideterm_settings::PersistedSettings;
-use oxideterm_settings_model::ai_provider_views;
 
 use crate::{
+    SettingsSelect,
     components::{SettingsControls, SettingsWindowRequest},
-    entity::SettingsWorkspaceEntity,
 };
 
 pub fn global_agent_options(settings: &PersistedSettings) -> AgentOptions {
@@ -53,183 +48,53 @@ fn edit_options(settings: &mut PersistedSettings, edit: impl FnOnce(&mut AgentOp
     );
 }
 
-fn control(
-    controls: &SettingsControls<'_>,
-    id: String,
-    label: String,
-    body: Div,
-    action: impl Fn(&mut Window, &mut App) + 'static,
-) -> gpui::Stateful<Div> {
-    let action = Rc::new(action);
-    let click = action.clone();
-    let accent = controls.tokens.ui.accent;
-    body.id(gpui::SharedString::from(id))
-        .role(gpui::Role::Button)
-        .aria_label(label)
-        .focusable()
-        .tab_stop(true)
-        .focus_visible(move |style| style.border_1().border_color(rgb(accent)))
-        .on_click(move |_, window, cx| {
-            click(window, cx);
-            cx.stop_propagation();
-        })
-        .on_key_down(move |event, window, cx| {
-            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                action(window, cx);
-                cx.stop_propagation();
-            }
-        })
+pub(crate) fn set_default_agent_model(settings: &mut PersistedSettings, model: Option<AgentModel>) {
+    edit_options(settings, |options| options.default_model = model);
 }
 
-fn button(
-    controls: &SettingsControls<'_>,
-    id: String,
-    label: String,
-    action: impl Fn(&mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let body = button_with(
-        controls.tokens,
-        label.clone(),
-        ButtonOptions {
-            variant: ButtonVariant::Ghost,
-            size: ButtonSize::Sm,
-            ..Default::default()
-        },
-    );
-    control(controls, id, label, body, action).into_any_element()
+fn set_subagents_enabled(settings: &mut PersistedSettings, enabled: bool) {
+    edit_options(settings, |options| options.enabled = enabled);
 }
 
-pub(crate) fn render(
-    controls: &SettingsControls<'_>,
-    state: &Entity<SettingsWorkspaceEntity>,
-    cx: &App,
-) -> AnyElement {
+pub(crate) fn render(controls: &SettingsControls<'_>, cx: &App) -> AnyElement {
     let options = global_agent_options(controls.settings);
-    let checked = options.enabled;
     let i18n = controls.i18n;
     let tokens = controls.tokens;
-    let toggle = control(
-        controls,
-        "allow-subagents".into(),
-        i18n.t("ai.agents.allow"),
-        checkbox(tokens, "allow-subagents", String::new(), checked),
-        {
+
+    let model_label = options
+        .default_model
+        .map(|model| format!("{} / {}", model.provider_id, model.model))
+        .unwrap_or_else(|| i18n.t("ai.agents.inherit_model"));
+
+    let current = agent_concurrency(controls.settings);
+    let concurrency_items = (1..=MAX_AGENT_CONCURRENCY)
+        .map(|limit| {
+            let active = current == limit;
             let dispatch = controls.dispatch.clone();
-            move |window, cx| {
-                dispatch(
-                    SettingsWindowRequest::Edit(Box::new(|settings| {
-                        edit_options(settings, |options| options.enabled = !options.enabled);
-                    })),
-                    window,
-                    cx,
-                )
-            }
-        },
-    )
-    .role(gpui::Role::CheckBox)
-    .aria_toggled(if checked {
-        gpui::Toggled::True
-    } else {
-        gpui::Toggled::False
-    })
-    .into_any_element();
-    let picker = button(
-        controls,
-        "agent-default-model".into(),
-        options
-            .default_model
-            .map(|model| format!("{} / {}", model.provider_id, model.model))
-            .unwrap_or_else(|| i18n.t("ai.agents.inherit_model")),
-        {
-            let state = state.downgrade();
-            move |_, cx| {
-                let _ = state.update(cx, |state, cx| {
-                    state.ai_subagent_picker_open = !state.ai_subagent_picker_open;
-                    cx.notify();
-                });
-            }
-        },
-    );
-    let mut model_slot = div()
-        .w_full()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(controls.setting_row("ai.agents.model", "ai.agents.model_hint", picker, cx));
-    if state.read(cx).ai_subagent_picker_open {
-        let choices = std::iter::once(None).chain(
-            ai_provider_views(controls.settings)
-                .into_iter()
-                .filter(|provider| provider.enabled)
-                .flat_map(|provider| {
-                    provider.models.into_iter().map(move |model| {
-                        Some(AgentModel {
-                            provider_id: provider.id.clone(),
-                            model,
-                        })
-                    })
-                }),
-        );
-        model_slot = model_slot.child(
-            div()
-                .id("agent-model-options")
-                .max_h(px(180.0))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap(px(tokens.spacing.one))
-                .children(choices.map(|model| {
-                    let (id, label) = match &model {
-                        Some(model) => (
-                            format!("agent-model-{}-{}", model.provider_id, model.model),
-                            format!("{} / {}", model.provider_id, model.model),
-                        ),
-                        None => (
-                            "agent-inherit-model".into(),
-                            i18n.t("ai.agents.inherit_model"),
-                        ),
-                    };
-                    let state = state.downgrade();
-                    let dispatch = controls.dispatch.clone();
-                    button(controls, id, label, move |window, cx| {
-                        let model = model.clone();
+            sunken_segmented_item(tokens, limit.to_string(), active)
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    if !active {
                         dispatch(
-                            SettingsWindowRequest::Edit(Box::new(move |settings| {
-                                edit_options(settings, |options| options.default_model = model);
-                            })),
+                            SettingsWindowRequest::SetAiAgentConcurrency(limit),
                             window,
                             cx,
                         );
-                        let _ = state.update(cx, |state, cx| {
-                            state.ai_subagent_picker_open = false;
-                            cx.notify();
-                        });
-                    })
-                })),
-        );
-    }
-    let current = agent_concurrency(controls.settings);
-    let mut choices = segmented_tabs(tokens);
-    for limit in 1..=MAX_AGENT_CONCURRENCY {
-        let dispatch = controls.dispatch.clone();
-        choices = choices.child(
-            control(
-                controls,
-                format!("agent-limit-{limit}"),
-                limit.to_string(),
-                segmented_tab(tokens, limit.to_string(), current == limit),
-                move |window, cx| {
-                    dispatch(
-                        SettingsWindowRequest::SetAiAgentConcurrency(limit),
-                        window,
-                        cx,
-                    )
-                },
-            )
-            .aria_selected(current == limit),
-        );
-    }
+                    }
+                    cx.stop_propagation();
+                })
+                .into_any_element()
+        })
+        .collect();
+    let concurrency_control = div()
+        .w(px(tokens.metrics.settings_select_width))
+        .flex_none()
+        .child(segmented_control(
+            tokens,
+            "subagent-concurrency-segmented",
+            SegmentedControlOptions::new(current - 1, current - 1, MAX_AGENT_CONCURRENCY).sunken(),
+            concurrency_items,
+        ));
+
     let mut card_rows = Vec::new();
     if !controls.settings.ai.tool_use.enabled {
         card_rows.push(
@@ -243,17 +108,25 @@ pub(crate) fn render(
         );
     }
     card_rows.extend(controls.separated_settings_rows(vec![
-        controls.setting_row(
+        controls.bool_row(
             "ai.agents.allow",
             "settings_view.ai.subagents_scope_hint",
-            toggle,
+            options.enabled,
+            set_subagents_enabled,
             cx,
         ),
-        model_slot.into_any_element(),
+        controls.select_setting_row(
+            "ai.agents.model",
+            "ai.agents.model_hint",
+            SettingsSelect::AiSubagentModel,
+            model_label,
+            tokens.metrics.settings_select_width,
+            cx,
+        ),
         controls.setting_row(
             "ai.agents.concurrency",
             "settings_view.ai.subagents_global_hint",
-            choices.into_any_element(),
+            concurrency_control.into_any_element(),
             cx,
         ),
     ]));

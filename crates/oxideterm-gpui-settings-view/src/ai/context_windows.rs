@@ -4,9 +4,7 @@ use std::{
     hash::{Hash, Hasher},
 };
 
-use gpui::{
-    AnyElement, App, Entity, ListAlignment, ListState, MouseButton, div, prelude::*, px, rgb, svg,
-};
+use gpui::{AnyElement, App, Entity, ListAlignment, ListState, MouseButton, div, px, rgb, svg};
 use oxideterm_gpui_ui::{
     button::{ButtonOptions, ButtonSize, ButtonVariant, ToolbarButtonOptions, toolbar_button},
     icons::LucideIcon,

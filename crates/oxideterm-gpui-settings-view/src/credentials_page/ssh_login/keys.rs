@@ -16,35 +16,35 @@ pub(crate) const LOGIN_KEY_SOURCES: &[(AuthType, bool, &str)] = &[
 ];
 
 impl CredentialPage<'_> {
-    pub(super) fn login_key_fields(&self, body: Div, draft: &SshLoginDraft, cx: &App) -> Div {
+    pub(super) fn login_key_fields(
+        &self,
+        mut rows: Vec<AnyElement>,
+        draft: &SshLoginDraft,
+        cx: &App,
+    ) -> Vec<AnyElement> {
         let Some((_, _, source_label)) = LOGIN_KEY_SOURCES.iter().find(|(kind, default_key, _)| {
             *kind == draft.kind && *default_key == draft.default_key
         }) else {
-            return body;
+            return rows;
         };
-        let mut body = body.child(form_field(
-            self.tokens,
-            self.i18n.t("ssh.auth.key_source"),
-            self.settings_select_control(
-                SettingsSelect::LoginKeySource,
-                self.i18n.t(source_label),
-                false,
-                None,
-                cx,
-            ),
+        let source_hint = match draft.kind {
+            AuthType::Key if draft.default_key => "ssh.form.default_key_desc",
+            AuthType::Certificate => "ssh.form.certificate_note",
+            _ => "",
+        };
+        rows.push(self.select_setting_row(
+            "ssh.auth.key_source",
+            source_hint,
+            SettingsSelect::LoginKeySource,
+            self.i18n.t(source_label),
+            CREDENTIAL_CONTROL_WIDTH,
+            cx,
         ));
         match draft.kind {
-            AuthType::Key if draft.default_key => {
-                body.child(self.settings_privilege_hint(self.i18n.t("ssh.form.default_key_desc")))
-            }
+            AuthType::Key if draft.default_key => rows,
             AuthType::Key | AuthType::Certificate => {
                 let certificate = draft.kind == AuthType::Certificate;
-                if certificate {
-                    body = body.child(
-                        self.settings_privilege_hint(self.i18n.t("ssh.form.certificate_note")),
-                    );
-                }
-                body = body.child(self.login_path_field(
+                rows.push(self.login_path_row(
                     if certificate {
                         "ssh.form.private_key"
                     } else {
@@ -56,7 +56,7 @@ impl CredentialPage<'_> {
                     cx,
                 ));
                 if certificate {
-                    body = body.child(self.login_path_field(
+                    rows.push(self.login_path_row(
                         "ssh.form.certificate",
                         SettingsInput::LoginCertificate,
                         &draft.certificate,
@@ -64,7 +64,7 @@ impl CredentialPage<'_> {
                         cx,
                     ));
                 }
-                body
+                rows
             }
             AuthType::ManagedKey => {
                 let keys = self.store.managed_ssh_keys();
@@ -76,23 +76,25 @@ impl CredentialPage<'_> {
                         .map(|k| k.name.clone())
                         .unwrap_or_else(|| draft.managed.clone())
                 };
-                body.child(form_field(
-                    self.tokens,
-                    self.i18n.t("ssh.form.managed_key"),
+                rows.push(self.setting_row(
+                    "ssh.form.managed_key",
+                    "ssh.form.managed_key_hint",
                     self.settings_select_control(
                         SettingsSelect::LoginManagedKey,
                         selected,
                         keys.is_empty(),
-                        None,
+                        Some(CREDENTIAL_CONTROL_WIDTH),
                         cx,
                     ),
-                ))
+                    cx,
+                ));
+                rows
             }
-            _ => body,
+            _ => rows,
         }
     }
 
-    fn login_path_field(
+    fn login_path_row(
         &self,
         label: &str,
         input: SettingsInput,
@@ -142,15 +144,19 @@ impl CredentialPage<'_> {
                 }));
             }),
         );
-        form_field(
-            self.tokens,
-            self.i18n.t(label),
+        self.setting_row(
+            label,
+            "",
             div()
+                .w(px(CREDENTIAL_CONTROL_WIDTH))
+                .flex_none()
                 .flex()
                 .items_center()
-                .gap_2()
-                .child(div().flex_1().min_w_0().child(field))
-                .child(browse),
+                .gap(px(8.0))
+                .child(div().flex_1().min_w(px(0.0)).child(field))
+                .child(browse)
+                .into_any_element(),
+            cx,
         )
     }
 }

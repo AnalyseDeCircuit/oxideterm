@@ -1,7 +1,7 @@
 use super::*;
 
 use gpui::{Div, Stateful};
-use oxideterm_ai::{AI_PROVIDER_TEMPLATES, McpAuthHeaderMode, McpTransport};
+use oxideterm_ai::{AI_PROVIDER_TEMPLATES, McpAuthHeaderMode, McpTransport, agent::AgentModel};
 use oxideterm_settings::{IdeAgentMode, PluginMarketplaceSort};
 use oxideterm_settings_model::ai_provider_views;
 
@@ -119,6 +119,53 @@ impl SettingsSelectMenu<'_> {
                             actions.send(
                                 SelectMenuRequest::Edit(Box::new(move |settings| {
                                     settings.ai.web_search.provider_id = provider
+                                })),
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
+            SettingsSelect::AiSubagentModel => {
+                let current = crate::ai::subagents::global_agent_options(settings).default_model;
+                let mut popup = select_panel_overlay_popup_with_max_height(
+                    self.tokens,
+                    width.max(280.0),
+                    320.0,
+                );
+                let choices = std::iter::once((None, self.i18n.t("ai.agents.inherit_model")))
+                    .chain(
+                        ai_provider_views(settings)
+                            .into_iter()
+                            .filter(|provider| provider.enabled)
+                            .flat_map(|provider| {
+                                provider.models.into_iter().map(move |model| {
+                                    let label = format!("{} / {}", provider.id, model);
+                                    (
+                                        Some(AgentModel {
+                                            provider_id: provider.id.clone(),
+                                            model,
+                                        }),
+                                        label,
+                                    )
+                                })
+                            }),
+                    );
+                for (model, label) in choices {
+                    let selected = current == model;
+                    popup = popup.child(select_option_action(
+                        select_option(self.tokens, label, selected),
+                        false,
+                        false,
+                        self.action(move |actions, _, window, cx| {
+                            actions.send(SelectMenuRequest::Close, window, cx);
+                            let model = model.clone();
+                            actions.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    crate::ai::subagents::set_default_agent_model(settings, model);
                                 })),
                                 window,
                                 cx,

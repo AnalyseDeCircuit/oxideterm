@@ -196,6 +196,7 @@ pub enum SelectAnchorId {
     SettingsAiProviderTemplate,
     SettingsAiEmbeddingProvider,
     SettingsAiWebSearchProvider,
+    SettingsAiSubagentModel,
     SettingsKnowledgeCollectionScope,
     SettingsKnowledgeDocumentFormat,
     SettingsAiMcpTransport,
@@ -358,6 +359,7 @@ impl SelectAnchorId {
                 | Self::SettingsAiProviderTemplate
                 | Self::SettingsAiEmbeddingProvider
                 | Self::SettingsAiWebSearchProvider
+                | Self::SettingsAiSubagentModel
                 | Self::SettingsKnowledgeCollectionScope
                 | Self::SettingsKnowledgeDocumentFormat
                 | Self::SettingsAiMcpTransport

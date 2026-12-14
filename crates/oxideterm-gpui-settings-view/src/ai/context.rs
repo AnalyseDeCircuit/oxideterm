@@ -1,9 +1,6 @@
 use std::ops::Deref;
 
-use gpui::{
-    AnyElement, App, Div, Entity, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rgb,
-    svg,
-};
+use gpui::{AnyElement, App, Div, Entity, MouseButton, MouseDownEvent, Window, div, px, rgb, svg};
 use oxideterm_gpui_ui::{
     button::{
         ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonOptions,

@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, App, Context, Div, Entity, MouseButton, MouseDownEvent, Render, Rgba, ScrollHandle,
-    Window, div, prelude::*, px, relative, rgb, rgba, svg,
+    AnyElement, App, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent, Render, Rgba,
+    ScrollHandle, Window, div, prelude::*, px, relative, rgb, rgba, svg,
 };
 use oxideterm_gpui_ui::{
     ConfirmDialogAction,
@@ -8,12 +8,13 @@ use oxideterm_gpui_ui::{
         ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, IconButtonOptions,
         ToolbarButtonOptions, icon_button, toolbar_button,
     },
-    checkbox::checkbox,
     icons::LucideIcon,
     modal::{
         dialog_content, dialog_description, dialog_footer, dialog_header, dialog_title,
         dismissible_dialog_backdrop,
     },
+    scroll::ScrollableElement,
+    switch::switch,
     text_input::TextInputContentAlign,
 };
 use oxideterm_i18n::I18n;
@@ -26,12 +27,12 @@ use crate::{
     dialog::settings_dialog_transition, entity::SettingsWorkspaceEntity,
 };
 
-const AI_MCP_DIALOG_WIDTH: f32 = 672.0; // Tauri DialogContent sm:max-w-2xl.
-const AI_MCP_DIALOG_CONTENT_PX: f32 = 16.0; // Tauri px-4.
-const AI_MCP_DIALOG_CONTENT_PY: f32 = 8.0; // Tauri py-2.
-const AI_MCP_FORM_GAP: f32 = 16.0; // Tauri space-y-4.
-const AI_MCP_FIELD_GAP: f32 = 8.0; // Tauri space-y-2 / gap-2.
-const AI_MCP_ARGS_TEXTAREA_MIN_H: f32 = 84.0; // Tauri textarea-sized MCP args field.
+const AI_MCP_DIALOG_WIDTH: f32 = 640.0;
+const AI_MCP_DIALOG_CONTENT_PX: f32 = 20.0;
+const AI_MCP_DIALOG_CONTENT_PY: f32 = 16.0;
+const AI_MCP_FORM_GAP: f32 = 16.0;
+const AI_MCP_FIELD_GAP: f32 = 6.0;
+const AI_MCP_ARGS_TEXTAREA_MIN_H: f32 = 84.0;
 
 pub struct AiMcpDialogView {
     state: Entity<SettingsWorkspaceEntity>,
@@ -253,35 +254,49 @@ impl AiMcpDialogView {
             )
             .child(
                 div()
-                    .id("ai-mcp-add-server-scroll")
+                    .relative()
                     .flex_1()
                     .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .px(px(AI_MCP_DIALOG_CONTENT_PX))
-                    .py(px(AI_MCP_DIALOG_CONTENT_PY))
-                    .flex()
-                    .flex_col()
-                    .gap(px(AI_MCP_FORM_GAP))
-                    .child(self.ai_mcp_labeled_input(
-                        "settings_view.mcp.server_name",
-                        SettingsInput::AiMcpName,
-                        "my-mcp-server".to_string(),
-                        cx,
-                    ))
-                    .child(self.ai_mcp_labeled_select(
-                        "settings_view.mcp.transport",
-                        SettingsSelect::AiMcpTransport,
-                        transport_label,
-                        cx,
-                    ))
-                    .children(self.ai_mcp_transport_fields(transport, auth_mode_label, cx)),
+                    .w_full()
+                    .child(
+                        div()
+                            .id("ai-mcp-add-server-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .px(px(AI_MCP_DIALOG_CONTENT_PX))
+                            .py(px(AI_MCP_DIALOG_CONTENT_PY))
+                            .flex()
+                            .flex_col()
+                            .gap(px(AI_MCP_FORM_GAP))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .grid()
+                                    .grid_cols(2)
+                                    .gap(px(12.0))
+                                    .child(self.ai_mcp_labeled_input(
+                                        "settings_view.mcp.server_name",
+                                        SettingsInput::AiMcpName,
+                                        "my-mcp-server".to_string(),
+                                        cx,
+                                    ))
+                                    .child(self.ai_mcp_labeled_select(
+                                        "settings_view.mcp.transport",
+                                        SettingsSelect::AiMcpTransport,
+                                        transport_label,
+                                        cx,
+                                    )),
+                            )
+                            .children(self.ai_mcp_transport_fields(transport, auth_mode_label, cx)),
+                    )
+                    .vertical_scrollbar(&self.scroll),
             )
             .child(
                 dialog_footer(&self.tokens)
                     .child(self.standard_footer_action_button(
                         self.i18n.t("settings_view.mcp.cancel"),
-                        ButtonVariant::Outline,
+                        ButtonVariant::Ghost,
                         ConfirmDialogAction::Cancel,
                         false,
                         cx,
@@ -389,18 +404,21 @@ impl AiMcpDialogView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         div()
+            .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(AI_MCP_FIELD_GAP))
             .child(
                 div()
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .text_color(rgb(self.tokens.ui.text))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(self.tokens.ui.text_secondary))
                     .child(self.render_selectable_display_text(
                         "ai-mcp-field-label",
                         label_key,
                         self.i18n.t(label_key),
-                        self.tokens.ui.text,
+                        self.tokens.ui.text_secondary,
                         cx,
                     )),
             )
@@ -416,18 +434,21 @@ impl AiMcpDialogView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         div()
+            .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(AI_MCP_FIELD_GAP))
             .child(
                 div()
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .text_color(rgb(self.tokens.ui.text))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(self.tokens.ui.text_secondary))
                     .child(self.render_selectable_display_text(
                         "ai-mcp-select-label",
                         label_key,
                         self.i18n.t(label_key),
-                        self.tokens.ui.text,
+                        self.tokens.ui.text_secondary,
                         cx,
                     )),
             )
@@ -459,69 +480,11 @@ impl AiMcpDialogView {
         } else {
             self.i18n.t("settings_view.mcp.add_header")
         };
-        let mut rows = div().flex().flex_col().gap(px(AI_MCP_FIELD_GAP));
-        for index in 0..entry_count {
-            let key_input = if env {
-                SettingsInput::AiMcpEnvKey(index)
-            } else {
-                SettingsInput::AiMcpHeaderKey(index)
-            };
-            let value_input = if env {
-                SettingsInput::AiMcpEnvValue(index)
-            } else {
-                SettingsInput::AiMcpHeaderValue(index)
-            };
-            rows = rows.child(
-                div()
-                    .flex()
-                    .gap(px(AI_MCP_FIELD_GAP))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(self.ai_mcp_text_input_control(
-                                key_input,
-                                if env {
-                                    self.i18n.t("settings_view.mcp.env_key_placeholder")
-                                } else {
-                                    self.i18n.t("settings_view.mcp.header_key_placeholder")
-                                },
-                                false,
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(self.ai_mcp_text_input_control(
-                                value_input,
-                                if env {
-                                    self.i18n.t("settings_view.mcp.env_value_placeholder")
-                                } else {
-                                    self.i18n.t("settings_view.mcp.header_value_placeholder")
-                                },
-                                false,
-                                cx,
-                            )),
-                    )
-                    .child(self.ai_icon_button(
-                        LucideIcon::Trash2,
-                        false,
-                        move |this, _event, _window, cx| {
-                            this.state
-                                .update(cx, |state, cx| state.remove_ai_mcp_row(env, index, cx));
-                            cx.stop_propagation();
-                        },
-                        cx,
-                    )),
-            );
-        }
-        rows = rows.child(self.workspace_toolbar_action_button(
+        let add_button = self.workspace_toolbar_action_button(
             add_label,
             Some(Self::render_lucide_icon(
                 LucideIcon::Plus,
-                14.0,
+                13.0,
                 rgb(self.tokens.ui.text),
             )),
             ToolbarButtonOptions {
@@ -531,7 +494,7 @@ impl AiMcpDialogView {
                     radius: ButtonRadius::Md,
                     disabled: false,
                 },
-                icon_gap: Some(6.0),
+                icon_gap: Some(5.0),
                 ..ToolbarButtonOptions::default()
             },
             cx.listener(move |this, _event, _window, cx| {
@@ -550,22 +513,118 @@ impl AiMcpDialogView {
                 });
                 cx.stop_propagation();
             }),
-        ));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(AI_MCP_FIELD_GAP))
-            .child(
-                div()
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .text_color(rgb(self.tokens.ui.text))
-                    .child(title),
-            )
-            .child(rows)
+        );
+
+        let mut section = div().w_full().flex().flex_col().gap(px(8.0)).child(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(rgb(self.tokens.ui.text_secondary))
+                                .child(title),
+                        )
+                        .when(entry_count > 0, |header| {
+                            header.child(
+                                div()
+                                    .px(px(6.0))
+                                    .py(px(1.0))
+                                    .rounded_full()
+                                    .bg(rgba((self.tokens.ui.accent << 8) | 0x1f))
+                                    .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(self.tokens.ui.accent))
+                                    .child(entry_count.to_string()),
+                            )
+                        }),
+                )
+                .child(add_button),
+        );
+
+        if entry_count > 0 {
+            let mut rows = div()
+                .w_full()
+                .rounded(px(self.tokens.radii.md))
+                .border_1()
+                .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+                .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x26))
+                .p(px(10.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0));
+            for index in 0..entry_count {
+                let key_input = if env {
+                    SettingsInput::AiMcpEnvKey(index)
+                } else {
+                    SettingsInput::AiMcpHeaderKey(index)
+                };
+                let value_input = if env {
+                    SettingsInput::AiMcpEnvValue(index)
+                } else {
+                    SettingsInput::AiMcpHeaderValue(index)
+                };
+                rows =
+                    rows.child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(div().flex_1().min_w(px(0.0)).child(
+                                self.ai_mcp_text_input_control(
+                                    key_input,
+                                    if env {
+                                        self.i18n.t("settings_view.mcp.env_key_placeholder")
+                                    } else {
+                                        self.i18n.t("settings_view.mcp.header_key_placeholder")
+                                    },
+                                    false,
+                                    cx,
+                                ),
+                            ))
+                            .child(div().flex_1().min_w(px(0.0)).child(
+                                self.ai_mcp_text_input_control(
+                                    value_input,
+                                    if env {
+                                        self.i18n.t("settings_view.mcp.env_value_placeholder")
+                                    } else {
+                                        self.i18n.t("settings_view.mcp.header_value_placeholder")
+                                    },
+                                    false,
+                                    cx,
+                                ),
+                            ))
+                            .child(self.ai_icon_button(
+                                LucideIcon::Trash2,
+                                false,
+                                move |this, _event, _window, cx| {
+                                    this.state.update(cx, |state, cx| {
+                                        state.remove_ai_mcp_row(env, index, cx)
+                                    });
+                                    cx.stop_propagation();
+                                },
+                                cx,
+                            )),
+                    );
+            }
+            section = section.child(rows);
+        }
+
+        section
             .when(!env, |section| {
                 section.child(
                     div()
-                        .text_size(px(self.tokens.metrics.ui_text_2xs))
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
                         .text_color(rgb(self.tokens.ui.text_muted))
                         .child(self.i18n.t("settings_view.mcp.extra_headers_hint")),
                 )
@@ -582,19 +641,23 @@ impl AiMcpDialogView {
             .is_some_and(|draft| draft.show_auth_token);
         let input = SettingsInput::AiMcpAuthToken;
         div()
+            .w_full()
             .flex()
             .flex_col()
             .gap(px(AI_MCP_FIELD_GAP))
             .child(
                 div()
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .text_color(rgb(self.tokens.ui.text))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(self.tokens.ui.text_secondary))
                     .child(self.i18n.t("settings_view.mcp.auth_token")),
             )
             .child(
                 div()
+                    .w_full()
                     .flex()
-                    .gap(px(AI_MCP_FIELD_GAP))
+                    .items_center()
+                    .gap(px(8.0))
                     .child(
                         div()
                             .flex_1()
@@ -635,14 +698,26 @@ impl AiMcpDialogView {
             .ai_mcp
             .draft()
             .is_some_and(|draft| draft.retry_on_disconnect);
-        let Some(controls) = (self.controls)(cx) else {
-            return div().into_any_element();
-        };
-        controls.setting_row(
-            "settings_view.mcp.retry_on_disconnect",
-            "",
-            checkbox(&self.tokens, "mcp-retry", String::new(), checked)
-                .on_mouse_down(
+        div()
+            .w_full()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+            .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x26))
+            .px(px(12.0))
+            .py(px(10.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .text_color(rgb(self.tokens.ui.text))
+                    .child(self.i18n.t("settings_view.mcp.retry_on_disconnect")),
+            )
+            .child(
+                switch(&self.tokens, "mcp-retry", String::new(), checked).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _event, _window, cx| {
                         this.state.update(cx, |state, cx| {
@@ -653,10 +728,9 @@ impl AiMcpDialogView {
                         });
                         cx.stop_propagation();
                     }),
-                )
-                .into_any_element(),
-            cx,
-        )
+                ),
+            )
+            .into_any_element()
     }
 }
 

@@ -134,20 +134,22 @@ pub fn settings_ai_textarea_row(
         .when(!label.is_empty(), |row| {
             row.child(
                 div()
-                    .text_size(px(tokens.metrics.ui_text_sm))
+                    .text_size(px(tokens.metrics.ui_text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(tokens.ui.text))
+                    .text_color(rgb(tokens.ui.text_secondary))
                     .child(label),
             )
         })
         .child(control)
-        .child(
-            div()
-                .text_size(px(tokens.metrics.ui_text_xs))
-                .text_color(rgb(tokens.ui.text_muted))
-                .line_height(px(18.0))
-                .child(hint),
-        )
+        .when(!hint.is_empty(), |row| {
+            row.child(
+                div()
+                    .text_size(px(tokens.metrics.ui_text_xs))
+                    .text_color(rgb(tokens.ui.text_muted))
+                    .line_height(px(18.0))
+                    .child(hint),
+            )
+        })
         .into_any_element()
 }
 
@@ -754,7 +756,7 @@ pub fn hash_section_layout(
         }
         Some(AiToolsAgents) => {
             settings.ai.tool_use.enabled.hash(hasher);
-            state.ai_subagent_picker_open.hash(hasher);
+            subagents::agent_concurrency(settings).hash(hasher);
             let options = subagents::global_agent_options(settings);
             options.enabled.hash(hasher);
             options

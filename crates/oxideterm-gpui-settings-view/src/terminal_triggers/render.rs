@@ -1,17 +1,17 @@
 use super::*;
 use crate::components::settings_mono_font_family;
-use oxideterm_gpui_ui::checkbox::checkbox;
+use gpui::{FontWeight, relative, rgba};
+use oxideterm_gpui_ui::{
+    button::{IconButtonOptions, icon_button},
+    modal::dialog_content,
+};
 use oxideterm_terminal_triggers::{
     LocalProcessSpec, SavedConnectionKind, SavedConnectionRef, TerminalTriggerAction,
     TerminalTriggerDispatch, TerminalTriggerMatchMode, TerminalTriggerMenuItem,
     TerminalTriggerScope,
 };
-const TERMINAL_TRIGGER_EDITOR_MAX_WIDTH: f32 = 1_120.0;
-const TERMINAL_TRIGGER_FIELD_BASIS: f32 = 280.0;
-const TERMINAL_TRIGGER_COMPACT_FIELD_BASIS: f32 = 220.0;
-const TERMINAL_TRIGGER_RULE_LIST_MAX_HEIGHT: f32 = 520.0;
-const TERMINAL_TRIGGER_MODAL_WIDTH: f32 = 760.0;
-const TERMINAL_TRIGGER_MODAL_MAX_HEIGHT: f32 = 760.0;
+const TERMINAL_TRIGGER_RULE_LIST_MAX_HEIGHT: f32 = 380.0;
+const TERMINAL_TRIGGER_MODAL_WIDTH: f32 = 720.0;
 
 fn trigger_action_label(action: &TerminalTriggerAction) -> &'static str {
     match action {
@@ -32,14 +32,32 @@ fn trigger_action_label(action: &TerminalTriggerAction) -> &'static str {
 }
 
 fn terminal_trigger_connection_list(
+    tokens: &oxideterm_theme::ThemeTokens,
     rows: Vec<AnyElement>,
+    empty_state: Option<AnyElement>,
     scroll: &gpui::ScrollHandle,
 ) -> AnyElement {
+    let content = if let Some(empty) = empty_state {
+        empty
+    } else {
+        div()
+            .w_full()
+            .grid()
+            .grid_cols(2)
+            .gap(px(8.0))
+            .children(rows)
+            .into_any_element()
+    };
     div()
         .id("terminal-trigger-connections")
         .relative()
         .w_full()
         .max_h(px(TERMINAL_TRIGGER_RULE_LIST_MAX_HEIGHT))
+        .rounded(px(tokens.radii.md))
+        .border_1()
+        .border_color(rgba((tokens.ui.border << 8) | 0x66))
+        .bg(rgba((tokens.ui.bg_panel << 8) | 0x26))
+        .overflow_hidden()
         // The adjacent rule list must not share this viewport's element state or scroll handle.
         .child(
             div()
@@ -49,7 +67,8 @@ fn terminal_trigger_connection_list(
                 .overflow_y_scroll()
                 .track_scroll(scroll)
                 .chain_vertical_scroll(scroll)
-                .child(div().w_full().flex().flex_col().gap(px(4.0)).children(rows)),
+                .p(px(10.0))
+                .child(content),
         )
         .vertical_scrollbar(scroll)
         .into_any_element()
@@ -71,7 +90,6 @@ impl TerminalTriggerPage<'_> {
         let Some(trigger) = self.terminal_triggers.editor.as_ref() else {
             return div().into_any_element();
         };
-        let theme = self.tokens.ui;
         let modal_title = if trigger.name.trim().is_empty() {
             self.i18n.t("settings_view.terminal.triggers.add_rule")
         } else {
@@ -82,18 +100,13 @@ impl TerminalTriggerPage<'_> {
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(12.0));
+            .gap(px(14.0));
         if self.terminal_triggers.scope_picker_open {
             body_content = body_content.child(self.terminal_trigger_scope_picker(cx));
         } else {
             body_content = body_content.child(self.terminal_trigger_editor(trigger, cx));
             if let Some(error_key) = self.terminal_triggers.error_key {
-                body_content = body_content.child(
-                    div()
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                        .text_color(rgb(theme.error))
-                        .child(self.i18n.t(error_key)),
-                );
+                body_content = body_content.child(self.terminal_trigger_error_banner(error_key));
             }
         }
 
@@ -111,7 +124,7 @@ impl TerminalTriggerPage<'_> {
                 .justify_end()
                 .child(self.terminal_trigger_button(
                     self.i18n.t("settings_view.terminal.triggers.cancel"),
-                    ButtonVariant::Outline,
+                    ButtonVariant::Ghost,
                     self.trigger_listener(move || TerminalTriggerRequest::CloseEditor, true),
                 ))
                 .child(self.terminal_trigger_button(
@@ -121,11 +134,10 @@ impl TerminalTriggerPage<'_> {
                 ))
         };
 
-        let dialog = oxideterm_gpui_ui::modal_container(&self.tokens)
+        let dialog = dialog_content(&self.tokens)
             .w(px(TERMINAL_TRIGGER_MODAL_WIDTH))
-            .max_w_full()
-            .max_h(px(TERMINAL_TRIGGER_MODAL_MAX_HEIGHT))
-            .shadow(oxideterm_gpui_ui::theme_overlay_shadow(&self.tokens))
+            .max_w(relative(0.92))
+            .max_h(relative(0.86))
             .flex()
             .flex_col()
             .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
@@ -140,14 +152,22 @@ impl TerminalTriggerPage<'_> {
                     )),
             )
             .child(
-                oxideterm_gpui_ui::modal::modal_body(&self.tokens)
-                    .id("terminal-trigger-editor-modal-scroll")
+                div()
+                    .relative()
                     .flex_1()
                     .min_h(px(0.0))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.modal_scroll)
-                    .vertical_scrollbar(&self.modal_scroll)
-                    .child(body_content),
+                    .w_full()
+                    .child(
+                        div()
+                            .id("terminal-trigger-editor-modal-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.modal_scroll)
+                            .px(px(20.0))
+                            .py(px(16.0))
+                            .child(body_content),
+                    )
+                    .vertical_scrollbar(&self.modal_scroll),
             )
             .child(footer);
 
@@ -157,6 +177,34 @@ impl TerminalTriggerPage<'_> {
                 self.trigger_listener(move || TerminalTriggerRequest::CloseEditor, true),
             )
             .child(overlay_content_boundary(dialog))
+            .into_any_element()
+    }
+
+    fn terminal_trigger_error_banner(&self, error_key: &'static str) -> AnyElement {
+        div()
+            .w_full()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((self.tokens.ui.error << 8) | 0x4d))
+            .bg(rgba((self.tokens.ui.error << 8) | 0x16))
+            .px(px(12.0))
+            .py(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(render_lucide_icon(
+                "lucide/alert-triangle.svg",
+                14.0,
+                rgb(self.tokens.ui.error),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(self.tokens.ui.error))
+                    .child(self.i18n.t(error_key)),
+            )
             .into_any_element()
     }
 
@@ -182,7 +230,6 @@ impl TerminalTriggerPage<'_> {
             )
             .into_any_element();
         let mut rows = vec![
-            self.card_separator(),
             self.terminal_trigger_shell_trust_row(cx),
             self.card_separator(),
             self.terminal_trigger_rules_summary_list(cx),
@@ -191,13 +238,7 @@ impl TerminalTriggerPage<'_> {
             && let Some(error_key) = self.terminal_triggers.error_key
         {
             rows.push(self.card_separator());
-            rows.push(
-                div()
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(self.tokens.ui.error))
-                    .child(self.i18n.t(error_key))
-                    .into_any_element(),
-            );
+            rows.push(self.terminal_trigger_error_banner(error_key));
         }
         rows.push(self.card_separator());
         rows.push(
@@ -325,9 +366,6 @@ impl TerminalTriggerPage<'_> {
                     radius: ButtonRadius::Md,
                     disabled: false,
                 },
-                has_background: true,
-                height: Some(30.0),
-                padding_x: Some(12.0),
                 ..ToolbarButtonOptions::default()
             },
             listener,
@@ -336,87 +374,90 @@ impl TerminalTriggerPage<'_> {
 
     fn terminal_trigger_shell_trust_row(&self, cx: &App) -> AnyElement {
         let enabled = self.settings.terminal.triggers.explicit_shell_enabled;
-        let mut row = div()
-            .w_full()
-            .max_w(px(TERMINAL_TRIGGER_EDITOR_MAX_WIDTH))
-            .rounded(px(self.tokens.radii.md))
-            .bg(self.settings_panel_background(self.tokens.ui.bg_panel))
-            .p(px(12.0))
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                self.setting_row(
-                    "settings_view.terminal.triggers.shell_execution",
-                    "settings_view.terminal.triggers.shell_execution_hint",
-                    checkbox(
-                        &self.tokens,
-                        "terminal-trigger-shell-execution",
-                        String::new(),
-                        enabled,
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        self.trigger_listener(
-                            move || TerminalTriggerRequest::ToggleShellTrust(enabled),
-                            false,
-                        ),
-                    )
-                    .into_any_element(),
-                    cx,
-                ),
-            );
-        if self.terminal_trigger_shell_confirmation_pending && !enabled {
-            row = row.child(
-                div()
-                    .rounded(px(self.tokens.radii.md))
-                    .border_1()
-                    .border_color(rgb(self.tokens.ui.error))
-                    .p(px(10.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(self.tokens.ui.error))
-                            .child(
-                                self.i18n
-                                    .t("settings_view.terminal.triggers.shell_confirm_title"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(
-                                self.i18n
-                                    .t("settings_view.terminal.triggers.shell_confirm_description"),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(self.terminal_trigger_button(
-                                self.i18n.t("settings_view.terminal.triggers.cancel"),
-                                ButtonVariant::Outline,
-                                self.trigger_listener(
-                                    move || TerminalTriggerRequest::CancelShellTrust,
-                                    false,
-                                ),
-                            ))
-                            .child(self.terminal_trigger_button(
-                                self.i18n.t("settings_view.terminal.triggers.shell_confirm"),
-                                ButtonVariant::Destructive,
-                                self.trigger_listener(
-                                    move || TerminalTriggerRequest::ConfirmShellTrust,
-                                    false,
-                                ),
-                            )),
+        let mut row = div().w_full().flex().flex_col().gap(px(10.0)).child(
+            self.setting_row(
+                "settings_view.terminal.triggers.shell_execution",
+                "settings_view.terminal.triggers.shell_execution_hint",
+                switch(
+                    &self.tokens,
+                    "terminal-trigger-shell-execution",
+                    String::new(),
+                    enabled,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    self.trigger_listener(
+                        move || TerminalTriggerRequest::ToggleShellTrust(enabled),
+                        false,
                     ),
-            );
+                )
+                .into_any_element(),
+                cx,
+            ),
+        );
+        if self.terminal_trigger_shell_confirmation_pending && !enabled {
+            row =
+                row.child(
+                    div()
+                        .rounded(px(self.tokens.radii.md))
+                        .border_1()
+                        .border_color(rgba((self.tokens.ui.error << 8) | 0x4d))
+                        .bg(rgba((self.tokens.ui.error << 8) | 0x16))
+                        .p(px(12.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(render_lucide_icon(
+                                    "lucide/alert-triangle.svg",
+                                    14.0,
+                                    rgb(self.tokens.ui.error),
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_sm))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(self.tokens.ui.error))
+                                        .child(self.i18n.t(
+                                            "settings_view.terminal.triggers.shell_confirm_title",
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(self.tokens.ui.text_muted))
+                                .child(self.i18n.t(
+                                    "settings_view.terminal.triggers.shell_confirm_description",
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap(px(8.0))
+                                .child(self.terminal_trigger_button(
+                                    self.i18n.t("settings_view.terminal.triggers.cancel"),
+                                    ButtonVariant::Ghost,
+                                    self.trigger_listener(
+                                        move || TerminalTriggerRequest::CancelShellTrust,
+                                        false,
+                                    ),
+                                ))
+                                .child(self.terminal_trigger_button(
+                                    self.i18n.t("settings_view.terminal.triggers.shell_confirm"),
+                                    ButtonVariant::Destructive,
+                                    self.trigger_listener(
+                                        move || TerminalTriggerRequest::ConfirmShellTrust,
+                                        false,
+                                    ),
+                                )),
+                        ),
+                );
         }
         row.into_any_element()
     }
@@ -572,7 +613,7 @@ impl TerminalTriggerPage<'_> {
                     ),
             )
             .child(
-                checkbox(
+                switch(
                     &self.tokens,
                     format!("pane-trigger-{pane_id:?}-{}", trigger.id),
                     String::new(),
@@ -589,127 +630,135 @@ impl TerminalTriggerPage<'_> {
             .into_any_element()
     }
 
+    fn terminal_trigger_section_group(&self) -> Div {
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
+            .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x26))
+            .p(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+    }
+
     fn terminal_trigger_editor(&self, trigger: &TerminalTrigger, cx: &App) -> AnyElement {
         let action_label = trigger_action_label(&trigger.action);
         let details = div()
             .w_full()
-            .flex()
-            .flex_row()
-            .flex_wrap()
+            .grid()
+            .grid_cols(2)
             .gap(px(12.0))
-            .child(self.terminal_trigger_responsive_field(
-                TERMINAL_TRIGGER_FIELD_BASIS,
-                self.terminal_trigger_labeled_input(
-                    "settings_view.terminal.triggers.name",
-                    SettingsInput::TerminalTriggerName,
-                    trigger.name.clone(),
-                    cx,
-                ),
+            .child(self.terminal_trigger_labeled_input(
+                "settings_view.terminal.triggers.name",
+                SettingsInput::TerminalTriggerName,
+                trigger.name.clone(),
+                cx,
             ))
-            .child(self.terminal_trigger_responsive_field(
-                TERMINAL_TRIGGER_FIELD_BASIS,
-                self.terminal_trigger_labeled_input(
-                    "settings_view.terminal.triggers.description_label",
-                    SettingsInput::TerminalTriggerDescription,
-                    trigger.description.clone().unwrap_or_default(),
-                    cx,
-                ),
+            .child(self.terminal_trigger_labeled_input(
+                "settings_view.terminal.triggers.description_label",
+                SettingsInput::TerminalTriggerDescription,
+                trigger.description.clone().unwrap_or_default(),
+                cx,
             ));
 
-        let match_options = div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_end()
-            .gap(px(12.0))
-            .child(self.terminal_trigger_compact_field(
-                TERMINAL_TRIGGER_COMPACT_FIELD_BASIS,
-                self.terminal_trigger_select_field(
-                    self.i18n.t("settings_view.terminal.triggers.match_mode"),
-                    self.i18n.t(match trigger.matcher.mode {
-                        TerminalTriggerMatchMode::Literal => {
-                            "settings_view.terminal.triggers.literal"
-                        }
-                        TerminalTriggerMatchMode::Regex => "settings_view.terminal.triggers.regex",
-                    }),
-                    SettingsSelect::TerminalTriggerMatchMode,
-                    cx,
-                ),
+        let matcher_group = self
+            .terminal_trigger_section_group()
+            .child(self.terminal_trigger_labeled_input(
+                "settings_view.terminal.triggers.pattern",
+                SettingsInput::TerminalTriggerPattern,
+                trigger.matcher.pattern.clone(),
+                cx,
             ))
             .child(
                 div()
-                    .flex_1()
-                    .min_w(px(220.0))
+                    .w_full()
                     .flex()
                     .flex_row()
                     .flex_wrap()
-                    .gap(px(8.0))
-                    .child(self.terminal_trigger_bool_option(
-                        "settings_view.terminal.triggers.case_sensitive",
-                        trigger.matcher.case_sensitive,
-                        self.trigger_listener(
-                            move || TerminalTriggerRequest::EditDraft {
-                                clear_input: false,
-                                edit: Box::new(move |state| {
-                                    if let Some(trigger) = state.editor.as_mut() {
-                                        trigger.matcher.case_sensitive =
-                                            !trigger.matcher.case_sensitive;
-                                    }
-                                }),
-                            },
-                            false,
-                        ),
-                    ))
-                    .child(self.terminal_trigger_bool_option(
-                        "settings_view.terminal.triggers.whole_word",
-                        trigger.matcher.whole_word,
-                        self.trigger_listener(
-                            move || TerminalTriggerRequest::EditDraft {
-                                clear_input: false,
-                                edit: Box::new(move |state| {
-                                    if let Some(trigger) = state.editor.as_mut() {
-                                        trigger.matcher.whole_word = !trigger.matcher.whole_word;
-                                    }
-                                }),
-                            },
-                            false,
-                        ),
-                    )),
+                    .items_end()
+                    .gap(px(14.0))
+                    .child(div().w(px(196.0)).child(self.terminal_trigger_select_field(
+                        self.i18n.t("settings_view.terminal.triggers.match_mode"),
+                        self.i18n.t(match trigger.matcher.mode {
+                            TerminalTriggerMatchMode::Literal => {
+                                "settings_view.terminal.triggers.literal"
+                            }
+                            TerminalTriggerMatchMode::Regex => {
+                                "settings_view.terminal.triggers.regex"
+                            }
+                        }),
+                        SettingsSelect::TerminalTriggerMatchMode,
+                        cx,
+                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(220.0))
+                            .min_h(px(32.0))
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(16.0))
+                            .child(self.terminal_trigger_bool_option(
+                                "settings_view.terminal.triggers.case_sensitive",
+                                trigger.matcher.case_sensitive,
+                                self.trigger_listener(
+                                    move || TerminalTriggerRequest::EditDraft {
+                                        clear_input: false,
+                                        edit: Box::new(move |state| {
+                                            if let Some(trigger) = state.editor.as_mut() {
+                                                trigger.matcher.case_sensitive =
+                                                    !trigger.matcher.case_sensitive;
+                                            }
+                                        }),
+                                    },
+                                    false,
+                                ),
+                            ))
+                            .child(self.terminal_trigger_bool_option(
+                                "settings_view.terminal.triggers.whole_word",
+                                trigger.matcher.whole_word,
+                                self.trigger_listener(
+                                    move || TerminalTriggerRequest::EditDraft {
+                                        clear_input: false,
+                                        edit: Box::new(move |state| {
+                                            if let Some(trigger) = state.editor.as_mut() {
+                                                trigger.matcher.whole_word =
+                                                    !trigger.matcher.whole_word;
+                                            }
+                                        }),
+                                    },
+                                    false,
+                                ),
+                            )),
+                    ),
             );
 
-        let mut action_header = div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_end()
-            .gap(px(12.0))
-            .child(self.terminal_trigger_compact_field(
-                TERMINAL_TRIGGER_COMPACT_FIELD_BASIS,
-                self.terminal_trigger_select_field(
-                    self.i18n.t("settings_view.terminal.triggers.action"),
-                    self.i18n.t(action_label),
-                    SettingsSelect::TerminalTriggerAction,
-                    cx,
-                ),
-            ));
+        let mut action_header = div().w_full().grid().grid_cols(2).gap(px(12.0)).child(
+            self.terminal_trigger_select_field(
+                self.i18n.t("settings_view.terminal.triggers.action"),
+                self.i18n.t(action_label),
+                SettingsSelect::TerminalTriggerAction,
+                cx,
+            ),
+        );
 
         if matches!(
             trigger.action,
             TerminalTriggerAction::CustomLink { .. } | TerminalTriggerAction::CustomMenu { .. }
         ) {
-            action_header = action_header.child(self.terminal_trigger_compact_field(
-                TERMINAL_TRIGGER_COMPACT_FIELD_BASIS,
-                self.terminal_trigger_select_field(
-                    self.i18n.t("settings_view.terminal.triggers.click_action"),
-                    self.i18n.t(trigger_action_label(editable_trigger_action(
-                        &trigger.action,
-                        self.terminal_triggers.menu_item,
-                    ))),
-                    SettingsSelect::TerminalTriggerClickAction,
-                    cx,
-                ),
+            action_header = action_header.child(self.terminal_trigger_select_field(
+                self.i18n.t("settings_view.terminal.triggers.click_action"),
+                self.i18n.t(trigger_action_label(editable_trigger_action(
+                    &trigger.action,
+                    self.terminal_triggers.menu_item,
+                ))),
+                SettingsSelect::TerminalTriggerClickAction,
+                cx,
             ));
         }
 
@@ -724,37 +773,29 @@ impl TerminalTriggerPage<'_> {
         {
             let shell_mode = matches!(process, LocalProcessSpec::ExplicitShell { .. });
             action_header = action_header.child(
-                self.terminal_trigger_compact_field(
-                    TERMINAL_TRIGGER_COMPACT_FIELD_BASIS,
-                    self.terminal_trigger_select_field(
-                        self.i18n
-                            .t("settings_view.terminal.triggers.action_local_process"),
-                        self.i18n.t(if shell_mode {
-                            "settings_view.terminal.triggers.explicit_shell"
-                        } else {
-                            "settings_view.terminal.triggers.direct_program"
-                        }),
-                        SettingsSelect::TerminalTriggerProcessMode,
-                        cx,
-                    ),
+                self.terminal_trigger_select_field(
+                    self.i18n
+                        .t("settings_view.terminal.triggers.action_local_process"),
+                    self.i18n.t(if shell_mode {
+                        "settings_view.terminal.triggers.explicit_shell"
+                    } else {
+                        "settings_view.terminal.triggers.direct_program"
+                    }),
+                    SettingsSelect::TerminalTriggerProcessMode,
+                    cx,
                 ),
             );
         }
 
-        let mut action_fields = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(action_header);
+        let mut action_group = self.terminal_trigger_section_group().child(action_header);
 
         if let TerminalTriggerAction::CustomMenu { items } = &trigger.action {
-            action_fields = action_fields.child(self.terminal_trigger_menu_editor(items, cx));
+            action_group = action_group.child(self.terminal_trigger_menu_editor(items, cx));
         }
-        action_fields =
+        action_group =
             match editable_trigger_action(&trigger.action, self.terminal_triggers.menu_item) {
                 TerminalTriggerAction::OpenUrl { url } => {
-                    action_fields.child(self.terminal_trigger_labeled_input(
+                    action_group.child(self.terminal_trigger_labeled_input(
                         "settings_view.terminal.triggers.url",
                         SettingsInput::TerminalTriggerActionValue,
                         url.clone(),
@@ -762,7 +803,7 @@ impl TerminalTriggerPage<'_> {
                     ))
                 }
                 TerminalTriggerAction::ShowTooltip { text } => {
-                    action_fields.child(self.terminal_trigger_labeled_input(
+                    action_group.child(self.terminal_trigger_labeled_input(
                         "settings_view.terminal.triggers.tooltip_text",
                         SettingsInput::TerminalTriggerTooltipText,
                         text.clone(),
@@ -771,8 +812,8 @@ impl TerminalTriggerPage<'_> {
                 }
                 TerminalTriggerAction::CustomLink { .. }
                 | TerminalTriggerAction::CustomMenu { .. }
-                | TerminalTriggerAction::RunQuickCommand { .. } => action_fields,
-                TerminalTriggerAction::SendText { append_enter, .. } => action_fields
+                | TerminalTriggerAction::RunQuickCommand { .. } => action_group,
+                TerminalTriggerAction::SendText { append_enter, .. } => action_group
                     .child(
                         self.terminal_trigger_labeled_input(
                             "settings_view.terminal.triggers.text",
@@ -783,71 +824,60 @@ impl TerminalTriggerPage<'_> {
                             cx,
                         ),
                     )
-                    .child(
-                        // Wrap single checkboxes in a horizontal flex row so the pill
-                        // keeps its intrinsic content width instead of stretching full width.
-                        div().w_full().flex().flex_row().flex_wrap().child(
-                            self.terminal_trigger_bool_option(
-                                "settings_view.terminal.triggers.append_enter",
-                                *append_enter,
-                                self.trigger_listener(
-                                    move || TerminalTriggerRequest::EditDraft {
-                                        clear_input: false,
-                                        edit: Box::new(move |state| {
-                                            if let Some(trigger) = state.editor.as_mut()
-                                                && let TerminalTriggerAction::SendText {
-                                                    append_enter,
-                                                    ..
-                                                } = editable_trigger_action_mut(
-                                                    &mut trigger.action,
-                                                    state.menu_item,
-                                                )
-                                            {
-                                                *append_enter = !*append_enter;
-                                            }
-                                        }),
-                                    },
-                                    false,
-                                ),
+                    .child(div().w_full().flex().items_center().child(
+                        self.terminal_trigger_bool_option(
+                            "settings_view.terminal.triggers.append_enter",
+                            *append_enter,
+                            self.trigger_listener(
+                                move || TerminalTriggerRequest::EditDraft {
+                                    clear_input: false,
+                                    edit: Box::new(move |state| {
+                                        if let Some(trigger) = state.editor.as_mut()
+                                            && let TerminalTriggerAction::SendText {
+                                                append_enter,
+                                                ..
+                                            } = editable_trigger_action_mut(
+                                                &mut trigger.action,
+                                                state.menu_item,
+                                            )
+                                        {
+                                            *append_enter = !*append_enter;
+                                        }
+                                    }),
+                                },
+                                false,
                             ),
                         ),
-                    ),
-                TerminalTriggerAction::LaunchLocalProcess { .. } => action_fields
+                    )),
+                TerminalTriggerAction::LaunchLocalProcess { .. } => action_group
                     .child(
                         div()
                             .w_full()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
+                            .grid()
+                            .grid_cols(2)
                             .gap(px(12.0))
                             .child(
-                                self.terminal_trigger_responsive_field(
-                                    TERMINAL_TRIGGER_FIELD_BASIS,
-                                    self.terminal_trigger_labeled_input(
-                                        "settings_view.terminal.triggers.executable",
-                                        SettingsInput::TerminalTriggerExecutable,
-                                        self.terminal_triggers
-                                            .editor_input_value(
-                                                SettingsInput::TerminalTriggerExecutable,
-                                            )
-                                            .unwrap_or_default(),
-                                        cx,
-                                    ),
+                                self.terminal_trigger_labeled_input(
+                                    "settings_view.terminal.triggers.executable",
+                                    SettingsInput::TerminalTriggerExecutable,
+                                    self.terminal_triggers
+                                        .editor_input_value(
+                                            SettingsInput::TerminalTriggerExecutable,
+                                        )
+                                        .unwrap_or_default(),
+                                    cx,
                                 ),
                             )
                             .child(
-                                self.terminal_trigger_responsive_field(
-                                    TERMINAL_TRIGGER_FIELD_BASIS,
-                                    self.terminal_trigger_labeled_input(
-                                        "settings_view.terminal.triggers.working_directory",
-                                        SettingsInput::TerminalTriggerWorkingDirectory,
-                                        self.terminal_triggers
-                                            .editor_input_value(
-                                                SettingsInput::TerminalTriggerWorkingDirectory,
-                                            )
-                                            .unwrap_or_default(),
-                                        cx,
-                                    ),
+                                self.terminal_trigger_labeled_input(
+                                    "settings_view.terminal.triggers.working_directory",
+                                    SettingsInput::TerminalTriggerWorkingDirectory,
+                                    self.terminal_triggers
+                                        .editor_input_value(
+                                            SettingsInput::TerminalTriggerWorkingDirectory,
+                                        )
+                                        .unwrap_or_default(),
+                                    cx,
                                 ),
                             ),
                     )
@@ -863,81 +893,77 @@ impl TerminalTriggerPage<'_> {
                     ),
             };
 
-        let timing_fields = div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_end()
-            .gap(px(12.0))
-            .child(self.terminal_trigger_responsive_field(
-                TERMINAL_TRIGGER_FIELD_BASIS,
-                self.terminal_trigger_select_field(
-                    self.i18n.t("settings_view.terminal.triggers.timing"),
-                    self.i18n.t(match trigger.timing.dispatch {
-                        TerminalTriggerDispatch::Immediate => {
-                            "settings_view.terminal.triggers.immediate"
-                        }
-                        TerminalTriggerDispatch::AfterNextLineBreak => {
-                            "settings_view.terminal.triggers.after_next_line_break"
-                        }
-                    }),
-                    SettingsSelect::TerminalTriggerTiming,
-                    cx,
-                ),
-            ))
-            .child(self.terminal_trigger_responsive_field(
-                TERMINAL_TRIGGER_COMPACT_FIELD_BASIS,
-                self.terminal_trigger_labeled_input(
-                    "settings_view.terminal.triggers.delay_ms",
-                    SettingsInput::TerminalTriggerDelayMs,
-                    trigger.timing.delay_ms.to_string(),
-                    cx,
-                ),
-            ))
-            .child(self.terminal_trigger_responsive_field(
-                TERMINAL_TRIGGER_COMPACT_FIELD_BASIS,
-                self.terminal_trigger_labeled_input(
-                    "settings_view.terminal.triggers.cooldown_ms",
-                    SettingsInput::TerminalTriggerCooldownMs,
-                    trigger.timing.cooldown_ms.to_string(),
-                    cx,
-                ),
-            ));
+        let mut delivery_group = self.terminal_trigger_section_group();
+        if !trigger.action.is_interactive() {
+            delivery_group = delivery_group
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_end()
+                        .gap(px(12.0))
+                        .child(div().flex_1().min_w(px(200.0)).child(
+                            self.terminal_trigger_select_field(
+                                self.i18n.t("settings_view.terminal.triggers.timing"),
+                                self.i18n.t(match trigger.timing.dispatch {
+                                    TerminalTriggerDispatch::Immediate => {
+                                        "settings_view.terminal.triggers.immediate"
+                                    }
+                                    TerminalTriggerDispatch::AfterNextLineBreak => {
+                                        "settings_view.terminal.triggers.after_next_line_break"
+                                    }
+                                }),
+                                SettingsSelect::TerminalTriggerTiming,
+                                cx,
+                            ),
+                        ))
+                        .child(
+                            div()
+                                .w(px(136.0))
+                                .child(self.terminal_trigger_labeled_input(
+                                    "settings_view.terminal.triggers.delay_ms",
+                                    SettingsInput::TerminalTriggerDelayMs,
+                                    trigger.timing.delay_ms.to_string(),
+                                    cx,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .w(px(136.0))
+                                .child(self.terminal_trigger_labeled_input(
+                                    "settings_view.terminal.triggers.cooldown_ms",
+                                    SettingsInput::TerminalTriggerCooldownMs,
+                                    trigger.timing.cooldown_ms.to_string(),
+                                    cx,
+                                )),
+                        ),
+                )
+                .child(self.card_separator());
+        } else {
+            delivery_group = delivery_group.child(
+                div()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(
+                        self.i18n
+                            .t("settings_view.terminal.triggers.interaction_hint"),
+                    ),
+            );
+        }
+        delivery_group = delivery_group.child(self.terminal_trigger_scope_editor(trigger, cx));
 
         div()
             .w_full()
-            .max_w(px(TERMINAL_TRIGGER_EDITOR_MAX_WIDTH))
             .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(14.0))
             .child(details)
-            .child(self.card_separator())
-            .child(self.terminal_trigger_labeled_input(
-                "settings_view.terminal.triggers.pattern",
-                SettingsInput::TerminalTriggerPattern,
-                trigger.matcher.pattern.clone(),
-                cx,
-            ))
-            .child(match_options)
-            .child(self.card_separator())
-            .child(action_fields)
-            .when(!trigger.action.is_interactive(), |editor| {
-                editor.child(self.card_separator()).child(timing_fields)
-            })
-            .when(trigger.action.is_interactive(), |editor| {
-                editor.child(
-                    div()
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                        .text_color(rgb(self.tokens.ui.text_muted))
-                        .child(
-                            self.i18n
-                                .t("settings_view.terminal.triggers.interaction_hint"),
-                        ),
-                )
-            })
-            .child(self.terminal_trigger_scope_editor(trigger, cx))
+            .child(matcher_group)
+            .child(action_group)
+            .child(delivery_group)
             .into_any_element()
     }
 
@@ -950,13 +976,15 @@ impl TerminalTriggerPage<'_> {
     ) -> AnyElement {
         div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
             .gap(px(5.0))
             .child(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(self.tokens.ui.text_secondary))
                     .child(self.i18n.t(label_key)),
             )
             .child(self.settings_text_input_control_fill(input, value, self.i18n.t(label_key), cx))
@@ -972,7 +1000,12 @@ impl TerminalTriggerPage<'_> {
             .terminal_triggers
             .menu_item
             .min(items.len().saturating_sub(1));
-        let mut choices = div().w_full().flex().flex_wrap().gap(px(6.0));
+        let mut choices = div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_wrap()
+            .gap(px(6.0));
         for (index, item) in items.iter().enumerate() {
             let label = if item.label.is_empty() {
                 format!(
@@ -983,80 +1016,137 @@ impl TerminalTriggerPage<'_> {
             } else {
                 item.label.clone()
             };
-            choices = choices.child(self.terminal_trigger_button(
-                label,
-                if index == selected {
-                    ButtonVariant::Default
-                } else {
-                    ButtonVariant::Outline
-                },
-                self.trigger_listener(
-                    move || TerminalTriggerRequest::EditDraft {
-                        clear_input: true,
-                        edit: Box::new(move |state| {
-                            state.menu_item = index;
-                        }),
-                    },
-                    false,
-                ),
-            ));
+            let is_selected = index == selected;
+            choices = choices.child(
+                div()
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .rounded(px(self.tokens.radii.md))
+                    .border_1()
+                    .border_color(if is_selected {
+                        rgba((self.tokens.ui.accent << 8) | 0x80)
+                    } else {
+                        rgba((self.tokens.ui.border << 8) | 0x80)
+                    })
+                    .bg(if is_selected {
+                        rgba((self.tokens.ui.accent << 8) | 0x1f)
+                    } else {
+                        rgba((self.tokens.ui.bg << 8) | 0x4d)
+                    })
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(if is_selected {
+                        FontWeight::MEDIUM
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_selected {
+                        rgb(self.tokens.ui.accent)
+                    } else {
+                        rgb(self.tokens.ui.text_secondary)
+                    })
+                    .hover(|style| style.bg(rgba((self.tokens.ui.bg_hover << 8) | 0x80)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.trigger_listener(
+                            move || TerminalTriggerRequest::EditDraft {
+                                clear_input: true,
+                                edit: Box::new(move |state| {
+                                    state.menu_item = index;
+                                }),
+                            },
+                            false,
+                        ),
+                    )
+                    .child(label),
+            );
         }
-        let mut tools = div().flex().flex_wrap().gap(px(6.0));
+        let mut tools = div().flex_none().flex().items_center().gap(px(4.0));
         if items.len() < 16 {
-            tools = tools.child(self.terminal_trigger_button(
-                self.i18n.t("settings_view.terminal.triggers.add_item"),
-                ButtonVariant::Outline,
-                self.trigger_listener(
-                    move || TerminalTriggerRequest::EditDraft {
-                        clear_input: true,
-                        edit: Box::new(move |state| {
-                            if let Some(trigger) = state.editor.as_mut()
-                                && let TerminalTriggerAction::CustomMenu { items } =
-                                    &mut trigger.action
-                                && items.len() < 16
-                            {
-                                items.push(TerminalTriggerMenuItem {
-                                    label: String::new(),
-                                    action: TerminalTriggerAction::OpenUrl { url: String::new() },
-                                });
-                                state.menu_item = items.len() - 1;
-                            }
-                        }),
+            tools = tools.child(
+                icon_button(
+                    &self.tokens,
+                    render_lucide_icon("lucide/plus.svg", 14.0, rgb(self.tokens.ui.text)),
+                    IconButtonOptions {
+                        hover_background: Some(rgba((self.tokens.ui.bg_hover << 8) | 0x80)),
+                        ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Md)
                     },
-                    false,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    self.trigger_listener(
+                        move || TerminalTriggerRequest::EditDraft {
+                            clear_input: true,
+                            edit: Box::new(move |state| {
+                                if let Some(trigger) = state.editor.as_mut()
+                                    && let TerminalTriggerAction::CustomMenu { items } =
+                                        &mut trigger.action
+                                    && items.len() < 16
+                                {
+                                    items.push(TerminalTriggerMenuItem {
+                                        label: String::new(),
+                                        action: TerminalTriggerAction::OpenUrl {
+                                            url: String::new(),
+                                        },
+                                    });
+                                    state.menu_item = items.len() - 1;
+                                }
+                            }),
+                        },
+                        false,
+                    ),
                 ),
-            ));
+            );
         }
         if items.len() > 1 {
-            tools = tools.child(self.terminal_trigger_button(
-                self.i18n.t("settings_view.terminal.triggers.remove_item"),
-                ButtonVariant::Outline,
-                self.trigger_listener(
-                    move || TerminalTriggerRequest::EditDraft {
-                        clear_input: true,
-                        edit: Box::new(move |state| {
-                            if let Some(trigger) = state.editor.as_mut()
-                                && let TerminalTriggerAction::CustomMenu { items } =
-                                    &mut trigger.action
-                                && items.len() > 1
-                                && selected < items.len()
-                            {
-                                items.remove(selected);
-                                state.menu_item = selected.min(items.len() - 1);
-                            }
-                        }),
+            tools = tools.child(
+                icon_button(
+                    &self.tokens,
+                    render_lucide_icon("lucide/trash-2.svg", 14.0, rgb(self.tokens.ui.error)),
+                    IconButtonOptions {
+                        hover_background: Some(rgba((self.tokens.ui.error << 8) | 0x1a)),
+                        ..IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Md)
                     },
-                    false,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    self.trigger_listener(
+                        move || TerminalTriggerRequest::EditDraft {
+                            clear_input: true,
+                            edit: Box::new(move |state| {
+                                if let Some(trigger) = state.editor.as_mut()
+                                    && let TerminalTriggerAction::CustomMenu { items } =
+                                        &mut trigger.action
+                                    && items.len() > 1
+                                    && selected < items.len()
+                                {
+                                    items.remove(selected);
+                                    state.menu_item = selected.min(items.len() - 1);
+                                }
+                            }),
+                        },
+                        false,
+                    ),
                 ),
-            ));
+            );
         }
         div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .child(choices)
-            .child(tools)
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(choices)
+                    .child(tools),
+            )
             .child(
                 self.terminal_trigger_labeled_input(
                     "settings_view.terminal.triggers.menu_label",
@@ -1071,35 +1161,6 @@ impl TerminalTriggerPage<'_> {
             .into_any_element()
     }
 
-    fn terminal_trigger_responsive_field(
-        &self,
-        preferred_width: f32,
-        field: AnyElement,
-    ) -> AnyElement {
-        // Responsive field slots stay compact on wide panes and wrap cleanly on narrow panes.
-        div()
-            .max_w_full()
-            .min_w(px(0.0))
-            .flex_1()
-            .flex_basis(px(preferred_width))
-            .child(field)
-            .into_any_element()
-    }
-
-    fn terminal_trigger_compact_field(
-        &self,
-        preferred_width: f32,
-        field: AnyElement,
-    ) -> AnyElement {
-        // Standalone choice fields keep their labels close to the control on wide panes.
-        div()
-            .w(px(preferred_width))
-            .max_w_full()
-            .min_w(px(0.0))
-            .child(field)
-            .into_any_element()
-    }
-
     fn terminal_trigger_select_field(
         &self,
         label: String,
@@ -1109,6 +1170,7 @@ impl TerminalTriggerPage<'_> {
     ) -> AnyElement {
         div()
             .w_full()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
             .items_start()
@@ -1116,7 +1178,8 @@ impl TerminalTriggerPage<'_> {
             .child(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(self.tokens.ui.text_secondary))
                     .child(label),
             )
             .child(self.settings_select_control(select_id, value, false, None, cx))
@@ -1130,15 +1193,11 @@ impl TerminalTriggerPage<'_> {
         listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> AnyElement {
         div()
-            .h(px(30.0))
-            .px(px(8.0))
             .flex()
             .items_center()
-            .gap(px(7.0))
-            .rounded(px(self.tokens.radii.md))
-            .bg(self.settings_panel_background(self.tokens.ui.bg_panel))
+            .gap(px(8.0))
             .child(
-                checkbox(&self.tokens, label_key, String::new(), checked)
+                switch(&self.tokens, label_key, String::new(), checked)
                     .on_mouse_down(MouseButton::Left, listener),
             )
             .child(
@@ -1167,36 +1226,75 @@ impl TerminalTriggerPage<'_> {
             .unwrap_or_default();
         let selected_label = (self.quick_command_label)(selected_id, cx)
             .unwrap_or_else(|| self.i18n.t("settings_view.terminal.triggers.quick_command"));
-        self.terminal_trigger_compact_field(
-            TERMINAL_TRIGGER_FIELD_BASIS,
-            self.terminal_trigger_select_field(
-                self.i18n.t("settings_view.terminal.triggers.quick_command"),
-                selected_label,
-                SettingsSelect::TerminalTriggerQuickCommand,
-                cx,
-            ),
+        self.terminal_trigger_select_field(
+            self.i18n.t("settings_view.terminal.triggers.quick_command"),
+            selected_label,
+            SettingsSelect::TerminalTriggerQuickCommand,
+            cx,
         )
     }
 
     fn terminal_trigger_scope_editor(&self, trigger: &TerminalTrigger, cx: &App) -> AnyElement {
-        let scope_label = match &trigger.scope {
-            TerminalTriggerScope::AllTerminals => "settings_view.terminal.triggers.all_terminals",
+        let (scope_label, saved_count) = match &trigger.scope {
+            TerminalTriggerScope::AllTerminals => {
+                ("settings_view.terminal.triggers.all_terminals", None)
+            }
             TerminalTriggerScope::LocalTerminals => {
-                "settings_view.terminal.triggers.local_terminals"
+                ("settings_view.terminal.triggers.local_terminals", None)
             }
-            TerminalTriggerScope::SavedConnections { .. } => {
-                "settings_view.terminal.triggers.saved_connections"
-            }
+            TerminalTriggerScope::SavedConnections { connections } => (
+                "settings_view.terminal.triggers.saved_connections",
+                Some(connections.len()),
+            ),
         };
-        self.terminal_trigger_compact_field(
-            TERMINAL_TRIGGER_COMPACT_FIELD_BASIS,
-            self.terminal_trigger_select_field(
+        div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_end()
+            .gap(px(10.0))
+            .child(div().w(px(240.0)).child(self.terminal_trigger_select_field(
                 self.i18n.t("settings_view.terminal.triggers.scope"),
                 self.i18n.t(scope_label),
                 SettingsSelect::TerminalTriggerScope,
                 cx,
-            ),
-        )
+            )))
+            .when_some(saved_count, |row, count| {
+                row.child(self.workspace_toolbar_action_button(
+                    format!(
+                        "{} ({count})",
+                        self.i18n.t("settings_view.terminal.triggers.edit_rule")
+                    ),
+                    Some(render_lucide_icon(
+                        "lucide/pencil.svg",
+                        13.0,
+                        rgb(self.tokens.ui.text),
+                    )),
+                    ToolbarButtonOptions {
+                        button: ButtonOptions {
+                            variant: ButtonVariant::Outline,
+                            size: ButtonSize::Sm,
+                            radius: ButtonRadius::Md,
+                            disabled: false,
+                        },
+                        icon_gap: Some(5.0),
+                        ..ToolbarButtonOptions::default()
+                    },
+                    self.trigger_listener(
+                        move || TerminalTriggerRequest::EditDraft {
+                            clear_input: false,
+                            edit: Box::new(|state| {
+                                state.scope_picker_open = true;
+                                state.scope_picker_query.clear();
+                                state.scope_picker_scroll = gpui::ScrollHandle::new();
+                            }),
+                        },
+                        false,
+                    ),
+                ))
+            })
+            .into_any_element()
     }
 
     fn terminal_trigger_scope_picker(&self, cx: &App) -> AnyElement {
@@ -1216,10 +1314,12 @@ impl TerminalTriggerPage<'_> {
             })
             .unwrap_or(0);
         let mut rows = Vec::new();
-        if options.is_empty() {
-            rows.push(
+        let empty_state = if options.is_empty() {
+            Some(
                 div()
-                    .py(px(20.0))
+                    .w_full()
+                    .py(px(28.0))
+                    .text_align(gpui::TextAlign::Center)
                     .text_size(px(self.tokens.metrics.ui_text_sm))
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .child(self.i18n.t(if total_count == 0 {
@@ -1228,7 +1328,7 @@ impl TerminalTriggerPage<'_> {
                         "settings_view.terminal.triggers.no_matching_connections"
                     }))
                     .into_any_element(),
-            );
+            )
         } else {
             for (reference, label) in options {
                 let checked = self
@@ -1241,115 +1341,158 @@ impl TerminalTriggerPage<'_> {
                         }
                         _ => false,
                     });
-                let toggled = reference.clone();
+                let toggled = reference;
+                let (protocol, name) = label
+                    .split_once(" · ")
+                    .map_or(("", label.as_str()), |(proto, name)| (proto, name));
                 rows.push(
                     div()
                         .w_full()
                         .min_w(px(0.0))
-                        .p(px(10.0))
+                        .px(px(10.0))
+                        .py(px(9.0))
                         .rounded(px(self.tokens.radii.md))
-                        .bg(self.settings_panel_background(self.tokens.ui.bg_panel))
+                        .border_1()
+                        .border_color(if checked {
+                            rgba((self.tokens.ui.accent << 8) | 0x99)
+                        } else {
+                            rgba((self.tokens.ui.border << 8) | 0x66)
+                        })
+                        .bg(if checked {
+                            rgba((self.tokens.ui.accent << 8) | 0x1a)
+                        } else {
+                            rgba((self.tokens.ui.bg << 8) | 0x4d)
+                        })
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgba((self.tokens.ui.bg_hover << 8) | 0x66)))
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .text_size(px(self.tokens.metrics.ui_text_sm))
-                                .text_color(rgb(self.tokens.ui.text))
-                                .child(label),
+                        .gap(px(8.0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            self.trigger_listener(
+                                move || {
+                                    let toggled = toggled.clone();
+                                    TerminalTriggerRequest::EditDraft {
+                                        clear_input: false,
+                                        edit: Box::new(move |state| {
+                                            let Some(TerminalTriggerScope::SavedConnections {
+                                                connections,
+                                            }) = state
+                                                .editor
+                                                .as_mut()
+                                                .map(|trigger| &mut trigger.scope)
+                                            else {
+                                                return;
+                                            };
+                                            if let Some(index) = connections
+                                                .iter()
+                                                .position(|candidate| candidate == &toggled)
+                                            {
+                                                connections.remove(index);
+                                            } else {
+                                                connections.push(toggled);
+                                            }
+                                        }),
+                                    }
+                                },
+                                false,
+                            ),
                         )
                         .child(
-                            checkbox(
-                                &self.tokens,
-                                format!("trigger-scope-{reference:?}"),
-                                String::new(),
-                                checked,
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                self.trigger_listener(
-                                    move || {
-                                        let toggled = toggled.clone();
-                                        TerminalTriggerRequest::EditDraft {
-                                            clear_input: false,
-                                            edit: Box::new(move |state| {
-                                                let Some(TerminalTriggerScope::SavedConnections {
-                                                    connections,
-                                                }) = state
-                                                    .editor
-                                                    .as_mut()
-                                                    .map(|trigger| &mut trigger.scope)
-                                                else {
-                                                    return;
-                                                };
-                                                if let Some(index) = connections
-                                                    .iter()
-                                                    .position(|candidate| candidate == &toggled)
-                                                {
-                                                    connections.remove(index);
-                                                } else {
-                                                    connections.push(toggled);
-                                                }
-                                            }),
-                                        }
-                                    },
-                                    false,
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .when(!protocol.is_empty(), |tile| {
+                                    tile.child(
+                                        div()
+                                            .flex_none()
+                                            .px(px(5.0))
+                                            .py(px(1.0))
+                                            .rounded(px(self.tokens.radii.xs))
+                                            .bg(rgba((self.tokens.ui.border << 8) | 0x59))
+                                            .text_size(px(self.tokens.metrics.ui_text_2xs))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(rgb(self.tokens.ui.text_muted))
+                                            .child(protocol.to_string()),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .font_weight(if checked {
+                                            FontWeight::MEDIUM
+                                        } else {
+                                            FontWeight::NORMAL
+                                        })
+                                        .text_color(rgb(self.tokens.ui.text))
+                                        .child(name.to_string()),
                                 ),
-                            ),
+                        )
+                        .child(
+                            div()
+                                .w(px(16.0))
+                                .h(px(16.0))
+                                .flex_none()
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(if checked {
+                                    rgb(self.tokens.ui.accent)
+                                } else {
+                                    rgba((self.tokens.ui.border << 8) | 0xb3)
+                                })
+                                .when(checked, |box_el| {
+                                    box_el
+                                        .bg(rgb(self.tokens.ui.accent))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(render_lucide_icon(
+                                            "lucide/check.svg",
+                                            11.0,
+                                            rgb(self.tokens.ui.accent_text),
+                                        ))
+                                }),
                         )
                         .into_any_element(),
                 );
             }
-        }
+            None
+        };
 
         div()
             .w_full()
-            .max_w(px(TERMINAL_TRIGGER_EDITOR_MAX_WIDTH))
             .min_w(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(12.0))
             .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(self.tokens.ui.text))
                             .child(
-                                div()
-                                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(self.tokens.ui.text))
-                                    .child(
-                                        self.i18n
-                                            .t("settings_view.terminal.triggers.saved_connections"),
-                                    ),
-                            )
-                            .child(self.text_badge(
-                                format!("{selected_count} / {total_count}"),
-                                self.tokens.ui.accent,
-                            )),
-                    )
-                    .child(
-                        self.terminal_trigger_button(
-                            self.i18n
-                                .t("settings_view.terminal.triggers.scope_picker_done"),
-                            ButtonVariant::Default,
-                            self.trigger_listener(
-                                move || TerminalTriggerRequest::CloseScopePicker,
-                                false,
+                                self.i18n
+                                    .t("settings_view.terminal.triggers.saved_connections"),
                             ),
-                        ),
-                    ),
+                    )
+                    .child(self.text_badge(
+                        format!("{selected_count} / {total_count}"),
+                        self.tokens.ui.accent,
+                    )),
             )
             .child(self.terminal_trigger_labeled_input(
                 "settings_view.terminal.triggers.search_connections",
@@ -1357,9 +1500,10 @@ impl TerminalTriggerPage<'_> {
                 self.terminal_triggers.scope_picker_query.clone(),
                 cx,
             ))
-            .child(self.card_separator())
             .child(terminal_trigger_connection_list(
+                &self.tokens,
                 rows,
+                empty_state,
                 &self.terminal_triggers.scope_picker_scroll,
             ))
             .into_any_element()

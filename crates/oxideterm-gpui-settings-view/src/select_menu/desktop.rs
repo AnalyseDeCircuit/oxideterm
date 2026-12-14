@@ -106,6 +106,7 @@ impl SettingsSelectMenu<'_> {
                 SettingsSelect::IdeAgentMode
                 | SettingsSelect::AiProviderTemplate
                 | SettingsSelect::AiWebSearchProvider
+                | SettingsSelect::AiSubagentModel
                 | SettingsSelect::AiMcpTransport
                 | SettingsSelect::AiMcpAuthMode,
             ) => self.external_popup(open_select, width),
@@ -735,7 +736,11 @@ impl SettingsSelectMenu<'_> {
                     .active_custom_semantic_scheme()
                     .and_then(|scheme| scheme.rules.get(index))
                     .map(|rule| rule.class)?;
-                let mut popup = select_overlay_popup(&self.tokens, width);
+                let mut popup = select_panel_overlay_popup_with_max_height(
+                    &self.tokens,
+                    width.max(200.0),
+                    self.tokens.metrics.settings_theme_select_popup_max_height,
+                );
                 for &class in SEMANTIC_CLASSES {
                     popup = popup.child(select_option_action(
                         select_option(
@@ -804,7 +809,11 @@ impl SettingsSelectMenu<'_> {
                 Some(popup)
             }
             (SettingsTab::Terminal, SettingsSelect::HighlightPreset) => {
-                let mut popup = select_overlay_popup(&self.tokens, width.max(288.0));
+                let mut popup = select_panel_overlay_popup_with_max_height(
+                    &self.tokens,
+                    width.max(288.0),
+                    self.tokens.metrics.settings_theme_select_popup_max_height,
+                );
                 for (group_index, group) in
                     highlight_preset_groups(&self.i18n).into_iter().enumerate()
                 {
@@ -835,7 +844,7 @@ impl SettingsSelectMenu<'_> {
                 let mut popup = select_overlay_popup(&self.tokens, width);
                 let selected = settings
                     .terminal
-                    .highlight_rules
+                    .effective_highlight_rules()
                     .get(index)
                     .map(|rule| rule.render_mode)
                     .unwrap_or_default();
@@ -868,7 +877,7 @@ impl SettingsSelectMenu<'_> {
                 let mut popup = select_overlay_popup(&self.tokens, width);
                 let selected = settings
                     .terminal
-                    .highlight_rules
+                    .effective_highlight_rules()
                     .get(index)
                     .map(|rule| rule.match_scope)
                     .unwrap_or_default();

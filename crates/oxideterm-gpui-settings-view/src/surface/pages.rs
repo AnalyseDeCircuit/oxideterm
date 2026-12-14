@@ -209,7 +209,7 @@ impl SettingsPageFrame<'_> {
             }
             SettingsPageData::AiProviders(view) => view.into_any_element(),
             SettingsPageData::AiMcp(view) => view.into_any_element(),
-            SettingsPageData::AiSubagents => crate::ai::subagents::render(&controls, state, cx),
+            SettingsPageData::AiSubagents => crate::ai::subagents::render(&controls, cx),
             SettingsPageData::AiContext => {
                 crate::ai::context::AiContextPage { controls, state }.render(section, cx)
             }
