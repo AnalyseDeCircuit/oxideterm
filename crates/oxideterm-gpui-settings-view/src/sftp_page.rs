@@ -1,4 +1,4 @@
-use gpui::{AnyElement, App, div, prelude::*};
+use gpui::{AnyElement, App, div, prelude::*, px};
 use oxideterm_i18n::I18n;
 use oxideterm_settings::SftpPresentationPreference;
 use oxideterm_settings_model::SettingsSectionId;
@@ -7,9 +7,6 @@ use crate::{
     SettingsInput, SettingsSelect, components::SettingsControls, conflict_label,
     file_transfer_protocol_label, sftp_transfer_count_label,
 };
-
-// Leave room for large transfer rates and the localized unlimited placeholder.
-const SFTP_SPEED_LIMIT_INPUT_WIDTH: f32 = 180.0;
 
 impl SettingsControls<'_> {
     pub fn settings_sftp_section(&self, section: SettingsSectionId, cx: &App) -> AnyElement {
@@ -88,7 +85,36 @@ impl SettingsControls<'_> {
             return div().into_any_element();
         }
 
-        let mut performance_rows = vec![
+        let mut bandwidth_group = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(self.bool_row(
+                "settings_view.sftp.bandwidth",
+                "settings_view.sftp.bandwidth_hint",
+                settings.sftp.speed_limit_enabled,
+                |settings, enabled| settings.sftp.speed_limit_enabled = enabled,
+                cx,
+            ));
+
+        if settings.sftp.speed_limit_enabled {
+            bandwidth_group = bandwidth_group.child(self.setting_row(
+                "settings_view.sftp.speed_limit",
+                "",
+                self.settings_text_input_control(
+                    SettingsInput::SftpSpeedLimitKbps,
+                    settings.sftp.speed_limit_kbps.to_string(),
+                    self.i18n.t("settings_view.sftp.unlimited_placeholder"),
+                    self.tokens.metrics.settings_select_width,
+                    cx,
+                ),
+                cx,
+            ));
+        }
+
+        let performance_rows = vec![
             self.setting_row(
                 "settings_view.sftp.concurrent",
                 "settings_view.sftp.concurrent_hint",
@@ -109,29 +135,8 @@ impl SettingsControls<'_> {
                 ),
                 cx,
             ),
-            self.bool_row(
-                "settings_view.sftp.bandwidth",
-                "settings_view.sftp.bandwidth_hint",
-                settings.sftp.speed_limit_enabled,
-                |settings, enabled| settings.sftp.speed_limit_enabled = enabled,
-                cx,
-            ),
+            bandwidth_group.into_any_element(),
         ];
-
-        if settings.sftp.speed_limit_enabled {
-            performance_rows.push(self.setting_row(
-                "settings_view.sftp.speed_limit",
-                "",
-                self.settings_text_input_control(
-                    SettingsInput::SftpSpeedLimitKbps,
-                    settings.sftp.speed_limit_kbps.to_string(),
-                    self.i18n.t("settings_view.sftp.unlimited_placeholder"),
-                    SFTP_SPEED_LIMIT_INPUT_WIDTH,
-                    cx,
-                ),
-                cx,
-            ));
-        }
 
         self.settings_card(
             "settings_view.sftp.performance",

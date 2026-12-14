@@ -160,25 +160,30 @@ impl LocalTerminalPage<'_> {
                     ))
                 })
                 .into_any_element();
-            rows.push(self.card_separator());
-            rows.push(self.setting_row(
-                "settings_view.local_terminal.shell_path",
-                "settings_view.local_terminal.shell_path_hint",
-                controls,
-                cx,
-            ));
+            let mut path_slot = div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(self.setting_row(
+                    "settings_view.local_terminal.shell_path",
+                    "settings_view.local_terminal.shell_path_hint",
+                    controls,
+                    cx,
+                ));
             if invalid {
-                rows.push(
+                path_slot = path_slot.child(
                     div()
                         .text_size(px(self.tokens.metrics.ui_text_xs))
                         .text_color(rgb(self.tokens.ui.error))
                         .child(
                             self.i18n
                                 .t("settings_view.local_terminal.shell_path_invalid"),
-                        )
-                        .into_any_element(),
+                        ),
                 );
             }
+            rows.push(path_slot.into_any_element());
         }
         let scheme_label = settings
             .local_terminal
@@ -192,7 +197,6 @@ impl LocalTerminalPage<'_> {
                         &application_semantic_scheme_label(settings, &self.i18n),
                     )
             });
-        rows.push(self.card_separator());
         rows.push(self.setting_row(
             "settings_view.local_terminal.shell_scheme",
             "",
@@ -214,7 +218,6 @@ impl LocalTerminalPage<'_> {
             SettingsSectionId::TerminalLocalShell => {
                 let mut shell_rows = vec![self.local_shell_select_row(settings, cx)];
                 shell_rows.extend(self.local_shell_options_rows(settings, cx));
-                shell_rows.push(self.card_separator());
                 shell_rows.push(
                     self.setting_row(
                         "settings_view.local_terminal.default_cwd",
@@ -238,10 +241,13 @@ impl LocalTerminalPage<'_> {
                         settings.local_terminal.default_shell_id.as_deref(),
                     )
                 {
-                    shell_rows.push(self.card_separator());
                     shell_rows.extend(self.local_oh_my_posh_rows(settings, cx));
                 }
-                self.settings_card("settings_view.local_terminal.shell", "", shell_rows)
+                self.settings_card(
+                    "settings_view.local_terminal.shell",
+                    "",
+                    self.separated_settings_rows(shell_rows),
+                )
             }
             SettingsSectionId::TerminalLocalShellProfile => self.settings_card(
                 "settings_view.local_terminal.shell_profile",
@@ -262,21 +268,26 @@ impl LocalTerminalPage<'_> {
     }
 
     fn local_oh_my_posh_rows(&self, settings: &PersistedSettings, cx: &App) -> Vec<AnyElement> {
-        let mut rows = vec![
-            self.card_subsection_header(
+        let mut header_and_toggle = div()
+            .w_full()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(self.card_subsection_header(
                 self.i18n.t("settings_view.local_terminal.oh_my_posh"),
                 None,
-            ),
-            self.bool_row(
+            ))
+            .child(self.bool_row(
                 "settings_view.local_terminal.oh_my_posh_enable",
                 "settings_view.local_terminal.oh_my_posh_enable_hint",
                 settings.local_terminal.oh_my_posh_enabled,
                 set_oh_my_posh,
                 cx,
-            ),
-        ];
+            ));
+        let mut rows = Vec::new();
         if settings.local_terminal.oh_my_posh_enabled {
-            rows.push(
+            header_and_toggle = header_and_toggle.child(
                 self.settings_callout(
                     SettingsCalloutTone::Info,
                     Some("lucide/info.svg"),
@@ -287,7 +298,7 @@ impl LocalTerminalPage<'_> {
                         .into_any_element(),
                 ),
             );
-            rows.push(self.card_separator());
+            rows.push(header_and_toggle.into_any_element());
             rows.push(
                 self.setting_row(
                     "settings_view.local_terminal.oh_my_posh_theme",
@@ -301,12 +312,14 @@ impl LocalTerminalPage<'_> {
                             .unwrap_or_default(),
                         self.i18n
                             .t("settings_view.local_terminal.oh_my_posh_theme_placeholder"),
-                        300.0,
+                        self.tokens.metrics.settings_text_input_wide_width,
                         cx,
                     ),
                     cx,
                 ),
             );
+        } else {
+            rows.push(header_and_toggle.into_any_element());
         }
         rows
     }

@@ -25,7 +25,7 @@ impl WorkspaceApp {
     fn open_terminal_trigger_settings_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_workspace.update(cx, |settings, cx| {
             settings.set_active_tab(SettingsTab::Terminal, cx);
-            settings.set_terminal_page(TerminalSettingsPage::Awareness, cx);
+            settings.set_terminal_page(TerminalSettingsPage::Highlight, cx);
         });
         self.sync_settings_section_list_state(cx);
         self.settings_workspace

@@ -914,11 +914,11 @@
       "command_specs_saved": "Command specs saved.",
       "command_specs_invalid": "Invalid command specs JSON:",
       "page_display": "Hiển thị",
-      "page_input": "Nhập liệu",
+      "page_input": "Nhập & Thanh lệnh",
       "page_commandBar": "Thanh lệnh",
       "page_awareness": "Tích hợp Shell và kích hoạt",
-      "page_transfer": "Truyền",
-      "page_highlight": "Tô sáng",
+      "page_transfer": "Truyền tệp & Nhật ký",
+      "page_highlight": "Tô sáng & Kích hoạt",
       "page_logging": "Nhật ký",
       "session_log_title": "Nhật ký phiên",
       "session_log_description": "Liên tục lưu đầu ra thiết bị đầu cuối vào tệp văn bản có thể tìm kiếm. Dữ liệu bàn phím không bao giờ được ghi riêng.",
@@ -1370,7 +1370,10 @@
         "never": "Không bao giờ (duy trì kết nối)",
         "hint": "Các kết nối SSH nền không có terminal, phiên SFTP hoặc chuyển tiếp cổng đang mở sẽ được thu hồi sau khoảng thời gian này. Đặt thành 'Không bao giờ' để duy trì kết nối vô thời hạn.",
         "save_failed": "Lưu cài đặt thu hồi khi không hoạt động thất bại"
-      }
+      },
+      "page_general": "Chung",
+      "page_keys_trust": "Khóa & Tin cậy",
+      "page_import": "Nhập"
     },
     "ssh_keys": {
       "title": "SSH key",
@@ -1735,7 +1738,8 @@
       "compaction_prune_tools_hint": "Cắt gọn hàng loạt kết quả công cụ lớn cũ nhưng vẫn giữ tóm tắt và lượt gần nhất.",
       "tool_policy_read_conversation_transcript": "Đọc lịch sử đã nén của hội thoại hiện tại",
       "tool_policy_read_other_conversation": "Liệt kê và đọc các hội thoại khác",
-      "tool_policy_send_conversation_message": "Gửi tin nhắn đến các hội thoại khác"
+      "tool_policy_send_conversation_message": "Gửi tin nhắn đến các hội thoại khác",
+      "page_mcp": "MCP"
     },
     "sftp": {
       "auto_open_on_connect": "Tự động mở SFTP khi kết nối SSH",

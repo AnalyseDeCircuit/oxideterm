@@ -914,11 +914,11 @@
       "command_specs_saved": "Command specs saved.",
       "command_specs_invalid": "Invalid command specs JSON:",
       "page_display": "Pantalla",
-      "page_input": "Entrada",
+      "page_input": "Entrada y barra",
       "page_commandBar": "Barra de comandos",
       "page_awareness": "Integración Shell y disparadores",
-      "page_transfer": "Transferencia",
-      "page_highlight": "Resaltado",
+      "page_transfer": "Transferencia y registro",
+      "page_highlight": "Resaltado y disparadores",
       "page_logging": "Registro",
       "session_log_title": "Registro de sesiones",
       "session_log_description": "Guarda continuamente la salida del terminal en archivos de texto con búsqueda. La entrada del teclado nunca se registra por separado.",
@@ -1370,7 +1370,10 @@
         "never": "Nunca (mantener conexión)",
         "hint": "Las conexiones SSH en segundo plano sin terminales abiertos, sesiones SFTP ni redirecciones de puertos se recuperarán después de este periodo. Establece en «Nunca» para mantenerlas indefinidamente.",
         "save_failed": "Error al guardar la recuperación por inactividad"
-      }
+      },
+      "page_general": "General",
+      "page_keys_trust": "Claves y confianza",
+      "page_import": "Importar"
     },
     "ssh_keys": {
       "title": "Claves SSH",
@@ -1735,7 +1738,8 @@
       "compaction_prune_tools_hint": "Reduce por lotes los resultados extensos antiguos conservando resúmenes y rondas recientes.",
       "tool_policy_read_conversation_transcript": "Leer el historial compactado de la conversación actual",
       "tool_policy_read_other_conversation": "Listar y leer otras conversaciones",
-      "tool_policy_send_conversation_message": "Enviar mensajes a otras conversaciones"
+      "tool_policy_send_conversation_message": "Enviar mensajes a otras conversaciones",
+      "page_mcp": "MCP"
     },
     "sftp": {
       "auto_open_on_connect": "Abrir SFTP al conectar por SSH",

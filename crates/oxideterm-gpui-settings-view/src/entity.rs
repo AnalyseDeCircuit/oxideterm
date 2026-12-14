@@ -17,9 +17,9 @@ use oxideterm_connections::{
 };
 use oxideterm_gpui_ui::confirm::ConfirmDialogAction;
 use oxideterm_settings_model::{
-    AiSettingsPage, SettingsNavigationLayout, SettingsTab, TerminalSettingsPage,
-    ThemeEditorSection, ThemeEditorState, ThemeTarget, app_ui_colors_to_colors,
-    editor_terminal_theme, terminal_theme_to_colors,
+    AiSettingsPage, ConnectionsSettingsPage, SettingsNavigationLayout, SettingsTab,
+    TerminalSettingsPage, ThemeEditorSection, ThemeEditorState, ThemeTarget,
+    app_ui_colors_to_colors, editor_terminal_theme, terminal_theme_to_colors,
 };
 use oxideterm_theme::{derive_ui_colors_from_terminal, theme_by_id};
 use zeroize::{Zeroize, Zeroizing};
@@ -847,6 +847,18 @@ impl SettingsWorkspaceEntity {
         if let Some(page) = crate::terminal_settings_page_from_ai_section(section) {
             self.set_terminal_page(page, cx);
         }
+    }
+
+    pub fn set_connections_page(
+        &mut self,
+        page: ConnectionsSettingsPage,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let changed = self.route.set_connections_page(page);
+        if changed {
+            cx.notify();
+        }
+        changed
     }
 
     pub fn set_terminal_page(
@@ -2880,7 +2892,7 @@ mod tests {
         let (worker_release_tx, worker_release_rx) = std::sync::mpsc::sync_channel(1);
         let (worker_done_tx, worker_done_rx) = std::sync::mpsc::sync_channel(1);
         entity.update(cx, |entity, cx| {
-            entity.set_active_tab(SettingsTab::Portable, cx);
+            entity.set_active_tab(SettingsTab::General, cx);
             assert!(entity.start_portable_status_refresh(
                 true,
                 Arc::clone(&runtime),

@@ -770,7 +770,7 @@ impl GeneralPage<'_> {
                             .command_bar
                             .ssh_latency_interval_secs
                             .to_string(),
-                        self.tokens.metrics.settings_select_narrow_width,
+                        self.tokens.metrics.settings_select_width,
                         cx,
                     ),
                     self.bool_row(
@@ -855,7 +855,7 @@ impl GeneralPage<'_> {
             SettingsSectionId::TerminalCommandBarQuickCommands => self.settings_card(
                 "settings_view.terminal.quick_commands",
                 "",
-                vec![
+                self.separated_settings_rows(vec![
                     self.bool_row(
                         "settings_view.terminal.quick_commands",
                         "settings_view.terminal.quick_commands_hint",
@@ -863,7 +863,6 @@ impl GeneralPage<'_> {
                         set_quick_commands_enabled,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.quick_bar",
                         "settings_view.terminal.quick_bar_hint",
@@ -871,7 +870,6 @@ impl GeneralPage<'_> {
                         set_quick_bar_enabled,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.quick_commands_confirm",
                         "settings_view.terminal.quick_commands_confirm_hint",
@@ -882,7 +880,6 @@ impl GeneralPage<'_> {
                         set_quick_commands_confirm,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.quick_commands_toast",
                         "settings_view.terminal.quick_commands_toast_hint",
@@ -890,14 +887,13 @@ impl GeneralPage<'_> {
                         set_quick_commands_toast,
                         cx,
                     ),
-                    self.card_separator(),
                     self.terminal_command_specs_editor_row(),
-                ],
+                ]),
             ),
             SettingsSectionId::TerminalAwarenessControls => self.settings_card(
                 "settings_view.terminal.awareness_title",
                 "settings_view.terminal.awareness_description",
-                vec![
+                self.separated_settings_rows(vec![
                     self.bool_row(
                         "settings_view.terminal.awareness_enabled",
                         "settings_view.terminal.awareness_enabled_hint",
@@ -905,7 +901,6 @@ impl GeneralPage<'_> {
                         set_command_bar_current_directory_awareness,
                         cx,
                     ),
-                    self.card_separator(),
                     self.select_setting_row(
                         "settings_view.connections.shell_integration.mode_label",
                         "settings_view.connections.shell_integration.mode_hint",
@@ -917,7 +912,7 @@ impl GeneralPage<'_> {
                         self.tokens.metrics.settings_select_width,
                         cx,
                     ),
-                ],
+                ]),
             ),
             _ => div().into_any_element(),
         }

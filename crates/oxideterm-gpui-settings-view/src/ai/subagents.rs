@@ -150,26 +150,12 @@ pub(crate) fn render(
             }
         },
     );
-    let mut result = div()
+    let mut model_slot = div()
         .w_full()
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(tokens.metrics.settings_card_gap))
-        .when(!controls.settings.ai.tool_use.enabled, |section| {
-            section.child(
-                div()
-                    .text_size(px(tokens.metrics.ui_text_xs))
-                    .text_color(rgb(tokens.ui.warning))
-                    .child(i18n.t("settings_view.ai.subagents_tools_off")),
-            )
-        })
-        .child(controls.setting_row(
-            "ai.agents.allow",
-            "settings_view.ai.subagents_scope_hint",
-            toggle,
-            cx,
-        ))
+        .gap(px(8.0))
         .child(controls.setting_row("ai.agents.model", "ai.agents.model_hint", picker, cx));
     if state.read(cx).ai_subagent_picker_open {
         let choices = std::iter::once(None).chain(
@@ -185,7 +171,7 @@ pub(crate) fn render(
                     })
                 }),
         );
-        result = result.child(
+        model_slot = model_slot.child(
             div()
                 .id("agent-model-options")
                 .max_h(px(180.0))
@@ -244,17 +230,38 @@ pub(crate) fn render(
             .aria_selected(current == limit),
         );
     }
-    result = result.child(controls.setting_row(
-        "ai.agents.concurrency",
-        "settings_view.ai.subagents_global_hint",
-        choices.into_any_element(),
-        cx,
-    ));
+    let mut card_rows = Vec::new();
+    if !controls.settings.ai.tool_use.enabled {
+        card_rows.push(
+            controls.settings_callout(
+                crate::components::SettingsCalloutTone::Warning,
+                Some("lucide/alert-triangle.svg"),
+                div()
+                    .child(i18n.t("settings_view.ai.subagents_tools_off"))
+                    .into_any_element(),
+            ),
+        );
+    }
+    card_rows.extend(controls.separated_settings_rows(vec![
+        controls.setting_row(
+            "ai.agents.allow",
+            "settings_view.ai.subagents_scope_hint",
+            toggle,
+            cx,
+        ),
+        model_slot.into_any_element(),
+        controls.setting_row(
+            "ai.agents.concurrency",
+            "settings_view.ai.subagents_global_hint",
+            choices.into_any_element(),
+            cx,
+        ),
+    ]));
     super::available(
         controls.settings_card(
             "settings_view.ai.conversation_agents",
             "settings_view.ai.conversation_agents_hint",
-            vec![result.into_any_element()],
+            card_rows,
         ),
         controls.settings.ai.enabled,
     )

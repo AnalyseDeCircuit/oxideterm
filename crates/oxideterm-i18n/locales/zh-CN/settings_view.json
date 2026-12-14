@@ -914,11 +914,11 @@
       "command_specs_saved": "命令 spec 已保存。",
       "command_specs_invalid": "命令 spec JSON 无效：",
       "page_display": "显示",
-      "page_input": "输入",
+      "page_input": "输入与命令栏",
       "page_commandBar": "命令栏",
       "page_awareness": "Shell 集成与触发器",
-      "page_transfer": "传输",
-      "page_highlight": "高亮",
+      "page_transfer": "传输与日志",
+      "page_highlight": "高亮与触发",
       "page_logging": "日志",
       "session_log_title": "会话日志",
       "session_log_description": "将终端输出持续保存为可搜索的文本文件。本地键盘输入不会被单独记录。",
@@ -1370,7 +1370,10 @@
         "never": "永不超时（保持连接）",
         "hint": "没有打开终端、SFTP 会话或端口转发的后台 SSH 连接将在此时间后回收。设为「永不超时」可保持连接始终在线。",
         "save_failed": "保存空闲回收设置失败"
-      }
+      },
+      "page_general": "常规",
+      "page_keys_trust": "密钥与信任",
+      "page_import": "导入"
     },
     "ssh_keys": {
       "title": "SSH 密钥",
@@ -1735,7 +1738,8 @@
       "compaction_prune_tools_hint": "批量裁剪早期大体积工具输出，同时保留摘要、证据与最新工具回合。",
       "tool_policy_read_conversation_transcript": "读取当前对话被压缩前的历史原文",
       "tool_policy_read_other_conversation": "检索并读取其他历史对话",
-      "tool_policy_send_conversation_message": "向其他对话发送消息"
+      "tool_policy_send_conversation_message": "向其他对话发送消息",
+      "page_mcp": "MCP"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 连接时自动打开 SFTP",

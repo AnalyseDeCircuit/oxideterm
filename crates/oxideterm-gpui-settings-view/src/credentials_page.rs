@@ -184,6 +184,63 @@ impl CredentialPage<'_> {
         )
     }
 
+    fn credential_editor_shell(&self) -> Div {
+        let theme = self.tokens.ui;
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((theme.border << 8) | 0x99))
+            .bg(rgba((theme.bg_panel << 8) | 0x72))
+            .p(px(16.0))
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+    }
+
+    fn credential_error_banner(&self, message: String) -> Div {
+        let theme = self.tokens.ui;
+        div()
+            .w_full()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((theme.error << 8) | 0x52))
+            .bg(rgba((theme.error << 8) | 0x1a))
+            .px(px(10.0))
+            .py(px(8.0))
+            .flex()
+            .items_start()
+            .gap(px(8.0))
+            .child(div().mt(px(1.0)).flex_none().child(render_icon(
+                "lucide/alert-circle.svg",
+                14.0,
+                rgb(theme.error),
+            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .line_height(px(self.tokens.metrics.ui_text_xs + 5.0))
+                    .text_color(rgb(theme.error))
+                    .child(message),
+            )
+    }
+
+    fn credential_toggle_bar(&self, child: Div) -> Div {
+        let theme = self.tokens.ui;
+        div()
+            .w_full()
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((theme.border << 8) | 0x73))
+            .bg(rgba((theme.bg_sunken << 8) | 0x38))
+            .px(px(12.0))
+            .py(px(8.0))
+            .child(child)
+    }
+
     pub fn credentials(&self, cx: &App) -> AnyElement {
         let theme = self.tokens.ui;
         let (selected_scope_id, editor_open) = {

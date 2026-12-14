@@ -110,7 +110,7 @@ impl HelpPresentation<'_> {
             SettingsSectionId::HelpVersion => self.settings_card(
                 "settings_view.help.version_info",
                 "",
-                vec![
+                self.separated_settings_rows(vec![
                     self.help_key_value_row(
                         "settings_view.help.app_name",
                         "OxideTerm Web".into(),
@@ -123,7 +123,7 @@ impl HelpPresentation<'_> {
                         true,
                         cx,
                     ),
-                ],
+                ]),
             ),
             SettingsSectionId::HelpDiagnostics => {
                 let Some(download) = export else {
@@ -179,28 +179,21 @@ impl HelpPresentation<'_> {
     ) -> AnyElement {
         let channel_label = update_channel_label(self.settings.general.update_channel, &self.i18n);
         let source_label = update_source_label(self.settings.general.update_source, &self.i18n);
-        let version_rows = div()
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(self.help_key_value_row(
+        let mut rows = self.separated_settings_rows(vec![
+            self.help_key_value_row(
                 "settings_view.help.app_name",
                 "OxideTerm".to_string(),
                 false,
                 cx,
-            ))
-            .child(self.help_key_value_row(
+            ),
+            self.help_key_value_row(
                 "settings_view.help.version",
                 oxideterm_environment::app_version().to_string(),
                 true,
                 cx,
-            ))
-            .child(self.help_portable_or_channel_row(is_portable, channel_label, cx))
-            .child(self.help_update_source_row(source_label, cx));
-
-        let mut rows = vec![
-            version_rows.into_any_element(),
-            self.card_separator(),
+            ),
+            self.help_portable_or_channel_row(is_portable, channel_label, cx),
+            self.help_update_source_row(source_label, cx),
             self.bool_row(
                 "settings_view.help.auto_check_updates",
                 "settings_view.help.auto_check_updates_hint",
@@ -208,7 +201,7 @@ impl HelpPresentation<'_> {
                 set_auto_check_updates,
                 cx,
             ),
-        ];
+        ]);
         rows.extend(update_footer);
         self.settings_card("settings_view.help.version_info", "", rows)
     }
@@ -222,7 +215,6 @@ impl HelpPresentation<'_> {
                 set_diagnostics_debug_logging,
                 cx,
             ),
-            self.card_separator(),
             self.bool_row(
                 "settings_view.terminal.show_performance_overlay",
                 "settings_view.terminal.show_performance_overlay_hint",
@@ -232,7 +224,6 @@ impl HelpPresentation<'_> {
             ),
         ];
         if open_logs {
-            rows.push(self.card_separator());
             rows.push(self.help_action_row(
                 "settings_view.help.open_logs",
                 "settings_view.help.open_logs_hint",
@@ -242,7 +233,11 @@ impl HelpPresentation<'_> {
                 cx,
             ));
         }
-        self.settings_card("settings_view.help.diagnostics", "", rows)
+        self.settings_card(
+            "settings_view.help.diagnostics",
+            "",
+            self.separated_settings_rows(rows),
+        )
     }
 
     fn help_tech_stack_card(&self) -> AnyElement {

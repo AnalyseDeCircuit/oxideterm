@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
 use oxideterm_settings_model::{
-    AiSettingsPage, SettingsNavigationLayout, SettingsTab, TerminalSettingsPage,
+    AiSettingsPage, ConnectionsSettingsPage, SettingsNavigationLayout, SettingsTab,
+    TerminalSettingsPage,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SettingsRouteSnapshot {
     pub active_tab: SettingsTab,
+    pub connections_page: ConnectionsSettingsPage,
+    pub previous_connections_page: ConnectionsSettingsPage,
     pub terminal_page: TerminalSettingsPage,
     pub previous_terminal_page: TerminalSettingsPage,
     pub ai_page: AiSettingsPage,
@@ -16,6 +19,8 @@ pub struct SettingsRouteSnapshot {
 /// Keeps settings route history and its navigation editor draft under one writer.
 pub struct SettingsRouteState {
     active_tab: SettingsTab,
+    connections_page: ConnectionsSettingsPage,
+    previous_connections_page: ConnectionsSettingsPage,
     terminal_page: TerminalSettingsPage,
     previous_terminal_page: TerminalSettingsPage,
     ai_page: AiSettingsPage,
@@ -27,6 +32,8 @@ impl Default for SettingsRouteState {
     fn default() -> Self {
         Self {
             active_tab: SettingsTab::General,
+            connections_page: ConnectionsSettingsPage::General,
+            previous_connections_page: ConnectionsSettingsPage::General,
             terminal_page: TerminalSettingsPage::Display,
             previous_terminal_page: TerminalSettingsPage::Display,
             ai_page: AiSettingsPage::General,
@@ -69,6 +76,8 @@ impl SettingsRouteState {
     pub fn route_snapshot(&self) -> SettingsRouteSnapshot {
         SettingsRouteSnapshot {
             active_tab: self.active_tab,
+            connections_page: self.connections_page,
+            previous_connections_page: self.previous_connections_page,
             terminal_page: self.terminal_page,
             previous_terminal_page: self.previous_terminal_page,
             ai_page: self.ai_page,
@@ -81,6 +90,15 @@ impl SettingsRouteState {
             return false;
         }
         self.active_tab = tab;
+        true
+    }
+
+    pub fn set_connections_page(&mut self, page: ConnectionsSettingsPage) -> bool {
+        if self.connections_page == page {
+            return false;
+        }
+        self.previous_connections_page = self.connections_page;
+        self.connections_page = page;
         true
     }
 

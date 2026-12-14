@@ -53,7 +53,12 @@ impl SettingsSectionList {
     }
 
     pub fn sync(&self, tab: SettingsTab, counts: SettingsDynamicSectionCounts, signatures: &[u64]) {
-        let identity = settings_section_list_identity(tab, counts.terminal_page, counts.ai_page);
+        let identity = settings_section_list_identity(
+            tab,
+            counts.connections_page,
+            counts.terminal_page,
+            counts.ai_page,
+        );
         sync_tauri_variable_list_state_by_signatures(
             &self.state,
             &mut self.cache.borrow_mut(),

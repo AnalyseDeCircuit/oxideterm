@@ -9,7 +9,7 @@ impl AiProviderSettingsView {
                     SettingsSelect::AiProviderTemplate,
                     self.i18n.t(selected.label_key),
                     false,
-                    Some(AI_PROVIDER_SELECT_W),
+                    Some(self.tokens.metrics.settings_select_wide_width),
                     cx,
                 )
             })

@@ -29,7 +29,6 @@ pub struct CliCompanionStatus {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum SettingsTab {
     General,
-    Portable,
     Terminal,
     Appearance,
     Connections,
@@ -45,15 +44,19 @@ pub enum SettingsTab {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectionsSettingsPage {
+    General,
+    KeysAndTrust,
+    Import,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalSettingsPage {
     Display,
     Input,
     Local,
-    CommandBar,
-    Awareness,
-    Transfer,
-    Logging,
     Highlight,
+    Transfer,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,6 +65,7 @@ pub enum AiSettingsPage {
     Providers,
     Context,
     Tools,
+    Mcp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -405,17 +409,28 @@ pub enum SettingsSlider {
     BackgroundCameraSpeed,
 }
 
+impl ConnectionsSettingsPage {
+    pub fn all() -> &'static [Self] {
+        &[Self::General, Self::KeysAndTrust, Self::Import]
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::General => "settings_view.connections.page_general",
+            Self::KeysAndTrust => "settings_view.connections.page_keys_trust",
+            Self::Import => "settings_view.connections.page_import",
+        }
+    }
+}
+
 impl TerminalSettingsPage {
     pub fn all() -> &'static [Self] {
         &[
             Self::Display,
             Self::Input,
             Self::Local,
-            Self::Transfer,
-            Self::CommandBar,
-            Self::Awareness,
-            Self::Logging,
             Self::Highlight,
+            Self::Transfer,
         ]
     }
 
@@ -424,18 +439,21 @@ impl TerminalSettingsPage {
             Self::Display => "settings_view.terminal.page_display",
             Self::Input => "settings_view.terminal.page_input",
             Self::Local => "settings_view.terminal.page_local",
-            Self::CommandBar => "settings_view.terminal.page_commandBar",
-            Self::Awareness => "settings_view.terminal.page_awareness",
-            Self::Transfer => "settings_view.terminal.page_transfer",
-            Self::Logging => "settings_view.terminal.page_logging",
             Self::Highlight => "settings_view.terminal.page_highlight",
+            Self::Transfer => "settings_view.terminal.page_transfer",
         }
     }
 }
 
 impl AiSettingsPage {
     pub fn all() -> &'static [Self] {
-        &[Self::General, Self::Providers, Self::Context, Self::Tools]
+        &[
+            Self::General,
+            Self::Providers,
+            Self::Context,
+            Self::Tools,
+            Self::Mcp,
+        ]
     }
 
     pub fn label_key(self) -> &'static str {
@@ -444,6 +462,7 @@ impl AiSettingsPage {
             Self::Providers => "settings_view.ai.page_providers",
             Self::Context => "settings_view.ai.page_context",
             Self::Tools => "settings_view.ai.page_tools",
+            Self::Mcp => "settings_view.ai.page_mcp",
         }
     }
 }
@@ -489,7 +508,6 @@ impl SettingsTab {
         &[
             Self::General,
             Self::Appearance,
-            Self::Portable,
             Self::Terminal,
             Self::Ide,
             Self::Keybindings,
@@ -507,7 +525,6 @@ impl SettingsTab {
     pub fn id(self) -> &'static str {
         match self {
             Self::General => "general",
-            Self::Portable => "portable",
             Self::Terminal => "terminal",
             Self::Appearance => "appearance",
             Self::Connections => "connections",
@@ -524,14 +541,19 @@ impl SettingsTab {
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::all().iter().copied().find(|tab| tab.id() == id)
+        match id {
+            // Preserve persisted custom sidebar layouts saved before Portable
+            // was merged into General.
+            "portable" => Some(Self::General),
+            _ => Self::all().iter().copied().find(|tab| tab.id() == id),
+        }
     }
 
     pub fn groups() -> &'static [&'static [Self]] {
         // Group settings by domain and task frequency: application basics,
         // workspace & terminal, remote access & network, AI & knowledge, support.
         &[
-            &[Self::General, Self::Appearance, Self::Portable],
+            &[Self::General, Self::Appearance],
             &[Self::Terminal, Self::Ide, Self::Keybindings],
             &[
                 Self::Connections,
@@ -548,7 +570,6 @@ impl SettingsTab {
     pub fn label_key(self) -> &'static str {
         match self {
             Self::General => "settings.general.title",
-            Self::Portable => "settings_view.general.portable_runtime",
             Self::Terminal => "settings.terminal.title",
             Self::Appearance => "settings_view.tabs.appearance",
             Self::Connections => "settings_view.connections.keys_and_connections_title",
@@ -567,7 +588,6 @@ impl SettingsTab {
     pub fn title_key(self) -> &'static str {
         match self {
             Self::General => "settings_view.general.title",
-            Self::Portable => "settings_view.general.portable_runtime",
             Self::Terminal => "settings_view.terminal.title",
             Self::Appearance => "settings_view.appearance.title",
             Self::Connections => "settings_view.connections.keys_and_connections_title",
@@ -586,7 +606,6 @@ impl SettingsTab {
     pub fn description_key(self) -> &'static str {
         match self {
             Self::General => "settings_view.general.description",
-            Self::Portable => "settings_view.general.portable_runtime_disabled_hint",
             Self::Terminal => "settings_view.terminal.description",
             Self::Appearance => "settings_view.appearance.description",
             Self::Connections => "settings_view.connections.keys_and_connections_description",
@@ -605,7 +624,7 @@ impl SettingsTab {
     pub fn icon(self) -> SettingsTabIcon {
         match self {
             Self::General | Self::Appearance => SettingsTabIcon::Monitor,
-            Self::Portable | Self::Sftp => SettingsTabIcon::HardDrive,
+            Self::Sftp => SettingsTabIcon::HardDrive,
             Self::Terminal => SettingsTabIcon::Terminal,
             Self::Connections => SettingsTabIcon::Shield,
             Self::Privilege => SettingsTabIcon::Key,

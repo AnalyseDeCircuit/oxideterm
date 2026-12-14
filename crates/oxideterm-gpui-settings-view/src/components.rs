@@ -38,7 +38,8 @@ impl SettingsComponents<'_> {
             .rounded(px(self.tokens.radii.lg.max(10.0)))
             .border_1()
             .border_color(rgb(self.tokens.ui.border))
-            .p(px(self.tokens.metrics.settings_card_padding))
+            .px(px(self.tokens.metrics.settings_card_padding))
+            .py(px(12.0))
             .flex()
             .flex_col()
             .gap(px(self.tokens.metrics.settings_card_gap))
@@ -172,10 +173,10 @@ impl SettingsComponents<'_> {
             }
             let mut slot = div().w_full().min_w(px(0.0));
             if index > 0 {
-                slot = slot.pt(px(10.0));
+                slot = slot.pt(px(8.0));
             }
             if index + 1 < total {
-                slot = slot.pb(px(10.0));
+                slot = slot.pb(px(8.0));
             }
             group = group.child(slot.child(row));
         }
@@ -314,22 +315,23 @@ impl SettingsComponents<'_> {
     }
 
     pub fn settings_card_surface(&self, card: Div, color: u32) -> Div {
-        let chrome = oxideterm_gpui_ui::surface_chrome(
-            &self.tokens,
-            oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::Inspector)
-                .padding(oxideterm_gpui_ui::SurfacePadding::None)
-                .has_background_image(self.has_background),
-        );
-        let background = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
-            self.settings_panel_background(color)
-        } else {
-            chrome.background
-        };
-        // Settings cards sit flat in the Z=0 ground plane with a crisp border
-        // and translucent glass fallback when custom background media is active.
-        card.rounded(px(chrome.radius.max(10.0)))
-            .border_color(chrome.border)
-            .bg(background)
+        settings_card_surface_chrome(self.tokens, self.has_background, card, color)
+    }
+
+    pub fn settings_empty_state(&self, message: String) -> AnyElement {
+        div()
+            .w_full()
+            .min_w(px(0.0))
+            .py(px(28.0))
+            .px(px(12.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_align(gpui::TextAlign::Center)
+            .text_size(px(self.tokens.metrics.ui_text_sm))
+            .text_color(rgb(self.tokens.ui.text_muted))
+            .child(message)
+            .into_any_element()
     }
 
     pub fn text_badge(&self, label: String, color: u32) -> AnyElement {
@@ -343,4 +345,31 @@ impl SettingsComponents<'_> {
             .child(label)
             .into_any_element()
     }
+}
+
+/// Applies the canonical settings card chrome (flat Z=0 inspector surface,
+/// consistent border, corner radius, and frosted-glass / custom-background fallback).
+pub fn settings_card_surface_chrome(
+    tokens: &ThemeTokens,
+    has_background: bool,
+    card: Div,
+    color: u32,
+) -> Div {
+    let chrome = oxideterm_gpui_ui::surface_chrome(
+        tokens,
+        oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::Inspector)
+            .padding(oxideterm_gpui_ui::SurfacePadding::None)
+            .has_background_image(has_background),
+    );
+    let background = if oxideterm_gpui_ui::in_app_frosted_glass_enabled() {
+        let alpha = ((oxideterm_gpui_ui::in_app_frosted_glass_opacity() + 0.06).clamp(0.06, 1.0)
+            * 255.0)
+            .round() as u32;
+        rgba((color << 8) | alpha)
+    } else {
+        chrome.background
+    };
+    card.rounded(px(chrome.radius.max(10.0)))
+        .border_color(chrome.border)
+        .bg(background)
 }

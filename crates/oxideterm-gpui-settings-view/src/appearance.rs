@@ -60,16 +60,17 @@ pub fn settings_appearance_card_shell(
         .rounded(px(tokens.radii.lg.max(10.0)))
         .border_1()
         .border_color(rgb(tokens.ui.border))
-        .p(px(tokens.metrics.settings_card_padding))
+        .px(px(tokens.metrics.settings_card_padding))
+        .py(px(12.0))
         .flex()
         .flex_col()
         .gap(px(tokens.metrics.settings_card_gap))
         .children(rows);
-    let surface = oxideterm_gpui_ui::theme_card_surface(
-        card,
+    let surface = crate::components::settings_card_surface_chrome(
         tokens,
         background_active,
-        oxideterm_gpui_ui::theme_glass_card_background_alpha(tokens),
+        card,
+        tokens.ui.bg_card,
     );
     div()
         .w_full()
@@ -111,8 +112,10 @@ pub fn settings_appearance_card_header(
     // so app-specific asset and event types do not cross this crate boundary.
     div()
         .w_full()
+        .min_w(px(0.0))
         .flex()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .justify_between()
         .gap(px(12.0))
@@ -143,10 +146,13 @@ pub fn settings_row(
     hint: Option<AnyElement>,
     control: AnyElement,
 ) -> AnyElement {
-    const LABEL_MIN_WIDTH: f32 = 180.0;
+    const LABEL_MIN_WIDTH: f32 = 200.0;
+    let has_hint = hint.is_some();
     div()
         .w_full()
         .min_w(px(0.0))
+        .min_h(px(if has_hint { 52.0 } else { 40.0 }))
+        .py(px(2.0))
         .flex()
         .flex_row()
         .flex_wrap()
@@ -164,7 +170,7 @@ pub fn settings_row(
                 .child(
                     div()
                         .text_size(px(tokens.metrics.ui_text_sm))
-                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .font_weight(gpui::FontWeight::NORMAL)
                         .text_color(rgb(tokens.ui.text))
                         .child(label),
                 )
@@ -172,12 +178,24 @@ pub fn settings_row(
                     label.child(
                         div()
                             .text_size(px(tokens.metrics.ui_text_xs))
+                            .line_height(px((tokens.metrics.ui_text_xs + 4.0).max(16.0)))
                             .text_color(rgb(tokens.ui.text_muted))
                             .child(hint),
                     )
                 }),
         )
-        .child(control)
+        .child(
+            div()
+                .flex_none()
+                .max_w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(control),
+        )
         .into_any_element()
 }
 

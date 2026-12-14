@@ -1,13 +1,11 @@
 use crate::{
     SettingsSelect,
-    components::{SettingsControls, SettingsWindowRequest},
+    components::{SettingsCalloutTone, SettingsControls, SettingsWindowRequest},
     options::set_ai_enabled,
 };
 use gpui::{AnyElement, App, MouseButton, div, prelude::*, px, rgb};
 use oxideterm_gpui_ui::switch::switch;
 use oxideterm_settings_model::{SettingsSectionId, ai_provider_views};
-
-const AI_PROVIDER_SELECT_W: f32 = 224.0;
 
 fn web_search(controls: &SettingsControls<'_>, cx: &App) -> AnyElement {
     let settings = controls.settings;
@@ -18,36 +16,37 @@ fn web_search(controls: &SettingsControls<'_>, cx: &App) -> AnyElement {
     let label = selected
         .map(|provider| provider.name)
         .unwrap_or_else(|| controls.i18n.t("settings_view.ai.web_provider_none"));
-    controls.settings_card(
-        "settings_view.ai.web_title",
-        "",
-        vec![
-            controls.bool_row(
-                "settings_view.ai.web_enabled",
-                "settings_view.ai.web_enabled_hint",
-                settings.ai.web_search.enabled,
-                |settings, enabled| settings.ai.web_search.enabled = enabled,
+    let mut rows = controls.separated_settings_rows(vec![
+        controls.bool_row(
+            "settings_view.ai.web_enabled",
+            "settings_view.ai.web_enabled_hint",
+            settings.ai.web_search.enabled,
+            |settings, enabled| settings.ai.web_search.enabled = enabled,
+            cx,
+        ),
+        controls.setting_row(
+            "settings_view.ai.web_provider",
+            "settings_view.ai.web_provider_hint",
+            controls.settings_select_control(
+                SettingsSelect::AiWebSearchProvider,
+                label,
+                false,
+                Some(controls.tokens.metrics.settings_select_width),
                 cx,
             ),
-            controls.setting_row(
-                "settings_view.ai.web_provider",
-                "settings_view.ai.web_provider_hint",
-                controls.settings_select_control(
-                    SettingsSelect::AiWebSearchProvider,
-                    label,
-                    false,
-                    Some(AI_PROVIDER_SELECT_W),
-                    cx,
-                ),
-                cx,
-            ),
+            cx,
+        ),
+    ]);
+    rows.push(
+        controls.settings_callout(
+            SettingsCalloutTone::Info,
+            Some("lucide/info.svg"),
             div()
-                .text_size(px(controls.tokens.metrics.ui_text_xs))
-                .text_color(rgb(controls.tokens.ui.text_muted))
                 .child(controls.i18n.t("settings_view.ai.web_billing_hint"))
                 .into_any_element(),
-        ],
-    )
+        ),
+    );
+    controls.settings_card("settings_view.ai.web_title", "", rows)
 }
 
 pub(crate) fn basic_section(
@@ -85,21 +84,26 @@ pub(crate) fn basic_section(
                 ],
             )
         }
-        SettingsSectionId::AiGeneralPrivacy => controls.settings_card(
-            "settings_view.ai.privacy_notice",
-            "",
-            vec![
-                div()
-                    .text_size(px(controls.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(controls.tokens.ui.text_muted))
-                    .line_height(px(18.0))
-                    .child(controls.i18n.t(if session_only {
-                        "settings_view.ai.browser_privacy"
-                    } else {
-                        "settings_view.ai.privacy_text"
-                    }))
-                    .into_any_element(),
-            ],
+        SettingsSectionId::AiGeneralPrivacy => controls.settings_callout(
+            SettingsCalloutTone::Info,
+            Some("lucide/shield.svg"),
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(controls.tokens.metrics.ui_text_xs))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(controls.tokens.ui.text_heading))
+                        .child(controls.i18n.t("settings_view.ai.privacy_notice")),
+                )
+                .child(controls.i18n.t(if session_only {
+                    "settings_view.ai.browser_privacy"
+                } else {
+                    "settings_view.ai.privacy_text"
+                }))
+                .into_any_element(),
         ),
         SettingsSectionId::AiToolsWebSearch => super::available(web_search(controls, cx), enabled),
         _ => unreachable!("not an AI general or Web section"),

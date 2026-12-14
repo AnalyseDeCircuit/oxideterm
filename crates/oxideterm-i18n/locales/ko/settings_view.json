@@ -914,11 +914,11 @@
       "command_specs_saved": "Command specs saved.",
       "command_specs_invalid": "Invalid command specs JSON:",
       "page_display": "표시",
-      "page_input": "입력",
+      "page_input": "입력 및 명령 막대",
       "page_commandBar": "명령 막대",
       "page_awareness": "Shell 통합 및 트리거",
-      "page_transfer": "전송",
-      "page_highlight": "강조",
+      "page_transfer": "전송 및 로그",
+      "page_highlight": "강조 및 트리거",
       "page_logging": "로그",
       "session_log_title": "세션 로그",
       "session_log_description": "터미널 출력을 검색 가능한 텍스트 파일에 계속 저장합니다. 키보드 입력은 별도로 기록하지 않습니다.",
@@ -1370,7 +1370,10 @@
         "never": "시간 초과 없음 (연결 유지)",
         "hint": "열린 터미널, SFTP 세션 또는 포트 포워딩이 없는 백그라운드 SSH 연결은 이 시간이 지나면 회수됩니다. '시간 초과 없음'으로 설정하면 연결이 계속 유지됩니다.",
         "save_failed": "유휴 회수 설정 저장 실패"
-      }
+      },
+      "page_general": "일반",
+      "page_keys_trust": "키 및 신뢰",
+      "page_import": "가져오기"
     },
     "ssh_keys": {
       "title": "SSH 키",
@@ -1735,7 +1738,8 @@
       "compaction_prune_tools_hint": "요약과 최근 라운드를 유지하면서 오래된 큰 도구 출력을 일괄 축소합니다.",
       "tool_policy_read_conversation_transcript": "현재 대화의 압축 전 원본 기록 읽기",
       "tool_policy_read_other_conversation": "다른 대화 목록 조회 및 읽기",
-      "tool_policy_send_conversation_message": "다른 대화로 메시지 보내기"
+      "tool_policy_send_conversation_message": "다른 대화로 메시지 보내기",
+      "page_mcp": "MCP"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 연결 시 SFTP 자동 열기",

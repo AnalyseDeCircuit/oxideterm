@@ -914,11 +914,11 @@
       "command_specs_saved": "Command specs saved.",
       "command_specs_invalid": "Invalid command specs JSON:",
       "page_display": "Display",
-      "page_input": "Input",
+      "page_input": "Input & Command Bar",
       "page_commandBar": "Command Bar",
       "page_awareness": "Shell Integration & Triggers",
-      "page_transfer": "Transfer",
-      "page_highlight": "Highlight",
+      "page_transfer": "Transfer & Logging",
+      "page_highlight": "Highlight & Triggers",
       "page_logging": "Logging",
       "session_log_title": "Session Logging",
       "session_log_description": "Continuously save terminal output to searchable text files. Keyboard input is never recorded separately.",
@@ -1370,7 +1370,10 @@
         "never": "Never (keep alive)",
         "hint": "Background SSH connections with no open terminals, SFTP sessions, or port forwards are reclaimed after this period. Set to 'Never' to keep them alive indefinitely.",
         "save_failed": "Failed to save idle reclaim setting"
-      }
+      },
+      "page_general": "General",
+      "page_keys_trust": "Keys & Trust",
+      "page_import": "Import"
     },
     "ssh_keys": {
       "title": "SSH Keys",
@@ -1735,7 +1738,8 @@
       "compaction_prune_tools_hint": "Trim bulky earlier tool results in batches while preserving summaries and recent rounds.",
       "tool_policy_read_conversation_transcript": "Read compacted history of current conversation",
       "tool_policy_read_other_conversation": "List and read other conversations",
-      "tool_policy_send_conversation_message": "Send messages to other conversations"
+      "tool_policy_send_conversation_message": "Send messages to other conversations",
+      "page_mcp": "MCP"
     },
     "sftp": {
       "auto_open_on_connect": "Auto-open SFTP on SSH connect",

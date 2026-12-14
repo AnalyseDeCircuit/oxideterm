@@ -1005,16 +1005,8 @@ impl ConnectionPage<'_> {
                 self.connection_import_secondary_button_options(false),
                 self.press(ConnectionRequest::DeleteDiscovery(source.id.clone())),
             ));
-            let detail = ui.source_detail(source, provider, self.i18n);
-            let content = self.setting_row(&source.name, &detail, controls.into_any_element(), cx);
-            let mut row = div()
-                .w_full()
-                .flex()
-                .items_center()
-                .gap(px(self.tokens.metrics.settings_row_gap))
-                .child(div().flex_1().min_w(px(0.)).child(content));
             if !source.removal_pending {
-                row = row.child(
+                controls = controls.child(
                     switch(
                         self.tokens,
                         format!("discovery-enabled-{}", source.id),
@@ -1032,7 +1024,8 @@ impl ConnectionPage<'_> {
                     ),
                 );
             }
-            rows.push(row.into_any_element());
+            let detail = ui.source_detail(source, provider, self.i18n);
+            rows.push(self.setting_row(&source.name, &detail, controls.into_any_element(), cx));
         }
         let (hint, action) = if providers.is_empty() {
             let dispatch = self.controls.dispatch.clone();
@@ -1062,7 +1055,7 @@ impl ConnectionPage<'_> {
                     SettingsSelect::DiscoveryProvider,
                     self.i18n.t("settings_view.discovery.add"),
                     false,
-                    Some(self.tokens.metrics.ui_select_min_width),
+                    Some(self.tokens.metrics.settings_select_narrow_width),
                     cx,
                 ),
             )

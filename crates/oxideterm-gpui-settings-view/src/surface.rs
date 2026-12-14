@@ -15,7 +15,7 @@ use std::{collections::HashMap, rc::Rc};
 
 #[cfg(not(target_family = "wasm"))]
 use {
-    crate::{TerminalSettingsPage, entity::SettingsWorkspaceEntity},
+    crate::{ConnectionsSettingsPage, TerminalSettingsPage, entity::SettingsWorkspaceEntity},
     gpui::{Entity, Render, Subscription},
     oxideterm_settings_model::{AiSettingsPage, settings_tab_section_at},
 };
@@ -307,13 +307,31 @@ impl Render for SettingsSurfaceView {
             move |s, color, cx| keybinding_note(s, color, cx),
             move |cx| scrolled(cx),
             move |frame, id, cx| match id {
-                SettingsSectionId::TerminalPageSwitcher | SettingsSectionId::AiPageSwitcher => {
+                SettingsSectionId::ConnectionsPageSwitcher
+                | SettingsSectionId::TerminalPageSwitcher
+                | SettingsSectionId::AiPageSwitcher => {
                     let Some(owner) = view.upgrade() else {
                         return div().into_any_element();
                     };
                     let surface = owner.read(cx);
                     let route = surface.settings.read(cx).route_snapshot();
-                    if id == SettingsSectionId::TerminalPageSwitcher {
+                    if id == SettingsSectionId::ConnectionsPageSwitcher {
+                        page_switcher(
+                            &surface.navigation,
+                            frame,
+                            "connections-settings-page-switcher",
+                            ConnectionsSettingsPage::all(),
+                            route.connections_page,
+                            route.previous_connections_page,
+                            ConnectionsSettingsPage::label_key,
+                            |view, page, cx| {
+                                view.settings.update(cx, |settings, cx| {
+                                    settings.set_connections_page(page, cx)
+                                })
+                            },
+                            &view,
+                        )
+                    } else if id == SettingsSectionId::TerminalPageSwitcher {
                         page_switcher(
                             &surface.navigation,
                             frame,
@@ -370,6 +388,9 @@ fn settings_content(
     + 'static,
 ) -> AnyElement {
     let tokens = frame.tokens;
+    // Use one shared cap across all settings pages so switching tabs never
+    // shifts the header rule or card edges horizontally.
+    let content_max_width = tokens.metrics.settings_content_max_width;
     let count = state.item_count();
     let scrollbar = Scrollbar::for_list(&state).id("settings-content-scrollbar");
     let rows = tauri_virtual_list(
@@ -396,7 +417,16 @@ fn settings_content(
                     tokens.metrics.settings_page_gap
                 }))
                 .when(index == 0, |item| item.pt(px(padding)))
-                .child(row)
+                .child(
+                    // Fill compact/medium panes completely while capping ultrawide
+                    // viewports to a comfortable centered reading measure.
+                    div()
+                        .w_full()
+                        .min_w(px(0.0))
+                        .max_w(px(content_max_width))
+                        .mx_auto()
+                        .child(row),
+                )
                 .into_any_element()
         },
     );
@@ -595,6 +625,7 @@ mod tests {
                     frame: Rc::new(move |cx| {
                         let route = state.read(cx).route_snapshot();
                         let counts = SettingsDynamicSectionCounts {
+                            connections_page: route.connections_page,
                             terminal_page: route.terminal_page,
                             ai_page: route.ai_page,
                             visible_keybinding_scope_count: 0,
@@ -633,18 +664,18 @@ mod tests {
         cx.simulate_resize(gpui::size(px(1280.0), px(750.0)));
         cx.update(|window, app| window.draw(app).clear(app));
         assert!(cx.debug_bounds("Some(TerminalDisplayFont)").is_some());
-        let logging = cx
-            .debug_bounds(TerminalSettingsPage::Logging.label_key())
+        let transfer = cx
+            .debug_bounds(TerminalSettingsPage::Transfer.label_key())
             .unwrap();
         cx.simulate_mouse_down(
-            logging.center(),
+            transfer.center(),
             gpui::MouseButton::Left,
             gpui::Modifiers::default(),
         );
         cx.update(|window, app| window.draw(app).clear(app));
         assert_eq!(
             settings.read_with(cx, |state, _| state.route_snapshot().terminal_page),
-            TerminalSettingsPage::Logging
+            TerminalSettingsPage::Transfer
         );
         assert!(cx.debug_bounds("Some(TerminalLoggingSession)").is_some());
         assert!(cx.debug_bounds("Some(TerminalDisplayFont)").is_none());

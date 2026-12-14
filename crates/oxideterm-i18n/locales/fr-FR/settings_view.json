@@ -914,11 +914,11 @@
       "command_specs_saved": "Command specs saved.",
       "command_specs_invalid": "Invalid command specs JSON:",
       "page_display": "Affichage",
-      "page_input": "Saisie",
+      "page_input": "Saisie et barre",
       "page_commandBar": "Barre de commande",
       "page_awareness": "Intégration Shell et déclencheurs",
-      "page_transfer": "Transfert",
-      "page_highlight": "Surlignage",
+      "page_transfer": "Transfert et journaux",
+      "page_highlight": "Surlignage et déclencheurs",
       "page_logging": "Journalisation",
       "session_log_title": "Journalisation des sessions",
       "session_log_description": "Enregistrez en continu la sortie du terminal dans des fichiers texte consultables. La saisie au clavier n’est jamais enregistrée séparément.",
@@ -1370,7 +1370,10 @@
         "never": "Jamais (maintenir la connexion)",
         "hint": "Les connexions SSH en arrière-plan sans terminaux ouverts, sessions SFTP ni redirections de ports sont récupérées après cette période. Définissez sur « Jamais » pour les maintenir indéfiniment.",
         "save_failed": "Échec de la sauvegarde de la récupération après inactivité"
-      }
+      },
+      "page_general": "Général",
+      "page_keys_trust": "Clés et confiance",
+      "page_import": "Importation"
     },
     "ssh_keys": {
       "title": "Clés SSH",
@@ -1735,7 +1738,8 @@
       "compaction_prune_tools_hint": "Réduit par lots les sorties d'outils volumineuses tout en conservant les résumés et tours récents.",
       "tool_policy_read_conversation_transcript": "Lire l'historique compacté de la conversation actuelle",
       "tool_policy_read_other_conversation": "Lister et lire d'autres conversations",
-      "tool_policy_send_conversation_message": "Envoyer des messages à d'autres conversations"
+      "tool_policy_send_conversation_message": "Envoyer des messages à d'autres conversations",
+      "page_mcp": "MCP"
     },
     "sftp": {
       "auto_open_on_connect": "Ouvrir automatiquement SFTP à la connexion SSH",

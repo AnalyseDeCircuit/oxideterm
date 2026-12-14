@@ -124,7 +124,22 @@ impl ConnectionPage<'_> {
             ConnectionsDefaults => self.settings_card(
                 "settings_view.connections.title",
                 "settings_view.connections.description",
-                vec![self.connection_defaults_section(self.settings, cx)],
+                self.separated_settings_rows(vec![
+                    self.connection_labeled_input(
+                        "settings_view.connections.default_username",
+                        SettingsInput::ConnectionDefaultUsername,
+                        self.settings.connection_defaults.username.clone(),
+                        self.settings.connection_defaults.username.clone(),
+                        cx,
+                    ),
+                    self.connection_labeled_input(
+                        "settings_view.connections.default_port",
+                        SettingsInput::ConnectionDefaultPort,
+                        self.settings.connection_defaults.port.to_string(),
+                        "22".to_string(),
+                        cx,
+                    ),
+                ]),
             ),
             ConnectionsGroups => self.settings_card(
                 "settings_view.connections.groups.title",
@@ -347,24 +362,22 @@ impl ConnectionPage<'_> {
         div()
             .w_full()
             .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.metrics.settings_card_gap))
-            .child(self.connection_labeled_input(
-                "settings_view.connections.default_username",
-                SettingsInput::ConnectionDefaultUsername,
-                settings.connection_defaults.username.clone(),
-                settings.connection_defaults.username.clone(),
-                cx,
-            ))
-            .child(self.card_separator())
-            .child(self.connection_labeled_input(
-                "settings_view.connections.default_port",
-                SettingsInput::ConnectionDefaultPort,
-                settings.connection_defaults.port.to_string(),
-                "22".to_string(),
-                cx,
-            ))
+            .children(self.separated_settings_rows(vec![
+                self.connection_labeled_input(
+                    "settings_view.connections.default_username",
+                    SettingsInput::ConnectionDefaultUsername,
+                    settings.connection_defaults.username.clone(),
+                    settings.connection_defaults.username.clone(),
+                    cx,
+                ),
+                self.connection_labeled_input(
+                    "settings_view.connections.default_port",
+                    SettingsInput::ConnectionDefaultPort,
+                    settings.connection_defaults.port.to_string(),
+                    "22".to_string(),
+                    cx,
+                ),
+            ]))
             .into_any_element()
     }
 

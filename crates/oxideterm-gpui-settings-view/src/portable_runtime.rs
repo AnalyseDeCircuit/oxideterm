@@ -124,13 +124,15 @@ impl PortableSettingsPage<'_> {
         let mut rows = vec![self.portable_runtime_summary_row(portable_status, hint_key)];
 
         if let Some(status) = portable_status.filter(|status| status.is_portable) {
-            rows.push(self.card_separator());
             rows.push(self.portable_path_group(status));
-            rows.push(self.card_separator());
             rows.push(self.portable_security_group(status));
         }
 
-        self.settings_card("settings_view.general.portable_runtime", "", rows)
+        self.settings_card(
+            "settings_view.general.portable_runtime",
+            "",
+            self.separated_settings_rows(rows),
+        )
     }
 
     fn portable_runtime_summary_row(

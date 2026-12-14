@@ -8,7 +8,7 @@
 
 use std::collections::HashSet;
 
-use crate::{AiSettingsPage, SettingsTab, TerminalSettingsPage};
+use crate::{AiSettingsPage, ConnectionsSettingsPage, SettingsTab, TerminalSettingsPage};
 
 pub const SETTINGS_SECTION_HEADER_ITEM_COUNT: usize = 1;
 
@@ -57,6 +57,7 @@ pub enum SettingsSectionId {
     TerminalHighlightSelection,
     TerminalHighlightSemantic,
     TerminalHighlightRules,
+    ConnectionsPageSwitcher,
     ConnectionsDefaults,
     ConnectionsGroups,
     ConnectionsDisplay,
@@ -278,6 +279,32 @@ impl SettingsNavigationLayout {
     }
 }
 
+pub fn connections_settings_sections(
+    page: ConnectionsSettingsPage,
+) -> &'static [SettingsSectionId] {
+    match page {
+        ConnectionsSettingsPage::General => &[
+            SettingsSectionId::ConnectionsPageSwitcher,
+            SettingsSectionId::ConnectionsDefaults,
+            SettingsSectionId::ConnectionsGroups,
+            SettingsSectionId::ConnectionsDisplay,
+            SettingsSectionId::ConnectionsIdleTimeout,
+            SettingsSectionId::ConnectionsRetention,
+            SettingsSectionId::ConnectionsReconnect,
+        ],
+        ConnectionsSettingsPage::KeysAndTrust => &[
+            SettingsSectionId::ConnectionsPageSwitcher,
+            SettingsSectionId::ConnectionsSshKeys,
+            SettingsSectionId::ConnectionsKnownHosts,
+        ],
+        ConnectionsSettingsPage::Import => &[
+            SettingsSectionId::ConnectionsPageSwitcher,
+            SettingsSectionId::ConnectionsSshConfigImport,
+            SettingsSectionId::ConnectionsImporters,
+        ],
+    }
+}
+
 pub fn terminal_settings_sections(page: TerminalSettingsPage) -> &'static [SettingsSectionId] {
     match page {
         TerminalSettingsPage::Display => &[
@@ -293,6 +320,9 @@ pub fn terminal_settings_sections(page: TerminalSettingsPage) -> &'static [Setti
             SettingsSectionId::TerminalInputClipboard,
             SettingsSectionId::TerminalInputMouseLinks,
             SettingsSectionId::TerminalInputKeyboard,
+            SettingsSectionId::TerminalCommandBarControls,
+            SettingsSectionId::TerminalCommandBarFocusHandoff,
+            SettingsSectionId::TerminalCommandBarQuickCommands,
         ],
         // The dedicated keybindings page owns shortcut discovery and editing.
         TerminalSettingsPage::Local => &[
@@ -301,39 +331,27 @@ pub fn terminal_settings_sections(page: TerminalSettingsPage) -> &'static [Setti
             SettingsSectionId::TerminalLocalShellProfile,
             SettingsSectionId::TerminalLocalPrivilegeCredentials,
         ],
-        TerminalSettingsPage::Transfer => &[
-            SettingsSectionId::TerminalPageSwitcher,
-            SettingsSectionId::TerminalTransferInBand,
-            SettingsSectionId::TerminalTransferXmodem,
-        ],
-        TerminalSettingsPage::CommandBar => &[
-            SettingsSectionId::TerminalPageSwitcher,
-            SettingsSectionId::TerminalCommandBarControls,
-            SettingsSectionId::TerminalCommandBarFocusHandoff,
-            SettingsSectionId::TerminalCommandBarQuickCommands,
-        ],
-        TerminalSettingsPage::Awareness => &[
-            SettingsSectionId::TerminalPageSwitcher,
-            SettingsSectionId::TerminalAwarenessControls,
-            SettingsSectionId::TerminalAwarenessShellIntegration,
-            SettingsSectionId::TerminalAwarenessTriggers,
-        ],
-        TerminalSettingsPage::Logging => &[
-            SettingsSectionId::TerminalPageSwitcher,
-            SettingsSectionId::TerminalLoggingSession,
-        ],
         TerminalSettingsPage::Highlight => &[
             SettingsSectionId::TerminalPageSwitcher,
             SettingsSectionId::TerminalHighlightSelection,
             SettingsSectionId::TerminalHighlightSemantic,
             SettingsSectionId::TerminalHighlightRules,
+            SettingsSectionId::TerminalAwarenessControls,
+            SettingsSectionId::TerminalAwarenessShellIntegration,
+            SettingsSectionId::TerminalAwarenessTriggers,
+        ],
+        TerminalSettingsPage::Transfer => &[
+            SettingsSectionId::TerminalPageSwitcher,
+            SettingsSectionId::TerminalTransferInBand,
+            SettingsSectionId::TerminalTransferXmodem,
+            SettingsSectionId::TerminalLoggingSession,
         ],
     }
 }
 
 pub fn ai_settings_sections(page: AiSettingsPage) -> &'static [SettingsSectionId] {
     match page {
-        // Feature activation and privacy guidance are independent cards.
+        // Feature activation and privacy guidance are independent sections.
         AiSettingsPage::General => &[
             SettingsSectionId::AiPageSwitcher,
             SettingsSectionId::AiGeneralSettings,
@@ -351,14 +369,19 @@ pub fn ai_settings_sections(page: AiSettingsPage) -> &'static [SettingsSectionId
             SettingsSectionId::AiContextMemory,
             SettingsSectionId::AiContextModelWindows,
         ],
-        // Global tool policy, web access, subagents, skills, and MCP have separate cards.
+        // Global tool policy, web access, subagents, and skills have separate cards.
         AiSettingsPage::Tools => &[
             SettingsSectionId::AiPageSwitcher,
             SettingsSectionId::AiToolsToolUse,
             SettingsSectionId::AiToolsWebSearch,
             SettingsSectionId::AiToolsAgents,
             SettingsSectionId::AiToolsSkills,
+        ],
+        // Outbound MCP client connections and inbound Public MCP server stay together.
+        AiSettingsPage::Mcp => &[
+            SettingsSectionId::AiPageSwitcher,
             SettingsSectionId::AiToolsMcpServers,
+            SettingsSectionId::NetworkPublicMcp,
         ],
     }
 }
@@ -377,8 +400,8 @@ pub fn settings_tab_sections(
             SettingsSectionId::GeneralCliCompanion,
             SettingsSectionId::GeneralOfflineMode,
             SettingsSectionId::GeneralDataDirectory,
+            SettingsSectionId::PortableRuntime,
         ],
-        SettingsTab::Portable => vec![SettingsSectionId::PortableRuntime],
         SettingsTab::Terminal => terminal_settings_sections(dynamic.terminal_page).to_vec(),
         SettingsTab::Appearance => vec![
             SettingsSectionId::AppearanceTheme,
@@ -389,18 +412,9 @@ pub fn settings_tab_sections(
         ],
         // Reconnect controls share one card and therefore one virtual section.
         SettingsTab::Discovery => vec![SettingsSectionId::DiscoverySources],
-        SettingsTab::Connections => vec![
-            SettingsSectionId::ConnectionsDefaults,
-            SettingsSectionId::ConnectionsGroups,
-            SettingsSectionId::ConnectionsDisplay,
-            SettingsSectionId::ConnectionsIdleTimeout,
-            SettingsSectionId::ConnectionsRetention,
-            SettingsSectionId::ConnectionsReconnect,
-            SettingsSectionId::ConnectionsSshKeys,
-            SettingsSectionId::ConnectionsKnownHosts,
-            SettingsSectionId::ConnectionsSshConfigImport,
-            SettingsSectionId::ConnectionsImporters,
-        ],
+        SettingsTab::Connections => {
+            connections_settings_sections(dynamic.connections_page).to_vec()
+        }
         SettingsTab::Privilege => vec![
             SettingsSectionId::SshLoginCredentials,
             SettingsSectionId::PrivilegeCredentials,
@@ -409,7 +423,6 @@ pub fn settings_tab_sections(
         SettingsTab::Network => vec![
             SettingsSectionId::NetworkSharedProxy,
             SettingsSectionId::NetworkRouting,
-            SettingsSectionId::NetworkPublicMcp,
         ],
         SettingsTab::Sftp => vec![
             SettingsSectionId::SftpOpening,
@@ -496,6 +509,7 @@ pub fn settings_tab_section_count(
     dynamic: SettingsDynamicSectionCounts,
 ) -> usize {
     match tab {
+        SettingsTab::Connections => connections_settings_section_count(dynamic.connections_page),
         SettingsTab::Terminal => terminal_settings_section_count(dynamic.terminal_page),
         SettingsTab::Ai => ai_settings_section_count(dynamic.ai_page),
         SettingsTab::Keybindings => {
@@ -507,6 +521,10 @@ pub fn settings_tab_section_count(
         ),
         _ => settings_tab_sections(tab, dynamic).len(),
     }
+}
+
+pub fn connections_settings_section_count(page: ConnectionsSettingsPage) -> usize {
+    connections_settings_sections(page).len()
 }
 
 pub fn terminal_settings_section_count(page: TerminalSettingsPage) -> usize {
@@ -527,16 +545,18 @@ pub fn knowledge_settings_section_count(has_error: bool, has_selected_collection
 
 pub fn settings_section_list_identity(
     tab: SettingsTab,
+    connections_page: ConnectionsSettingsPage,
     terminal_page: TerminalSettingsPage,
     ai_page: AiSettingsPage,
 ) -> String {
     // Keybinding filters update row signatures rather than replacing the list;
     // this keeps the toolbar-mounted selection animation alive.
-    format!("{tab:?}:{terminal_page:?}:{ai_page:?}")
+    format!("{tab:?}:{connections_page:?}:{terminal_page:?}:{ai_page:?}")
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct SettingsDynamicSectionCounts {
+    pub connections_page: ConnectionsSettingsPage,
     pub terminal_page: TerminalSettingsPage,
     pub ai_page: AiSettingsPage,
     pub visible_keybinding_scope_count: usize,
@@ -552,7 +572,11 @@ mod tests {
     fn persisted_navigation_layout_ignores_invalid_entries_and_appends_new_tabs() {
         let persisted = vec![
             vec!["terminal".to_string(), "unknown".to_string()],
-            vec!["general".to_string(), "terminal".to_string()],
+            vec![
+                "general".to_string(),
+                "portable".to_string(),
+                "terminal".to_string(),
+            ],
         ];
 
         let layout = SettingsNavigationLayout::from_persisted_groups(&persisted);
@@ -564,6 +588,16 @@ mod tests {
             SettingsTab::all().len()
         );
         assert_eq!(layout.groups().len(), 2);
+
+        // Legacy layouts with only "portable" still resolve to General.
+        let portable_only = SettingsNavigationLayout::from_persisted_groups(&[vec![
+            "portable".to_string(),
+            "appearance".to_string(),
+        ]]);
+        assert_eq!(
+            portable_only.groups()[0][..2],
+            [SettingsTab::General, SettingsTab::Appearance]
+        );
     }
 
     #[test]
@@ -598,30 +632,33 @@ mod tests {
 
     #[test]
     fn settings_sections_have_unique_ids_and_consistent_counts() {
-        for terminal_page in TerminalSettingsPage::all() {
-            for ai_page in AiSettingsPage::all() {
-                for knowledge_has_error in [false, true] {
-                    for knowledge_has_selected_collection in [false, true] {
-                        let dynamic = SettingsDynamicSectionCounts {
-                            terminal_page: *terminal_page,
-                            ai_page: *ai_page,
-                            visible_keybinding_scope_count: 3,
-                            knowledge_has_error,
-                            knowledge_has_selected_collection,
-                        };
-                        for tab in SettingsTab::all() {
-                            let sections = settings_tab_sections(*tab, dynamic);
-                            let unique = sections.iter().copied().collect::<HashSet<_>>();
-                            assert_eq!(
-                                unique.len(),
-                                sections.len(),
-                                "duplicate section in {tab:?}"
-                            );
-                            assert_eq!(
-                                settings_tab_section_count(*tab, dynamic),
-                                sections.len(),
-                                "count mismatch in {tab:?}"
-                            );
+        for connections_page in ConnectionsSettingsPage::all() {
+            for terminal_page in TerminalSettingsPage::all() {
+                for ai_page in AiSettingsPage::all() {
+                    for knowledge_has_error in [false, true] {
+                        for knowledge_has_selected_collection in [false, true] {
+                            let dynamic = SettingsDynamicSectionCounts {
+                                connections_page: *connections_page,
+                                terminal_page: *terminal_page,
+                                ai_page: *ai_page,
+                                visible_keybinding_scope_count: 3,
+                                knowledge_has_error,
+                                knowledge_has_selected_collection,
+                            };
+                            for tab in SettingsTab::all() {
+                                let sections = settings_tab_sections(*tab, dynamic);
+                                let unique = sections.iter().copied().collect::<HashSet<_>>();
+                                assert_eq!(
+                                    unique.len(),
+                                    sections.len(),
+                                    "duplicate section in {tab:?}"
+                                );
+                                assert_eq!(
+                                    settings_tab_section_count(*tab, dynamic),
+                                    sections.len(),
+                                    "count mismatch in {tab:?}"
+                                );
+                            }
                         }
                     }
                 }
@@ -632,8 +669,9 @@ mod tests {
     #[test]
     fn section_item_indices_track_dynamic_error_and_platform_offsets() {
         let without_error = SettingsDynamicSectionCounts {
-            terminal_page: TerminalSettingsPage::Awareness,
-            ai_page: AiSettingsPage::Tools,
+            connections_page: ConnectionsSettingsPage::KeysAndTrust,
+            terminal_page: TerminalSettingsPage::Highlight,
+            ai_page: AiSettingsPage::Mcp,
             visible_keybinding_scope_count: 1,
             knowledge_has_error: false,
             knowledge_has_selected_collection: true,
@@ -664,7 +702,23 @@ mod tests {
                 SettingsSectionId::TerminalAwarenessTriggers,
                 without_error,
             ),
-            Some(SETTINGS_SECTION_HEADER_ITEM_COUNT + 3)
+            Some(SETTINGS_SECTION_HEADER_ITEM_COUNT + 6)
+        );
+        assert_eq!(
+            settings_section_list_item_index(
+                SettingsTab::Connections,
+                SettingsSectionId::ConnectionsKnownHosts,
+                without_error,
+            ),
+            Some(SETTINGS_SECTION_HEADER_ITEM_COUNT + 2)
+        );
+        assert_eq!(
+            settings_section_list_item_index(
+                SettingsTab::Ai,
+                SettingsSectionId::NetworkPublicMcp,
+                without_error,
+            ),
+            Some(SETTINGS_SECTION_HEADER_ITEM_COUNT + 2)
         );
     }
 }

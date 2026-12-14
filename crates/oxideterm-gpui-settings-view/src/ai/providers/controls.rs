@@ -320,9 +320,9 @@ impl AiProviderSettingsView {
             div().child(self.i18n.t(label_key)).into_any_element(),
             None,
             div()
-                .min_w(px(AI_PROVIDER_SELECT_W))
+                .min_w(px(self.tokens.metrics.settings_select_wide_width))
                 .max_w_full()
-                .flex_basis(px(320.0))
+                .flex_basis(px(self.tokens.metrics.settings_text_input_wide_width))
                 .flex_grow(2.0)
                 .child(control)
                 .into_any_element(),

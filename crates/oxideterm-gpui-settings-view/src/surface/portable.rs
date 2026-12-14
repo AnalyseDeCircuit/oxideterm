@@ -16,8 +16,9 @@ use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId};
 use oxideterm_i18n::{I18n, Locale};
 use oxideterm_settings::{Language, PersistedSettings};
 use oxideterm_settings_model::{
-    AiSettingsPage, SETTINGS_SECTION_HEADER_ITEM_COUNT, SettingsDynamicSectionCounts,
-    SettingsNavigationLayout, SettingsSectionId, ThemeEditorState, settings_tab_sections,
+    AiSettingsPage, ConnectionsSettingsPage, SETTINGS_SECTION_HEADER_ITEM_COUNT,
+    SettingsDynamicSectionCounts, SettingsNavigationLayout, SettingsSectionId, ThemeEditorState,
+    settings_tab_sections,
 };
 use oxideterm_theme::ThemeTokens;
 
@@ -88,7 +89,7 @@ mod browser_tests {
                 .find(|r| r.section == SettingsSectionId::AiProvidersSettings)
                 .unwrap();
             s.navigate(hit.tab, Some(hit), cx);
-            s.navigate(SettingsTab::Portable, None, cx);
+            s.navigate(SettingsTab::Network, None, cx);
             let (frame, sections) = s.frame(true);
             assert_eq!(s.route.route_snapshot().active_tab, SettingsTab::Ai);
             assert_eq!(
@@ -98,10 +99,13 @@ mod browser_tests {
                     SettingsSectionId::AiProvidersSettings
                 ]
             );
-            assert!(!frame.groups.iter().flatten().any(|tab| matches!(
-                tab,
-                SettingsTab::Portable | SettingsTab::Network | SettingsTab::Privilege
-            )));
+            assert!(
+                !frame
+                    .groups
+                    .iter()
+                    .flatten()
+                    .any(|tab| matches!(tab, SettingsTab::Network | SettingsTab::Privilege))
+            );
         });
     }
 }
@@ -115,9 +119,11 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | GeneralOfflineMode
                 | GeneralExternalConnectionUris
                 | GeneralWindowBehavior
+                | PortableRuntime
         ),
-        SettingsTab::Portable => section == PortableRuntime,
-        SettingsTab::Connections => section == ConnectionsKnownHosts,
+        SettingsTab::Connections => {
+            matches!(section, ConnectionsPageSwitcher | ConnectionsKnownHosts)
+        }
         SettingsTab::Discovery => false,
         SettingsTab::Privilege => section == PrivilegeCredentials,
         SettingsTab::Network => matches!(section, NetworkSharedProxy | NetworkRouting),
@@ -210,6 +216,7 @@ fn browser_section(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | AiToolsAgents
                 | AiToolsSkills
                 | AiToolsMcpServers
+                | NetworkPublicMcp
                 | AiToolsToolUse
                 | AiToolsWebSearch
         )
@@ -610,6 +617,9 @@ impl PageState {
             self.clear_proxy_password();
         }
         self.route.set_active_tab(tab);
+        if let Some(page) = result.and_then(|r| r.connections_page) {
+            self.route.set_connections_page(page);
+        }
         if let Some(page) = result.and_then(|r| r.terminal_page) {
             self.route.set_terminal_page(page);
         }
@@ -664,6 +674,7 @@ impl PageState {
     fn section_counts(&self) -> SettingsDynamicSectionCounts {
         let route = self.route.route_snapshot();
         SettingsDynamicSectionCounts {
+            connections_page: route.connections_page,
             terminal_page: route.terminal_page,
             ai_page: route.ai_page,
             visible_keybinding_scope_count: if route.active_tab == SettingsTab::Keybindings {
@@ -974,37 +985,68 @@ impl Render for PortableSettingsSurface {
                 });
             },
             move |frame, section, cx| {
-                if section == SettingsSectionId::TerminalPageSwitcher {
+                if section == SettingsSectionId::ConnectionsPageSwitcher {
+                    let state = owner.read(cx);
+                    let route = state.route.route_snapshot();
+                    let visible = ConnectionsSettingsPage::all()
+                        .iter()
+                        .copied()
+                        .filter(|&page| {
+                            state
+                                .sections_for(
+                                    SettingsTab::Connections,
+                                    SettingsDynamicSectionCounts {
+                                        connections_page: page,
+                                        ..frame.counts
+                                    },
+                                )
+                                .iter()
+                                .any(|s| *s != SettingsSectionId::ConnectionsPageSwitcher)
+                        })
+                        .collect::<Vec<_>>();
+                    if visible.len() <= 1 {
+                        return div().into_any_element();
+                    }
+                    page_switcher(
+                        &state.navigation,
+                        frame,
+                        "settings-connections-page-switcher",
+                        &visible,
+                        route.connections_page,
+                        route.previous_connections_page,
+                        ConnectionsSettingsPage::label_key,
+                        |s: &mut PageState, page, cx| {
+                            s.fields.blur();
+                            s.select = None;
+                            let changed = s.route.set_connections_page(page);
+                            cx.notify();
+                            changed
+                        },
+                        &owner.downgrade(),
+                    )
+                } else if section == SettingsSectionId::TerminalPageSwitcher {
                     let state = owner.read(cx);
                     let route = state.route.route_snapshot();
                     page_switcher(
                         &state.navigation,
                         frame,
                         TERMINAL_PAGE_SWITCHER,
-                        &[
-                            TerminalSettingsPage::Display,
-                            TerminalSettingsPage::Input,
-                            TerminalSettingsPage::Local,
-                            TerminalSettingsPage::Transfer,
-                            TerminalSettingsPage::CommandBar,
-                            TerminalSettingsPage::Awareness,
-                            TerminalSettingsPage::Logging,
-                            TerminalSettingsPage::Highlight,
-                        ]
-                        .into_iter()
-                        .filter(|&page| {
-                            state
-                                .sections_for(
-                                    SettingsTab::Terminal,
-                                    SettingsDynamicSectionCounts {
-                                        terminal_page: page,
-                                        ..frame.counts
-                                    },
-                                )
-                                .iter()
-                                .any(|s| *s != SettingsSectionId::TerminalPageSwitcher)
-                        })
-                        .collect::<Vec<_>>(),
+                        &TerminalSettingsPage::all()
+                            .iter()
+                            .copied()
+                            .filter(|&page| {
+                                state
+                                    .sections_for(
+                                        SettingsTab::Terminal,
+                                        SettingsDynamicSectionCounts {
+                                            terminal_page: page,
+                                            ..frame.counts
+                                        },
+                                    )
+                                    .iter()
+                                    .any(|s| *s != SettingsSectionId::TerminalPageSwitcher)
+                            })
+                            .collect::<Vec<_>>(),
                         route.terminal_page,
                         route.previous_terminal_page,
                         TerminalSettingsPage::label_key,
@@ -1024,26 +1066,22 @@ impl Render for PortableSettingsSurface {
                         &state.navigation,
                         frame,
                         "settings-ai-page-switcher",
-                        &[
-                            AiSettingsPage::General,
-                            AiSettingsPage::Providers,
-                            AiSettingsPage::Context,
-                            AiSettingsPage::Tools,
-                        ]
-                        .into_iter()
-                        .filter(|&page| {
-                            state
-                                .sections_for(
-                                    SettingsTab::Ai,
-                                    SettingsDynamicSectionCounts {
-                                        ai_page: page,
-                                        ..frame.counts
-                                    },
-                                )
-                                .iter()
-                                .any(|s| *s != SettingsSectionId::AiPageSwitcher)
-                        })
-                        .collect::<Vec<_>>(),
+                        &AiSettingsPage::all()
+                            .iter()
+                            .copied()
+                            .filter(|&page| {
+                                state
+                                    .sections_for(
+                                        SettingsTab::Ai,
+                                        SettingsDynamicSectionCounts {
+                                            ai_page: page,
+                                            ..frame.counts
+                                        },
+                                    )
+                                    .iter()
+                                    .any(|s| *s != SettingsSectionId::AiPageSwitcher)
+                            })
+                            .collect::<Vec<_>>(),
                         route.ai_page,
                         route.previous_ai_page,
                         AiSettingsPage::label_key,

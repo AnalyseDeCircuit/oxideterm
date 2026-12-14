@@ -914,11 +914,11 @@
       "command_specs_saved": "Command specs saved.",
       "command_specs_invalid": "Invalid command specs JSON:",
       "page_display": "表示",
-      "page_input": "入力",
+      "page_input": "入力とコマンドバー",
       "page_commandBar": "コマンドバー",
       "page_awareness": "Shell 連携とトリガー",
-      "page_transfer": "転送",
-      "page_highlight": "ハイライト",
+      "page_transfer": "転送とログ",
+      "page_highlight": "ハイライトとトリガー",
       "page_logging": "ログ",
       "session_log_title": "セッションログ",
       "session_log_description": "端末出力を検索可能なテキストファイルへ継続的に保存します。キーボード入力は個別に記録されません。",
@@ -1370,7 +1370,10 @@
         "never": "タイムアウトなし（接続維持）",
         "hint": "開いているターミナル、SFTP セッション、ポート転送がないバックグラウンド SSH 接続は、この時間経過後に回収されます。「タイムアウトなし」に設定すると、接続を維持し続けます。",
         "save_failed": "アイドル回収設定の保存に失敗しました"
-      }
+      },
+      "page_general": "一般",
+      "page_keys_trust": "鍵と信頼",
+      "page_import": "インポート"
     },
     "ssh_keys": {
       "title": "SSHキー",
@@ -1735,7 +1738,8 @@
       "compaction_prune_tools_hint": "要約と最新ラウンドを保持しつつ、古い大きなツール出力をまとめて削減します。",
       "tool_policy_read_conversation_transcript": "現在の会話の圧縮前履歴を読む",
       "tool_policy_read_other_conversation": "他の会話を検索・閲覧する",
-      "tool_policy_send_conversation_message": "他の会話にメッセージを送信する"
+      "tool_policy_send_conversation_message": "他の会話にメッセージを送信する",
+      "page_mcp": "MCP"
     },
     "sftp": {
       "auto_open_on_connect": "SSH 接続時に SFTP を自動で開く",

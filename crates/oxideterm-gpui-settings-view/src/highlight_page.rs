@@ -473,7 +473,6 @@ impl HighlightPage<'_> {
             .into_any_element();
 
         let semantic_rows = vec![
-            self.card_separator(),
             self.select_setting_row(
                 "settings_view.terminal.highlight_rules.semantic_scheme",
                 "settings_view.terminal.highlight_rules.semantic_scheme_hint",
@@ -576,7 +575,7 @@ impl HighlightPage<'_> {
                     self.i18n
                         .t("settings_view.terminal.highlight_rules.add_preset"),
                     add_disabled,
-                    Some(168.0),
+                    Some(self.tokens.metrics.settings_select_narrow_width),
                     cx,
                 ),
             )
@@ -606,7 +605,6 @@ impl HighlightPage<'_> {
             .into_any_element();
 
         let mut rules_rows = vec![
-            self.card_separator(),
             self.select_setting_row(
                 "settings_view.terminal.highlight_rules.rule_set",
                 "settings_view.terminal.highlight_rules.rule_set_hint",
@@ -910,14 +908,14 @@ impl HighlightPage<'_> {
                         SettingsSelect::SemanticSchemeRuleClass(index),
                         semantic_class_label(rule.class, &self.i18n),
                         false,
-                        Some(150.0),
+                        Some(self.tokens.metrics.settings_select_narrow_width),
                         cx,
                     ))
                     .child(self.settings_select_control(
                         SettingsSelect::SemanticSchemeRuleContext(index),
                         semantic_context_label(rule.context, &self.i18n),
                         false,
-                        Some(150.0),
+                        Some(self.tokens.metrics.settings_select_narrow_width),
                         cx,
                     ))
                     .child(
@@ -1412,7 +1410,13 @@ impl HighlightPage<'_> {
                             .t("settings_view.terminal.highlight_rules.render_mode"),
                     ),
             )
-            .child(self.settings_select_control(select_id, value, false, Some(148.0), cx))
+            .child(self.settings_select_control(
+                select_id,
+                value,
+                false,
+                Some(self.tokens.metrics.settings_select_narrow_width),
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -1436,7 +1440,13 @@ impl HighlightPage<'_> {
                             .t("settings_view.terminal.highlight_rules.match_scope"),
                     ),
             )
-            .child(self.settings_select_control(select_id, value, false, Some(148.0), cx))
+            .child(self.settings_select_control(
+                select_id,
+                value,
+                false,
+                Some(self.tokens.metrics.settings_select_narrow_width),
+                cx,
+            ))
             .into_any_element()
     }
 

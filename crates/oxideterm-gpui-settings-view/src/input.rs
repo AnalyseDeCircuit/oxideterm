@@ -48,6 +48,9 @@ impl SettingsWorkspaceEntity {
             _ => {}
         }
         self.set_active_tab(result.tab, cx);
+        if let Some(page) = result.connections_page {
+            self.set_connections_page(page, cx);
+        }
         if let Some(page) = result.terminal_page {
             self.set_terminal_page(page, cx);
         }

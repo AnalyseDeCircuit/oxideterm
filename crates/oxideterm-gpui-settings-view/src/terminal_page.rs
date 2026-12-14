@@ -19,7 +19,7 @@ use crate::{
     options::*,
 };
 
-pub const SETTINGS_TERMINAL_CUSTOM_FONT_INPUT_WIDTH: f32 = 300.0;
+pub const SETTINGS_TERMINAL_CUSTOM_FONT_INPUT_WIDTH: f32 = 320.0;
 
 #[cfg(not(target_family = "wasm"))]
 pub fn terminal_session_log_root_directory(
@@ -77,66 +77,85 @@ impl SettingsControls<'_> {
             } => {
                 let custom_cjk =
                     custom_cjk || cjk_font_is_custom(&settings.terminal.cjk_font_family);
-                let mut rows = vec![self.select_setting_row(
-                    "settings_view.terminal.font_family",
-                    "settings_view.terminal.font_family_hint",
-                    SettingsSelect::TerminalFontFamily,
-                    font_family_label(settings.terminal.font_family),
-                    self.tokens.metrics.settings_select_width,
-                    cx,
-                )];
+                let mut font_group = div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(self.select_setting_row(
+                        "settings_view.terminal.font_family",
+                        "settings_view.terminal.font_family_hint",
+                        SettingsSelect::TerminalFontFamily,
+                        font_family_label(settings.terminal.font_family),
+                        self.tokens.metrics.settings_select_width,
+                        cx,
+                    ));
                 if settings.terminal.font_family == oxideterm_settings::FontFamily::Custom {
-                    rows.push(self.setting_row(
+                    font_group = font_group.child(self.setting_row(
                         "settings_view.terminal.custom_font_stack",
                         "settings_view.terminal.custom_font_stack_hint",
                         self.settings_text_input_control(
                             SettingsInput::TerminalCustomFontFamily,
                             settings.terminal.custom_font_family.clone(),
                             "'Sarasa Fixed SC', 'Fira Code', monospace".to_string(),
-                            SETTINGS_TERMINAL_CUSTOM_FONT_INPUT_WIDTH,
+                            self.tokens.metrics.settings_text_input_wide_width,
                             cx,
                         ),
                         cx,
                     ));
                 }
-                rows.push(self.card_separator());
-                rows.push(self.select_setting_row(
-                    "settings_view.terminal.cjk_font_family",
-                    "settings_view.terminal.cjk_font_family_hint",
-                    SettingsSelect::TerminalCjkFontFamily,
-                    if custom_cjk {
-                        self.i18n.t("settings_view.terminal.cjk_font_custom")
-                    } else {
-                        terminal_cjk_font_label(&settings.terminal.cjk_font_family, &self.i18n)
-                    },
-                    self.tokens.metrics.settings_select_width,
-                    cx,
-                ));
+                let mut cjk_group = div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(self.select_setting_row(
+                        "settings_view.terminal.cjk_font_family",
+                        "settings_view.terminal.cjk_font_family_hint",
+                        SettingsSelect::TerminalCjkFontFamily,
+                        if custom_cjk {
+                            self.i18n.t("settings_view.terminal.cjk_font_custom")
+                        } else {
+                            terminal_cjk_font_label(&settings.terminal.cjk_font_family, &self.i18n)
+                        },
+                        self.tokens.metrics.settings_select_width,
+                        cx,
+                    ));
                 if custom_cjk {
-                    rows.push(self.setting_row(
+                    cjk_group = cjk_group.child(self.setting_row(
                         "settings_view.terminal.custom_cjk_font",
                         "settings_view.terminal.custom_cjk_font_hint",
                         self.settings_text_input_control(
                             SettingsInput::TerminalCjkFontFamily,
                             settings.terminal.cjk_font_family.clone(),
                             "PingFang SC".to_string(),
-                            SETTINGS_TERMINAL_CUSTOM_FONT_INPUT_WIDTH,
+                            self.tokens.metrics.settings_text_input_wide_width,
                             cx,
                         ),
                         cx,
                     ));
                 }
-                rows.extend([
-                    self.card_separator(),
-                    self.decimal_row(
+                let weight_with_preview = div()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(self.decimal_row(
                         "settings_view.terminal.font_weight",
                         "settings_view.terminal.font_weight_hint",
                         SettingsInput::TerminalFontWeight,
                         settings.terminal.font_weight.to_string(),
                         cx,
-                    ),
-                    self.terminal_preview(preview),
-                    self.card_separator(),
+                    ))
+                    .child(self.terminal_preview(preview))
+                    .into_any_element();
+                let rows = self.separated_settings_rows(vec![
+                    font_group.into_any_element(),
+                    cjk_group.into_any_element(),
+                    weight_with_preview,
                     self.bool_row(
                         "settings_view.terminal.font_ligatures",
                         "settings_view.terminal.font_ligatures_hint",
@@ -144,9 +163,7 @@ impl SettingsControls<'_> {
                         set_font_ligatures,
                         cx,
                     ),
-                    self.card_separator(),
                     self.font_size_row(settings, cx),
-                    self.card_separator(),
                     self.decimal_row(
                         "settings_view.terminal.character_spacing",
                         "settings_view.terminal.character_spacing_hint",
@@ -154,7 +171,6 @@ impl SettingsControls<'_> {
                         compact_decimal(settings.terminal.character_spacing),
                         cx,
                     ),
-                    self.card_separator(),
                     self.decimal_row(
                         "settings_view.terminal.line_height",
                         "settings_view.terminal.line_height_hint",
@@ -172,7 +188,7 @@ impl SettingsControls<'_> {
             TerminalSettingsSection::DisplayBehavior => self.settings_card(
                 "settings_view.terminal.display_behavior",
                 "settings_view.terminal.display_behavior_hint",
-                vec![
+                self.separated_settings_rows(vec![
                     self.decimal_row(
                         "settings_view.terminal.padding_horizontal",
                         "settings_view.terminal.padding_horizontal_hint",
@@ -180,7 +196,6 @@ impl SettingsControls<'_> {
                         settings.terminal.padding_horizontal.to_string(),
                         cx,
                     ),
-                    self.card_separator(),
                     self.decimal_row(
                         "settings_view.terminal.padding_vertical",
                         "settings_view.terminal.padding_vertical_hint",
@@ -188,7 +203,6 @@ impl SettingsControls<'_> {
                         settings.terminal.padding_vertical.to_string(),
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.smooth_scroll",
                         "settings_view.terminal.smooth_scroll_hint",
@@ -196,7 +210,6 @@ impl SettingsControls<'_> {
                         set_terminal_smooth_scroll,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.optical_bloom",
                         "settings_view.terminal.optical_bloom_hint",
@@ -204,7 +217,6 @@ impl SettingsControls<'_> {
                         set_terminal_optical_bloom,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.crt_effect",
                         "settings_view.terminal.crt_effect_hint",
@@ -212,7 +224,6 @@ impl SettingsControls<'_> {
                         set_terminal_crt_effect,
                         cx,
                     ),
-                    self.card_separator(),
                     self.select_setting_row(
                         "settings_view.terminal.bell_style",
                         "settings_view.terminal.bell_style_hint",
@@ -221,7 +232,6 @@ impl SettingsControls<'_> {
                         self.tokens.metrics.settings_select_width,
                         cx,
                     ),
-                    self.card_separator(),
                     self.select_setting_row(
                         "settings_view.terminal.encoding",
                         "settings_view.terminal.encoding_hint",
@@ -230,7 +240,6 @@ impl SettingsControls<'_> {
                         self.tokens.metrics.settings_select_width,
                         cx,
                     ),
-                    self.card_separator(),
                     self.select_setting_row(
                         "settings_view.terminal.unicode_width",
                         "settings_view.terminal.unicode_width_hint",
@@ -242,7 +251,7 @@ impl SettingsControls<'_> {
                         self.tokens.metrics.settings_select_width,
                         cx,
                     ),
-                ],
+                ]),
             ),
             TerminalSettingsSection::Cursor => {
                 let trail = &settings.terminal.cursor_trail;
@@ -252,10 +261,9 @@ impl SettingsControls<'_> {
                         "settings_view.terminal.cursor_style_hint",
                         SettingsSelect::TerminalCursorStyle,
                         cursor_style_label(settings.terminal.cursor_style, &self.i18n),
-                        self.tokens.metrics.settings_select_narrow_width,
+                        self.tokens.metrics.settings_select_width,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.cursor_blink",
                         "settings_view.terminal.cursor_blink_hint",
@@ -263,7 +271,6 @@ impl SettingsControls<'_> {
                         set_terminal_cursor_blink,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.cursor_trail",
                         "settings_view.terminal.cursor_trail_hint",
@@ -299,14 +306,12 @@ impl SettingsControls<'_> {
                         )
                         .into_any_element();
                     rows.extend([
-                        self.card_separator(),
                         self.setting_row(
                             "settings_view.terminal.cursor_trail_color",
                             "settings_view.terminal.cursor_trail_color_hint",
                             color_control,
                             cx,
                         ),
-                        self.card_separator(),
                         self.decimal_row(
                             "settings_view.terminal.cursor_trail_opacity",
                             "settings_view.terminal.cursor_trail_opacity_hint",
@@ -314,7 +319,6 @@ impl SettingsControls<'_> {
                             compact_decimal(trail.opacity),
                             cx,
                         ),
-                        self.card_separator(),
                         self.number_row(
                             "settings_view.terminal.cursor_trail_fast_decay_ms",
                             "settings_view.terminal.cursor_trail_fast_decay_ms_hint",
@@ -322,7 +326,6 @@ impl SettingsControls<'_> {
                             trail.fast_decay_ms,
                             cx,
                         ),
-                        self.card_separator(),
                         self.number_row(
                             "settings_view.terminal.cursor_trail_slow_decay_ms",
                             "settings_view.terminal.cursor_trail_slow_decay_ms_hint",
@@ -330,7 +333,6 @@ impl SettingsControls<'_> {
                             trail.slow_decay_ms,
                             cx,
                         ),
-                        self.card_separator(),
                         self.number_row(
                             "settings_view.terminal.cursor_trail_start_threshold",
                             "settings_view.terminal.cursor_trail_start_threshold_hint",
@@ -340,12 +342,16 @@ impl SettingsControls<'_> {
                         ),
                     ]);
                 }
-                self.settings_card("settings_view.terminal.cursor", "", rows)
+                self.settings_card(
+                    "settings_view.terminal.cursor",
+                    "",
+                    self.separated_settings_rows(rows),
+                )
             }
             TerminalSettingsSection::CommandMarks => self.settings_card(
                 "settings_view.terminal.command_marks",
                 "",
-                vec![
+                self.separated_settings_rows(vec![
                     self.bool_row(
                         "settings_view.terminal.command_marks",
                         "settings_view.terminal.command_marks_hint",
@@ -353,7 +359,6 @@ impl SettingsControls<'_> {
                         set_command_marks_enabled,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.command_folding",
                         "settings_view.terminal.command_folding_hint",
@@ -361,7 +366,6 @@ impl SettingsControls<'_> {
                         set_command_folding_enabled,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.command_marks_hover_actions",
                         "settings_view.terminal.command_marks_hover_actions_hint",
@@ -369,12 +373,12 @@ impl SettingsControls<'_> {
                         set_command_marks_hover_actions,
                         cx,
                     ),
-                ],
+                ]),
             ),
             TerminalSettingsSection::Buffer => self.settings_card(
                 "settings_view.terminal.buffer",
                 "",
-                vec![
+                self.separated_settings_rows(vec![
                     self.number_row(
                         "settings_view.terminal.scrollback",
                         "settings_view.terminal.scrollback_hint",
@@ -382,7 +386,6 @@ impl SettingsControls<'_> {
                         settings.terminal.scrollback,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.highlight_tab_on_new_output",
                         "settings_view.terminal.highlight_tab_on_new_output_hint",
@@ -390,7 +393,7 @@ impl SettingsControls<'_> {
                         set_highlight_tab_on_new_output,
                         cx,
                     ),
-                ],
+                ]),
             ),
             TerminalSettingsSection::Clipboard => self.terminal_input_settings_card(
                 SettingsSectionId::TerminalInputClipboard,
@@ -407,10 +410,8 @@ impl SettingsControls<'_> {
                 settings,
                 cx,
             ),
-            TerminalSettingsSection::InBandTransfer => self.settings_card(
-                "settings_view.terminal.in_band_transfer.title",
-                "",
-                vec![
+            TerminalSettingsSection::InBandTransfer => {
+                let mut rows = self.separated_settings_rows(vec![
                     self.bool_row(
                         "settings_view.terminal.in_band_transfer.enabled",
                         "settings_view.terminal.in_band_transfer.enabled_hint",
@@ -418,7 +419,6 @@ impl SettingsControls<'_> {
                         set_in_band_transfer_enabled,
                         cx,
                     ),
-                    self.card_separator(),
                     self.bool_row(
                         "settings_view.terminal.in_band_transfer.allow_directory",
                         "settings_view.terminal.in_band_transfer.allow_directory_hint",
@@ -426,7 +426,6 @@ impl SettingsControls<'_> {
                         set_in_band_transfer_allow_directory,
                         cx,
                     ),
-                    self.card_separator(),
                     self.in_band_transfer_number_row(
                         "settings_view.terminal.in_band_transfer.max_chunk_bytes",
                         "settings_view.terminal.in_band_transfer.max_chunk_bytes_hint",
@@ -435,7 +434,6 @@ impl SettingsControls<'_> {
                         128.0,
                         cx,
                     ),
-                    self.card_separator(),
                     self.in_band_transfer_number_row(
                         "settings_view.terminal.in_band_transfer.max_file_count",
                         "settings_view.terminal.in_band_transfer.max_file_count_hint",
@@ -444,7 +442,6 @@ impl SettingsControls<'_> {
                         128.0,
                         cx,
                     ),
-                    self.card_separator(),
                     self.in_band_transfer_number_row(
                         "settings_view.terminal.in_band_transfer.max_total_bytes",
                         "settings_view.terminal.in_band_transfer.max_total_bytes_hint",
@@ -453,7 +450,6 @@ impl SettingsControls<'_> {
                         160.0,
                         cx,
                     ),
-                    self.card_separator(),
                     self.select_setting_row(
                         "settings_view.terminal.in_band_transfer.drop_fallback",
                         "settings_view.terminal.in_band_transfer.drop_fallback_hint",
@@ -465,10 +461,10 @@ impl SettingsControls<'_> {
                         self.tokens.metrics.settings_select_width,
                         cx,
                     ),
-                    self.card_separator(),
-                    self.in_band_transfer_runtime_note(),
-                ],
-            ),
+                ]);
+                rows.push(self.in_band_transfer_runtime_note());
+                self.settings_card("settings_view.terminal.in_band_transfer.title", "", rows)
+            }
             TerminalSettingsSection::Xmodem => self.settings_card(
                 "settings_view.terminal.xmodem.title",
                 "",
@@ -488,6 +484,7 @@ impl SettingsControls<'_> {
                     .directory
                     .as_deref()
                     .unwrap_or_default();
+                let wide_width = self.tokens.metrics.settings_text_input_wide_width;
                 let directory_control = div()
                     .flex()
                     .flex_row()
@@ -497,7 +494,7 @@ impl SettingsControls<'_> {
                         SettingsInput::TerminalSessionLogDirectory,
                         configured_directory,
                         default_directory,
-                        420.0,
+                        wide_width,
                         cx,
                     ))
                     .child(self.session_log_directory_button(
@@ -524,7 +521,7 @@ impl SettingsControls<'_> {
                 self.settings_card(
                     "settings_view.terminal.session_log_title",
                     "settings_view.terminal.session_log_description",
-                    vec![
+                    self.separated_settings_rows(vec![
                         self.bool_row(
                             "settings_view.terminal.session_log_automatic",
                             "settings_view.terminal.session_log_automatic_hint",
@@ -532,7 +529,6 @@ impl SettingsControls<'_> {
                             set_terminal_session_log_automatic,
                             cx,
                         ),
-                        self.card_separator(),
                         self.bool_row(
                             "settings_view.terminal.session_log_ask_directory",
                             "settings_view.terminal.session_log_ask_directory_hint",
@@ -540,14 +536,12 @@ impl SettingsControls<'_> {
                             set_terminal_session_log_ask_directory,
                             cx,
                         ),
-                        self.card_separator(),
                         self.setting_row(
                             "settings_view.terminal.session_log_directory",
                             "settings_view.terminal.session_log_directory_hint",
                             directory_control,
                             cx,
                         ),
-                        self.card_separator(),
                         self.setting_row(
                             "settings_view.terminal.session_log_directory_template",
                             "settings_view.terminal.session_log_directory_template_hint",
@@ -555,12 +549,11 @@ impl SettingsControls<'_> {
                                 SettingsInput::TerminalSessionLogDirectoryTemplate,
                                 &settings.terminal.session_log.directory_template,
                                 "{session}/{date}".to_string(),
-                                420.0,
+                                wide_width,
                                 cx,
                             ),
                             cx,
                         ),
-                        self.card_separator(),
                         self.setting_row(
                             "settings_view.terminal.session_log_file_name_template",
                             "settings_view.terminal.session_log_file_name_template_hint",
@@ -568,12 +561,11 @@ impl SettingsControls<'_> {
                                 SettingsInput::TerminalSessionLogFileNameTemplate,
                                 &settings.terminal.session_log.file_name_template,
                                 "{date}_{time}_{protocol}_{session}.log".to_string(),
-                                420.0,
+                                wide_width,
                                 cx,
                             ),
                             cx,
                         ),
-                        self.card_separator(),
                         self.select_setting_row(
                             "settings_view.terminal.session_log_file_mode",
                             "settings_view.terminal.session_log_file_mode_hint",
@@ -585,7 +577,6 @@ impl SettingsControls<'_> {
                             self.tokens.metrics.settings_select_width,
                             cx,
                         ),
-                        self.card_separator(),
                         self.setting_row(
                             "settings_view.terminal.session_log_content_template",
                             "settings_view.terminal.session_log_content_template_hint",
@@ -593,12 +584,11 @@ impl SettingsControls<'_> {
                                 SettingsInput::TerminalSessionLogContentTemplate,
                                 &settings.terminal.session_log.content_template,
                                 "[{timestamp}] {text}".to_string(),
-                                420.0,
+                                wide_width,
                                 cx,
                             ),
                             cx,
                         ),
-                        self.card_separator(),
                         self.bool_row(
                             "settings_view.terminal.session_log_control_sequences",
                             "settings_view.terminal.session_log_control_sequences_hint",
@@ -606,7 +596,6 @@ impl SettingsControls<'_> {
                             set_terminal_session_log_include_control_sequences,
                             cx,
                         ),
-                        self.card_separator(),
                         self.number_row(
                             "settings_view.terminal.session_log_retention_days",
                             "settings_view.terminal.session_log_retention_days_hint",
@@ -614,7 +603,6 @@ impl SettingsControls<'_> {
                             settings.terminal.session_log.retention_days,
                             cx,
                         ),
-                        self.card_separator(),
                         self.number_row(
                             "settings_view.terminal.session_log_max_file_size",
                             "settings_view.terminal.session_log_max_file_size_hint",
@@ -622,7 +610,7 @@ impl SettingsControls<'_> {
                             settings.terminal.session_log.max_file_size_mib,
                             cx,
                         ),
-                    ],
+                    ]),
                 )
             }
         }
@@ -795,7 +783,10 @@ impl SettingsControls<'_> {
             .gap(px(12.0))
             .child(
                 div()
-                    .w(px(self.tokens.metrics.settings_slider_width))
+                    // Slider + 12px gap + 64px numeric input + px suffix matches the 220px select rail.
+                    .w(px(
+                        (self.tokens.metrics.settings_slider_width - 32.0).max(96.0)
+                    ))
                     .child(select_anchor_probe(
                         SelectAnchorId::SettingsTerminalFontSizeSlider,
                         slider(&self.tokens, slider_view)

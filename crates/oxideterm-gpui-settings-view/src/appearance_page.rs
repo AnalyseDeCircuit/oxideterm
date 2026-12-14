@@ -458,12 +458,7 @@ impl CoreAppearancePage<'_> {
         width: f32,
         cx: &App,
     ) -> AnyElement {
-        div()
-            .relative()
-            .w(px(width))
-            .min_w(px(0.0))
-            .child(self.settings_select_control(select_id, value, false, Some(width), cx))
-            .into_any_element()
+        self.settings_select_control(select_id, value, false, Some(width), cx)
     }
 
     pub fn appearance_text_input_control(

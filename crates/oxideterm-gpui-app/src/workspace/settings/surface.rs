@@ -47,6 +47,10 @@ impl WorkspaceApp {
     ) {
         self.settings_workspace.update(cx, |settings, cx| {
             settings.set_active_tab(SettingsTab::Connections, cx);
+            settings.set_connections_page(
+                oxideterm_settings_model::ConnectionsSettingsPage::Import,
+                cx,
+            );
         });
         self.close_settings_select();
         self.focused_settings_input = None;
@@ -132,8 +136,8 @@ impl WorkspaceApp {
                 self.refresh_cli_companion_status(cx);
                 #[cfg(not(target_os = "macos"))]
                 self.refresh_launch_at_login_status(cx);
+                self.refresh_portable_settings_snapshot(true, cx);
             }
-            SettingsTab::Portable => self.refresh_portable_settings_snapshot(true, cx),
             _ => {}
         }
     }
@@ -155,7 +159,7 @@ impl WorkspaceApp {
         let state = self.settings_workspace.read(cx);
         let settings = self.settings_store.settings();
         let tab = state.route_snapshot().active_tab;
-        let (clients, approvals) = if tab == SettingsTab::Network {
+        let (clients, approvals) = if tab == SettingsTab::Ai {
             (self.public_mcp.clients(), self.public_mcp.approvals())
         } else {
             (Vec::new(), Vec::new())
@@ -236,6 +240,7 @@ impl WorkspaceApp {
             false
         };
         SettingsDynamicSectionCounts {
+            connections_page: route.connections_page,
             terminal_page: route.terminal_page,
             ai_page: route.ai_page,
             visible_keybinding_scope_count: self.visible_keybinding_scope_count(cx),

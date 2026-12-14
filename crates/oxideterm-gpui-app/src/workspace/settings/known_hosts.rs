@@ -56,6 +56,10 @@ mod tests {
         workspace.update_in(cx, |this, window, cx| {
             this.settings_workspace.update(cx, |settings, cx| {
                 settings.set_active_tab(SettingsTab::Connections, cx);
+                settings.set_connections_page(
+                    oxideterm_settings_model::ConnectionsSettingsPage::KeysAndTrust,
+                    cx,
+                );
             });
             this.open_settings(window, cx);
             this.sync_settings_section_list_state(cx);

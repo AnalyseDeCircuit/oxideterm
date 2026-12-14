@@ -186,18 +186,20 @@ impl AiMcpSettingsView {
         }
 
         let list = if configs.is_empty() {
-            div().flex().flex_col().gap(px(12.0)).child(
+            crate::components::settings_card_surface_chrome(
+                &self.tokens,
+                false,
                 div()
+                    .w_full()
+                    .min_w(px(0.0))
                     .border_1()
-                    .border_color(rgba(
-                        (self.tokens.ui.border << 8) | AI_MCP_PANEL_BORDER_ALPHA,
-                    ))
-                    .rounded(px(self.tokens.radii.lg))
-                    .py(px(32.0))
+                    .py(px(28.0))
+                    .px(px(12.0))
                     .text_align(gpui::TextAlign::Center)
                     .text_size(px(self.tokens.metrics.ui_text_sm))
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .child(self.i18n.t("settings_view.mcp.no_servers")),
+                self.tokens.ui.bg_card,
             )
         } else {
             self.sync_ai_mcp_server_list_state(&configs, &snapshots, cx);
