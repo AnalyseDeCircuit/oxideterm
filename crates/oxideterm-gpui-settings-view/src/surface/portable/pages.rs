@@ -615,9 +615,17 @@ pub(super) fn render_section(
         }
         HelpVersion | HelpDiagnostics | HelpTechStack | HelpResources | HelpSafety | HelpLegal => {
             let owner = owner.downgrade();
+            let toggle_owner = owner.clone();
             let page = HelpPresentation {
                 controls: c,
                 year: &chrono::Utc::now().format("%Y").to_string(),
+                community_expanded: state.help_community_expanded,
+                toggle_community: Rc::new(move |cx| {
+                    let _ = toggle_owner.update(cx, |s, cx| {
+                        s.help_community_expanded = !s.help_community_expanded;
+                        cx.notify();
+                    });
+                }),
                 dispatch: Rc::new(move |request, cx| match request {
                     HelpRequest::Url(url) => cx.open_url(url),
                     HelpRequest::Legal | HelpRequest::ThirdParty => {

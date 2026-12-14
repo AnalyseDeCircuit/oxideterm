@@ -32,20 +32,28 @@ use crate::{
 const HELP_WEBSITE_URL: &str = "https://oxideterm.app";
 const HELP_DOCUMENTATION_URL: &str = "https://oxideterm.app/docs";
 const HELP_GITHUB_URL: &str = "https://github.com/AnalyseDeCircuit/oxideterm";
+const HELP_ATOMGIT_URL: &str = "https://atomgit.com/AnalyseDeCircuit/oxideterm";
+const HELP_PLUGINS_URL: &str = "https://github.com/AnalyseDeCircuit/oxideterm-plugins";
+const HELP_MOBILE_URL: &str = "https://github.com/AnalyseDeCircuit/OxideTerm-mobile";
 const HELP_ISSUES_URL: &str = "https://github.com/AnalyseDeCircuit/oxideterm/issues";
-// Keep the in-app legal link aligned with the repository-level multilingual notice.
-const HELP_LEGAL_URL: &str = "https://github.com/AnalyseDeCircuit/oxideterm/blob/main/LEGAL.md";
+const HELP_WECHAT_GROUP_URL: &str = "https://github.com/AnalyseDeCircuit/oxideterm/issues/752";
+const HELP_DISCUSSIONS_URL: &str = "https://github.com/AnalyseDeCircuit/oxideterm/discussions";
 // Product and library names stay untranslated so every locale uses their canonical spelling.
-const HELP_TECH_BADGES: [(&str, u32); 9] = [
+const HELP_TECH_BADGES: [(&str, u32); 14] = [
     ("Rust", 0xf97316),
     ("GPUI", 0x38bdf8),
     ("Tokio", 0x3b82f6),
     ("alacritty_terminal", 0xf46d01),
     ("russh", 0xeab308),
+    ("rustls / aws-lc-rs", 0x10b981),
     ("tree-sitter", 0x14b8a6),
     ("Wasmtime / WASI", 0xa855f7),
+    ("MCP (rmcp)", 0x8b5cf6),
+    ("ACP", 0xec4899),
+    ("kube-rs", 0x6366f1),
     ("redb", 0x22c55e),
-    ("IronRDP", 0x6366f1),
+    ("SQLite", 0x06b6d4),
+    ("Argon2", 0xf43f5e),
 ];
 
 #[derive(Clone, Copy)]
@@ -66,6 +74,8 @@ pub enum HelpRequest {
 pub(crate) struct HelpPresentation<'a> {
     pub controls: SettingsControls<'a>,
     pub year: &'a str,
+    pub community_expanded: bool,
+    pub toggle_community: Rc<dyn Fn(&mut App)>,
     pub dispatch: Rc<dyn Fn(HelpRequest, &mut App)>,
 }
 
@@ -250,6 +260,8 @@ impl HelpPresentation<'_> {
             badges = badges.child(
                 div()
                     .rounded_full()
+                    .border_1()
+                    .border_color(rgba((color << 8) | 0x40))
                     .bg(rgba((color << 8) | 0x26))
                     .px(px(10.0))
                     .py(px(4.0))
@@ -292,63 +304,298 @@ impl HelpPresentation<'_> {
                 cx,
             ))
             .child(self.help_resource_link(
+                "settings_view.help.atomgit_mirror",
+                HELP_ATOMGIT_URL,
+                "lucide/cloud.svg",
+                cx,
+            ))
+            .child(self.help_resource_link(
+                "settings_view.help.plugins_repo",
+                HELP_PLUGINS_URL,
+                "lucide/puzzle.svg",
+                cx,
+            ))
+            .child(self.help_resource_link(
+                "settings_view.help.mobile_app",
+                HELP_MOBILE_URL,
+                "lucide/app-window.svg",
+                cx,
+            ))
+            .child(self.help_resource_link(
                 "settings_view.help.issues",
                 HELP_ISSUES_URL,
                 "lucide/help-circle.svg",
                 cx,
             ))
-            .child(self.help_resource_link(
-                "settings_view.help.disclaimer",
-                HELP_LEGAL_URL,
-                "lucide/shield.svg",
-                cx,
-            ))
+            .child(self.help_community_row(cx))
             .into_any_element();
 
         self.settings_card("settings_view.help.resources", "", vec![links])
     }
 
-    fn help_safety_card(&self) -> AnyElement {
-        // Keep product guardrails visible without turning them into a blocking legal agreement.
-        let safety_items = [
-            "settings_view.help.safety_authorized",
-            "settings_view.help.safety_connections",
-            "settings_view.help.safety_prohibited",
-            "settings_view.help.safety_privacy",
-            "settings_view.help.safety_secrets",
-            "settings_view.help.safety_ai",
-        ];
-        let mut safety_rows = div().flex().flex_col().gap(px(10.0));
-        for key in safety_items {
-            safety_rows = safety_rows.child(self.help_safety_row(key));
+    fn help_community_row(&self, _: &App) -> AnyElement {
+        let toggle = self.toggle_community.clone();
+        let chevron = if self.community_expanded {
+            "lucide/chevron-down.svg"
+        } else {
+            "lucide/chevron-right.svg"
+        };
+        let mut container = div().w_full().flex().flex_col().gap(px(4.0)).child(
+            div()
+                .rounded(px(self.tokens.radii.md))
+                .px(px(12.0))
+                .py(px(10.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .cursor_pointer()
+                .hover(|row| row.bg(rgb(self.tokens.ui.bg_hover)))
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    toggle(cx);
+                    cx.stop_propagation();
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .child(render_icon(
+                            "lucide/message-square.svg",
+                            18.0,
+                            rgb(self.tokens.ui.text_muted),
+                        ))
+                        .child(
+                            div()
+                                .text_size(px(self.tokens.metrics.ui_text_sm))
+                                .text_color(rgb(self.tokens.ui.text))
+                                .child(self.i18n.t("settings_view.help.community")),
+                        ),
+                )
+                .child(render_icon(chevron, 14.0, rgb(self.tokens.ui.text_muted))),
+        );
+
+        if self.community_expanded {
+            container = container.child(
+                div()
+                    .ml(px(12.0))
+                    .rounded(px(self.tokens.radii.md))
+                    .border_1()
+                    .border_color(rgba((self.tokens.ui.border << 8) | 0x80))
+                    .bg(rgba((self.tokens.ui.bg_elevated << 8) | 0x99))
+                    .p(px(4.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(self.help_community_option(
+                        "settings_view.help.community_wechat",
+                        "settings_view.help.community_wechat_hint",
+                        HELP_WECHAT_GROUP_URL,
+                        "lucide/message-square.svg",
+                    ))
+                    .child(self.help_community_option(
+                        "settings_view.help.community_discussions",
+                        "settings_view.help.community_discussions_hint",
+                        HELP_DISCUSSIONS_URL,
+                        "lucide/git-fork.svg",
+                    )),
+            );
         }
 
-        self.settings_card(
-            "settings_view.help.safety_title",
-            "",
-            vec![safety_rows.into_any_element()],
-        )
+        container.into_any_element()
     }
 
-    fn help_safety_row(&self, key: &str) -> AnyElement {
+    fn help_community_option(
+        &self,
+        label_key: &str,
+        hint_key: &str,
+        url: &'static str,
+        icon: &'static str,
+    ) -> AnyElement {
+        div()
+            .rounded(px(self.tokens.radii.sm))
+            .px(px(10.0))
+            .py(px(8.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .cursor_pointer()
+            .hover(|row| row.bg(rgb(self.tokens.ui.bg_hover)))
+            .on_mouse_down(MouseButton::Left, self.action(HelpRequest::Url(url)))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(render_icon(icon, 16.0, rgb(self.tokens.ui.text_muted)))
+                    .child(
+                        div()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                                    .text_color(rgb(self.tokens.ui.text))
+                                    .child(self.i18n.t(label_key)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                    .text_color(rgb(self.tokens.ui.text_muted))
+                                    .child(self.i18n.t(hint_key)),
+                            ),
+                    ),
+            )
+            .child(render_icon(
+                "lucide/external-link.svg",
+                14.0,
+                rgb(self.tokens.ui.text_muted),
+            ))
+            .into_any_element()
+    }
+
+    fn help_safety_card(&self) -> AnyElement {
+        // Keep product guardrails visible without turning them into a blocking legal agreement.
+        let usage_group = self.help_safety_group(
+            "settings_view.help.safety_group_usage",
+            &[
+                (
+                    "lucide/shield-check.svg",
+                    self.tokens.ui.accent,
+                    "settings_view.help.safety_authorized_title",
+                    "settings_view.help.safety_authorized",
+                ),
+                (
+                    "lucide/network.svg",
+                    self.tokens.ui.accent,
+                    "settings_view.help.safety_connections_title",
+                    "settings_view.help.safety_connections",
+                ),
+                (
+                    "lucide/shield-alert.svg",
+                    self.tokens.ui.warning,
+                    "settings_view.help.safety_prohibited_title",
+                    "settings_view.help.safety_prohibited",
+                ),
+            ],
+        );
+        let privacy_group = self.help_safety_group(
+            "settings_view.help.safety_group_privacy",
+            &[
+                (
+                    "lucide/lock.svg",
+                    self.tokens.ui.success,
+                    "settings_view.help.safety_privacy_title",
+                    "settings_view.help.safety_privacy",
+                ),
+                (
+                    "lucide/key-round.svg",
+                    self.tokens.ui.accent,
+                    "settings_view.help.safety_secrets_title",
+                    "settings_view.help.safety_secrets",
+                ),
+                (
+                    "lucide/bot.svg",
+                    self.tokens.ui.accent,
+                    "settings_view.help.safety_ai_title",
+                    "settings_view.help.safety_ai",
+                ),
+            ],
+        );
+        let columns = div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .gap(px(12.0))
+            .child(usage_group)
+            .child(privacy_group)
+            .into_any_element();
+
+        self.settings_card("settings_view.help.safety_title", "", vec![columns])
+    }
+
+    fn help_safety_group(
+        &self,
+        header_key: &str,
+        items: &[(&'static str, u32, &'static str, &'static str)],
+    ) -> AnyElement {
+        let mut group = div()
+            .flex_1()
+            .min_w(px(300.0))
+            .rounded(px(self.tokens.radii.md))
+            .border_1()
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
+            .bg(rgba((self.tokens.ui.bg_elevated << 8) | 0x4d))
+            .p(px(14.0))
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .pb(px(8.0))
+                    .border_b_1()
+                    .border_color(rgba((self.tokens.ui.border << 8) | 0x40))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(self.i18n.t(header_key)),
+            );
+        for &(icon, tint, title_key, body_key) in items {
+            group = group.child(self.help_safety_row(icon, tint, title_key, body_key));
+        }
+        group.into_any_element()
+    }
+
+    fn help_safety_row(
+        &self,
+        icon: &'static str,
+        tint: u32,
+        title_key: &str,
+        body_key: &str,
+    ) -> AnyElement {
         div()
             .flex()
             .items_start()
             .gap(px(10.0))
             .child(
                 div()
-                    .mt(px(7.0))
-                    .size(px(5.0))
-                    .rounded_full()
-                    .bg(rgb(self.tokens.ui.accent)),
+                    .mt(px(1.0))
+                    .size(px(26.0))
+                    .flex_shrink_0()
+                    .rounded(px(self.tokens.radii.sm))
+                    .border_1()
+                    .border_color(rgba((tint << 8) | 0x38))
+                    .bg(rgba((tint << 8) | 0x1f))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(render_icon(icon, 14.0, rgb(tint))),
             )
             .child(
                 div()
+                    .flex_1()
                     .min_w(px(0.0))
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .line_height(px(20.0))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(self.i18n.t(key)),
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(self.tokens.ui.text))
+                            .child(self.i18n.t(title_key)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .line_height(px(18.0))
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(self.i18n.t(body_key)),
+                    ),
             )
             .into_any_element()
     }
@@ -361,17 +608,22 @@ impl HelpPresentation<'_> {
             .replace("{{author}}", "AnalyseDeCircuit");
 
         div()
+            .w_full()
+            .pt(px(16.0))
+            .pb(px(8.0))
+            .border_t_1()
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(4.0))
+            .gap(px(6.0))
             .text_size(px(self.tokens.metrics.ui_text_xs))
             .text_color(rgb(self.tokens.ui.text_muted))
             .child((self.label)(
                 "settings-help-legal",
                 "copyright",
                 copyright,
-                self.tokens.ui.text_muted,
+                self.tokens.ui.text,
                 cx,
             ))
             .child((self.label)(
@@ -381,12 +633,27 @@ impl HelpPresentation<'_> {
                 self.tokens.ui.text_muted,
                 cx,
             ))
-            .child(self.help_outline_button(
-                self.i18n.t("settings_view.help.third_party_notices"),
-                "lucide/book-open.svg",
-                HelpRequest::ThirdParty,
-                cx,
-            ))
+            .child(
+                div()
+                    .mt(px(6.0))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.0))
+                    .child(self.help_outline_button(
+                        self.i18n.t("settings_view.help.disclaimer"),
+                        "lucide/shield.svg",
+                        HelpRequest::Legal,
+                        cx,
+                    ))
+                    .child(self.help_outline_button(
+                        self.i18n.t("settings_view.help.third_party_notices"),
+                        "lucide/book-open.svg",
+                        HelpRequest::ThirdParty,
+                        cx,
+                    )),
+            )
             .into_any_element()
     }
 
@@ -554,14 +821,7 @@ impl HelpPresentation<'_> {
             .gap(px(12.0))
             .cursor_pointer()
             .hover(|row| row.bg(rgb(self.tokens.ui.bg_hover)))
-            .on_mouse_down(
-                MouseButton::Left,
-                self.action(if url == HELP_LEGAL_URL {
-                    HelpRequest::Legal
-                } else {
-                    HelpRequest::Url(url)
-                }),
-            )
+            .on_mouse_down(MouseButton::Left, self.action(HelpRequest::Url(url)))
             .child(
                 div()
                     .flex()

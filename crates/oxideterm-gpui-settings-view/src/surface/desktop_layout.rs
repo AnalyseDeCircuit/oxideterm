@@ -308,6 +308,9 @@ fn hash_settings_section_layout(
             settings.general.auto_check_updates.hash(hasher);
             settings.general.effective_offline_mode().hash(hasher);
             settings.general.skipped_update_version.hash(hasher);
+            if section == Some(SettingsSectionId::HelpResources) {
+                state.help_community_expanded.hash(hasher);
+            }
         }
         _ => {}
     }

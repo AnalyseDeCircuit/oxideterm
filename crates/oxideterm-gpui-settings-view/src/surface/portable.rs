@@ -293,6 +293,7 @@ struct PageState {
     ai_api_key_drafts: HashMap<String, zeroize::Zeroizing<String>>,
     ai_new_model_drafts: HashMap<String, String>,
     ai_tool_policy_expanded: bool,
+    help_community_expanded: bool,
     ai_confirm: Entity<crate::ai::confirm::AiSettingsConfirm>,
     document: Option<(
         bool,
@@ -397,6 +398,7 @@ impl PortableSettingsSurface {
             ai_api_key_drafts: Default::default(),
             ai_new_model_drafts: Default::default(),
             ai_tool_policy_expanded: false,
+            help_community_expanded: false,
             ai_confirm: ai_confirm.clone(),
             document: None,
             shortcuts: Default::default(),
@@ -846,6 +848,9 @@ impl PageState {
                         | SettingsSectionId::AiToolsMcpServers,
                     ) => {
                         self.settings.ai.enabled.hash(&mut h);
+                    }
+                    Some(SettingsSectionId::HelpResources) => {
+                        self.help_community_expanded.hash(&mut h);
                     }
                     _ => {}
                 }

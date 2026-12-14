@@ -26,9 +26,17 @@ impl<'a> Deref for HelpPage<'a> {
 
 impl HelpPage<'_> {
     pub fn render(&self, section: SettingsSectionId, cx: &App) -> AnyElement {
+        let state = self.state.downgrade();
         let page = HelpPresentation {
             controls: self.controls.clone(),
             year: self.year,
+            community_expanded: self.state.read(cx).help_community_expanded,
+            toggle_community: Rc::new(move |cx| {
+                let _ = state.update(cx, |state, cx| {
+                    state.help_community_expanded = !state.help_community_expanded;
+                    cx.notify();
+                });
+            }),
             dispatch: self.dispatch.clone(),
         };
         match section {

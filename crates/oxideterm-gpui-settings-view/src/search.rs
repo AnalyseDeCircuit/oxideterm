@@ -977,9 +977,16 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             SettingsSectionId::HelpResources,
             "settings_view.help.resources",
             &[
+                "settings_view.help.website",
                 "settings_view.help.documentation",
                 "settings_view.help.github",
+                "settings_view.help.atomgit_mirror",
+                "settings_view.help.plugins_repo",
+                "settings_view.help.mobile_app",
                 "settings_view.help.issues",
+                "settings_view.help.community",
+                "settings_view.help.community_wechat",
+                "settings_view.help.community_discussions",
             ],
         ),
         settings_search_entry(

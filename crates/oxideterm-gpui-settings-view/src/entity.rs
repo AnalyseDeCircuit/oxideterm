@@ -542,6 +542,7 @@ pub struct SettingsWorkspaceEntity {
 
     pub skill_search_query: String,
     pub ai_tool_policy_expanded: bool,
+    pub help_community_expanded: bool,
     pub ai_context_windows: crate::ai::context_windows::AiContextWindowState,
     pub ai_mcp: crate::ai::mcp_draft::McpDraftState,
     pub ai_acp_expanded: bool,
@@ -780,6 +781,7 @@ impl SettingsWorkspaceEntity {
 
             skill_search_query: String::new(),
             ai_tool_policy_expanded: true,
+            help_community_expanded: false,
             ai_context_windows: Default::default(),
             ai_mcp: Default::default(),
             ai_acp_expanded: false,
