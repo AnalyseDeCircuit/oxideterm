@@ -22,6 +22,7 @@ mod chat;
 pub mod chat_tools;
 mod context_sanitizer;
 mod context_window;
+mod context_window_catalog;
 mod images;
 #[cfg(not(target_family = "wasm"))]
 mod key_store;
@@ -112,7 +113,14 @@ pub use context_sanitizer::{
 };
 pub use context_window::{
     ContextWindowSource, DEFAULT_CONTEXT_WINDOW, ModelContextWindowInfo,
-    extract_context_window_from_model_name, model_context_window, model_context_window_info,
+    extract_context_window_from_model_name, learned_context_window, model_context_window,
+    model_context_window_info, parse_context_window_from_error, record_learned_context_window,
+};
+pub use context_window_catalog::{ModelsDevCatalog, parse_models_dev_catalog};
+#[cfg(not(target_family = "wasm"))]
+pub use context_window_catalog::{
+    models_dev_catalog_sync_allowed, refresh_models_dev_catalog_if_stale,
+    set_models_dev_catalog_sync_policy,
 };
 pub use history_view::{
     AgentCommunicationPage, ConversationHead, HISTORY_CACHE_BYTES, HISTORY_PAGE_SIZE,

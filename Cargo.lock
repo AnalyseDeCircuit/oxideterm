@@ -7231,6 +7231,7 @@ dependencies = [
  "bytes",
  "chrono",
  "eventsource-stream",
+ "flate2",
  "futures",
  "futures-util",
  "image",

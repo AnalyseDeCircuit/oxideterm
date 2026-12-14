@@ -9,7 +9,32 @@ use futures_util::StreamExt;
 use serde::Deserialize;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::AiStreamEvent;
+use crate::{AiChatStreamConfig, AiStreamEvent};
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct ModelScope<'a> {
+    provider: Option<&'a str>,
+    model: &'a str,
+}
+
+impl<'a> From<&'a AiChatStreamConfig> for ModelScope<'a> {
+    fn from(config: &'a AiChatStreamConfig) -> Self {
+        Self {
+            provider: config.provider_id.as_deref(),
+            model: &config.model,
+        }
+    }
+}
+
+impl ModelScope<'_> {
+    pub(super) fn learn(self, message: Option<&str>) -> bool {
+        let Some(tokens) = message.and_then(crate::parse_context_window_from_error) else {
+            return false;
+        };
+        crate::record_learned_context_window(self.provider, self.model, tokens);
+        true
+    }
+}
 
 const RAW_BODY_PREVIEW_LIMIT: usize = 65_536;
 

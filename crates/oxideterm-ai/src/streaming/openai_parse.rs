@@ -6,12 +6,12 @@ use serde_json::Value;
 use crate::AiStreamEvent;
 use crate::providers::parse_provider_json;
 
-use super::common::ParsedStreamLine;
+use super::common::{ModelScope, ParsedStreamLine};
 
 #[cfg(test)]
 pub(crate) fn parse_openai_data_line(line: &str) -> ParsedStreamLine {
     let mut accumulator = OpenAiToolAccumulator::default();
-    parse_openai_data_line_with_accumulator(line, &mut accumulator)
+    parse_openai_data_line_with_accumulator(line, &mut accumulator, ModelScope::default())
 }
 
 #[derive(Default)]
@@ -27,9 +27,10 @@ struct OpenAiToolCallChunk {
     arguments: String,
 }
 
-pub(crate) fn parse_openai_data_line_with_accumulator(
+pub(super) fn parse_openai_data_line_with_accumulator(
     line: &str,
     accumulator: &mut OpenAiToolAccumulator,
+    model: ModelScope<'_>,
 ) -> ParsedStreamLine {
     let Some(data) = line.strip_prefix("data: ") else {
         return ParsedStreamLine {
@@ -47,7 +48,7 @@ pub(crate) fn parse_openai_data_line_with_accumulator(
 
     let mut events = Vec::new();
     if let Ok(json) = serde_json::from_str::<Value>(data) {
-        if let Some(error) = openai_error_event(&json) {
+        if let Some(error) = openai_error_event(&json, model) {
             return ParsedStreamLine {
                 events: vec![error],
                 saw_frame: true,
@@ -157,9 +158,13 @@ impl OpenAiToolAccumulator {
     }
 }
 
-pub(crate) fn parse_openai_json_events(body: &str, context: &str) -> Result<Vec<AiStreamEvent>> {
+pub(super) fn parse_openai_json_events(
+    body: &str,
+    context: &str,
+    model: ModelScope<'_>,
+) -> Result<Vec<AiStreamEvent>> {
     let json = parse_provider_json(body, context)?;
-    if let Some(error) = openai_error_event(&json) {
+    if let Some(error) = openai_error_event(&json, model) {
         return Ok(vec![error]);
     }
     let payload = json
@@ -265,18 +270,24 @@ fn openai_finish_error(reason: Option<&str>) -> Option<&'static str> {
     }
 }
 
-fn openai_error_event(json: &Value) -> Option<AiStreamEvent> {
+fn openai_error_event(json: &Value, model: ModelScope<'_>) -> Option<AiStreamEvent> {
     let error = json.get("error").filter(|error| !error.is_null())?;
+    Some(chat_error_event(error, model))
+}
+
+pub(super) fn chat_error_event(error: &Value, model: ModelScope<'_>) -> AiStreamEvent {
     let code = error.get("code").and_then(Value::as_str);
     let message = error.get("message").unwrap_or(error).as_str();
-    let reason = chat_provider_error(code, message).unwrap_or("stream_failed");
-    Some(AiStreamEvent::Error(reason.into()))
+    let reason = chat_provider_error(code, message, model).unwrap_or("stream_failed");
+    AiStreamEvent::Error(reason.into())
 }
 
 pub(super) fn chat_provider_error(
     code: Option<&str>,
     message: Option<&str>,
+    model: ModelScope<'_>,
 ) -> Option<&'static str> {
+    let learned = model.learn(message);
     match code {
         Some("invalid_api_key" | "permission_denied") => Some("chat_auth"),
         Some("rate_limit_exceeded" | "insufficient_quota") => Some("chat_rate_limit"),
@@ -289,34 +300,16 @@ pub(super) fn chat_provider_error(
         {
             Some("chat_thinking_context")
         }
-        _ if code
-            .into_iter()
-            .chain(message)
-            .any(crate::is_ai_context_overflow_error) =>
+        _ if learned
+            || code
+                .into_iter()
+                .chain(message)
+                .any(crate::is_ai_context_overflow_error) =>
         {
             Some("chat_context_limit")
         }
         _ => None,
     }
-}
-
-pub(crate) fn parse_ollama_error(status: u16, body: &str) -> String {
-    if status == 0 || body.contains("ECONNREFUSED") {
-        return "Cannot connect to Ollama. Make sure Ollama is running (ollama serve).".to_string();
-    }
-    let mut fallback = format!("Ollama error: {status}");
-    if let Ok(json) = serde_json::from_str::<Value>(body) {
-        if let Some(message) = json.get("error").and_then(Value::as_str).or_else(|| {
-            json.get("error")
-                .and_then(|error| error.get("message"))
-                .and_then(Value::as_str)
-        }) {
-            return message.to_string();
-        }
-    } else if !body.is_empty() {
-        fallback = body.chars().take(200).collect();
-    }
-    fallback
 }
 
 #[cfg(test)]
@@ -329,6 +322,7 @@ mod tests {
         let first = parse_openai_data_line_with_accumulator(
             r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call-1","type":"function","function":{"name":"run_","arguments":"{\"command\""}}]},"finish_reason":null}]}"#,
             &mut accumulator,
+            ModelScope::default(),
         );
         assert_eq!(
             first.events,
@@ -342,6 +336,7 @@ mod tests {
         let second = parse_openai_data_line_with_accumulator(
             r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"command","arguments":":\"pwd\"}"}}]},"finish_reason":"tool_calls"}]}"#,
             &mut accumulator,
+            ModelScope::default(),
         );
         assert_eq!(
             second.events,
@@ -365,6 +360,7 @@ mod tests {
         let events = parse_openai_json_events(
             r#"{"choices":[{"message":{"tool_calls":[{"id":"call-1","type":"function","function":{"name":"get_state","arguments":"{\"scope\":\"active\"}"}}]}}]}"#,
             "test",
+            ModelScope::default(),
         )
         .unwrap();
         assert_eq!(

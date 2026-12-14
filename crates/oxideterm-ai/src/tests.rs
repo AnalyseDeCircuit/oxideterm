@@ -884,6 +884,42 @@ fn parses_provider_context_windows() {
             ("model-b".to_string(), 8192)
         ])
     );
+    for field in [
+        "inputTokenLimit",
+        "input_token_limit",
+        "max_model_len",
+        "max_context_length",
+        "max_input_tokens",
+        "n_ctx",
+    ] {
+        let payload = serde_json::json!({"models": [{"key": "alias", (field): 65536}]});
+        assert_eq!(
+            parse_provider_context_windows("openai_compatible", &payload)["alias"],
+            65_536,
+            "{field}"
+        );
+    }
+    for (parent, field) in [
+        ("top_provider", "context_length"),
+        ("limit", "context"),
+        ("limits", "context"),
+        ("limits", "max_input_tokens"),
+    ] {
+        let payload = serde_json::json!({"data": [{
+            "id": "nested", "context_window": 0, (parent): {(field): 32768}
+        }]});
+        assert_eq!(
+            parse_provider_context_windows("anthropic", &payload)["nested"],
+            32_768,
+            "{parent}.{field}"
+        );
+    }
+    let gemini =
+        serde_json::json!({"models": [{"name": "models/example", "inputTokenLimit": 1048576}]});
+    assert_eq!(
+        parse_provider_context_windows("gemini", &gemini)["example"],
+        1_048_576
+    );
 }
 
 #[test]
@@ -2508,6 +2544,13 @@ async fn chat_completions_tool_followup_reports_safe_provider_errors() {
         (
             "400 Bad Request",
             "application/json",
+            r#"{"error":{"message":"maximum context length is 65536 tokens; private-fixture"}}"#,
+            "chat_context_limit:400",
+            Some(400),
+        ),
+        (
+            "400 Bad Request",
+            "application/json",
             r#"{"error":{"message":"The `reasoning_content` in the thinking mode must be passed back to the API. Bearer private-fixture"}}"#,
             "chat_thinking_context:400",
             Some(400),
@@ -2530,6 +2573,7 @@ async fn chat_completions_tool_followup_reports_safe_provider_errors() {
         let (url, server) = responses::mock_response(status, body.to_owned(), content_type).await;
         let mut config = test_stream_config("deepseek");
         config.model = "deepseek-flash".into();
+        config.provider_id = Some("fixture-overflow".into());
         config.base_url = url;
         let messages = vec![
             chat_message("user", AiChatRole::User, "check"),
@@ -2541,6 +2585,12 @@ async fn chat_completions_tool_followup_reports_safe_provider_errors() {
         assert_eq!(rx.recv().await, Some(AiStreamEvent::Error(expected.into())));
         assert_eq!(rx.recv().await, None);
         assert_eq!(stream_error_http_status(expected), http_status);
+        if expected == "chat_context_limit:400" {
+            assert_eq!(
+                learned_context_window(Some("fixture-overflow"), "deepseek-flash"),
+                Some(65_536)
+            );
+        }
         assert!(stream_error_label(expected).is_some());
         let (headers, request) = server.await.unwrap();
         assert_eq!(

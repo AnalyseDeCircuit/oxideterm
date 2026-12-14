@@ -45,9 +45,12 @@ pub(super) async fn stream_responses(
             if matches!(status.as_u16(), 404 | 405) && index + 1 < urls.len() {
                 continue;
             }
-            bail!("{}", responses_error::rejected_request(response).await);
+            bail!(
+                "{}",
+                responses_error::rejected_request(response, (&config).into()).await
+            );
         }
-        let mut parser = ResponsesStream::default();
+        let mut parser = ResponsesStream::new((&config).into());
         if response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)

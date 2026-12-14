@@ -107,74 +107,41 @@ fn openai_compatible_model_values(payload: &Value) -> impl Iterator<Item = &Valu
         .flatten()
 }
 
+fn extract_model_context_window(model: &Value) -> Option<i64> {
+    [
+        &model["context_window"],
+        &model["context_length"],
+        &model["inputTokenLimit"],
+        &model["input_token_limit"],
+        &model["max_model_len"],
+        &model["max_context_length"],
+        &model["max_input_tokens"],
+        &model["n_ctx"],
+        &model["top_provider"]["context_length"],
+        &model["limit"]["context"],
+        &model["limits"]["context"],
+        &model["limits"]["max_input_tokens"],
+    ]
+    .into_iter()
+    .filter_map(Value::as_i64)
+    .find(|n| crate::context_window::VALID_CONTEXT_WINDOW.contains(n))
+}
+
 pub(crate) fn parse_provider_context_windows(
     provider_type: &str,
     payload: &Value,
 ) -> HashMap<String, i64> {
-    let mut result = HashMap::new();
-    match provider_type {
-        "gemini" => {
-            for model in payload
-                .get("models")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let Some(id) = model
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(|name| name.strip_prefix("models/").unwrap_or(name))
-                else {
-                    continue;
-                };
-                if let Some(ctx) = model
-                    .get("inputTokenLimit")
-                    .and_then(Value::as_i64)
-                    .filter(|ctx| *ctx > 0)
-                {
-                    result.insert(id.to_string(), ctx);
+    openai_compatible_model_values(payload)
+        .filter_map(|model| {
+            let id = match provider_type {
+                "gemini" => {
+                    let name = model["name"].as_str()?;
+                    name.strip_prefix("models/").unwrap_or(name)
                 }
-            }
-        }
-        "anthropic" => {
-            for model in payload
-                .get("data")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let Some(id) = model.get("id").and_then(Value::as_str) else {
-                    continue;
-                };
-                if let Some(ctx) = model
-                    .get("context_window")
-                    .or_else(|| model.get("input_token_limit"))
-                    .and_then(Value::as_i64)
-                    .filter(|ctx| *ctx > 0)
-                {
-                    result.insert(id.to_string(), ctx);
-                }
-            }
-        }
-        _ => {
-            for model in openai_compatible_model_values(payload) {
-                let Some(id) = model
-                    .get("id")
-                    .or_else(|| model.get("key"))
-                    .and_then(Value::as_str)
-                else {
-                    continue;
-                };
-                if let Some(ctx) = model
-                    .get("context_window")
-                    .or_else(|| model.get("context_length"))
-                    .and_then(Value::as_i64)
-                    .filter(|ctx| *ctx > 0)
-                {
-                    result.insert(id.to_string(), ctx);
-                }
-            }
-        }
-    }
-    result
+                "ollama" => model["name"].as_str()?,
+                _ => model["id"].as_str().or_else(|| model["key"].as_str())?,
+            };
+            Some((id.to_owned(), extract_model_context_window(model)?))
+        })
+        .collect()
 }

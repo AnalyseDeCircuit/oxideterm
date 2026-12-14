@@ -11,7 +11,7 @@ use crate::{
 };
 
 use super::CHAT_STREAM_TIMEOUT;
-use super::common::{ParsedStreamLine, StreamParseResult, stream_sse_response};
+use super::common::{ModelScope, ParsedStreamLine, StreamParseResult, stream_sse_response};
 
 static GEMINI_TOOL_CALL_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -42,11 +42,14 @@ pub(crate) async fn stream_gemini_completion(
         .map_err(|error| anyhow::Error::new(error.without_url()))?;
     if !response.status().is_success() {
         super::retry::check_transient_response(&response)?;
-        let status = response.status().as_u16();
-        let error_text = response.text().await.unwrap_or_default();
-        return Err(anyhow!(parse_gemini_error(status, &error_text)));
+        return Err(anyhow!(
+            super::openai::rejected_request(response, &config).await
+        ));
     }
-    let result = stream_sse_response(response, &events, parse_gemini_data_line).await?;
+    let result = stream_sse_response(response, &events, |line| {
+        parse_gemini_line(line, (&config).into())
+    })
+    .await?;
     if !matches!(result, StreamParseResult::Done) {
         return Err(anyhow!("ai_stream_interrupted"));
     }
@@ -299,7 +302,12 @@ fn gemini_tool_config(tool_choice: &AiToolChoice) -> Option<Value> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn parse_gemini_data_line(line: &str) -> ParsedStreamLine {
+    parse_gemini_line(line, ModelScope::default())
+}
+
+fn parse_gemini_line(line: &str, model: ModelScope<'_>) -> ParsedStreamLine {
     let Some(data) = line.strip_prefix("data: ") else {
         return ParsedStreamLine {
             events: Vec::new(),
@@ -316,6 +324,12 @@ pub(crate) fn parse_gemini_data_line(line: &str) -> ParsedStreamLine {
 
     let mut events = Vec::new();
     if let Ok(json) = serde_json::from_str::<Value>(data) {
+        if let Some(error) = json.get("error").filter(|error| !error.is_null()) {
+            return ParsedStreamLine {
+                events: vec![super::openai_parse::chat_error_event(error, model)],
+                saw_frame: true,
+            };
+        }
         if let Some(usage) = json.get("usageMetadata") {
             events.push(AiStreamEvent::Usage {
                 input_tokens: usage.get("promptTokenCount").and_then(Value::as_u64),
@@ -408,22 +422,6 @@ fn gemini_js_truthy(value: &Value) -> bool {
         Value::String(value) => !value.is_empty(),
         Value::Array(_) | Value::Object(_) => true,
     }
-}
-
-fn parse_gemini_error(status: u16, body: &str) -> String {
-    let mut fallback = format!("Gemini API error: {status}");
-    if let Ok(json) = serde_json::from_str::<Value>(body) {
-        if let Some(message) = json
-            .get("error")
-            .and_then(|error| error.get("message"))
-            .and_then(Value::as_str)
-        {
-            return message.to_string();
-        }
-    } else if !body.is_empty() {
-        fallback = body.chars().take(200).collect();
-    }
-    fallback
 }
 
 #[cfg(test)]

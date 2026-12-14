@@ -216,11 +216,6 @@ async fn execute_ai_chat_tool_loop(
     let max_calls_per_round = AI_TOOL_CALLS_PER_ROUND_SAFETY_LIMIT;
     let mut assistant_content = String::new();
     let mut assistant_thinking = String::new();
-    let response_reserve = config
-        .max_response_tokens
-        .and_then(|tokens| usize::try_from(tokens).ok())
-        .filter(|tokens| *tokens > 0)
-        .unwrap_or_else(|| ai_response_reserve(model_runtime.context_window));
     let transcript_lookup_prompt = ai_find_prompt_transcript_lookup_reference(&history)
         .map(ai_build_transcript_lookup_prompt_reference);
     let available_tool_names = allowed_tool_names_for_run(&config.tools, execution.as_ref());
@@ -364,6 +359,11 @@ async fn execute_ai_chat_tool_loop(
             };
         };
         replace_ai_runtime_context_message(&mut history, runtime_context);
+        let response_reserve = config
+            .max_response_tokens
+            .and_then(|tokens| usize::try_from(tokens).ok())
+            .filter(|tokens| *tokens > 0)
+            .unwrap_or_else(|| ai_response_reserve(model_runtime.context_window));
         let mut provider_config = config.clone();
         if summary_only && !provider_config.tools.is_empty() {
             // Preserve `tools` verbatim so the summary round reuses the heated
@@ -778,6 +778,11 @@ async fn execute_ai_chat_tool_loop(
                 && is_ai_context_overflow_error(&error)
             {
                 prune(history, &mut checkpoint);
+                if let Some(limit) =
+                    crate::learned_context_window(config.provider_id.as_deref(), &config.model)
+                {
+                    model_runtime.context_window = model_runtime.context_window.min(limit as usize);
+                }
                 if compact_running_ai_task(
                     history,
                     &config,

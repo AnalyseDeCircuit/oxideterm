@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::AiStreamEvent;
 
+use super::common::ModelScope;
 use super::responses_error::provider_error;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -24,13 +25,21 @@ impl TextPart {
 }
 
 #[derive(Default)]
-pub(crate) struct ResponsesStream {
+pub(crate) struct ResponsesStream<'a> {
+    model: ModelScope<'a>,
     items: BTreeMap<u64, Value>,
     text: BTreeMap<(u64, u64, TextPart), String>,
     finished: bool,
 }
 
-impl ResponsesStream {
+impl<'a> ResponsesStream<'a> {
+    pub(super) fn new(model: ModelScope<'a>) -> Self {
+        Self {
+            model,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn event(&mut self, value: Value, scope: &str) -> Result<Vec<AiStreamEvent>> {
         if self.finished {
             return Ok(Vec::new());
@@ -155,8 +164,12 @@ impl ResponsesStream {
                     .or_else(|| value.get("error"))
                     .unwrap_or(&value);
                 // Never emit provider text, which can echo the tool result or credentials.
-                let reason = provider_error(error["code"].as_str(), error["message"].as_str())
-                    .unwrap_or("responses_failed");
+                let reason = provider_error(
+                    error["code"].as_str(),
+                    error["message"].as_str(),
+                    self.model,
+                )
+                .unwrap_or("responses_failed");
                 bail!("{reason}");
             }
             _ => {}

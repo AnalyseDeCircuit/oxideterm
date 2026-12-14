@@ -457,7 +457,7 @@ async fn responses_failure_never_releases_tools_or_marks_partial_output_complete
             "responses_failed"
         ),
         (
-            json!({"type":"error","code":"context_length_exceeded","message":"terminal-private-output"}).to_string(),
+            json!({"type":"error","code":"context_length_exceeded","message":"maximum context length of 32,768 tokens; terminal-private-output"}).to_string(),
             "responses_context_limit"
         ),
         ("{invalid".into(), "responses_invalid_stream"),
@@ -474,9 +474,13 @@ async fn responses_failure_never_releases_tools_or_marks_partial_output_complete
         let (url, server) = mock_response("200 OK", data, "text/event-stream").await;
         let mut config = config();
         config.base_url = url;
+        config.provider_id = Some("fixture-responses".into());
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         stream_chat_completion(config, vec![], tx).await;
         assert_eq!(rx.recv().await, Some(AiStreamEvent::Content("partial".into())));
+        if expected == "responses_context_limit" {
+            assert_eq!(learned_context_window(Some("fixture-responses"), "model"), Some(32_768));
+        }
         assert_eq!(rx.recv().await, Some(AiStreamEvent::Error(expected.into())));
         assert_eq!(rx.recv().await, None, "no complete calls or Done after failure");
         server.await.unwrap();

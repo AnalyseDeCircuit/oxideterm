@@ -8,7 +8,7 @@ use crate::{
 };
 
 use super::CHAT_STREAM_TIMEOUT;
-use super::common::{ParsedStreamLine, StreamParseResult, stream_sse_response};
+use super::common::{ModelScope, ParsedStreamLine, StreamParseResult, stream_sse_response};
 
 pub(crate) async fn stream_anthropic_completion(
     config: AiChatStreamConfig,
@@ -39,13 +39,13 @@ pub(crate) async fn stream_anthropic_completion(
         .map_err(|error| anyhow::Error::new(error.without_url()))?;
     if !response.status().is_success() {
         super::retry::check_transient_response(&response)?;
-        let status = response.status().as_u16();
-        let error_text = response.text().await.unwrap_or_default();
-        return Err(anyhow!(parse_anthropic_error(status, &error_text)));
+        return Err(anyhow!(
+            super::openai::rejected_request(response, &config).await
+        ));
     }
     let mut accumulator = AnthropicToolAccumulator::default();
     let result = stream_sse_response(response, &events, |line| {
-        parse_anthropic_data_line_with_accumulator(line, &mut accumulator)
+        parse_anthropic_data_line_with_accumulator(line, &mut accumulator, (&config).into())
     })
     .await?;
     if !matches!(result, StreamParseResult::Done) {
@@ -390,7 +390,7 @@ fn anthropic_content_as_array(content: &Value) -> Vec<Value> {
 #[cfg(test)]
 pub(crate) fn parse_anthropic_data_line(line: &str) -> ParsedStreamLine {
     let mut accumulator = AnthropicToolAccumulator::default();
-    parse_anthropic_data_line_with_accumulator(line, &mut accumulator)
+    parse_anthropic_data_line_with_accumulator(line, &mut accumulator, ModelScope::default())
 }
 
 #[derive(Default)]
@@ -405,9 +405,10 @@ struct AnthropicToolCallChunk {
     arguments: String,
 }
 
-pub(crate) fn parse_anthropic_data_line_with_accumulator(
+fn parse_anthropic_data_line_with_accumulator(
     line: &str,
     accumulator: &mut AnthropicToolAccumulator,
+    model: ModelScope<'_>,
 ) -> ParsedStreamLine {
     let Some(data) = line.strip_prefix("data: ") else {
         return ParsedStreamLine {
@@ -536,12 +537,7 @@ pub(crate) fn parse_anthropic_data_line_with_accumulator(
             }
             Some("message_stop") => events.push(AiStreamEvent::Done),
             Some("error") => {
-                let message = json
-                    .get("error")
-                    .and_then(|error| error.get("message"))
-                    .and_then(Value::as_str)
-                    .unwrap_or("Anthropic stream error");
-                events.push(AiStreamEvent::Error(message.to_string()));
+                events.push(super::openai_parse::chat_error_event(&json["error"], model));
             }
             _ => {}
         }
@@ -550,22 +546,6 @@ pub(crate) fn parse_anthropic_data_line_with_accumulator(
         events,
         saw_frame: true,
     }
-}
-
-fn parse_anthropic_error(status: u16, body: &str) -> String {
-    let mut fallback = format!("Anthropic API error: {status}");
-    if let Ok(json) = serde_json::from_str::<Value>(body) {
-        if let Some(message) = json
-            .get("error")
-            .and_then(|error| error.get("message"))
-            .and_then(Value::as_str)
-        {
-            return message.to_string();
-        }
-    } else if !body.is_empty() {
-        fallback = body.chars().take(200).collect();
-    }
-    fallback
 }
 
 #[cfg(test)]
@@ -739,11 +719,13 @@ mod tests {
         let start = parse_anthropic_data_line_with_accumulator(
             r#"data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"call-1","name":"get_state","input":{}}}"#,
             &mut accumulator,
+            ModelScope::default(),
         );
         assert!(start.events.is_empty());
         let delta = parse_anthropic_data_line_with_accumulator(
             r#"data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"scope\":\"active\"}"}}"#,
             &mut accumulator,
+            ModelScope::default(),
         );
         assert_eq!(
             delta.events,
@@ -756,6 +738,7 @@ mod tests {
         let stop = parse_anthropic_data_line_with_accumulator(
             r#"data: {"type":"content_block_stop","index":1}"#,
             &mut accumulator,
+            ModelScope::default(),
         );
         assert_eq!(
             stop.events,

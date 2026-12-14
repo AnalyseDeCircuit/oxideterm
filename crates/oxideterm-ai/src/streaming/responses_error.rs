@@ -1,7 +1,12 @@
-use super::common::{ErrorEnvelope, read_provider_error_body};
+use super::common::{ErrorEnvelope, ModelScope, read_provider_error_body};
 use super::retry::TransientFailure;
 
-pub(super) fn provider_error(code: Option<&str>, message: Option<&str>) -> Option<&'static str> {
+pub(super) fn provider_error(
+    code: Option<&str>,
+    message: Option<&str>,
+    model: ModelScope<'_>,
+) -> Option<&'static str> {
+    let learned = model.learn(message);
     match code {
         Some("invalid_api_key" | "permission_denied") => Some("responses_auth"),
         Some("rate_limit_exceeded" | "insufficient_quota") => Some("responses_rate_limit"),
@@ -24,10 +29,11 @@ pub(super) fn provider_error(code: Option<&str>, message: Option<&str>) -> Optio
         {
             Some("responses_tool_context")
         }
-        _ if code
-            .into_iter()
-            .chain(message)
-            .any(crate::is_ai_context_overflow_error) =>
+        _ if learned
+            || code
+                .into_iter()
+                .chain(message)
+                .any(crate::is_ai_context_overflow_error) =>
         {
             Some("responses_context_limit")
         }
@@ -35,15 +41,24 @@ pub(super) fn provider_error(code: Option<&str>, message: Option<&str>) -> Optio
     }
 }
 
-pub(super) async fn rejected_request(mut response: reqwest::Response) -> String {
+pub(super) async fn rejected_request(
+    mut response: reqwest::Response,
+    model: ModelScope<'_>,
+) -> String {
     let status = response.status().as_u16();
-    if matches!(status, 400 | 422) {
+    if matches!(status, 400 | 413 | 422) {
         // Only inspect bounded validation errors, and output a locally defined category.
         let body = read_provider_error_body(&mut response).await;
-        if let Ok(envelope) = serde_json::from_slice::<ErrorEnvelope<'_>>(&body)
-            && let Some(error) = envelope.error
-            && let Some(reason) = provider_error(error.code.as_deref(), error.message.as_deref())
-        {
+        let error = serde_json::from_slice::<ErrorEnvelope<'_>>(&body)
+            .ok()
+            .and_then(|envelope| envelope.error);
+        let code = error.as_ref().and_then(|error| error.code.as_deref());
+        let message = error.as_ref().and_then(|error| error.message.as_deref());
+        if let Some(reason) = provider_error(
+            code,
+            message.or_else(|| std::str::from_utf8(&body).ok()),
+            model,
+        ) {
             return format!("{reason}:{status}");
         }
     }

@@ -7,11 +7,12 @@ use crate::{AiChatMessage, AiChatStreamConfig, AiStreamEvent};
 
 use super::CHAT_STREAM_TIMEOUT;
 use super::common::{
-    ErrorEnvelope, ProviderError, StreamParseResult, read_provider_error_body, stream_sse_response,
+    ErrorEnvelope, ModelScope, ProviderError, StreamParseResult, read_provider_error_body,
+    stream_sse_response,
 };
 use super::openai_parse::{
-    OpenAiToolAccumulator, chat_provider_error, parse_ollama_error,
-    parse_openai_data_line_with_accumulator, parse_openai_json_events,
+    OpenAiToolAccumulator, chat_provider_error, parse_openai_data_line_with_accumulator,
+    parse_openai_json_events,
 };
 use super::openai_payload::openai_chat_body;
 
@@ -39,6 +40,7 @@ pub(crate) async fn stream_openai_completion(
             let mut active_body = body.clone();
             let mut rejection = chat_rejection(
                 &mut response,
+                (&config).into(),
                 active_body.get("tool_choice").is_some(),
                 active_body.get("stream_options").is_some(),
             )
@@ -57,7 +59,7 @@ pub(crate) async fn stream_openai_completion(
                 };
                 super::retry::check_transient_response(&response)?;
                 if !response.status().is_success() {
-                    rejection = chat_rejection(&mut response, false, false).await;
+                    rejection = chat_rejection(&mut response, (&config).into(), false, false).await;
                 }
             }
             if !response.status().is_success() {
@@ -68,7 +70,7 @@ pub(crate) async fn stream_openai_completion(
             }
         }
 
-        match stream_openai_response(response, &events).await? {
+        match stream_openai_response(response, &events, (&config).into()).await? {
             StreamParseResult::Done | StreamParseResult::SawEvent => {
                 let _ = events.send(AiStreamEvent::Done);
                 return Ok(());
@@ -83,8 +85,9 @@ pub(crate) async fn stream_openai_completion(
                 if looks_like_html_response(&raw) {
                     return Err(anyhow!("chat_endpoint"));
                 }
-                let parsed = parse_openai_json_events(&raw, "OpenAI chat response")
-                    .map_err(|_| anyhow!("chat_invalid_stream"))?;
+                let parsed =
+                    parse_openai_json_events(&raw, "OpenAI chat response", (&config).into())
+                        .map_err(|_| anyhow!("chat_invalid_stream"))?;
                 if parsed.is_empty() {
                     return Err(anyhow!("chat_invalid_stream"));
                 }
@@ -107,8 +110,18 @@ struct ChatRejection {
     unsupported_stream_options: bool,
 }
 
+pub(super) async fn rejected_request(
+    mut response: reqwest::Response,
+    config: &AiChatStreamConfig,
+) -> String {
+    chat_rejection(&mut response, config.into(), false, false)
+        .await
+        .reason
+}
+
 async fn chat_rejection(
     response: &mut reqwest::Response,
+    model: ModelScope<'_>,
     has_tool_choice: bool,
     has_stream_options: bool,
 ) -> ChatRejection {
@@ -123,7 +136,8 @@ async fn chat_rejection(
         .as_ref()
         .and_then(|details| details.message.as_deref());
     let code = details.as_ref().and_then(|details| details.code.as_deref());
-    let classified = chat_provider_error(code, message);
+    // Some gateways return plain text or numeric error codes instead of an envelope.
+    let classified = chat_provider_error(code, message.or(Some(raw)), model);
     let is_html = looks_like_html_response(raw) || message.is_some_and(looks_like_html_response);
     let category = classified.unwrap_or_else(|| {
         if is_html && status == 400 {
@@ -196,10 +210,14 @@ pub(crate) async fn stream_ollama_completion(
         })?;
     if !response.status().is_success() {
         super::retry::check_transient_response(&response)?;
-        let status = response.status().as_u16();
-        let error_text = response.text().await.unwrap_or_default();
-        let parsed = parse_ollama_error(status, &error_text);
-        if body.get("tool_choice").is_some() && is_tool_choice_unsupported_error(&parsed) {
+        let rejection = chat_rejection(
+            &mut response,
+            (&config).into(),
+            body.get("tool_choice").is_some(),
+            false,
+        )
+        .await;
+        if rejection.unsupported_tool_choice {
             let fallback_body = body_without_tool_choice(&body);
             response = openai_stream_request(&client, &url, &config, &fallback_body)
                 .await
@@ -208,15 +226,13 @@ pub(crate) async fn stream_ollama_completion(
                 })?;
             if !response.status().is_success() {
                 super::retry::check_transient_response(&response)?;
-                let retry_status = response.status().as_u16();
-                let retry_error_text = response.text().await.unwrap_or_default();
-                return Err(anyhow!(parse_ollama_error(retry_status, &retry_error_text)));
+                return Err(anyhow!(rejected_request(response, &config).await));
             }
         } else {
-            return Err(anyhow!(parsed));
+            return Err(anyhow!(rejection.reason));
         }
     }
-    let _ = stream_openai_response(response, &events).await?;
+    let _ = stream_openai_response(response, &events, (&config).into()).await?;
     let _ = events.send(AiStreamEvent::Done);
     Ok(())
 }
@@ -249,10 +265,11 @@ async fn openai_stream_request(
 async fn stream_openai_response(
     response: reqwest::Response,
     events: &tokio::sync::mpsc::UnboundedSender<AiStreamEvent>,
+    model: ModelScope<'_>,
 ) -> Result<StreamParseResult> {
     let mut accumulator = OpenAiToolAccumulator::default();
     let result = stream_sse_response(response, events, |line| {
-        parse_openai_data_line_with_accumulator(line, &mut accumulator)
+        parse_openai_data_line_with_accumulator(line, &mut accumulator, model)
     })
     .await?;
     if matches!(result, StreamParseResult::SawEvent) && !accumulator.finished {

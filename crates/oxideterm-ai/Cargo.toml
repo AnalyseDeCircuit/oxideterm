@@ -25,6 +25,7 @@ zeroize.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 bytes.workspace = true
+flate2.workspace = true
 agent-client-protocol.workspace = true
 async-process.workspace = true
 image.workspace = true

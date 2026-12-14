@@ -5,10 +5,7 @@ use futures_util::future::join_all;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::{
-    AiProviderView, ContextWindowSource, DEFAULT_CONTEXT_WINDOW, ProviderModelRefresh,
-    model_context_window_info,
-};
+use crate::{AiProviderView, ContextWindowSource, ProviderModelRefresh, model_context_window_info};
 
 use super::discovery_http::fetch_provider_models_payload;
 pub(crate) use super::discovery_http::{
@@ -31,9 +28,12 @@ pub async fn fetch_provider_models(
         .build()
         .context("failed to create AI model refresh client")?;
     let provider_type = provider.provider_type.as_str();
-    let payload = fetch_provider_models_payload(&client, &provider, api_key.as_ref())
-        .await
-        .with_context(|| format!("failed to refresh models for {}", provider.name))?;
+    let (payload, ()) = tokio::join!(
+        fetch_provider_models_payload(&client, &provider, api_key.as_ref()),
+        crate::context_window_catalog::refresh_for_discovery(),
+    );
+    let payload =
+        payload.with_context(|| format!("failed to refresh models for {}", provider.name))?;
     // Custom endpoints can expose models outside OpenAI's naming conventions.
     let model_list_type = if provider_type == "openai"
         && !reqwest::Url::parse(provider.base_url.trim())
@@ -66,6 +66,9 @@ async fn augment_ollama_context_windows(
 ) {
     let mut wild_models = Vec::new();
     for model in models {
+        if context_windows.contains_key(model) {
+            continue;
+        }
         if let Some(context_window) = ollama_static_context_window(model) {
             context_windows.insert(model.clone(), context_window);
         } else {
@@ -86,8 +89,11 @@ async fn augment_ollama_context_windows(
 fn ollama_static_context_window(model: &str) -> Option<i64> {
     let empty = serde_json::Map::new();
     let info = model_context_window_info(model, &empty, None, &empty);
-    (info.source != ContextWindowSource::Default && info.value != DEFAULT_CONTEXT_WINDOW)
-        .then_some(info.value)
+    matches!(
+        info.source,
+        ContextWindowSource::Pattern | ContextWindowSource::Name
+    )
+    .then_some(info.value)
 }
 
 async fn fetch_ollama_show_context_window(
@@ -113,19 +119,24 @@ async fn fetch_ollama_show_context_window(
 }
 
 pub(crate) fn ollama_show_context_window(payload: &Value) -> Option<i64> {
-    payload
-        .get("model_info")
-        .and_then(|info| info.get("general.context_length"))
+    let positive = |value: &Value| value.as_i64().filter(|n| *n > 0);
+    let info = &payload["model_info"];
+    positive(&info["general.context_length"])
+        .or_else(|| positive(&info["context_length"]))
         .or_else(|| {
-            payload
-                .get("model_info")
-                .and_then(|info| info.get("context_length"))
+            info.as_object()?
+                .iter()
+                .filter(|(key, _)| key.ends_with(".context_length"))
+                .find_map(|(_, value)| positive(value))
         })
-        .or_else(|| {
-            payload
-                .get("parameters")
-                .and_then(|params| params.get("num_ctx"))
-        })
-        .and_then(Value::as_i64)
-        .filter(|context_window| *context_window > 0)
+        .or_else(|| positive(&payload["parameters"]["num_ctx"]))
+}
+
+#[test]
+fn ollama_architecture_limit_precedes_parameter_fallback() {
+    let payload = serde_json::json!({
+        "model_info": {"general.context_length": 0, "qwen2.context_length": 65536},
+        "parameters": {"num_ctx": 4096}
+    });
+    assert_eq!(ollama_show_context_window(&payload), Some(65_536));
 }

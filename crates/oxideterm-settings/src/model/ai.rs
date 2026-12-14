@@ -378,6 +378,8 @@ pub struct AiSettings {
     pub model_context_windows: Map<String, Value>,
     #[serde(default)]
     pub user_context_windows: Map<String, Value>,
+    #[serde(rename = "modelCatalogSyncEnabled", default)]
+    pub model_catalog_sync_enabled: bool,
     #[serde(default)]
     pub compaction: AiCompactionSettings,
     pub custom_system_prompt: String,
@@ -419,6 +421,7 @@ impl Default for AiSettings {
             thinking_default_expanded: false,
             model_context_windows: Map::new(),
             user_context_windows: Map::new(),
+            model_catalog_sync_enabled: false,
             compaction: AiCompactionSettings::default(),
             custom_system_prompt: String::new(),
             memory: AiMemorySettings::default(),
