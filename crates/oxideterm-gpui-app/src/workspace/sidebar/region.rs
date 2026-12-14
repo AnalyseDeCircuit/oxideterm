@@ -375,16 +375,40 @@ impl WorkspaceApp {
                 "sidebar-header-title-drag-region",
                 title_element,
                 cx,
-            ));
+            ))
+            .when(
+                matches!(
+                    panel_section,
+                    SidebarSection::Sessions | SidebarSection::Connections
+                ),
+                |header| {
+                    header.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(
+                            move |this, event: &MouseDownEvent, _, cx| match panel_section {
+                                SidebarSection::Sessions => {
+                                    this.open_active_session_context_menu(event.position, cx);
+                                }
+                                SidebarSection::Connections => {
+                                    this.connections.session_manager.update(cx, |manager, cx| {
+                                        manager.open_root_context_menu(
+                                            f32::from(event.position.x),
+                                            f32::from(event.position.y),
+                                            cx,
+                                        );
+                                    });
+                                    cx.stop_propagation();
+                                }
+                                _ => {}
+                            },
+                        ),
+                    )
+                },
+            );
         if panel_section == SidebarSection::Sessions {
             let view_icon = match self.active_session_sidebar_view_mode {
                 ActiveSessionSidebarViewMode::Tree => LucideIcon::Folder,
                 ActiveSessionSidebarViewMode::Host => LucideIcon::Server,
-            };
-            let privacy_icon = if self.privacy_mode {
-                LucideIcon::EyeOff
-            } else {
-                LucideIcon::Eye
             };
             let actions = div()
                 .flex()
@@ -394,11 +418,6 @@ impl WorkspaceApp {
                 .child(self.render_sidebar_action(
                     view_icon,
                     SidebarActionKind::ToggleSessionView,
-                    cx,
-                ))
-                .child(self.render_sidebar_action(
-                    privacy_icon,
-                    SidebarActionKind::TogglePrivacyMode,
                     cx,
                 ))
                 .child(self.render_sidebar_action(
@@ -427,11 +446,6 @@ impl WorkspaceApp {
                 SidebarActionKind::ToggleSessionSort,
                 cx,
             );
-            let privacy_icon = if self.privacy_mode {
-                LucideIcon::EyeOff
-            } else {
-                LucideIcon::Eye
-            };
             let actions = div()
                 .flex()
                 .items_center()
@@ -449,11 +463,6 @@ impl WorkspaceApp {
                             },
                         )),
                 )
-                .child(self.render_sidebar_action(
-                    privacy_icon,
-                    SidebarActionKind::TogglePrivacyMode,
-                    cx,
-                ))
                 .child(self.render_sidebar_action(
                     LucideIcon::ListChecks,
                     SidebarActionKind::ToggleSessionMultiSelect,
@@ -510,13 +519,6 @@ impl WorkspaceApp {
                     self.i18n.t("sessionManager.batch.select")
                 }
             }
-            SidebarActionKind::TogglePrivacyMode => {
-                if self.privacy_mode {
-                    self.i18n.t("sidebar.tooltips.privacy_mode_disable")
-                } else {
-                    self.i18n.t("sidebar.tooltips.privacy_mode_enable")
-                }
-            }
         };
 
         let host_view_active = action == SidebarActionKind::ToggleSessionView
@@ -529,11 +531,8 @@ impl WorkspaceApp {
                 .session_manager
                 .read(cx)
                 .is_multi_select_active();
-        let privacy_active = action == SidebarActionKind::TogglePrivacyMode && self.privacy_mode;
-        let active = host_view_active || sort_active || multi_select_active || privacy_active;
-        let icon_color = if privacy_active {
-            rgb(theme.accent)
-        } else if active {
+        let active = host_view_active || sort_active || multi_select_active;
+        let icon_color = if active {
             rgb(theme.text)
         } else {
             rgb(theme.text_muted)
@@ -582,9 +581,6 @@ impl WorkspaceApp {
                                 .session_manager
                                 .update(cx, |manager, cx| manager.toggle_multi_select_mode(cx));
                             cx.notify();
-                        }
-                        SidebarActionKind::TogglePrivacyMode => {
-                            this.toggle_privacy_mode(cx);
                         }
                     }
                     cx.stop_propagation();
@@ -812,5 +808,4 @@ pub(in crate::workspace) enum SidebarActionKind {
     OpenSessionManagerTab,
     ToggleSessionSort,
     ToggleSessionMultiSelect,
-    TogglePrivacyMode,
 }

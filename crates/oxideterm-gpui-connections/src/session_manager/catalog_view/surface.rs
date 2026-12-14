@@ -158,6 +158,18 @@ impl CatalogView {
             .border_b_1()
             .border_color(self.workspace_chrome_divider())
             .bg(theme_bg(theme.bg, has_background))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                    this.open_session_manager_context_menu(
+                        SessionManagerRowActionTarget::GroupRoot,
+                        f32::from(event.position.x),
+                        f32::from(event.position.y),
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }),
+            )
             .child(
                 div()
                     .flex_1()
@@ -189,43 +201,20 @@ impl CatalogView {
                 .flex_none(),
             )
             .when(self.host_tools, |toolbar| {
-                toolbar
-                    .child(
-                        self.render_toolbar_button(
-                            LucideIcon::Layers,
-                            self.i18n.t("sessionManager.batchAdd.button"),
-                            ButtonVariant::Ghost,
-                            has_background,
-                            show_primary_labels,
-                            cx.listener(|this, _event, _window, cx| {
-                                this.action(CatalogAction::ShowBatchAdd, None, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .flex_none(),
+                toolbar.child(
+                    self.render_toolbar_button(
+                        LucideIcon::Layers,
+                        self.i18n.t("sessionManager.batchAdd.button"),
+                        ButtonVariant::Ghost,
+                        has_background,
+                        show_primary_labels,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.action(CatalogAction::ShowBatchAdd, None, cx);
+                            cx.stop_propagation();
+                        }),
                     )
-                    .child(
-                        self.render_toolbar_button(
-                            if self.environment.privacy_mode {
-                                LucideIcon::EyeOff
-                            } else {
-                                LucideIcon::Eye
-                            },
-                            self.i18n.t("sessionManager.toolbar.privacy_mode"),
-                            if self.environment.privacy_mode {
-                                ButtonVariant::Default
-                            } else {
-                                ButtonVariant::Ghost
-                            },
-                            has_background,
-                            show_secondary_labels,
-                            cx.listener(|this, _event, _window, cx| {
-                                this.action(CatalogAction::TogglePrivacyMode, None, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .flex_none(),
-                    )
+                    .flex_none(),
+                )
             })
             .child(
                 div()

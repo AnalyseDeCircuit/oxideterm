@@ -1259,20 +1259,25 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    /// Right-click menu over the sessions list while a multi-select batch is
-    /// active; anchored at the pointer like the other workspace context menus.
+    /// Right-click menu over the active sessions sidebar; includes batch removal
+    /// when a multi-select selection exists plus the global privacy mode toggle.
     pub(in crate::workspace) fn render_active_session_selection_menu(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (pointer_x, pointer_y) = self.active_session_context_menu?;
-        if self.active_session_selection.is_empty()
-            || self.rails.left.collapsed()
+        if self.rails.left.collapsed()
             || self.effective_sidebar_panel_section() != SidebarSection::Sessions
         {
             return None;
         }
+        let has_selection = !self.active_session_selection.is_empty();
+        let menu_height = if has_selection {
+            ACTIVE_SESSION_SELECTION_MENU_HEIGHT * 2.0 + 9.0
+        } else {
+            ACTIVE_SESSION_SELECTION_MENU_HEIGHT
+        };
         let viewport = window.viewport_size();
         let placement = browser_behavior::clamp_context_menu_position(
             pointer_x,
@@ -1280,23 +1285,40 @@ impl WorkspaceApp {
             f32::from(viewport.width),
             f32::from(viewport.height),
             ACTIVE_SESSION_SELECTION_MENU_WIDTH,
-            ACTIVE_SESSION_SELECTION_MENU_HEIGHT,
+            menu_height,
             self.tokens.spacing.two,
         );
         let mut popup = oxideterm_gpui_ui::select::select_overlay_popup(
             &self.tokens,
             ACTIVE_SESSION_SELECTION_MENU_WIDTH,
         );
+        if has_selection {
+            popup = popup
+                .child(oxideterm_gpui_ui::select::select_option_action(
+                    oxideterm_gpui_ui::select::select_option(
+                        &self.tokens,
+                        self.i18n.t("sessions.tree.actions.remove_selected"),
+                        false,
+                    ),
+                    false,
+                    false,
+                    cx.listener(move |this, _, window, cx| {
+                        this.remove_selected_active_sessions(window, cx);
+                    }),
+                ))
+                .child(oxideterm_gpui_ui::select::select_separator(&self.tokens));
+        }
         popup = popup.child(oxideterm_gpui_ui::select::select_option_action(
             oxideterm_gpui_ui::select::select_option(
                 &self.tokens,
-                self.i18n.t("sessions.tree.actions.remove_selected"),
-                false,
+                self.i18n.t("sessionManager.toolbar.privacy_mode"),
+                self.privacy_mode,
             ),
             false,
             false,
-            cx.listener(move |this, _, window, cx| {
-                this.remove_selected_active_sessions(window, cx);
+            cx.listener(move |this, _, _, cx| {
+                this.active_session_context_menu = None;
+                this.toggle_privacy_mode(cx);
             }),
         ));
         Some(
@@ -1337,24 +1359,14 @@ impl WorkspaceApp {
         )
     }
 
-    /// Opens the selection context menu; a no-op while nothing is selected.
-    fn open_active_session_selection_menu_at(&mut self, position: gpui::Point<gpui::Pixels>) {
-        self.session_sort_menu_open = false;
-        self.active_session_context_menu = Some((f32::from(position.x), f32::from(position.y)));
-    }
-
-    /// Right-click on a session row: opens the batch selection menu only while
-    /// a selection exists; with nothing selected the event falls through
-    /// because this list has no per-row context menu of its own.
-    fn open_active_session_selection_menu_if_selected(
+    /// Opens the active sessions context menu at the pointer position.
+    pub(super) fn open_active_session_context_menu(
         &mut self,
         position: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        if self.active_session_selection.is_empty() {
-            return;
-        }
-        self.open_active_session_selection_menu_at(position);
+        self.session_sort_menu_open = false;
+        self.active_session_context_menu = Some((f32::from(position.x), f32::from(position.y)));
         cx.stop_propagation();
         cx.notify();
     }
@@ -1500,13 +1512,35 @@ impl WorkspaceApp {
         if rows.is_empty() {
             if !self.session_search_query.trim().is_empty() {
                 return div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
                     .p_4()
                     .text_size(px(self.tokens.metrics.sidebar_title_font_size))
                     .text_color(rgb(self.tokens.ui.text_muted))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            this.open_active_session_context_menu(event.position, cx);
+                        }),
+                    )
                     .child(self.i18n.t("sidebar.search.empty"))
                     .into_any_element();
             }
-            return self.render_empty_sessions_sidebar_content(cx);
+            return div()
+                .flex_1()
+                .min_h(px(0.0))
+                .w_full()
+                .flex()
+                .flex_col()
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        this.open_active_session_context_menu(event.position, cx);
+                    }),
+                )
+                .child(self.render_empty_sessions_sidebar_content(cx))
+                .into_any_element();
         }
 
         let list_mode = self.active_session_sidebar_view_mode;
@@ -1521,6 +1555,12 @@ impl WorkspaceApp {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.clear_active_session_selection(cx);
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.open_active_session_context_menu(event.position, cx);
+                }),
+            )
             .flex_1()
             .min_h(px(0.0))
             .w_full()
@@ -2898,7 +2938,7 @@ impl WorkspaceApp {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.open_active_session_selection_menu_if_selected(event.position, cx);
+                    this.open_active_session_context_menu(event.position, cx);
                 }),
             )
             .into_any_element();
@@ -3669,7 +3709,7 @@ impl WorkspaceApp {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.open_active_session_selection_menu_if_selected(event.position, cx);
+                    this.open_active_session_context_menu(event.position, cx);
                 }),
             );
         div()
@@ -3785,6 +3825,12 @@ impl WorkspaceApp {
                 owns_active_tab,
             )
         };
+        let show_ssh_badge = !local_group
+            && self
+                .settings_store
+                .settings()
+                .sidebar_ui
+                .show_connection_type_badges;
         let display_node_title = if !local_group && self.privacy_mode {
             let host = self
                 .node_router
@@ -3923,6 +3969,18 @@ impl WorkspaceApp {
                     )),
             )
         })
+        .when(show_ssh_badge, |row| {
+            row.child(
+                div()
+                    .ml(px(6.0))
+                    .flex_none()
+                    .child(oxideterm_gpui_ui::protocol_micro_badge(
+                        &self.tokens,
+                        "SSH",
+                        oxideterm_gpui_ui::StatusTone::Neutral,
+                    )),
+            )
+        })
         .child(self.render_session_status_dot(status))
         .when(local_profile_id.is_some(), |row| {
             row.child(
@@ -3985,7 +4043,7 @@ impl WorkspaceApp {
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.open_active_session_selection_menu_if_selected(event.position, cx);
+                this.open_active_session_context_menu(event.position, cx);
             }),
         )
         .into_any_element()

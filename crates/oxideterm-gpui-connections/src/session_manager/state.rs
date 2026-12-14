@@ -824,6 +824,17 @@ impl SessionManagerState {
             cx.notify();
         }
     }
+
+    pub fn open_root_context_menu(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        super::close_session_menu_state(self);
+        self.row_action_menu = Some(SessionManagerRowActionMenu {
+            target: SessionManagerRowActionTarget::GroupRoot,
+            origin: SessionManagerRowActionMenuOrigin::Pointer,
+            x,
+            y,
+        });
+        cx.notify();
+    }
 }
 impl Render for SessionManagerDrag {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {

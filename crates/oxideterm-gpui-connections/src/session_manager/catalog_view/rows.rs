@@ -2943,7 +2943,13 @@ impl CatalogView {
             SessionManagerRowActionTarget::DiscoverySource(_) => {
                 MANAGER_ROW_ACTION_MENU_GROUP_HEIGHT
             }
-            SessionManagerRowActionTarget::GroupRoot => MANAGER_ROW_ACTION_MENU_PROFILE_HEIGHT,
+            SessionManagerRowActionTarget::GroupRoot => {
+                if self.host_tools {
+                    MANAGER_ROW_ACTION_MENU_PROFILE_HEIGHT + 40.0
+                } else {
+                    MANAGER_ROW_ACTION_MENU_PROFILE_HEIGHT
+                }
+            }
             SessionManagerRowActionTarget::Group(_) => MANAGER_ROW_ACTION_MENU_SAVED_GROUP_HEIGHT,
         };
         let menu_width = {
@@ -2958,6 +2964,9 @@ impl CatalogView {
                 }
                 SessionManagerRowActionTarget::GroupRoot => {
                     labels.push(self.i18n.t("sessionManager.folder_tree.new_group"));
+                    if self.host_tools {
+                        labels.push(self.i18n.t("sessionManager.toolbar.privacy_mode"));
+                    }
                 }
                 SessionManagerRowActionTarget::Group(_) => {
                     labels.push(self.i18n.t("sessionManager.folder_tree.connect_group"));
@@ -3161,6 +3170,43 @@ impl CatalogView {
                 },
                 cx,
             ));
+            if self.host_tools {
+                let privacy_enabled = self.environment.privacy_mode;
+                let mut privacy_item =
+                    oxideterm_gpui_ui::dropdown_menu::dropdown_menu_item_with_icon(
+                        &self.tokens,
+                        if privacy_enabled {
+                            "lucide/eye-off.svg"
+                        } else {
+                            "lucide/eye.svg"
+                        },
+                        self.i18n.t("sessionManager.toolbar.privacy_mode"),
+                        false,
+                        false,
+                    );
+                if privacy_enabled {
+                    privacy_item = privacy_item.child(div().ml_auto().flex_none().child(
+                        Self::render_lucide_icon(
+                            LucideIcon::Check,
+                            13.0,
+                            rgb(self.tokens.ui.accent),
+                        ),
+                    ));
+                }
+                popup = popup.child(dropdown_menu_separator(&self.tokens)).child(
+                    self.render_session_manager_menu_action(
+                        privacy_item,
+                        false,
+                        false,
+                        has_background,
+                        move |this, _event, _window, cx| {
+                            this.action(CatalogAction::TogglePrivacyMode, None, cx);
+                            cx.stop_propagation();
+                        },
+                        cx,
+                    ),
+                );
+            }
         }
 
         if let SessionManagerRowActionTarget::Group(group) = &menu.target {

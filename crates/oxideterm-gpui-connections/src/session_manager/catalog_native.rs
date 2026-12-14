@@ -569,8 +569,9 @@ impl SessionManagerDisplayItem {
 
     pub fn protocol_badge(&self) -> Option<String> {
         match self {
-            // Keep default SSH / SSH Config / discovery rows visually quiet.
-            Self::Connection(_) | Self::SshConfig(_) | Self::Discovery(_) => None,
+            Self::Connection(_) | Self::SshConfig(_) => Some("SSH".to_owned()),
+            // Discovery entries span multiple provider protocols and show source_name in subtitle.
+            Self::Discovery(_) => None,
             Self::Mosh(_) => Some("MOSH".to_owned()),
             Self::Et(_) => Some("ET".to_owned()),
             Self::Telnet(_) => Some("TELNET".to_owned()),

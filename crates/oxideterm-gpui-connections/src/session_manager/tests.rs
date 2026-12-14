@@ -1458,7 +1458,7 @@ fn multi_select_mode_select_all_and_group_toggle_ignore_collapsed_visibility(
 }
 
 #[test]
-fn catalog_protocol_badges_mark_non_ssh_types_and_keep_ssh_silent() {
+fn catalog_protocol_badges_mark_ssh_and_other_connection_types() {
     use oxideterm_gpui_ui::StatusTone;
 
     let directory = tempfile::tempdir().unwrap();
@@ -1551,7 +1551,7 @@ fn catalog_protocol_badges_mark_non_ssh_types_and_keep_ssh_silent() {
         .collect();
 
     let expected: [(&str, Option<&str>, StatusTone); 9] = [
-        ("SSH Host", None, StatusTone::Neutral),
+        ("SSH Host", Some("SSH"), StatusTone::Neutral),
         ("SSM Host", Some("SSM"), StatusTone::Neutral),
         ("Mosh Host", Some("MOSH"), StatusTone::Neutral),
         ("ET Host", Some("ET"), StatusTone::Neutral),

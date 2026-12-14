@@ -1142,7 +1142,7 @@
       "default_port": "Porta Predefinita",
       "expand_groups_by_default": "Espandi i gruppi per impostazione predefinita",
       "show_connection_type_badges": "Mostra badge del tipo di connessione",
-      "show_connection_type_badges_hint": "Mostra badge di protocollo compatti per le connessioni non SSH nel gestore connessioni e nelle sessioni attive.",
+      "show_connection_type_badges_hint": "Mostra badge di protocollo compatti per le connessioni nel gestore connessioni e nelle sessioni attive.",
       "display": {
         "title": "Visualizzazione"
       },
