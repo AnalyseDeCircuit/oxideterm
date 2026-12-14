@@ -96,10 +96,12 @@ fn csv_result(
             group_tree: None,
             group_lookup: None,
             fields,
+            password_decrypt: None,
             default_protocol: None,
             protocol_map: Default::default(),
         },
         include,
+        None,
         names,
     )
 }

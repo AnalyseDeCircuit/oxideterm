@@ -7492,6 +7492,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "hkdf 0.12.4",
+ "md-5",
  "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-docker",

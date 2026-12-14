@@ -6,8 +6,9 @@ use crate::{
 };
 use oxideterm_connections::{
     AiImportInput, AiImportInspection, AiImportLocalResult, AiImportPlan, AiImportPreparedPayload,
-    ConnectionImportError, execute_decrypt_recipe, execute_mapping_recipe, inspect_ai_import_input,
-    inspect_decrypted_bytes, preview_direct_ai_entries, redact_untrusted_text,
+    ConnectionImportError, execute_decrypt_recipe, execute_mapping_recipe_with_passphrase,
+    inspect_ai_import_input, inspect_decrypted_bytes, preview_direct_ai_entries,
+    redact_untrusted_text,
 };
 use oxideterm_settings::AiSettings;
 use regex::Regex;
@@ -353,7 +354,10 @@ Allowed actions:
 {"action":"mapping_recipe","recipe":{"format":"json","records_path":"items","fields":{"host":"address"}}}
 format=json|yaml|xml|ini|csv. Use dot/bracket paths, root $ or omitted, XML root included and @attribute. records_path points to array or object map. fields may map name,host(required),port,username,protocol,group,domain,initial_remote_path,key_path,tags,note,password to paths relative to a record. Never map secrets to metadata. Optional default_protocol and protocol_map (source string to ssh|rdp|vnc|sftp|ftp|ftps). Optional group_tree:{children_field,items_field,group_name_field} or group_lookup:{group_id_field,groups_path,id_field,name_field,parent_id_field?}.
 {"action":"decrypt_recipe","recipe":{"format_name":"...","kdf":{"kind":"sha256"},"nonce":{"kind":"binary_slice","offset":0,"len":12},"ciphertext":{"kind":"binary_slice","offset":12},"cipher":"aes256_gcm","decompression":"none"}}
-Optional salt,tag,aad and required nonce,ciphertext use {"kind":"binary_slice","offset":integer,"len":optional unsigned} (negative from end), {"kind":"json_path","path":"...","encoding":"base64"} or {"kind":"literal","value":"...","encoding":"utf8"}; encoding utf8|base64|base64_url|hex|raw. kdf.kind with sibling fields: argon2id(memory_kib,iterations,parallelism,key_len), pbkdf2_sha256|pbkdf2_sha1|pbkdf2_sha512(iterations,key_len), scrypt(log_n,r,p,key_len), hkdf_sha256(info,key_len), sha256|sha512 (leading key bytes), blake2b(key_len), raw_utf8. Key lengths in bytes. cipher=aes256_gcm|aes128_gcm|cha_cha20_poly1305|aes256_cbc|aes128_cbc|aes256_ctr. decompression=none|gzip|zlib|raw_deflate|zip_first_text|tar_gz_first_text|msg_pack_to_json.
+ciphertext, optional salt, nonce, and AEAD-only tag/aad use {"kind":"binary_slice","offset":integer,"len":optional unsigned} (negative from end), {"kind":"json_path","path":"...","encoding":"base64"} or {"kind":"literal","value":"...","encoding":"utf8"}. Optional input_encoding decodes trimmed input before binary slices. Encodings: utf8|base64|base64_url|hex|raw.
+kdf.kind with sibling fields: argon2id|argon2i|argon2d(memory_kib,iterations,parallelism,key_len), pbkdf2_sha256|pbkdf2_sha1|pbkdf2_sha512(iterations,key_len), scrypt(log_n,r,p,key_len), hkdf_sha256(info,key_len), evp_bytes_to_key_md5|evp_bytes_to_key_sha256(key_len), sha256|sha512|md5 or blake2b(key_len) hashing password then salt, raw_utf8.
+cipher=aes128_gcm|aes256_gcm|chacha20_poly1305 (alias cha_cha20_poly1305) with 12-byte nonce, xchacha20_poly1305 with 24; AEAD tag is 16 bytes appended or separate. aes128_cbc|aes192_cbc|aes256_cbc|aes128_ctr|aes192_ctr|aes256_ctr require 16-byte IV. Omit nonce only for aes128_ecb|aes192_ecb|aes256_ecb. CBC/ECB use PKCS7. For a KDF-derived IV set nonce={"kind":"derived_iv"}: derive key then IV together (key_len in bytes with or without IV; not raw_utf8 or md5; must fit digest). decompression=none|gzip|zlib|raw_deflate|zip_first_text|tar_gz_first_text|msg_pack_to_json.
+For encrypted password fields add password_decrypt to mapping_recipe.recipe using the same decrypt recipe object. Binary slices read fields.password per row; json_path starting $. reads the document, otherwise row then document.
 {"action":"direct_entries","entries":[{"host":"ref0","port":22,"protocol":"ssh"}]} ONLY for redacted_free_text. Use exact supplied ref tokens for host and optional name, username, group, domain, initial_remote_path. Never return passwords. These three actions may include a confidence_note string.
 {"action":"need_doc_search","queries":["format name"],"reason":"..."} If unclear and search is allowed and not yet used, request 1-2 concise public documentation queries containing ONLY format, extension or software names. Never include personal data.
 {"action":"unknown_format","reason":"...","missing_details":["..."]} MUST be used if evidence is insufficient or documentation contradicts the skeleton. NEVER guess encryption parameters or fabricate host entries."#;
@@ -663,13 +667,40 @@ pub async fn run_ai_smart_import(
                     entries, &names, false,
                 )));
             }
-            AiImportPlan::MappingRecipe { recipe, .. } => {
+            AiImportPlan::MappingRecipe {
+                recipe,
+                confidence_note,
+            } => {
+                if prepared.include_passwords
+                    && recipe.password_decrypt.is_some()
+                    && passphrase.is_none()
+                {
+                    return Ok(Outcome::NeedsPassword {
+                        file_name: prepared.file_name,
+                        note: confidence_note,
+                    });
+                }
                 on_stage(Stage::MappingLocally);
                 let result = tokio::task::spawn_blocking(move || {
-                    execute_mapping_recipe(&prepared, &recipe, prepared.include_passwords, &names)
+                    execute_mapping_recipe_with_passphrase(
+                        &prepared,
+                        &recipe,
+                        prepared.include_passwords,
+                        passphrase.as_ref(),
+                        &names,
+                    )
                 })
                 .await
-                .map_err(|_| invalid_plan())??;
+                .map_err(|_| invalid_plan())?
+                .map_err(|err| {
+                    if err.is_ai_password_decryption_failure() {
+                        Error::DecryptionFailed(
+                            "Check the passphrase and format specification".into(),
+                        )
+                    } else {
+                        Error::ImportError(err)
+                    }
+                })?;
                 return Ok(Outcome::Preview(result));
             }
             AiImportPlan::DecryptRecipe {
@@ -686,25 +717,31 @@ pub async fn run_ai_smart_import(
                     });
                 };
                 on_stage(Stage::DecryptingLocally);
-                let (inspection, returned_names) = tokio::task::spawn_blocking(move || {
-                    let bytes =
-                        execute_decrypt_recipe(&prepared, &recipe, &pass).map_err(|_| {
-                            Error::DecryptionFailed(
-                                "Check the passphrase and format specification".into(),
-                            )
-                        })?;
-                    drop(pass);
-                    let inspection = inspect_decrypted_bytes(
-                        &prepared.file_name,
-                        &bytes,
-                        prepared.include_passwords,
-                        &names,
-                    )?;
-                    Ok::<_, Error>((inspection, names))
-                })
-                .await
-                .map_err(|_| invalid_plan())??;
+                let (inspection, returned_names, returned_pass) =
+                    tokio::task::spawn_blocking(move || {
+                        let bytes =
+                            execute_decrypt_recipe(&prepared, &recipe, &pass).map_err(|_| {
+                                Error::DecryptionFailed(
+                                    "Check the passphrase and format specification".into(),
+                                )
+                            })?;
+                        // A nested field recipe may need the same local passphrase.
+                        let inspection = inspect_decrypted_bytes(
+                            &prepared.file_name,
+                            &bytes,
+                            prepared.include_passwords,
+                            &names,
+                        )?;
+                        Ok::<_, Error>((
+                            inspection,
+                            names,
+                            prepared.include_passwords.then_some(pass),
+                        ))
+                    })
+                    .await
+                    .map_err(|_| invalid_plan())??;
                 names = returned_names;
+                passphrase = returned_pass;
                 match inspection {
                     AiImportInspection::Direct(r) => return Ok(Outcome::Preview(r)),
                     AiImportInspection::NeedsPassword { file_name } => {
@@ -733,8 +770,28 @@ mod tests {
         );
         let decrypt=parse_plan(r#"{"action":"decrypt_recipe","recipe":{"kdf":{"kind":"pbkdf2_sha256","iterations":50000,"key_len":32},"nonce":{"kind":"binary_slice","offset":-12},"ciphertext":{"kind":"json_path","path":"payload","encoding":"base64"},"cipher":"aes256_gcm"}}"#).unwrap();
         assert!(
-            matches!(decrypt,AiImportPlan::DecryptRecipe{recipe,..} if matches!(recipe.nonce,oxideterm_connections::RecipeValueSource::BinarySlice{offset:-12,len:None}))
+            matches!(decrypt,AiImportPlan::DecryptRecipe{recipe,..} if matches!(recipe.nonce,Some(oxideterm_connections::RecipeValueSource::BinarySlice{offset:-12,len:None})))
         );
+        let plan = parse_plan(
+            r#"{"action":"mapping_recipe","recipe":{
+            "format":"json","fields":{"host":"addr","password":"blob"},
+            "password_decrypt":{"cipher":"xchacha20_poly1305","input_encoding":"base64",
+                "kdf":{"kind":"evp_bytes_to_key_sha256","key_len":56},
+                "nonce":{"kind":"derived_iv"},"ciphertext":{"kind":"binary_slice","offset":0}}
+        }}"#,
+        )
+        .unwrap();
+        use oxideterm_connections::{RecipeCipher, RecipeKdf, RecipeValueSource};
+        let AiImportPlan::MappingRecipe { recipe, .. } = plan else {
+            panic!("expected mapping")
+        };
+        let field = recipe.password_decrypt.unwrap();
+        assert!(matches!(field.cipher, RecipeCipher::XChaCha20Poly1305));
+        assert!(matches!(
+            field.kdf,
+            RecipeKdf::EvpBytesToKeySha256 { key_len: 56 }
+        ));
+        assert!(matches!(field.nonce, Some(RecipeValueSource::DerivedIv)));
         let unknown = parse_plan(
             r#"{"action":"unknown_format","reason":"conflict","missing_details":["salt"]}"#,
         )

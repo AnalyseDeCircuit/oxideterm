@@ -340,6 +340,30 @@ pub fn execute_mapping_recipe(
     include_passwords: bool,
     existing_names: &HashSet<String>,
 ) -> Result<AiImportLocalResult, Error> {
+    execute_mapping_recipe_with_passphrase(
+        prepared,
+        recipe,
+        include_passwords,
+        None,
+        existing_names,
+    )
+}
+
+const PASSWORD_FAILURE: &str = "Cannot decrypt imported password";
+
+impl ConnectionImportError {
+    pub fn is_ai_password_decryption_failure(&self) -> bool {
+        matches!(self, Self::Parse { message, .. } if message == PASSWORD_FAILURE)
+    }
+}
+
+pub fn execute_mapping_recipe_with_passphrase(
+    prepared: &AiImportPreparedPayload,
+    recipe: &MappingRecipe,
+    include_passwords: bool,
+    passphrase: Option<&Zeroizing<String>>,
+    existing_names: &HashSet<String>,
+) -> Result<AiImportLocalResult, Error> {
     let text =
         std::str::from_utf8(&prepared.raw_bytes).map_err(|_| invalid("Expected UTF-8 text"))?;
     let doc = parse(text, recipe.format)?;
@@ -347,6 +371,7 @@ pub fn execute_mapping_recipe(
         &doc.0,
         recipe,
         include_passwords && prepared.include_passwords,
+        passphrase,
         existing_names,
     )
 }
@@ -355,8 +380,17 @@ pub(super) fn map(
     root: &Value,
     recipe: &MappingRecipe,
     include: bool,
+    passphrase: Option<&Zeroizing<String>>,
     names: &HashSet<String>,
 ) -> Result<AiImportLocalResult, Error> {
+    let failed = || invalid(PASSWORD_FAILURE);
+    let mut decryptor = match recipe.password_decrypt.as_ref().filter(|_| include) {
+        Some(spec) => Some(decrypt::Decryptor::new(
+            spec,
+            passphrase.ok_or_else(failed)?,
+        )),
+        None => None,
+    };
     let bad = || invalid("Invalid or unsafe field mapping");
     let fields = &recipe.fields;
     if recipe
@@ -419,12 +453,56 @@ pub(super) fn map(
     let mut result = empty(AiImportResolutionMode::AiMapped);
     let mut budget = LIMIT;
     for (row, mut group) in records {
-        let password = fields
+        let raw = fields
             .password
             .as_ref()
             .and_then(|k| at(row, k))
             .and_then(Value::as_str)
             .filter(|p| !p.is_empty());
+        let lookup = |path: &str| {
+            if path.starts_with("$.") {
+                at(root, path)
+            } else {
+                at(row, path).or_else(|| at(root, path))
+            }
+        };
+        let mut ciphertext = None;
+        let password = if let (Some(dec), Some(spec)) = (&mut decryptor, &recipe.password_decrypt) {
+            let missing = match &spec.ciphertext {
+                RecipeValueSource::BinarySlice { .. } => raw.is_none(),
+                RecipeValueSource::JsonPath { path, .. } => {
+                    ciphertext = match lookup(path) {
+                        None | Some(Value::Null) => None,
+                        Some(v) => Some(v.as_str().ok_or_else(failed)?).filter(|s| !s.is_empty()),
+                    };
+                    ciphertext.is_none()
+                }
+                RecipeValueSource::Literal { value, .. } => value.is_empty(),
+                RecipeValueSource::DerivedIv => return Err(failed()),
+            };
+            if missing && raw.is_none() {
+                None
+            } else {
+                let bytes = dec
+                    .decrypt(raw.unwrap_or_default().as_bytes(), |path| {
+                        lookup(path)?.as_str()
+                    })
+                    .map_err(|_| failed())?;
+                let secret = std::str::from_utf8(&bytes).map_err(|_| failed())?;
+                if secret.is_empty() || secret.contains('\0') {
+                    return Err(failed());
+                }
+                Some(Zeroizing::new(secret.to_owned()))
+            }
+        } else {
+            raw.filter(|_| include)
+                .map(|s| Zeroizing::new(s.to_owned()))
+        };
+        let is_secret = |s: &str| {
+            raw == Some(s)
+                || ciphertext == Some(s)
+                || password.as_ref().is_some_and(|p| p.as_str() == s)
+        };
         // Model-selected paths are untrusted, including aliases of a password field.
         let get = |path: &Option<String>| -> Result<String, Error> {
             let Some(path) = path else {
@@ -445,7 +523,7 @@ pub(super) fn map(
             } else {
                 scalar(value).unwrap_or_default()
             };
-            if !safe(&s) || password == Some(&s) {
+            if !safe(&s) || is_secret(&s) {
                 return Err(bad());
             }
             Ok(s)
@@ -464,7 +542,7 @@ pub(super) fn map(
         } else if group.is_empty() {
             group = get(&fields.group)?;
         }
-        if !safe(&group) || password == Some(&group) {
+        if !safe(&group) || is_secret(&group) {
             return Err(bad());
         }
         budget = budget.checked_sub(group.len()).ok_or_else(bad)?;
@@ -493,13 +571,7 @@ pub(super) fn map(
         }
         .draft(SOURCE, Path::new("import"), protocol)?;
         draft.note = Some(get(&fields.note)?).filter(|s| !s.trim().is_empty());
-        result.push(
-            draft,
-            password
-                .filter(|_| include)
-                .map(|s| Zeroizing::new(s.to_owned())),
-            names,
-        );
+        result.push(draft, password, names);
     }
     Ok(result)
 }

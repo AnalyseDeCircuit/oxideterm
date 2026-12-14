@@ -327,6 +327,160 @@ fn encrypted_inputs_request_password_before_analysis_and_zip_extracts_locally() 
 }
 
 #[test]
+fn openssl_salted_base64_splits_key_and_iv_and_redacts_failure() {
+    // OpenSSL enc -aes-256-cbc -md md5 with the eight-byte salt "12345678".
+    let p = prepared("U2FsdGVkX18xMjM0NTY3OMyho5lweVM7+WESPTeckCc=");
+    let recipe = serde_json::from_str(
+        r#"{
+        "cipher":"aes256_cbc","input_encoding":"base64",
+        "kdf":{"kind":"evp_bytes_to_key_md5","key_len":32},
+        "salt":{"kind":"binary_slice","offset":8,"len":8},
+        "nonce":{"kind":"derived_iv"},"ciphertext":{"kind":"binary_slice","offset":16}
+    }"#,
+    )
+    .unwrap();
+    let decrypt = |pass: &str| execute_decrypt_recipe(&p, &recipe, &Zeroizing::new(pass.into()));
+    assert_eq!(decrypt("fixture").unwrap().as_slice(), b"import fixture");
+    let err = decrypt("wrong-fixture").unwrap_err();
+    assert!(!format!("{err:?}").contains("wrong-fixture"));
+}
+
+#[test]
+fn xchacha_authenticates_the_full_nonce_and_ciphertext() {
+    // libsodium crypto_aead_xchacha20poly1305_ietf_encrypt with an appended tag.
+    let p = prepared("6b1b294ae9f02d23715515e4b6aeca83ba9acbe15cc0320ce7a51ea6a6d6");
+    let mut recipe: DecryptRecipe = serde_json::from_str(r#"{
+        "cipher":"xchacha20_poly1305","input_encoding":"hex","kdf":{"kind":"raw_utf8"},
+        "nonce":{"kind":"literal","encoding":"hex","value":"000000000000000000000000000000000000000000000000"},
+        "ciphertext":{"kind":"binary_slice","offset":0}
+    }"#).unwrap();
+    let pass = Zeroizing::new("z".repeat(32));
+    assert_eq!(
+        execute_decrypt_recipe(&p, &recipe, &pass)
+            .unwrap()
+            .as_slice(),
+        b"import fixture"
+    );
+    let tampered = prepared("7b1b294ae9f02d23715515e4b6aeca83ba9acbe15cc0320ce7a51ea6a6d6");
+    assert!(execute_decrypt_recipe(&tampered, &recipe, &pass).is_err());
+    recipe.nonce = Some(RecipeValueSource::Literal {
+        value: "00".repeat(12),
+        encoding: RecipeEncoding::Hex,
+    });
+    assert!(execute_decrypt_recipe(&p, &recipe, &pass).is_err());
+}
+
+#[test]
+fn openssl_argon_variants_and_ecb_padding_follow_the_selected_mode() {
+    // Independent OpenSSL kdf and enc outputs, including malformed padding 01 02.
+    let pass = Zeroizing::new("fixture".into());
+    let mut recipe: DecryptRecipe = serde_json::from_str(
+        r#"{
+        "cipher":"aes192_cbc","input_encoding":"hex",
+        "kdf":{"kind":"argon2i","memory_kib":32,"iterations":2,"parallelism":1,"key_len":24},
+        "salt":{"kind":"literal","encoding":"utf8","value":"12345678"},
+        "nonce":{"kind":"literal","encoding":"hex","value":"00000000000000000000000000000000"},
+        "ciphertext":{"kind":"binary_slice","offset":0}
+    }"#,
+    )
+    .unwrap();
+    let decrypt = |ct, spec: &DecryptRecipe| execute_decrypt_recipe(&prepared(ct), spec, &pass);
+    assert_eq!(
+        decrypt("851d88350ab62d7990cf11eeb87be46e", &recipe)
+            .unwrap()
+            .as_slice(),
+        b"import fixture"
+    );
+    recipe.cipher = RecipeCipher::Aes128Ctr;
+    recipe.kdf = RecipeKdf::Argon2d {
+        memory_kib: 32,
+        iterations: 2,
+        parallelism: 1,
+        key_len: 16,
+    };
+    assert_eq!(
+        decrypt("528d984fe870dcaf5bf08b1a5230", &recipe)
+            .unwrap()
+            .as_slice(),
+        b"import fixture"
+    );
+    recipe.cipher = RecipeCipher::Aes128Ecb;
+    recipe.kdf = RecipeKdf::Md5;
+    let ct = "d639ff11f4bb05b0866f202e9dd51f2c";
+    assert!(decrypt(ct, &recipe).is_err());
+    recipe.nonce = None;
+    assert_eq!(decrypt(ct, &recipe).unwrap().as_slice(), b"import fixture");
+    assert!(decrypt("4af91e2d855200124adbf92c2b522c60", &recipe).is_err());
+}
+
+#[test]
+fn mapping_decrypts_only_opted_in_rows_with_shared_salt_and_distinct_ivs() {
+    let p = prepared(
+        r#"{"meta":{"salt":"12345678"},"rows":[
+        {"addr":"a","blob":"ddveWkm8eCKnXbKkQ0y1lQ==","iv":"00000000000000000000000000000000","alias":"one","meta":{"salt":"shadowed"}},
+        {"addr":"b","blob":""},
+        {"addr":"c","blob":"UUU/3vRWV9r8Y+Jmy09Vmw==","iv":"01010101010101010101010101010101"}
+    ]}"#,
+    );
+    let mut recipe: MappingRecipe = serde_json::from_str(
+        r#"{
+        "format":"json","records_path":"rows","fields":{"host":"addr","password":"blob"},
+        "password_decrypt":{"cipher":"aes256_cbc","input_encoding":"base64","kdf":{"kind":"sha256"},
+            "salt":{"kind":"json_path","path":"$.meta.salt","encoding":"utf8"},
+            "nonce":{"kind":"json_path","path":"iv","encoding":"hex"},
+            "ciphertext":{"kind":"binary_slice","offset":0}}
+    }"#,
+    )
+    .unwrap();
+    let names = HashSet::new();
+    let skipped = execute_mapping_recipe(&p, &recipe, false, &names).unwrap();
+    assert!(skipped.staged_passwords.is_empty());
+    assert!(!skipped.preview.drafts[0].has_password);
+    assert!(execute_mapping_recipe(&p, &recipe, true, &names).is_err());
+    let run = |spec: &MappingRecipe, pass: &str| {
+        execute_mapping_recipe_with_passphrase(
+            &p,
+            spec,
+            true,
+            Some(&Zeroizing::new(pass.into())),
+            &names,
+        )
+    };
+    let wrong = run(&recipe, "wrong-fixture").unwrap_err();
+    assert!(wrong.is_ai_password_decryption_failure());
+    assert!(!format!("{wrong:?}").contains("wrong-fixture"));
+    let check_rows = |recipe: &MappingRecipe| {
+        let result = run(recipe, "fixture").unwrap();
+        let staged = result
+            .preview
+            .drafts
+            .iter()
+            .map(|d| {
+                (
+                    d.host.as_str(),
+                    result.staged_passwords.get(&d.id).map(|s| s.as_str()),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            staged,
+            [("a", Some("one")), ("b", None), ("c", Some("two"))]
+        );
+    };
+    check_rows(&recipe);
+    recipe.fields.password = None;
+    recipe.password_decrypt.as_mut().unwrap().ciphertext = RecipeValueSource::JsonPath {
+        path: "blob".into(),
+        encoding: RecipeEncoding::Base64,
+    };
+    check_rows(&recipe);
+    for alias in ["alias", "blob"] {
+        recipe.fields.note = Some(alias.into());
+        assert!(run(&recipe, "fixture").is_err());
+    }
+}
+
+#[test]
 fn gcm_known_vector_rejects_tampering_and_excessive_cost() {
     let p = prepared(
         r#"{"ct":"0388dace60b6a392f328c2b971b2fe78","tag":"ab6e47d42cec13bdf53a67b21257bddf"}"#,

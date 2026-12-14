@@ -11,7 +11,9 @@ pub use inspect::{
     inspect_ai_import_input, inspect_decrypted_bytes, parse_clipboard_ai_import,
     redact_untrusted_text,
 };
-pub use mapping::{execute_mapping_recipe, preview_direct_ai_entries};
+pub use mapping::{
+    execute_mapping_recipe, execute_mapping_recipe_with_passphrase, preview_direct_ai_entries,
+};
 pub use schema::*;
 
 const LIMIT: usize = 32 * 1024 * 1024;

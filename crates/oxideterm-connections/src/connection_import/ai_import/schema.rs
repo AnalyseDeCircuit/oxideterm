@@ -65,7 +65,10 @@ pub struct DecryptRecipe {
     pub format_name: Option<String>,
     pub kdf: RecipeKdf,
     pub salt: Option<RecipeValueSource>,
-    pub nonce: RecipeValueSource,
+    #[serde(default)]
+    pub nonce: Option<RecipeValueSource>,
+    #[serde(default)]
+    pub input_encoding: Option<RecipeEncoding>,
     pub ciphertext: RecipeValueSource,
     pub tag: Option<RecipeValueSource>,
     pub aad: Option<RecipeValueSource>,
@@ -77,6 +80,18 @@ pub struct DecryptRecipe {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RecipeKdf {
+    Argon2i {
+        memory_kib: u32,
+        iterations: u32,
+        parallelism: u32,
+        key_len: usize,
+    },
+    Argon2d {
+        memory_kib: u32,
+        iterations: u32,
+        parallelism: u32,
+        key_len: usize,
+    },
     Argon2id {
         memory_kib: u32,
         iterations: u32,
@@ -107,6 +122,13 @@ pub enum RecipeKdf {
     },
     Sha256,
     Sha512,
+    Md5,
+    EvpBytesToKeyMd5 {
+        key_len: usize,
+    },
+    EvpBytesToKeySha256 {
+        key_len: usize,
+    },
     Blake2b {
         key_len: usize,
     },
@@ -118,10 +140,19 @@ pub enum RecipeKdf {
 pub enum RecipeCipher {
     Aes256Gcm,
     Aes128Gcm,
+    #[serde(alias = "chacha20_poly1305")]
     ChaCha20Poly1305,
+    #[serde(rename = "xchacha20_poly1305")]
+    XChaCha20Poly1305,
     Aes256Cbc,
+    Aes192Cbc,
     Aes128Cbc,
     Aes256Ctr,
+    Aes192Ctr,
+    Aes128Ctr,
+    Aes256Ecb,
+    Aes192Ecb,
+    Aes128Ecb,
 }
 
 #[derive(Default, Serialize, Deserialize, Clone, Copy)]
@@ -140,6 +171,7 @@ pub enum RecipeDecompression {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum RecipeValueSource {
+    DerivedIv,
     JsonPath {
         path: String,
         encoding: RecipeEncoding,
@@ -172,6 +204,8 @@ pub struct MappingRecipe {
     pub group_tree: Option<GroupTree>,
     pub group_lookup: Option<GroupLookup>,
     pub fields: MappingFields,
+    #[serde(default)]
+    pub password_decrypt: Option<DecryptRecipe>,
     pub default_protocol: Option<ImportedConnectionProtocol>,
     #[serde(default)]
     pub protocol_map: BTreeMap<String, ImportedConnectionProtocol>,
