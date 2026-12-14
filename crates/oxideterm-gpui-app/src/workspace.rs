@@ -6,6 +6,7 @@ use ai_views::AiWorkspaceViews;
 use oxideterm_gpui_ai::state as ai_state;
 mod ai_views;
 mod app_lock;
+pub(crate) use app_lock::visual as lock_screen_visual;
 mod audit;
 mod background_tasks;
 mod browser_behavior;

@@ -1,7 +1,7 @@
 use super::*;
 
 #[path = "app_lock_visual.rs"]
-mod visual;
+pub(crate) mod visual;
 
 use oxideterm_app_lock::{
     AppLockStore, BiometricAvailability, BiometricOutcome, authenticate_biometric,
