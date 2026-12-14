@@ -85,6 +85,7 @@ fn missing_referenced_password_uses_runtime_prompt_with_kerberos_and_proxy_hops_
         fallback: Box::new(password.clone()),
     });
     connection.proxy_chain.push(SavedProxyHop {
+        saved_connection_id: None,
         totp_credential_id: None,
         host: "jump.example.com".into(),
         port: 2222,
@@ -207,6 +208,7 @@ fn manual_proxy_command_uses_runtime_secret_and_overrides_other_routes() {
         plaintext_command: None,
     });
     connection.proxy_chain.push(SavedProxyHop {
+        saved_connection_id: None,
         totp_credential_id: None,
         host: "unused-jump.example.com".to_string(),
         port: 22,
@@ -294,6 +296,7 @@ fn saved_proxy_chain_maps_to_shared_and_independent_runtime_configs() {
     connection.options.connect_timeout_seconds = Some(180);
     connection.options.totp_credential_id = Some("target-mfa".into());
     connection.proxy_chain = vec![SavedProxyHop {
+        saved_connection_id: None,
         totp_credential_id: Some("jump-mfa".into()),
         host: "jump.example.com".to_string(),
         port: 2222,

@@ -1198,7 +1198,7 @@ impl WorkspaceApp {
             .into_iter()
             .filter(|id| restored_ids.contains(id))
             .collect::<Vec<_>>();
-        let snapshot = NodeTreeSnapshot {
+        let mut snapshot = NodeTreeSnapshot {
             version: persisted.version,
             exported_at_ms: persisted.exported_at_ms,
             root_ids: restored_roots,
@@ -1209,7 +1209,9 @@ impl WorkspaceApp {
         // ids are deliberately cleared above: after process restart, Tauri also
         // needs reconnect/connect_tree_node to create fresh SSH/SFTP/terminal
         // owners instead of trusting stale ids from disk.
-        let mut saved_targets: HashMap<String, (u32, NodeId)> = HashMap::new();
+        let before = snapshot.nodes.len();
+        let saved_targets = deduplicate_restored_routes(&mut snapshot, &self.connection_store);
+        let cleaned = snapshot.nodes.len() != before;
         let mut ui_nodes = Vec::with_capacity(snapshot.nodes.len());
         for node in &snapshot.nodes {
             let title = saved_tree_node_title(
@@ -1218,15 +1220,6 @@ impl WorkspaceApp {
                 &node.config.username,
                 &node.config.host,
             );
-            if let Some(saved_connection_id) = node.origin.saved_target_id() {
-                let rank = restored_saved_node_rank(&node.origin);
-                let entry = saved_targets
-                    .entry(saved_connection_id.to_string())
-                    .or_insert((rank, node.id.clone()));
-                if rank >= entry.0 {
-                    *entry = (rank, node.id.clone());
-                }
-            }
             ui_nodes.push((
                 node.id.clone(),
                 WorkspaceSshNode::new(
@@ -1254,8 +1247,9 @@ impl WorkspaceApp {
             self.note_closed_ssh_session(&node_id);
             self.ssh_nodes.insert(node_id, node);
         }
-        for (saved_connection_id, (_, node_id)) in saved_targets {
-            self.saved_ssh_nodes.insert(saved_connection_id, node_id);
+        self.saved_ssh_nodes.extend(saved_targets);
+        if cleaned {
+            self.persist_session_tree_snapshot();
         }
     }
 
@@ -1274,6 +1268,140 @@ impl WorkspaceApp {
     }
 }
 
+fn restored_route_matches(
+    nodes: &[NodeTreeSnapshotNode],
+    positions: &HashMap<&NodeId, usize>,
+    target: usize,
+    endpoints: &[(&str, u16, &str)],
+) -> bool {
+    let mut current = Some(&nodes[target].id);
+    for &endpoint in endpoints.iter().rev() {
+        let Some(&index) = current.and_then(|id| positions.get(id)) else {
+            return false;
+        };
+        let step = &nodes[index];
+        let config = &step.config;
+        if (config.host.as_str(), config.port, config.username.as_str()) != endpoint {
+            return false;
+        }
+        current = step.parent_id.as_ref();
+    }
+    current.is_none()
+}
+
+// Only reconstructed startup data is eligible. Never remove nodes from a running router.
+pub(in crate::workspace) fn deduplicate_restored_routes(
+    snapshot: &mut NodeTreeSnapshot,
+    store: &ConnectionStore,
+) -> HashMap<String, NodeId> {
+    let nodes = &snapshot.nodes;
+    let mut positions = HashMap::new();
+    let mut targets: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut children = HashMap::new();
+    for (i, node) in nodes.iter().enumerate() {
+        positions.insert(&node.id, i);
+        if let Some(owner) = node.origin.saved_target_id() {
+            targets.entry(owner).or_default().push(i);
+        }
+        // Parent links are authoritative even if a historical child list is incomplete.
+        if let Some(parent) = &node.parent_id {
+            *children.entry(parent).or_insert(0usize) += 1;
+        }
+    }
+    let mut winners = HashMap::new();
+    let mut losers = HashSet::new();
+    for (owner, candidates) in targets {
+        if let [only] = candidates.as_slice() {
+            winners.insert(owner.to_owned(), nodes[*only].id.clone());
+            continue;
+        }
+        let route = store.get(owner).and_then(|connection| {
+            let mut endpoints = tabs::saved_connection_proxy_route(store, connection)?
+                .into_iter()
+                .map(|(endpoint, _)| endpoint)
+                .collect::<Vec<_>>();
+            endpoints.push((
+                connection.host.as_str(),
+                connection.port,
+                connection.username.as_str(),
+            ));
+            Some(endpoints)
+        });
+        let winner = candidates
+            .iter()
+            .copied()
+            .max_by_key(|&i| {
+                let node = &nodes[i];
+                let matches = route
+                    .as_ref()
+                    .is_some_and(|route| restored_route_matches(nodes, &positions, i, route));
+                (
+                    matches,
+                    restored_saved_node_rank(&node.origin),
+                    node.created_at_ms,
+                    i,
+                )
+            })
+            .expect("each saved route has a target");
+        winners.insert(owner.to_owned(), nodes[winner].id.clone());
+        losers.extend(candidates.into_iter().filter(|&i| i != winner));
+    }
+
+    // A retained child blocks every ancestor. Revisit a parent only after its last child goes.
+    let mut pending = losers.iter().copied().collect::<Vec<_>>();
+    let mut pruned = HashSet::new();
+    while let Some(i) = pending.pop() {
+        let node = &nodes[i];
+        if children.get(&node.id).copied().unwrap_or_default() != 0
+            || node.state.readiness != NodeReadiness::Disconnected
+            || node.connection_id.is_some()
+            || node.sftp_session_id.is_some()
+            || node.terminal_session_id.is_some()
+            || !node.terminal_endpoints.is_empty()
+            || node.state.sftp_ready
+            || node.state.ws_endpoint.is_some()
+            || !pruned.insert(node.id.clone())
+        {
+            continue;
+        }
+        let Some(parent) = node.parent_id.as_ref() else {
+            continue;
+        };
+        let count = children.get_mut(parent).expect("counted parent link");
+        *count -= 1;
+        let Some(&parent_index) = positions.get(parent) else {
+            continue;
+        };
+        if *count != 0 {
+            continue;
+        }
+        let owner = match &node.origin {
+            NodeOrigin::AutoRoute { route_id, .. } => Some(route_id.as_str()),
+            origin => origin.saved_connection_id(),
+        };
+        let same_route_hop = match &nodes[parent_index].origin {
+            NodeOrigin::ManualPreset {
+                saved_connection_id,
+                is_target: false,
+                ..
+            } => Some(saved_connection_id.as_str()) == owner,
+            NodeOrigin::AutoRoute { route_id, .. } => Some(route_id.as_str()) == owner,
+            _ => false,
+        };
+        if losers.contains(&parent_index) || same_route_hop {
+            pending.push(parent_index);
+        }
+    }
+    if !pruned.is_empty() {
+        snapshot.nodes.retain(|node| !pruned.contains(&node.id));
+        snapshot.root_ids.retain(|id| !pruned.contains(id));
+        for node in &mut snapshot.nodes {
+            node.children_ids.retain(|id| !pruned.contains(id));
+        }
+    }
+    winners
+}
+
 pub(in crate::workspace) fn restored_saved_node_rank(origin: &NodeOrigin) -> u32 {
     match origin {
         NodeOrigin::ManualPreset { hop_index, .. } => *hop_index,
@@ -1289,29 +1417,34 @@ pub(in crate::workspace) fn saved_tree_node_title(
     username: &str,
     host: &str,
 ) -> String {
-    let title = origin
-        .saved_connection_id()
-        .or_else(|| origin.ssh_tools_profile_id())
-        .and_then(|id| {
-            let connection = store.get(id)?;
-            if let NodeOrigin::ManualPreset { hop_index, .. } = origin {
-                // The saved id owns the whole route; it is not the identity of each hop.
-                if !connection.proxy_chain.is_empty() {
-                    if (*hop_index as usize) < connection.proxy_chain.len() {
-                        return None;
-                    }
-                } else if *hop_index == 0
-                    && let Some(jump_id) = connection.options.jump_host.as_deref()
-                {
-                    return store.get(jump_id).map(|jump| jump.name.as_str());
-                }
-            }
-            Some(connection.name.as_str())
-        });
+    let title = saved_tree_node_profile(store, origin).map(|connection| connection.name.as_str());
     title.map_or_else(
         || format!("{username}@{host}"),
         new_connection::ssh_connection_display_title,
     )
+}
+
+pub(in crate::workspace) fn saved_tree_node_profile<'a>(
+    store: &'a ConnectionStore,
+    origin: &NodeOrigin,
+) -> Option<&'a oxideterm_connections::SavedConnection> {
+    let id = origin
+        .saved_connection_id()
+        .or_else(|| origin.ssh_tools_profile_id())?;
+    let connection = store.get(id)?;
+    if let NodeOrigin::ManualPreset { hop_index, .. } = origin {
+        // The route owner is not the identity of each jump host.
+        if let Some(hop) = connection.proxy_chain.get(*hop_index as usize) {
+            return store.get(hop.saved_connection_id.as_deref()?);
+        }
+        if connection.proxy_chain.is_empty()
+            && *hop_index == 0
+            && let Some(jump_id) = connection.options.jump_host.as_deref()
+        {
+            return store.get(jump_id);
+        }
+    }
+    Some(connection)
 }
 
 pub(in crate::workspace) fn write_session_tree_snapshot(

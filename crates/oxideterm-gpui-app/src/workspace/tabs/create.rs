@@ -122,6 +122,16 @@ fn saved_node_matches_transport_policy(
         // This logical node will run a fresh handshake under the user's current trust policy.
         copy_host_key_policy(&mut node.config, requested);
     }
+    // ProxyExpansion applies the upstream proxy only to the root transport.
+    // Restored routes may also carry it on descendants.
+    if node.parent_id.is_some()
+        && node.config.upstream_proxy.is_none()
+        && requested.upstream_proxy.is_some()
+    {
+        let mut child = requested.clone();
+        child.upstream_proxy = None;
+        return node.config.connection_key() == child.connection_key();
+    }
     node.config.connection_key() == requested.connection_key()
 }
 
@@ -170,7 +180,7 @@ fn saved_node_route_matches_config(
     )
 }
 
-fn saved_connection_proxy_route<'a>(
+pub(in crate::workspace) fn saved_connection_proxy_route<'a>(
     store: &'a oxideterm_connections::ConnectionStore,
     connection: &'a oxideterm_connections::SavedConnection,
 ) -> Option<Vec<(SshRouteEndpoint<'a>, &'a oxideterm_connections::SavedAuth)>> {
@@ -245,6 +255,48 @@ fn reusable_indexed_saved_node_for_config(
     .then(|| node_id.clone())
 }
 
+pub(in crate::workspace) fn prepare_saved_proxy_reuse(
+    index: &mut HashMap<String, NodeId>,
+    nodes: &mut HashMap<NodeId, WorkspaceSshNode>,
+    router: &NodeRouter,
+    store: &ConnectionStore,
+    id: &str,
+    config: &SshConfig,
+    title: &str,
+) -> Option<(NodeId, SshConfig)> {
+    let Some(target) = reusable_indexed_saved_node_for_config(index, nodes, router, id, config)
+    else {
+        // Invalidate only the lookup. Historical transports and their consumers keep their owners.
+        index.remove(id);
+        return None;
+    };
+    let target_config = updated_saved_node_config_for_connect(router, &target, config)?;
+    for node_id in router.path_to_node(&target).ok()? {
+        let Some(node) = nodes.get_mut(&node_id) else {
+            continue;
+        };
+        let Some(metadata) = router.node_metadata(&node_id) else {
+            continue;
+        };
+        node.title = if node_id == target {
+            new_connection::ssh_connection_display_title(title)
+        } else {
+            saved_tree_node_title(store, &metadata.origin, &metadata.username, &metadata.host)
+        };
+        if let Some(profile) = saved_tree_node_profile(store, &metadata.origin) {
+            node.terminal_options = profile.options.terminal.clone();
+            node.dedicated_new_terminal_connection =
+                profile.options.dedicated_new_terminal_connection;
+            node.ssh_channel_strategy = profile.options.ssh_channel_strategy;
+        } else {
+            node.terminal_options = ConnectionTerminalOptions::default();
+            node.dedicated_new_terminal_connection = false;
+            node.ssh_channel_strategy = SshChannelStrategy::default();
+        }
+    }
+    Some((target, target_config))
+}
+
 fn updated_saved_node_config_for_connect(
     node_router: &NodeRouter,
     node_id: &NodeId,
@@ -282,6 +334,14 @@ fn refresh_saved_node_credentials(
     }
     // An offline hop owns its own credentials; refresh them before the worker clones its config.
     config.auth = requested.auth.clone();
+    config.totp = requested.totp.clone();
+    config
+        .post_connect_command
+        .clone_from(&requested.post_connect_command);
+    config
+        .pre_connect_command
+        .clone_from(&requested.pre_connect_command);
+    config.pre_connect_completed = requested.pre_connect_completed;
     copy_host_key_policy(&mut config, requested);
     let action_config = config.clone();
     node_router.upsert_node_with_origin(node_id.clone(), config, runtime_snapshot.origin);
@@ -564,7 +624,7 @@ impl WorkspaceApp {
             discovery: Some(DiscoveryTerminalDisplay {
                 source_id: source.id.clone(),
                 source_name: source.name.clone(),
-                target_label: target_label.clone(),
+                target_label,
             }),
             title,
             shell: None,
@@ -1517,7 +1577,7 @@ impl WorkspaceApp {
         }
     }
 
-    fn associate_existing_node_with_saved_connection(
+    pub(in crate::workspace) fn associate_existing_node_with_saved_connection(
         &mut self,
         node_id: &NodeId,
         saved_connection_id: &str,
@@ -3065,6 +3125,217 @@ mod create_tests {
         );
     }
 
+    fn saved_proxy_destination() -> oxideterm_connections::SavedConnection {
+        let mut target = saved_connection_metadata("destination");
+        target.upstream_proxy = SavedUpstreamProxyPolicy::Direct;
+        target.auth = oxideterm_connections::SavedAuth::Agent;
+        target.proxy_chain.push(
+            serde_json::from_value(serde_json::json!({
+                "saved_connection_id": "jump",
+                "host": "jump.example.com",
+                "username": "ops",
+                "auth": { "type": "agent" }
+            }))
+            .unwrap(),
+        );
+        target
+    }
+
+    #[gpui::test]
+    async fn saved_proxy_open_refreshes_existing_route_without_replacing_consumers(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::session_manager::tests::isolated_workspace_fixture;
+
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_PROXY_REUSE_DIR") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(ws, window, cx)
+        });
+        let ws = shell.read_with(cx, |shell, _| shell.session_entity());
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                let target = saved_proxy_destination();
+                ws.connection_store
+                    .upsert_imported_connection(target.clone())
+                    .unwrap();
+                let mut requested = oxideterm_session_adapter::ssh_config_from_saved_connection(
+                    &ws.connection_store,
+                    ws.settings_store.settings(),
+                    &target,
+                )
+                .unwrap();
+                let route = ws
+                    .expand_ssh_connection_tree(
+                        Some(&target.id),
+                        requested.clone(),
+                        "Old name".into(),
+                    )
+                    .unwrap();
+                let hop = &route.path_node_ids[0];
+                let destination = &route.target_node_id;
+                assert_eq!(ws.ssh_nodes[hop].title, "ops@jump.example.com");
+                let mut jump = saved_connection_metadata("jump");
+                jump.host = "jump.example.com".into();
+                jump.name = "Production bastion".into();
+                jump.auth = oxideterm_connections::SavedAuth::Agent;
+                ws.connection_store
+                    .upsert_imported_connection(jump)
+                    .unwrap();
+                requested.auth = AuthMethod::password("current-target");
+                requested.proxy_chain.as_mut().unwrap()[0].auth =
+                    AuthMethod::password("current-hop");
+                // Stop at the existing route's lock, before any network preflight.
+                ws.workspace_runtime.update(cx, |runtime, _| {
+                    assert!(runtime.try_lock_connecting_node(hop));
+                });
+                ws.start_saved_connection_flow(
+                    target.id.clone(),
+                    TerminalLaunchOrigin::Manual,
+                    requested.clone(),
+                    target.name.clone(),
+                    None,
+                    false,
+                    window,
+                    cx,
+                );
+                ws.workspace_runtime
+                    .update(cx, |runtime, _| runtime.unlock_connecting_node(hop));
+                assert_eq!(&ws.saved_ssh_nodes[&target.id], destination);
+                assert_eq!(ws.node_router.root_node_ids(), [hop.clone()]);
+                assert_eq!(ws.ssh_nodes[hop].title, "Production bastion");
+                assert_eq!(ws.ssh_nodes[destination].title, target.name);
+                ws.connection_store.delete("jump").unwrap();
+                let metadata = ws.node_router.node_metadata(hop).unwrap();
+                assert_eq!(
+                    saved_tree_node_title(
+                        &ws.connection_store,
+                        &metadata.origin,
+                        &metadata.username,
+                        &metadata.host
+                    ),
+                    "ops@jump.example.com"
+                );
+                for (node, expected) in [(hop, "current-hop"), (destination, "current-target")] {
+                    assert_eq!(
+                        ws.node_router
+                            .node_runtime_snapshot(node)
+                            .unwrap()
+                            .config
+                            .auth,
+                        AuthMethod::password(expected)
+                    );
+                }
+                ws.node_router
+                    .bind_sftp_session(destination, "files", None)
+                    .unwrap();
+                requested.proxy_chain.as_mut().unwrap()[0].host = "other.example.com".into();
+                assert!(
+                    prepare_saved_proxy_reuse(
+                        &mut ws.saved_ssh_nodes,
+                        &mut ws.ssh_nodes,
+                        &ws.node_router,
+                        &ws.connection_store,
+                        &target.id,
+                        &requested,
+                        &target.name,
+                    )
+                    .is_none()
+                );
+                assert!(!ws.saved_ssh_nodes.contains_key(&target.id));
+                assert_eq!(ws.ssh_nodes[destination].title, target.name);
+                assert_eq!(
+                    ws.node_router.path_to_node(destination).unwrap(),
+                    route.path_node_ids
+                );
+                assert_eq!(
+                    ws.node_router
+                        .node_metadata(destination)
+                        .unwrap()
+                        .sftp_session_id
+                        .as_deref(),
+                    Some("files")
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn restored_proxy_routes_prefer_current_chain_and_keep_independent_children() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = ConnectionStore::load(dir.path().join("connections.json")).unwrap();
+        let mut target = saved_proxy_destination();
+        target.proxy_chain[0].saved_connection_id = None;
+        store.upsert_imported_connection(target).unwrap();
+        let mut jump = saved_connection_metadata("same-endpoint");
+        jump.host = "jump.example.com".into();
+        jump.auth = oxideterm_connections::SavedAuth::Agent;
+        store.upsert_imported_connection(jump).unwrap();
+        let router = NodeRouter::new(SshConnectionRegistry::default());
+        let expand = |host| {
+            router
+                .expand_manual_preset(
+                    "destination",
+                    vec![SshConfig::password(host, 22, "ops", "hop")],
+                    SshConfig::password("shared.example.com", 22, "ops", "target"),
+                )
+                .unwrap()
+        };
+        let current = expand("jump.example.com");
+        let older = expand("jump.example.com");
+        let obsolete = expand("obsolete.example.com");
+        let retained = expand("other.example.com");
+        let child = NodeId::new("independent");
+        router
+            .runtime_store()
+            .upsert_child_node_with_origin(
+                retained.target_node_id.clone(),
+                child.clone(),
+                SshConfig::password("child.example.com", 22, "ops", "child"),
+                NodeOrigin::DrillDown {
+                    timestamp: 0,
+                    saved_connection_id: None,
+                    saved_prefix_count: None,
+                },
+            )
+            .unwrap();
+        let mut snapshot = router.export_tree_snapshot();
+        for node in &mut snapshot.nodes {
+            node.created_at_ms = if node.id == current.target_node_id {
+                2
+            } else if node.id == older.target_node_id {
+                1
+            } else {
+                3
+            };
+        }
+        let winners = deduplicate_restored_routes(&mut snapshot, &store);
+        assert_eq!(winners["destination"], current.target_node_id);
+        assert_eq!(
+            snapshot.root_ids,
+            [
+                current.path_node_ids[0].clone(),
+                retained.path_node_ids[0].clone()
+            ]
+        );
+        let restored = NodeRouter::new(SshConnectionRegistry::default());
+        restored.apply_tree_snapshot(snapshot).unwrap();
+        for id in older.path_node_ids.iter().chain(&obsolete.path_node_ids) {
+            assert!(!restored.contains_node(id));
+        }
+        let mut path = retained.path_node_ids;
+        path.push(child.clone());
+        assert_eq!(restored.path_to_node(&child).unwrap(), path);
+        let hop = restored.node_metadata(&current.path_node_ids[0]).unwrap();
+        assert_eq!(
+            saved_tree_node_title(&store, &hop.origin, &hop.username, &hop.host),
+            "ops@jump.example.com"
+        );
+    }
+
     #[test]
     fn saved_node_route_rejects_a_different_proxy_chain() {
         let registry = SshConnectionRegistry::default();
@@ -3306,6 +3577,7 @@ mod create_tests {
         connection
             .proxy_chain
             .push(oxideterm_connections::SavedProxyHop {
+                saved_connection_id: None,
                 totp_credential_id: None,
                 host: "jump.example.com".to_string(),
                 port: 22,

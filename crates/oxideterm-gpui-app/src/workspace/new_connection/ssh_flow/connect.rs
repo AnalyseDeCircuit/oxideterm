@@ -242,8 +242,8 @@ impl WorkspaceApp {
         &mut self,
         mut config: SshConfig,
         title: String,
-        intent: SshConnectionIntent,
-        save: Option<SaveConnectionWithSftpPolicy>,
+        mut intent: SshConnectionIntent,
+        mut save: Option<SaveConnectionWithSftpPolicy>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -255,6 +255,72 @@ impl WorkspaceApp {
             .has_active_proxy_connect_run()
         {
             return self.report_proxy_session_tree_error(CHAIN_LOCK_BUSY.to_owned(), cx);
+        }
+        // Compare the complete route before prepare takes the upstream proxy.
+        if let SshConnectionIntent::ConnectSaved {
+            id,
+            origin,
+            auth_save_target,
+            open_sftp_on_connect,
+        } = &mut intent
+            && let Some((node_id, node_config)) = crate::workspace::tabs::prepare_saved_proxy_reuse(
+                &mut self.saved_ssh_nodes,
+                &mut self.ssh_nodes,
+                &self.node_router,
+                &self.connection_store,
+                id,
+                &config,
+                &title,
+            )
+        {
+            self.associate_existing_node_with_saved_connection(&node_id, id);
+            self.sync_saved_ssh_tools(cx);
+            self.arm_saved_auth_save(&node_id, auth_save_target.take());
+            let open_sftp = self.resolve_open_sftp_on_connect(Some(id), *open_sftp_on_connect);
+            let session = self
+                .workspace_runtime
+                .read(cx)
+                .ssh_terminal_session_ids_for_node(&node_id)
+                .first()
+                .copied();
+            if let Some(session_id) = session
+                && self.focus_terminal_session(session_id, window, cx)
+            {
+                self.connections.finish_verified_saved_form(cx);
+                let _ = self.connection_store.mark_used(id);
+                self.maybe_open_sftp_after_terminal_open(
+                    &node_id, session_id, open_sftp, window, cx,
+                );
+                return;
+            }
+            let (id, origin) = (id.clone(), *origin);
+            if self.start_existing_session_tree_connect(
+                node_id.clone(),
+                title.clone(),
+                intent,
+                &mut save,
+                window,
+                cx,
+            ) {
+                return;
+            }
+            self.connections.finish_verified_saved_form(cx);
+            if let Err(error) = self.queue_ssh_terminal_tab_for_node_with_mark_used(
+                origin,
+                node_id,
+                config.post_connect_command.take(),
+                node_config,
+                title,
+                Some(id.clone()),
+                Some(id),
+                save,
+                open_sftp,
+                window,
+                cx,
+            ) {
+                self.report_proxy_session_tree_error(error.to_string(), cx);
+            }
+            return;
         }
         let request = ProxyExpansion::prepare(&mut config, title, intent, save);
         let expansion = match self.expand_ssh_connection_tree(

@@ -211,6 +211,7 @@ pub fn saved_standalone_sftp_proxy_hop_from_form(
         hop.gssapi_delegate_credentials,
     );
     Ok(SavedProxyHop {
+        saved_connection_id: hop.source_connection_id(),
         totp_credential_id: hop.totp_credential_id.clone(),
         host,
         port,
@@ -754,11 +755,14 @@ pub fn saved_proxy_hop_auth_copies(
     proxy_hops
         .iter()
         .map(|hop| {
-            if hop.saved_connection_id.is_empty() || hop.has_explicit_secret_draft() {
+            let Some(source) = hop.selected_auth_source() else {
+                return Ok(None);
+            };
+            if hop.has_explicit_secret_draft() {
                 return Ok(None);
             }
             let saved_connection = connection_store
-                .get(&hop.saved_connection_id)
+                .get(source)
                 .ok_or_else(|| anyhow::anyhow!(missing_credentials_message.to_string()))?;
             if !hop.matches_saved_connection(saved_connection) {
                 return Err(anyhow::anyhow!(missing_credentials_message.to_string()));
@@ -1116,6 +1120,7 @@ mod saved_connection_open_tests {
 
     fn password_proxy_hop(auth: SavedAuth) -> SavedProxyHop {
         SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.com".to_string(),
             port: 22,

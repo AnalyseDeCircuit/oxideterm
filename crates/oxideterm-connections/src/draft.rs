@@ -96,6 +96,7 @@ impl Default for ConnectionAuthDraft {
 
 #[derive(Clone, Debug)]
 pub struct ProxyHopDraft {
+    pub saved_connection_id: Option<String>,
     pub totp_credential_id: Option<String>,
     pub host: String,
     pub port: String,
@@ -163,6 +164,7 @@ pub fn saved_connection_from_ssh_host(host: SshConfigHost) -> Result<SavedConnec
         .proxy_chain
         .into_iter()
         .map(|hop| SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: hop.host,
             port: hop.port.unwrap_or(22),
@@ -474,6 +476,7 @@ fn saved_proxy_chain_from_drafts(hops: Vec<ProxyHopDraft>) -> Result<Vec<SavedPr
         .map(|hop| {
             let auth = saved_proxy_hop_auth_from_draft(hop.auth)?;
             Ok(SavedProxyHop {
+                saved_connection_id: hop.saved_connection_id,
                 totp_credential_id: hop.totp_credential_id,
                 host: hop.host.trim().to_string(),
                 port: hop.port.trim().parse::<u16>().unwrap_or(22),
@@ -761,6 +764,7 @@ mod tests {
             icon: String::new(),
             tags: Vec::new(),
             proxy_hops: vec![ProxyHopDraft {
+                saved_connection_id: None,
                 totp_credential_id: None,
                 host: "jump.example.com".to_string(),
                 port: "22".to_string(),

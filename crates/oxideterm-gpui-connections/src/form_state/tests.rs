@@ -281,6 +281,7 @@ fn mosh_profile_form_preserves_edit_metadata_without_loading_credentials() {
     profile.prediction = MoshPredictionMode::Always;
     profile.locale = Some("en_US.UTF-8".to_string());
     profile.proxy_chain.push(SavedProxyHop {
+        saved_connection_id: None,
         totp_credential_id: None,
         host: "jump.example.com".to_string(),
         port: 2200,
@@ -561,4 +562,24 @@ fn jump_hop_uses_saved_connection_metadata_without_secrets() {
     assert!(hop.passphrase.is_empty());
     assert!(hop.agent_forwarding);
     assert!(hop.legacy_ssh_compatibility);
+
+    let saved = crate::profiles::saved_standalone_sftp_proxy_hop_from_form(&mut hop).unwrap();
+    assert_eq!(saved.saved_connection_id.as_deref(), Some("conn-1"));
+    let restored = NewConnectionProxyHop::from_saved(0, &saved);
+    assert_eq!(restored.saved_connection_id, "conn-1");
+    assert_eq!(restored.selected_auth_source(), None);
+
+    let mut form = NewConnectionForm::default();
+    for field in [
+        NewConnectionField::JumpHost,
+        NewConnectionField::JumpPort,
+        NewConnectionField::JumpUsername,
+    ] {
+        hop.apply_saved_connection(&connection);
+        form.jump_server_form = Some(hop);
+        form.focused_field = field;
+        insert_text_into_current_connection_field(&mut form, "1");
+        hop = form.jump_server_form.take().unwrap();
+        assert!(hop.saved_connection_id.is_empty(), "{field:?}");
+    }
 }

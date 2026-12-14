@@ -4731,6 +4731,7 @@ impl ConnectionStore {
             let (auth, runtime_secret) =
                 self.materialize_auth_with_runtime_secret(hop.auth, None)?;
             materialized.push(SavedProxyHop {
+                saved_connection_id: hop.saved_connection_id,
                 totp_credential_id: hop.totp_credential_id,
                 host: non_empty(hop.host.trim(), "Proxy host")?.to_string(),
                 port: hop.port.max(1),
@@ -4953,6 +4954,7 @@ impl ConnectionStore {
             let hop_auth = self.materialize_auth(hop.auth, None)?;
             touched_keychain_ids.extend(collect_keychain_ids_for_auth(&hop_auth));
             proxy_chain.push(SavedProxyHop {
+                saved_connection_id: hop.saved_connection_id,
                 totp_credential_id: hop.totp_credential_id,
                 host: non_empty(hop.host.trim(), "Proxy host")?.to_string(),
                 port: hop.port.max(1),

@@ -2281,6 +2281,7 @@ fn build_synced_proxy_chain(
                 preserve_local_auth_secret(&mut auth, existing_auth);
             }
             SavedProxyHop {
+                saved_connection_id: hop.saved_connection_id.clone(),
                 totp_credential_id: hop.totp_credential_id.clone(),
                 host: hop.host.clone(),
                 port: hop.port,
@@ -2401,6 +2402,7 @@ mod mosh_tests {
     fn mosh_snapshot_strips_device_local_credential_references() {
         let mut profile = password_profile(Some("local-keychain-entry"));
         profile.proxy_chain.push(SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.test".to_string(),
             port: 22,
@@ -2445,6 +2447,7 @@ mod mosh_tests {
         let mut store = ConnectionStore::load(&path).expect("store must load");
         let mut local = password_profile(Some("local-keychain-entry"));
         local.proxy_chain.push(SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.test".to_string(),
             port: 22,

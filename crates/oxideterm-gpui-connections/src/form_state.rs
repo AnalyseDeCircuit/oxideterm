@@ -535,7 +535,7 @@ impl NewConnectionProxyHop {
             login_credential_awaits_endpoint: false,
             totp_credential_id: hop.totp_credential_id.clone(),
             totp_picker_expanded: false,
-            saved_connection_id: String::new(),
+            saved_connection_id: hop.saved_connection_id.clone().unwrap_or_default(),
             persisted_proxy_hop_index: Some(persisted_proxy_hop_index),
             host: hop.host.clone(),
             port: hop.port.to_string(),
@@ -563,6 +563,17 @@ impl NewConnectionProxyHop {
             legacy_ssh_compatibility: hop.legacy_ssh_compatibility,
             ssh_algorithms: hop.ssh_algorithms.clone(),
         }
+    }
+
+    pub(crate) fn source_connection_id(&self) -> Option<String> {
+        let id = self.saved_connection_id.trim();
+        (!id.is_empty()).then(|| id.to_owned())
+    }
+
+    // A persisted hop owns its credentials independently of its display name source.
+    pub(crate) fn selected_auth_source(&self) -> Option<&str> {
+        (self.persisted_proxy_hop_index.is_none() && !self.saved_connection_id.is_empty())
+            .then_some(self.saved_connection_id.as_str())
     }
 
     pub fn complete(&self) -> bool {
@@ -1897,11 +1908,11 @@ impl NewConnectionForm {
             NewConnectionField::JumpHost
             | NewConnectionField::JumpPort
             | NewConnectionField::JumpUsername => {
-                if let Some(hop) = &mut self.jump_server_form
-                    && !hop.login_credential_awaits_endpoint
-                    && hop.shared_credential_id.is_some()
-                {
-                    hop.select_login_credential(None);
+                if let Some(hop) = &mut self.jump_server_form {
+                    hop.saved_connection_id.clear();
+                    if !hop.login_credential_awaits_endpoint && hop.shared_credential_id.is_some() {
+                        hop.select_login_credential(None);
+                    }
                 }
             }
             NewConnectionField::StandaloneSftpSecondaryHost

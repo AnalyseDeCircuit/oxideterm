@@ -685,7 +685,30 @@ impl WorkspaceApp {
         else {
             return false;
         };
-        sync_saved_connection_node_title_for_nodes(&mut self.ssh_nodes, saved_connection_id, &title)
+        sync_saved_connection_node_title_for_nodes(
+            &mut self.ssh_nodes,
+            saved_connection_id,
+            &title,
+            |id| {
+                let node = self.node_router.node_metadata(id)?;
+                // A route rename must not replace the titles of its intermediate hosts.
+                matches!(
+                    node.origin,
+                    oxideterm_ssh::NodeOrigin::ManualPreset {
+                        is_target: false,
+                        ..
+                    }
+                )
+                .then(|| {
+                    crate::workspace::saved_tree_node_title(
+                        &self.connection_store,
+                        &node.origin,
+                        &node.username,
+                        &node.host,
+                    )
+                })
+            },
+        )
     }
 
     pub(super) fn sync_saved_connection_x11_forwarding(&self, saved_connection_id: &str) -> bool {

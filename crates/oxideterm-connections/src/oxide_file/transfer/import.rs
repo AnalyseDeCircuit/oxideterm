@@ -1279,6 +1279,7 @@ fn import_proxy_hop(
     import_options: &OxideImportOptions,
 ) -> Result<SavedProxyHop, OxideFileError> {
     Ok(SavedProxyHop {
+        saved_connection_id: None,
         totp_credential_id: hop.totp_credential_id,
         host: hop.host,
         port: hop.port,

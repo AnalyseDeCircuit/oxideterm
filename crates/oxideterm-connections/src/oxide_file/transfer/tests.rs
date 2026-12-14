@@ -457,6 +457,7 @@ mod tests {
                 plaintext_passphrase: Some(SecretString::from("phrase")),
             },
             proxy_chain: vec![SavedProxyHop {
+                saved_connection_id: None,
                 totp_credential_id: None,
                 host: "jump.example.com".to_string(),
                 port: 22,
@@ -1533,6 +1534,7 @@ mod tests {
             secondary_endpoint: None,
         };
         request.proxy_chain.push(SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.test".to_string(),
             port: 22,

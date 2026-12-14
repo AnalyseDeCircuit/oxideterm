@@ -188,6 +188,7 @@ fn edit_properties_switch_from_agent_to_password_submits_new_password() {
 fn edit_properties_restores_proxy_metadata_and_can_remove_the_chain() {
     let mut saved_connection = saved_connection_fixture(SavedAuth::Agent);
     saved_connection.proxy_chain = vec![SavedProxyHop {
+        saved_connection_id: Some("jump-source".into()),
         totp_credential_id: None,
         host: "jump.example.com".to_string(),
         port: 2222,
@@ -210,6 +211,7 @@ fn edit_properties_restores_proxy_metadata_and_can_remove_the_chain() {
     assert_eq!(form.proxy_hops.len(), 1);
     let hop = &form.proxy_hops[0];
     assert_eq!(hop.persisted_proxy_hop_index, Some(0));
+    assert_eq!(hop.saved_connection_id, "jump-source");
     assert_eq!(hop.host, "jump.example.com");
     assert_eq!(hop.port, "2222");
     assert_eq!(hop.username, "ops");
@@ -223,6 +225,16 @@ fn edit_properties_restores_proxy_metadata_and_can_remove_the_chain() {
         Some("/tmp/proxy-forward.sock")
     );
     assert!(hop.legacy_ssh_compatibility);
+    let edited = save_request_from_form_with_existing_auth(
+        &mut form,
+        Some(saved_connection.id.clone()),
+        Some(&saved_connection.auth),
+    )
+    .unwrap();
+    assert_eq!(
+        edited.proxy_chain[0].saved_connection_id.as_deref(),
+        Some("jump-source")
+    );
     form.proxy_hops.clear();
 
     let request = save_request_from_form_with_existing_auth(

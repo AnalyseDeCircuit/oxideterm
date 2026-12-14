@@ -220,6 +220,7 @@ mod tests {
         };
         let mut second = request("second", binding.clone());
         second.proxy_chain.push(SavedProxyHop {
+            saved_connection_id: None,
             host: "jump.internal".into(),
             port: 22,
             username: "ops".into(),
@@ -951,6 +952,7 @@ mod tests {
             },
         );
         request.proxy_chain.push(SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.test".to_string(),
             port: 22,
@@ -1522,6 +1524,7 @@ mod tests {
             },
         );
         request.proxy_chain.push(SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.com".to_string(),
             port: 22,
@@ -2055,6 +2058,7 @@ mod tests {
         let mut store = load_empty_store("proxy-hop-password");
         let mut req = request("conn-1", SavedAuth::Agent);
         req.proxy_chain = vec![SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.com".to_string(),
             port: 2222,
@@ -2124,6 +2128,7 @@ mod tests {
 
         let mut destination = request("target-with-hop", SavedAuth::Agent);
         destination.proxy_chain.push(SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.com".to_string(),
             port: 22,
@@ -2224,6 +2229,7 @@ mod tests {
             },
         );
         req.proxy_chain = vec![SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.com".to_string(),
             port: 22,
@@ -3140,6 +3146,7 @@ mod tests {
         let mut store = load_empty_store("proxy-hop-passphrase-preserve");
         let mut req = request("conn-1", SavedAuth::Agent);
         req.proxy_chain = vec![SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.com".to_string(),
             port: 22,
@@ -3189,6 +3196,7 @@ mod tests {
 
         let mut update = request("conn-1", SavedAuth::Agent);
         update.proxy_chain = vec![SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: None,
             host: "jump.example.com".to_string(),
             port: 22,
@@ -4546,6 +4554,7 @@ mod tests {
             },
         );
         input.proxy_chain.push(SavedProxyHop {
+            saved_connection_id: None,
             host: "jump.example".into(),
             port: 22,
             username: "jump".into(),

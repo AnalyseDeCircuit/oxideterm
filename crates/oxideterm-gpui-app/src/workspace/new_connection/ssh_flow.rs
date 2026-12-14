@@ -37,19 +37,23 @@ fn sync_saved_connection_node_title_for_nodes(
     ssh_nodes: &mut HashMap<NodeId, WorkspaceSshNode>,
     saved_connection_id: &str,
     title: &str,
+    jump_title: impl Fn(&NodeId) -> Option<String>,
 ) -> bool {
     let title = ssh_connection_display_title(title);
     let mut changed = false;
-    for node in ssh_nodes.values_mut() {
-        if node.saved_connection_id.as_deref() != Some(saved_connection_id) {
+    for (id, node) in ssh_nodes {
+        let jump = jump_title(id);
+        let Some(next) = jump.as_ref().or_else(|| {
+            (node.saved_connection_id.as_deref() == Some(saved_connection_id)).then_some(&title)
+        }) else {
             continue;
-        }
-        if node.title == title {
+        };
+        if node.title == *next {
             continue;
         }
         // Only mirror saved display metadata. The live runtime config keeps
         // describing the already-created SSH node until the user reconnects.
-        node.title.clone_from(&title);
+        node.title.clone_from(next);
         changed = true;
     }
     changed
@@ -274,7 +278,8 @@ mod tests {
         assert!(sync_saved_connection_node_title_for_nodes(
             &mut nodes,
             "home",
-            "Renamed\tHome"
+            "Renamed\tHome",
+            |_| None,
         ));
 
         let home = nodes.get(&NodeId::new("node-home")).unwrap();

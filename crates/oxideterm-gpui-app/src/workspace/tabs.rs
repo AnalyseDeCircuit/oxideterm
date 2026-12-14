@@ -16,6 +16,7 @@ pub(super) mod split_drop;
 mod state;
 
 pub(in crate::workspace) use affinity::{TabAffinity, TabScope};
+pub(in crate::workspace) use create::{prepare_saved_proxy_reuse, saved_connection_proxy_route};
 pub(in crate::workspace) use helpers::effective_shortcut_label;
 
 pub(in crate::workspace) use entity::{

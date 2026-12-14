@@ -283,6 +283,8 @@ fn save_profile(
                             && existing_hop.username == hop.username.trim()
                     });
                     Ok(SavedProxyHop {
+                        saved_connection_id: matching_hop
+                            .and_then(|hop| hop.saved_connection_id.clone()),
                         totp_credential_id: matching_hop
                             .and_then(|hop| hop.totp_credential_id.clone()),
                         host: hop.host.clone(),
@@ -617,6 +619,7 @@ fn saved_proxy_chain(
                     && existing_hop.username == hop.username.trim()
             });
             Ok(SavedProxyHop {
+                saved_connection_id: matching_hop.and_then(|hop| hop.saved_connection_id.clone()),
                 totp_credential_id: matching_hop.and_then(|hop| hop.totp_credential_id.clone()),
                 host: hop.host.clone(),
                 port: hop.port,

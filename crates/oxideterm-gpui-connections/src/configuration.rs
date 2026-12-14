@@ -642,6 +642,7 @@ fn connection_draft_from_form_with_proxy_hop_prefix(
 
 fn proxy_hop_draft_from_form(hop: &mut NewConnectionProxyHop) -> ProxyHopDraft {
     ProxyHopDraft {
+        saved_connection_id: hop.source_connection_id(),
         totp_credential_id: hop.totp_credential_id.clone(),
         host: hop.host.clone(),
         port: hop.port.clone(),

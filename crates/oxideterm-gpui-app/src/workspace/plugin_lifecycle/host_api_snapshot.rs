@@ -532,6 +532,7 @@ mod tests {
             gssapi_server_identity: None,
             gssapi_delegate_credentials: false,
             proxy_chain: vec![ProxyHopInfo {
+                saved_connection_id: None,
                 totp_credential_id: None,
                 empty_password: false,
                 host: "jump.example.test".to_string(),

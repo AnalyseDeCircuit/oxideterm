@@ -485,6 +485,7 @@ fn proxy_chain_metadata(config: &SshConfig) -> Vec<SavedProxyHop> {
         .iter()
         .flatten()
         .map(|hop| SavedProxyHop {
+            saved_connection_id: None,
             totp_credential_id: hop
                 .totp
                 .as_ref()

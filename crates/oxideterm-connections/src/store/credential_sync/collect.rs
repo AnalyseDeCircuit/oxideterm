@@ -238,11 +238,7 @@ impl ConnectionStore {
                     ));
                 }
                 if let SavedUpstreamProxyPolicy::Custom { proxy } = &endpoint.upstream_proxy {
-                    bindings.extend(proxy_binding(
-                        owner.clone(),
-                        CredentialSlot::SecondaryProxy,
-                        proxy,
-                    ));
+                    bindings.extend(proxy_binding(owner, CredentialSlot::SecondaryProxy, proxy));
                 }
             }
         }

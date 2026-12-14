@@ -379,7 +379,8 @@ pub fn saved_proxy_hop_auth_from_store(
         .iter()
         .filter(|hop| hop.complete())
         .map(|hop| {
-            if hop.saved_connection_id.is_empty()
+            let source = hop.selected_auth_source();
+            if source.is_none()
                 && let Some(credential_id) = &hop.shared_credential_id
             {
                 let shared = SavedAuth::Shared {
@@ -399,11 +400,14 @@ pub fn saved_proxy_hop_auth_from_store(
                     .map(Some)
                     .ok_or_else(|| missing_credentials_message.to_owned());
             }
-            if hop.saved_connection_id.is_empty() || hop.has_explicit_secret_draft() {
+            let Some(source) = source else {
+                return Ok(None);
+            };
+            if hop.has_explicit_secret_draft() {
                 return Ok(None);
             }
             let saved_connection = connection_store
-                .get(&hop.saved_connection_id)
+                .get(source)
                 .ok_or_else(|| missing_credentials_message.to_string())?;
             if !hop.matches_saved_connection(saved_connection) {
                 return Err(missing_credentials_message.to_string());

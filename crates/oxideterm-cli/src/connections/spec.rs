@@ -402,6 +402,7 @@ fn saved_proxy_hop_from_spec(
     json: bool,
 ) -> CliResult<SavedProxyHop> {
     Ok(SavedProxyHop {
+        saved_connection_id: None,
         totp_credential_id: spec
             .totp_credential
             .as_deref()

@@ -96,7 +96,7 @@ pub fn export_connections_to_ssh_config(
             .map(sanitize_comment)
             .filter(|value| !value.is_empty());
         if group_label != current_group {
-            current_group = group_label.clone();
+            current_group = group_label;
             if let Some(group) = &current_group {
                 let _ = write!(content, "\n# Group: {group}\n");
             }
@@ -607,6 +607,7 @@ mod tests {
         );
         key_conn.proxy_chain = vec![
             SavedProxyHop {
+                saved_connection_id: None,
                 totp_credential_id: Some("totp-hop".to_string()),
                 host: "bastion.example.com".to_string(),
                 port: 22,
@@ -619,6 +620,7 @@ mod tests {
                 ssh_algorithms: SshAlgorithmPreferences::default(),
             },
             SavedProxyHop {
+                saved_connection_id: None,
                 totp_credential_id: None,
                 host: "inner.example.com".to_string(),
                 port: 2200,
