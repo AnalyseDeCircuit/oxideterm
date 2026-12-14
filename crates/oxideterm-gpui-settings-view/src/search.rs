@@ -622,7 +622,14 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             ConnectionsSettingsPage::General,
             SettingsSectionId::ConnectionsReconnect,
             "settings_view.reconnect.title",
-            &["settings_view.reconnect.description"],
+            &[
+                "settings_view.reconnect.description",
+                "settings_view.reconnect.enabled",
+                "settings_view.reconnect.strategy",
+                "settings_view.reconnect.max_attempts",
+                "settings_view.reconnect.base_delay",
+                "settings_view.reconnect.max_delay",
+            ],
         ),
         settings_search_entry(
             SettingsTab::Discovery,

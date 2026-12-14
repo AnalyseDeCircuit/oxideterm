@@ -17,9 +17,6 @@ use crate::{
     terminal_semantic_scheme_label,
 };
 
-const SETTINGS_RECONNECT_FIELD_BASIS: f32 = 240.0;
-const SETTINGS_RECONNECT_HINT_LINE_HEIGHT: f32 = 16.0;
-
 #[derive(Clone)]
 pub enum LocalTerminalRequest {
     BrowseShell(String),
@@ -393,66 +390,49 @@ impl LocalTerminalPage<'_> {
         let reconnect_enabled = settings.reconnect.enabled;
         // Keep reconnect controls in one virtual-list item so the shared card
         // surface cannot be split by list spacing or independent measurement.
-        let strategy = div()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.metrics.settings_card_gap))
-            .opacity(if reconnect_enabled { 1.0 } else { 0.4 })
-            .child(
-                self.card_subsection_header(self.i18n.t("settings_view.reconnect.strategy"), None),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap(px(32.0))
-                    .child(self.reconnect_select_field(
-                        "settings_view.reconnect.max_attempts",
-                        "settings_view.reconnect.max_attempts_hint",
-                        SettingsSelect::ReconnectMaxAttempts,
-                        reconnect_attempt_label(settings.reconnect.max_attempts),
-                        reconnect_enabled,
-                        cx,
-                    ))
-                    .child(self.reconnect_select_field(
-                        "settings_view.reconnect.base_delay",
-                        "settings_view.reconnect.base_delay_hint",
-                        SettingsSelect::ReconnectBaseDelay,
-                        reconnect_delay_label(settings.reconnect.base_delay_ms),
-                        reconnect_enabled,
-                        cx,
-                    ))
-                    .child(self.reconnect_select_field(
-                        "settings_view.reconnect.max_delay",
-                        "settings_view.reconnect.max_delay_hint",
-                        SettingsSelect::ReconnectMaxDelay,
-                        reconnect_delay_label(settings.reconnect.max_delay_ms),
-                        reconnect_enabled,
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .pt(px(4.0))
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(self.i18n.t("settings_view.reconnect.formula_hint")),
-            )
-            .into_any_element();
+        let mut content = self.separated_settings_rows(vec![
+            self.reconnect_enabled_row(reconnect_enabled, cx),
+            self.reconnect_select_row(
+                "settings_view.reconnect.max_attempts",
+                "settings_view.reconnect.max_attempts_hint",
+                SettingsSelect::ReconnectMaxAttempts,
+                reconnect_attempt_label(settings.reconnect.max_attempts),
+                reconnect_enabled,
+                cx,
+            ),
+            self.reconnect_select_row(
+                "settings_view.reconnect.base_delay",
+                "settings_view.reconnect.base_delay_hint",
+                SettingsSelect::ReconnectBaseDelay,
+                reconnect_delay_label(settings.reconnect.base_delay_ms),
+                reconnect_enabled,
+                cx,
+            ),
+            self.reconnect_select_row(
+                "settings_view.reconnect.max_delay",
+                "settings_view.reconnect.max_delay_hint",
+                SettingsSelect::ReconnectMaxDelay,
+                reconnect_delay_label(settings.reconnect.max_delay_ms),
+                reconnect_enabled,
+                cx,
+            ),
+        ]);
+        content.push(
+            div()
+                .w_full()
+                .min_w_0()
+                .opacity(if reconnect_enabled { 1.0 } else { 0.45 })
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .line_height(px(18.0))
+                .text_color(rgb(self.tokens.ui.text_muted))
+                .child(self.i18n.t("settings_view.reconnect.formula_hint"))
+                .into_any_element(),
+        );
 
         self.settings_card(
             "settings_view.reconnect.title",
             "settings_view.reconnect.description",
-            vec![
-                self.reconnect_enabled_row(reconnect_enabled, cx),
-                self.card_separator(),
-                strategy,
-            ],
+            content,
         )
     }
 
@@ -466,7 +446,7 @@ impl LocalTerminalPage<'_> {
         )
     }
 
-    pub fn reconnect_select_field(
+    fn reconnect_select_row(
         &self,
         label_key: &str,
         hint_key: &str,
@@ -475,44 +455,27 @@ impl LocalTerminalPage<'_> {
         enabled: bool,
         cx: &App,
     ) -> AnyElement {
-        let control = self.settings_select_control(select_id, value, !enabled, None, cx);
-
-        div()
-            .min_w_0()
-            .max_w_full()
-            .flex_1()
-            .flex_basis(px(SETTINGS_RECONNECT_FIELD_BASIS))
-            .grid()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .grid()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(self.tokens.ui.text))
-                            .child(self.i18n.t(label_key)),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .whitespace_normal()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .line_height(px(SETTINGS_RECONNECT_HINT_LINE_HEIGHT))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(self.i18n.t(hint_key)),
-                    ),
-            )
-            .child(control)
-            .when(!enabled, |field| {
-                field.on_mouse_down(MouseButton::Left, |_event, _window, cx| {
+        let control = self.settings_select_control(
+            select_id,
+            value,
+            !enabled,
+            Some(self.tokens.metrics.settings_select_width),
+            cx,
+        );
+        let row = self.setting_row(label_key, hint_key, control, cx);
+        if enabled {
+            row
+        } else {
+            div()
+                .w_full()
+                .min_w_0()
+                .opacity(0.45)
+                .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
                     cx.stop_propagation();
                 })
-            })
-            .into_any_element()
+                .child(row)
+                .into_any_element()
+        }
     }
 }
 

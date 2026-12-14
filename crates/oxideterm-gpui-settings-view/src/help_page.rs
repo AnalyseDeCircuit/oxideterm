@@ -255,6 +255,7 @@ impl HelpPresentation<'_> {
     }
 
     fn tech_badges(&self, stack: &[(&'static str, u32)]) -> AnyElement {
+        let mono_font = settings_mono_font_family(self.settings);
         let mut badges = div().flex().flex_row().flex_wrap().gap(px(8.0));
         for &(label, color) in stack {
             badges = badges.child(
@@ -265,6 +266,7 @@ impl HelpPresentation<'_> {
                     .bg(rgba((color << 8) | 0x26))
                     .px(px(10.0))
                     .py(px(4.0))
+                    .font_family(mono_font.clone())
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(color))
@@ -378,12 +380,10 @@ impl HelpPresentation<'_> {
         if self.community_expanded {
             container = container.child(
                 div()
-                    .ml(px(12.0))
-                    .rounded(px(self.tokens.radii.md))
-                    .border_1()
-                    .border_color(rgba((self.tokens.ui.border << 8) | 0x80))
-                    .bg(rgba((self.tokens.ui.bg_elevated << 8) | 0x99))
-                    .p(px(4.0))
+                    .ml(px(20.0))
+                    .pl(px(12.0))
+                    .border_l_1()
+                    .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -510,7 +510,7 @@ impl HelpPresentation<'_> {
             .w_full()
             .flex()
             .flex_wrap()
-            .gap(px(12.0))
+            .gap(px(24.0))
             .child(usage_group)
             .child(privacy_group)
             .into_any_element();
@@ -526,14 +526,9 @@ impl HelpPresentation<'_> {
         let mut group = div()
             .flex_1()
             .min_w(px(300.0))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgba((self.tokens.ui.border << 8) | 0x4d))
-            .bg(rgba((self.tokens.ui.bg_elevated << 8) | 0x4d))
-            .p(px(14.0))
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(14.0))
             .child(
                 div()
                     .pb(px(8.0))
