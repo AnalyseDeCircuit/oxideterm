@@ -532,11 +532,38 @@ impl ConnectionStore {
         audit_result
     }
 
+    pub fn set_connection_managed_ssh_key(
+        &mut self,
+        connection_id: &str,
+        managed_key_id: &str,
+    ) -> Result<SavedConnection> {
+        // Keep key validation and the audited auth replacement on the same store revision.
+        let gate = self.revision.gate.clone();
+        let generation = gate.lock();
+        self.refresh_for_write(generation.get())?;
+        self.managed_ssh_key_metadata(managed_key_id)?;
+        let auth = SavedAuth::ManagedKey {
+            key_id: managed_key_id.to_owned(),
+            passphrase_keychain_id: None,
+            plaintext_passphrase: None,
+        };
+        if !self.set_connection_auth_locked(connection_id, auth)? {
+            bail!("Saved connection not found");
+        }
+        self.get(connection_id)
+            .cloned()
+            .context("Saved connection not found")
+    }
+
     /// Replaces only the chosen authentication policy after its credentials have been confirmed.
     pub fn set_connection_auth(&mut self, id: &str, auth: SavedAuth) -> Result<bool> {
         let gate = self.revision.gate.clone();
         let generation = gate.lock();
         self.refresh_for_write(generation.get())?;
+        self.set_connection_auth_locked(id, auth)
+    }
+
+    fn set_connection_auth_locked(&mut self, id: &str, auth: SavedAuth) -> Result<bool> {
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::Configuration,
             "credential_set",
@@ -4280,6 +4307,45 @@ impl ConnectionStore {
             bail!("Invalid global upstream proxy keychain id");
         }
         self.keychain.get(keychain_id)
+    }
+
+    pub fn generate_managed_ssh_key(
+        &mut self,
+        request: GenerateManagedSshKeyRequest,
+    ) -> Result<ManagedSshKeyInfo> {
+        let material = generate_openssh_keypair(
+            request.algorithm,
+            request.comment.as_deref(),
+            request.passphrase.as_ref(),
+        )?;
+        self.create_generated_managed_ssh_key(
+            material.private_key,
+            request.name,
+            request.passphrase,
+        )
+    }
+
+    pub fn create_generated_managed_ssh_key(
+        &mut self,
+        private_key: SecretString,
+        name: Option<String>,
+        passphrase: Option<SecretString>,
+    ) -> Result<ManagedSshKeyInfo> {
+        let audit = oxideterm_audit::AuditOperation::begin(
+            oxideterm_audit::AuditCategory::Configuration,
+            "key_generate",
+            None,
+            None,
+        );
+        let result = self.create_managed_ssh_key(
+            private_key,
+            name,
+            passphrase.filter(|value| !value.is_empty()),
+            ManagedSshKeyOrigin::Generated,
+            "Generated SSH Key",
+        );
+        audit.result(&result);
+        result
     }
 
     pub fn create_managed_ssh_key_from_text(

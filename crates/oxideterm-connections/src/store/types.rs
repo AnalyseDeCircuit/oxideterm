@@ -3273,6 +3273,31 @@ pub enum ManagedSshKeyOrigin {
     ImportedFile,
     PastedText,
     OxideImport,
+    Generated,
+}
+
+#[derive(Copy, Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SshKeyGenerationAlgorithm {
+    #[default]
+    Ed25519,
+    EcdsaP256,
+    Rsa4096,
+}
+
+pub struct GenerateManagedSshKeyRequest {
+    pub name: Option<String>,
+    pub algorithm: SshKeyGenerationAlgorithm,
+    pub comment: Option<String>,
+    pub passphrase: Option<SecretString>,
+}
+
+pub struct GeneratedSshKeyMaterial {
+    pub private_key: SecretString,
+    pub public_key: String,
+    pub fingerprint: String,
+    pub algorithm: SshKeyGenerationAlgorithm,
+    pub requires_passphrase: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

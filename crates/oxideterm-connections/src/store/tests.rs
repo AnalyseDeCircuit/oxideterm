@@ -4381,6 +4381,119 @@ mod tests {
     }
 
     #[test]
+    fn generated_openssh_keys_preserve_algorithm_size_comment_and_public_identity() {
+        use SshKeyGenerationAlgorithm::{EcdsaP256, Ed25519, Rsa4096};
+        use russh::keys::ssh_key::EcdsaCurve;
+
+        for (algorithm, expected) in [
+            (Ed25519, Algorithm::Ed25519),
+            (
+                EcdsaP256,
+                Algorithm::Ecdsa {
+                    curve: EcdsaCurve::NistP256,
+                },
+            ),
+            (Rsa4096, Algorithm::Rsa { hash: None }),
+        ] {
+            let material = generate_openssh_keypair(
+                algorithm,
+                Some("  laptop user  "),
+                Some(&SecretString::default()),
+            )
+            .unwrap();
+            assert!(!material.requires_passphrase);
+            let key = PrivateKey::from_openssh(material.private_key.expose_secret()).unwrap();
+            assert!(!key.is_encrypted());
+            assert_eq!(key.algorithm(), expected);
+            if algorithm == Rsa4096 {
+                assert_eq!(key.public_key().key_data().rsa().unwrap().key_size(), 4096);
+            }
+            assert_eq!(key.comment().as_str().unwrap(), "laptop user");
+            assert_eq!(material.public_key, key.public_key().to_openssh().unwrap());
+            assert_eq!(
+                material.fingerprint,
+                key.public_key().fingerprint(HashAlg::Sha256).to_string()
+            );
+        }
+        for comment in ["name\r", "\nname", "name\nsecond", "name\0other", "a\tb"] {
+            assert!(generate_openssh_keypair(Ed25519, Some(comment), None).is_err());
+        }
+    }
+
+    #[test]
+    fn generated_encrypted_key_requires_the_exact_untrimmed_passphrase() {
+        let password = SecretString::from(" test password ");
+        let material = generate_openssh_keypair(
+            SshKeyGenerationAlgorithm::Ed25519,
+            Some("   "),
+            Some(&password),
+        )
+        .unwrap();
+        let encrypted = PrivateKey::from_openssh(material.private_key.expose_secret()).unwrap();
+        assert!(material.requires_passphrase && encrypted.is_encrypted());
+        assert!(encrypted.decrypt(password.expose_secret().trim()).is_err());
+        let key = encrypted.decrypt(password.expose_secret()).unwrap();
+        assert_eq!(key.comment().as_str().unwrap(), "");
+        assert_eq!(material.public_key, key.public_key().to_openssh().unwrap());
+    }
+
+    #[test]
+    fn generated_key_binding_persists_origin_and_retires_the_replaced_password() {
+        let mut store = load_empty_store("generated-key-binding");
+        let info = store
+            .generate_managed_ssh_key(GenerateManagedSshKeyRequest {
+                name: None,
+                algorithm: SshKeyGenerationAlgorithm::Ed25519,
+                comment: Some("deploy user".into()),
+                passphrase: Some(SecretString::default()),
+            })
+            .unwrap();
+        assert!(!info.requires_passphrase);
+        assert_eq!(info.name, "Generated SSH Key");
+        store
+            .upsert(request(
+                "conn-1",
+                SavedAuth::Password {
+                    empty_password: false,
+                    keychain_id: None,
+                    plaintext_password: Some("replaced-password".into()),
+                },
+            ))
+            .unwrap();
+        let old = store.get("conn-1").unwrap().auth.clone();
+        assert!(
+            store
+                .set_connection_managed_ssh_key("conn-1", "missing")
+                .is_err()
+        );
+        assert!(
+            store
+                .set_connection_managed_ssh_key("missing", &info.id)
+                .is_err()
+        );
+        assert_eq!(
+            store.get_connection_password("conn-1").unwrap(),
+            "replaced-password"
+        );
+        let saved = store
+            .set_connection_managed_ssh_key("conn-1", &info.id)
+            .unwrap();
+        assert_eq!(saved.auth.managed_key_id(), Some(info.id.as_str()));
+        assert_eq!(store.get_saved_auth_password_optional(&old).unwrap(), None);
+        let json: serde_json::Value =
+            serde_json::from_slice(&fs::read(store.path()).unwrap()).unwrap();
+        assert_eq!(json["managed_ssh_keys"][0]["origin"], "generated");
+        let restored = ConnectionStore::load_read_only(store.path()).unwrap();
+        let metadata = restored.managed_ssh_key_metadata(&info.id).unwrap();
+        assert_eq!(metadata.origin, ManagedSshKeyOrigin::Generated);
+        assert!(metadata.public_key.ends_with(" deploy user"));
+        assert_eq!(
+            restored.get("conn-1").unwrap().auth.managed_key_id(),
+            Some(info.id.as_str())
+        );
+    }
+
+    #[test]
     fn managed_key_create_stores_secret_and_returns_metadata_only() {
         let mut store = load_empty_store("managed-key-create");
         let private_key = generated_private_key_text(None);

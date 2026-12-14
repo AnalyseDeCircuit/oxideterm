@@ -615,6 +615,23 @@ impl NodeRouter {
             .ok_or_else(|| RouteError::NotConnected(connection_id.into()))
     }
 
+    pub async fn deploy_public_key(
+        &self,
+        node_id: &NodeId,
+        public_key_openssh: &str,
+    ) -> Result<crate::AuthorizedKeyDeployResult, crate::AuthorizedKeyDeployError> {
+        let key = crate::parse_and_normalize_public_key(public_key_openssh)?;
+        let routed = self.acquire_sftp(node_id).await?;
+        // Keep the lease and session lock across the entire read-modify-write.
+        let sftp = routed.lock().await;
+        // `resolve_path("~")` always canonicalizes the SFTP server's login home
+        // even if the shared file manager has navigated `cwd` elsewhere.
+        let home = sftp.canonicalize("~").await?;
+        let paths =
+            crate::resolve_authorized_keys_paths(&home, self.node_remote_env(node_id).as_ref());
+        crate::authorized_keys::deploy(&sftp, paths, key).await
+    }
+
     pub async fn acquire_sftp(&self, node_id: &NodeId) -> Result<RoutedSftpSession, RouteError> {
         let resolved = self
             .resolve_connection_wait(node_id, Duration::from_secs(15))

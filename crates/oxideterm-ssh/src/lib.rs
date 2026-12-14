@@ -10,6 +10,7 @@
 
 mod agent_endpoint;
 mod algorithms;
+mod authorized_keys;
 mod capability;
 mod config;
 mod connection_registry;
@@ -30,6 +31,12 @@ pub use agent_endpoint::ssh_agent_available;
 pub use algorithms::{
     SshAlgorithmCategory, SshAlgorithmPreferenceError, guomi_algorithm_preferences,
     preferred_algorithms, visible_algorithm_names,
+};
+pub use authorized_keys::{
+    AuthorizedKeyDeployError, AuthorizedKeyDeployResult, AuthorizedKeyDeployStatus,
+    MergeAuthorizedKeysOutcome, NormalizedPublicKey, RemoteAuthorizedKeysPlatform,
+    ResolvedAuthorizedKeysPaths, merge_authorized_keys_content, parse_and_normalize_public_key,
+    resolve_authorized_keys_paths,
 };
 pub use capability::{
     SshAlgorithmOffer, SshCapabilityLayer, SshCapabilityLimitation, SshCapabilityReport,

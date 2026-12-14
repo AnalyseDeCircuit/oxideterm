@@ -70,6 +70,7 @@ pub use store::{
     DEFAULT_SSH_KEEP_ALIVE_INTERVAL_SECONDS, DEFAULT_X11_UNTRUSTED_TIMEOUT_SECONDS,
     DeletedConnectionTombstone, EtIpFamily, EtProfilesSyncSnapshot, FtpProfile,
     FtpProfilesSyncSnapshot, FtpSecurity, GLOBAL_UPSTREAM_PROXY_PASSWORD_KEYCHAIN_ID,
+    GenerateManagedSshKeyRequest, GeneratedSshKeyMaterial,
     LOCAL_SHELL_PRIVILEGE_CONNECTION_ID, LocalSyncMetadata, LocalTerminalProfile,
     ManagedSshKeyInfo, ManagedSshKeyOrigin, ManagedSshKeySyncRecord, ManagedSshKeyUsage,
     MoshIpFamily, MoshPredictionMode, MoshProfile, MoshProfilesSyncSnapshot, MoshUdpPortSelection,
@@ -88,10 +89,12 @@ pub use store::{
     SavedUpstreamProxyAuth, SavedUpstreamProxyConfig, SavedUpstreamProxyPolicy,
     SavedUpstreamProxyProtocol, SerialDisplayMode, SerialFlowControl, SerialLineEnding,
     SerialParity, SerialProfile, SerialProfilesSyncSnapshot, SerialSendMode,
-    SshAlgorithmPreferences, SshChannelStrategy, StandaloneSftpEndpoint, StandaloneSftpProfile,
+    SshAlgorithmPreferences, SshChannelStrategy, SshKeyGenerationAlgorithm,
+    StandaloneSftpEndpoint, StandaloneSftpProfile,
     StandaloneSftpProfilesSyncSnapshot, StandaloneSftpTransferMode, TelnetProfile,
     TelnetProfilesSyncSnapshot, default_telnet_upstream_proxy, is_profile_credential,
-    privilege_host_pattern_matches, privilege_host_scope_matches, validate_group_name,
+    generate_openssh_keypair, privilege_host_pattern_matches, privilege_host_scope_matches,
+    validate_group_name,
 };
 pub use store::{SSH_COMMON_PRIVILEGE_SCOPE_ID, TotpBinding, TotpResolver};
 pub use store::{
