@@ -350,7 +350,21 @@ impl WorkspaceApp {
                     .right
                     .contains(&Some(gpui::WindowButton::Close))
                     || button_layout.left.iter().all(Option::is_none)));
-        let actions_width = action_button_width * 3.0;
+        // Align the outermost utility icon's center with the activity rail directly below it.
+        let rail_edge_inset =
+            (self.tokens.metrics.activity_bar_width - action_button_width).max(0.0) / 2.0;
+        let actions_leading_inset = if actions_on_left && left_controls_width == 0.0 {
+            rail_edge_inset
+        } else {
+            0.0
+        };
+        let actions_trailing_inset = if !actions_on_left && right_controls_width == 0.0 {
+            rail_edge_inset
+        } else {
+            0.0
+        };
+        let actions_width =
+            action_button_width * 3.0 + actions_leading_inset + actions_trailing_inset;
         let left_min_width =
             left_controls_width + if actions_on_left { actions_width } else { 0.0 };
         let right_min_width = right_controls_width
@@ -419,6 +433,12 @@ impl WorkspaceApp {
             .flex_none()
             .flex()
             .items_center()
+            .when(actions_leading_inset > 0.0, |row| {
+                row.pl(px(actions_leading_inset))
+            })
+            .when(actions_trailing_inset > 0.0, |row| {
+                row.pr(px(actions_trailing_inset))
+            })
             .child(
                 div()
                     .id("titlebar-command-palette-button")
