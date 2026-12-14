@@ -214,8 +214,11 @@ rustPlatform.buildRustPackage {
         "x-scheme-handler/ssh"
         "x-scheme-handler/telnet"
         "x-scheme-handler/mosh"
+        "x-scheme-handler/et"
         "x-scheme-handler/rdp"
         "x-scheme-handler/vnc"
+        "x-scheme-handler/spice"
+        "x-scheme-handler/jms"
       ];
       startupWMClass = "OxideTerm";
     })

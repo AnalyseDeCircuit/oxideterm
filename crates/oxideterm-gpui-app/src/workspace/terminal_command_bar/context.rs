@@ -472,7 +472,7 @@ impl WorkspaceApp {
                 ));
             }
             Some(CurrentDirectoryScope::SshNode(node_id)) => {
-                let target_node = NodeId::new(node_id.clone());
+                let target_node = NodeId::new(node_id);
                 if self.node_allows_sftp(&target_node) {
                     trailing.push(self.render_terminal_cwd_context_action(
                         LucideIcon::Cloud,

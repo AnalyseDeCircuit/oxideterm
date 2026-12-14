@@ -369,7 +369,7 @@ impl WorkspaceApp {
         let tab_title = format!("SFTP · {title}");
         let (mut terminal, handle) = TerminalSession::new_in_process(
             TerminalSessionKind::SftpConsole,
-            tab_title.clone(),
+            tab_title,
             SFTP_CONSOLE_DEFAULT_COLS,
             SFTP_CONSOLE_DEFAULT_ROWS,
             scrollback,

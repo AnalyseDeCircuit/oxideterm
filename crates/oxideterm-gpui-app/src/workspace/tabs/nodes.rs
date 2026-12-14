@@ -440,7 +440,7 @@ impl WorkspaceApp {
                             continue;
                         }
                         runtime_entity::ReconnectFailureAction::FinishReconnect => {
-                            self.finish_reconnect_job(&node_id, Err(error.clone()), cx);
+                            self.finish_reconnect_job(&node_id, Err(error), cx);
                         }
                         runtime_entity::ReconnectFailureAction::InitialConnect => {
                             if let Some(origin) = self.node_router.runtime_store().discovery_origin(&node_id) {

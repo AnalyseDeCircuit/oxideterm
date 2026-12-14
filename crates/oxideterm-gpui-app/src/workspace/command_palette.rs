@@ -1472,7 +1472,7 @@ impl WorkspaceApp {
                         } else {
                             raw_subtitle
                         };
-                        let mut detail = subtitle.clone();
+                        let mut detail = subtitle;
                         if let SessionManagerDisplayItem::RemoteDesktop(profile) = &item {
                             detail = format!(
                                 "{} · {detail}",
