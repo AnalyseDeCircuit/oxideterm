@@ -282,6 +282,9 @@ impl WorkspaceApp {
             CanvasWindowRequest::OpenIde(node_id) => {
                 self.open_ide_folder_picker_tab(node_id, window, cx)
             }
+            CanvasWindowRequest::DeployPublicKey(node_id) => {
+                self.open_deploy_public_key_dialog(node_id, cx);
+            }
             CanvasWindowRequest::FocusNonSsh(id) => self.focus_non_ssh_canvas_node(&id, window, cx),
             CanvasWindowRequest::DisconnectSsh(node_id) => {
                 self.request_disconnect_ssh_node(&node_id, window, cx)

@@ -206,7 +206,8 @@
     "cmd_open_telnet_terminal": "Open Telnet Terminal",
     "cmd_open_rdp_preview": "Open RDP Preview",
     "cmd_open_vnc_preview": "Open VNC Preview",
-    "cmd_privacy_mode": "Toggle Privacy Mode"
+    "cmd_privacy_mode": "Toggle Privacy Mode",
+    "cmd_deploy_public_key": "Deploy SSH Public Key to Active Host"
   },
   "shortcuts_modal": {
     "title": "Keyboard Shortcuts",
@@ -265,7 +266,8 @@
       "close_hint": "Click outside to close",
       "open_forwards": "Open Forwards",
       "open_ide": "Open IDE",
-      "disconnect": "Disconnect"
+      "disconnect": "Disconnect",
+      "deploy_public_key": "Deploy Public Key"
     },
     "controls": {
       "instructions": "Scroll to zoom · Drag to pan · Double-click node for menu"

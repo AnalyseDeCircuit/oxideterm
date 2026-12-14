@@ -663,6 +663,16 @@
         "title": "Paste managed SSH key",
         "description": "Collez une clé privée OpenSSH. Les sauts de ligne sont conservés pour la validation.",
         "private_key": "Private key"
+      },
+      "generate": {
+        "title": "Générer une clé SSH gérée",
+        "description": "Crée une nouvelle paire de clés SSH directement dans le coffre géré d'OxideTerm sans modifier ~/.ssh.",
+        "algorithm": "Algorithme de clé",
+        "name_placeholder": "ex. Production Ed25519",
+        "comment": "Commentaire (facultatif)",
+        "comment_placeholder": "ex. user@workstation",
+        "confirm": "Générer",
+        "generating": "Génération..."
       }
     },
     "settings": {
@@ -833,6 +843,20 @@
       "use_global": "Utiliser global",
       "direct": "Connexion directe",
       "custom": "Personnalisé"
+    },
+    "deploy_key": {
+      "title": "Déployer une clé publique SSH",
+      "select_key": "Clé SSH gérée",
+      "generate_inline": "Générer une nouvelle clé",
+      "empty_keys": "Aucune clé gérée pour l'instant. Générez-en une ci-dessus pour la déployer immédiatement.",
+      "confirm": "Déployer la clé publique",
+      "deploying": "Déploiement...",
+      "deployed": "Clé publique déployée sur l'hôte distant.",
+      "already_present": "Cette clé publique est déjà autorisée sur cet hôte.",
+      "remote_path": "Fichier authorized_keys : {{path}}",
+      "windows_admin_caveat": "Windows OpenSSH : les comptes administrateurs utilisent C:\\ProgramData\\ssh\\administrators_authorized_keys avec des ACL restreintes au lieu du dossier .ssh du profil utilisateur.",
+      "switch_auth": "Basculer la connexion enregistrée vers cette clé",
+      "switched_auth": "La connexion enregistrée utilise désormais cette clé gérée."
     }
   },
   "export": {

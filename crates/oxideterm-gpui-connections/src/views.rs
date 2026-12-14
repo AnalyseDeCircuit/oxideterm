@@ -40,6 +40,10 @@ pub mod algorithms;
 #[cfg(not(target_family = "wasm"))]
 mod authentication;
 #[cfg(not(target_family = "wasm"))]
+mod deploy_key_dialog;
+#[cfg(not(target_family = "wasm"))]
+pub use deploy_key_dialog::{DeployPublicKeyDialog, DeployPublicKeyDialogTarget};
+#[cfg(not(target_family = "wasm"))]
 mod delivery;
 #[cfg(not(target_family = "wasm"))]
 pub use delivery::{SftpConnected, SftpConnectedEndpoint};

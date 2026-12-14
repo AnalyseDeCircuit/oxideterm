@@ -206,7 +206,8 @@
     "cmd_open_telnet_terminal": "Telnet ターミナルを開く",
     "cmd_open_rdp_preview": "RDP プレビューを開く",
     "cmd_open_vnc_preview": "VNC プレビューを開く",
-    "cmd_privacy_mode": "プライバシーモード切替"
+    "cmd_privacy_mode": "プライバシーモード切替",
+    "cmd_deploy_public_key": "アクティブホストへ SSH 公開鍵を配備"
   },
   "common": {
     "enabled": "有効",
@@ -258,7 +259,8 @@
       "close_hint": "外側をクリックして閉じる",
       "open_forwards": "ポートフォワードを開く",
       "open_ide": "リモート IDE を開く",
-      "disconnect": "切断"
+      "disconnect": "切断",
+      "deploy_public_key": "公開鍵を配備"
     },
     "controls": {
       "instructions": "スクロールでズーム · ドラッグでパン · ノードをダブルクリックでメニュー"

@@ -663,6 +663,16 @@
         "title": "Paste managed SSH key",
         "description": "OpenSSH 개인 키를 붙여넣습니다. 검증을 위해 줄바꿈은 유지됩니다.",
         "private_key": "Private key"
+      },
+      "generate": {
+        "title": "관리 SSH 키 생성",
+        "description": "로컬 ~/.ssh를 수정하지 않고 OxideTerm 관리 키 저장소에 새 SSH 키 쌍을 생성합니다.",
+        "algorithm": "키 알고리즘",
+        "name_placeholder": "예: 운영 서버 Ed25519",
+        "comment": "주석(선택)",
+        "comment_placeholder": "예: user@workstation",
+        "confirm": "생성",
+        "generating": "생성 중..."
       }
     },
     "settings": {
@@ -833,6 +843,20 @@
       "use_global": "전역 사용",
       "direct": "직접 연결",
       "custom": "사용자 지정"
+    },
+    "deploy_key": {
+      "title": "SSH 공개 키 배포",
+      "select_key": "관리 SSH 키",
+      "generate_inline": "새 키 생성",
+      "empty_keys": "관리 키가 없습니다. 위에서 새 키를 생성해 바로 배포할 수 있습니다.",
+      "confirm": "공개 키 배포",
+      "deploying": "배포 중...",
+      "deployed": "공개 키를 원격 호스트에 배포했습니다.",
+      "already_present": "이 공개 키는 원격 호스트에 이미 등록되어 있습니다.",
+      "remote_path": "authorized_keys 경로: {{path}}",
+      "windows_admin_caveat": "Windows OpenSSH: 관리자 계정은 사용자 .ssh 폴더 대신 제한된 ACL이 적용된 C:\\ProgramData\\ssh\\administrators_authorized_keys를 사용합니다.",
+      "switch_auth": "저장된 연결을 이 키 인증으로 전환",
+      "switched_auth": "저장된 연결을 이 관리 키로 전환했습니다."
     }
   },
   "export": {

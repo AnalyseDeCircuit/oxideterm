@@ -663,6 +663,16 @@
         "title": "Paste managed SSH key",
         "description": "Dán OpenSSH private key. Dấu xuống dòng được giữ nguyên để xác thực.",
         "private_key": "Private key"
+      },
+      "generate": {
+        "title": "Tạo khóa SSH được quản lý",
+        "description": "Tạo cặp khóa SSH mới lưu trực tiếp vào kho khóa của OxideTerm mà không sửa ~/.ssh.",
+        "algorithm": "Thuật toán khóa",
+        "name_placeholder": "VD: Production Ed25519",
+        "comment": "Chú thích (tùy chọn)",
+        "comment_placeholder": "VD: user@workstation",
+        "confirm": "Tạo khóa",
+        "generating": "Đang tạo..."
       }
     },
     "settings": {
@@ -833,6 +843,20 @@
       "use_global": "Dùng toàn cục",
       "direct": "Trực tiếp",
       "custom": "Tùy chỉnh"
+    },
+    "deploy_key": {
+      "title": "Triển khai khóa công khai SSH",
+      "select_key": "Khóa SSH được quản lý",
+      "generate_inline": "Tạo khóa mới",
+      "empty_keys": "Chưa có khóa nào. Tạo khóa mới ở trên để triển khai ngay.",
+      "confirm": "Triển khai khóa công khai",
+      "deploying": "Đang triển khai...",
+      "deployed": "Đã triển khai khóa công khai lên máy chủ từ xa.",
+      "already_present": "Khóa công khai này đã được ủy quyền trên máy chủ.",
+      "remote_path": "Tệp authorized_keys: {{path}}",
+      "windows_admin_caveat": "Windows OpenSSH: tài khoản quản trị sử dụng C:\\ProgramData\\ssh\\administrators_authorized_keys với ACL hạn chế thay vì thư mục .ssh trong hồ sơ người dùng.",
+      "switch_auth": "Chuyển kết nối đã lưu sang khóa này",
+      "switched_auth": "Đã chuyển kết nối sang xác thực bằng khóa này."
     }
   },
   "export": {

@@ -61,6 +61,7 @@ pub enum PortableSettingsDialog {
 pub enum SettingsManagedKeyDialog {
     ImportFile,
     Paste,
+    Generate,
     Rename {
         key_id: String,
     },
@@ -164,6 +165,13 @@ pub enum ManagedKeyDialogSnapshot {
     Paste {
         name: String,
         private_key_present: bool,
+        presence: oxideterm_gpui_ui::motion::ExitPresence,
+    },
+    Generate {
+        name: String,
+        comment: String,
+        algorithm: oxideterm_connections::SshKeyGenerationAlgorithm,
+        pending: bool,
         presence: oxideterm_gpui_ui::motion::ExitPresence,
     },
     Rename {
@@ -452,6 +460,11 @@ pub struct SettingsWorkspaceEntity {
     pub managed_key_paste_private_key: Zeroizing<String>,
     pub managed_key_paste_passphrase: Zeroizing<String>,
     pub managed_key_rename_name: String,
+    pub managed_key_generate_name: String,
+    pub managed_key_generate_comment: String,
+    pub managed_key_generate_passphrase: Zeroizing<String>,
+    pub managed_key_generate_algorithm: oxideterm_connections::SshKeyGenerationAlgorithm,
+    pub managed_key_generate_pending: bool,
     pub managed_key_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub managed_key_dialog_exit_task: Option<Task<()>>,
     pub managed_key_file_picker_task: Option<Task<()>>,
@@ -691,6 +704,12 @@ impl SettingsWorkspaceEntity {
             managed_key_paste_private_key: Zeroizing::new(String::new()),
             managed_key_paste_passphrase: Zeroizing::new(String::new()),
             managed_key_rename_name: String::new(),
+            managed_key_generate_name: String::new(),
+            managed_key_generate_comment: String::new(),
+            managed_key_generate_passphrase: Zeroizing::new(String::new()),
+            managed_key_generate_algorithm:
+                oxideterm_connections::SshKeyGenerationAlgorithm::Ed25519,
+            managed_key_generate_pending: false,
             managed_key_dialog_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             managed_key_dialog_exit_task: None,
             managed_key_file_picker_task: None,
@@ -2323,6 +2342,7 @@ impl SettingsWorkspaceEntity {
                 .map(String::as_str),
             SettingsInput::KeybindingSearch => Some(&self.shortcuts.keybinding_search_query),
             SettingsInput::SkillSearch => Some(&self.skill_search_query),
+            SettingsInput::AiContextWindowSearch => Some(&self.ai_context_windows.search_query),
             SettingsInput::PortableCurrentPassword => Some(&self.portable_current_password),
             SettingsInput::VaultCurrentPassword => Some(&self.vault_current_password),
             SettingsInput::VaultNewPassword => Some(&self.vault_new_password),
@@ -2350,6 +2370,11 @@ impl SettingsWorkspaceEntity {
             SettingsInput::ManagedKeyPastePrivateKey => Some(&self.managed_key_paste_private_key),
             SettingsInput::ManagedKeyPastePassphrase => Some(&self.managed_key_paste_passphrase),
             SettingsInput::ManagedKeyRenameName => Some(&self.managed_key_rename_name),
+            SettingsInput::ManagedKeyGenerateName => Some(&self.managed_key_generate_name),
+            SettingsInput::ManagedKeyGenerateComment => Some(&self.managed_key_generate_comment),
+            SettingsInput::ManagedKeyGeneratePassphrase => {
+                Some(&self.managed_key_generate_passphrase)
+            }
             SettingsInput::NetworkProxyPassword => Some(&self.network_proxy_password),
             SettingsInput::NetworkProxyTestHost => Some(&self.network_proxy_test_host),
             SettingsInput::NetworkProxyTestPort => Some(&self.network_proxy_test_port),
@@ -2438,6 +2463,7 @@ impl SettingsWorkspaceEntity {
             | SettingsInput::CustomThemeUiColor(_) => self.theme_editor.is_some(),
             SettingsInput::KeybindingSearch => true,
             SettingsInput::SkillSearch => true,
+            SettingsInput::AiContextWindowSearch => true,
             SettingsInput::AiProviderApiKey(_) | SettingsInput::AiProviderNewModel(_) => true,
             SettingsInput::PortableCurrentPassword
             | SettingsInput::PortableNewPassword
@@ -2461,6 +2487,14 @@ impl SettingsWorkspaceEntity {
                 self.managed_key_dialog,
                 Some(SettingsManagedKeyDialog::Rename { .. })
             ),
+            SettingsInput::ManagedKeyGenerateName
+            | SettingsInput::ManagedKeyGenerateComment
+            | SettingsInput::ManagedKeyGeneratePassphrase => {
+                matches!(
+                    self.managed_key_dialog,
+                    Some(SettingsManagedKeyDialog::Generate)
+                ) && !self.managed_key_generate_pending
+            }
             SettingsInput::NetworkProxyPassword
             | SettingsInput::NetworkProxyTestHost
             | SettingsInput::NetworkProxyTestPort => true,
@@ -2660,7 +2694,10 @@ impl SettingsWorkspaceEntity {
             | SettingsInput::ManagedKeyPasteName
             | SettingsInput::ManagedKeyPastePrivateKey
             | SettingsInput::ManagedKeyPastePassphrase
-            | SettingsInput::ManagedKeyRenameName => self.managed_key_status = None,
+            | SettingsInput::ManagedKeyRenameName
+            | SettingsInput::ManagedKeyGenerateName
+            | SettingsInput::ManagedKeyGenerateComment
+            | SettingsInput::ManagedKeyGeneratePassphrase => self.managed_key_status = None,
             SettingsInput::NetworkProxyPassword => self.network_proxy_password_status = None,
             SettingsInput::NetworkProxyTestHost | SettingsInput::NetworkProxyTestPort => {
                 self.network_proxy_test_result = None;
@@ -2729,6 +2766,7 @@ impl SettingsWorkspaceEntity {
                 .and_then(|editor| editor.ui_colors.get_mut(index)),
             SettingsInput::KeybindingSearch => Some(&mut self.shortcuts.keybinding_search_query),
             SettingsInput::SkillSearch => Some(&mut self.skill_search_query),
+            SettingsInput::AiContextWindowSearch => Some(&mut self.ai_context_windows.search_query),
             SettingsInput::PortableCurrentPassword => Some(&mut self.portable_current_password),
             SettingsInput::VaultCurrentPassword => Some(&mut self.vault_current_password),
             SettingsInput::VaultNewPassword => Some(&mut self.vault_new_password),
@@ -2760,6 +2798,13 @@ impl SettingsWorkspaceEntity {
                 Some(&mut self.managed_key_paste_passphrase)
             }
             SettingsInput::ManagedKeyRenameName => Some(&mut self.managed_key_rename_name),
+            SettingsInput::ManagedKeyGenerateName => Some(&mut self.managed_key_generate_name),
+            SettingsInput::ManagedKeyGenerateComment => {
+                Some(&mut self.managed_key_generate_comment)
+            }
+            SettingsInput::ManagedKeyGeneratePassphrase => {
+                Some(&mut self.managed_key_generate_passphrase)
+            }
             SettingsInput::NetworkProxyPassword => Some(&mut self.network_proxy_password),
             SettingsInput::NetworkProxyTestHost => Some(&mut self.network_proxy_test_host),
             SettingsInput::NetworkProxyTestPort => Some(&mut self.network_proxy_test_port),

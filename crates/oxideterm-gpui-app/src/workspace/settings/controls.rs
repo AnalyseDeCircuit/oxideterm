@@ -122,7 +122,9 @@ impl WorkspaceApp {
                     app.update_ime_selection_drag_from_mouse_move(&event, window, cx);
                 }
                 SettingsWindowRequest::DismissInput(input) => {
-                    if app.settings_workspace.read(cx).settings_entity_focused_input() == Some(input) {
+                    if app.settings_workspace.read(cx).settings_entity_focused_input() == Some(input)
+                        || app.focused_settings_input == Some(input)
+                    {
                         app.blur_text_inputs(cx);
                     }
                 }

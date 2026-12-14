@@ -128,6 +128,7 @@ impl WorkspaceApp {
             ConnectionRequest::PickKey => self
                 .settings_workspace
                 .update(cx, |s, cx| s.pick_managed_key_file(&self.i18n, cx)),
+            ConnectionRequest::GenerateKey => self.start_settings_managed_key_generate(cx),
             ConnectionRequest::PickImport(directory) => {
                 self.settings_workspace.update(cx, |s, cx| {
                     s.pick_connection_import(&self.i18n, directory, cx)
@@ -203,5 +204,57 @@ impl WorkspaceApp {
         self.settings_workspace.update(cx, |settings, cx| {
             settings.close_managed_key_dialog(delay, cx);
         });
+    }
+
+    pub(in crate::workspace) fn start_settings_managed_key_generate(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(request) = self
+            .settings_workspace
+            .update(cx, |settings, cx| settings.begin_managed_key_generate(cx))
+        else {
+            return;
+        };
+        let algorithm = request.algorithm;
+        let name = request.name;
+        let comment = request.comment;
+        let passphrase = request.passphrase;
+        cx.spawn(async move |workspace, cx| {
+            // Run cryptographic key generation off the UI thread so RSA-4096 never stalls frames.
+            let generated = cx
+                .background_executor()
+                .spawn(async move {
+                    let material = oxideterm_connections::generate_openssh_keypair(
+                        algorithm,
+                        comment.as_deref(),
+                        passphrase.as_ref(),
+                    )?;
+                    Ok::<_, anyhow::Error>((material.private_key, passphrase))
+                })
+                .await;
+            let _ = workspace.update(cx, |app, cx| {
+                let outcome = generated
+                    .and_then(|(private_key, passphrase)| {
+                        app.connection_store.create_generated_managed_ssh_key(
+                            private_key,
+                            name,
+                            passphrase,
+                        )
+                    })
+                    .map(|info| {
+                        app.queue_cloud_sync_dirty_refresh(cx);
+                        app.i18n
+                            .t("settings_view.ssh_keys.generate_success")
+                            .replace("{{name}}", &info.name)
+                    })
+                    .map_err(|error| error.to_string());
+                app.settings_workspace.update(cx, |settings, cx| {
+                    settings.finish_managed_key_generate(outcome, cx);
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }

@@ -244,7 +244,9 @@
       "tool_port_forwarding_hint": "Erlaubt benutzerverwaltete Portweiterleitungen und gespeicherte SSH-Tunnel für diesen Host. Jump-Host-Ketten und Remote-Desktop-Tunnel bleiben unberührt.",
       "tool_drill_down": "Drill-down zum nächsten Hop erlauben",
       "tool_drill_down_hint": "Erlaubt interaktive Weiterverbindungen von diesem aktiven Knoten. Statische Jump-Host-Routen anderer Verbindungen bleiben unberührt.",
-      "ssh_tools_disabled_count": "{{count}} Tools deaktiviert"
+      "ssh_tools_disabled_count": "{{count}} Tools deaktiviert",
+      "generate_key": "Erzeugen",
+      "generate_key_confirm": "Erzeugen & nutzen"
     },
     "auth": {
       "password": "Passwort",

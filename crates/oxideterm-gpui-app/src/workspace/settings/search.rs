@@ -62,11 +62,9 @@ impl WorkspaceApp {
         if result.section == SettingsSectionId::AiContextModelWindows {
             let providers = ai_provider_views(self.settings_store.settings());
             self.settings_workspace.update(cx, |state, cx| {
-                state.ai_context_windows.expanded = true;
                 state
                     .ai_context_windows
-                    .expanded_providers
-                    .extend(providers.into_iter().map(|provider| provider.id));
+                    .expand_for_search(providers.into_iter().map(|provider| provider.id));
                 cx.notify();
             });
         }

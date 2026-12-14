@@ -663,6 +663,16 @@
         "title": "Paste managed SSH key",
         "description": "Füge einen OpenSSH-Privatschlüssel ein. Zeilenumbrüche bleiben für die Validierung erhalten.",
         "private_key": "Private key"
+      },
+      "generate": {
+        "title": "Verwalteten SSH-Schlüssel erzeugen",
+        "description": "Erzeugt ein neues SSH-Schlüsselpaar direkt im verwalteten Schlüsselspeicher von OxideTerm, ohne ~/.ssh zu verändern.",
+        "algorithm": "Schlüsselalgorithmus",
+        "name_placeholder": "z. B. Produktion Ed25519",
+        "comment": "Kommentar (optional)",
+        "comment_placeholder": "z. B. user@workstation",
+        "confirm": "Erzeugen",
+        "generating": "Wird erzeugt..."
       }
     },
     "settings": {
@@ -833,6 +843,20 @@
       "use_global": "Global verwenden",
       "direct": "Direkt",
       "custom": "Benutzerdefiniert"
+    },
+    "deploy_key": {
+      "title": "SSH-Schlüssel bereitstellen",
+      "select_key": "Verwalteter SSH-Schlüssel",
+      "generate_inline": "Neuen Schlüssel erzeugen",
+      "empty_keys": "Noch keine verwalteten Schlüssel vorhanden. Erzeugen Sie oben direkt einen neuen Schlüssel.",
+      "confirm": "Öffentlichen Schlüssel bereitstellen",
+      "deploying": "Wird bereitgestellt...",
+      "deployed": "Öffentlicher Schlüssel wurde auf dem entfernten Host bereitgestellt.",
+      "already_present": "Dieser öffentliche Schlüssel ist auf dem Host bereits autorisiert.",
+      "remote_path": "Authorized Keys: {{path}}",
+      "windows_admin_caveat": "Windows OpenSSH: Administratorkonten verwenden C:\\ProgramData\\ssh\\administrators_authorized_keys mit restriktiven ACLs statt des .ssh-Ordners im Benutzerprofil.",
+      "switch_auth": "Gespeicherte Verbindung auf diesen Schlüssel umstellen",
+      "switched_auth": "Gespeicherte Verbindung wurde auf diesen verwalteten Schlüssel umgestellt."
     }
   },
   "export": {

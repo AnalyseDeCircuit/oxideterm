@@ -12,7 +12,6 @@ use oxideterm_ai::ContextWindowSource;
 use oxideterm_theme::ThemeTokens;
 
 const AI_TOOL_POLICY_DIVIDER_ALPHA: u32 = 0x4d;
-const AI_CONTEXT_PROVIDER_ROW_BORDER_ALPHA: u32 = 0x4d;
 const AI_CONTEXT_PROVIDER_ROW_TOP_BORDER_ALPHA: u32 = 0x33;
 const AI_CONTEXT_PROVIDER_HOVER_ALPHA: u32 = 0x66;
 const AI_CONTEXT_USER_OVERRIDE_BG_ALPHA: u32 = 0x0d;
@@ -226,50 +225,10 @@ pub fn settings_ai_collapsible_header(
         .child(chevron)
 }
 
-pub fn settings_ai_context_windows_header(
-    tokens: &ThemeTokens,
-    title: String,
-    hint: String,
-    chevron: AnyElement,
-    _max_width: f32,
-) -> gpui::Div {
-    // Context-window headers keep provider scope visually prominent.
-    div()
-        .w_full()
-        .min_w(px(0.0))
-        .flex()
-        .items_start()
-        .justify_between()
-        .gap(px(12.0))
-        .text_color(rgb(tokens.ui.text_muted))
-        .cursor_pointer()
-        .child(
-            div()
-                .min_w(px(0.0))
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .text_size(px(tokens.metrics.ui_text_sm))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(rgb(tokens.ui.text_heading))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(tokens.metrics.ui_text_xs))
-                        .text_color(rgb(tokens.ui.text_muted))
-                        .child(hint),
-                ),
-        )
-        .child(div().mt(px(2.0)).child(chevron))
-}
-
 pub fn settings_ai_model_empty_text(tokens: &ThemeTokens, label: String) -> AnyElement {
     // Empty model groups use muted italic copy rather than a full empty-state.
     div()
+        .py(px(8.0))
         .text_size(px(tokens.metrics.ui_text_xs))
         .text_color(rgb(tokens.ui.text_muted))
         .italic()
@@ -281,42 +240,56 @@ pub fn settings_ai_model_provider_header(
     tokens: &ThemeTokens,
     provider_name: String,
     summary: String,
-    chevron: AnyElement,
+    chevron: Option<AnyElement>,
+    expanded: bool,
 ) -> gpui::Div {
-    // Provider headers are compact table group toggles. The actual provider id
-    // and expansion mutation remain in the app state.
+    // Provider headers act as flat section dividers inside the single card so
+    // model catalogs do not create card-inside-a-card chrome.
+    let interactive = chevron.is_some();
     div()
         .w_full()
         .min_w(px(0.0))
-        .mb(px(4.0))
         .rounded(px(tokens.radii.sm))
-        .px(px(4.0))
-        .py(px(4.0))
+        .px(px(6.0))
+        .py(px(6.0))
         .flex()
         .items_center()
         .justify_between()
         .gap(px(12.0))
-        .cursor_pointer()
-        .flex_wrap()
-        .text_size(px(tokens.metrics.ui_text_xs))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(rgb(tokens.ui.text_muted))
-        .child(div().min_w(px(0.0)).flex_1().child(provider_name))
+        .when(interactive, |header| {
+            header.cursor_pointer().hover(|style| {
+                style
+                    .bg(rgba(
+                        (tokens.ui.bg_hover << 8) | AI_CONTEXT_PROVIDER_HOVER_ALPHA,
+                    ))
+                    .text_color(rgb(tokens.ui.text))
+            })
+        })
         .child(
             div()
+                .min_w(px(0.0))
+                .flex_1()
+                .text_size(px(tokens.metrics.ui_text_xs))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(if expanded {
+                    tokens.ui.text_heading
+                } else {
+                    tokens.ui.text_secondary
+                }))
+                .truncate()
+                .child(provider_name),
+        )
+        .child(
+            div()
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(8.0))
+                .text_size(px(tokens.metrics.ui_text_xs))
+                .text_color(rgb(tokens.ui.text_muted))
                 .child(summary)
-                .child(chevron),
+                .children(chevron),
         )
-        .hover(|style| {
-            style
-                .bg(rgba(
-                    (tokens.ui.bg_hover << 8) | AI_CONTEXT_PROVIDER_HOVER_ALPHA,
-                ))
-                .text_color(rgb(tokens.ui.text))
-        })
 }
 
 pub fn settings_ai_model_provider_section(
@@ -324,13 +297,13 @@ pub fn settings_ai_model_provider_section(
     rows: Option<AnyElement>,
 ) -> AnyElement {
     // A provider section owns only vertical grouping; row virtualization is
-    // supplied by the app because it owns ListState caches.
+    // supplied by the view because it owns ListState caches.
     let section = div()
         .w_full()
         .min_w(px(0.0))
         .flex()
         .flex_col()
-        .gap(px(4.0))
+        .gap(px(2.0))
         .child(provider_header);
     if let Some(rows) = rows {
         section.child(rows).into_any_element()
@@ -339,48 +312,45 @@ pub fn settings_ai_model_provider_section(
     }
 }
 
-pub fn settings_ai_model_row_list_frame(
-    tokens: &ThemeTokens,
-    list_height: f32,
-    rows: AnyElement,
-) -> AnyElement {
-    // Virtualized model rows need a fixed-height bordered frame so GPUI's list
-    // measurements do not resize the surrounding settings layout.
+pub fn settings_ai_model_row_list_frame(list_height: f32, rows: AnyElement) -> AnyElement {
+    // Virtualized model rows need a bounded height without an extra bordered box
+    // so long catalogs scroll internally inside the parent settings card.
     div()
         .w_full()
         .min_w(px(0.0))
-        .rounded(px(tokens.radii.md))
-        .border_1()
-        .border_color(rgba(
-            (tokens.ui.border << 8) | AI_CONTEXT_PROVIDER_ROW_BORDER_ALPHA,
-        ))
         .overflow_hidden()
         .h(px(list_height))
         .child(rows)
         .into_any_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn settings_ai_context_window_row(
     tokens: &ThemeTokens,
+    row_height: f32,
     mono_font_family: SharedString,
     model: String,
+    active_badge: Option<AnyElement>,
     source_badge: AnyElement,
+    presets: Vec<AnyElement>,
     input: AnyElement,
     reset: Option<AnyElement>,
     has_override: bool,
+    is_active_model: bool,
     is_first: bool,
 ) -> AnyElement {
-    // Context rows expose current source, editable override, and an optional
-    // reset action. App code still owns text input focus and reset mutation.
+    // Rows stay single-line and flat inside the card; a fixed-width right slot
+    // keeps every input aligned even when the reset icon is hidden.
     div()
         .w_full()
         .min_w(px(0.0))
+        .h(px(row_height))
         .flex()
-        .flex_wrap()
         .items_center()
-        .gap(px(8.0))
-        .px(px(12.0))
-        .py(px(6.0))
+        .justify_between()
+        .gap(px(10.0))
+        .px(px(8.0))
+        .rounded(px(tokens.radii.sm))
         .bg(if has_override {
             rgba((tokens.ui.accent << 8) | AI_CONTEXT_USER_OVERRIDE_BG_ALPHA)
         } else {
@@ -394,23 +364,55 @@ pub fn settings_ai_context_window_row(
         .child(
             div()
                 .flex_1()
-                .min_w(px(160.0))
-                .flex_basis(px(160.0))
-                .text_size(px(tokens.metrics.ui_text_xs))
-                .font_family(mono_font_family)
-                .text_color(rgb(tokens.ui.text_muted))
-                .truncate()
-                .child(model),
+                .min_w(px(0.0))
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .text_size(px(tokens.metrics.ui_text_xs))
+                        .font_family(mono_font_family)
+                        .font_weight(if is_active_model {
+                            gpui::FontWeight::MEDIUM
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(rgb(if is_active_model || has_override {
+                            tokens.ui.text
+                        } else {
+                            tokens.ui.text_secondary
+                        }))
+                        .truncate()
+                        .child(model),
+                )
+                .children(active_badge)
+                .child(div().flex_none().child(source_badge)),
         )
         .child(
             div()
+                .flex_none()
                 .flex()
-                .flex_wrap()
                 .items_center()
-                .gap(px(8.0))
-                .child(div().flex_none().child(source_badge))
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .children(presets),
+                )
                 .child(div().flex_none().child(input))
-                .children(reset),
+                .child(
+                    div()
+                        .w(px(26.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .children(reset),
+                ),
         )
         .into_any_element()
 }
@@ -453,7 +455,9 @@ fn settings_ai_context_source_badge_colors(
     source: ContextWindowSource,
 ) -> (Rgba, Rgba) {
     const AI_CONTEXT_SOURCE_USER_COLOR: u32 = 0x60a5fa;
+    const AI_CONTEXT_SOURCE_LEARNED_COLOR: u32 = 0xf59e0b;
     const AI_CONTEXT_SOURCE_API_COLOR: u32 = 0x34d399;
+    const AI_CONTEXT_SOURCE_CATALOG_COLOR: u32 = 0xa78bfa;
     const AI_CONTEXT_SOURCE_NAME_COLOR: u32 = 0x22d3ee;
     const AI_CONTEXT_SOURCE_BADGE_BG_ALPHA: u32 = 0x1a;
     const AI_CONTEXT_SOURCE_DEFAULT_TEXT_ALPHA: u32 = 0xb3;
@@ -464,9 +468,17 @@ fn settings_ai_context_source_badge_colors(
             rgb(AI_CONTEXT_SOURCE_USER_COLOR),
             rgba((AI_CONTEXT_SOURCE_USER_COLOR << 8) | AI_CONTEXT_SOURCE_BADGE_BG_ALPHA),
         ),
+        ContextWindowSource::Learned => (
+            rgb(AI_CONTEXT_SOURCE_LEARNED_COLOR),
+            rgba((AI_CONTEXT_SOURCE_LEARNED_COLOR << 8) | AI_CONTEXT_SOURCE_BADGE_BG_ALPHA),
+        ),
         ContextWindowSource::Api => (
             rgb(AI_CONTEXT_SOURCE_API_COLOR),
             rgba((AI_CONTEXT_SOURCE_API_COLOR << 8) | AI_CONTEXT_SOURCE_BADGE_BG_ALPHA),
+        ),
+        ContextWindowSource::Catalog => (
+            rgb(AI_CONTEXT_SOURCE_CATALOG_COLOR),
+            rgba((AI_CONTEXT_SOURCE_CATALOG_COLOR << 8) | AI_CONTEXT_SOURCE_BADGE_BG_ALPHA),
         ),
         ContextWindowSource::Name => (
             rgb(AI_CONTEXT_SOURCE_NAME_COLOR),

@@ -663,6 +663,16 @@
         "title": "Paste managed SSH key",
         "description": "OpenSSH 秘密鍵を貼り付けます。検証のため改行は保持されます。",
         "private_key": "Private key"
+      },
+      "generate": {
+        "title": "管理 SSH 鍵を生成",
+        "description": "ローカルの ~/.ssh を変更せず、OxideTerm の管理キーストアに新しい SSH 鍵ペアを作成します。",
+        "algorithm": "鍵アルゴリズム",
+        "name_placeholder": "例：本番用 Ed25519",
+        "comment": "コメント（任意）",
+        "comment_placeholder": "例：user@workstation",
+        "confirm": "生成",
+        "generating": "生成中…"
       }
     },
     "settings": {
@@ -833,6 +843,20 @@
       "use_global": "グローバルを使用",
       "direct": "直接接続",
       "custom": "カスタム"
+    },
+    "deploy_key": {
+      "title": "SSH 公開鍵を配備",
+      "select_key": "管理 SSH 鍵",
+      "generate_inline": "新しい鍵を生成",
+      "empty_keys": "管理鍵がまだありません。上のボタンから生成してそのまま配備できます。",
+      "confirm": "公開鍵を配備",
+      "deploying": "配備中…",
+      "deployed": "公開鍵をリモートホストへ配備しました。",
+      "already_present": "この公開鍵はすでにリモートホストに登録されています。",
+      "remote_path": "書き込み先: {{path}}",
+      "windows_admin_caveat": "Windows OpenSSH: 管理者アカウントではユーザープロファイルの .ssh ではなく、適切な ACL が設定された C:\\ProgramData\\ssh\\administrators_authorized_keys が使用されます。",
+      "switch_auth": "保存済み接続をこの鍵認証に切り替え",
+      "switched_auth": "保存済み接続をこの管理鍵に切り替えました。"
     }
   },
   "export": {

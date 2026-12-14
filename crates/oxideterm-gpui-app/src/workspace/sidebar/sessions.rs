@@ -1259,25 +1259,25 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    /// Right-click menu over the active sessions sidebar; includes batch removal
-    /// when a multi-select selection exists plus the global privacy mode toggle.
+    /// Right-click menu over the active sessions sidebar; includes deploy public
+    /// key on connected SSH nodes, batch removal when a multi-select selection
+    /// exists, and the global privacy mode toggle.
     pub(in crate::workspace) fn render_active_session_selection_menu(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (pointer_x, pointer_y) = self.active_session_context_menu?;
+        let (pointer_x, pointer_y, deploy_node_id) = self.active_session_context_menu.clone()?;
         if self.rails.left.collapsed()
             || self.effective_sidebar_panel_section() != SidebarSection::Sessions
         {
             return None;
         }
+        let has_deploy = deploy_node_id.is_some();
         let has_selection = !self.active_session_selection.is_empty();
-        let menu_height = if has_selection {
-            ACTIVE_SESSION_SELECTION_MENU_HEIGHT * 2.0 + 9.0
-        } else {
-            ACTIVE_SESSION_SELECTION_MENU_HEIGHT
-        };
+        let extra_rows = usize::from(has_deploy) + usize::from(has_selection);
+        let menu_height = ACTIVE_SESSION_SELECTION_MENU_HEIGHT * (1 + extra_rows) as f32
+            + (extra_rows as f32 * 9.0);
         let viewport = window.viewport_size();
         let placement = browser_behavior::clamp_context_menu_position(
             pointer_x,
@@ -1292,6 +1292,23 @@ impl WorkspaceApp {
             &self.tokens,
             ACTIVE_SESSION_SELECTION_MENU_WIDTH,
         );
+        if let Some(node_id) = deploy_node_id {
+            popup = popup
+                .child(oxideterm_gpui_ui::select::select_option_action(
+                    oxideterm_gpui_ui::select::select_option(
+                        &self.tokens,
+                        self.i18n.t("modals.deploy_key.title"),
+                        false,
+                    ),
+                    false,
+                    false,
+                    cx.listener(move |this, _, _, cx| {
+                        this.active_session_context_menu = None;
+                        this.open_deploy_public_key_dialog(node_id.clone(), cx);
+                    }),
+                ))
+                .child(oxideterm_gpui_ui::select::select_separator(&self.tokens));
+        }
         if has_selection {
             popup = popup
                 .child(oxideterm_gpui_ui::select::select_option_action(
@@ -1365,8 +1382,18 @@ impl WorkspaceApp {
         position: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
+        self.open_active_session_context_menu_for_node(position, None, cx);
+    }
+
+    fn open_active_session_context_menu_for_node(
+        &mut self,
+        position: gpui::Point<gpui::Pixels>,
+        deploy_node_id: Option<NodeId>,
+        cx: &mut Context<Self>,
+    ) {
         self.session_sort_menu_open = false;
-        self.active_session_context_menu = Some((f32::from(position.x), f32::from(position.y)));
+        self.active_session_context_menu =
+            Some((f32::from(position.x), f32::from(position.y), deploy_node_id));
         cx.stop_propagation();
         cx.notify();
     }
@@ -3845,6 +3872,12 @@ impl WorkspaceApp {
         } else {
             port_text
         };
+        let right_click_deploy_node = (!local_group
+            && self
+                .node_router
+                .node_state(&node_id)
+                .is_ok_and(|s| s.state.readiness == oxideterm_ssh::NodeReadiness::Ready))
+        .then(|| node_id.clone());
         self.reorderable_session_row(
             self.session_sidebar_row(selected, accent_bar, node_height),
             node_id.clone(),
@@ -4042,8 +4075,12 @@ impl WorkspaceApp {
         )
         .on_mouse_down(
             MouseButton::Right,
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.open_active_session_context_menu(event.position, cx);
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.open_active_session_context_menu_for_node(
+                    event.position,
+                    right_click_deploy_node.clone(),
+                    cx,
+                );
             }),
         )
         .into_any_element()

@@ -663,6 +663,16 @@
         "title": "粘贴托管 SSH 密钥",
         "description": "粘贴 OpenSSH 私钥。换行会保留用于校验。",
         "private_key": "私钥"
+      },
+      "generate": {
+        "title": "生成托管 SSH 密钥",
+        "description": "生成新的 SSH 密钥对并直接存入 OxideTerm 托管密钥库，不会修改本地 ~/.ssh 目录。",
+        "algorithm": "密钥算法",
+        "name_placeholder": "例如：生产环境 Ed25519",
+        "comment": "注释（可选）",
+        "comment_placeholder": "例如：user@workstation",
+        "confirm": "生成密钥",
+        "generating": "正在生成…"
       }
     },
     "settings": {
@@ -833,6 +843,20 @@
       "use_global": "使用全局",
       "direct": "直连",
       "custom": "自定义"
+    },
+    "deploy_key": {
+      "title": "部署 SSH 公钥",
+      "select_key": "选择托管密钥",
+      "generate_inline": "现场生成密钥",
+      "empty_keys": "暂无托管密钥，可点击上方“现场生成密钥”立即创建并部署。",
+      "confirm": "部署到远端主机",
+      "deploying": "正在部署…",
+      "deployed": "公钥已部署到远端主机。",
+      "already_present": "远端主机已存在该公钥，无需重复写入。",
+      "remote_path": "写入路径：{{path}}",
+      "windows_admin_caveat": "Windows OpenSSH 提示：管理员账户默认读取 C:\\ProgramData\\ssh\\administrators_authorized_keys（且需严格 ACL 权限），而非用户目录下的 .ssh\\authorized_keys。",
+      "switch_auth": "将该已保存连接切换为托管密钥认证",
+      "switched_auth": "已将该连接切换为托管密钥认证。"
     }
   },
   "export": {

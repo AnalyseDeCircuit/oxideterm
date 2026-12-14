@@ -244,7 +244,9 @@
       "tool_port_forwarding_hint": "Cho phép chuyển tiếp cổng do người dùng quản lý và đường hầm SSH đã lưu cho máy chủ này. Không ảnh hưởng đến chuỗi jump host và đường hầm máy tính từ xa.",
       "tool_drill_down": "Cho phép nhảy sang chặng tiếp theo",
       "tool_drill_down_hint": "Cho phép mở kết nối nhảy chặng tương tác từ nút đang hoạt động này. Không ảnh hưởng đến tuyến jump host tĩnh của các kết nối khác.",
-      "ssh_tools_disabled_count": "Đã tắt {{count}} công cụ"
+      "ssh_tools_disabled_count": "Đã tắt {{count}} công cụ",
+      "generate_key": "Tạo khóa",
+      "generate_key_confirm": "Tạo và dùng"
     },
     "auth": {
       "password": "Mật khẩu",

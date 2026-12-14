@@ -206,7 +206,8 @@
     "cmd_open_telnet_terminal": "Mở terminal Telnet",
     "cmd_open_rdp_preview": "Mở bản xem trước RDP",
     "cmd_open_vnc_preview": "Mở bản xem trước VNC",
-    "cmd_privacy_mode": "Bật/tắt chế độ riêng tư"
+    "cmd_privacy_mode": "Bật/tắt chế độ riêng tư",
+    "cmd_deploy_public_key": "Triển khai khóa công khai SSH lên máy chủ hiện tại"
   },
   "common": {
     "enabled": "Đã bật",
@@ -258,7 +259,8 @@
       "close_hint": "Nhấn ra ngoài để đóng",
       "open_forwards": "Mở chuyển tiếp cổng",
       "open_ide": "Mở IDE",
-      "disconnect": "Ngắt kết nối"
+      "disconnect": "Ngắt kết nối",
+      "deploy_public_key": "Triển khai khóa công khai"
     },
     "controls": {
       "instructions": "Cuộn để zoom · Kéo để di chuyển · Nhấn đúp vào nút để mở menu"

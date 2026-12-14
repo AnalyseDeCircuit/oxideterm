@@ -850,7 +850,12 @@ impl WorkspaceApp {
                 workspace.enqueue_plugin_window_effect(event, cx);
             },
         );
-        if !settings_store.settings().general.effective_offline_mode() {
+        let offline_mode = settings_store.settings().general.effective_offline_mode();
+        oxideterm_ai::set_models_dev_catalog_sync_policy(
+            settings_store.settings().ai.model_catalog_sync_enabled,
+            offline_mode,
+        );
+        if !offline_mode {
             plugin_entity.update(cx, |plugins, _cx| plugins.start_compatibility_refresh());
         }
         let text_input_anchors = TextInputAnchorStore::default();

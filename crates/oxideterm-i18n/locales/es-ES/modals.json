@@ -663,6 +663,16 @@
         "title": "Paste managed SSH key",
         "description": "Pega una clave privada OpenSSH. Los saltos de línea se conservan para la validación.",
         "private_key": "Private key"
+      },
+      "generate": {
+        "title": "Generar clave SSH gestionada",
+        "description": "Crea un nuevo par de claves SSH directamente en el almacén gestionado de OxideTerm sin modificar ~/.ssh.",
+        "algorithm": "Algoritmo de clave",
+        "name_placeholder": "p. ej., Producción Ed25519",
+        "comment": "Comentario (opcional)",
+        "comment_placeholder": "p. ej., user@workstation",
+        "confirm": "Generar",
+        "generating": "Generando..."
       }
     },
     "settings": {
@@ -833,6 +843,20 @@
       "use_global": "Usar global",
       "direct": "Directo",
       "custom": "Personalizado"
+    },
+    "deploy_key": {
+      "title": "Desplegar clave pública SSH",
+      "select_key": "Clave SSH gestionada",
+      "generate_inline": "Generar nueva clave",
+      "empty_keys": "Aún no hay claves gestionadas. Genera una arriba para desplegarla al instante.",
+      "confirm": "Desplegar clave pública",
+      "deploying": "Desplegando...",
+      "deployed": "Clave pública desplegada en el host remoto.",
+      "already_present": "La clave pública ya está autorizada en este host.",
+      "remote_path": "Archivo authorized_keys: {{path}}",
+      "windows_admin_caveat": "Windows OpenSSH: las cuentas de administrador usan C:\\ProgramData\\ssh\\administrators_authorized_keys con ACL restringidas en lugar de la carpeta .ssh del perfil de usuario.",
+      "switch_auth": "Cambiar la conexión guardada a esta clave",
+      "switched_auth": "La conexión guardada ahora usa esta clave gestionada."
     }
   },
   "export": {

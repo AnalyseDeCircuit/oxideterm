@@ -206,7 +206,8 @@
     "cmd_open_telnet_terminal": "打开 Telnet 终端",
     "cmd_open_rdp_preview": "打开 RDP 预览",
     "cmd_open_vnc_preview": "打开 VNC 预览",
-    "cmd_privacy_mode": "切换隐私模式"
+    "cmd_privacy_mode": "切换隐私模式",
+    "cmd_deploy_public_key": "部署 SSH 公钥到当前主机"
   },
   "shortcuts_modal": {
     "title": "键盘快捷键",
@@ -265,7 +266,8 @@
       "close_hint": "点击外部关闭",
       "open_forwards": "打开端口转发",
       "open_ide": "打开远程 IDE",
-      "disconnect": "断开连接"
+      "disconnect": "断开连接",
+      "deploy_public_key": "部署公钥"
     },
     "controls": {
       "instructions": "滚轮缩放 · 拖拽平移 · 双击节点打开菜单"

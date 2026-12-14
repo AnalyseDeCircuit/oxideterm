@@ -50,6 +50,11 @@ pub(super) enum FormAction {
         connection_id: String,
     },
     RevealSavedPassword,
+    #[cfg(not(target_family = "wasm"))]
+    GenerateManagedKey {
+        target: crate::NewConnectionSelect,
+        algorithm: oxideterm_connections::SshKeyGenerationAlgorithm,
+    },
     #[cfg(target_family = "wasm")]
     RequestBleScan,
     QueueTooltip {

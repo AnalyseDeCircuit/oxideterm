@@ -675,6 +675,9 @@ impl WorkspaceApp {
             | SettingsInput::ManagedKeyPastePrivateKey
             | SettingsInput::ManagedKeyPastePassphrase
             | SettingsInput::ManagedKeyRenameName
+            | SettingsInput::ManagedKeyGenerateName
+            | SettingsInput::ManagedKeyGenerateComment
+            | SettingsInput::ManagedKeyGeneratePassphrase
             | SettingsInput::DiscoverySecret(_)
             | SettingsInput::DiscoveryField(_)
             | SettingsInput::DiscoveryMultiline(_)

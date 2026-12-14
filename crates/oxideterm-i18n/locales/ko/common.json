@@ -206,7 +206,8 @@
     "cmd_open_telnet_terminal": "Telnet 터미널 열기",
     "cmd_open_rdp_preview": "RDP 미리보기 열기",
     "cmd_open_vnc_preview": "VNC 미리보기 열기",
-    "cmd_privacy_mode": "프라이버시 모드 전환"
+    "cmd_privacy_mode": "프라이버시 모드 전환",
+    "cmd_deploy_public_key": "활성 호스트에 SSH 공개 키 배포"
   },
   "common": {
     "enabled": "활성화됨",
@@ -258,7 +259,8 @@
       "close_hint": "외부를 클릭하여 닫기",
       "open_forwards": "포트 포워딩 열기",
       "open_ide": "원격 IDE 열기",
-      "disconnect": "연결 끊기"
+      "disconnect": "연결 끊기",
+      "deploy_public_key": "공개 키 배포"
     },
     "controls": {
       "instructions": "스크롤로 확대/축소 · 드래그로 이동 · 노드 더블클릭으로 메뉴 열기"

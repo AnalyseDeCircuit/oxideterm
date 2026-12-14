@@ -4,14 +4,15 @@ use oxideterm_ai::{
     AiSmartImportStage, run_ai_smart_import, web_doc_lookup_available,
 };
 use oxideterm_connections::{
-    AiImportInput, AiImportResolutionMode, ConnectionImportSource, ConnectionStore,
-    ManagedSshKeyInfo, apply_connection_import, apply_imported_drafts,
-    build_external_ai_import_prompt, parse_clipboard_ai_import,
-    preview_connection_import_with_password, refresh_preview_duplicates,
+    AiImportInput, AiImportResolutionMode, ClipboardAiImportError, ConnectionImportSource,
+    ConnectionStore, EXTERNAL_AI_JSON_EXAMPLE, EXTERNAL_AI_PARSER_SOURCE_URL,
+    EXTERNAL_AI_SCHEMA_DOC_URL, ManagedSshKeyInfo, apply_connection_import, apply_imported_drafts,
+    parse_clipboard_ai_import_detailed, preview_connection_import_with_password,
+    refresh_preview_duplicates,
 };
 use oxideterm_i18n::I18n;
 use oxideterm_settings::AiSettings;
-use std::{collections::HashSet, path::PathBuf, sync::Arc};
+use std::{collections::HashSet, io::Read, path::PathBuf, sync::Arc};
 use zeroize::Zeroizing;
 
 use super::ConnectionAction;
@@ -54,9 +55,9 @@ impl SettingsWorkspaceEntity {
                 );
             }
             ConnectionAction::CopyAiSmartImportPrompt => {
-                let legal = i18n.t("settings_view.connections.importers.ai_legal_notice");
-                let prompt = build_external_ai_import_prompt(
-                    &legal,
+                let prompt = Self::format_external_ai_prompt(
+                    i18n,
+                    "settings_view.connections.importers.ai_external_prompt_json_body",
                     self.connection_import_ai_include_passwords,
                 );
                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt));
@@ -65,8 +66,23 @@ impl SettingsWorkspaceEntity {
                     cx,
                 );
             }
+            ConnectionAction::CopyAiLocalScriptPrompt => {
+                let prompt = Self::format_external_ai_prompt(
+                    i18n,
+                    "settings_view.connections.importers.ai_external_prompt_script_body",
+                    self.connection_import_ai_include_passwords,
+                );
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt));
+                self.set_connection_import_status(
+                    Some(i18n.t("settings_view.connections.importers.ai_script_prompt_copied")),
+                    cx,
+                );
+            }
             ConnectionAction::PasteAiClipboard => {
                 self.paste_ai_import_clipboard(store, i18n, cx);
+            }
+            ConnectionAction::ChooseAiImportJsonFile => {
+                self.choose_ai_import_json_file(store, i18n, cx);
             }
             ConnectionAction::CancelAiImport => {
                 self.abort_connection_import_ai_task();
@@ -77,6 +93,17 @@ impl SettingsWorkspaceEntity {
             }
             ConnectionAction::OpenKeyFile => self.open_managed_key_import_file_dialog(cx),
             ConnectionAction::OpenKeyPaste => self.open_managed_key_paste_dialog(cx),
+            ConnectionAction::OpenKeyGenerate => self.open_managed_key_generate_dialog(cx),
+            ConnectionAction::SetKeyGenerateAlgorithm(algorithm) => {
+                self.set_managed_key_generate_algorithm(algorithm, cx);
+            }
+            ConnectionAction::CopyKeyPublic(name, public_key) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(public_key));
+                let status = i18n
+                    .t("settings_view.ssh_keys.public_key_copied")
+                    .replace("{{name}}", &name);
+                self.set_managed_key_status(status, cx);
+            }
             ConnectionAction::OpenKeyRename(id, name) => {
                 self.open_managed_key_rename_dialog(id, name, cx)
             }
@@ -339,6 +366,29 @@ impl SettingsWorkspaceEntity {
             .collect()
     }
 
+    fn format_external_ai_prompt(
+        i18n: &I18n,
+        template_key: &str,
+        include_passwords: bool,
+    ) -> String {
+        let legal_notice = i18n.t("settings_view.connections.importers.ai_legal_notice");
+        let password_policy = i18n.t(if include_passwords {
+            "settings_view.connections.importers.ai_prompt_password_local_only"
+        } else {
+            "settings_view.connections.importers.ai_prompt_password_omit"
+        });
+        i18n.t_with(
+            template_key,
+            &[
+                ("legal_notice", &legal_notice),
+                ("example", EXTERNAL_AI_JSON_EXAMPLE),
+                ("password_policy", &password_policy),
+                ("schema_doc_url", EXTERNAL_AI_SCHEMA_DOC_URL),
+                ("parser_source_url", EXTERNAL_AI_PARSER_SOURCE_URL),
+            ],
+        )
+    }
+
     fn paste_ai_import_clipboard(
         &mut self,
         store: &ConnectionStore,
@@ -358,21 +408,168 @@ impl SettingsWorkspaceEntity {
         };
         self.abort_connection_import_ai_task();
         let existing_names = Self::collect_existing_import_names(store);
-        if let Ok(result) = parse_clipboard_ai_import(
+        self.apply_external_ai_payload(Zeroizing::new(text), false, &existing_names, i18n, cx);
+    }
+
+    fn choose_ai_import_json_file(
+        &mut self,
+        store: &ConnectionStore,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) {
+        enum ReadError {
+            TooLarge,
+            InvalidUtf8,
+            Io,
+        }
+
+        const MAX_JSON_FILE_BYTES: usize = 32 * 1024 * 1024;
+        self.abort_connection_import_ai_task();
+        let generation = self.connection_import_ai_generation;
+        let existing_names = Self::collect_existing_import_names(store);
+        let prompt = i18n.t("settings_view.connections.importers.ai_choose_json_file");
+        let selection = crate::entity::picker::pick_path(cx, prompt, false);
+        let i18n = i18n.clone();
+        self.connection_import_ai_task = Some(cx.spawn(async move |settings, cx| {
+            let Some(path) = selection.await else {
+                return;
+            };
+            let read_result = cx
+                .background_executor()
+                .spawn(async move {
+                    let file = std::fs::File::open(&path).map_err(|_| ReadError::Io)?;
+                    let mut bytes = Zeroizing::new(Vec::new());
+                    file.take(MAX_JSON_FILE_BYTES as u64 + 1)
+                        .read_to_end(&mut bytes)
+                        .map_err(|_| ReadError::Io)?;
+                    if bytes.len() > MAX_JSON_FILE_BYTES {
+                        return Err(ReadError::TooLarge);
+                    }
+                    let text = std::str::from_utf8(&bytes)
+                        .map_err(|_| ReadError::InvalidUtf8)?
+                        .to_owned();
+                    Ok(Zeroizing::new(text))
+                })
+                .await;
+            let _ = settings.update(cx, |settings, cx| {
+                if settings.connection_import_ai_generation != generation {
+                    return;
+                }
+                settings.connection_import_ai_task = None;
+                match read_result {
+                    Ok(text) => settings.apply_external_ai_payload(
+                        text,
+                        true,
+                        &existing_names,
+                        &i18n,
+                        cx,
+                    ),
+                    Err(err) => {
+                        settings.connection_import_preview = None;
+                        settings.selected_connection_import_drafts.clear();
+                        settings.connection_import_staged_passwords.clear();
+                        settings.connection_import_ai_feedback = None;
+                        let key = match err {
+                            ReadError::TooLarge => {
+                                "settings_view.connections.importers.ai_clipboard_error_too_large"
+                            }
+                            ReadError::InvalidUtf8 => {
+                                "settings_view.connections.importers.ai_clipboard_error_malformed_json"
+                            }
+                            ReadError::Io => {
+                                "settings_view.connections.importers.ai_json_file_read_failed"
+                            }
+                        };
+                        settings.set_connection_import_status(Some(i18n.t(key)), cx);
+                    }
+                }
+            });
+        }));
+    }
+
+    fn apply_external_ai_payload(
+        &mut self,
+        text: Zeroizing<String>,
+        from_file: bool,
+        existing_names: &HashSet<String>,
+        i18n: &I18n,
+        cx: &mut Context<Self>,
+    ) {
+        match parse_clipboard_ai_import_detailed(
             &text,
-            &existing_names,
+            existing_names,
             self.connection_import_ai_include_passwords,
         ) {
-            let status = i18n.t("settings_view.connections.importers.ai_resolved_clipboard");
-            self.apply_ai_smart_import_local_result(result, Some(status), cx);
-            return;
+            Ok(result) => {
+                let ready = result.preview.drafts.len();
+                let skipped = result.preview.errors.len();
+                let omitted_passwords = result.omitted_passwords;
+                let mut status = if ready == 0 && skipped > 0 {
+                    i18n.t_with(
+                        "settings_view.connections.importers.ai_clipboard_all_skipped",
+                        &[("count", &skipped.to_string())],
+                    )
+                } else if skipped > 0 {
+                    i18n.t_with(
+                        "settings_view.connections.importers.ai_resolved_clipboard_partial",
+                        &[
+                            ("ready", &ready.to_string()),
+                            ("skipped", &skipped.to_string()),
+                        ],
+                    )
+                } else {
+                    i18n.t("settings_view.connections.importers.ai_resolved_clipboard")
+                };
+                if omitted_passwords > 0 {
+                    status.push_str(&i18n.t_with(
+                        "settings_view.connections.importers.ai_omitted_passwords_suffix",
+                        &[("count", &omitted_passwords.to_string())],
+                    ));
+                }
+                self.apply_ai_smart_import_local_result(result, Some(status), cx);
+            }
+            Err(ClipboardAiImportError::NotConnectionDocument) if !from_file => {
+                self.connection_import_preview = None;
+                self.selected_connection_import_drafts.clear();
+                self.connection_import_staged_passwords.clear();
+                self.connection_import_ai_text = text;
+                self.connection_import_ai_feedback = None;
+                self.set_connection_import_status(
+                    Some(i18n.t("settings_view.connections.importers.ai_clipboard_pasted")),
+                    cx,
+                );
+            }
+            Err(error) => {
+                // Clear any previous preview so a failed external AI import can never
+                // be mistaken for stale previously parsed connections.
+                self.connection_import_preview = None;
+                self.selected_connection_import_drafts.clear();
+                self.connection_import_staged_passwords.clear();
+                self.connection_import_ai_feedback = None;
+                let key = match error {
+                    ClipboardAiImportError::ExceedsSizeLimit => {
+                        "settings_view.connections.importers.ai_clipboard_error_too_large"
+                    }
+                    ClipboardAiImportError::MalformedJson => {
+                        "settings_view.connections.importers.ai_clipboard_error_malformed_json"
+                    }
+                    ClipboardAiImportError::MultipleJsonDocuments => {
+                        "settings_view.connections.importers.ai_clipboard_error_multiple_json"
+                    }
+                    ClipboardAiImportError::InvalidRootShape
+                    | ClipboardAiImportError::NotConnectionDocument => {
+                        "settings_view.connections.importers.ai_clipboard_error_invalid_root"
+                    }
+                    ClipboardAiImportError::EmptyConnections => {
+                        "settings_view.connections.importers.ai_clipboard_error_empty_connections"
+                    }
+                    ClipboardAiImportError::InvalidCsv => {
+                        "settings_view.connections.importers.ai_clipboard_error_invalid_csv"
+                    }
+                };
+                self.set_connection_import_status(Some(i18n.t(key)), cx);
+            }
         }
-        self.connection_import_ai_text = Zeroizing::new(text);
-        self.connection_import_ai_feedback = None;
-        self.set_connection_import_status(
-            Some(i18n.t("settings_view.connections.importers.ai_clipboard_pasted")),
-            cx,
-        );
     }
 
     fn start_ai_smart_import(

@@ -115,6 +115,13 @@ impl ConnectionCanvasView {
                     frame.i18n.t("topology.menu.open_ide"),
                     CanvasWindowRequest::OpenIde(node_id.clone()),
                 ),
+                (
+                    tools.sftp,
+                    LucideIcon::KeyRound,
+                    theme.accent,
+                    frame.i18n.t("topology.menu.deploy_public_key"),
+                    CanvasWindowRequest::DeployPublicKey(node_id.clone()),
+                ),
             ] {
                 if !allowed {
                     continue;

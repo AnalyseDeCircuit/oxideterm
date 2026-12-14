@@ -244,7 +244,9 @@
       "tool_port_forwarding_hint": "このホストでユーザー管理のポート転送と保存済み SSH トンネルを許可します。踏み台チェーンやリモートデスクトップトンネルには影響しません。",
       "tool_drill_down": "次のホップへのドリルダウンを許可",
       "tool_drill_down_hint": "このアクティブノードから対話的に次のホップへ接続することを許可します。他接続の静的踏み台ルートには影響しません。",
-      "ssh_tools_disabled_count": "{{count}} 個のツールを無効化"
+      "ssh_tools_disabled_count": "{{count}} 個のツールを無効化",
+      "generate_key": "生成",
+      "generate_key_confirm": "生成して使用"
     },
     "auth": {
       "password": "パスワード",

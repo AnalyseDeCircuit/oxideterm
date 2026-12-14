@@ -38,6 +38,9 @@ pub fn is_connection_key_input(input: SettingsInput) -> bool {
             | SettingsInput::ManagedKeyPastePrivateKey
             | SettingsInput::ManagedKeyPastePassphrase
             | SettingsInput::ManagedKeyRenameName
+            | SettingsInput::ManagedKeyGenerateName
+            | SettingsInput::ManagedKeyGenerateComment
+            | SettingsInput::ManagedKeyGeneratePassphrase
     )
 }
 
@@ -46,6 +49,7 @@ pub fn is_surface_input(input: SettingsInput) -> bool {
         input,
         SettingsInput::SettingsSearch
             | SettingsInput::SkillSearch
+            | SettingsInput::AiContextWindowSearch
             | SettingsInput::AiToolUseMaxRounds
             | SettingsInput::AiModelContextWindow(_, _)
             | SettingsInput::KeybindingSearch

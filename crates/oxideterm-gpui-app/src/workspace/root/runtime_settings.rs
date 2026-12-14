@@ -50,6 +50,31 @@ impl WorkspaceApp {
             }
         }
         install_application_proxy_policy_from_settings(settings, &self.connection_store);
+        let was_catalog_allowed = previous_settings.ai.model_catalog_sync_enabled
+            && !previous_settings.general.effective_offline_mode();
+        let is_catalog_allowed =
+            settings.ai.model_catalog_sync_enabled && !settings.general.effective_offline_mode();
+        oxideterm_ai::set_models_dev_catalog_sync_policy(
+            settings.ai.model_catalog_sync_enabled,
+            settings.general.effective_offline_mode(),
+        );
+        if !was_catalog_allowed && is_catalog_allowed {
+            let task = self
+                .forwarding_runtime
+                .spawn(oxideterm_ai::refresh_models_dev_catalog_if_stale(false));
+            cx.spawn(async move |weak, cx| {
+                if matches!(task.await, Ok(Ok(true))) {
+                    let _ = weak.update(cx, |workspace, cx| {
+                        workspace
+                            .settings_views
+                            .surface
+                            .update(cx, |_, cx| cx.notify());
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
         if previous_settings.network.upstream_proxy != settings.network.upstream_proxy {
             self.discovery
                 .set_global_proxy(&settings.network.upstream_proxy);

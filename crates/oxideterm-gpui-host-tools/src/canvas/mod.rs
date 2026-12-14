@@ -72,6 +72,7 @@ pub enum CanvasWindowRequest {
     OpenSftp(NodeId),
     OpenForwards(NodeId),
     OpenIde(NodeId),
+    DeployPublicKey(NodeId),
     FocusNonSsh(String),
     DisconnectSsh(NodeId),
     DisconnectNonSsh(String),

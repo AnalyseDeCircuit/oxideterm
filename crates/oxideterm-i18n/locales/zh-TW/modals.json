@@ -663,6 +663,16 @@
         "title": "貼上託管 SSH 金鑰",
         "description": "貼上 OpenSSH 私鑰。換行會保留用於驗證。",
         "private_key": "私鑰"
+      },
+      "generate": {
+        "title": "產生託管 SSH 金鑰",
+        "description": "建立新的 SSH 金鑰對並直接存入 OxideTerm 託管金鑰庫，不會更動本機 ~/.ssh 目錄。",
+        "algorithm": "金鑰演算法",
+        "name_placeholder": "例如：正式環境 Ed25519",
+        "comment": "註解（選填）",
+        "comment_placeholder": "例如：user@workstation",
+        "confirm": "產生金鑰",
+        "generating": "正在產生…"
       }
     },
     "settings": {
@@ -833,6 +843,20 @@
       "use_global": "使用全域",
       "direct": "直連",
       "custom": "自訂"
+    },
+    "deploy_key": {
+      "title": "部署 SSH 公鑰",
+      "select_key": "選擇託管金鑰",
+      "generate_inline": "立即產生金鑰",
+      "empty_keys": "尚無託管金鑰，可點選上方「立即產生金鑰」直接建立並部署。",
+      "confirm": "部署至遠端主機",
+      "deploying": "正在部署…",
+      "deployed": "公鑰已部署至遠端主機。",
+      "already_present": "遠端主機已存在此公鑰，無須重複寫入。",
+      "remote_path": "寫入路徑：{{path}}",
+      "windows_admin_caveat": "Windows OpenSSH 提示：系統管理員帳戶預設使用 C:\\ProgramData\\ssh\\administrators_authorized_keys（並需受限 ACL 權限），而非使用者目錄下的 .ssh\\authorized_keys。",
+      "switch_auth": "將此已儲存連線切換為託管金鑰驗證",
+      "switched_auth": "已將此連線切換為託管金鑰驗證。"
     }
   },
   "export": {

@@ -46,6 +46,7 @@ pub(super) enum PaletteAction {
     QuickConnectAlias(String),
     OpenTelnetTerminal,
     OpenSerialTerminal,
+    DeployPublicKey,
     OpenRemoteDesktopPreview(RemoteDesktopProtocol),
     OpenRemoteDesktopConnection(RemoteDesktopConnectionProfile),
     Sidebar(SidebarSection),
@@ -550,6 +551,22 @@ impl WorkspaceApp {
             }
             PaletteAction::OpenTelnetTerminal => self.open_telnet_connection_form(window, cx),
             PaletteAction::OpenSerialTerminal => self.open_serial_connection_form(window, cx),
+            PaletteAction::DeployPublicKey => {
+                if let Some(node_id) = self
+                    .embedded_sftp_node_id
+                    .clone()
+                    .or_else(|| self.active_ssh_node_id.clone())
+                    .filter(|id| {
+                        self.node_router
+                            .node_state(id)
+                            .is_ok_and(|s| s.state.readiness == oxideterm_ssh::NodeReadiness::Ready)
+                    })
+                {
+                    self.open_deploy_public_key_dialog(node_id, cx);
+                } else {
+                    self.set_sidebar_section(SidebarSection::Sessions, cx);
+                }
+            }
             PaletteAction::OpenRemoteDesktopPreview(protocol) => {
                 self.open_remote_desktop_preview_tab(protocol, window, cx);
             }
@@ -2442,6 +2459,13 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             icon: LucideIcon::Radio,
             shortcut_action: None,
             action: PaletteAction::OpenSerialTerminal,
+        },
+        CommandSpec {
+            id: "cmd:deploy_public_key",
+            label_key: Cow::Borrowed("command_palette.cmd_deploy_public_key"),
+            icon: LucideIcon::KeyRound,
+            shortcut_action: None,
+            action: PaletteAction::DeployPublicKey,
         },
         CommandSpec {
             id: "cmd:open_rdp_preview",

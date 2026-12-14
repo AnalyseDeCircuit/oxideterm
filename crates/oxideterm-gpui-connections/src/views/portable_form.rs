@@ -431,6 +431,8 @@ impl PortableConnectionFormView {
                     cx.emit(Event::RevealSavedPassword(id));
                 }
             }
+            #[cfg(not(target_family = "wasm"))]
+            GenerateManagedKey { .. } => {}
             #[cfg(target_family = "wasm")]
             RequestBleScan => {
                 if self

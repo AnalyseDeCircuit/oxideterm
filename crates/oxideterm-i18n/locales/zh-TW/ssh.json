@@ -244,7 +244,9 @@
       "tool_port_forwarding_hint": "允許為此主機管理連接埠轉發規則與已儲存的 SSH 隧道。不影響跳板機鏈路與遠端桌面隧道。",
       "tool_drill_down": "允許鑽入下一跳",
       "tool_drill_down_hint": "允許從此活躍節點互動式鑽入下一跳主機。不影響其他連線中已設定的靜態跳板鏈。",
-      "ssh_tools_disabled_count": "已停用 {{count}} 項工具"
+      "ssh_tools_disabled_count": "已停用 {{count}} 項工具",
+      "generate_key": "產生金鑰",
+      "generate_key_confirm": "產生並選用"
     },
     "auth": {
       "password": "密碼",

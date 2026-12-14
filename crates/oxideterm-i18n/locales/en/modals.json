@@ -663,6 +663,16 @@
         "title": "Paste managed SSH key",
         "description": "Paste an OpenSSH private key. Line breaks are preserved for validation.",
         "private_key": "Private key"
+      },
+      "generate": {
+        "title": "Generate Managed SSH Key",
+        "description": "Create a new SSH key pair stored directly in OxideTerm's managed keystore without touching ~/.ssh.",
+        "algorithm": "Key Algorithm",
+        "name_placeholder": "e.g. Production Ed25519",
+        "comment": "Comment (optional)",
+        "comment_placeholder": "e.g. user@workstation",
+        "confirm": "Generate",
+        "generating": "Generating..."
       }
     },
     "settings": {
@@ -833,6 +843,20 @@
       "use_global": "Use Global",
       "direct": "Direct",
       "custom": "Custom"
+    },
+    "deploy_key": {
+      "title": "Deploy SSH Public Key",
+      "select_key": "Managed SSH Key",
+      "generate_inline": "Generate New Key",
+      "empty_keys": "No managed keys yet. Generate one above to deploy immediately.",
+      "confirm": "Deploy Public Key",
+      "deploying": "Deploying...",
+      "deployed": "Public key deployed to remote host.",
+      "already_present": "Public key is already authorized on this host.",
+      "remote_path": "Authorized keys: {{path}}",
+      "windows_admin_caveat": "Windows OpenSSH: Administrator accounts use C:\\ProgramData\\ssh\\administrators_authorized_keys with restricted ACLs instead of the user profile .ssh folder.",
+      "switch_auth": "Switch saved connection to this key",
+      "switched_auth": "Saved connection switched to this managed key."
     }
   },
   "export": {

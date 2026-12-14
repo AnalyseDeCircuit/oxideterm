@@ -1507,11 +1507,14 @@ impl ConnectionFormView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let keys = self.environment.keys.clone();
+        let selected_key = (!selected_id.trim().is_empty())
+            .then(|| keys.iter().find(|key| key.id == selected_id).cloned())
+            .flatten();
         let selected_label = if selected_id.trim().is_empty() {
             self.i18n.t("ssh.form.managed_key_placeholder")
         } else {
-            keys.iter()
-                .find(|key| key.id == selected_id)
+            selected_key
+                .as_ref()
                 .map(|key| key.name.clone())
                 .unwrap_or_else(|| selected_id.to_string())
         };
@@ -1545,12 +1548,204 @@ impl ConnectionFormView {
                 }),
             );
 
-        form_field(
-            &self.tokens,
-            label,
-            self.track_new_connection_select_anchor(select_id, trigger, cx),
-        )
-        .into_any_element()
+        let theme = self.tokens.ui;
+        let mut control_row = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.track_new_connection_select_anchor(select_id, trigger, cx)),
+            );
+
+        if let Some(key) = selected_key {
+            let public_key = key.public_key.clone();
+            control_row = control_row.child(self.workspace_icon_action_button(
+                LucideIcon::Copy,
+                14.0,
+                rgb(theme.text),
+                IconButtonOptions {
+                    has_background: self.environment.panel_glass,
+                    background: Some(rgb(theme.bg_panel)),
+                    hover_background: Some(rgb(theme.bg_hover)),
+                    ..IconButtonOptions::opaque_toolbar(32.0, ButtonRadius::Md)
+                },
+                move |_this, _event, _window, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(public_key.clone()));
+                    cx.stop_propagation();
+                },
+                cx,
+            ));
+        }
+
+        #[cfg(not(target_family = "wasm"))]
+        let mut field_body = div().w_full().min_w_0().flex().flex_col().gap(px(8.0));
+        #[cfg(target_family = "wasm")]
+        let field_body = div().w_full().min_w_0().flex().flex_col().gap(px(8.0));
+
+        #[cfg(not(target_family = "wasm"))]
+        if self.environment.browser.is_none() {
+            let open = self.quick_key_gen_target == Some(select_id);
+            control_row = control_row.child(
+                oxideterm_gpui_ui::button::toolbar_button(
+                    &self.tokens,
+                    self.i18n.t("ssh.form.generate_key"),
+                    Some(Self::render_lucide_icon(
+                        LucideIcon::KeyRound,
+                        13.0,
+                        rgb(if open { theme.accent } else { theme.text }),
+                    )),
+                    ToolbarButtonOptions {
+                        button: ButtonOptions {
+                            variant: ButtonVariant::Outline,
+                            size: ButtonSize::Sm,
+                            radius: ButtonRadius::Md,
+                            disabled: self.quick_key_gen_pending,
+                        },
+                        height: Some(32.0),
+                        padding_x: Some(10.0),
+                        font_size: Some(self.tokens.metrics.ui_text_xs),
+                        ..ToolbarButtonOptions::default()
+                    },
+                )
+                .flex_none()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _event, _window, cx| {
+                        if this.quick_key_gen_pending {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        this.quick_key_gen_target = if this.quick_key_gen_target == Some(select_id)
+                        {
+                            None
+                        } else {
+                            Some(select_id)
+                        };
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                ),
+            );
+        }
+
+        #[cfg(not(target_family = "wasm"))]
+        {
+            field_body = field_body.child(control_row);
+            if self.environment.browser.is_none() && self.quick_key_gen_target == Some(select_id) {
+                use oxideterm_connections::SshKeyGenerationAlgorithm as Alg;
+                let selected_alg = self.quick_key_gen_algorithm;
+                let pending = self.quick_key_gen_pending;
+                let mut alg_bar = div()
+                    .w_full()
+                    .pl(px(10.0))
+                    .border_l_2()
+                    .border_color(rgba((theme.accent << 8) | 0x66))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0));
+                for (alg, label) in [
+                    (Alg::Ed25519, "Ed25519"),
+                    (Alg::EcdsaP256, "ECDSA P-256"),
+                    (Alg::Rsa4096, "RSA 4096"),
+                ] {
+                    let active = alg == selected_alg;
+                    alg_bar = alg_bar.child(
+                        div()
+                            .h(px(26.0))
+                            .px(px(8.0))
+                            .rounded(px(self.tokens.radii.sm))
+                            .border_1()
+                            .border_color(if active {
+                                rgb(theme.accent)
+                            } else {
+                                rgb(theme.border)
+                            })
+                            .bg(if active {
+                                rgba((theme.accent << 8) | 0x1f)
+                            } else {
+                                rgb(theme.bg_panel)
+                            })
+                            .flex()
+                            .items_center()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(if active {
+                                rgb(theme.accent)
+                            } else {
+                                rgb(theme.text_muted)
+                            })
+                            .when(!pending, |el| {
+                                el.cursor_pointer().on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.quick_key_gen_algorithm = alg;
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                )
+                            })
+                            .child(label),
+                    );
+                }
+                alg_bar = alg_bar.child(
+                    oxideterm_gpui_ui::button::toolbar_button(
+                        &self.tokens,
+                        if pending {
+                            self.i18n.t("modals.managed_key.generate.generating")
+                        } else {
+                            self.i18n.t("ssh.form.generate_key_confirm")
+                        },
+                        None,
+                        ToolbarButtonOptions {
+                            button: ButtonOptions {
+                                variant: ButtonVariant::Default,
+                                size: ButtonSize::Sm,
+                                radius: ButtonRadius::Sm,
+                                disabled: pending,
+                            },
+                            height: Some(26.0),
+                            padding_x: Some(10.0),
+                            font_size: Some(self.tokens.metrics.ui_text_xs),
+                            ..ToolbarButtonOptions::default()
+                        },
+                    )
+                    .ml_auto()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            if this.quick_key_gen_pending {
+                                cx.stop_propagation();
+                                return;
+                            }
+                            this.quick_key_gen_pending = true;
+                            let algorithm = this.quick_key_gen_algorithm;
+                            this.request(
+                                FormAction::GenerateManagedKey {
+                                    target: select_id,
+                                    algorithm,
+                                },
+                                Some(window),
+                                cx,
+                            );
+                            this.quick_key_gen_pending = false;
+                            this.quick_key_gen_target = None;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+                );
+                field_body = field_body.child(alg_bar);
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        let field_body = field_body.child(control_row);
+
+        form_field(&self.tokens, label, field_body).into_any_element()
     }
 
     pub(super) fn render_jump_saved_connection_select(

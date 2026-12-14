@@ -244,7 +244,9 @@
       "tool_port_forwarding_hint": "Autorise les redirections de ports gérées par l'utilisateur et les tunnels SSH enregistrés pour cet hôte. Les hôtes rebond et les tunnels de bureau à distance ne sont pas affectés.",
       "tool_drill_down": "Autoriser le saut vers le prochain hôte",
       "tool_drill_down_hint": "Autorise l'ouverture interactive d'un saut suivant depuis ce nœud actif. Les chaînes de rebond statiques d'autres connexions ne sont pas affectées.",
-      "ssh_tools_disabled_count": "{{count}} outils désactivés"
+      "ssh_tools_disabled_count": "{{count}} outils désactivés",
+      "generate_key": "Générer",
+      "generate_key_confirm": "Générer et utiliser"
     },
     "auth": {
       "password": "Mot de passe",

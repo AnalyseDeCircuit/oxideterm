@@ -160,7 +160,127 @@ pub struct AiProviderModelPanel {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AiModelContextWindowRow {
     pub has_override: bool,
+    pub override_value: Option<i64>,
+    pub effective_value: i64,
     pub source: ContextWindowSource,
+}
+
+pub const MIN_AI_USER_CONTEXT_WINDOW: i64 = 1_024;
+pub const MAX_AI_USER_CONTEXT_WINDOW: i64 = 10_485_760;
+
+/// Parses a human-friendly context window override (`128k`, `200K`, `1m`,
+/// `1.5m`, `128,000`, `131072`). An empty string clears the override (`Ok(None)`).
+pub fn parse_ai_context_window_input(raw: &str) -> Result<Option<i64>, ()> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+
+    let cleaned: String = trimmed
+        .chars()
+        .filter(|ch| !ch.is_ascii_whitespace() && *ch != ',' && *ch != '_')
+        .collect();
+    if cleaned.is_empty() {
+        return Ok(None);
+    }
+
+    let (number_part, scale_digits): (&str, u32) =
+        if let Some(prefix) = cleaned.strip_suffix(['k', 'K']) {
+            (prefix, 3)
+        } else if let Some(prefix) = cleaned.strip_suffix(['m', 'M']) {
+            (prefix, 6)
+        } else {
+            (cleaned.as_str(), 0)
+        };
+
+    if number_part.is_empty() {
+        return Err(());
+    }
+
+    let multiplier = 10_i128.pow(scale_digits);
+    let tokens: i128 = match number_part.split_once('.') {
+        None => {
+            if !number_part.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(());
+            }
+            let whole: i128 = number_part.parse().map_err(|_| ())?;
+            whole.checked_mul(multiplier).ok_or(())?
+        }
+        Some((whole_str, frac_str)) => {
+            // Fractional token counts are only valid with K/M unit suffixes.
+            if scale_digits == 0
+                || whole_str.is_empty()
+                || frac_str.is_empty()
+                || !whole_str.bytes().all(|byte| byte.is_ascii_digit())
+                || !frac_str.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return Err(());
+            }
+            let frac_trimmed = frac_str.trim_end_matches('0');
+            if frac_trimmed.len() > scale_digits as usize {
+                return Err(());
+            }
+            let whole: i128 = whole_str.parse().map_err(|_| ())?;
+            let frac_value: i128 = if frac_trimmed.is_empty() {
+                0
+            } else {
+                let frac_digits: i128 = frac_trimmed.parse().map_err(|_| ())?;
+                let pad = scale_digits - frac_trimmed.len() as u32;
+                frac_digits.checked_mul(10_i128.pow(pad)).ok_or(())?
+            };
+            whole
+                .checked_mul(multiplier)
+                .and_then(|value| value.checked_add(frac_value))
+                .ok_or(())?
+        }
+    };
+
+    let tokens = i64::try_from(tokens).map_err(|_| ())?;
+    if !(MIN_AI_USER_CONTEXT_WINDOW..=MAX_AI_USER_CONTEXT_WINDOW).contains(&tokens) {
+        return Err(());
+    }
+    Ok(Some(tokens))
+}
+
+/// Formats a persisted user override losslessly for the text input box.
+pub fn format_ai_context_window_input(tokens: i64) -> String {
+    if tokens >= 1_000_000 && tokens % 1_000_000 == 0 {
+        format!("{}M", tokens / 1_000_000)
+    } else if tokens >= 1_000_000 && tokens % 100_000 == 0 {
+        format!("{}.{}M", tokens / 1_000_000, (tokens % 1_000_000) / 100_000)
+    } else if tokens >= 1_000 && tokens % 1_000 == 0 {
+        format!("{}K", tokens / 1_000)
+    } else {
+        tokens.to_string()
+    }
+}
+
+/// Formats an automatic context window into a compact display label (`128K`, `1M`).
+pub fn format_ai_context_window_label(tokens: i64) -> String {
+    match tokens {
+        2_097_152 => "2M".to_string(),
+        1_048_576 => "1M".to_string(),
+        524_288 => "512K".to_string(),
+        262_144 => "256K".to_string(),
+        131_072 => "128K".to_string(),
+        65_536 => "64K".to_string(),
+        32_768 => "32K".to_string(),
+        16_384 => "16K".to_string(),
+        8_192 => "8K".to_string(),
+        4_096 => "4K".to_string(),
+        _ if tokens >= 1_000_000 && tokens % 1_000_000 == 0 => {
+            format!("{}M", tokens / 1_000_000)
+        }
+        _ if tokens >= 1_000_000 => {
+            let formatted = format!("{:.1}", tokens as f64 / 1_000_000.0);
+            format!("{}M", formatted.trim_end_matches(".0"))
+        }
+        _ if tokens >= 1_000 && tokens % 1_000 == 0 => {
+            format!("{}K", tokens / 1_000)
+        }
+        _ if tokens >= 1_000 => format!("{}K", (tokens + 500) / 1_000),
+        _ => tokens.to_string(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -565,12 +685,12 @@ pub fn ai_model_context_window_row(
     provider_id: &str,
     model: &str,
 ) -> AiModelContextWindowRow {
-    let has_override = settings
+    let override_value = settings
         .ai
         .user_context_windows
         .get(provider_id)
         .and_then(|windows| windows.get(model))
-        .is_some();
+        .and_then(serde_json::Value::as_i64);
     let info = model_context_window_info(
         model,
         &settings.ai.model_context_windows,
@@ -578,7 +698,9 @@ pub fn ai_model_context_window_row(
         &settings.ai.user_context_windows,
     );
     AiModelContextWindowRow {
-        has_override,
+        has_override: override_value.is_some(),
+        override_value,
+        effective_value: info.value,
         source: info.source,
     }
 }
@@ -801,7 +923,9 @@ pub fn set_ai_user_context_window(
     let Some(provider_windows) = provider_entry.as_object_mut() else {
         return;
     };
-    match value.filter(|value| (1024..=10_485_760).contains(value)) {
+    match value
+        .filter(|value| (MIN_AI_USER_CONTEXT_WINDOW..=MAX_AI_USER_CONTEXT_WINDOW).contains(value))
+    {
         Some(value) => {
             provider_windows.insert(model.to_string(), serde_json::json!(value));
         }
@@ -1059,6 +1183,51 @@ mod tests {
         assert_eq!(migrated.cwd.as_deref(), Some("/work/project"));
         assert!(migrated.capability_policy.fs_read_text_file);
         assert_eq!(settings.ai.active_acp_agent_id.as_deref(), Some("opencode"));
+    }
+
+    #[test]
+    fn context_window_input_parser_accepts_units_and_rejects_invalid_values() {
+        let cases: &[(&str, Result<Option<i64>, ()>)] = &[
+            ("", Ok(None)),
+            ("   ", Ok(None)),
+            ("128k", Ok(Some(128_000))),
+            ("200K", Ok(Some(200_000))),
+            ("1m", Ok(Some(1_000_000))),
+            ("1.5M", Ok(Some(1_500_000))),
+            ("128,000", Ok(Some(128_000))),
+            ("131_072", Ok(Some(131_072))),
+            (" 64 k ", Ok(Some(64_000))),
+            ("1024", Ok(Some(1_024))),
+            ("10485760", Ok(Some(10_485_760))),
+            // Below minimum, above maximum, negative, non-numeric, or fractional tokens.
+            ("0", Err(())),
+            ("512", Err(())),
+            ("11m", Err(())),
+            ("-128k", Err(())),
+            ("128.5", Err(())),
+            ("1.2345k", Err(())),
+            ("k", Err(())),
+            ("abc", Err(())),
+        ];
+        for &(input, expected) in cases {
+            assert_eq!(
+                parse_ai_context_window_input(input),
+                expected,
+                "input={input:?}"
+            );
+        }
+
+        // Lossless input formatting preserves exact values on round-trip.
+        assert_eq!(format_ai_context_window_input(128_000), "128K");
+        assert_eq!(format_ai_context_window_input(1_000_000), "1M");
+        assert_eq!(format_ai_context_window_input(1_500_000), "1.5M");
+        assert_eq!(format_ai_context_window_input(131_072), "131072");
+
+        // Compact labels normalize common binary context windows for placeholder copy.
+        assert_eq!(format_ai_context_window_label(131_072), "128K");
+        assert_eq!(format_ai_context_window_label(1_048_576), "1M");
+        assert_eq!(format_ai_context_window_label(200_000), "200K");
+        assert_eq!(format_ai_context_window_label(1_500_000), "1.5M");
     }
 }
 

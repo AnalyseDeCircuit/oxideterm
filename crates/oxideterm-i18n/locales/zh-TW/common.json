@@ -206,7 +206,8 @@
     "cmd_open_telnet_terminal": "開啟 Telnet 終端機",
     "cmd_open_rdp_preview": "開啟 RDP 預覽",
     "cmd_open_vnc_preview": "開啟 VNC 預覽",
-    "cmd_privacy_mode": "切換隱私模式"
+    "cmd_privacy_mode": "切換隱私模式",
+    "cmd_deploy_public_key": "部署 SSH 公鑰至目前主機"
   },
   "common": {
     "enabled": "已啟用",
@@ -258,7 +259,8 @@
       "close_hint": "點擊外部以關閉",
       "open_forwards": "開啟連接埠轉發",
       "open_ide": "開啟遠端 IDE",
-      "disconnect": "中斷連線"
+      "disconnect": "中斷連線",
+      "deploy_public_key": "部署公鑰"
     },
     "controls": {
       "instructions": "捲動縮放 · 拖曳平移 · 雙擊節點開啟選單"

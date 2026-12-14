@@ -298,6 +298,7 @@ pub enum SettingsInput {
     TerminalTriggerConnectionSearch,
     KeybindingSearch,
     SkillSearch,
+    AiContextWindowSearch,
     CustomThemeName,
     CustomThemeTerminalColor(usize),
     CustomThemeUiColor(usize),
@@ -379,6 +380,9 @@ pub enum SettingsInput {
     ManagedKeyPastePrivateKey,
     ManagedKeyPastePassphrase,
     ManagedKeyRenameName,
+    ManagedKeyGenerateName,
+    ManagedKeyGenerateComment,
+    ManagedKeyGeneratePassphrase,
     DiscoveryField(usize),
     DiscoverySecret(usize),
     DiscoveryMultiline(usize),
@@ -787,6 +791,7 @@ impl SettingsInput {
             Self::TerminalTriggerConnectionSearch => 33_109,
             Self::KeybindingSearch => 18,
             Self::SkillSearch => 22_004,
+            Self::AiContextWindowSearch => 22_005,
             Self::CustomThemeName => 10_000,
             Self::CustomThemeTerminalColor(index) => 10_100 + index as u64,
             Self::CustomThemeUiColor(index) => 10_200 + index as u64,
@@ -870,6 +875,9 @@ impl SettingsInput {
             Self::ManagedKeyPastePrivateKey => 30_004,
             Self::ManagedKeyPastePassphrase => 30_005,
             Self::ManagedKeyRenameName => 30_006,
+            Self::ManagedKeyGenerateName => 30_007,
+            Self::ManagedKeyGenerateComment => 30_008,
+            Self::ManagedKeyGeneratePassphrase => 30_009,
             Self::DiscoveryField(index)
             | Self::DiscoverySecret(index)
             | Self::DiscoveryMultiline(index) => (1 << 48) + index as u64,
@@ -913,6 +921,7 @@ impl SettingsInput {
                 | Self::ManagedKeyFilePassphrase
                 | Self::ManagedKeyPastePrivateKey
                 | Self::ManagedKeyPastePassphrase
+                | Self::ManagedKeyGeneratePassphrase
                 | Self::ConnectionImportMasterPassword
                 | Self::NetworkProxyPassword
         )

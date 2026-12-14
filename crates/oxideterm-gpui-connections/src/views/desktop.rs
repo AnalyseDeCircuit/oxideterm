@@ -125,6 +125,22 @@ pub enum ConnectionsWindowRequest {
         connection_id: String,
     },
     RevealSavedPassword,
+    GenerateManagedKey {
+        target: crate::NewConnectionSelect,
+        algorithm: oxideterm_connections::SshKeyGenerationAlgorithm,
+    },
+    DeployPublicKey {
+        node_id: oxideterm_ssh::NodeId,
+        key_id: String,
+        public_key: String,
+    },
+    GenerateKeyForDeploy {
+        algorithm: oxideterm_connections::SshKeyGenerationAlgorithm,
+    },
+    SwitchSavedConnectionToManagedKey {
+        connection_id: String,
+        key_id: String,
+    },
     QueueTooltip {
         id: String,
         label: String,
@@ -171,6 +187,9 @@ pub(super) fn form_dispatch(dispatch: &ConnectionsDispatch) -> FormDispatch {
                 connection_id,
             },
             FormAction::RevealSavedPassword => ConnectionsWindowRequest::RevealSavedPassword,
+            FormAction::GenerateManagedKey { target, algorithm } => {
+                ConnectionsWindowRequest::GenerateManagedKey { target, algorithm }
+            }
             FormAction::QueueTooltip { id, label, x, y } => {
                 ConnectionsWindowRequest::QueueTooltip { id, label, x, y }
             }
@@ -220,6 +239,7 @@ pub struct ConnectionsViews {
     session_manager_sidebar_search: Entity<CatalogView>,
     session_manager_sidebar_search_button: Entity<CatalogView>,
     authentication: Entity<AuthenticationView>,
+    pub deploy_public_key_dialog: Entity<super::DeployPublicKeyDialog>,
     form_body: Entity<ConnectionFormView>,
     form_overlays: Entity<ConnectionFormView>,
     pub(super) dispatch: ConnectionsDispatch,
@@ -257,6 +277,13 @@ impl ConnectionsViews {
         });
         let authentication =
             cx.new(|cx| AuthenticationView::new(flow.clone(), bindings.clone(), cx));
+        let deploy_public_key_dialog = cx.new(|_| {
+            super::DeployPublicKeyDialog::new(
+                &environment,
+                bindings.environment.clone(),
+                dispatch.clone(),
+            )
+        });
         let mut new_catalog = |mount| {
             cx.new(|cx| {
                 CatalogView::new(
@@ -303,6 +330,7 @@ impl ConnectionsViews {
             session_manager_sidebar_search,
             session_manager_sidebar_search_button,
             authentication,
+            deploy_public_key_dialog,
             form_body,
             form_overlays,
             dispatch,
@@ -339,6 +367,10 @@ impl ConnectionsViews {
 
     pub fn authentication(&self) -> AnyElement {
         self.authentication.clone().into_any_element()
+    }
+
+    pub fn deploy_public_key_dialog(&self) -> AnyElement {
+        self.deploy_public_key_dialog.clone().into_any_element()
     }
 
     pub fn form_body(&self) -> AnyElement {

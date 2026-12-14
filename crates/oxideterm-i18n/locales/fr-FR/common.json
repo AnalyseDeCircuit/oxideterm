@@ -206,7 +206,8 @@
     "cmd_open_telnet_terminal": "Ouvrir un terminal Telnet",
     "cmd_open_rdp_preview": "Ouvrir l’aperçu RDP",
     "cmd_open_vnc_preview": "Ouvrir l’aperçu VNC",
-    "cmd_privacy_mode": "Basculer le mode confidentialité"
+    "cmd_privacy_mode": "Basculer le mode confidentialité",
+    "cmd_deploy_public_key": "Déployer une clé publique SSH sur l'hôte actif"
   },
   "common": {
     "enabled": "Activé",
@@ -258,7 +259,8 @@
       "close_hint": "Cliquez à l'extérieur pour fermer",
       "open_forwards": "Ouvrir les redirections",
       "open_ide": "Ouvrir l'IDE",
-      "disconnect": "Déconnecter"
+      "disconnect": "Déconnecter",
+      "deploy_public_key": "Déployer une clé publique"
     },
     "controls": {
       "instructions": "Molette pour zoomer · Glisser pour déplacer · Double-clic sur le nœud pour le menu"

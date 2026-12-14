@@ -244,7 +244,9 @@
       "tool_port_forwarding_hint": "Permite los reenvíos de puertos gestionados por el usuario y los túneles SSH guardados en este host. Las cadenas de salto y los túneles de escritorio remoto no se ven afectados.",
       "tool_drill_down": "Permitir saltar al siguiente nodo",
       "tool_drill_down_hint": "Permite abrir conexiones interactivas al siguiente salto desde este nodo activo. Las rutas de salto estáticas de otras conexiones no se ven afectadas.",
-      "ssh_tools_disabled_count": "{{count}} herramientas desactivadas"
+      "ssh_tools_disabled_count": "{{count}} herramientas desactivadas",
+      "generate_key": "Generar",
+      "generate_key_confirm": "Generar y usar"
     },
     "auth": {
       "password": "Contraseña",

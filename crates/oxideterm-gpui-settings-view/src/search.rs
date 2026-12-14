@@ -835,6 +835,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             "settings_view.ai.model_context_windows",
             &[
                 "settings_view.ai.model_context_windows_hint",
+                "settings_view.ai.ctx_catalog_sync",
+                "settings_view.ai.ctx_catalog_sync_hint",
                 "settings_view.ai.compaction_title",
                 "settings_view.ai.compaction_auto",
                 "settings_view.ai.compaction_threshold",

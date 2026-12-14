@@ -1243,6 +1243,7 @@ impl WorkspaceApp {
             .child(self.connections.batch_menus())
             .at(DesktopPortal::HostKeyChallenge as u16)
             .child(self.connections.authentication())
+            .child(self.connections.deploy_public_key_dialog())
             .at(DesktopPortal::AiEnable as u16)
             .child(self.settings_views.ai_confirm.clone())
             .at(DesktopPortal::AiSafety as u16)

@@ -281,6 +281,12 @@ pub(super) struct ConnectionFormView {
     serial_ports: Rc<dyn Fn() -> Result<Vec<crate::form_model::SerialPortInfo>, String>>,
     scroll_handles: RefCell<HashMap<String, ScrollHandle>>,
     user_motion: oxideterm_gpui_ui::motion::UserSegmentedControlMotionState,
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) quick_key_gen_target: Option<NewConnectionSelect>,
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) quick_key_gen_algorithm: oxideterm_connections::SshKeyGenerationAlgorithm,
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) quick_key_gen_pending: bool,
 }
 
 impl ConnectionFormView {
@@ -318,6 +324,12 @@ impl ConnectionFormView {
             selectable_text: bindings.form_selectable_text.clone(),
             scroll_handles: RefCell::new(HashMap::new()),
             user_motion: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            quick_key_gen_target: None,
+            #[cfg(not(target_family = "wasm"))]
+            quick_key_gen_algorithm: oxideterm_connections::SshKeyGenerationAlgorithm::Ed25519,
+            #[cfg(not(target_family = "wasm"))]
+            quick_key_gen_pending: false,
         }
     }
 
@@ -359,6 +371,12 @@ impl ConnectionFormView {
             }),
             scroll_handles: Default::default(),
             user_motion: Default::default(),
+            #[cfg(not(target_family = "wasm"))]
+            quick_key_gen_target: None,
+            #[cfg(not(target_family = "wasm"))]
+            quick_key_gen_algorithm: oxideterm_connections::SshKeyGenerationAlgorithm::Ed25519,
+            #[cfg(not(target_family = "wasm"))]
+            quick_key_gen_pending: false,
         }
     }
 

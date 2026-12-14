@@ -45,6 +45,9 @@ impl ConnectionPage<'_> {
                     &[("count", &importer.staged_password_count.to_string())],
                 )));
             }
+            if is_ai && !preview.errors.is_empty() {
+                rows.push(self.ai_import_skipped_callout(&preview.errors));
+            }
             rows.push(self.connection_import_preview_toolbar(
                 &preview,
                 &importer.selected_draft_ids,
@@ -555,6 +558,36 @@ impl ConnectionPage<'_> {
         .into_any_element()
     }
 
+    fn ai_import_choose_json_file_button(&self, disabled: bool) -> AnyElement {
+        self.workspace_toolbar_action_button(
+            self.i18n
+                .t("settings_view.connections.importers.ai_choose_json_file"),
+            Some(render_icon(
+                "lucide/folder-open.svg",
+                14.0,
+                rgb(if disabled {
+                    self.tokens.ui.text_muted
+                } else {
+                    self.tokens.ui.text
+                }),
+            )),
+            ToolbarButtonOptions {
+                button: ButtonOptions {
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Sm,
+                    radius: ButtonRadius::Md,
+                    disabled,
+                },
+                icon_gap: Some(6.0),
+                ..ToolbarButtonOptions::default()
+            },
+            self.press(ConnectionRequest::Local(
+                ConnectionAction::ChooseAiImportJsonFile,
+            )),
+        )
+        .into_any_element()
+    }
+
     fn ai_import_copy_prompt_button(&self) -> AnyElement {
         self.workspace_toolbar_action_button(
             self.i18n
@@ -579,6 +612,72 @@ impl ConnectionPage<'_> {
             )),
         )
         .into_any_element()
+    }
+
+    fn ai_import_copy_script_prompt_button(&self) -> AnyElement {
+        self.workspace_toolbar_action_button(
+            self.i18n
+                .t("settings_view.connections.importers.ai_copy_script_prompt"),
+            Some(render_icon(
+                "lucide/terminal.svg",
+                14.0,
+                rgb(self.tokens.ui.text),
+            )),
+            ToolbarButtonOptions {
+                button: ButtonOptions {
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Sm,
+                    radius: ButtonRadius::Md,
+                    disabled: false,
+                },
+                icon_gap: Some(6.0),
+                ..ToolbarButtonOptions::default()
+            },
+            self.press(ConnectionRequest::Local(
+                ConnectionAction::CopyAiLocalScriptPrompt,
+            )),
+        )
+        .into_any_element()
+    }
+
+    fn ai_import_skipped_callout(
+        &self,
+        errors: &[oxideterm_connections::ConnectionImportErrorInfo],
+    ) -> AnyElement {
+        let mut details = div().flex().flex_col().gap(px(4.0)).child(
+            div()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgb(self.tokens.ui.text))
+                .child(self.i18n.t_with(
+                    "settings_view.connections.importers.ai_skipped_entries",
+                    &[("count", &errors.len().to_string())],
+                )),
+        );
+        for err in errors.iter().take(5) {
+            details = details.child(
+                div()
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(format!("• {}", err.message)),
+            );
+        }
+        if errors.len() > 5 {
+            details = details.child(
+                div()
+                    .text_size(px(self.tokens.metrics.ui_text_2xs))
+                    .text_color(rgb(self.tokens.ui.text_muted))
+                    .child(self.i18n.t_with(
+                        "settings_view.connections.importers.ai_skipped_more",
+                        &[("count", &(errors.len() - 5).to_string())],
+                    )),
+            );
+        }
+        self.settings_callout(
+            SettingsCalloutTone::Warning,
+            Some("lucide/alert-triangle.svg"),
+            details.into_any_element(),
+        )
     }
 
     fn ai_import_cancel_button(&self) -> AnyElement {
@@ -866,22 +965,34 @@ impl ConnectionPage<'_> {
             .child(header);
 
         if expanded {
-            panel = panel.child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(self.ai_import_copy_prompt_button())
-                    .child(render_icon(
-                        "lucide/arrow-right.svg",
-                        13.0,
-                        rgb(self.tokens.ui.text_muted),
-                    ))
-                    .child(self.ai_import_paste_clipboard_button(ai_running)),
-            );
+            panel = panel
+                .child(
+                    div()
+                        .text_size(px(self.tokens.metrics.ui_text_2xs))
+                        .text_color(rgb(self.tokens.ui.text_muted))
+                        .child(
+                            self.i18n
+                                .t("settings_view.connections.importers.ai_external_workflow_hint"),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(self.ai_import_copy_prompt_button())
+                        .child(self.ai_import_copy_script_prompt_button())
+                        .child(render_icon(
+                            "lucide/arrow-right.svg",
+                            13.0,
+                            rgb(self.tokens.ui.text_muted),
+                        ))
+                        .child(self.ai_import_paste_clipboard_button(ai_running))
+                        .child(self.ai_import_choose_json_file_button(ai_running)),
+                );
         }
 
         panel.into_any_element()

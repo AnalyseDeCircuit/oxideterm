@@ -9,8 +9,6 @@
 
 use std::path::Path;
 
-#[cfg(not(target_family = "wasm"))]
-use oxideterm_ai::model_context_window_info;
 use oxideterm_settings::{
     DEFAULT_AI_TOOL_MAX_CALLS_PER_ROUND, DEFAULT_AI_TOOL_MAX_ROUNDS,
     MAX_AI_TOOL_MAX_CALLS_PER_ROUND, MAX_AI_TOOL_MAX_ROUNDS, MAX_TERMINAL_CHARACTER_SPACING,
@@ -24,8 +22,8 @@ use oxideterm_settings::{
 use oxideterm_terminal_semantic::SEMANTIC_CLASSES;
 
 use crate::{
-    SettingsInput, ai_update_provider, edit_custom_semantic_scheme,
-    parse_focus_handoff_command_list, set_ai_user_context_window,
+    SettingsInput, ai_update_provider, edit_custom_semantic_scheme, format_ai_context_window_input,
+    parse_ai_context_window_input, parse_focus_handoff_command_list, set_ai_user_context_window,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -349,27 +347,14 @@ pub fn persisted_settings_input_value(
         SettingsInput::AiModelContextWindow(provider_index, model_index) => {
             provider_model(settings, provider_index, model_index)
                 .and_then(|(provider_id, model)| {
-                    let value = settings
+                    settings
                         .ai
                         .user_context_windows
                         .get(&provider_id)
                         .and_then(|windows| windows.get(&model))
-                        .and_then(serde_json::Value::as_i64);
-                    #[cfg(not(target_family = "wasm"))]
-                    let value = value.or_else(|| {
-                        Some(
-                            model_context_window_info(
-                                &model,
-                                &settings.ai.model_context_windows,
-                                Some(&provider_id),
-                                &settings.ai.user_context_windows,
-                            )
-                            .value,
-                        )
-                    });
-                    value
+                        .and_then(serde_json::Value::as_i64)
                 })
-                .map(|value| value.to_string())
+                .map(format_ai_context_window_input)
                 .unwrap_or_default()
         }
         SettingsInput::AiEmbeddingModel => settings
@@ -882,8 +867,13 @@ pub fn apply_persisted_settings_input_draft(
             else {
                 return SettingsInputDraftApply::Applied;
             };
-            set_ai_user_context_window(settings, &provider_id, &model, draft.trim().parse().ok());
-            SettingsInputDraftApply::Applied
+            match parse_ai_context_window_input(draft) {
+                Ok(value) => {
+                    set_ai_user_context_window(settings, &provider_id, &model, value);
+                    SettingsInputDraftApply::Applied
+                }
+                Err(()) => SettingsInputDraftApply::Invalid,
+            }
         }
         SettingsInput::AiEmbeddingModel => {
             let value = draft.trim().to_string();
@@ -1574,5 +1564,61 @@ mod tests {
         let (_selection, caret_offset) = settings_multiline_line_selection(Some(&caret), &(4..8));
 
         assert_eq!(caret_offset, Some(1));
+    }
+
+    #[test]
+    fn ai_context_window_draft_formats_only_user_overrides_and_rejects_invalid_text() {
+        let mut settings = PersistedSettings::default();
+        settings.ai.providers.push(serde_json::json!({
+            "id": "openai",
+            "name": "OpenAI",
+            "models": ["gpt-4o"]
+        }));
+        let input = SettingsInput::AiModelContextWindow(0, 0);
+
+        // Unmodified models stay empty so the UI displays the automatic placeholder.
+        assert_eq!(
+            persisted_settings_input_value(&settings, input).as_deref(),
+            Some("")
+        );
+
+        assert_eq!(
+            apply_persisted_settings_input_draft(&mut settings, input, "200k"),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(
+            settings
+                .ai
+                .user_context_windows
+                .get("openai")
+                .and_then(|entry| entry.get("gpt-4o"))
+                .and_then(serde_json::Value::as_i64),
+            Some(200_000)
+        );
+        assert_eq!(
+            persisted_settings_input_value(&settings, input).as_deref(),
+            Some("200K")
+        );
+
+        // Invalid text does not wipe an existing override.
+        assert_eq!(
+            apply_persisted_settings_input_draft(&mut settings, input, "not-a-size"),
+            SettingsInputDraftApply::Invalid
+        );
+        assert_eq!(
+            persisted_settings_input_value(&settings, input).as_deref(),
+            Some("200K")
+        );
+
+        // Clearing the field removes the override.
+        assert_eq!(
+            apply_persisted_settings_input_draft(&mut settings, input, ""),
+            SettingsInputDraftApply::Applied
+        );
+        assert_eq!(
+            persisted_settings_input_value(&settings, input).as_deref(),
+            Some("")
+        );
+        assert!(!settings.ai.user_context_windows.contains_key("openai"));
     }
 }

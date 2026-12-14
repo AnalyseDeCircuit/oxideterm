@@ -71,6 +71,7 @@ pub enum ConnectionRequest {
     PickImport(bool),
     PickAiImportDocs,
     PickKey,
+    GenerateKey,
     CloseKey,
     ClearFooterFocus,
     Local(ConnectionAction),
@@ -84,10 +85,15 @@ pub enum ConnectionAction {
     ApplyImport,
     CopyCsvAiPrompt,
     CopyAiSmartImportPrompt,
+    CopyAiLocalScriptPrompt,
     PasteAiClipboard,
+    ChooseAiImportJsonFile,
     CancelAiImport,
     OpenKeyFile,
     OpenKeyPaste,
+    OpenKeyGenerate,
+    SetKeyGenerateAlgorithm(oxideterm_connections::SshKeyGenerationAlgorithm),
+    CopyKeyPublic(String, String),
     OpenKeyRename(String, String),
     OpenKeyDelete(ManagedSshKeyInfo),
     ImportKeyFile,
@@ -900,6 +906,13 @@ impl ConnectionPage<'_> {
             .justify_end()
             .gap(px(8.0))
             .child(self.managed_key_action_button(
+                "lucide/key-round.svg",
+                "settings_view.ssh_keys.generate_key",
+                ButtonVariant::Outline,
+                cx,
+                self.press(ConnectionRequest::Local(ConnectionAction::OpenKeyGenerate)),
+            ))
+            .child(self.managed_key_action_button(
                 "lucide/file-lock.svg",
                 "settings_view.ssh_keys.import_file",
                 ButtonVariant::Outline,
@@ -1048,6 +1061,17 @@ impl ConnectionPage<'_> {
                     .items_center()
                     .gap(px(6.0))
                     .child(self.workspace_icon_action_button(
+                        "lucide/copy.svg",
+                        14.0,
+                        rgb(theme.text),
+                        IconButtonOptions::opaque_toolbar(30.0, ButtonRadius::Md),
+                        self.press(ConnectionRequest::Local(ConnectionAction::CopyKeyPublic(
+                            key.name.clone(),
+                            key.public_key.clone(),
+                        ))),
+                        cx,
+                    ))
+                    .child(self.workspace_icon_action_button(
                         "lucide/pencil.svg",
                         14.0,
                         rgb(theme.text),
@@ -1098,6 +1122,9 @@ impl ConnectionPage<'_> {
             ManagedSshKeyOrigin::OxideImport => {
                 self.i18n.t("settings_view.ssh_keys.origin_oxide_import")
             }
+            ManagedSshKeyOrigin::Generated => {
+                self.i18n.t("settings_view.ssh_keys.origin_generated")
+            }
         }
     }
 
@@ -1119,6 +1146,15 @@ impl ConnectionPage<'_> {
                 private_key_present,
                 presence,
                 cx,
+            )),
+            ManagedKeyDialogSnapshot::Generate {
+                name,
+                comment,
+                algorithm,
+                pending,
+                presence,
+            } => Some(self.render_settings_managed_key_generate_dialog(
+                name, comment, algorithm, pending, presence, cx,
             )),
             ManagedKeyDialogSnapshot::Rename { name, presence } => {
                 Some(self.render_settings_managed_key_rename_dialog(name, presence, cx))
@@ -1250,6 +1286,126 @@ impl ConnectionPage<'_> {
             self.i18n.t("modals.managed_key.import"),
             can_import,
             self.press(ConnectionRequest::Local(ConnectionAction::ImportKeyPaste)),
+            presence.phase(),
+            cx,
+        )
+    }
+
+    fn render_settings_managed_key_generate_dialog(
+        &self,
+        name: String,
+        comment: String,
+        algorithm: oxideterm_connections::SshKeyGenerationAlgorithm,
+        pending: bool,
+        presence: oxideterm_gpui_ui::motion::ExitPresence,
+        cx: &App,
+    ) -> AnyElement {
+        use oxideterm_connections::SshKeyGenerationAlgorithm as Alg;
+        let theme = self.tokens.ui;
+        let mut alg_row = div().w_full().flex().flex_row().items_center().gap(px(6.0));
+        for (option, label) in [
+            (Alg::Ed25519, "Ed25519"),
+            (Alg::EcdsaP256, "ECDSA P-256"),
+            (Alg::Rsa4096, "RSA 4096"),
+        ] {
+            let selected = option == algorithm;
+            let handler = self.press(ConnectionRequest::Local(
+                ConnectionAction::SetKeyGenerateAlgorithm(option),
+            ));
+            alg_row = alg_row.child(
+                div()
+                    .flex_1()
+                    .h(px(32.0))
+                    .rounded(px(self.tokens.radii.md))
+                    .border_1()
+                    .border_color(if selected {
+                        rgb(theme.accent)
+                    } else {
+                        rgb(theme.border)
+                    })
+                    .bg(if selected {
+                        rgba((theme.accent << 8) | 0x22)
+                    } else {
+                        rgb(theme.bg_panel)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(if selected {
+                        gpui::FontWeight::SEMIBOLD
+                    } else {
+                        gpui::FontWeight::MEDIUM
+                    })
+                    .text_color(if selected {
+                        rgb(theme.accent)
+                    } else {
+                        rgb(theme.text)
+                    })
+                    .when(!pending, |el| {
+                        el.cursor_pointer()
+                            .hover(|row| row.bg(rgb(theme.bg_hover)))
+                            .on_mouse_down(MouseButton::Left, handler)
+                    })
+                    .when(pending, |el| el.opacity(0.5))
+                    .child(label),
+            );
+        }
+        let algorithm_field = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme.text))
+                    .child(self.i18n.t("modals.managed_key.generate.algorithm")),
+            )
+            .child(alg_row)
+            .into_any_element();
+
+        let confirm_label = if pending {
+            self.i18n.t("modals.managed_key.generate.generating")
+        } else {
+            self.i18n.t("modals.managed_key.generate.confirm")
+        };
+
+        self.settings_managed_key_dialog_frame(
+            "modals.managed_key.generate.title",
+            "modals.managed_key.generate.description",
+            vec![
+                algorithm_field,
+                self.settings_managed_key_input_field(
+                    "modals.managed_key.display_name",
+                    SettingsInput::ManagedKeyGenerateName,
+                    name,
+                    self.i18n.t("modals.managed_key.generate.name_placeholder"),
+                    420.0,
+                    cx,
+                ),
+                self.settings_managed_key_input_field(
+                    "modals.managed_key.generate.comment",
+                    SettingsInput::ManagedKeyGenerateComment,
+                    comment,
+                    self.i18n
+                        .t("modals.managed_key.generate.comment_placeholder"),
+                    420.0,
+                    cx,
+                ),
+                self.settings_managed_key_secret_input_field(
+                    "modals.managed_key.passphrase",
+                    SettingsInput::ManagedKeyGeneratePassphrase,
+                    String::new(),
+                    self.i18n.t("modals.managed_key.passphrase_placeholder"),
+                    420.0,
+                    cx,
+                ),
+                self.settings_managed_key_hint("modals.managed_key.custody_hint"),
+            ],
+            confirm_label,
+            !pending,
+            self.press(ConnectionRequest::GenerateKey),
             presence.phase(),
             cx,
         )

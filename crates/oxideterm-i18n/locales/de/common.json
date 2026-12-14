@@ -206,7 +206,8 @@
     "cmd_open_telnet_terminal": "Telnet-Terminal öffnen",
     "cmd_open_rdp_preview": "RDP-Vorschau öffnen",
     "cmd_open_vnc_preview": "VNC-Vorschau öffnen",
-    "cmd_privacy_mode": "Datenschutzmodus umschalten"
+    "cmd_privacy_mode": "Datenschutzmodus umschalten",
+    "cmd_deploy_public_key": "SSH-Schlüssel auf aktivem Host bereitstellen"
   },
   "common": {
     "enabled": "Aktiviert",
@@ -258,7 +259,8 @@
       "close_hint": "Außerhalb klicken zum Schließen",
       "open_forwards": "Weiterleitungen öffnen",
       "open_ide": "IDE öffnen",
-      "disconnect": "Trennen"
+      "disconnect": "Trennen",
+      "deploy_public_key": "Schlüssel bereitstellen"
     },
     "controls": {
       "instructions": "Scrollen zum Zoomen · Ziehen zum Verschieben · Doppelklick auf Knoten für Menü"

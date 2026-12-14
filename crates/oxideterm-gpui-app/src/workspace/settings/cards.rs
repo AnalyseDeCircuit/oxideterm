@@ -307,6 +307,9 @@ impl WorkspaceApp {
             | SettingsInput::ManagedKeyPastePrivateKey
             | SettingsInput::ManagedKeyPastePassphrase
             | SettingsInput::ManagedKeyRenameName
+            | SettingsInput::ManagedKeyGenerateName
+            | SettingsInput::ManagedKeyGenerateComment
+            | SettingsInput::ManagedKeyGeneratePassphrase
             | SettingsInput::ConnectionImportTargetGroup
             | SettingsInput::ConnectionImportMasterPassword
             | SettingsInput::ConnectionImportAiText
