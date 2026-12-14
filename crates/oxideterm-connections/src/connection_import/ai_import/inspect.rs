@@ -10,7 +10,7 @@ static PEM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|\z)")
         .unwrap()
 });
-static API_TOKEN: LazyLock<Regex> =
+pub(super) static API_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:sk-|ghp_|gho_|github_pat_)[A-Za-z0-9_-]{12,}").unwrap());
 static LOGIN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)(?:\S+@\S+|(?:host(?:name)?|ip|user(?:name)?|login)["']?\s*[:=]\s*.*|(?:ssh|ftp|sftp|rdp|https?)://\S+|(?:sk-|ghp_)[A-Za-z0-9_-]{12,})"#).unwrap()
@@ -35,107 +35,6 @@ pub(super) fn text(bytes: &[u8]) -> Option<&str> {
         .ok()
         .filter(|s| !s.contains('\0'))
         .map(|s| s.trim_start_matches('\u{feff}'))
-}
-
-fn json_entries(raw: &str) -> Option<Vec<AiDirectImportEntry>> {
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Envelope {
-        connections: Vec<AiDirectImportEntry>,
-    }
-    let input = raw.trim();
-    let start = input.find(['[', '{'])?;
-    let input = &input[start..];
-    let end = input.rfind(if input.starts_with('[') { ']' } else { '}' })?;
-    let input = &input[..=end];
-    if input.starts_with('[') {
-        serde_json::from_str(input).ok()
-    } else {
-        serde_json::from_str::<Envelope>(input)
-            .ok()
-            .map(|v| v.connections)
-    }
-}
-
-fn csv_result(
-    input: &str,
-    names: &HashSet<String>,
-    include: bool,
-) -> Result<AiImportLocalResult, Error> {
-    let doc = mapping::parse(input, MappingFormat::Csv)?;
-    let headers = doc
-        .0
-        .get(0)
-        .and_then(Value::as_object)
-        .ok_or_else(|| invalid("Missing CSV rows"))?;
-    let find = |aliases: &[&str]| {
-        headers
-            .keys()
-            .find(|k| aliases.contains(&normalize_key(k).as_str()))
-            .cloned()
-    };
-    let fields = MappingFields {
-        host: find(&["host", "hostname", "address", "ip"]),
-        name: find(&["name", "title", "label"]),
-        username: find(&["username", "user"]),
-        protocol: find(&["protocol", "type"]),
-        group: find(&["group", "folder"]),
-        port: find(&["port"]),
-        domain: find(&["domain"]),
-        initial_remote_path: find(&["initialremotepath", "remotepath", "path"]),
-        key_path: find(&["keypath"]),
-        tags: find(&["tags"]),
-        note: find(&["note", "notes"]),
-        password: find(&["password", "passwd", "pass", "pwd"]),
-    };
-    mapping::map(
-        &doc.0,
-        &MappingRecipe {
-            format: MappingFormat::Csv,
-            records_path: None,
-            group_tree: None,
-            group_lookup: None,
-            fields,
-            password_decrypt: None,
-            default_protocol: None,
-            protocol_map: Default::default(),
-        },
-        include,
-        None,
-        names,
-    )
-}
-
-pub fn parse_clipboard_ai_import(
-    raw: &str,
-    existing_names: &HashSet<String>,
-    include_passwords: bool,
-) -> Result<AiImportLocalResult, Error> {
-    if raw.len() > LIMIT {
-        return Err(invalid("Import exceeds size limit"));
-    }
-    let raw = raw.trim().trim_start_matches('\u{feff}');
-    let input = raw
-        .split_once("```")
-        .and_then(|(_, s)| s.split_once("```"))
-        .map(|(s, _)| {
-            s.strip_prefix("json")
-                .or_else(|| s.strip_prefix("csv"))
-                .unwrap_or(s)
-                .trim()
-        })
-        .unwrap_or(raw);
-    if let Some(entries) = json_entries(input) {
-        let mut result = preview_direct_ai_entries(entries, existing_names, include_passwords);
-        result.resolved_via = AiImportResolutionMode::ClipboardJson;
-        return Ok(result);
-    }
-    if input.lines().next().is_some_and(|line| line.contains(',')) {
-        let mut result = csv_result(input, existing_names, include_passwords)?;
-        result.resolved_via = AiImportResolutionMode::LocalFastPath;
-        return Ok(result);
-    }
-    Err(invalid("Expected connection JSON or CSV"))
 }
 
 pub(super) fn zip_text(bytes: &[u8], pass: Option<&str>) -> Result<Option<Vec<Bytes>>, Error> {

@@ -158,7 +158,7 @@ pub(super) fn parse(text: &str, format: MappingFormat) -> Result<Document, Error
     Ok(Document(root))
 }
 
-fn empty(mode: AiImportResolutionMode) -> AiImportLocalResult {
+pub(super) fn empty(mode: AiImportResolutionMode) -> AiImportLocalResult {
     AiImportLocalResult {
         preview: ConnectionImportPreview {
             source: SOURCE,
@@ -173,6 +173,7 @@ fn empty(mode: AiImportResolutionMode) -> AiImportLocalResult {
             notices: vec![],
         },
         staged_passwords: Default::default(),
+        omitted_passwords: 0,
         resolved_via: mode,
     }
 }
@@ -192,7 +193,6 @@ impl AiImportLocalResult {
             self.staged_passwords.insert(draft.id.clone(), secret);
             draft.has_password = true;
             draft.has_saved_password = true;
-            draft.auth_type = ImportedConnectionAuthType::Password;
             p.saved_passwords_matched += 1;
         }
         p.total += 1;
@@ -203,7 +203,7 @@ impl AiImportLocalResult {
     }
 }
 
-fn safe(value: &str) -> bool {
+pub(super) fn safe(value: &str) -> bool {
     !value.contains("-----BEGIN")
         && !value.contains('\0')
         && !value.contains("://")
@@ -571,6 +571,13 @@ pub(super) fn map(
         }
         .draft(SOURCE, Path::new("import"), protocol)?;
         draft.note = Some(get(&fields.note)?).filter(|s| !s.trim().is_empty());
+        if !include && raw.is_some() && draft.importable {
+            result.omitted_passwords += 1;
+        }
+        // Recipe imports prefer a mapped password; external JSON keeps explicit key auth.
+        if password.as_ref().is_some_and(|p| !p.is_empty()) {
+            draft.auth_type = ImportedConnectionAuthType::Password;
+        }
         result.push(draft, password, names);
     }
     Ok(result)

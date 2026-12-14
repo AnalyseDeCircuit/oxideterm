@@ -15,12 +15,221 @@ fn prepared(raw: &str) -> AiImportPreparedPayload {
 }
 
 #[test]
-fn clipboard_opt_in_stages_only_selected_protocol_credentials_and_refreshes_duplicates() {
-    let raw = "Here is the export:\n```json\n{\"connections\":[{\"host\":\"desk\",\"password\":\"fixture-private\"}]}\n```\nEnd";
+fn clipboard_preserves_external_fields_and_protocol_defaults() {
+    use ImportedConnectionAuthType::*;
+    use ImportedConnectionProtocol::*;
     let names = HashSet::new();
-    let no = parse_clipboard_ai_import(raw, &names, false).unwrap();
-    assert!(!no.preview.drafts[0].has_password && no.staged_passwords.is_empty());
+    for include in [false, true] {
+        let result =
+            parse_clipboard_ai_import_detailed(EXTERNAL_AI_JSON_EXAMPLE, &names, include).unwrap();
+        assert!(result.preview.errors.is_empty());
+        assert_eq!(result.preview.importable, 6);
+        let [web, app, files, archive, desk, screen] = result.preview.drafts.as_slice() else {
+            panic!("expected six example connections")
+        };
+        assert_eq!(
+            [web, app, files, archive, desk, screen].map(|d| d.protocol),
+            [Ssh, Ssh, Sftp, Ftps, Rdp, Vnc]
+        );
+        assert_eq!(web.host, "web.example.invalid");
+        assert_eq!(
+            [web.auth_type, app.auth_type, files.auth_type],
+            [Key, Password, Key]
+        );
+        let [hop] = app.proxy_chain.as_slice() else {
+            panic!("expected one jump host")
+        };
+        assert_eq!((hop.host.as_str(), hop.port), ("jump.invalid", 2222));
+        assert_eq!((hop.username.as_str(), hop.auth_type), ("ops", Agent));
+        assert!(!hop.agent_forwarding);
+        assert_eq!(files.initial_remote_path.as_deref(), Some("/srv/files"));
+        assert_eq!(archive.initial_remote_path.as_deref(), Some("/archive"));
+        assert_eq!(desk.domain.as_deref(), Some("LAB"));
+        assert_eq!(result.omitted_passwords, if include { 0 } else { 4 });
+        assert_eq!(result.staged_passwords.len(), if include { 4 } else { 0 });
+        for draft in [app, archive, desk, screen] {
+            assert_eq!(
+                result.staged_passwords.get(&draft.id).map(|p| p.as_str()),
+                include.then_some("<local-password>")
+            );
+        }
+    }
+    let raw = r#"{"format":"oxideterm-connections","connections":[
+        {"label":"Build","hostname":"2001:db8::1","user":"ops","protocol":"SSH2","port":" 2222 ",
+         "folder":"Lab/Build","identity_file":"~/.ssh/build","tags":[" east,west ","", "ci","ci"],
+         "notes":" Build agent ","remote_dir":"/srv","auth":"SSH_AGENT",
+         "jump_hosts":[{"address":"gate","login":"dev","port":"2200","certificate_path":"gate.pub"}]},
+        {"host":"desk","protocol":"RDP","port":"","tags":"one;two|one"},
+        {"ip":"192.0.2.1","private_key_path":"id","certificate_path":"id.pub"}
+    ]}"#;
+    let result = parse_clipboard_ai_import_detailed(raw, &names, false).unwrap();
+    let [build, desk, cert] = result.preview.drafts.as_slice() else {
+        panic!("expected three connections")
+    };
+    assert_eq!(build.name, "Build");
+    assert_eq!(build.host, "2001:db8::1");
+    assert_eq!(build.username, "ops");
+    assert_eq!(build.protocol, Ssh);
+    assert_eq!(build.auth_type, Agent);
+    let hop = &build.proxy_chain[0];
+    assert_eq!((hop.host.as_str(), hop.username.as_str()), ("gate", "dev"));
+    assert_eq!((hop.port, hop.auth_type), (2200, Certificate));
+    assert_eq!(hop.cert_path.as_deref(), Some("gate.pub"));
+    assert_eq!(build.port, 2222);
+    assert_eq!(build.group.as_deref(), Some("Imported/Lab/Build"));
+    assert_eq!(build.key_path.as_deref(), Some("~/.ssh/build"));
+    assert_eq!(build.tags, ["east,west", "ci"]);
+    assert_eq!(build.note.as_deref(), Some("Build agent"));
+    assert_eq!(build.initial_remote_path.as_deref(), Some("/srv"));
+    assert_eq!(desk.protocol, Rdp);
+    assert_eq!(desk.port, 3389);
+    assert_eq!(desk.tags, ["one", "two"]);
+    assert_eq!(cert.auth_type, Certificate);
+    assert_eq!(cert.cert_path.as_deref(), Some("id.pub"));
+}
+
+#[test]
+fn clipboard_distinguishes_prose_fences_and_broken_documents_from_csv() {
+    use ClipboardAiImportError::*;
+    let parse = |raw: &str| parse_clipboard_ai_import_detailed(raw, &HashSet::new(), false);
+    let doc = r#"{"connections":[{"host":"node"}]}"#;
+    for input in [
+        format!("\u{feff} [Note] Here: {doc} (done)"),
+        format!("```text\nignore\n```\n```JSON\n{doc}\n```"),
+    ] {
+        let result = parse(&input).unwrap();
+        assert_eq!(result.preview.drafts[0].host, "node");
+        assert_eq!(result.resolved_via, AiImportResolutionMode::ClipboardJson);
+    }
+    for input in [
+        format!("{doc} and {doc}"),
+        format!("```json\n{doc}\n```\n```\n{doc}\n```"),
+    ] {
+        assert_eq!(parse(&input).unwrap_err(), MultipleJsonDocuments);
+    }
+    for (input, expected) in [
+        (
+            r#"{"connections":[{"host":"node","port":22}]"#,
+            MalformedJson,
+        ),
+        (
+            r#"Here: {"schema":"oxideterm-connections","version":1,"connections":[{"host":"node"}]"#,
+            MalformedJson,
+        ),
+        ("```json\nnot json\n```", MalformedJson),
+        (r#"{"connections":[],"extra":1}"#, InvalidRootShape),
+        ("[]", EmptyConnections),
+        ("host,port\nnode,22,extra", InvalidCsv),
+        ("ordinary text", NotConnectionDocument),
+    ] {
+        assert_eq!(parse(input).unwrap_err(), expected);
+    }
+}
+
+#[test]
+fn clipboard_rejects_only_the_bad_entry_with_value_free_diagnostics() {
+    for (bad, reason) in [
+        (r#"{"host":"hidden","port":65536}"#, "Invalid port"),
+        (r#"{"host":"hidden","port":0}"#, "Invalid port"),
+        (r#"{"host":"hidden","port":1.5}"#, "Invalid port"),
+        (r#"{"host":"hidden","port":"-1"}"#, "Invalid port"),
+        (
+            r#"{"host":"hidden","protocol":"fixture-secret"}"#,
+            "Unsupported protocol",
+        ),
+        (
+            r#"{"host":"hidden","z":1,"extra":"fixture-secret"}"#,
+            "unsupported field(s): extra, z",
+        ),
+        (
+            r#"{"host":"hidden","ip":"fixture-secret"}"#,
+            "conflicting fields for host",
+        ),
+        (
+            r#"{"passwd":"fixture-secret","pwd":"other","host":"hidden"}"#,
+            "conflicting fields for password",
+        ),
+        (
+            r#"{"host":"hidden","auth":"fixture-secret"}"#,
+            "Unsupported auth_type",
+        ),
+        (
+            r#"{"host":"hidden","protocol":"sftp","proxy_chain":[{"host":"fixture-secret"}]}"#,
+            "proxy_chain is only supported for ssh",
+        ),
+        (
+            r#"{"host":"hidden","passwd":"fixture-secret","jump_hosts":[{"fixture-secret":1}]}"#,
+            "unsupported field(s): <redacted>",
+        ),
+        (
+            r#"{"host":"hidden","pwd":"fixture-secret","jump_hosts":[{"host":"fixture-secret"}]}"#,
+            "Unsafe connection metadata",
+        ),
+        (
+            r#"{"host":"hidden","note":"token=fixture-secret"}"#,
+            "Unsafe connection metadata",
+        ),
+        (
+            r#"{"host":"ssh://login:fixture-secret@hidden"}"#,
+            "Host must not include a URI scheme or login",
+        ),
+        ("null", "Expected a connection object"),
+        ("{}", "Missing host"),
+    ] {
+        let raw = format!(r#"[{{"host":"first"}},{bad},{{"host":"last"}}]"#);
+        let result = parse_clipboard_ai_import_detailed(&raw, &HashSet::new(), true).unwrap();
+        let preview = &result.preview;
+        assert_eq!(
+            preview
+                .drafts
+                .iter()
+                .map(|d| d.host.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "last"]
+        );
+        assert_eq!(preview.importable, 2);
+        let [error] = preview.errors.as_slice() else {
+            panic!("expected one skipped entry")
+        };
+        assert_eq!(error.message, format!("Entry #2: {reason}"));
+        assert!(!format!("{result:?}").contains("fixture-secret"));
+    }
+}
+
+#[test]
+fn clipboard_opt_in_stages_only_selected_protocol_credentials_and_refreshes_duplicates() {
+    let raw = r#"Here is the export:
+```json
+{"connections":[
+    {"host":"desk","key_path":"~/.ssh/desk","passwd":"fixture-private"},
+    {"host":"other","tags":["fixture-rejected"],"password":"fixture-rejected"}
+]}
+```
+End"#;
+    let names = HashSet::new();
+    for include in [false, true] {
+        let result = parse_clipboard_ai_import(raw, &names, include).unwrap();
+        let draft = &result.preview.drafts[0];
+        assert_eq!(draft.auth_type, ImportedConnectionAuthType::Key);
+        assert_eq!(draft.has_password, include);
+        assert_eq!(result.omitted_passwords, usize::from(!include));
+        assert_eq!(result.staged_passwords.len(), usize::from(include));
+        assert_eq!(
+            result.staged_passwords.get(&draft.id).map(|p| p.as_str()),
+            include.then_some("fixture-private")
+        );
+        assert_eq!(result.preview.errors[0].message, "Entry #2: Unsafe tags");
+        assert!(!format!("{result:?}").contains("fixture-"));
+        assert!(
+            !serde_json::to_string(&result.preview)
+                .unwrap()
+                .contains("fixture-")
+        );
+    }
     let csv = "name,host,protocol,username,password\nA,a,ssh,dev,fixture-one\nB,b,sftp,dev,fixture-two\nC,c,ftps,dev,fixture-three\nD,d,rdp,dev,fixture-four\nE,e,ftp,dev,fixture-five\n";
+    let omitted = parse_clipboard_ai_import(csv, &names, false).unwrap();
+    assert_eq!(omitted.omitted_passwords, 5);
+    assert_eq!(omitted.staged_passwords.len(), 0);
     let mut local = parse_clipboard_ai_import(csv, &names, true).unwrap();
     assert!(local.preview.drafts.iter().all(|d| d.has_password));
     assert!(!format!("{local:?}").contains("fixture-"));

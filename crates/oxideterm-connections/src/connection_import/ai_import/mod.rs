@@ -1,3 +1,4 @@
+mod clipboard;
 mod decrypt;
 mod inspect;
 mod mapping;
@@ -6,11 +7,9 @@ mod schema;
 mod tests;
 
 use super::*;
+pub use clipboard::{parse_clipboard_ai_import, parse_clipboard_ai_import_detailed};
 pub use decrypt::execute_decrypt_recipe;
-pub use inspect::{
-    inspect_ai_import_input, inspect_decrypted_bytes, parse_clipboard_ai_import,
-    redact_untrusted_text,
-};
+pub use inspect::{inspect_ai_import_input, inspect_decrypted_bytes, redact_untrusted_text};
 pub use mapping::{
     execute_mapping_recipe, execute_mapping_recipe_with_passphrase, preview_direct_ai_entries,
 };
