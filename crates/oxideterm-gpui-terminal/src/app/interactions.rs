@@ -276,6 +276,18 @@ impl TerminalPane {
         if !mode.contains(TermMode::WIN32_INPUT) {
             self.win32_pressed_keys.clear();
         }
+        if self.modem_transfer_active()
+            && key.eq_ignore_ascii_case("c")
+            && modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+            && !modifiers.shift
+        {
+            // Cancel an active or negotiating modem transfer with protocol abort
+            // bytes instead of letting smart copy or raw 0x03 leave lrzsz stuck.
+            self.cancel_active_modem_transfer(cx);
+            return true;
+        }
         if self.handle_editor_free_type_clipboard_shortcut(event, mode, cx) {
             return true;
         }
@@ -313,7 +325,9 @@ impl TerminalPane {
 
         // Shells may enable application cursor mode too; only alternate-screen applications
         // and negotiated keyboard protocols bypass these shell editing shortcuts.
-        if !mode.intersects(TermMode::ALT_SCREEN | TermMode::KITTY_KEYBOARD_PROTOCOL) {
+        if !self.modem_transfer_active()
+            && !mode.intersects(TermMode::ALT_SCREEN | TermMode::KITTY_KEYBOARD_PROTOCOL)
+        {
             let sequence: Option<&[u8]> = match configured {
                 Some(TerminalShortcut::WordBackward) => Some(b"\x1bb"),
                 Some(TerminalShortcut::WordForward) => Some(b"\x1bf"),
@@ -346,6 +360,12 @@ impl TerminalPane {
         };
         if let Some(action) = scroll {
             self.apply_scroll_action(action, cx);
+            return true;
+        }
+
+        if self.modem_transfer_active() {
+            // Suppress ordinary keystrokes (Enter, arrows, etc.) while an in-band
+            // modem transfer owns the byte stream so stray input cannot corrupt frames.
             return true;
         }
 
