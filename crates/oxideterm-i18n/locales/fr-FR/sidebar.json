@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "Cet ordinateur"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} s",
+        "interval_tooltip": "Surveillance et processus : actualisation toutes les {{seconds}} s. Cliquez pour changer l’intervalle."
+      }
+    },
     "host_gpu": {
       "count_suffix": "accélérateurs",
-      "refresh_interval": "Actualisation toutes les 2 secondes",
-      "sampling": "Interrogation des périphériques GPU / NPU...",
+      "sampling": {
+        "loading": "Interrogation des périphériques GPU / NPU...",
+        "interval": "{{seconds}} s",
+        "interval_tooltip": "GPU / NPU : actualisation toutes les {{seconds}} s. Cliquez pour changer l’intervalle."
+      },
       "unavailable": "Aucun outil de surveillance GPU / NPU pris en charge n’a été trouvé sur cet hôte.",
       "unsupported": "La surveillance GPU / NPU n’est pas prise en charge sur ce système.",
       "no_devices": "Aucun périphérique GPU / NPU pris en charge n’a été détecté.",

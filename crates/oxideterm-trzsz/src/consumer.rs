@@ -125,7 +125,9 @@ impl TrzszConsumer {
     }
 
     pub fn process_server_output(&mut self, output: &[u8]) -> Vec<TrzszConsumerEvent> {
-        let filter_output = self.filter.process_server_output(output);
+        let filter_output = self
+            .filter
+            .process_server_output_for_platform(output, self.is_windows_shell);
         self.consume_filter_outputs(filter_output)
     }
 
@@ -244,6 +246,31 @@ impl TrzszConsumer {
 mod tests {
     use super::*;
     use crate::filter::DRAG_INIT_TIMEOUT_MESSAGE;
+
+    #[test]
+    fn coalesced_handshake_routes_first_config_only_to_transfer() {
+        let config = crate::transfer::tests_support::encode_buffer_for_tests(br#"{"binary":true}"#);
+        for ending in ["\n", "\r\n"] {
+            let mut consumer = TrzszConsumer::new(TrzszTransferPolicy::default());
+            let line = format!("shell\r\n::TRZSZ:TRANSFER:R:1.1.6:7{ending}");
+            let packet = format!("{line}#CFG:{config}\n");
+            let events = consumer.process_server_output(packet.as_bytes());
+            assert!(matches!(
+                events.as_slice(),
+                [
+                    TrzszConsumerEvent::WriteTerminal(bytes),
+                    TrzszConsumerEvent::TransferStarted(_),
+                    TrzszConsumerEvent::TransferDataQueued
+                ] if bytes == line.as_bytes()
+            ));
+            let config = consumer
+                .active_transfer_mut()
+                .unwrap()
+                .recv_config()
+                .unwrap();
+            assert_eq!(config["binary"], serde_json::Value::Bool(true));
+        }
+    }
 
     #[test]
     fn consumer_starts_transfer_and_routes_following_server_data_to_transfer() {

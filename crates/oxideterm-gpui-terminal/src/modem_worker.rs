@@ -27,6 +27,7 @@ pub(crate) enum ModemPromptSelection {
 }
 
 pub(crate) struct ModemWorkerJob {
+    pub auto_detected: bool,
     pub transfer: ModemTransfer,
     pub request: TerminalModemTransferRequest,
     pub selection: ModemPromptSelection,
@@ -66,7 +67,8 @@ pub(crate) fn run_modem_worker_job(
     mut job: ModemWorkerJob,
     event_tx: std::sync::mpsc::Sender<ModemWorkerEvent>,
 ) {
-    let result = run_modem_worker_job_inner(&mut job, &event_tx);
+    let mut wire_completed = false;
+    let result = run_modem_worker_job_inner(&mut job, &event_tx, &mut wire_completed);
     if let Some(mut audit) = job.audit.take() {
         let actual_protocol = match (job.request.protocol, &job.selection) {
             (
@@ -118,9 +120,8 @@ pub(crate) fn run_modem_worker_job(
             Some(bytes),
         );
     }
-    if result.is_err() {
-        // Protocol failures and user cancellation both need an on-wire abort so
-        // the peer exits instead of retrying after the UI releases the transfer.
+    if result.is_err() && !wire_completed {
+        // After the final exchange, abort bytes would go to the remote shell.
         job.transfer.stop();
     }
     let event = match result {
@@ -139,19 +140,17 @@ enum ModemWorkerError {
 fn run_modem_worker_job_inner(
     job: &mut ModemWorkerJob,
     event_tx: &std::sync::mpsc::Sender<ModemWorkerEvent>,
+    wire_completed: &mut bool,
 ) -> Result<(), ModemWorkerError> {
     let direction = job.request.direction;
     let selection = job.selection.clone();
     match (direction, selection) {
-        (_, ModemPromptSelection::Cancelled) => {
-            job.transfer.stop();
-            Err(ModemWorkerError::Cancelled)
-        }
+        (_, ModemPromptSelection::Cancelled) => Err(ModemWorkerError::Cancelled),
         (ModemTransferDirection::Download, ModemPromptSelection::DownloadRoot(root)) => {
-            run_download(job, &root, event_tx)
+            run_download(job, &root, event_tx, wire_completed)
         }
         (ModemTransferDirection::Upload, ModemPromptSelection::UploadFiles(paths)) => {
-            run_upload(job, &paths, event_tx)
+            run_upload(job, &paths, event_tx, wire_completed)
         }
         _ => Err(ModemWorkerError::Failed(ModemFailure::FileIo)),
     }
@@ -161,6 +160,7 @@ fn run_download(
     job: &mut ModemWorkerJob,
     root: &Path,
     event_tx: &std::sync::mpsc::Sender<ModemWorkerEvent>,
+    wire_completed: &mut bool,
 ) -> Result<(), ModemWorkerError> {
     std::fs::create_dir_all(root).map_err(failed)?;
     let downloads = DownloadBatch::default();
@@ -194,24 +194,31 @@ fn run_download(
             .map_err(worker_error)?;
         }
         DetectedModemProtocol::Zmodem => {
-            receive_zmodem(&mut job.transfer, |header| {
-                let total = header.file_size;
-                let (file, file_name) =
-                    downloads.create_writer(root, &header.file_name, header.overwrite)?;
-                Ok(ProgressWriter::new(
-                    file,
-                    Some(file_name),
-                    total,
-                    event_tx.clone(),
-                    job.payload_bytes.clone(),
-                ))
-            })
+            let open_writer =
+                |header: &oxideterm_modem_transfer::zmodem_transfer::ZmodemFileHeader| {
+                    let total = header.file_size;
+                    let (file, file_name) =
+                        downloads.create_writer(root, &header.file_name, header.overwrite)?;
+                    Ok(ProgressWriter::new(
+                        file,
+                        Some(file_name),
+                        total,
+                        event_tx.clone(),
+                        job.payload_bytes.clone(),
+                    ))
+                };
+            if job.auto_detected {
+                oxideterm_modem_transfer::receive_zmodem_detected(&mut job.transfer, open_writer)
+            } else {
+                receive_zmodem(&mut job.transfer, open_writer)
+            }
             .map_err(worker_error)?;
         }
         DetectedModemProtocol::XymodemNegotiation => {
             return Err(ModemWorkerError::Failed(ModemFailure::Protocol));
         }
     }
+    *wire_completed = true;
     downloads
         .commit(root, &mut job.completed_files)
         .map_err(worker_error)?;
@@ -222,6 +229,7 @@ fn run_upload(
     job: &mut ModemWorkerJob,
     paths: &[PathBuf],
     event_tx: &std::sync::mpsc::Sender<ModemWorkerEvent>,
+    wire_completed: &mut bool,
 ) -> Result<(), ModemWorkerError> {
     if paths.is_empty() {
         return Err(ModemWorkerError::Cancelled);
@@ -275,11 +283,14 @@ fn run_upload(
             let report = send_zmodem_stream_with_report(&mut job.transfer, &mut entries)
                 .map_err(worker_error)?;
             job.completed_files = Some(report.completed_files);
+            *wire_completed = true;
             if !report.skipped_files.is_empty() {
                 return Err(ModemWorkerError::Failed(ModemFailure::RemoteSkipped));
             }
+            return Ok(());
         }
     }
+    *wire_completed = true;
     Ok(())
 }
 
@@ -689,6 +700,7 @@ mod tests {
                 let (sender, receiver) = std::sync::mpsc::channel();
                 run_modem_worker_job(
                     ModemWorkerJob {
+                        auto_detected: protocol == DetectedModemProtocol::XymodemNegotiation,
                         transfer: transfer.clone(),
                         request: TerminalModemTransferRequest {
                             protocol,
@@ -748,6 +760,7 @@ mod tests {
             let (sender, receiver) = std::sync::mpsc::channel();
             run_modem_worker_job(
                 ModemWorkerJob {
+                    auto_detected: false,
                     transfer: ModemTransfer::new(&[]),
                     request: TerminalModemTransferRequest {
                         protocol: DetectedModemProtocol::Xmodem,
@@ -849,6 +862,7 @@ mod tests {
             let (sender, receiver) = std::sync::mpsc::channel();
             run_modem_worker_job(
                 ModemWorkerJob {
+                    auto_detected: false,
                     transfer: ModemTransfer::new(&input),
                     request: TerminalModemTransferRequest {
                         protocol: DetectedModemProtocol::Zmodem,
@@ -908,6 +922,47 @@ mod tests {
     }
 
     #[test]
+    fn detected_zmodem_download_replies_once_to_opening_request() {
+        use oxideterm_modem_transfer::zmodem::{ZFrameType, encode_hex_header};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut input = encode_hex_header(ZFrameType::ZrqInit, [0; 4], true);
+        input.extend(encode_hex_header(ZFrameType::ZFin, [0; 4], false));
+        input.extend_from_slice(b"OO");
+        let transfer = ModemTransfer::new(&input);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        run_modem_worker_job(
+            ModemWorkerJob {
+                auto_detected: true,
+                transfer: transfer.clone(),
+                request: TerminalModemTransferRequest {
+                    protocol: DetectedModemProtocol::Zmodem,
+                    direction: ModemTransferDirection::Download,
+                },
+                selection: ModemPromptSelection::DownloadRoot(dir.path().into()),
+                xmodem_block_size: Default::default(),
+                audit: None,
+                connection_lost: Default::default(),
+                payload_bytes: Default::default(),
+                completed_files: None,
+            },
+            sender,
+        );
+        assert!(matches!(
+            receiver.recv().unwrap(),
+            ModemWorkerEvent::Completed
+        ));
+        let replies: Vec<_> = std::iter::from_fn(|| transfer.take_server_write()).collect();
+        assert_eq!(
+            replies,
+            [
+                encode_hex_header(ZFrameType::ZrInit, [0, 0x20, 0, 0x63], true),
+                encode_hex_header(ZFrameType::ZFin, [0; 4], false),
+            ]
+        );
+    }
+
+    #[test]
     fn zmodem_upload_remote_skip_emits_remote_skipped_failure_instead_of_completed() {
         use oxideterm_modem_transfer::zmodem::{ZFrameType, encode_hex_header};
         let dir = tempfile::tempdir().unwrap();
@@ -917,10 +972,13 @@ mod tests {
         peer_input.extend(encode_hex_header(ZFrameType::ZSkip, [0; 4], false));
         peer_input.extend(encode_hex_header(ZFrameType::ZFin, [0; 4], false));
 
+        let cancel = [[0x18; 8], [0x08; 8]].concat();
+        let transfer = ModemTransfer::new_with_wake_and_cancel(&peer_input, None, &cancel);
         let (sender, receiver) = std::sync::mpsc::channel();
         run_modem_worker_job(
             ModemWorkerJob {
-                transfer: ModemTransfer::new(&peer_input),
+                auto_detected: false,
+                transfer: transfer.clone(),
                 request: TerminalModemTransferRequest {
                     protocol: DetectedModemProtocol::Zmodem,
                     direction: ModemTransferDirection::Upload,
@@ -943,5 +1001,10 @@ mod tests {
             ),
             "remote ZSkip must not report Completed"
         );
+        let wire: Vec<_> = std::iter::from_fn(|| transfer.take_server_write())
+            .flatten()
+            .collect();
+        assert!(wire.ends_with(b"OO"));
+        assert!(!wire.ends_with(&cancel));
     }
 }

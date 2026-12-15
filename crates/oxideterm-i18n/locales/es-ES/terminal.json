@@ -726,6 +726,11 @@
       "trzsz_disabled": "Activa la transferencia trzsz en los ajustes del terminal antes de usar esta alternativa.",
       "handshake_timeout": "No se recibió una solicitud de transferencia de {{command}}. Comprueba que la herramienta remota esté instalada.",
       "write_failed": "No se pudo enviar {{command}} al terminal."
+    },
+    "long_line_view": {
+      "menu": "Vista de líneas largas (sin ajuste)",
+      "enable": "Activar vista de líneas largas (desplazamiento horizontal)",
+      "disable": "Desactivar vista de líneas largas (restaurar ajuste)"
     }
   },
   "search": {

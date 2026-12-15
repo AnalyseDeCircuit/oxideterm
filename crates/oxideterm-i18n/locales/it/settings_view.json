@@ -1386,6 +1386,17 @@
         "hint": "Per quanto tempo una sessione chiusa rimane nella lista delle sessioni attive.",
         "never": "Non rimuovere mai automaticamente"
       },
+      "host_tools": {
+        "title": "Polling strumenti host",
+        "description": "Configura gli intervalli di aggiornamento dei pannelli di monitoraggio. Gli intervalli rallentano automaticamente quando la finestra è inattiva.",
+        "monitor_interval": "Monitor di sistema e processi",
+        "monitor_interval_hint": "Frequenza condivisa tra Monitor host e Processi.",
+        "gpu_interval": "Monitor GPU / NPU",
+        "gpu_interval_hint": "Frequenza di campionamento per le metriche GPU e NPU in tempo reale.",
+        "container_interval": "Inventario container",
+        "container_interval_hint": "Frequenza di aggiornamento in background per i container Docker, Podman e nerdctl.",
+        "seconds": "Ogni {{seconds}} s"
+      },
       "idle_timeout": {
         "title": "Connessioni SSH in background",
         "description": "Configura quando recuperare le connessioni SSH in background non usate.",
@@ -2091,7 +2102,10 @@
       "shortcut_privacy_mode": "Attiva/disattiva modalità privacy",
       "source_auto": "Auto (GitHub → AtomGit)",
       "copy_error": "Copia",
-      "error_copied": "Copiato"
+      "error_copied": "Copiato",
+      "eta_seconds": "{{seconds}} s rimanenti",
+      "eta_minutes": "{{minutes}} min {{seconds}} s rimanenti",
+      "eta_hours": "{{hours}} h {{minutes}} min rimanenti"
     },
     "errors": {
       "create_group_failed": "Impossibile creare gruppo: {{error}}",

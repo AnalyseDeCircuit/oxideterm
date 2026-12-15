@@ -27,10 +27,29 @@ use crate::{
 };
 use crate::{ResourceMetrics, docker_sample_command};
 
-pub const RESOURCE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
-// Unfocused visible windows (e.g. Windows/X11 covered windows where the OS
-// does not report occlusion) stretch sampling 3x to cut background SSH probes.
-pub const RESOURCE_BACKGROUND_SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
+pub const MONITOR_SAMPLING_INTERVALS: [u64; 6] = [2, 5, 10, 15, 30, 60];
+pub const DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS: u64 = 10;
+pub const RESOURCE_SAMPLE_INTERVAL: Duration =
+    Duration::from_secs(DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS);
+
+pub fn clamp_monitor_interval_secs(interval_secs: u64) -> u64 {
+    MONITOR_SAMPLING_INTERVALS
+        .into_iter()
+        .min_by_key(|value| value.abs_diff(interval_secs))
+        .unwrap_or(DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS)
+}
+
+pub fn clamp_monitor_interval(interval_secs: u64) -> Duration {
+    Duration::from_secs(clamp_monitor_interval_secs(interval_secs))
+}
+
+#[test]
+fn monitor_interval_snaps_to_nearest_preset() {
+    for (input, expected) in [(0, 2), (4, 5), (45, 30), (999, 60)] {
+        assert_eq!(clamp_monitor_interval_secs(input), expected, "{input}");
+    }
+}
+
 // A full Windows sample measures around eight seconds (CIM system info,
 // formatted GPU counter classes, two process passes); the timeout only bounds
 // hung reads, so it needs headroom for cold-start CIM schema loads.
@@ -138,6 +157,7 @@ const METRICS_COMMAND_UNSUPPORTED: &str =
 /// Selects only the recurring probes the user has enabled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResourceSamplingConfig {
+    pub sample_interval_secs: u64,
     pub system: bool,
     pub gpu: bool,
     pub processes: bool,
@@ -159,6 +179,7 @@ impl ResourceSamplingConfig {
 impl Default for ResourceSamplingConfig {
     fn default() -> Self {
         Self {
+            sample_interval_secs: DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS,
             system: true,
             gpu: true,
             processes: true,
@@ -340,11 +361,12 @@ impl ProfilerRegistry {
         self.background_throttled.load(Ordering::Acquire)
     }
 
-    fn current_sample_interval(&self) -> Duration {
-        if self.background_throttled.load(Ordering::Acquire) {
-            RESOURCE_BACKGROUND_SAMPLE_INTERVAL
+    fn current_sample_interval(&self, config: ResourceSamplingConfig) -> Duration {
+        let interval = clamp_monitor_interval(config.sample_interval_secs);
+        if self.background_throttled() {
+            interval.saturating_mul(3)
         } else {
-            RESOURCE_SAMPLE_INTERVAL
+            interval
         }
     }
 
@@ -1080,7 +1102,7 @@ async fn sample_loop(
             // out the full 3x window.
             let mut stopped = false;
             loop {
-                let target = registry.current_sample_interval();
+                let target = registry.current_sample_interval(config);
                 let remaining = target.saturating_sub(last_started.elapsed());
                 if remaining.is_zero() {
                     break;
@@ -1431,7 +1453,7 @@ mod tests {
                 processes: true,
                 docker: false,
                 containers: false,
-                container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         );
 
@@ -1449,7 +1471,7 @@ mod tests {
                 processes: false,
                 docker: true,
                 containers: false,
-                container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         );
         use base64::Engine as _;
@@ -1513,7 +1535,7 @@ mod tests {
                 processes: false,
                 docker: false,
                 containers: false,
-                container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         );
         let encoded = command
@@ -2048,6 +2070,45 @@ fi
                 Handle::current(),
             )
         }
+    }
+
+    #[tokio::test]
+    async fn changing_only_monitor_interval_restarts_sampling() {
+        let registry = ProfilerRegistry::new();
+        let (requests, mut samples) = mpsc::unbounded_channel();
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sampler = Arc::new(ControlledSampler {
+            requests,
+            opens: opens.clone(),
+        });
+        let start = |sample_interval_secs| {
+            registry.start_with_sampler_on_config(
+                "conn",
+                sampler.clone(),
+                "Linux",
+                ResourceSamplingConfig {
+                    sample_interval_secs,
+                    containers: false,
+                    ..Default::default()
+                },
+                None,
+                Handle::current(),
+            )
+        };
+        assert!(start(10));
+        let first = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!start(10));
+        assert!(start(5));
+        let second = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+        registry.stop("conn");
+        drop((first, second));
     }
 
     struct ControlledSampler {

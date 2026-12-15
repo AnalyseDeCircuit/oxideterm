@@ -205,7 +205,7 @@ impl SftpWorkspaceEntity {
                 }
                 "enter" => match (pane, input) {
                     (Some(pane), _) => CommitPath(pane),
-                    (_, SftpInput::DialogValue) => AcceptDialog,
+                    (_, input) if input.is_dialog() => AcceptDialog,
                     _ => Handled,
                 },
                 _ => Ignored,

@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use crate::crc::{crc16_xmodem_update, crc32_ieee_update};
 use crate::error::{ModemError, ModemTransferError};
-use crate::io::{MemoryModemIo, ModemIo};
+use crate::io::ModemIo;
+use crate::stream::ModemReceiveIo;
 use crate::zmodem::{
     XON, ZBIN, ZBIN32, ZDLE, ZDataEnd, ZFrameType, ZHeader, ZHeaderEncoding, ZPAD, ZRUB0, ZRUB1,
     encode_bin16_header_with_escape, encode_bin32_header_with_escape, encode_hex_header,
@@ -62,18 +63,31 @@ pub struct ZmodemSendStreamEntry<R> {
 
 pub fn receive_zmodem<I, F, W>(
     io: &mut I,
+    open_writer: F,
+) -> Result<Vec<ZmodemFileHeader>, ModemTransferError>
+where
+    I: ModemReceiveIo,
+    F: FnMut(&ZmodemFileHeader) -> Result<W, ModemTransferError>,
+    W: Write,
+{
+    send_zrinit(io)?;
+    receive_zmodem_detected(io, open_writer)
+}
+
+/// Auto-detection retains the peer's opening frame, which owns the first reply.
+pub fn receive_zmodem_detected<I, F, W>(
+    io: &mut I,
     mut open_writer: F,
 ) -> Result<Vec<ZmodemFileHeader>, ModemTransferError>
 where
-    I: ModemIo,
+    I: ModemReceiveIo,
     F: FnMut(&ZmodemFileHeader) -> Result<W, ModemTransferError>,
     W: Write,
 {
     let mut received = Vec::new();
-    send_zrinit(io)?;
-
+    let mut deadline = Instant::now() + ZMODEM_TIMEOUT;
     loop {
-        let header = read_zmodem_header(io)?;
+        let header = read_header_until(io, deadline)?;
         match header.frame_type {
             ZFrameType::ZrqInit => {
                 send_zrinit(io)?;
@@ -102,9 +116,26 @@ where
                     position_header_checked(received_offset)?,
                 )?;
 
+                let mut data_deadline = Instant::now() + ZMODEM_TIMEOUT;
                 loop {
-                    let data_header = read_zmodem_header(io)?;
+                    let data_header = read_header_until(io, data_deadline)?;
                     match data_header.frame_type {
+                        ZFrameType::ZFile if received_offset == 0 => {
+                            // A lost ZRPOS must not reopen the writer or redirect the file.
+                            let retry = read_zmodem_data(
+                                io,
+                                data_header.encoding == ZHeaderEncoding::Bin32,
+                                ZMODEM_MAX_CHUNK,
+                            )?;
+                            if retry.end != ZDataEnd::EndWithAck
+                                || parse_zfile_header(&retry.payload, data_header.position[2])?
+                                    .as_ref()
+                                    != Some(&file_header)
+                            {
+                                return Err(ModemTransferError::UnexpectedFrame);
+                            }
+                            write_zheader(io, ZFrameType::ZRpos, position_header(0))?;
+                        }
                         ZFrameType::ZData => {
                             if data_header.position_u32() as u64 != received_offset {
                                 write_zheader(
@@ -141,6 +172,11 @@ where
                                     return Err(ModemTransferError::UnexpectedFrame);
                                 }
                                 writer.write_all(&frame.payload)?;
+                                if next_offset > received_offset {
+                                    data_deadline = Instant::now() + ZMODEM_TIMEOUT;
+                                } else if Instant::now() >= data_deadline {
+                                    return Err(ModemTransferError::Timeout);
+                                }
                                 received_offset = next_offset;
                                 match frame.end {
                                     ZDataEnd::Continue => {}
@@ -178,6 +214,7 @@ where
                             writer.flush()?;
                             send_zrinit(io)?;
                             received.push(file_header);
+                            deadline = Instant::now() + ZMODEM_TIMEOUT;
                             break;
                         }
                         ZFrameType::ZFin => {
@@ -279,8 +316,9 @@ where
             peer.escape_control,
         )?;
 
+        let deadline = Instant::now() + ZMODEM_TIMEOUT;
         loop {
-            let response = read_zmodem_header(io)?;
+            let response = read_header_until(io, deadline)?;
             match response.frame_type {
                 ZFrameType::ZRpos => {
                     let mut offset = response.position_u32() as u64;
@@ -352,9 +390,22 @@ where
 }
 
 pub fn parse_zmodem_header_prefix(bytes: &[u8]) -> Result<Option<ZHeader>, ModemError> {
-    let mut io = MemoryModemIo::with_input(bytes.to_vec());
-    match read_zmodem_header(&mut io) {
-        Ok(header) => Ok(Some(header)),
+    Ok(parse_zmodem_header_prefix_with_len(bytes)?.map(|(header, _)| header))
+}
+
+pub fn parse_zmodem_header_prefix_with_len(
+    bytes: &[u8],
+) -> Result<Option<(ZHeader, usize)>, ModemError> {
+    let mut input = bytes.iter().copied();
+    let mut next = || input.next().ok_or(ModemTransferError::Timeout);
+    match decode_header(&mut next, false) {
+        Ok(header) => {
+            let mut len = bytes.len() - input.len();
+            if header.encoding == ZHeaderEncoding::Hex && bytes.get(len) == Some(&XON) {
+                len += 1;
+            }
+            Ok(Some((header, len)))
+        }
         Err(ModemTransferError::Timeout) => Ok(None),
         Err(ModemTransferError::Protocol(error)) => Err(error),
         Err(_) => Err(ModemError::InvalidMarker),
@@ -368,8 +419,9 @@ struct ZDataFrame {
 }
 
 fn wait_for_zrinit<I: ModemIo>(io: &mut I) -> Result<ZmodemPeerCapabilities, ModemTransferError> {
+    let deadline = Instant::now() + ZMODEM_TIMEOUT;
     loop {
-        let header = read_zmodem_header(io)?;
+        let header = read_header_until(io, deadline)?;
         match header.frame_type {
             ZFrameType::ZrInit => {
                 let advertised_chunk =
@@ -386,7 +438,6 @@ fn wait_for_zrinit<I: ModemIo>(io: &mut I) -> Result<ZmodemPeerCapabilities, Mod
                     escape_control: flags & ZMODEM_ESCAPE_CONTROL != 0,
                 });
             }
-            ZFrameType::ZrqInit => write_zheader(io, ZFrameType::ZrInit, ZRINIT_FLAGS)?,
             ZFrameType::ZAbort | ZFrameType::ZCan => return Err(ModemTransferError::Cancelled),
             _ => {}
         }
@@ -500,45 +551,58 @@ fn send_zrinit<I: ModemIo>(io: &mut I) -> Result<(), ModemTransferError> {
     write_zheader(io, ZFrameType::ZrInit, ZRINIT_FLAGS)
 }
 
-fn finish_zmodem_receive<I: ModemIo>(io: &mut I) -> Result<(), ModemTransferError> {
+fn finish_zmodem_receive<I: ModemReceiveIo>(io: &mut I) -> Result<(), ModemTransferError> {
     write_zheader(io, ZFrameType::ZFin, position_header(0))?;
     // ZEOF and ZFIN have already completed the transfer. The trailing "OO"
     // ("Over and Out") is optional across ZMODEM senders, so drain it within a
     // short bounded window and succeed if the peer exits without sending it.
     let deadline = Instant::now() + ZMODEM_FIN_OVER_AND_OUT_TIMEOUT;
-    let mut consecutive_o = 0usize;
-    let mut consecutive_cancel = 0usize;
+    let mut probe = Vec::new();
     for _ in 0..ZMODEM_FIN_MAX_DRAIN_BYTES {
         let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return Ok(());
+            break;
         };
         let byte = match io.read_byte(remaining) {
             Ok(byte) => byte,
-            Err(ModemTransferError::Timeout) => return Ok(()),
+            Err(ModemTransferError::Timeout) => break,
             Err(error) => return Err(error),
         };
-        consecutive_o = if byte == b'O' { consecutive_o + 1 } else { 0 };
-        if consecutive_o == 2 {
-            return Ok(());
+        if probe.is_empty() && matches!(byte, XON | 0x13 | 0x91 | 0x93) {
+            continue;
         }
-        consecutive_cancel = if byte == ZDLE {
-            consecutive_cancel + 1
-        } else {
-            0
-        };
-        if consecutive_cancel == 5 {
-            return Err(ModemTransferError::Cancelled);
+        probe.push(byte);
+        match probe.as_slice() {
+            b"OO" => return Ok(()),
+            b"O" => continue,
+            [ZDLE, ..] if probe.iter().all(|&b| b == ZDLE) => {
+                if probe.len() == 5 {
+                    return Err(ModemTransferError::Cancelled);
+                }
+            }
+            [ZPAD, ..] => match parse_zmodem_header_prefix_with_len(&probe) {
+                Ok(None) => continue,
+                Ok(Some((header, _))) if header.frame_type == ZFrameType::ZFin => {
+                    write_zheader(io, ZFrameType::ZFin, position_header(0))?;
+                    probe.clear();
+                }
+                _ => break,
+            },
+            _ => break,
         }
     }
+    // Even CR/LF or an incomplete marker may belong to the next shell prompt.
+    io.unread_bytes(&probe);
     Ok(())
 }
 
 fn finish_zmodem_send<I: ModemIo>(io: &mut I) -> Result<(), ModemTransferError> {
     for _ in 0..3 {
         write_zheader(io, ZFrameType::ZFin, position_header(0))?;
-        match read_zmodem_header(io)? {
-            header if header.frame_type == ZFrameType::ZFin => return io.write_all(b"OO"),
-            header
+        match read_zmodem_header(io) {
+            Err(ModemTransferError::Timeout) => continue,
+            Err(error) => return Err(error),
+            Ok(header) if header.frame_type == ZFrameType::ZFin => return io.write_all(b"OO"),
+            Ok(header)
                 if matches!(
                     header.frame_type,
                     ZFrameType::ZAbort | ZFrameType::ZCan | ZFrameType::ZFerr
@@ -616,29 +680,53 @@ fn write_zdata<I: ModemIo>(
 }
 
 fn read_zmodem_header<I: ModemIo>(io: &mut I) -> Result<ZHeader, ModemTransferError> {
-    loop {
-        if io.read_byte(ZMODEM_TIMEOUT)? != ZPAD {
-            continue;
-        }
-        let mut next = io.read_byte(ZMODEM_TIMEOUT)?;
-        while next == ZPAD {
-            next = io.read_byte(ZMODEM_TIMEOUT)?;
-        }
-        if next != ZDLE {
-            continue;
-        }
-        let encoding = io.read_byte(ZMODEM_TIMEOUT)?;
+    read_header_until(io, Instant::now() + ZMODEM_TIMEOUT)
+}
 
-        return match encoding {
-            crate::zmodem::ZHEX => read_hex_zheader(io),
-            ZBIN => read_binary_zheader(io, ZHeaderEncoding::Bin16),
-            ZBIN32 => read_binary_zheader(io, ZHeaderEncoding::Bin32),
-            byte => Err(ModemTransferError::UnexpectedByte(byte)),
-        };
+fn read_header_until<I: ModemIo>(
+    io: &mut I,
+    deadline: Instant,
+) -> Result<ZHeader, ModemTransferError> {
+    let mut next = || {
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .ok_or(ModemTransferError::Timeout)?;
+        io.read_byte(remaining)
+    };
+    decode_header(&mut next, true)
+}
+
+type NextByte<'a> = dyn FnMut() -> Result<u8, ModemTransferError> + 'a;
+
+fn decode_header(next: &mut NextByte<'_>, resync: bool) -> Result<ZHeader, ModemTransferError> {
+    let mut padded = false;
+    let mut awaiting_encoding = false;
+    let mut cancels = 0;
+    loop {
+        let byte = next()?;
+        cancels = if byte == ZDLE { cancels + 1 } else { 0 };
+        if cancels == 5 {
+            return Err(ModemTransferError::Cancelled);
+        }
+        if awaiting_encoding {
+            match byte {
+                crate::zmodem::ZHEX => return read_hex_zheader(next),
+                ZBIN => return read_binary_zheader(next, ZHeaderEncoding::Bin16),
+                ZBIN32 => return read_binary_zheader(next, ZHeaderEncoding::Bin32),
+                _ if !resync => return Err(ModemError::InvalidMarker.into()),
+                _ => {}
+            }
+        }
+        // An invalid encoding may itself be the first pad of the retry.
+        awaiting_encoding = padded && byte == ZDLE;
+        padded = byte == ZPAD;
+        if !resync && !padded && !awaiting_encoding {
+            return Err(ModemError::InvalidMarker.into());
+        }
     }
 }
 
-fn read_hex_zheader<I: ModemIo>(io: &mut I) -> Result<ZHeader, ModemTransferError> {
+fn read_hex_zheader(io: &mut NextByte<'_>) -> Result<ZHeader, ModemTransferError> {
     let mut decoded = [0u8; 7];
     for slot in &mut decoded {
         let high = read_hex_nibble(io)?;
@@ -660,8 +748,8 @@ fn read_hex_zheader<I: ModemIo>(io: &mut I) -> Result<ZHeader, ModemTransferErro
     ))
 }
 
-fn read_binary_zheader<I: ModemIo>(
-    io: &mut I,
+fn read_binary_zheader(
+    io: &mut NextByte<'_>,
     encoding: ZHeaderEncoding,
 ) -> Result<ZHeader, ModemTransferError> {
     let crc_len = if encoding == ZHeaderEncoding::Bin32 {
@@ -709,9 +797,10 @@ fn read_zmodem_data<I: ModemIo>(
     use_crc32: bool,
     max_payload: usize,
 ) -> Result<ZDataFrame, ModemTransferError> {
+    let mut next = || io.read_byte(ZMODEM_TIMEOUT);
     let mut payload = Vec::new();
     let end = loop {
-        let byte = io.read_byte(ZMODEM_TIMEOUT)?;
+        let byte = next()?;
         if matches!(byte, XON | 0x13 | 0x91 | 0x93) {
             continue;
         }
@@ -722,20 +811,20 @@ fn read_zmodem_data<I: ModemIo>(
             payload.push(byte);
             continue;
         }
-        let escaped = io.read_byte(ZMODEM_TIMEOUT)?;
+        let escaped = next()?;
         if let Some(end) = ZDataEnd::from_marker(escaped) {
             break end;
         }
         if payload.len() >= max_payload {
             return Err(ModemTransferError::Protocol(ModemError::InvalidLength));
         }
-        payload.push(decode_zescaped_followup(io, escaped)?);
+        payload.push(decode_zescaped_followup(&mut next, escaped)?);
     };
 
     if use_crc32 {
         let mut crc_bytes = [0u8; 4];
         for byte in &mut crc_bytes {
-            *byte = read_zescaped_byte(io)?;
+            *byte = read_zescaped_byte(&mut next)?;
         }
         let mut crc = 0xffff_ffffu32;
         for byte in &payload {
@@ -748,8 +837,8 @@ fn read_zmodem_data<I: ModemIo>(
             return Err(ModemTransferError::Protocol(ModemError::InvalidCrc));
         }
     } else {
-        let high = read_zescaped_byte(io)?;
-        let low = read_zescaped_byte(io)?;
+        let high = read_zescaped_byte(&mut next)?;
+        let low = read_zescaped_byte(&mut next)?;
         let mut crc = 0u16;
         for byte in &payload {
             crc = crc16_xmodem_update(crc, *byte);
@@ -765,14 +854,14 @@ fn read_zmodem_data<I: ModemIo>(
     Ok(ZDataFrame { payload, end })
 }
 
-fn consume_hex_header_line_end<I: ModemIo>(io: &mut I) -> Result<(), ModemTransferError> {
+fn consume_hex_header_line_end(io: &mut NextByte<'_>) -> Result<(), ModemTransferError> {
     // Hex ZMODEM headers normally end with CR/LF (or CR/(LF|0x80)), and PTY
     // ONLCR translation can expand CR/LF into CR/CR/LF.
-    let mut byte = io.read_byte(ZMODEM_TIMEOUT)?;
+    let mut byte = io()?;
     if byte == b'\r' {
-        byte = io.read_byte(ZMODEM_TIMEOUT)?;
+        byte = io()?;
         if byte == b'\r' {
-            byte = io.read_byte(ZMODEM_TIMEOUT)?;
+            byte = io()?;
         }
     }
     if byte & 0x7f != b'\n' {
@@ -781,28 +870,28 @@ fn consume_hex_header_line_end<I: ModemIo>(io: &mut I) -> Result<(), ModemTransf
     Ok(())
 }
 
-fn read_zescaped_byte<I: ModemIo>(io: &mut I) -> Result<u8, ModemTransferError> {
+fn read_zescaped_byte(io: &mut NextByte<'_>) -> Result<u8, ModemTransferError> {
     loop {
-        let byte = io.read_byte(ZMODEM_TIMEOUT)?;
+        let byte = io()?;
         if matches!(byte, XON | 0x13 | 0x91 | 0x93) {
             continue;
         }
         if byte == ZDLE {
-            let escaped = io.read_byte(ZMODEM_TIMEOUT)?;
+            let escaped = io()?;
             return decode_zescaped_followup(io, escaped);
         }
         return Ok(byte);
     }
 }
 
-fn decode_zescaped_followup<I: ModemIo>(io: &mut I, escaped: u8) -> Result<u8, ModemTransferError> {
+fn decode_zescaped_followup(io: &mut NextByte<'_>, escaped: u8) -> Result<u8, ModemTransferError> {
     match escaped {
         ZRUB0 => Ok(0x7f),
         ZRUB1 => Ok(0xff),
         byte if byte & 0x60 == 0x40 => Ok(byte ^ 0x40),
         ZDLE => {
             for _ in 0..3 {
-                if io.read_byte(ZMODEM_TIMEOUT)? != ZDLE {
+                if io()? != ZDLE {
                     return Err(ModemTransferError::Protocol(ModemError::InvalidEscape));
                 }
             }
@@ -812,8 +901,8 @@ fn decode_zescaped_followup<I: ModemIo>(io: &mut I, escaped: u8) -> Result<u8, M
     }
 }
 
-fn read_hex_nibble<I: ModemIo>(io: &mut I) -> Result<u8, ModemTransferError> {
-    match io.read_byte(ZMODEM_TIMEOUT)? {
+fn read_hex_nibble(io: &mut NextByte<'_>) -> Result<u8, ModemTransferError> {
+    match io()? {
         byte @ b'0'..=b'9' => Ok(byte - b'0'),
         byte @ b'a'..=b'f' => Ok(byte - b'a' + 10),
         byte @ b'A'..=b'F' => Ok(byte - b'A' + 10),
@@ -836,7 +925,11 @@ fn parse_zfile_header(
     if file_name.contains(['/', '\\']) || file_name == "." || file_name == ".." {
         return Err(ModemTransferError::Protocol(ModemError::InvalidFileName));
     }
-    let metadata = String::from_utf8_lossy(&bytes[nul + 1..]);
+    let metadata_bytes = bytes[nul + 1..]
+        .split(|byte| *byte == 0)
+        .next()
+        .unwrap_or(&[]);
+    let metadata = String::from_utf8_lossy(metadata_bytes);
     let file_size = metadata
         .split_whitespace()
         .next()
@@ -864,6 +957,66 @@ fn build_zfile_header(file_name: &str, file_size: u64) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::io::MemoryModemIo;
+
+    const FIN: &[u8] = b"**\x18B0800000000022d\r\n";
+    const INIT: &[u8] = b"**\x18B01002000637052\r\n\x11";
+
+    #[test]
+    fn detected_receive_replies_only_to_retained_frames() {
+        let request = b"**\x18B00000000000000\r\n\x11";
+        let mut io = MemoryModemIo::with_input([request.as_slice(), FIN, b"OO"].concat());
+        let files = receive_zmodem_detected(&mut io, |_| Ok(Vec::new())).unwrap();
+        assert!(files.is_empty());
+        assert_eq!(io.take_output(), [INIT, FIN].concat());
+
+        let file = b"**\x18B04000000019927\r\nx\0\x30\0\x18k\x07\xc3";
+        let eof = b"**\x18B0b00000000ecff\r\n";
+        let mut io = MemoryModemIo::with_input([file.as_slice(), file, eof, FIN, b"OO"].concat());
+        let files = receive_zmodem_detected(&mut io, |_| Ok(Vec::new())).unwrap();
+        assert_eq!(
+            files,
+            [ZmodemFileHeader {
+                file_name: "x".into(),
+                file_size: Some(0),
+                overwrite: false,
+            }]
+        );
+        let resume = b"**\x18B0900000000a87c\r\n\x11";
+        assert_eq!(
+            io.take_output(),
+            [resume.as_slice(), resume, INIT, FIN].concat()
+        );
+    }
+
+    #[test]
+    fn header_scan_cancels_or_recovers_after_stray_escape() {
+        let mut io = MemoryModemIo::with_input([&[ZDLE; 5][..], FIN].concat());
+        assert!(matches!(
+            read_zmodem_header(&mut io),
+            Err(ModemTransferError::Cancelled)
+        ));
+        assert_eq!(
+            read_zmodem_header(&mut io).unwrap().frame_type,
+            ZFrameType::ZFin
+        );
+
+        let mut io = MemoryModemIo::with_input(
+            b"*\x18?**\x18B00000000000000\r\n**\x18B0100000023be50\r\n".to_vec(),
+        );
+        let peer = wait_for_zrinit(&mut io).unwrap();
+        assert!(peer.use_crc32);
+        assert!(io.take_output().is_empty());
+    }
+
+    #[test]
+    fn sender_retries_fin_three_times_on_silence() {
+        let mut io = MemoryModemIo::default();
+        assert!(matches!(
+            finish_zmodem_send(&mut io),
+            Err(ModemTransferError::Timeout)
+        ));
+        assert_eq!(io.take_output(), FIN.repeat(3));
+    }
 
     #[test]
     fn zmodem_receive_responds_to_zrqinit() {
@@ -1161,17 +1314,22 @@ mod tests {
     }
 
     #[test]
-    fn zmodem_receive_finish_ignores_a_retried_zfin_header() {
-        let mut input = encode_hex_header(ZFrameType::ZFin, position_header(0), false);
-        input.extend_from_slice(b"OO");
-        let mut io = MemoryModemIo::with_input(input);
-
+    fn zmodem_receive_finish_replies_to_retry_and_preserves_prompt_without_oo() {
+        let prompt = b"\r\nuser@host:~$ ";
+        let mut io = MemoryModemIo::with_input([FIN, prompt].concat());
         finish_zmodem_receive(&mut io).unwrap();
+        assert_eq!(io.take_output(), FIN.repeat(2));
+        for byte in prompt {
+            assert_eq!(io.read_byte(Duration::ZERO).unwrap(), *byte);
+        }
 
-        assert_eq!(
-            io.take_output(),
-            encode_hex_header(ZFrameType::ZFin, position_header(0), false)
-        );
+        let mut consumer = crate::ModemConsumer::new();
+        consumer.process_server_output(b"**\x18B00000000000000\r\n");
+        let mut worker = consumer.take_active_transfer().unwrap();
+        consumer.process_server_output(&[FIN, prompt].concat());
+        receive_zmodem_detected(&mut worker, |_| Ok(Vec::new())).unwrap();
+        assert!(!worker.is_stopped());
+        assert_eq!(consumer.finish_transfer(), prompt);
     }
 
     #[test]

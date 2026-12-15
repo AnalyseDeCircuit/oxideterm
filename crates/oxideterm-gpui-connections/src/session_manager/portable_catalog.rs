@@ -117,7 +117,7 @@ impl From<PortableCatalogData> for DisplayFrame {
         let mut stored_groups: Vec<_> = paths.iter().cloned().collect();
         stored_groups.sort();
         let connectable_groups = catalog::connectable_group_paths(&data.items);
-        Self {
+        let frame = Self {
             items: data.items,
             tunnel_status: data.tunnel_status,
             groups: catalog::group_tree_from_paths(paths),
@@ -125,7 +125,20 @@ impl From<PortableCatalogData> for DisplayFrame {
             connectable_groups,
             stored_groups,
             ..Default::default()
+        };
+        // Portable hosts populate group, subtitle and tags after CatalogRow::new.
+        #[cfg(not(target_family = "wasm"))]
+        let mut frame = frame;
+        #[cfg(not(target_family = "wasm"))]
+        for row in &mut frame.items {
+            row.pinyin = oxideterm_connections::PinyinSearchIndex::from_fields(
+                [row.name.as_str(), row.subtitle.as_str()]
+                    .into_iter()
+                    .chain(row.group.as_deref())
+                    .chain(row.tags.iter().map(String::as_str)),
+            );
         }
+        frame
     }
 }
 

@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "이 컴퓨터"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}}초",
+        "interval_tooltip": "모니터링 및 프로세스 새로 고침 간격: {{seconds}}초. 클릭하여 변경하세요."
+      }
+    },
     "host_gpu": {
       "count_suffix": "가속기",
-      "refresh_interval": "2초마다 업데이트",
-      "sampling": "GPU / NPU 장치 상태를 읽는 중...",
+      "sampling": {
+        "loading": "GPU / NPU 장치 상태를 읽는 중...",
+        "interval": "{{seconds}}초",
+        "interval_tooltip": "GPU / NPU 새로 고침 간격: {{seconds}}초. 클릭하여 변경하세요."
+      },
       "unavailable": "이 호스트에서 지원되는 GPU / NPU 모니터링 도구를 찾지 못했습니다.",
       "unsupported": "이 운영 체제에서는 GPU / NPU 모니터링을 지원하지 않습니다.",
       "no_devices": "지원되는 GPU / NPU 장치를 찾지 못했습니다.",

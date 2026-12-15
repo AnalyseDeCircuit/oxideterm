@@ -61,6 +61,7 @@ mod image_animation;
 mod image_cache;
 mod ime;
 mod interactions;
+mod long_line_view;
 mod paste;
 mod render;
 mod scrollbar;
@@ -581,6 +582,7 @@ pub struct TerminalPane {
         Option<(oxideterm_terminal_triggers::TriggerMatched, Option<usize>)>,
     hovered_command_mark_id: Option<String>,
     command_folding: command_folding::CommandFolding,
+    long_line_view: long_line_view::LongLineViewState,
     command_reflow_pending: bool,
     selecting: bool,
     free_type_drag: Option<FreeTypeDragState>,
@@ -637,8 +639,7 @@ pub struct TerminalPane {
     scrollbar_motion: ScrollbarMotionState,
     scrollbar_hide_deadline: Option<Instant>,
     scrollbar_hide_task: Option<gpui::Task<()>>,
-    // Horizontal panning belongs to the visual timestamp overlay and never
-    // changes the backing PTY grid or remote window size.
+    // Horizontal panning never changes the backing PTY grid or remote window size.
     horizontal_scroll_offset_px: Pixels,
     horizontal_scrollbar_drag: Option<HorizontalScrollbarDrag>,
     tmux_separator_drag: Option<TmuxSeparatorDrag>,
@@ -702,6 +703,7 @@ pub struct TerminalPane {
     trzsz_connection_lost: bool,
     modem_prompt_active: bool,
     modem_connection_lost: bool,
+    modem_transfer_generation: u64,
     modem_progress: Option<ModemProgressState>,
     modem_transfer: Option<oxideterm_modem_transfer::ModemTransfer>,
     modem_worker: Option<std::thread::JoinHandle<()>>,
@@ -1531,6 +1533,7 @@ impl TerminalPane {
             trigger_interaction_requested: None,
             hovered_command_mark_id: None,
             command_folding: command_folding::CommandFolding::default(),
+            long_line_view: Default::default(),
             command_reflow_pending: false,
             selecting: false,
             free_type_drag: None,
@@ -1663,6 +1666,7 @@ impl TerminalPane {
             trzsz_connection_lost: false,
             modem_prompt_active: false,
             modem_connection_lost: false,
+            modem_transfer_generation: 0,
             modem_progress: None,
             modem_transfer: None,
             modem_worker: None,
@@ -1809,6 +1813,12 @@ impl TerminalPane {
         selection: Option<oxideterm_terminal::TerminalSelectionRange>,
     ) -> TerminalSnapshot {
         self.snapshot_deferred_since = None;
+        if self.long_line_view_active()
+            && snapshot.display_offset == 0
+            && self.snapshot.display_offset != 0
+        {
+            self.long_line_view.anchor = oxideterm_terminal::LogicalViewportAnchor::FollowBottom;
+        }
         self.sync_selection_from_range(selection);
         let backend_reused_rows = snapshot.lines.iter().any(|row| row.line_id != 0);
         if let Some(cached) = &self.smooth_scroll_snapshot_cache {
@@ -1869,7 +1879,7 @@ impl TerminalPane {
 
     pub fn toggle_terminal_timestamps(&mut self, cx: &mut Context<Self>) {
         self.terminal_timestamps_enabled = !self.terminal_timestamps_enabled;
-        self.horizontal_scroll_offset_px = px(0.0);
+        self.set_horizontal_offset(px(0.0));
         self.horizontal_scrollbar_drag = None;
         // Timestamp visibility is paint-only. Do not restamp or resize here:
         // both would make old scrollback look like it was modified at toggle time.
@@ -4027,6 +4037,9 @@ impl TerminalPane {
     }
 
     pub fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        if self.modem_transfer_active() {
+            return;
+        }
         if let Some(prompt) = self.tmux_prompt.as_mut() {
             if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                 prompt
@@ -5493,7 +5506,7 @@ impl TerminalPane {
     }
 
     fn commit_text_without_broadcast(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        if !self.terminal_accepts_input() {
+        if self.modem_transfer_active() || !self.terminal_accepts_input() {
             return false;
         }
         let Some(bytes) = self.apply_plugin_input_interceptor(text.as_bytes(), cx) else {
@@ -5791,7 +5804,10 @@ impl TerminalPane {
     }
 
     fn terminal_horizontal_scroll_limit(&self) -> Pixels {
-        px(self.timestamp_gutter_width())
+        self.logical_viewport().map_or_else(
+            || px(self.timestamp_gutter_width()),
+            |view| self.long_line_limit(view),
+        )
     }
 
     fn command_mark_gutter_width(&self) -> f32 {
@@ -5815,7 +5831,7 @@ impl TerminalPane {
             x: self.preferences.padding_horizontal
                 + f32::from(cursor_bounds.origin.x)
                 + self.terminal_content_padding_x()
-                - f32::from(self.horizontal_scroll_offset_px),
+                - f32::from(self.pinned_horizontal_offset()),
             y: self.preferences.padding_vertical
                 + f32::from(cursor_bounds.origin.y)
                 + TERMINAL_CONTENT_PADDING,
@@ -8304,6 +8320,76 @@ mod tests {
             pane.resolve_drop_fallback_prompt(&prompt, true, cx);
             pane.handle_terminal_event(TerminalEvent::SessionRestarted, cx);
             assert!(pane.pending_drop_upload.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn modem_prompt_shows_immediate_progress_suppresses_typing_and_cancels_on_ctrl_c(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, cx) = cx.add_window_view(|_window, _cx| TerminalTestRoot);
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                TerminalPane::new_recording_playback(
+                    DEFAULT_COLS,
+                    DEFAULT_ROWS,
+                    TerminalUiPreferences::default(),
+                    window,
+                    cx,
+                )
+                .expect("test terminal pane")
+            })
+        });
+        let cancel = [[0x18u8; 8], [0x08u8; 8]].concat();
+        let transfer = oxideterm_modem_transfer::ModemTransfer::new_with_wake_and_cancel(
+            b"**\x18B0100000023be50\r\x8a\x11",
+            None,
+            &cancel,
+        );
+        pane.update(cx, |pane, cx| {
+            pane.test_accepts_input = true;
+            pane.handle_modem_transfer_prompt(
+                oxideterm_terminal::TerminalModemTransferRequest {
+                    protocol: oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
+                    direction: oxideterm_modem_transfer::ModemTransferDirection::Upload,
+                },
+                transfer.clone(),
+                oxideterm_audit::AuditSource::System,
+                cx,
+            );
+            // Overlay and cancel path must exist before any worker progress arrives.
+            assert!(pane.modem_prompt_active);
+            assert!(pane.modem_progress.is_some());
+
+            // Ordinary typing is suppressed while the modem transfer owns the stream.
+            assert!(!pane.commit_text_without_broadcast("ls", cx));
+            assert!(pane.handle_key(
+                &gpui::KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse("enter").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                },
+                cx,
+            ));
+            assert!(pane.modem_prompt_active);
+
+            // Ctrl+C cancels the transfer with ZMODEM abort bytes and detaches immediately.
+            assert!(pane.handle_key(
+                &gpui::KeyDownEvent {
+                    keystroke: gpui::Keystroke::parse("ctrl-c").unwrap(),
+                    is_held: false,
+                    prefer_character_input: false,
+                },
+                cx,
+            ));
+            assert!(!pane.modem_prompt_active);
+            assert!(pane.modem_progress.is_none());
+            assert!(pane.modem_transfer.is_none());
+            assert!(transfer.is_stopped());
+            assert_eq!(
+                transfer.take_server_write().as_deref(),
+                Some(cancel.as_slice())
+            );
         });
     }
 

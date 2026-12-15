@@ -1386,6 +1386,17 @@
         "hint": "工作階段關閉後，在使用中工作階段清單中保留的時間。",
         "never": "永不自動移除"
       },
+      "host_tools": {
+        "title": "主機工具輪詢",
+        "description": "設定側邊欄主機監控面板的重新整理間隔；視窗非作用中時會自動降頻以減少遠端探測。",
+        "monitor_interval": "系統監控與處理程序",
+        "monitor_interval_hint": "主機監控與處理程序清單共用的取樣間隔。",
+        "gpu_interval": "GPU / NPU 監控",
+        "gpu_interval_hint": "即時 GPU 與 NPU 指標的取樣間隔。",
+        "container_interval": "容器清單",
+        "container_interval_hint": "Docker、Podman 與 nerdctl 容器清單的背景重新整理間隔。",
+        "seconds": "每 {{seconds}} 秒"
+      },
       "idle_timeout": {
         "title": "背景 SSH 連線",
         "description": "設定未使用背景 SSH 連線的回收策略。",
@@ -2091,7 +2102,10 @@
       "shortcut_privacy_mode": "切換隱私模式",
       "source_auto": "自動（GitHub → AtomGit）",
       "copy_error": "複製",
-      "error_copied": "已複製"
+      "error_copied": "已複製",
+      "eta_seconds": "預計剩餘 {{seconds}} 秒",
+      "eta_minutes": "預計剩餘 {{minutes}} 分 {{seconds}} 秒",
+      "eta_hours": "預計剩餘 {{hours}} 小時 {{minutes}} 分"
     },
     "errors": {
       "create_group_failed": "無法建立群組：{{error}}",

@@ -3,16 +3,20 @@ use gpui::{Context, Task};
 use oxideterm_settings::{GeneralSettings, UpdateChannel, UpdateSource};
 use oxideterm_workspace::delivery;
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const AUTOMATIC_NATIVE_UPDATE_DELAY: Duration = Duration::from_secs(8);
 const AUTOMATIC_NATIVE_UPDATE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+const DOWNLOAD_ETA_WINDOW: Duration = Duration::from_secs(5);
+const DOWNLOAD_ETA_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
+const DOWNLOAD_ETA_MIN_ELAPSED: Duration = Duration::from_millis(500);
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +62,83 @@ pub enum NativeUpdateCheckKind {
     Automatic,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NativeUpdateDownloadMetrics {
+    pub speed_bytes_per_sec: Option<u64>,
+    pub eta_seconds: Option<u64>,
+}
+
+/// Rolling-window throughput and ETA estimator for a single in-flight update download.
+#[derive(Default)]
+struct DownloadEtaEstimator {
+    samples: VecDeque<(Instant, u64)>,
+}
+
+impl DownloadEtaEstimator {
+    fn reset(&mut self) {
+        self.samples.clear();
+    }
+
+    fn record(
+        &mut self,
+        now: Instant,
+        downloaded_bytes: u64,
+        total_bytes: Option<u64>,
+    ) -> NativeUpdateDownloadMetrics {
+        // Server fallback from 206 Partial Content to 200 OK restarts from byte 0.
+        if self
+            .samples
+            .back()
+            .is_some_and(|(_, last_bytes)| downloaded_bytes < *last_bytes)
+        {
+            self.samples.clear();
+        }
+
+        while self.samples.len() > 1
+            && self.samples.get(1).is_some_and(|(sampled_at, _)| {
+                now.saturating_duration_since(*sampled_at) >= DOWNLOAD_ETA_WINDOW
+            })
+        {
+            self.samples.pop_front();
+        }
+
+        let metrics = self
+            .samples
+            .front()
+            .and_then(|(started_at, started_bytes)| {
+                let elapsed = now.saturating_duration_since(*started_at);
+                if elapsed < DOWNLOAD_ETA_MIN_ELAPSED {
+                    return None;
+                }
+                let delta_bytes = downloaded_bytes.saturating_sub(*started_bytes);
+                if delta_bytes == 0 {
+                    return None;
+                }
+                let speed = ((delta_bytes as f64) / elapsed.as_secs_f64()).round() as u64;
+                if speed == 0 {
+                    return None;
+                }
+                let eta_seconds = total_bytes
+                    .filter(|total| *total > downloaded_bytes)
+                    .map(|total| (total - downloaded_bytes).div_ceil(speed));
+                Some(NativeUpdateDownloadMetrics {
+                    speed_bytes_per_sec: Some(speed),
+                    eta_seconds,
+                })
+            })
+            .unwrap_or_default();
+
+        let should_push = self.samples.back().is_none_or(|(sampled_at, _)| {
+            now.saturating_duration_since(*sampled_at) >= DOWNLOAD_ETA_SAMPLE_INTERVAL
+        });
+        if should_push {
+            self.samples.push_back((now, downloaded_bytes));
+        }
+
+        metrics
+    }
+}
+
 #[derive(Debug)]
 pub enum NativeUpdateUiState {
     Idle,
@@ -65,7 +146,10 @@ pub enum NativeUpdateUiState {
     UpToDate,
     ManagedByNix,
     Available(oxideterm_update::NativeUpdatePackage),
-    Downloading(Option<oxideterm_update::ResumableUpdateStatus>),
+    Downloading(
+        Option<oxideterm_update::ResumableUpdateStatus>,
+        NativeUpdateDownloadMetrics,
+    ),
     Verifying(Option<oxideterm_update::ResumableUpdateStatus>),
     Downloaded(oxideterm_update::NativeUpdateDownload),
     Installing(Option<oxideterm_update::NativeInstallPlan>),
@@ -83,7 +167,10 @@ pub enum NativeUpdateRenderState {
         version: String,
         has_release_notes: bool,
     },
-    Downloading(Option<oxideterm_update::ResumableUpdateStatus>),
+    Downloading(
+        Option<oxideterm_update::ResumableUpdateStatus>,
+        NativeUpdateDownloadMetrics,
+    ),
     Verifying(Option<oxideterm_update::ResumableUpdateStatus>),
     Downloaded,
     Installing(Option<oxideterm_update::NativeInstallDetail>),
@@ -113,6 +200,7 @@ pub(super) struct NativeUpdateRuntime {
     cancel: Option<Arc<AtomicBool>>,
     cancel_requested: bool,
     package: Option<oxideterm_update::NativeUpdatePackage>,
+    eta_estimator: DownloadEtaEstimator,
     check_task: Option<Task<()>>,
     operation_task: Option<Task<()>>,
     automatic_check_task: Option<Task<()>>,
@@ -185,6 +273,7 @@ impl NativeUpdateRuntime {
             cancel: None,
             cancel_requested: false,
             package: None,
+            eta_estimator: DownloadEtaEstimator::default(),
             check_task: None,
             operation_task: None,
             automatic_check_task: None,
@@ -279,8 +368,8 @@ impl SettingsWorkspaceEntity {
                     .as_deref()
                     .is_some_and(|body| !body.trim().is_empty()),
             },
-            NativeUpdateUiState::Downloading(status) => {
-                NativeUpdateRenderState::Downloading(status.clone())
+            NativeUpdateUiState::Downloading(status, metrics) => {
+                NativeUpdateRenderState::Downloading(status.clone(), *metrics)
             }
             NativeUpdateUiState::Verifying(status) => {
                 NativeUpdateRenderState::Verifying(status.clone())
@@ -399,7 +488,7 @@ impl SettingsWorkspaceEntity {
             || matches!(
                 self.native_update.state,
                 NativeUpdateUiState::Checking
-                    | NativeUpdateUiState::Downloading(_)
+                    | NativeUpdateUiState::Downloading(_, _)
                     | NativeUpdateUiState::Verifying(_)
                     | NativeUpdateUiState::Installing(_)
             )
@@ -568,8 +657,10 @@ impl SettingsWorkspaceEntity {
         // The worker and owner share only the atomic cancellation capability.
         self.native_update.cancel = Some(cancel.clone());
         self.native_update.cancel_requested = false;
+        self.native_update.eta_estimator.reset();
         self.native_update.error_fallback = error_fallback;
-        self.native_update.state = NativeUpdateUiState::Downloading(None);
+        self.native_update.state =
+            NativeUpdateUiState::Downloading(None, NativeUpdateDownloadMetrics::default());
         cx.emit(SettingsWorkspaceEvent::ShowNativeUpdateNotification);
         let audit = oxideterm_audit::AuditOperation::begin(
             oxideterm_audit::AuditCategory::System,
@@ -710,6 +801,7 @@ impl SettingsWorkspaceEntity {
             cancel.store(true, Ordering::Relaxed);
             self.native_update.cancel_requested = true;
         }
+        self.native_update.eta_estimator.reset();
         self.native_update.state = self.native_update_available_state();
         cx.notify();
     }
@@ -749,19 +841,29 @@ impl SettingsWorkspaceEntity {
                 }
                 self.native_update.state = match stage {
                     oxideterm_update::NativeUpdateStage::Downloading => {
-                        NativeUpdateUiState::Downloading(Some(progress.status))
+                        let metrics = self.native_update.eta_estimator.record(
+                            Instant::now(),
+                            progress.status.downloaded_bytes,
+                            progress.status.total_bytes,
+                        );
+                        NativeUpdateUiState::Downloading(Some(progress.status), metrics)
                     }
                     oxideterm_update::NativeUpdateStage::Verifying
                     | oxideterm_update::NativeUpdateStage::Ready => {
+                        self.native_update.eta_estimator.reset();
                         NativeUpdateUiState::Verifying(Some(progress.status))
                     }
-                    oxideterm_update::NativeUpdateStage::Error => NativeUpdateUiState::Error(
-                        progress
-                            .status
-                            .error_message
-                            .unwrap_or_else(|| self.native_update.error_fallback.clone()),
-                    ),
+                    oxideterm_update::NativeUpdateStage::Error => {
+                        self.native_update.eta_estimator.reset();
+                        NativeUpdateUiState::Error(
+                            progress
+                                .status
+                                .error_message
+                                .unwrap_or_else(|| self.native_update.error_fallback.clone()),
+                        )
+                    }
                     oxideterm_update::NativeUpdateStage::Cancelled => {
+                        self.native_update.eta_estimator.reset();
                         self.native_update_available_state()
                     }
                 };
@@ -770,6 +872,7 @@ impl SettingsWorkspaceEntity {
                 }
             }
             NativeUpdateDelivery::Finished(Ok(download)) => {
+                self.native_update.eta_estimator.reset();
                 self.native_update.package = Some(download.package.clone());
                 self.native_update.state = NativeUpdateUiState::Downloaded(download);
                 self.native_update.cancel = None;
@@ -777,6 +880,7 @@ impl SettingsWorkspaceEntity {
                 cx.emit(SettingsWorkspaceEvent::ShowNativeUpdateNotification);
             }
             NativeUpdateDelivery::Finished(Err(error)) => {
+                self.native_update.eta_estimator.reset();
                 if error.contains("update cancelled") {
                     self.native_update.state = self.native_update_available_state();
                 } else {
@@ -884,20 +988,53 @@ pub fn native_update_progress_ratio(
     Some((status.downloaded_bytes as f64 / total_bytes as f64).clamp(0.0, 1.0) as f32)
 }
 
-pub fn native_update_progress_hint(status: &oxideterm_update::ResumableUpdateStatus) -> String {
+pub fn native_update_progress_parts(
+    status: &oxideterm_update::ResumableUpdateStatus,
+) -> (String, Option<u64>) {
     let downloaded = native_update_format_bytes(status.downloaded_bytes);
     match status.total_bytes {
         Some(total) if total > 0 => {
             let percent = (status.downloaded_bytes.saturating_mul(100) / total).min(100);
-            format!(
-                "{} / {} · {}%",
-                downloaded,
-                native_update_format_bytes(total),
-                percent
+            (
+                format!("{} / {}", downloaded, native_update_format_bytes(total)),
+                Some(percent),
             )
         }
-        _ => downloaded,
+        _ => (downloaded, None),
     }
+}
+
+pub fn native_update_progress_hint(status: &oxideterm_update::ResumableUpdateStatus) -> String {
+    match native_update_progress_parts(status) {
+        (bytes, Some(percent)) => format!("{bytes} · {percent}%"),
+        (bytes, None) => bytes,
+    }
+}
+
+pub fn native_update_format_speed(bytes_per_sec: u64) -> String {
+    format!("{}/s", native_update_format_bytes(bytes_per_sec))
+}
+
+pub fn native_update_format_eta(seconds: u64, i18n: &oxideterm_i18n::I18n) -> String {
+    let clamped = seconds.max(1);
+    if clamped < 60 {
+        return i18n
+            .t("settings_view.help.eta_seconds")
+            .replace("{{seconds}}", &clamped.to_string());
+    }
+    if clamped < 3600 {
+        let minutes = clamped / 60;
+        let rem_seconds = clamped % 60;
+        return i18n
+            .t("settings_view.help.eta_minutes")
+            .replace("{{minutes}}", &minutes.to_string())
+            .replace("{{seconds}}", &rem_seconds.to_string());
+    }
+    let hours = clamped / 3600;
+    let rem_minutes = (clamped % 3600) / 60;
+    i18n.t("settings_view.help.eta_hours")
+        .replace("{{hours}}", &hours.to_string())
+        .replace("{{minutes}}", &rem_minutes.to_string())
 }
 
 fn native_update_format_bytes(bytes: u64) -> String {
@@ -980,6 +1117,71 @@ mod tests {
 
         for (detail, expected) in cases {
             assert_eq!(localized_native_install_detail(&detail, &i18n), expected);
+        }
+    }
+
+    #[test]
+    fn download_eta_estimator_tracks_rolling_window_resume_and_reset() {
+        let mut estimator = DownloadEtaEstimator::default();
+        let t0 = Instant::now();
+        let total = Some(10_000_000_u64);
+
+        // Resumed download starting at 4 MB: initial anchor and sub-500ms sample emit no ETA.
+        assert_eq!(
+            estimator.record(t0, 4_000_000, total),
+            NativeUpdateDownloadMetrics::default()
+        );
+        assert_eq!(
+            estimator.record(t0 + Duration::from_millis(300), 4_600_000, total),
+            NativeUpdateDownloadMetrics::default()
+        );
+
+        // After 1s, 2 MB newly downloaded -> 2 MB/s, remaining 4 MB -> 2s ETA (ignoring pre-existing 4 MB).
+        assert_eq!(
+            estimator.record(t0 + Duration::from_secs(1), 6_000_000, total),
+            NativeUpdateDownloadMetrics {
+                speed_bytes_per_sec: Some(2_000_000),
+                eta_seconds: Some(2),
+            }
+        );
+
+        // After the 5s window rolls past the initial burst, speed reflects only the recent 500 KB/s pace.
+        let _ = estimator.record(t0 + Duration::from_secs(6), 8_500_000, total);
+        let recent = estimator.record(t0 + Duration::from_secs(7), 9_000_000, total);
+        assert_eq!(
+            recent,
+            NativeUpdateDownloadMetrics {
+                speed_bytes_per_sec: Some(500_000),
+                eta_seconds: Some(2),
+            }
+        );
+
+        // Byte regression (e.g. server fallback to full 200 response) resets the window cleanly.
+        assert_eq!(
+            estimator.record(t0 + Duration::from_secs(8), 100_000, total),
+            NativeUpdateDownloadMetrics::default()
+        );
+
+        // Reaching total bytes clears ETA while keeping speed populated.
+        let _ = estimator.record(t0 + Duration::from_secs(9), 10_000_000, total);
+        let done = estimator.record(t0 + Duration::from_secs(10), 10_000_000, total);
+        assert_eq!(done.eta_seconds, None);
+    }
+
+    #[test]
+    fn native_update_format_eta_formats_seconds_minutes_and_hours() {
+        let zh = oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::ZhCn);
+        let en = oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En);
+        let cases = [
+            (0_u64, "预计剩余 1 秒", "1s left"),
+            (45_u64, "预计剩余 45 秒", "45s left"),
+            (135_u64, "预计剩余 2 分 15 秒", "2m 15s left"),
+            (4_320_u64, "预计剩余 1 小时 12 分", "1h 12m left"),
+        ];
+
+        for (seconds, expected_zh, expected_en) in cases {
+            assert_eq!(native_update_format_eta(seconds, &zh), expected_zh);
+            assert_eq!(native_update_format_eta(seconds, &en), expected_en);
         }
     }
 }

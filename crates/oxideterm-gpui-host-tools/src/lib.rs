@@ -87,7 +87,9 @@ use oxideterm_connection_monitor::{
     visible_tmux_session_rows,
 };
 #[cfg(not(target_family = "wasm"))]
-use oxideterm_connection_monitor::{GpuSamplingTask, ProfilerRegistry, start_gpu_sampling_on};
+use oxideterm_connection_monitor::{
+    GpuSamplingTask, ProfilerRegistry, start_gpu_sampling_on_with_interval,
+};
 use oxideterm_gpui_ui::{
     ConfirmDialogAction, ConfirmDialogVariant, ConfirmDialogView,
     scroll::ScrollableElement,
@@ -104,7 +106,12 @@ use oxideterm_theme::{AppUiColors, ThemeTokens};
 use oxideterm_topology::NodeId;
 #[cfg(not(target_family = "wasm"))]
 use std::time::Instant;
-use std::{cell::RefCell, collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 #[cfg(target_family = "wasm")]
 use web_time::Instant;
 use window_text::render_lucide_icon;

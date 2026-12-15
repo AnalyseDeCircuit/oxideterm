@@ -66,6 +66,8 @@ pub(in crate::workspace) struct WorkspaceTerminalEntity {
     git_probe_schedule_task: Option<Task<()>>,
     pub(super) git_action_tx: delivery::ActiveDeliverySender<terminal_git::TerminalGitDelivery>,
     pub(super) git_action_rx: std::sync::mpsc::Receiver<terminal_git::TerminalGitDelivery>,
+    // The command bar's mutually exclusive panels can stay open while the sender owns input.
+    pub(super) command_panel_input_focused: bool,
     pub(super) git_panel: terminal_git::TerminalGitBranchPickerState,
     project_tx: delivery::ActiveDeliverySender<terminal_project::TerminalProjectDelivery>,
     project_rx: std::sync::mpsc::Receiver<terminal_project::TerminalProjectDelivery>,
@@ -147,6 +149,7 @@ impl WorkspaceTerminalEntity {
             git_probe_schedule_task: None,
             git_action_tx,
             git_action_rx,
+            command_panel_input_focused: false,
             git_panel: terminal_git::TerminalGitBranchPickerState::default(),
             project_tx,
             project_rx,
@@ -213,6 +216,7 @@ impl WorkspaceTerminalEntity {
     }
 
     pub(in crate::workspace) fn begin_broadcast_group_create(&mut self) {
+        self.command_panel_input_focused = true;
         self.broadcast.group_editor = Some(TerminalBroadcastGroupEditor {
             kind: TerminalBroadcastGroupEditKind::Create,
             value: String::new(),
@@ -225,6 +229,7 @@ impl WorkspaceTerminalEntity {
         group_id: uuid::Uuid,
         name: String,
     ) {
+        self.command_panel_input_focused = true;
         self.broadcast.group_editor = Some(TerminalBroadcastGroupEditor {
             kind: TerminalBroadcastGroupEditKind::Rename(group_id),
             value: name,
@@ -334,6 +339,7 @@ impl WorkspaceTerminalEntity {
     }
 
     pub(in crate::workspace) fn open_project_panel(&mut self, key: &ProjectProbeKey) {
+        self.command_panel_input_focused = true;
         self.project_panel.open = true;
         self.ensure_project_task_highlight(key);
     }

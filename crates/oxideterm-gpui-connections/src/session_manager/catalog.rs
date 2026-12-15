@@ -32,6 +32,8 @@ pub struct CatalogRow {
     pub last_used: Option<String>,
     /// Additional non-secret terms, such as a service name or device identifier.
     pub search_text: String,
+    #[cfg(not(target_family = "wasm"))]
+    pub pinyin: oxideterm_connections::PinyinSearchIndex,
     pub tags: Vec<String>,
     pub protocol_badge: Option<String>,
     pub active: bool,
@@ -58,6 +60,7 @@ impl CatalogRow {
             RemoteDesktop(_) => LucideIcon::Monitor,
         }
         .into();
+        let name = name.into();
         Self {
             discovery_row_id: match &target {
                 Discovery((source, target)) => {
@@ -70,7 +73,9 @@ impl CatalogRow {
             protocol_badge: None,
             active: false,
             target,
-            name: name.into(),
+            #[cfg(not(target_family = "wasm"))]
+            pinyin: oxideterm_connections::PinyinSearchIndex::from_fields([name.as_str()]),
+            name,
             icon,
             group: None,
             subtitle: String::new(),
@@ -189,7 +194,29 @@ pub(super) trait CatalogEntry {
     fn icon_background_color(&self) -> Option<&str>;
     fn selection_target(&self) -> Option<SessionManagerSelectionTarget>;
     fn hash_appearance(&self, hasher: &mut DefaultHasher);
-    fn matches_query(&self, query: &str) -> bool;
+}
+
+impl CatalogRow {
+    pub(super) fn matches_query(&self, query: &str) -> bool {
+        #[cfg(not(target_family = "wasm"))]
+        if self.pinyin.matches_query(query) {
+            return true;
+        }
+        [
+            &self.name,
+            &self.subtitle,
+            &self.host,
+            &self.username,
+            &self.auth_label,
+            &self.search_text,
+        ]
+        .into_iter()
+        .chain(self.group.iter())
+        .chain(self.protocol_badge.iter())
+        .chain(&self.tags)
+        .any(|field| field.to_lowercase().contains(query))
+            || (self.port != 0 && self.port.to_string().contains(query))
+    }
 }
 
 impl CatalogEntry for CatalogRow {
@@ -208,22 +235,6 @@ impl CatalogEntry for CatalogRow {
             self.active.hash(hasher);
             self.protocol_badge.hash(hasher);
         }
-    }
-    fn matches_query(&self, query: &str) -> bool {
-        [
-            &self.name,
-            &self.subtitle,
-            &self.host,
-            &self.username,
-            &self.auth_label,
-            &self.search_text,
-        ]
-        .into_iter()
-        .chain(self.group.iter())
-        .chain(self.protocol_badge.iter())
-        .chain(&self.tags)
-        .any(|field| field.to_lowercase().contains(query))
-            || (self.port != 0 && self.port.to_string().contains(query))
     }
     fn id(&self) -> &str {
         self.id()
@@ -489,10 +500,10 @@ pub fn session_manager_item_pointer_action(
     }
 }
 
-pub(super) fn filtered_catalog<T: CatalogEntry>(
-    items: impl Iterator<Item = T>,
+pub(super) fn filtered_catalog(
+    items: impl Iterator<Item = CatalogRow>,
     state: &super::SessionManagerState,
-) -> Vec<T> {
+) -> Vec<CatalogRow> {
     let query = state.search_query.trim().to_lowercase();
     let mut items = items
         .filter(|item| query.is_empty() || item.matches_query(&query))

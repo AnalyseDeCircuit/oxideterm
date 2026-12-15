@@ -2838,7 +2838,7 @@ mod tests {
                 processes: false,
                 docker: false,
                 containers: false,
-                container_interval_secs: oxideterm_connection_monitor::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..oxideterm_connection_monitor::ResourceSamplingConfig::default()
             },
             Some(updates),
             tokio::runtime::Handle::current(),

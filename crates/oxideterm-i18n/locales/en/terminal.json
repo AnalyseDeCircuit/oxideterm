@@ -726,6 +726,11 @@
       "trzsz_disabled": "Enable trzsz transfer in Terminal settings before using the trzsz drop fallback.",
       "handshake_timeout": "Did not receive a transfer request from {{command}}. Check that the remote tool is installed.",
       "write_failed": "Could not send {{command}} to the terminal."
+    },
+    "long_line_view": {
+      "menu": "Long-line view (no wrap)",
+      "enable": "Enable long-line view (horizontal scroll)",
+      "disable": "Disable long-line view (restore wrapping)"
     }
   },
   "search": {

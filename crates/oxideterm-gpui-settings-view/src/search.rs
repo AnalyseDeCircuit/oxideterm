@@ -635,6 +635,20 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.reconnect.max_delay",
             ],
         ),
+        connections_search_entry(
+            ConnectionsSettingsPage::General,
+            SettingsSectionId::ConnectionsHostTools,
+            "settings_view.connections.host_tools.title",
+            &[
+                "settings_view.connections.host_tools.description",
+                "settings_view.connections.host_tools.monitor_interval",
+                "settings_view.connections.host_tools.monitor_interval_hint",
+                "settings_view.connections.host_tools.gpu_interval",
+                "settings_view.connections.host_tools.gpu_interval_hint",
+                "settings_view.connections.host_tools.container_interval",
+                "settings_view.connections.host_tools.container_interval_hint",
+            ],
+        ),
         settings_search_entry(
             SettingsTab::Discovery,
             SettingsSectionId::DiscoverySources,

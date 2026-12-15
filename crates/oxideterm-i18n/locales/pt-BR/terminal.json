@@ -726,6 +726,11 @@
       "trzsz_disabled": "Ative a transferência trzsz nas configurações do terminal antes de usar o fallback trzsz.",
       "handshake_timeout": "Nenhuma solicitação de transferência recebida de {{command}}. Verifique se a ferramenta remota está instalada.",
       "write_failed": "Não foi possível enviar {{command}} para o terminal."
+    },
+    "long_line_view": {
+      "menu": "Modo linha longa (sem quebra)",
+      "enable": "Ativar modo linha longa (rolagem horizontal)",
+      "disable": "Desativar modo linha longa (restaurar quebra)"
     }
   },
   "search": {

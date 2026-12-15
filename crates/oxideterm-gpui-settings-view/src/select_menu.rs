@@ -1096,6 +1096,11 @@ pub fn connection_duration_label(select: SettingsSelect, seconds: i64, i18n: &I1
     i18n.t(key)
 }
 
+pub fn host_tools_sampling_interval_label(seconds: u64, i18n: &I18n) -> String {
+    i18n.t("settings_view.connections.host_tools.seconds")
+        .replace("{{seconds}}", &seconds.to_string())
+}
+
 pub fn network_proxy_protocol_label(
     protocol: SettingsUpstreamProxyProtocol,
     i18n: &I18n,

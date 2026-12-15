@@ -70,6 +70,11 @@ pub use oxideterm_modem_transfer::{
     DetectedModemProtocol, ModemTransferDirection,
     ModemTransferRequest as TerminalModemTransferRequest,
 };
+pub use oxideterm_terminal_emulator::logical_viewport::{
+    LogicalDisplayRow, LogicalPhysicalSegment, LogicalRowKind, LogicalViewport,
+    LogicalViewportAnchor, LogicalViewportRequest, MAX_LOGICAL_CHAIN_SEGMENTS,
+    MAX_LOGICAL_VIEWPORT_SEGMENTS, capture_logical_viewport_from_term,
+};
 pub use oxideterm_terminal_emulator::{
     GraphicsOptions, KittyFileTransmissionControl, KittyFileTransmissionPrompt, TerminalAttrs,
     TerminalCell, TerminalColor, TerminalCursorShape, TerminalImageAnimationState,

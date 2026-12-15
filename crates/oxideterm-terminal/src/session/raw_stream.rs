@@ -307,6 +307,17 @@ macro_rules! raw_stream_backend_methods {
         )
     }
 
+    fn capture_logical_viewport(
+        &self,
+        request: crate::LogicalViewportRequest,
+    ) -> Option<crate::LogicalViewport> {
+        Some(crate::capture_logical_viewport_from_term(
+            &self.term.lock(),
+            &self.palette,
+            request,
+        ))
+    }
+
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

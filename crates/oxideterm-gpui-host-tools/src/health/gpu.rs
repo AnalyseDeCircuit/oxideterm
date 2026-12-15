@@ -100,7 +100,7 @@ impl HostToolsEntity {
             return host_tools_center_state(
                 "lucide/cpu.svg",
                 tokens.ui.text_muted,
-                i18n.t("sidebar.host_gpu.sampling"),
+                i18n.t("sidebar.host_gpu.sampling.loading"),
                 selectable_text,
                 cx,
             );
@@ -149,7 +149,7 @@ impl HostToolsEntity {
                 return host_tools_center_state(
                     "lucide/cpu.svg",
                     tokens.ui.text_muted,
-                    i18n.t("sidebar.host_gpu.sampling"),
+                    i18n.t("sidebar.host_gpu.sampling.loading"),
                     selectable_text,
                     cx,
                 );
@@ -279,6 +279,20 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
+        #[cfg(not(target_family = "wasm"))]
+        let interval_button = Some(render_sampling_interval_button(
+            tokens,
+            &selected_id,
+            &oxideterm_connection_monitor::GPU_SAMPLING_INTERVALS,
+            oxideterm_connection_monitor::clamp_gpu_interval_secs(
+                self.monitoring.gpu_sampling_interval_secs,
+            ),
+            i18n.t("sidebar.host_gpu.sampling.interval"),
+            i18n.t("sidebar.host_gpu.sampling.interval_tooltip"),
+            |secs| HostToolsWindowIntent::SetGpuSamplingInterval { secs },
+        ));
+        #[cfg(target_family = "wasm")]
+        let interval_button: Option<AnyElement> = None;
         div()
             .flex()
             .items_center()
@@ -288,11 +302,11 @@ impl HostToolsEntity {
             .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(div().min_w_0().flex_1().truncate().child(format!(
-                "{} {} · {}",
+                "{} {}",
                 count,
-                i18n.t("sidebar.host_gpu.count_suffix"),
-                i18n.t("sidebar.host_gpu.refresh_interval")
+                i18n.t("sidebar.host_gpu.count_suffix")
             )))
+            .children(interval_button)
             .child(host_tools_tooltip_icon_button(
                 tokens,
                 "lucide/refresh-cw.svg",

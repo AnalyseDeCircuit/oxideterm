@@ -8,7 +8,16 @@ impl WorkspaceApp {
         label: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(description) = self.ai.state.read(cx).agent_attention_description(conversation_id, message_id) else {
+        let Some(description) = self
+            .ai
+            .state
+            .read(cx)
+            .agent_attention_description_for_visibility(
+                conversation_id,
+                message_id,
+                self.ai_sidebar_visible(),
+            )
+        else {
             return;
         };
         self.push_notification_entry(

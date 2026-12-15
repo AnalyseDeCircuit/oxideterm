@@ -4,6 +4,7 @@ pub mod acp;
 pub mod background;
 pub mod bridge;
 pub mod conversation;
+pub use state::floating_approval;
 pub mod inline;
 pub mod knowledge;
 pub mod model_picker;

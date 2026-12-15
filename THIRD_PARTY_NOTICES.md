@@ -2,12 +2,12 @@
 
 This file lists third-party Rust crates and detected licenses, including transitive dependencies.
 It is generated from `cargo deny list -f json -l crate`.
-Generated: 2026-12-13T07:29:22.722688Z
+Generated: 2026-12-15T12:16:48.178526Z
 
 ## Summary
 
-- MIT: 1025
-- Apache-2.0: 823
+- MIT: 1026
+- Apache-2.0: 824
 - Apache-2.0 WITH LLVM-exception: 58
 - Zlib: 42
 - BSD-3-Clause: 22
@@ -546,6 +546,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | matchers | 0.2.0 | MIT | https://crates.io/crates/matchers |
 | maybe-owned | 0.3.4 | MIT, Apache-2.0 | https://crates.io/crates/maybe-owned |
 | maybe-rayon | 0.1.1 | MIT | https://crates.io/crates/maybe-rayon |
+| md-5 | 0.10.6 | MIT, Apache-2.0 | https://crates.io/crates/md-5 |
 | md5 | 0.7.0 | Apache-2.0, MIT | https://crates.io/crates/md5 |
 | md5 | 0.8.0 | Apache-2.0, MIT | https://crates.io/crates/md5 |
 | memchr | 2.8.0 | Unlicense, MIT | https://crates.io/crates/memchr |
@@ -794,7 +795,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | roxmltree | 0.21.1 | MIT, Apache-2.0 | https://crates.io/crates/roxmltree |
 | rsa | 0.10.0 | MIT, Apache-2.0 | https://crates.io/crates/rsa |
 | rusqlite | 0.37.0 | MIT | https://crates.io/crates/rusqlite |
-| russh | 0.66.1 | Apache-2.0 | https://github.com/AnalyseDeCircuit/russh?rev=c31ab20ba4e99706aa51c3c5b10c6cf09538767e |
+| russh | 0.66.1 | Apache-2.0 | https://github.com/AnalyseDeCircuit/russh?rev=d35ab25f6e4123347cfc47fd8fd1a19dde4a0f61 |
 | russh-cryptovec | 0.66.0 | Apache-2.0 | https://crates.io/crates/russh-cryptovec |
 | russh-util | 0.66.0 | Apache-2.0 | https://crates.io/crates/russh-util |
 | rust-embed | 8.11.0 | MIT | https://crates.io/crates/rust-embed |

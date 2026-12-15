@@ -898,6 +898,7 @@ impl WorkspaceApp {
     }
 
     fn prepare_terminal_cwd_picker(&mut self, cx: &mut Context<Self>) {
+        self.focus_command_panel_input(cx);
         self.blur_terminal_quick_commands_input(cx);
         self.dismiss_terminal_recording_menu();
         self.dismiss_terminal_broadcast_menu(cx);
@@ -1036,7 +1037,8 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.terminal.read(cx).cwd_picker_open() {
+        let terminal = self.terminal.read(cx);
+        if !terminal.command_panel_input_focused || !terminal.cwd_picker_open() {
             return false;
         }
         let key = event.keystroke.key.as_str();

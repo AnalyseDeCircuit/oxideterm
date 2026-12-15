@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "Dieser Rechner"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "Alle {{seconds}} s",
+        "interval_tooltip": "Aktualisierungsintervall für Überwachung und Prozesse: {{seconds}} s. Klicken zum Ändern."
+      }
+    },
     "host_gpu": {
       "count_suffix": "Beschleuniger",
-      "refresh_interval": "Aktualisierung alle 2 Sekunden",
-      "sampling": "GPU-/NPU-Geräte werden abgefragt...",
+      "sampling": {
+        "loading": "GPU-/NPU-Geräte werden abgefragt...",
+        "interval": "Alle {{seconds}} s",
+        "interval_tooltip": "Aktualisierungsintervall für GPU / NPU: {{seconds}} s. Klicken zum Ändern."
+      },
       "unavailable": "Auf diesem Host wurde kein unterstütztes GPU-/NPU-Überwachungswerkzeug gefunden.",
       "unsupported": "Die GPU-/NPU-Überwachung wird auf diesem Betriebssystem nicht unterstützt.",
       "no_devices": "Keine unterstützten GPU-/NPU-Geräte gefunden.",
