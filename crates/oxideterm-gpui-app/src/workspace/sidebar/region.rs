@@ -73,7 +73,7 @@ impl WorkspaceApp {
                         |region| region.backdrop_blur(px(16.0)),
                     )
                     .child(
-                        self.sidebar_placement_menu_target(SidebarPlacementAction::Swap, cx)
+                        self.sidebar_placement_menu_target(cx)
                             .w_full()
                             .min_w_0()
                             // The context sidebar header sits beside the main
@@ -357,7 +357,7 @@ impl WorkspaceApp {
             title_inner.into_any_element()
         };
         let mut header = self
-            .sidebar_placement_menu_target(SidebarPlacementAction::Swap, cx)
+            .sidebar_placement_menu_target(cx)
             // Align sidebar titles with the neighboring workspace tab bar.
             .h(px(self.tokens.metrics.tabbar_height))
             .flex_none()

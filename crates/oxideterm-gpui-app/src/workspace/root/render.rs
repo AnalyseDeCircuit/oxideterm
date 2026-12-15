@@ -8,12 +8,11 @@ impl Focusable for WorkspaceApp {
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn sidebar_placement_menu_listener(
-        action: SidebarPlacementAction,
         cx: &Context<Self>,
     ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
             if !this.onboarding_disclaimer_locked() {
-                this.sidebar_placement_menu = Some((action, event.position));
+                this.sidebar_placement_menu = Some(event.position);
                 window.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
@@ -23,27 +22,23 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn sidebar_placement_menu_target(
         &self,
-        action: SidebarPlacementAction,
         cx: &Context<Self>,
     ) -> gpui::Div {
         div().flex_none().on_mouse_down(
             MouseButton::Right,
-            Self::sidebar_placement_menu_listener(action, cx),
+            Self::sidebar_placement_menu_listener(cx),
         )
     }
 
     fn run_sidebar_placement_action(&mut self, cx: &mut Context<Self>) {
-        if let Some((action, _)) = self.sidebar_placement_menu.take() {
-            match action {
-                SidebarPlacementAction::Swap => self.swap_sidebars(cx),
-            }
-            cx.notify();
+        if self.sidebar_placement_menu.take().is_some() {
+            self.swap_sidebars(cx);
         }
     }
 
     fn render_sidebar_placement_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         use oxideterm_gpui_ui::context_menu::*;
-        let (_, position) = self.sidebar_placement_menu?;
+        let position = self.sidebar_placement_menu?;
         let (key, icon) = ("sidebar.actions.swap_sides", "lucide/arrow-left-right.svg");
         let label = self.i18n.t(key);
         let width = oxideterm_gpui_ui::estimate_menu_width(
@@ -57,7 +52,7 @@ impl WorkspaceApp {
             context_menu_item_with_icon(&self.tokens, icon, label, false, false),
             false,
             false,
-            cx.listener(|this, _, window, cx| {
+            cx.listener(|this, _, _window, cx| {
                 cx.stop_propagation();
                 this.run_sidebar_placement_action(cx);
             }),
@@ -1300,7 +1295,7 @@ impl WorkspaceApp {
         let right_rail =
             (!zen_mode).then(|| self.render_context_activity_bar(window, &environment, cx));
         let rail = |body| {
-            self.sidebar_placement_menu_target(SidebarPlacementAction::Swap, cx)
+            self.sidebar_placement_menu_target(cx)
                 .h_full()
                 .w(px(self.tokens.metrics.activity_bar_width))
                 .child(body)
@@ -1613,11 +1608,7 @@ impl WorkspaceApp {
                     && self
                         .active_content_tab(cx)
                         .is_some_and(|tab| tab.kind == TabKind::RemoteDesktop);
-                let right_offset = if self.context_sidebar_visible() {
-                    self.context_sidebar_occupied_width()
-                } else {
-                    0.0
-                };
+                let right_offset = self.tabbar_right_width();
                 self.ai.floating_approval.update(cx, |overlay, cx| {
                     overlay.configure(
                         oxideterm_gpui_ai::floating_approval::FloatingApprovalFrame {

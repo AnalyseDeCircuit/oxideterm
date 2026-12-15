@@ -327,64 +327,65 @@ impl WorkspaceApp {
                 },
             ));
 
-        let popover = div()
-            .absolute()
-            .left(px(self.tokens.metrics.activity_bar_width))
-            .bottom(px(4.0))
-            .w(px(DETACHED_TERMINAL_POPOVER_WIDTH))
-            .overflow_hidden()
-            .rounded(px(self.tokens.radii.lg))
-            .border_1()
-            .border_color(rgb(theme.border))
-            .bg(rgba(
-                (theme.bg_elevated << 8) | DETACHED_TERMINAL_POPOVER_ALPHA,
-            ))
-            .shadow_lg()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .border_b_1()
-                    .border_color(rgb(theme.border))
-                    // Browser popovers clip the painted header through the
-                    // parent radius; GPUI must align to the inner border curve.
-                    .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
-                    .bg(rgba((theme.bg << 8) | DETACHED_TERMINAL_HEADER_ALPHA))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .line_height(px(16.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t("local_shell.background.title")),
-                    )
-                    .child(
-                        div()
-                            .size(px(20.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(self.tokens.radii.sm))
-                            .cursor_pointer()
-                            .hover(|button| button.bg(rgb(theme.bg_hover)))
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::X,
-                                12.0,
-                                rgb(theme.text_muted),
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.detached_local_terminals_popover_open = false;
-                                    cx.notify();
-                                }),
-                            ),
-                    ),
-            )
-            .child(list);
+        let popover = position_detached_local_terminals_popover(
+            div(),
+            self.settings_store.settings().sidebar_ui.swap_sidebars,
+            self.tokens.metrics.activity_bar_width,
+        )
+        .w(px(DETACHED_TERMINAL_POPOVER_WIDTH))
+        .overflow_hidden()
+        .rounded(px(self.tokens.radii.lg))
+        .border_1()
+        .border_color(rgb(theme.border))
+        .bg(rgba(
+            (theme.bg_elevated << 8) | DETACHED_TERMINAL_POPOVER_ALPHA,
+        ))
+        .shadow_lg()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .border_b_1()
+                .border_color(rgb(theme.border))
+                // Browser popovers clip the painted header through the
+                // parent radius; GPUI must align to the inner border curve.
+                .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                .bg(rgba((theme.bg << 8) | DETACHED_TERMINAL_HEADER_ALPHA))
+                .px(px(12.0))
+                .py(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .line_height(px(16.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(theme.text_muted))
+                        .child(self.i18n.t("local_shell.background.title")),
+                )
+                .child(
+                    div()
+                        .size(px(20.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(self.tokens.radii.sm))
+                        .cursor_pointer()
+                        .hover(|button| button.bg(rgb(theme.bg_hover)))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::X,
+                            12.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _event, _window, cx| {
+                                this.detached_local_terminals_popover_open = false;
+                                cx.notify();
+                            }),
+                        ),
+                ),
+        )
+        .child(list);
 
         Some(popover.into_any_element())
     }
@@ -569,6 +570,21 @@ fn detached_local_terminal_signature(session: &DetachedLocalTerminalSession) -> 
     hasher.finish()
 }
 
+fn position_detached_local_terminals_popover(
+    popover: gpui::Div,
+    swap_sidebars: bool,
+    activity_bar_width: f32,
+) -> gpui::Div {
+    // The popover is mounted inside the navigator rail footer, so mirror its
+    // horizontal offset when the navigator moves to the right edge.
+    let popover = popover.absolute().bottom(px(4.0));
+    if swap_sidebars {
+        popover.right(px(activity_bar_width))
+    } else {
+        popover.left(px(activity_bar_width))
+    }
+}
+
 fn format_duration(duration: Duration) -> String {
     let secs = duration.as_secs();
     if secs < 60 {
@@ -577,5 +593,89 @@ fn format_duration(duration: Duration) -> String {
         format!("{}m", secs / 60)
     } else {
         format!("{}h {}m", secs / 3600, (secs % 3600) / 60)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DETACHED_TERMINAL_POPOVER_WIDTH, position_detached_local_terminals_popover};
+    use gpui::{
+        Context, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window, div, px,
+    };
+
+    struct SwappedPopoverHarness {
+        swap_sidebars: bool,
+        activity_bar_width: f32,
+    }
+
+    impl Render for SwappedPopoverHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let footer = div()
+                .relative()
+                .w(px(self.activity_bar_width))
+                .h(px(120.0))
+                .child(
+                    position_detached_local_terminals_popover(
+                        div(),
+                        self.swap_sidebars,
+                        self.activity_bar_width,
+                    )
+                    .w(px(DETACHED_TERMINAL_POPOVER_WIDTH))
+                    .h(px(80.0))
+                    .debug_selector(|| "detached-popover".into()),
+                );
+            let mut root = div().size_full().flex().flex_row().items_end();
+            root = if self.swap_sidebars {
+                root.justify_end().child(footer)
+            } else {
+                root.justify_start().child(footer)
+            };
+            root.debug_selector(|| "window-root".into())
+        }
+    }
+
+    #[gpui::test]
+    fn detached_local_terminal_popover_opens_inward_on_both_sidebar_sides(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let activity_bar_width = 40.0;
+        let window = cx.add_window(move |_, _| SwappedPopoverHarness {
+            swap_sidebars: false,
+            activity_bar_width,
+        });
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+
+        let root_bounds = visual.debug_bounds("window-root").unwrap();
+        let unswapped = visual.debug_bounds("detached-popover").unwrap();
+        assert_eq!(
+            unswapped.left(),
+            root_bounds.left() + px(activity_bar_width)
+        );
+        assert_eq!(
+            unswapped.right(),
+            root_bounds.left() + px(activity_bar_width + DETACHED_TERMINAL_POPOVER_WIDTH)
+        );
+        assert!(unswapped.right() <= root_bounds.right());
+
+        window
+            .update(cx, |harness, _, cx| {
+                harness.swap_sidebars = true;
+                cx.notify();
+            })
+            .unwrap();
+        visual.run_until_parked();
+
+        let swapped = visual.debug_bounds("detached-popover").unwrap();
+        assert_eq!(
+            swapped.right(),
+            root_bounds.right() - px(activity_bar_width)
+        );
+        assert_eq!(
+            swapped.left(),
+            root_bounds.right() - px(activity_bar_width + DETACHED_TERMINAL_POPOVER_WIDTH)
+        );
+        assert!(swapped.left() >= root_bounds.left());
+        assert!(swapped.right() <= root_bounds.right());
     }
 }
