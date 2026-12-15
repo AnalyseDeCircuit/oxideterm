@@ -35,6 +35,7 @@
       "connected_first": "Ưu tiên đã kết nối"
     },
     "actions": {
+      "swap_sides": "Hoán đổi vị trí hai thanh bên",
       "enter_zen": "Bật chế độ tập trung",
       "expand": "Mở rộng thanh bên",
       "collapse": "Thu gọn thanh bên",

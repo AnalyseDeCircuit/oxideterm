@@ -73,11 +73,10 @@ impl WorkspaceApp {
                         |region| region.backdrop_blur(px(16.0)),
                     )
                     .child(
-                        div()
+                        self.sidebar_placement_menu_target(SidebarPlacementAction::Swap, cx)
                             .w_full()
                             .min_w_0()
-                            .flex_none()
-                            // The right sidebar header sits beside the main
+                            // The context sidebar header sits beside the main
                             // tabbar, so keep both chrome rows exactly aligned.
                             .h(px(self.tokens.metrics.tabbar_height))
                             .flex()
@@ -357,7 +356,8 @@ impl WorkspaceApp {
         } else {
             title_inner.into_any_element()
         };
-        let mut header = div()
+        let mut header = self
+            .sidebar_placement_menu_target(SidebarPlacementAction::Swap, cx)
             // Align sidebar titles with the neighboring workspace tab bar.
             .h(px(self.tokens.metrics.tabbar_height))
             .flex_none()

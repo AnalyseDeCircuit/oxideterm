@@ -306,6 +306,8 @@ pub enum PluginMarketplaceSort {
 #[serde(rename_all = "camelCase")]
 pub struct SidebarUiState {
     #[serde(default)]
+    pub swap_sidebars: bool,
+    #[serde(default)]
     pub session_sort_order: SessionSortOrder,
     #[serde(default = "default_closed_session_retention_secs")]
     pub closed_session_retention_secs: i64,
@@ -334,6 +336,7 @@ pub struct SidebarUiState {
 impl Default for SidebarUiState {
     fn default() -> Self {
         Self {
+            swap_sidebars: false,
             collapsed: false,
             active_section: "sessions".to_string(),
             session_sort_order: SessionSortOrder::Default,
@@ -360,4 +363,27 @@ pub struct SettingsNavigationSettings {
     pub groups: Vec<Vec<String>>,
     #[serde(flatten)]
     pub extra: ExtraFields,
+}
+
+#[cfg(test)]
+mod sidebar_ui_state_tests {
+    use super::SidebarUiState;
+
+    #[test]
+    fn sidebar_rail_placement_defaults_to_original_and_persists_swaps() {
+        let mut settings = SidebarUiState::default();
+        assert!(!settings.swap_sidebars);
+
+        settings.swap_sidebars = true;
+        let value = serde_json::to_value(settings).expect("serialize sidebar settings");
+        assert_eq!(value["swapSidebars"], serde_json::json!(true));
+
+        let restored: SidebarUiState = serde_json::from_value(value.clone()).unwrap();
+        assert!(restored.swap_sidebars);
+
+        let mut legacy = value;
+        legacy.as_object_mut().unwrap().remove("swapSidebars");
+        let legacy: SidebarUiState = serde_json::from_value(legacy).unwrap();
+        assert!(!legacy.swap_sidebars);
+    }
 }

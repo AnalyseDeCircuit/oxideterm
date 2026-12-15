@@ -35,6 +35,7 @@
       "connected_first": "연결된 세션 우선"
     },
     "actions": {
+      "swap_sides": "사이드바 위치 바꾸기",
       "enter_zen": "집중 모드 시작",
       "expand": "사이드바 펼치기",
       "collapse": "사이드바 접기",

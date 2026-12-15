@@ -35,6 +35,7 @@
       "connected_first": "Connesse per prime"
     },
     "actions": {
+      "swap_sides": "Scambia le barre laterali",
       "enter_zen": "Attiva modalità Zen",
       "expand": "Espandi Barra Laterale",
       "collapse": "Comprimi Barra Laterale",

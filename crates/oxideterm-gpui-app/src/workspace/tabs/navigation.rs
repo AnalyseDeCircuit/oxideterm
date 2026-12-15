@@ -1497,7 +1497,7 @@ impl WorkspaceApp {
 
     fn tabbar_outer_width(&self, window: &Window) -> f32 {
         let window_width = f32::from(window.inner_window_bounds().get_bounds().size.width);
-        let context_sidebar_width = self.context_sidebar_occupied_width();
+        let context_sidebar_width = self.tabbar_right_width();
         (window_width
             - self.tabbar_left_x(window)
             - context_sidebar_width
@@ -1538,7 +1538,24 @@ impl WorkspaceApp {
             } else {
                 0.0
             }
-        } else if self.rails.left.collapsed() {
+        } else if self.settings_store.settings().sidebar_ui.swap_sidebars {
+            self.context_sidebar_occupied_width()
+        } else {
+            self.navigator_width()
+        }
+    }
+
+    pub(super) fn tabbar_right_width(&self) -> f32 {
+        let ui = &self.settings_store.settings().sidebar_ui;
+        if ui.swap_sidebars && !ui.zen_mode {
+            self.navigator_width()
+        } else {
+            self.context_sidebar_occupied_width()
+        }
+    }
+
+    fn navigator_width(&self) -> f32 {
+        if self.rails.left.collapsed() {
             self.tokens.metrics.activity_bar_width
         } else {
             self.rails.left.width()

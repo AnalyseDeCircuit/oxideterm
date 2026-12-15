@@ -289,7 +289,7 @@ impl RailState {
         cx: &Context<H>,
     ) -> RailElements {
         let side = self.side;
-        let left = side == RailSide::Left;
+        let left = (side == RailSide::Left) != env.swap_sidebars;
         let width = self.panel_width(&env.tokens);
         let drawer = panel.map(|panel| {
             self.motion.retarget(if visible { width } else { 0.0 });
@@ -524,7 +524,7 @@ pub fn activity_rail<H: ShellHost>(
     let tokens = &env.tokens;
     let theme = tokens.ui;
     let left = side == RailSide::Left;
-    let icon = match (left, visible) {
+    let icon = match (left != env.swap_sidebars, visible) {
         (true, true) => LucideIcon::PanelLeftClose,
         (true, false) => LucideIcon::PanelLeft,
         (false, true) => LucideIcon::PanelRightClose,

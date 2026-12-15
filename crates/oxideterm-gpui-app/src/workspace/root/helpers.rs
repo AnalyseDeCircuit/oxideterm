@@ -928,6 +928,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.session_sort_menu_open = false;
+        self.sidebar_placement_menu = None;
         self.context_tools_menu = None;
         // Tauri dialogs are Radix modal roots: opening one dismisses background
         // popovers and input focus before the overlay starts trapping events.

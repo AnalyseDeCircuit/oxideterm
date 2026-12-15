@@ -419,7 +419,13 @@ pub(super) struct ThemeTransitionState {
     pub duration: Duration,
 }
 
+#[derive(Clone, Copy)]
+enum SidebarPlacementAction {
+    Swap,
+}
+
 pub(crate) struct WorkspaceApp {
+    sidebar_placement_menu: Option<(SidebarPlacementAction, Point<Pixels>)>,
     focus_handle: FocusHandle,
     main_window_tabs: Entity<MeasuredTabStrip>,
     tab_context_menu: Option<(TabId, Entity<oxideterm_gpui_shell::tabs::menu::TabMenu>)>,

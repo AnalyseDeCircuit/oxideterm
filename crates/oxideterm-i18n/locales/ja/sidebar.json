@@ -35,6 +35,7 @@
       "connected_first": "接続中を優先"
     },
     "actions": {
+      "swap_sides": "左右のサイドバーを入れ替える",
       "enter_zen": "禅モードに入る",
       "expand": "サイドバーを展開",
       "collapse": "サイドバーを折りたたむ",

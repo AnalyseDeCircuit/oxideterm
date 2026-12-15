@@ -35,6 +35,7 @@
       "connected_first": "已连接优先"
     },
     "actions": {
+      "swap_sides": "交换左右侧边栏",
       "enter_zen": "进入禅模式",
       "expand": "展开侧边栏",
       "collapse": "折叠侧边栏",

@@ -35,6 +35,7 @@
       "connected_first": "Verbundene zuerst"
     },
     "actions": {
+      "swap_sides": "Seitenleisten tauschen",
       "enter_zen": "Zen-Modus aktivieren",
       "expand": "Seitenleiste erweitern",
       "collapse": "Seitenleiste einklappen",
