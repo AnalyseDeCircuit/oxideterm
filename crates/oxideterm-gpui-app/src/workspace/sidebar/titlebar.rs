@@ -191,7 +191,7 @@ impl WorkspaceApp {
         &self,
         element_id: impl Into<gpui::ElementId>,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> gpui::Stateful<gpui::Div> {
         let element_id = element_id.into();
         let debug_id = element_id.clone();
         div()
@@ -218,7 +218,6 @@ impl WorkspaceApp {
                     }),
                 )
             })
-            .into_any_element()
     }
 
     pub(in crate::workspace) fn render_window_drag_content_region(

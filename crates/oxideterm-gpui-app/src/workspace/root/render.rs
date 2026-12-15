@@ -7,6 +7,81 @@ impl Focusable for WorkspaceApp {
 }
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn chrome_menu_listener(
+        action: TabGroupAction,
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+            if !this.onboarding_disclaimer_locked() {
+                this.chrome_menu = Some((action, event.position));
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }
+        })
+    }
+
+    fn run_chrome_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((action, _)) = self.chrome_menu.take() {
+            match action {
+                TabGroupAction::NewTerminal(right) => self.new_terminal_in_group(right, window, cx),
+            }
+            cx.notify();
+        }
+    }
+
+    fn render_chrome_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        use oxideterm_gpui_ui::context_menu::*;
+        let (_, position) = self.chrome_menu?;
+        let (key, icon) = ("tabbar.new_terminal_in_group", "lucide/terminal.svg");
+        let label = self.i18n.t(key);
+        let width = oxideterm_gpui_ui::estimate_menu_width(
+            &self.tokens,
+            180.,
+            380.,
+            true,
+            [label.as_str()].into_iter(),
+        );
+        let item = context_menu_action(
+            context_menu_item_with_icon(&self.tokens, icon, label, false, false),
+            false,
+            false,
+            cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.run_chrome_action(window, cx);
+            }),
+        );
+        let menu = context_menu_event_boundary(
+            context_menu_content(&self.tokens).w(px(width)).child(item),
+        );
+        let mut backdrop = context_menu_backdrop();
+        for button in [MouseButton::Left, MouseButton::Right] {
+            backdrop = backdrop.on_mouse_down(
+                button,
+                cx.listener(|this, _, _, cx| {
+                    this.chrome_menu = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
+        }
+        Some(
+            backdrop
+                .child(
+                    deferred(
+                        anchored()
+                            .anchor(gpui::Corner::TopLeft)
+                            .position_mode(gpui::AnchoredPositionMode::Window)
+                            .position(position)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(menu),
+                    )
+                    .with_priority(oxideterm_gpui_ui::modal::TAURI_SELECT_LAYER_PRIORITY),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Renders modal overlays owned by the tab displayed in the current window.
     pub(in crate::workspace) fn render_tab_window_modals(
         &mut self,
@@ -491,6 +566,19 @@ impl WorkspaceApp {
                 cx.stop_propagation();
                 return;
             }
+            if this.chrome_menu.is_some() {
+                match event.keystroke.key.as_str() {
+                    "escape" => {
+                        this.chrome_menu = None;
+                        cx.notify();
+                    }
+                    "enter" => this.run_chrome_action(window, cx),
+                    _ => {}
+                }
+                window.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             if this.tab_context_menu.is_some() {
                 return;
             }
@@ -794,6 +882,7 @@ impl WorkspaceApp {
             this.update_sftp_resize(event, window, cx);
             this.update_terminal_command_sender_resize(event, window, cx);
             this.update_terminal_quick_commands_resize(event, cx);
+            this.update_group_resize(event, cx);
             this.update_split_drag(event, window, cx);
             this.update_settings_slider_drag(event, cx);
             this.update_terminal_cast_seek_drag(event, cx);
@@ -1167,7 +1256,7 @@ impl WorkspaceApp {
             effective_titlebar_height,
             cx,
         );
-        let tab_bar = tabbar_visible.then(|| self.main_window_tabs.clone().into_any_element());
+        let (tab_bar, content) = self.render_tab_groups(content, tabbar_visible, window, cx);
         let right_body = (!zen_mode && self.rails.right.mounted())
             .then(|| self.render_context_right_sidebar_frame(cx));
         let right_visible = self.context_sidebar_visible();
@@ -1221,6 +1310,7 @@ impl WorkspaceApp {
                 self.render_active_session_selection_menu(window, cx),
                 |root, menu| root.child(menu),
             )
+            .when_some(self.render_chrome_menu(cx), |root, menu| root.child(menu))
             .when_some(self.render_context_tools_menu(window, cx), |root, menu| {
                 root.child(menu)
             })
@@ -1548,6 +1638,7 @@ impl WorkspaceApp {
         self.finish_sftp_resize(cx);
         self.finish_terminal_command_sender_resize(cx);
         self.finish_terminal_quick_commands_resize(cx);
+        self.finish_group_resize(cx);
         self.finish_split_drag(cx);
         self.finish_settings_slider_drag(cx);
         self.finish_terminal_cast_seek_drag(cx);

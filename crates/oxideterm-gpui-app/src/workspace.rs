@@ -419,9 +419,17 @@ pub(super) struct ThemeTransitionState {
     pub duration: Duration,
 }
 
+#[derive(Clone, Copy)]
+enum TabGroupAction {
+    NewTerminal(bool),
+}
+
 pub(crate) struct WorkspaceApp {
+    chrome_menu: Option<(TabGroupAction, Point<Pixels>)>,
     focus_handle: FocusHandle,
     main_window_tabs: Entity<MeasuredTabStrip>,
+    right_window_tabs: Entity<MeasuredTabStrip>,
+    group_resize: Option<tabs::GroupResize>,
     tab_context_menu: Option<(TabId, Entity<oxideterm_gpui_shell::tabs::menu::TabMenu>)>,
     tab_rename_dialog: Option<TabRenameDialog>,
     detached_tab_return_drag: Option<DetachedTabReturnDrag>,

@@ -1462,6 +1462,8 @@
     "close_all_tabs": "Fermer tous les onglets",
     "copy_title": "Copier le titre",
     "detach_to_window": "Déplacer vers une nouvelle fenêtre",
+    "new_terminal_in_group": "Nouveau terminal dans le groupe",
+    "move_group": "Déplacer vers l’autre groupe d’onglets",
     "return_to_main_window": "Renvoyer vers la fenêtre principale",
     "switch_to_sidebar": "Afficher dans la barre latérale",
     "split_into_active_horizontal": "Fusionner dans l’onglet actif (côte à côte)",

@@ -30,11 +30,10 @@ impl WorkspaceApp {
         };
         let current = self.settings_store.settings().window_ui.clone();
         let next = WindowUiState {
-            knowledge_editor: current.knowledge_editor.clone(),
             normal_bounds,
             maximized,
             fullscreen,
-            extra: current.extra.clone(),
+            ..current.clone()
         };
         if current == next {
             self.pending_window_ui_state = None;
@@ -58,6 +57,23 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn flush_main_window_state(&mut self, cx: &mut App) {
         self.window_state_save_task = None;
         self.commit_main_window_state(cx);
+        if self
+            .settings_store
+            .settings()
+            .window_ui
+            .terminal_group_slots
+            != self.tab_host.read(cx).group_slots()
+        {
+            self.save_group_layout(cx);
+        }
+    }
+
+    pub(in crate::workspace) fn save_group_layout(&mut self, cx: &mut App) {
+        self.settings_store
+            .settings_mut()
+            .window_ui
+            .terminal_group_slots = self.tab_host.read(cx).group_slots();
+        self.persist_main_window_state(cx);
     }
 
     fn commit_main_window_state(&mut self, cx: &mut App) {
@@ -70,6 +86,11 @@ impl WorkspaceApp {
             .window_ui
             .knowledge_editor
             .clone();
+        let current = &self.settings_store.settings().window_ui;
+        state
+            .terminal_group_slots
+            .clone_from(&current.terminal_group_slots);
+        state.left_group_percent = current.left_group_percent;
         if self.settings_store.settings().window_ui != state {
             self.settings_store.settings_mut().window_ui = state;
             self.persist_main_window_state(cx);

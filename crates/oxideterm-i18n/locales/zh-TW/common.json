@@ -1462,6 +1462,8 @@
     "close_all_tabs": "關閉所有分頁",
     "copy_title": "複製標題",
     "detach_to_window": "移到新視窗",
+    "new_terminal_in_group": "在群組中新增終端機",
+    "move_group": "移至另一個分頁群組",
     "return_to_main_window": "移回主視窗",
     "switch_to_sidebar": "在側邊欄中顯示",
     "split_into_active_horizontal": "併入目前分頁（左右分割）",

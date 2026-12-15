@@ -32,11 +32,14 @@ impl TabShortcut {
                 select_first: false,
             }),
             Self::Index(index) => layout
-                .main_tabs()
+                .group_tabs(layout.right_focused())
                 .nth(index)
                 .map(|(_, tab)| ShellTabRequest::Select(tab.id)),
             Self::Cycle { forward, wrap } => {
-                let tabs: Vec<_> = layout.main_tabs().map(|(_, tab)| tab.id).collect();
+                let tabs: Vec<_> = layout
+                    .group_tabs(layout.right_focused())
+                    .map(|(_, tab)| tab.id)
+                    .collect();
                 if tabs.is_empty() {
                     return None;
                 }

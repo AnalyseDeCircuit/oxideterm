@@ -1462,6 +1462,8 @@
     "close_all_tabs": "Close all tabs",
     "copy_title": "Copy Title",
     "detach_to_window": "Move to New Window",
+    "new_terminal_in_group": "New Terminal in Group",
+    "move_group": "Move to Other Tab Group",
     "return_to_main_window": "Return to Main Window",
     "switch_to_sidebar": "Show in Sidebar",
     "split_into_active_horizontal": "Merge into Active Tab (Side by Side)",

@@ -1377,11 +1377,13 @@ impl WorkspaceApp {
         cx: &App,
     ) -> Option<ExitingTabVisual> {
         let tab = self.tabs(cx).get(index)?;
-        let live_visual_index = self
-            .main_tabs(cx)
+        let host = self.tab_host.read(cx);
+        let right = host.in_right_group(tab.id);
+        let live_visual_index = host
+            .group_tabs(right)
             .position(|(_, candidate)| candidate.id == tab.id)?;
         let mut occupied_indices = self
-            .main_window_tabs
+            .group_strip(right)
             .read(cx)
             .state
             .exiting_tabs
@@ -1390,14 +1392,17 @@ impl WorkspaceApp {
             .collect::<Vec<_>>();
         occupied_indices.sort_unstable();
         let visual_index = tab_exit_visual_index(live_visual_index, &occupied_indices);
-        let bounds = self.tab_strip_layout(window, cx).bounds(tab.id)?;
+        let bounds = self
+            .measure_tab_strip(right, &self.group_strip(right).read(cx).state, window, cx)
+            .bounds(tab.id)?;
         Some(ExitingTabVisual {
             tab_id: tab.id,
             kind: tab.kind.clone(),
             title: self.tab_display_title(tab),
             width: bounds.end - bounds.start,
             visual_index,
-            was_active: Some(tab.id) == self.active_tab_id(cx),
+            was_active: Some(tab.id) == host.group_selection(right),
+            right_group: right,
             started_at: cx.background_executor().now(),
             duration: oxideterm_gpui_ui::motion::exit_duration(
                 &self.tokens,
@@ -1412,7 +1417,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if self.tokens.motion.enabled && !exiting_visual.duration.is_zero() {
-            self.main_window_tabs
+            self.group_strip(exiting_visual.right_group)
                 .update(cx, |strip, cx| strip.begin_exit(exiting_visual, cx));
         }
     }
@@ -1516,7 +1521,7 @@ impl WorkspaceApp {
         cx: &App,
     ) -> f32 {
         let measured_width = f32::from(
-            self.main_window_tabs
+            self.group_strip(self.tab_host.read(cx).right_focused())
                 .read(cx)
                 .state
                 .scroll_handle
@@ -1546,18 +1551,24 @@ impl WorkspaceApp {
     }
 
     pub(super) fn tabbar_effective_scroll_x(&self, window: &Window, cx: &App) -> f32 {
-        self.main_window_tabs.read(cx).state.offset(
-            (self.tab_strip_layout(window, cx).content_width()
-                - self.tabbar_scroll_viewport_width(window, cx))
-            .max(0.),
-        )
+        self.group_strip(self.tab_host.read(cx).right_focused())
+            .read(cx)
+            .state
+            .offset(
+                (self.tab_strip_layout(window, cx).content_width()
+                    - self.tabbar_scroll_viewport_width(window, cx))
+                .max(0.),
+            )
     }
     pub(in crate::workspace) fn reveal_active_tab(&mut self, window: &Window, cx: &App) {
-        self.main_window_tabs.read(cx).state.reveal(
-            &self.tab_strip_layout(window, cx),
-            self.active_tab_id(cx),
-            self.tabbar_scroll_viewport_width(window, cx),
-        );
+        self.group_strip(self.tab_host.read(cx).right_focused())
+            .read(cx)
+            .state
+            .reveal(
+                &self.tab_strip_layout(window, cx),
+                self.active_tab_id(cx),
+                self.tabbar_scroll_viewport_width(window, cx),
+            );
     }
     pub(in crate::workspace) fn tab_display_title(&self, tab: &Tab) -> String {
         let mut title = match tab.title_source {
@@ -1595,7 +1606,7 @@ impl WorkspaceApp {
                 cx.notify()
             }
             ShellTabRequest::DragChanged => {
-                if self.main_window_tabs.read(cx).state.drag.is_none() {
+                if self.drag_strip(cx).read(cx).state.drag.is_none() {
                     self.split_drop_target = None
                 }
                 cx.notify()

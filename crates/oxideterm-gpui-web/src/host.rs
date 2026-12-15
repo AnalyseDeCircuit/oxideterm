@@ -697,6 +697,7 @@ impl Workspace {
                     occupied.sort_unstable();
                     let visual_index = tab_exit_visual_index(live_visual_index, &occupied);
                     Some(ExitingTabVisual {
+                        right_group: false,
                         tab_id: tab.id,
                         kind: tab.kind.clone(),
                         title: tab.title.clone(),

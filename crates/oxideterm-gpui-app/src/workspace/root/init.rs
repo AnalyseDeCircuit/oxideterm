@@ -877,7 +877,11 @@ impl WorkspaceApp {
             &forwarding_runtime,
             cx,
         );
-        let tab_host = cx.new(|_| tabs::WorkspaceTabHostEntity::new());
+        let tab_host = cx.new(|_| {
+            let mut host = tabs::WorkspaceTabHostEntity::new();
+            host.restore_group_slots(&settings.window_ui.terminal_group_slots);
+            host
+        });
         let tab_host_subscription = cx.subscribe(
             &tab_host,
             |workspace, _tab_host, event: &tabs::WorkspaceTabHostEvent, cx| {
@@ -951,42 +955,52 @@ impl WorkspaceApp {
             state: knowledge_state,
             view: knowledge_view,
         };
-        let host = cx.weak_entity();
-        let request_host = host.clone();
-        let drop_host = host.clone();
-        let main_window_tabs = cx.new(|_| {
-            MeasuredTabStrip::new(
-                move |state, window, cx| {
-                    host.update(cx, |host, cx| host.tab_strip_frame(state, window, cx))
+        let mut make_strip = |right: bool| {
+            let host = cx.weak_entity();
+            let request_host = host.clone();
+            let drop_host = host.clone();
+            cx.new(|_| {
+                MeasuredTabStrip::new(
+                    move |state, window, cx| {
+                        host.update(cx, |host, cx| {
+                            host.tab_strip_frame(right, state, window, cx)
+                        })
                         .ok()
-                },
-                move |request, window, cx| {
-                    let _ = request_host
-                        .update(cx, |host, cx| host.handle_tab_request(request, window, cx));
-                },
-            )
-            .with_content_drop(move |event, window, cx| {
-                use oxideterm_gpui_shell::tabs::strip::TabContentDrop;
-                drop_host
-                    .update(cx, |host, cx| match event {
-                        TabContentDrop::Probe(drag, event) => {
-                            let previous = host.split_drop_target;
-                            let over = host.update_tab_split_destination(drag, event, window, cx);
-                            if host.split_drop_target != previous {
-                                cx.notify()
+                    },
+                    move |request, window, cx| {
+                        let _ = request_host
+                            .update(cx, |host, cx| host.handle_tab_request(request, window, cx));
+                    },
+                )
+                .with_content_drop(move |event, window, cx| {
+                    use oxideterm_gpui_shell::tabs::strip::TabContentDrop;
+                    drop_host
+                        .update(cx, |host, cx| match event {
+                            TabContentDrop::Probe(drag, event) => {
+                                let previous = host.split_drop_target;
+                                let over =
+                                    host.update_tab_split_destination(drag, event, window, cx);
+                                if host.split_drop_target != previous {
+                                    cx.notify()
+                                }
+                                over
                             }
-                            over
-                        }
-                        TabContentDrop::Commit(tab, point) => {
-                            host.finish_tab_split_drop(tab, point, window, cx)
-                        }
-                    })
-                    .unwrap_or(false)
+                            TabContentDrop::Commit(tab, point) => {
+                                host.finish_tab_split_drop(tab, point, window, cx)
+                            }
+                        })
+                        .unwrap_or(false)
+                })
             })
-        });
+        };
+        let main_window_tabs = make_strip(false);
+        let right_window_tabs = make_strip(true);
         let mut workspace = Self {
             focus_handle,
             main_window_tabs,
+            right_window_tabs,
+            group_resize: None,
+            chrome_menu: None,
             tab_context_menu: None,
             tab_rename_dialog: None,
             detached_tab_return_drag: None,

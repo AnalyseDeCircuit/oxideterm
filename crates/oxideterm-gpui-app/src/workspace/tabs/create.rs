@@ -605,7 +605,7 @@ impl WorkspaceApp {
     ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
         let instance =
             super::super::local_sessions::LocalTerminalInstance::new(&terminal_config, title);
-        self.create_terminal_tab_for_pty(terminal_config, instance, window, cx)
+        self.create_terminal_tab_for_pty(terminal_config, instance, None, window, cx)
     }
 
     pub(in crate::workspace) fn create_discovery_terminal_tab(
@@ -631,16 +631,38 @@ impl WorkspaceApp {
             cwd: None,
             remove_env: Vec::new(),
         };
-        let session = self.create_terminal_tab_for_pty(terminal_config, instance, window, cx)?;
+        let session =
+            self.create_terminal_tab_for_pty(terminal_config, instance, None, window, cx)?;
         self.expanded_ssh_nodes
             .insert(DiscoveryTerminalDisplay::group_id(&source.id));
         Ok(session)
+    }
+
+    pub(in crate::workspace) fn new_terminal_in_group(
+        &mut self,
+        right: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        let config = self.local_terminal_config();
+        let instance = super::super::local_sessions::LocalTerminalInstance::new(
+            &config,
+            self.local_terminal_tab_title(),
+        );
+        match self.create_terminal_tab_for_pty(config, instance, Some(right), window, cx) {
+            Ok((id, _)) => self.mark_manual_terminal_created(id, cx),
+            Err(_) => tracing::warn!("Could not start local terminal in tab group"),
+        }
     }
 
     fn create_terminal_tab_for_pty(
         &mut self,
         terminal_config: LocalPtyConfig,
         instance: super::super::local_sessions::LocalTerminalInstance,
+        group: Option<bool>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(TerminalSessionId, SharedTerminalSession)> {
@@ -667,7 +689,7 @@ impl WorkspaceApp {
 
         self.register_terminal_pane(pane_id, session_id, pane.clone(), window, cx);
         self.refresh_native_plugin_terminal_hooks(cx);
-        self.insert_tab(
+        self.insert_tab_in_group(
             Tab {
                 id: tab_id,
                 kind: TabKind::LocalTerminal,
@@ -676,6 +698,7 @@ impl WorkspaceApp {
                 root_pane: Some(PaneNode::leaf(pane_id, session_id)),
                 active_pane_id: Some(pane_id),
             },
+            group,
             cx,
         );
         self.bind_terminal_location(tab_id, pane_id, session_id, cx);

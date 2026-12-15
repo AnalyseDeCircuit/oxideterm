@@ -1310,7 +1310,7 @@ impl WorkspaceApp {
         window: &Window,
         cx: &App,
     ) -> Option<AnyElement> {
-        let drag = self.main_window_tabs.read(cx).state.drag.as_ref()?;
+        let drag = self.drag_strip(cx).read(cx).state.drag.as_ref()?;
         if !drag.active || drag.mode != TabDragMode::Detach {
             return None;
         }
@@ -1498,6 +1498,12 @@ impl WorkspaceApp {
         } else {
             Detach
         }];
+        if !self.tab_host.read(cx).is_outside_main_window(id) {
+            actions.push(NewTerminalInGroup);
+        }
+        if tab.root_pane.is_some() && !self.tab_host.read(cx).is_outside_main_window(id) {
+            actions.push(MoveGroup);
+        }
         if self.editable_saved_target_for_tab(id, cx).is_some() {
             actions.push(Edit);
         }
@@ -1537,7 +1543,12 @@ impl WorkspaceApp {
                 .filter(|(_, t)| active_tab == Some(id) && self.can_combine_tabs(id, t.id, cx))
                 .map(|(_, t)| (t.id, self.tab_display_title(t)))
                 .collect(),
-            visible: self.main_tabs(cx).map(|(_, t)| t.id).collect(),
+            visible: self
+                .tab_host
+                .read(cx)
+                .group_tabs(self.tab_host.read(cx).in_right_group(id))
+                .map(|(_, t)| t.id)
+                .collect(),
         })
     }
 
@@ -1551,6 +1562,11 @@ impl WorkspaceApp {
     ) {
         use TabCommand::*;
         match cmd {
+            NewTerminalInGroup => {
+                let right = self.tab_host.read(cx).in_right_group(id);
+                self.new_terminal_in_group(right, w, cx);
+            }
+            MoveGroup => self.move_tab_group(id, w, cx),
             Rename => {
                 self.begin_tab_rename(id, w, cx);
             }
@@ -1625,13 +1641,20 @@ impl WorkspaceApp {
             Others | All | Right => {
                 let ids = match cmd {
                     Right => self
-                        .main_tabs(cx)
+                        .tab_host
+                        .read(cx)
+                        .group_tabs(self.tab_host.read(cx).in_right_group(id))
                         .skip_while(|(_, t)| t.id != id)
                         .skip(1)
                         .map(|(_, t)| t.id)
                         .collect(),
                     Others => self.tab_host.read(cx).other_main_tab_ids(id),
-                    _ => self.main_tabs(cx).map(|(_, t)| t.id).collect(),
+                    _ => self
+                        .tab_host
+                        .read(cx)
+                        .group_tabs(self.tab_host.read(cx).in_right_group(id))
+                        .map(|(_, t)| t.id)
+                        .collect(),
                 };
                 self.request_close_tab_batch(ids, w, cx);
             }

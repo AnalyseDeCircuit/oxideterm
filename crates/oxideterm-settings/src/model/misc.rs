@@ -587,6 +587,10 @@ where
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowUiState {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminal_group_slots: Vec<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_group_percent: Option<f32>,
     #[serde(default)]
     pub knowledge_editor: KnowledgeEditorUiState,
     #[serde(default)]

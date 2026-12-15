@@ -2,15 +2,25 @@ use super::*;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn insert_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.insert_tab_in_group(tab, None, cx);
+    }
+
+    pub(super) fn insert_tab_in_group(
+        &mut self,
+        tab: Tab,
+        group: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
         let tab_id = tab.id;
         tracing::debug!(tab_id = ?tab_id, kind = ?tab.kind, "workspace tab opened");
         if tab.kind == TabKind::Sftp {
             self.ensure_sftp_page(tab_id, cx);
         }
         self.register_tab_surface(&tab, cx);
-        let previous_active_tab_id = self
-            .tab_host
-            .update(cx, |tab_host, _| tab_host.insert_and_select_main_tab(tab));
+        let previous_active_tab_id = self.tab_host.update(cx, |tab_host, _| match group {
+            Some(right) => tab_host.insert_and_select_group_terminal(tab, right),
+            None => tab_host.insert_and_select_main_tab(tab),
+        });
         self.apply_main_window_active_tab_change(previous_active_tab_id, Some(tab_id), cx);
     }
 

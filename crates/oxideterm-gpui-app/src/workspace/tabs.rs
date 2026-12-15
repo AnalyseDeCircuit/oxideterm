@@ -5,6 +5,8 @@ mod affinity;
 mod create;
 mod detach;
 mod entity;
+mod groups;
+pub(super) use groups::GroupResize;
 mod helpers;
 mod layout;
 mod navigation;

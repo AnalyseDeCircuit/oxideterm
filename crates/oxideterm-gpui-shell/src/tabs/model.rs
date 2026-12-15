@@ -91,6 +91,9 @@ pub struct TabLayout<A = (), M = ()> {
     // Utility descriptors retain their IDs while only their container appears in the tab strip.
     embedded_pages: HashMap<TabId, TabId>,
     zoomed_panes: HashMap<TabId, PaneId>,
+    right_tabs: HashSet<TabId>,
+    selected: [Option<TabId>; 2],
+    restored_slots: std::collections::VecDeque<bool>,
     active_tab_id: Option<TabId>,
     active_tab_index_cache: Cell<Option<(TabId, usize)>>,
     next_tab_id: u64,
@@ -109,6 +112,9 @@ impl<A: Eq + Hash + Clone, M> Default for TabLayout<A, M> {
             tabs: Vec::new(),
             embedded_pages: HashMap::new(),
             zoomed_panes: HashMap::new(),
+            right_tabs: HashSet::new(),
+            selected: [None; 2],
+            restored_slots: Default::default(),
             active_tab_id: None,
             scope: TabScope::All,
             affinities: HashMap::new(),
@@ -136,6 +142,75 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     pub fn main_tabs(&self) -> impl DoubleEndedIterator<Item = (usize, &Tab)> {
         self.unfiltered_main_tabs()
             .filter(|(_, tab)| self.matches_scope(tab.id))
+    }
+
+    pub fn in_right_group(&self, id: TabId) -> bool {
+        self.right_tabs.contains(&id)
+    }
+
+    pub fn right_focused(&self) -> bool {
+        self.active_tab_id.is_some_and(|id| self.in_right_group(id))
+    }
+
+    pub fn group_tabs(&self, right: bool) -> impl DoubleEndedIterator<Item = (usize, &Tab)> {
+        self.main_tabs()
+            .filter(move |(_, tab)| self.in_right_group(tab.id) == right)
+    }
+
+    pub fn group_selection(&self, right: bool) -> Option<TabId> {
+        if right && self.right_tabs.is_empty() {
+            return None;
+        }
+        let selected = self.selected[right as usize];
+        let mut tabs = self.group_tabs(right).map(|(_, tab)| tab.id);
+        let first = tabs.next()?;
+        if Some(first) == selected {
+            return selected;
+        }
+        tabs.find(|id| Some(*id) == selected).or(Some(first))
+    }
+
+    // Group changes never unmount a tab or rebind its pane/session locations.
+    pub fn move_to_other_group(&mut self, id: TabId) -> bool {
+        if !self
+            .main_tabs()
+            .any(|(_, tab)| tab.id == id && tab.root_pane.is_some())
+        {
+            return false;
+        }
+        self.restored_slots.clear();
+        let right = self.in_right_group(id);
+        if right {
+            self.right_tabs.remove(&id);
+        } else {
+            self.right_tabs.insert(id);
+        }
+        self.selected[right as usize] = if self.right_tabs.is_empty() {
+            None
+        } else {
+            self.group_selection(right)
+        };
+        self.selected[(!right) as usize] = Some(id);
+        true
+    }
+
+    // Only placement survives restart. Runtime identities and launch details stay in memory.
+    pub fn restore_group_slots(&mut self, slots: &[bool]) {
+        self.restored_slots = slots.iter().copied().collect();
+    }
+
+    pub fn group_slots(&self) -> Vec<bool> {
+        let slots: Vec<_> = self
+            .unfiltered_main_tabs()
+            .filter(|(_, tab)| tab.root_pane.is_some())
+            .map(|(_, tab)| self.in_right_group(tab.id))
+            .chain(self.restored_slots.iter().copied())
+            .collect();
+        if slots.contains(&true) {
+            slots
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn unfiltered_main_tabs(&self) -> impl DoubleEndedIterator<Item = (usize, &Tab)> {
@@ -198,7 +273,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     }
 
     pub fn other_main_tab_ids(&self, tab_id: TabId) -> Vec<TabId> {
-        self.main_tabs()
+        self.group_tabs(self.in_right_group(tab_id))
             .filter(|(_, tab)| tab.id != tab_id)
             .map(|(_, tab)| tab.id)
             .collect()
@@ -276,12 +351,32 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
 
     /// Inserts a tab into the canonical collection and invalidates index projections.
     pub fn insert_tab(&mut self, tab: Tab) {
+        let right = tab.root_pane.is_some()
+            && self
+                .restored_slots
+                .pop_front()
+                .unwrap_or_else(|| self.right_focused());
+        self.insert_in_group(tab, right);
+    }
+
+    fn insert_in_group(&mut self, tab: Tab, right: bool) {
         debug_assert!(
             self.tab_by_id(tab.id).is_none(),
             "tab identity must be unique inside one workspace"
         );
+        if right {
+            self.right_tabs.insert(tab.id);
+        }
         self.tabs.push(tab);
         self.active_tab_index_cache.set(None);
+    }
+
+    pub fn insert_and_select_group_terminal(&mut self, tab: Tab, right: bool) -> Option<TabId> {
+        // Explicit placement overrides the next saved slot without shifting later restores.
+        self.restored_slots.pop_front();
+        let id = tab.id;
+        self.insert_in_group(tab, right);
+        self.select_main_tab(Some(id))
     }
 
     pub fn insert_and_select_main_tab(&mut self, tab: Tab) -> Option<TabId> {
@@ -315,6 +410,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         let tab = self.tabs.get(index)?;
         let removed_was_active = Some(tab.id) == previous_active_tab_id;
         let tab = self.tabs.remove(index);
+        let right = self.right_tabs.remove(&tab.id);
         self.tabs_with_unread_terminal_output.remove(&tab.id);
         self.tabs_with_bell_highlight.remove(&tab.id);
         let mount = self.forget_mount(tab.id);
@@ -325,10 +421,11 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             }) {
             previous_active_tab_id
         } else {
-            self.main_tabs()
-                .find(|(i, _)| *i >= index.min(self.tabs.len().saturating_sub(1)))
-                .or_else(|| self.main_tabs().rev().find(|(i, _)| *i < index))
+            self.group_tabs(right)
+                .find(|(i, _)| *i >= index)
+                .or_else(|| self.group_tabs(right).next_back())
                 .map(|(_, tab)| tab.id)
+                .or_else(|| self.group_selection(!right))
         };
         self.select_main_tab(next_active_tab_id);
         Some(RemovedTab {
@@ -352,9 +449,16 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         else {
             return false;
         };
-        let visible_slots = self.main_tabs().map(|(index, _)| index).collect::<Vec<_>>();
-        let mut visible_tab_ids = self.main_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>();
-        if self.scope != TabScope::All {
+        let right = self.in_right_group(tab_id);
+        let visible_slots = self
+            .group_tabs(right)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let mut visible_tab_ids = self
+            .group_tabs(right)
+            .map(|(_, tab)| tab.id)
+            .collect::<Vec<_>>();
+        if self.scope != TabScope::All || !self.right_tabs.is_empty() {
             let source = visible_slots
                 .iter()
                 .position(|index| *index == source_index)
@@ -504,7 +608,10 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
 
     pub fn surface_is_visible(&self, page: TabId) -> bool {
         let container = self.container_tab_id(page);
-        (self.active_tab_id == Some(container) || self.is_detached(container))
+        (self.active_tab_id == Some(container)
+            || self.is_detached(container)
+            || (!self.right_tabs.is_empty()
+                && self.group_selection(!self.right_focused()) == Some(container)))
             && (page == container || self.zoomed_pane(container).is_none())
     }
 
@@ -547,7 +654,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             && self.container_tab_id(source) == source
             && !self.pending_detach_mounts.contains_key(&source)
             && !self.is_outside_main_window(target)
-            && self.active_tab_id == Some(target)
+            && self.surface_is_visible(target)
             && self.pages_fit_together(source, target)
     }
 
@@ -642,7 +749,10 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             root_pane: Some(root),
             active_pane_id: Some(focus),
         };
-        self.insert_and_select_main_tab(tab.clone());
+        let right = self.in_right_group(target);
+        self.insert_in_group(tab.clone(), right);
+        self.select_main_tab(Some(id));
+        self.right_tabs.retain(|old| !removed.contains(old));
         Some((tab, removed))
     }
 
@@ -736,7 +846,9 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             root_pane: Some(root),
             active_pane_id: Some(active),
         };
-        self.insert_and_select_main_tab(tab.clone());
+        self.insert_in_group(tab.clone(), self.right_focused());
+        self.select_main_tab(Some(id));
+        self.right_tabs.retain(|old| !removed.contains(old));
         Some((tab, removed))
     }
 
@@ -939,6 +1051,10 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         );
         let previous_active_tab_id = self.active_tab_id;
         self.active_tab_id = active_tab_id;
+        if let Some(id) = active_tab_id {
+            let right = self.in_right_group(id);
+            self.selected[right as usize] = Some(id);
+        }
         if let Some(tab_id) = active_tab_id {
             self.tabs_with_unread_terminal_output.remove(&tab_id);
             self.tabs_with_bell_highlight.remove(&tab_id);
@@ -965,7 +1081,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     }
 
     pub fn mark_bell(&mut self, tab_id: TabId) -> Option<TabId> {
-        if Some(tab_id) == self.active_tab_id || self.is_outside_main_window(tab_id) {
+        if self.surface_is_visible(tab_id) || self.is_outside_main_window(tab_id) {
             return None;
         }
         self.tabs_with_bell_highlight
@@ -989,7 +1105,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         if !self.terminal_output_highlight_enabled {
             return None;
         }
-        if self.active_tab_id == Some(tab_id)
+        if self.surface_is_visible(tab_id)
             || self.is_outside_main_window(tab_id)
             || self.tab_by_id(tab_id).is_none()
         {

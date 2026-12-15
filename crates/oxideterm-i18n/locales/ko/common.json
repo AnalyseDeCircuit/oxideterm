@@ -1462,6 +1462,8 @@
     "close_all_tabs": "모든 탭 닫기",
     "copy_title": "제목 복사",
     "detach_to_window": "새 창으로 이동",
+    "new_terminal_in_group": "그룹에 새 터미널 열기",
+    "move_group": "다른 탭 그룹으로 이동",
     "return_to_main_window": "메인 창으로 되돌리기",
     "switch_to_sidebar": "사이드바에 표시",
     "split_into_active_horizontal": "활성 탭에 합치기(좌우 분할)",

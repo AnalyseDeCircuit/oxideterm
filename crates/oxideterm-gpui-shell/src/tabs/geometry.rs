@@ -119,6 +119,7 @@ pub struct TabDragState {
 
 #[derive(Clone, Debug)]
 pub struct ExitingTabVisual {
+    pub right_group: bool,
     pub tab_id: TabId,
     pub kind: TabKind,
     pub title: String,

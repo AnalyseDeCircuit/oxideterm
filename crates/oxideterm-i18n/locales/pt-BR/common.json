@@ -1462,6 +1462,8 @@
     "close_all_tabs": "Fechar todas as abas",
     "copy_title": "Copiar título",
     "detach_to_window": "Mover para nova janela",
+    "new_terminal_in_group": "Novo terminal no grupo",
+    "move_group": "Mover para o outro grupo de abas",
     "return_to_main_window": "Voltar para a janela principal",
     "switch_to_sidebar": "Mostrar na barra lateral",
     "split_into_active_horizontal": "Mesclar na aba ativa (lado a lado)",

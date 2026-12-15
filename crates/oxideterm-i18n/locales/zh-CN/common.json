@@ -1462,6 +1462,8 @@
     "close_all_tabs": "关闭所有标签页",
     "copy_title": "复制标题",
     "detach_to_window": "移到新窗口",
+    "new_terminal_in_group": "在组中新建终端",
+    "move_group": "移至另一标签组",
     "return_to_main_window": "移回主窗口",
     "switch_to_sidebar": "在侧边栏中显示",
     "split_into_active_horizontal": "并入当前标签页（左右分屏）",

@@ -462,8 +462,11 @@ impl WorkspaceTabHostEntity {
     pub(in crate::workspace) fn sync_terminal_render_caches(&self, unlocked: bool, cx: &mut App) {
         let mut visible = Vec::new();
         if unlocked {
+            let other = self.group_selection(!self.right_focused());
             for tab in self.tabs() {
-                if self.surface_is_visible(tab.id)
+                if (Some(tab.id) == self.active_tab_id()
+                    || Some(tab.id) == other
+                    || self.is_detached(tab.id))
                     && let Some(root) = &tab.root_pane
                 {
                     if let Some(pane) = self.zoomed_pane(tab.id) {
@@ -1030,6 +1033,39 @@ mod tests {
                 .unwrap()
                 .collect_pane_ids(&mut tiled_ids);
             assert_eq!(tiled_ids, pane_ids[..10]);
+            assert!(host.move_to_other_group(tiled.id));
+            host.select_main_tab(Some(tabs[11]));
+            host.select_main_tab(Some(tabs[12]));
+            host.sync_terminal_render_caches(true, cx);
+            assert_eq!(host.group_selection(false), Some(tabs[12]));
+            assert_eq!(host.group_selection(true), Some(tiled.id));
+            assert_eq!(
+                host.other_main_tab_ids(tabs[12]),
+                vec![tabs[0], tabs[11], tabs[13], tabs[14], tabs[15], tabs[16]]
+            );
+            assert_eq!(
+                panes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, pane)| pane.read(cx).render_cache_visible())
+                    .map(|(i, _)| i)
+                    .collect::<Vec<_>>(),
+                vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12]
+            );
+            assert_eq!(
+                host.group_slots(),
+                vec![false, false, false, false, false, false, false, true]
+            );
+            let mut restored = WorkspaceTabHostEntity::new();
+            restored.restore_group_slots(&host.group_slots());
+            for id in 101..=108 {
+                restored.insert_and_select_main_tab(test_tab(
+                    TabId(id),
+                    Some(PaneNode::leaf(PaneId(id), TerminalSessionId(id))),
+                ));
+            }
+            assert_eq!(restored.group_selection(false), Some(TabId(107)));
+            assert_eq!(restored.group_selection(true), Some(TabId(108)));
             for index in 0..17 {
                 assert_eq!(
                     host.terminal_pane_for_target(pane_ids[index], sessions[index]),
@@ -1051,6 +1087,9 @@ mod tests {
                 );
             }
 
+            assert!(host.move_to_other_group(tiled.id));
+            host.select_main_tab(Some(tiled.id));
+            assert_eq!(host.group_selection(true), None);
             assert!(host.toggle_pane_zoom(tiled.id, pane_ids[0]));
             host.sync_terminal_render_caches(true, cx);
             assert_eq!(
@@ -1362,6 +1401,28 @@ mod tests {
             host.main_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>(),
             vec![TabId(2), TabId(4), TabId(6)]
         );
+    }
+
+    #[test]
+    fn explicit_terminal_group_overrides_focus_and_saved_placement() {
+        let mut host = WorkspaceTabHostEntity::new();
+        let terminal = |id| {
+            test_tab(
+                TabId(id),
+                Some(PaneNode::leaf(PaneId(id), TerminalSessionId(id))),
+            )
+        };
+        host.insert_and_select_main_tab(terminal(1));
+        host.restore_group_slots(&[false, true]);
+        host.insert_and_select_group_terminal(terminal(2), true);
+        assert_eq!(host.group_selection(false), Some(TabId(1)));
+        assert_eq!(host.group_selection(true), Some(TabId(2)));
+        assert!(host.right_focused());
+        host.insert_and_select_group_terminal(terminal(3), false);
+        assert_eq!(host.group_slots(), vec![false, true, false]);
+        assert_eq!(host.group_selection(true), Some(TabId(2)));
+        assert_eq!(host.group_selection(false), Some(TabId(3)));
+        assert!(!host.right_focused());
     }
 
     #[test]

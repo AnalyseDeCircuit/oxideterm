@@ -3,10 +3,12 @@ use oxideterm_gpui_shell::tabs::geometry::{TabStripLayout, TabStripState};
 
 impl WorkspaceApp {
     pub(super) fn tab_strip_layout(&self, window: &Window, cx: &App) -> TabStripLayout {
-        self.measure_tab_strip(&self.main_window_tabs.read(cx).state, window, cx)
+        let right = self.tab_host.read(cx).right_focused();
+        self.measure_tab_strip(right, &self.group_strip(right).read(cx).state, window, cx)
     }
     pub(super) fn measure_tab_strip(
         &self,
+        right: bool,
         state: &TabStripState,
         window: &Window,
         cx: &App,
@@ -35,7 +37,9 @@ impl WorkspaceApp {
         };
         let returning = self
             .detached_tab_return_drag
-            .filter(|drag| drag.active)
+            .filter(|drag| {
+                drag.active && self.tab_host.read(cx).in_right_group(drag.tab_id) == right
+            })
             .and_then(|drag| {
                 let bounds = self.main_window_tabbar_drop_bounds?;
                 if !bounds.contains(&gpui::point(
@@ -53,7 +57,10 @@ impl WorkspaceApp {
                 ))
             });
         state.layout(
-            self.main_tabs(cx).map(|(_, tab)| (tab.id, width(tab))),
+            self.tab_host
+                .read(cx)
+                .group_tabs(right)
+                .map(|(_, tab)| (tab.id, width(tab))),
             returning,
             &self.tokens,
             cx.background_executor().now(),
