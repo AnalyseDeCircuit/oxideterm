@@ -285,13 +285,7 @@ pub fn render_host_tool_monitoring_toggle(
     settings: &oxideterm_settings::HostToolsSettings,
     tokens: &ThemeTokens,
 ) -> Option<AnyElement> {
-    // The unified Container panel remains usable with sampling paused; its
-    // power control reflects the Docker resource sampler instead.
-    let enabled = if tool == ContextSidebarTool::Container {
-        settings.docker_enabled
-    } else {
-        tool.monitoring_enabled(settings)
-    };
+    let enabled = tool.monitoring_enabled(settings);
     let color = if enabled {
         MONITOR_EMERALD
     } else {

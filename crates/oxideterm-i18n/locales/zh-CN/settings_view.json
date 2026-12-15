@@ -1382,6 +1382,17 @@
         "hint": "会话关闭后，在活动会话列表中保留的时间。",
         "never": "从不自动移除"
       },
+      "host_tools": {
+        "title": "主机工具轮询",
+        "description": "配置侧边栏主机监控面板的刷新间隔；窗口非活跃时会自动降频以减少远端探测。",
+        "monitor_interval": "系统监控与进程",
+        "monitor_interval_hint": "主机监控与进程列表共用的采样间隔。",
+        "gpu_interval": "GPU / NPU 监控",
+        "gpu_interval_hint": "实时 GPU 与 NPU 指标的采样间隔。",
+        "container_interval": "容器列表",
+        "container_interval_hint": "Docker、Podman 与 nerdctl 容器清单的后台刷新间隔。",
+        "seconds": "每 {{seconds}} 秒"
+      },
       "idle_timeout": {
         "title": "后台 SSH 连接",
         "description": "配置未使用的后台 SSH 连接回收策略。",

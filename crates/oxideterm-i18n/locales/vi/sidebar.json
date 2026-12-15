@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "Máy này"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} giây",
+        "interval_tooltip": "Chu kỳ làm mới Giám sát và tiến trình: {{seconds}} giây. Nhấp để thay đổi."
+      }
+    },
     "host_gpu": {
       "count_suffix": "bộ tăng tốc",
-      "refresh_interval": "Cập nhật mỗi 2 giây",
-      "sampling": "Đang đọc trạng thái thiết bị GPU / NPU...",
+      "sampling": {
+        "loading": "Đang đọc trạng thái thiết bị GPU / NPU...",
+        "interval": "{{seconds}} giây",
+        "interval_tooltip": "Chu kỳ làm mới GPU / NPU: {{seconds}} giây. Nhấp để thay đổi."
+      },
       "unavailable": "Không tìm thấy công cụ giám sát GPU / NPU được hỗ trợ trên máy chủ này.",
       "unsupported": "Hệ điều hành này chưa hỗ trợ giám sát GPU / NPU.",
       "no_devices": "Không tìm thấy thiết bị GPU / NPU được hỗ trợ.",

@@ -1382,6 +1382,17 @@
         "hint": "閉じたセッションをアクティブセッションの一覧に残す期間です。",
         "never": "自動的に削除しない"
       },
+      "host_tools": {
+        "title": "ホストツールのポーリング",
+        "description": "サイドバーの監視パネルの更新間隔を設定します。ウィンドウが非アクティブな間は自動的に間隔が長くなります。",
+        "monitor_interval": "システム監視とプロセス",
+        "monitor_interval_hint": "ホスト監視とプロセス一覧で共有されるサンプリング間隔。",
+        "gpu_interval": "GPU / NPU 監視",
+        "gpu_interval_hint": "リアルタイム GPU / NPU メトリクスのサンプリング間隔。",
+        "container_interval": "コンテナ一覧",
+        "container_interval_hint": "Docker、Podman、nerdctl コンテナ一覧のバックグラウンド更新間隔。",
+        "seconds": "{{seconds}} 秒ごと"
+      },
       "idle_timeout": {
         "title": "バックグラウンド SSH 接続",
         "description": "未使用のバックグラウンド SSH 接続を回収するタイミングを設定します。",

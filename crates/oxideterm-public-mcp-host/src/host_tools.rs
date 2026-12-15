@@ -231,7 +231,7 @@ fn host_tools_capture_command(
                 processes: false,
                 docker: false,
                 containers: false,
-                container_interval_secs: oxideterm_connection_monitor::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         ),
         HostToolResource::Processes => build_sample_command_for(
@@ -242,7 +242,7 @@ fn host_tools_capture_command(
                 processes: true,
                 docker: false,
                 containers: false,
-                container_interval_secs: oxideterm_connection_monitor::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         ),
         HostToolResource::Docker => build_sample_command_for(
@@ -253,7 +253,7 @@ fn host_tools_capture_command(
                 processes: false,
                 docker: true,
                 containers: false,
-                container_interval_secs: oxideterm_connection_monitor::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         ),
         HostToolResource::Services => build_service_snapshot_command(os_type).command,

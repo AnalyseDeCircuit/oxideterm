@@ -2,7 +2,7 @@ use super::*;
 
 use gpui::Div;
 use oxideterm_gpui_ui::select::{
-    select_event_boundary, select_option_action, select_option_highlighted,
+    select_event_boundary, select_option_action, select_option_element_highlighted,
 };
 use oxideterm_gpui_ui::text_input::{TextInputView, text_input_anchor_probe};
 
@@ -72,10 +72,7 @@ impl ContextSidebarTool {
             Self::Services => settings.services_enabled,
             Self::Logs => settings.logs_enabled,
             Self::Tmux => settings.tmux_enabled,
-            // The panel stays available for manual discovery even when
-            // background sampling is paused; its power control writes the
-            // Docker resource sampling switch instead.
-            Self::Container => true,
+            Self::Container => settings.docker_enabled,
             Self::Ports => settings.ports_enabled,
             Self::Schedules => settings.schedules_enabled,
             Self::Filesystems => settings.filesystems_enabled,
@@ -107,7 +104,113 @@ impl ContextSidebarTool {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+fn next_sampling_interval(presets: &[u64], current: u64) -> u64 {
+    presets
+        .iter()
+        .copied()
+        .find(|secs| *secs > current)
+        .unwrap_or(presets[0])
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn sampling_controls_advance_and_wrap_on_their_own_presets() {
+    use oxideterm_connection_monitor::{GPU_SAMPLING_INTERVALS, MONITOR_SAMPLING_INTERVALS};
+    assert_eq!(next_sampling_interval(&MONITOR_SAMPLING_INTERVALS, 30), 60);
+    assert_eq!(next_sampling_interval(&MONITOR_SAMPLING_INTERVALS, 60), 2);
+    assert_eq!(next_sampling_interval(&GPU_SAMPLING_INTERVALS, 30), 1);
+    assert_eq!(next_sampling_interval(&GPU_SAMPLING_INTERVALS, 2), 5);
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn render_sampling_interval_button(
+    tokens: &ThemeTokens,
+    connection_id: &str,
+    presets: &[u64],
+    interval_secs: u64,
+    label: String,
+    tooltip: String,
+    intent: fn(u64) -> HostToolsWindowIntent,
+) -> AnyElement {
+    let next = next_sampling_interval(presets, interval_secs);
+    let seconds = interval_secs.to_string();
+    let tooltip = tooltip.replace("{{seconds}}", &seconds);
+    let tooltip_tokens = *tokens;
+    let theme = tokens.ui;
+    div()
+        .id(host_tools_row_id(
+            "host-sampling-interval",
+            connection_id,
+            seconds.clone(),
+        ))
+        .flex_none()
+        .h(px(24.0))
+        .px(px(6.0))
+        .flex()
+        .items_center()
+        .rounded(px(tokens.radii.sm))
+        .bg(rgb(theme.bg_hover))
+        .text_size(px(tokens.metrics.ui_text_2xs))
+        .text_color(rgb(theme.text_muted))
+        .cursor_pointer()
+        .hover(move |style| style.bg(rgb(theme.bg_panel)).text_color(rgb(theme.text)))
+        .tooltip(move |_, cx| {
+            oxideterm_gpui_ui::tooltip::tooltip_view(tooltip_tokens, tooltip.clone(), None, cx)
+        })
+        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+            window.dispatch_action(Box::new(HostToolsWindowRequest::new(intent(next))), cx);
+            cx.stop_propagation();
+        })
+        .child(label.replace("{{seconds}}", &seconds))
+        .into_any_element()
+}
+
+fn connection_tooltip(connection: &MonitorConnectionOption) -> Option<String> {
+    let name = connection.label.as_deref()?.trim();
+    monitor_connection_endpoint(connection).filter(|endpoint| !name.is_empty() && name != endpoint)
+}
+
+fn connection_secondary_host<'a>(
+    connection: &'a MonitorConnectionOption,
+    display_label: &str,
+) -> Option<&'a str> {
+    if connection.label.is_none() || connection.host.is_empty() {
+        return None;
+    }
+    if connection.connection_id == LOCAL_HOST_CONNECTION_ID {
+        return None;
+    }
+    // Skip repeating the host when the display label already embeds it (either
+    // as the saved title itself or via duplicate-name disambiguation).
+    if display_label.contains(connection.host.as_str()) {
+        return None;
+    }
+    Some(connection.host.as_str())
+}
+
 impl HostToolsEntity {
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn render_monitor_sampling_interval_pill(
+        &self,
+        connection_id: &str,
+        tokens: &ThemeTokens,
+        i18n: &I18n,
+    ) -> AnyElement {
+        use oxideterm_connection_monitor::{
+            MONITOR_SAMPLING_INTERVALS, clamp_monitor_interval_secs,
+        };
+        render_sampling_interval_button(
+            tokens,
+            connection_id,
+            &MONITOR_SAMPLING_INTERVALS,
+            clamp_monitor_interval_secs(self.monitoring.monitor_sampling_interval_secs),
+            i18n.t("sidebar.host_monitor.sampling.interval"),
+            i18n.t("sidebar.host_monitor.sampling.interval_tooltip"),
+            |secs| HostToolsWindowIntent::SetMonitorSamplingInterval { secs },
+        )
+    }
+
     pub fn render_connection_switcher(
         &self,
         connections: &[MonitorConnectionOption],
@@ -154,7 +257,23 @@ impl HostToolsEntity {
         } else {
             0.0
         };
+        let tooltip_tokens = *tokens;
         let mut trigger = div()
+            .id(host_tools_row_id(
+                "host-tools-connection",
+                selected_id,
+                "trigger",
+            ))
+            .when_some(connection_tooltip(connection), |row, endpoint| {
+                row.tooltip(move |_, cx| {
+                    oxideterm_gpui_ui::tooltip::tooltip_view(
+                        tooltip_tokens,
+                        endpoint.clone(),
+                        None,
+                        cx,
+                    )
+                })
+            })
             .h(px(HOST_TOOLS_CONNECTION_ROW_HEIGHT))
             .w_full()
             .min_w_0()
@@ -194,13 +313,15 @@ impl HostToolsEntity {
                     .truncate()
                     .whitespace_nowrap()
                     .text_size(px(tokens.metrics.form_text_font_size))
-                    .font_family(mono_font_family.clone())
+                    .when(connection.label.is_none(), |text| {
+                        text.font_family(mono_font_family.clone())
+                    })
                     .text_color(rgb(theme.text))
                     .child(selectable_text.render_label(
                         HostToolsTextRole::PlainDocument,
                         "host-tools-connection-endpoint",
                         connection.connection_id.as_str(),
-                        monitor_connection_label(connection),
+                        monitor_connection_display_label(connection, connections),
                         theme.text,
                         cx,
                     )),
@@ -232,34 +353,94 @@ impl HostToolsEntity {
                 let connection_id = connection.connection_id.clone();
                 let selected = connection.connection_id == selected_id;
                 let highlighted = highlighted == index;
-                options = options.child(select_option_action(
-                    select_option_highlighted(
-                        tokens,
-                        monitor_connection_label(connection),
-                        selected,
-                        highlighted,
-                    )
-                    .flex_none()
-                    .font_family(mono_font_family.clone())
-                    .on_mouse_move(cx.listener(move |host_tools, _event, _window, cx| {
-                        host_tools.highlight_selector_index(index, cx);
-                    }))
-                    .child(div().mr_2().child(render_lucide_icon(
+                let display_label = monitor_connection_display_label(connection, connections);
+                let secondary_host =
+                    connection_secondary_host(connection, &display_label).map(str::to_owned);
+                let row_content = div()
+                    .w_full()
+                    .min_w_0()
+                    .pr_5()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_none().child(render_lucide_icon(
                         "lucide/server.svg",
                         14.0,
-                        rgb(tokens.ui.text_muted),
-                    ))),
-                    false,
-                    false,
-                    cx.listener(move |host_tools, _event, _window, cx| {
-                        host_tools.select_connection_for_active_tool(
-                            connection_id.clone(),
-                            None,
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    }),
-                ));
+                        if selected {
+                            rgb(tokens.ui.accent)
+                        } else {
+                            rgb(tokens.ui.text_muted)
+                        },
+                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .whitespace_nowrap()
+                            .when(connection.label.is_none(), |text| {
+                                text.font_family(mono_font_family.clone())
+                            })
+                            .text_color(rgb(tokens.ui.text))
+                            .child(display_label),
+                    )
+                    .when_some(secondary_host, |row, host| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .max_w(px(110.0))
+                                .truncate()
+                                .whitespace_nowrap()
+                                .font_family(mono_font_family.clone())
+                                .text_size(px(tokens.metrics.ui_text_2xs))
+                                .text_color(rgb(tokens.ui.text_muted))
+                                .child(host),
+                        )
+                    });
+                options = options.child(
+                    select_option_action(
+                        select_option_element_highlighted(
+                            tokens,
+                            row_content,
+                            selected,
+                            highlighted,
+                        )
+                        .flex_none()
+                        .on_mouse_move(cx.listener(
+                            move |host_tools, _event, _window, cx| {
+                                host_tools.highlight_selector_index(index, cx);
+                            },
+                        )),
+                        false,
+                        false,
+                        cx.listener(move |host_tools, _event, _window, cx| {
+                            host_tools.select_connection_for_active_tool(
+                                connection_id.clone(),
+                                None,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .id(host_tools_row_id(
+                        "host-tools-connection-option",
+                        &connection.connection_id,
+                        "row",
+                    ))
+                    .when_some(
+                        connection_tooltip(connection),
+                        |row, endpoint| {
+                            row.tooltip(move |_, cx| {
+                                oxideterm_gpui_ui::tooltip::tooltip_view(
+                                    tooltip_tokens,
+                                    endpoint.clone(),
+                                    None,
+                                    cx,
+                                )
+                            })
+                        },
+                    ),
+                );
             }
             // Keep the scroll viewport inside the outer event boundary so wheel
             // scrolling updates this list without leaking to the panel behind

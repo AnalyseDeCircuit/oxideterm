@@ -17,8 +17,20 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> bool {
         use ContextSidebarTool::*;
+        if tool == Container {
+            // Late deliveries can arrive before the settings observer refreshes the panel.
+            self.monitoring.docker_enabled = enabled;
+        }
         if !enabled {
             match tool {
+                Container => {
+                    self.cancel_container_discovery();
+                    self.host_container.snapshot_running = false;
+                    self.host_container.stats_running = false;
+                    self.host_container.registries_running = false;
+                    self.host_container.stats = None;
+                    self.host_container.stats_error = None;
+                }
                 Services => self.pause_service_refreshes(),
                 Redis => {
                     // Dropping queued and running reads makes their deliveries stale.
@@ -245,7 +257,7 @@ impl HostToolsEntity {
         if self.profiler_connection_missing(&connection_id) {
             self.start_profiler(connection_id, sampling_config, runtime, cx);
         }
-        if self.active_tool() == ContextSidebarTool::Container {
+        if self.active_tool() == ContextSidebarTool::Container && self.monitoring.docker_enabled {
             // Detection is one-shot per connection; the panel refreshes it on
             // demand and after every mutation.
             self.request_container_discovery_if_needed(cx);

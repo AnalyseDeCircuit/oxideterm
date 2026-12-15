@@ -1382,6 +1382,17 @@
         "hint": "Durée de conservation des sessions fermées dans la liste des sessions actives.",
         "never": "Ne jamais retirer automatiquement"
       },
+      "host_tools": {
+        "title": "Interrogation des outils hôte",
+        "description": "Configurez les intervalles d'actualisation des panneaux de surveillance. Ils ralentissent automatiquement lorsque la fenêtre est inactive.",
+        "monitor_interval": "Moniteur système et processus",
+        "monitor_interval_hint": "Cadence partagée par le moniteur hôte et la liste des processus.",
+        "gpu_interval": "Moniteur GPU / NPU",
+        "gpu_interval_hint": "Cadence d'échantillonnage des métriques GPU et NPU en direct.",
+        "container_interval": "Inventaire des conteneurs",
+        "container_interval_hint": "Cadence d'actualisation en arrière-plan pour les conteneurs Docker, Podman et nerdctl.",
+        "seconds": "Toutes les {{seconds}} s"
+      },
       "idle_timeout": {
         "title": "Connexions SSH en arrière-plan",
         "description": "Configure quand les connexions SSH en arrière-plan inutilisées sont récupérées.",

@@ -130,6 +130,20 @@ impl WorkspaceApp {
         self.open_connection_runtime_tab(ConnectionRuntimeSection::Topology, window, cx);
     }
 
+    fn host_tools_connection_labels(&self) -> HashMap<String, String> {
+        self.ssh_nodes
+            .iter()
+            .filter_map(|(node_id, node)| {
+                let title = node.title.trim();
+                if title.is_empty() {
+                    return None;
+                }
+                let connection_id = self.node_router.connection_id_for_node(node_id)?;
+                Some((connection_id, title.to_string()))
+            })
+            .collect()
+    }
+
     pub(in crate::workspace) fn sync_host_tools_lifecycle(
         &mut self,
         force_pool_refresh: bool,
@@ -139,7 +153,9 @@ impl WorkspaceApp {
         let monitoring = self.settings_store.settings().host_tools.clone();
         let sampling_config = self.resource_sampling_config();
         let runtime = self.forwarding_runtime.handle().clone();
+        let connection_labels = self.host_tools_connection_labels();
         self.host_tools.update(cx, |host_tools, cx| {
+            host_tools.set_connection_labels(connection_labels, cx);
             host_tools.update_lifecycle(
                 visibility,
                 monitoring,
@@ -160,8 +176,10 @@ impl WorkspaceApp {
         let sampling_config = self.resource_sampling_config();
         let runtime = self.forwarding_runtime.handle().clone();
         let messages = HostToolsMessages::from_i18n(&self.i18n);
+        let connection_labels = self.host_tools_connection_labels();
         self.host_tools.update(cx, |host_tools, cx| {
             host_tools.set_messages(messages);
+            host_tools.set_connection_labels(connection_labels, cx);
             host_tools.apply_monitoring_settings(
                 visibility,
                 monitoring,
@@ -175,6 +193,7 @@ impl WorkspaceApp {
     fn resource_sampling_config(&self) -> oxideterm_connection_monitor::ResourceSamplingConfig {
         let host_tools = &self.settings_store.settings().host_tools;
         oxideterm_connection_monitor::ResourceSamplingConfig {
+            sample_interval_secs: host_tools.monitor_sampling_interval_secs,
             system: host_tools.monitor_enabled,
             // The detailed GPU page owns its own task; this probe only feeds Monitor summaries.
             gpu: host_tools.monitor_enabled && host_tools.gpu_enabled,

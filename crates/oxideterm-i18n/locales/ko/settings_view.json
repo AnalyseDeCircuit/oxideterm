@@ -1382,6 +1382,17 @@
         "hint": "종료된 세션을 활성 세션 목록에 표시할 기간입니다.",
         "never": "자동으로 제거하지 않음"
       },
+      "host_tools": {
+        "title": "호스트 도구 폴링",
+        "description": "사이드바 모니터링 패널의 새로고침 간격을 설정합니다. 창이 비활성 상태이면 자동으로 주기가 느려집니다.",
+        "monitor_interval": "시스템 모니터 및 프로세스",
+        "monitor_interval_hint": "호스트 모니터와 프로세스 목록이 공유하는 샘플링 간격입니다.",
+        "gpu_interval": "GPU / NPU 모니터",
+        "gpu_interval_hint": "실시간 GPU 및 NPU 지표의 샘플링 간격입니다.",
+        "container_interval": "컨테이너 목록",
+        "container_interval_hint": "Docker, Podman, nerdctl 컨테이너 목록의 백그라운드 새로고침 간격입니다.",
+        "seconds": "{{seconds}}초마다"
+      },
       "idle_timeout": {
         "title": "백그라운드 SSH 연결",
         "description": "사용하지 않는 백그라운드 SSH 연결을 회수할 시점을 구성합니다.",

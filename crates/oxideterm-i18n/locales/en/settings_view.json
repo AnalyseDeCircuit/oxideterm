@@ -1382,6 +1382,17 @@
         "hint": "How long a closed session stays in Active Sessions.",
         "never": "Never remove automatically"
       },
+      "host_tools": {
+        "title": "Host Tools Polling",
+        "description": "Configure sidebar monitoring refresh intervals. Intervals slow down automatically while the window is inactive.",
+        "monitor_interval": "System Monitor & Processes",
+        "monitor_interval_hint": "Refresh cadence shared by Host Monitor and Processes.",
+        "gpu_interval": "GPU / NPU Monitor",
+        "gpu_interval_hint": "Refresh cadence for live GPU and NPU metrics.",
+        "container_interval": "Container Inventory",
+        "container_interval_hint": "Background refresh cadence for Docker, Podman, and nerdctl containers.",
+        "seconds": "Every {{seconds}}s"
+      },
       "idle_timeout": {
         "title": "Background SSH Connections",
         "description": "Configure how unused background SSH connections are reclaimed.",
