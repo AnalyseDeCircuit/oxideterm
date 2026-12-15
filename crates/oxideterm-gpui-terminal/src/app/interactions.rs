@@ -1783,6 +1783,10 @@ impl TerminalPane {
             self.dismiss_terminal_context_menu(cx);
         }
 
+        if event.button == MouseButton::Left {
+            self.tracked_left_drag = None;
+        }
+
         if event.button == MouseButton::Left
             && let Some(geometry) = self.horizontal_scrollbar_geometry()
             && geometry.contains_track(event.position)
@@ -1819,6 +1823,17 @@ impl TerminalPane {
         }
 
         if event.button == MouseButton::Left
+            && !self.settings.application_mouse_first
+            && !self.settings.selection_requires_shift
+            && mouse_tracking_active(self.terminal.lock().mode())
+        {
+            self.tracked_left_drag = Some(event.modifiers);
+        }
+        let application_override = self
+            .tracked_left_drag
+            .is_some_and(|start| start.alt && !start.shift);
+        if event.button == MouseButton::Left
+            && !application_override
             && terminal_link_activation_allowed(
                 event.modifiers,
                 self.settings.open_links_with_modifier,
@@ -1829,6 +1844,7 @@ impl TerminalPane {
         }
 
         if event.button == MouseButton::Left
+            && !application_override
             && terminal_link_activation_allowed(
                 event.modifiers,
                 self.settings.open_links_with_modifier,
@@ -1894,7 +1910,8 @@ impl TerminalPane {
         }
 
         let mode = self.terminal.lock().mode();
-        if selected_tmux_pane && !mouse_mode(mode, event.modifiers.shift) {
+        let (report, modifiers) = self.mouse_routing(mode, Some(event.button), event.modifiers);
+        if selected_tmux_pane && !report {
             return;
         }
         if (event.button == MouseButton::Middle && self.settings.middle_click_paste)
@@ -1912,12 +1929,10 @@ impl TerminalPane {
             return;
         }
 
-        if mouse_mode(mode, event.modifiers.shift) {
+        if report {
             let point = self.tmux_local_point(self.terminal_point_for_position(event.position));
             self.last_mouse_report_point = Some(point);
-            if let Some(report) =
-                mouse_button_report(point, event.button, event.modifiers, true, mode)
-            {
+            if let Some(report) = mouse_button_report(point, event.button, modifiers, true, mode) {
                 self.send_protocol_bytes(&report, cx);
             }
         } else if self.selection_allowed(event.modifiers.shift) {
@@ -2039,10 +2054,34 @@ impl TerminalPane {
         cx.notify();
     }
 
+    fn mouse_routing(
+        &self,
+        mode: TermMode,
+        button: Option<MouseButton>,
+        modifiers: Modifiers,
+    ) -> (bool, Modifiers) {
+        if button == Some(MouseButton::Left)
+            && let Some(start) = self.tracked_left_drag
+        {
+            // Alt chooses the application but must not change the application's drag command.
+            return (
+                start.alt && !start.shift && mouse_tracking_active(mode),
+                Modifiers {
+                    alt: false,
+                    ..start
+                },
+            );
+        }
+        (mouse_mode(mode, modifiers.shift), modifiers)
+    }
+
     pub(crate) fn handle_mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         // Releasing the left button outside the window never delivers `mouse_up`,
         // so the drag autoscroll keeps running. When the pointer comes back with
         // the button already released, finish the drag here.
+        if event.pressed_button.is_none() {
+            self.tracked_left_drag = None;
+        }
         if event.pressed_button.is_none() && self.selecting {
             self.selecting = false;
             self.selection_autoscroll_position = None;
@@ -2165,7 +2204,8 @@ impl TerminalPane {
             return;
         }
 
-        if mouse_mode(mode, event.modifiers.shift) {
+        let (report, modifiers) = self.mouse_routing(mode, event.pressed_button, event.modifiers);
+        if report {
             if self.command_gutter_contains(event.position) {
                 return;
             }
@@ -2174,9 +2214,7 @@ impl TerminalPane {
                 return;
             }
             self.last_mouse_report_point = Some(point);
-            if let Some(report) =
-                mouse_moved_report(point, event.pressed_button, event.modifiers, mode)
-            {
+            if let Some(report) = mouse_moved_report(point, event.pressed_button, modifiers, mode) {
                 self.send_protocol_bytes(&report, cx);
             }
         } else if event.pressed_button == Some(MouseButton::Left)
@@ -2191,6 +2229,11 @@ impl TerminalPane {
             self.pending_tmux_mouse
                 .push_back(DeferredTmuxMouse::Up(event.clone()));
             return;
+        }
+        let mode = self.terminal.lock().mode();
+        let (report, modifiers) = self.mouse_routing(mode, Some(event.button), event.modifiers);
+        if event.button == MouseButton::Left {
+            self.tracked_left_drag = None;
         }
         if self.horizontal_scrollbar_drag.take().is_some() {
             cx.notify();
@@ -2234,13 +2277,10 @@ impl TerminalPane {
             return;
         }
 
-        let mode = self.terminal.lock().mode();
-        if mouse_mode(mode, event.modifiers.shift) {
+        if report {
             let point = self.tmux_local_point(self.terminal_point_for_position(event.position));
             self.last_mouse_report_point = None;
-            if let Some(report) =
-                mouse_button_report(point, event.button, event.modifiers, false, mode)
-            {
+            if let Some(report) = mouse_button_report(point, event.button, modifiers, false, mode) {
                 self.send_protocol_bytes(&report, cx);
             }
         } else if self.selection_allowed(event.modifiers.shift) {
@@ -5120,7 +5160,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn shift_click_extends_selection_across_scrollback(cx: &mut TestAppContext) {
+    fn mouse_priority_and_shift_selection_across_scrollback(cx: &mut TestAppContext) {
         let (_, cx) = cx.add_window_view(|_window, _cx| TerminalScrollTestRoot);
         let pane = cx.update(|window, cx| {
             cx.new(|cx| {
@@ -5218,6 +5258,72 @@ mod tests {
             assert_eq!(pane.selected_text_snapshot(), Some(lines[9..11].join("\n")));
             gesture(pane, (0, 0), (0, 0), true, cx);
             assert_eq!(pane.selected_text_snapshot(), Some(lines[8..11].join("\n")));
+
+            pane.terminal.lock().feed_recording_output(b"\x1b[?1002h");
+            pane.set_selection(None);
+            pane.settings.application_mouse_first = true;
+            gesture(pane, (0, 0), (0, 3), false, cx);
+            assert!(pane.selected_text_snapshot().is_none());
+            gesture(pane, (0, 0), (0, 3), true, cx);
+            assert_eq!(pane.selected_text_snapshot().as_deref(), Some("line"));
+
+            pane.settings.application_mouse_first = false;
+            pane.settings.copy_on_select = true;
+            for alt in [true, false] {
+                pane.set_selection(None);
+                let start = position(pane, 1, 0);
+                let end = position(pane, 1, 6);
+                pane.handle_mouse_down(
+                    &MouseDownEvent {
+                        position: start,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        first_mouse: false,
+                        modifiers: Modifiers {
+                            alt,
+                            ..Default::default()
+                        },
+                    },
+                    cx,
+                );
+                // Change Alt mid-gesture to check that the original recipient keeps the drag.
+                let modifiers = Modifiers {
+                    alt: !alt,
+                    ..Default::default()
+                };
+                pane.handle_mouse_move(
+                    &MouseMoveEvent {
+                        position: end,
+                        pressed_button: Some(MouseButton::Left),
+                        modifiers,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+                let expected = if alt { None } else { Some("line-09") };
+                assert_eq!(pane.selected_text_snapshot().as_deref(), expected);
+                pane.handle_mouse_up(
+                    &MouseUpEvent {
+                        position: end,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        modifiers,
+                    },
+                    cx,
+                );
+                assert_eq!(pane.selected_text_snapshot().as_deref(), expected);
+            }
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(150));
+        cx.run_until_parked();
+        pane.update(cx, |_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some("line-09")
+            );
         });
     }
 

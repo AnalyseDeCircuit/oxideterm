@@ -1710,6 +1710,7 @@ impl WorkspaceApp {
                 terminal.active_custom_semantic_scheme(),
             ),
             semantic_shell: SemanticShellDialect::Auto,
+            application_mouse_first: terminal.application_mouse_first,
             selection_requires_shift: terminal.selection_requires_shift,
             free_type_mode: terminal.free_type_mode,
             autosuggest_enabled: terminal.autosuggest.enabled,

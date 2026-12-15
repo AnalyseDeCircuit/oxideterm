@@ -912,7 +912,13 @@ impl Render for TerminalPane {
                     if this.right_click_paste_requested(mode, event.modifiers) {
                         window.prevent_default();
                         this.handle_mouse_down(event, cx);
-                    } else if mouse_mode(mode, event.modifiers.shift) {
+                    } else if mouse_mode(mode, event.modifiers.shift)
+                        && (this.settings.application_mouse_first
+                            || event.modifiers.alt
+                            || !this
+                                .selection
+                                .is_some_and(|selection| !selection.is_empty()))
+                    {
                         this.handle_mouse_down(event, cx);
                     } else {
                         window.prevent_default();

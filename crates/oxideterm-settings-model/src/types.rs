@@ -115,6 +115,7 @@ pub enum SettingsSelect {
     SshLatencyInterval,
     TerminalBackspaceSequence,
     TerminalDeleteSequence,
+    TerminalMousePriority,
     TerminalRightClickAction,
     TerminalSessionLogFileMode,
     TerminalCursorStyle,
