@@ -22,22 +22,6 @@ on:
         required: false
         default: true
         type: boolean
-      only_job:
-        description: 'Optional single package job to run (leave as all for full builds)'
-        required: false
-        default: 'all'
-        type: choice
-        options:
-          - all
-          - package
-          - linux
-          - linux-loong64
-          - linux-riscv64
-      reuse_run_id:
-        description: 'Optional completed Native Package run id whose OxideTerm-* artifacts are merged into release'
-        required: false
-        default: ''
-        type: string
 
 permissions:
   contents: read
@@ -134,7 +118,6 @@ jobs:
   package:
     name: Package ${{ matrix.label }}
     needs: validate-release-request
-    if: inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'package'
     runs-on: ${{ matrix.os }}
     permissions:
       actions: write
@@ -412,7 +395,6 @@ jobs:
   package-linux:
     name: Package ${{ matrix.label }}
     needs: validate-release-request
-    if: inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'linux'
     runs-on: ${{ matrix.os }}
     container:
       image: python:3.12-bullseye
@@ -544,7 +526,6 @@ jobs:
   package-linux-loong64:
     name: Package linux-loong64
     needs: validate-release-request
-    if: inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'linux-loong64'
     runs-on: ubuntu-latest
     container:
       image: linuxdeepin/deepin:crimson-amd64-v1.6.0
@@ -690,7 +671,6 @@ jobs:
   package-linux-riscv64:
     name: Package linux-riscv64
     needs: validate-release-request
-    if: inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'linux-riscv64'
     runs-on: ubuntu-latest
     container:
       image: debian:trixie
@@ -801,9 +781,8 @@ jobs:
       - package-linux-loong64
       - package-linux-riscv64
     runs-on: ubuntu-latest
-    if: ${{ always() && inputs.upload_release && needs.validate-release-request.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    if: inputs.upload_release
     permissions:
-      actions: read
       contents: write
     outputs:
       tag: ${{ steps.release_meta.outputs.tag }}
@@ -814,16 +793,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-release-request.outputs.release_commit }}
-
-      - name: Download reused package artifacts
-        if: inputs.reuse_run_id != ''
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          run-id: ${{ inputs.reuse_run_id }}
-          github-token: ${{ github.token }}
-          pattern: OxideTerm-*
-          path: dist-release
-          merge-multiple: true
 
       - name: Download package artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
