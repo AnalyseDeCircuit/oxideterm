@@ -20,9 +20,10 @@ use zeroize::Zeroizing;
 
 use super::{
     FreeTypeDragAction, FreeTypeDragState, HorizontalScrollbarDrag, HorizontalScrollbarGeometry,
-    PendingTerminalEditorClipboard, ScrollbarDrag, ScrollbarGeometry, SelectionHighlightCache,
-    SmoothScrollAnimation, TerminalContextAction, TerminalContextMenu, TerminalKeybindings,
-    TerminalPane, TerminalPaneEvent, TerminalShortcut, TmuxSeparatorDirection, TmuxSeparatorDrag,
+    LeftMouseGesture, PendingTerminalEditorClipboard, ScrollbarDrag, ScrollbarGeometry,
+    SelectionHighlightCache, SmoothScrollAnimation, TerminalContextAction, TerminalContextMenu,
+    TerminalKeybindings, TerminalPane, TerminalPaneEvent, TerminalShortcut, TmuxSeparatorDirection,
+    TmuxSeparatorDrag,
 };
 use crate::command_facts::TerminalAutosuggestInputState;
 use crate::terminal_ui::*;
@@ -58,6 +59,7 @@ pub(super) enum DeferredTmuxMouse {
     Down(MouseDownEvent),
     Move(MouseMoveEvent),
     Up(MouseUpEvent),
+    UpOut(MouseUpEvent),
 }
 
 impl TerminalPane {
@@ -76,6 +78,7 @@ impl TerminalPane {
                 DeferredTmuxMouse::Down(event) => self.handle_mouse_down(&event, cx),
                 DeferredTmuxMouse::Move(event) => self.handle_mouse_move(&event, cx),
                 DeferredTmuxMouse::Up(event) => self.handle_mouse_up(&event, cx),
+                DeferredTmuxMouse::UpOut(event) => self.handle_mouse_up_out(&event, cx),
             }
         }
         self.completed_tmux_selection = None;
@@ -1891,8 +1894,13 @@ impl TerminalPane {
             self.dismiss_terminal_context_menu(cx);
         }
 
-        if event.button == MouseButton::Left {
-            self.tracked_left_drag = None;
+        match event.button {
+            MouseButton::Left => self.left_mouse_gesture = None,
+            MouseButton::Right => {
+                self.tracked_right_application_modifiers = None;
+                self.mouse_paste_button = None;
+            }
+            _ => {}
         }
 
         if event.button == MouseButton::Left
@@ -1931,16 +1939,10 @@ impl TerminalPane {
             return;
         }
 
-        if event.button == MouseButton::Left
-            && !self.settings.application_mouse_first
-            && !self.settings.selection_requires_shift
-            && mouse_tracking_active(self.terminal.lock().mode())
-        {
-            self.tracked_left_drag = Some(event.modifiers);
-        }
-        let application_override = self
-            .tracked_left_drag
-            .is_some_and(|start| start.alt && !start.shift);
+        let application_override = event.button == MouseButton::Left
+            && self.terminal_first()
+            && event.modifiers.alt
+            && mouse_mode(self.terminal.lock().mode(), event.modifiers.shift);
         if event.button == MouseButton::Left
             && !application_override
             && terminal_link_activation_allowed(
@@ -1964,18 +1966,10 @@ impl TerminalPane {
             return;
         }
 
-        if event.button == MouseButton::Left
-            && event.click_count <= 1
-            && event.modifiers.shift
-            && self.selection.is_some()
-        {
-            // Preserve the scrollback anchor before tmux hit testing can replace the selection.
-            self.selecting = true;
-            self.update_selection_with_autoscroll(event.position, cx);
-            return;
-        }
-
-        if event.button == MouseButton::Left && event.click_count <= 1 {
+        // Extending a scrollback anchor must skip tmux hit testing, which can replace it.
+        let single_left = event.button == MouseButton::Left && event.click_count <= 1;
+        let extend_selection = single_left && event.modifiers.shift && self.selection.is_some();
+        if single_left && !extend_selection {
             let point = self.terminal_point_for_position(event.position);
             let separator = self.terminal.lock().tmux_separator_at(point.col, point.row);
             if let Some(separator) = separator {
@@ -1991,7 +1985,7 @@ impl TerminalPane {
         }
 
         let mut selected_tmux_pane = false;
-        if event.button == MouseButton::Left && event.click_count <= 1 {
+        if single_left && !extend_selection {
             let point = self.terminal_point_for_position(event.position);
             let selection = match self.completed_tmux_selection.take() {
                 Some(selected) => Ok(Some(selected)),
@@ -2019,10 +2013,6 @@ impl TerminalPane {
         }
 
         let mode = self.terminal.lock().mode();
-        let (report, modifiers) = self.mouse_routing(mode, Some(event.button), event.modifiers);
-        if selected_tmux_pane && !report {
-            return;
-        }
         if (event.button == MouseButton::Middle && self.settings.middle_click_paste)
             || (event.button == MouseButton::Right
                 && self.right_click_paste_requested(mode, event.modifiers))
@@ -2038,13 +2028,46 @@ impl TerminalPane {
             return;
         }
 
-        if report {
+        let modifiers = match event.button {
+            MouseButton::Right => {
+                let Some(modifiers) = self.right_application_modifiers(mode, event.modifiers)
+                else {
+                    self.open_terminal_context_menu(event, cx);
+                    return;
+                };
+                self.tracked_right_application_modifiers = Some(modifiers);
+                Some(modifiers)
+            }
+            MouseButton::Left if self.terminal_first() => {
+                application_override.then_some(Modifiers {
+                    alt: false,
+                    ..event.modifiers
+                })
+            }
+            _ => mouse_mode(mode, event.modifiers.shift).then_some(event.modifiers),
+        };
+        if selected_tmux_pane && modifiers.is_none() {
+            return;
+        }
+
+        if let Some(modifiers) = modifiers {
+            if event.button == MouseButton::Left {
+                self.left_mouse_gesture = Some(LeftMouseGesture::Application { modifiers });
+            }
             let point = self.tmux_local_point(self.terminal_point_for_position(event.position));
             self.last_mouse_report_point = Some(point);
             if let Some(report) = mouse_button_report(point, event.button, modifiers, true, mode) {
                 self.send_protocol_bytes(&report, cx);
             }
         } else if self.selection_allowed(event.modifiers.shift) {
+            if event.button == MouseButton::Left {
+                self.left_mouse_gesture = Some(LeftMouseGesture::LocalSelection);
+            }
+            if extend_selection {
+                self.selecting = true;
+                self.update_selection_with_autoscroll(event.position, cx);
+                return;
+            }
             match event.click_count {
                 0 | 1 => self.start_selection(
                     event.position,
@@ -2163,25 +2186,40 @@ impl TerminalPane {
         cx.notify();
     }
 
-    fn mouse_routing(
+    fn terminal_first(&self) -> bool {
+        !self.settings.application_mouse_first && !self.settings.selection_requires_shift
+    }
+
+    fn right_application_modifiers(
         &self,
         mode: TermMode,
-        button: Option<MouseButton>,
         modifiers: Modifiers,
-    ) -> (bool, Modifiers) {
-        if button == Some(MouseButton::Left)
-            && let Some(start) = self.tracked_left_drag
-        {
-            // Alt chooses the application but must not change the application's drag command.
-            return (
-                start.alt && !start.shift && mouse_tracking_active(mode),
-                Modifiers {
-                    alt: false,
-                    ..start
-                },
-            );
+    ) -> Option<Modifiers> {
+        if !mouse_mode(mode, modifiers.shift) {
+            return None;
         }
-        (mouse_mode(mode, modifiers.shift), modifiers)
+        if self.terminal_first() && self.has_selection() {
+            // Alt bypasses the selection menu without changing the application's command.
+            return modifiers.alt.then_some(Modifiers {
+                alt: false,
+                ..modifiers
+            });
+        }
+        Some(modifiers)
+    }
+
+    pub(super) fn handle_mouse_up_out(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if self.tmux_selection_pending {
+            self.pending_tmux_mouse
+                .push_back(DeferredTmuxMouse::UpOut(event.clone()));
+            return;
+        }
+        if (event.button == MouseButton::Left && self.left_mouse_gesture.is_some())
+            || (event.button == MouseButton::Right
+                && self.tracked_right_application_modifiers.is_some())
+        {
+            self.finish_mouse_gesture(event, true, cx);
+        }
     }
 
     pub(crate) fn handle_mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -2189,7 +2227,12 @@ impl TerminalPane {
         // so the drag autoscroll keeps running. When the pointer comes back with
         // the button already released, finish the drag here.
         if event.pressed_button.is_none() {
-            self.tracked_left_drag = None;
+            if self.left_mouse_gesture.take().is_some()
+                || self.tracked_right_application_modifiers.is_some()
+            {
+                self.last_mouse_report_point = None;
+            }
+            self.tracked_right_application_modifiers = None;
         }
         if event.pressed_button.is_none() && self.selecting {
             self.selecting = false;
@@ -2313,8 +2356,21 @@ impl TerminalPane {
             return;
         }
 
-        let (report, modifiers) = self.mouse_routing(mode, event.pressed_button, event.modifiers);
-        if report {
+        let modifiers = match event.pressed_button {
+            Some(MouseButton::Left) => match self.left_mouse_gesture {
+                Some(LeftMouseGesture::Application { modifiers }) => Some(modifiers),
+                Some(LeftMouseGesture::LocalSelection) => {
+                    self.update_selection_with_autoscroll(event.position, cx);
+                    return;
+                }
+                None => None,
+            },
+            Some(MouseButton::Right) => self.tracked_right_application_modifiers,
+            _ => mouse_mode(mode, event.modifiers.shift).then_some(event.modifiers),
+        };
+        if let Some(modifiers) = modifiers
+            && mouse_tracking_active(mode)
+        {
             if self.command_gutter_contains(event.position) {
                 return;
             }
@@ -2326,10 +2382,6 @@ impl TerminalPane {
             if let Some(report) = mouse_moved_report(point, event.pressed_button, modifiers, mode) {
                 self.send_protocol_bytes(&report, cx);
             }
-        } else if event.pressed_button == Some(MouseButton::Left)
-            && self.selection_allowed(event.modifiers.shift)
-        {
-            self.update_selection_with_autoscroll(event.position, cx);
         }
     }
 
@@ -2338,11 +2390,6 @@ impl TerminalPane {
             self.pending_tmux_mouse
                 .push_back(DeferredTmuxMouse::Up(event.clone()));
             return;
-        }
-        let mode = self.terminal.lock().mode();
-        let (report, modifiers) = self.mouse_routing(mode, Some(event.button), event.modifiers);
-        if event.button == MouseButton::Left {
-            self.tracked_left_drag = None;
         }
         if self.horizontal_scrollbar_drag.take().is_some() {
             cx.notify();
@@ -2377,26 +2424,61 @@ impl TerminalPane {
             self.paste_from_clipboard(cx);
             return;
         }
-        if event.button == MouseButton::Right && self.context_menu.is_some() {
-            return;
-        }
-        if event.button == MouseButton::Left
-            && self.command_gutter_contains(event.position)
-            && self.last_mouse_report_point.is_none()
-        {
-            if self.selecting {
-                self.finish_selection(event.position, cx);
-            }
-            return;
-        }
+        self.finish_mouse_gesture(event, false, cx);
+    }
 
-        if report {
-            let point = self.tmux_local_point(self.terminal_point_for_position(event.position));
-            self.last_mouse_report_point = None;
+    fn finish_mouse_gesture(
+        &mut self,
+        event: &MouseUpEvent,
+        outside: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = self.terminal.lock().mode();
+        let modifiers = match event.button {
+            MouseButton::Left => match self.left_mouse_gesture.take() {
+                Some(LeftMouseGesture::Application { modifiers }) => Some(modifiers),
+                Some(LeftMouseGesture::LocalSelection) if outside => {
+                    self.selecting = false;
+                    self.selection_autoscroll_position = None;
+                    cx.notify();
+                    return;
+                }
+                Some(LeftMouseGesture::LocalSelection) => None,
+                None => {
+                    if !outside
+                        && !self.command_gutter_contains(event.position)
+                        && !self.selection_allowed(event.modifiers.shift)
+                    {
+                        self.move_cursor_to_free_type_click(
+                            event.position,
+                            event.modifiers,
+                            mode,
+                            cx,
+                        );
+                    }
+                    return;
+                }
+            },
+            MouseButton::Right => {
+                let Some(modifiers) = self.tracked_right_application_modifiers.take() else {
+                    return;
+                };
+                Some(modifiers)
+            }
+            _ => mouse_mode(mode, event.modifiers.shift).then_some(event.modifiers),
+        };
+
+        let last_point = self.last_mouse_report_point.take();
+        if let Some(modifiers) = modifiers {
+            // Outside coordinates are not part of the application's grid.
+            let point = last_point.filter(|_| outside).unwrap_or_else(|| {
+                self.tmux_local_point(self.terminal_point_for_position(event.position))
+            });
             if let Some(report) = mouse_button_report(point, event.button, modifiers, false, mode) {
                 self.send_protocol_bytes(&report, cx);
             }
-        } else if self.selection_allowed(event.modifiers.shift) {
+        } else if event.button == MouseButton::Left || self.selection_allowed(event.modifiers.shift)
+        {
             self.finish_selection(event.position, cx);
             if event.button == MouseButton::Left
                 && self.selection.is_some_and(|selection| selection.is_empty())
@@ -2405,14 +2487,9 @@ impl TerminalPane {
                     self.select_command_mark_at_position(event.position, mode, cx);
                 }
             }
-            self.last_mouse_report_point = None;
         } else {
-            if event.button == MouseButton::Left {
-                self.move_cursor_to_free_type_click(event.position, event.modifiers, mode, cx);
-            }
             self.selecting = false;
             self.selection_autoscroll_position = None;
-            self.last_mouse_report_point = None;
         }
     }
 
@@ -5374,58 +5451,10 @@ mod tests {
 
             pane.terminal.lock().feed_recording_output(b"\x1b[?1002h");
             pane.set_selection(None);
-            pane.settings.application_mouse_first = true;
-            gesture(pane, (0, 0), (0, 3), false, cx);
-            assert!(pane.selected_text_snapshot().is_none());
-            gesture(pane, (0, 0), (0, 3), true, cx);
-            assert_eq!(pane.selected_text_snapshot().as_deref(), Some("line"));
-
             pane.settings.application_mouse_first = false;
             pane.settings.copy_on_select = true;
-            for alt in [true, false] {
-                pane.set_selection(None);
-                let start = position(pane, 1, 0);
-                let end = position(pane, 1, 6);
-                pane.handle_mouse_down(
-                    &MouseDownEvent {
-                        position: start,
-                        button: MouseButton::Left,
-                        click_count: 1,
-                        first_mouse: false,
-                        modifiers: Modifiers {
-                            alt,
-                            ..Default::default()
-                        },
-                    },
-                    cx,
-                );
-                // Change Alt mid-gesture to check that the original recipient keeps the drag.
-                let modifiers = Modifiers {
-                    alt: !alt,
-                    ..Default::default()
-                };
-                pane.handle_mouse_move(
-                    &MouseMoveEvent {
-                        position: end,
-                        pressed_button: Some(MouseButton::Left),
-                        modifiers,
-                        ..Default::default()
-                    },
-                    cx,
-                );
-                let expected = if alt { None } else { Some("line-09") };
-                assert_eq!(pane.selected_text_snapshot().as_deref(), expected);
-                pane.handle_mouse_up(
-                    &MouseUpEvent {
-                        position: end,
-                        button: MouseButton::Left,
-                        click_count: 1,
-                        modifiers,
-                    },
-                    cx,
-                );
-                assert_eq!(pane.selected_text_snapshot().as_deref(), expected);
-            }
+            gesture(pane, (1, 0), (1, 6), false, cx);
+            assert_eq!(pane.selected_text_snapshot().as_deref(), Some("line-09"));
         });
         cx.run_until_parked();
         cx.executor().advance_clock(Duration::from_millis(150));

@@ -292,6 +292,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.terminal.mouse_priority",
                 #[cfg(not(target_family = "wasm"))]
                 "settings_view.terminal.mouse_priority_hint",
+                #[cfg(not(target_family = "wasm"))]
+                "settings_view.terminal.mouse_priority_disabled_hint",
                 "settings_view.terminal.selection_requires_shift",
                 "settings_view.terminal.selection_requires_shift_hint",
                 "settings_view.terminal.open_links_with_modifier",
@@ -645,8 +647,18 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 "settings_view.connections.host_tools.monitor_interval_hint",
                 "settings_view.connections.host_tools.gpu_interval",
                 "settings_view.connections.host_tools.gpu_interval_hint",
+                "settings_view.connections.host_tools.processes_interval",
+                "settings_view.connections.host_tools.processes_interval_hint",
                 "settings_view.connections.host_tools.container_interval",
                 "settings_view.connections.host_tools.container_interval_hint",
+                "settings_view.connections.host_tools.services_interval",
+                "settings_view.connections.host_tools.services_interval_hint",
+                "settings_view.connections.host_tools.logs_interval",
+                "settings_view.connections.host_tools.logs_interval_hint",
+                "settings_view.connections.host_tools.ports_interval",
+                "settings_view.connections.host_tools.ports_interval_hint",
+                "settings_view.connections.host_tools.filesystems_interval",
+                "settings_view.connections.host_tools.filesystems_interval_hint",
             ],
         ),
         settings_search_entry(

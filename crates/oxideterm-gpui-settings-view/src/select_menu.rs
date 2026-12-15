@@ -578,6 +578,9 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                 Some(popup)
             }
             (SettingsTab::Terminal, SettingsSelect::TerminalMousePriority) => {
+                if settings.terminal.selection_requires_shift {
+                    return None;
+                }
                 let mut popup = select_overlay_popup(&self.tokens, width);
                 for application_first in [false, true] {
                     popup = popup.child(select_option_action(
@@ -1097,6 +1100,9 @@ pub fn connection_duration_label(select: SettingsSelect, seconds: i64, i18n: &I1
 }
 
 pub fn host_tools_sampling_interval_label(seconds: u64, i18n: &I18n) -> String {
+    if seconds == 0 {
+        return i18n.t("settings_view.connections.host_tools.manual");
+    }
     i18n.t("settings_view.connections.host_tools.seconds")
         .replace("{{seconds}}", &seconds.to_string())
 }

@@ -70,6 +70,7 @@ const TERMINAL_BEHAVIOR_KEYS: &[&str] = &[
     "rightClickPasteRespectsMouseTracking",
     "openLinksWithModifier",
     "selectionRequiresShift",
+    "applicationMouseFirst",
     "autosuggest",
     "commandBar",
     "commandMarks",
@@ -600,6 +601,7 @@ mod tests {
                 "terminal": {
                     "fontSize": 18,
                     "highlightTabOnNewOutput": false,
+                    "applicationMouseFirst": false,
                     "terminalDropFallback": "zmodem",
                     "xmodemBlockSize": "1024"
                 },
@@ -618,6 +620,7 @@ mod tests {
         assert_eq!(merged.general.language, Language::En);
         assert_eq!(merged.terminal.font_size, current.terminal.font_size);
         assert!(!merged.terminal.highlight_tab_on_new_output);
+        assert!(!merged.terminal.application_mouse_first);
         assert_eq!(
             merged.terminal.terminal_drop_fallback,
             crate::TerminalDropFallback::Zmodem
@@ -634,6 +637,10 @@ mod tests {
             "zmodem"
         );
         assert_eq!(exported["settings"]["terminal"]["xmodemBlockSize"], "1024");
+        assert_eq!(
+            exported["settings"]["terminal"]["applicationMouseFirst"],
+            false
+        );
         assert!(merged.ai.enabled);
     }
 

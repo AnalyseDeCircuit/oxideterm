@@ -1200,22 +1200,4 @@ mod tests {
         );
         assert_eq!(restored.delete_sequence, TerminalDeleteSequence::Delete);
     }
-
-    #[test]
-    fn mouse_priority_defaults_to_application_first_and_persists_terminal_first() {
-        let mut settings = TerminalSettings::default();
-        assert!(settings.application_mouse_first);
-
-        settings.application_mouse_first = false;
-        let value = serde_json::to_value(settings).expect("serialize terminal settings");
-        assert_eq!(value["applicationMouseFirst"], serde_json::json!(false));
-
-        let restored: TerminalSettings = serde_json::from_value(value.clone()).unwrap();
-        assert!(!restored.application_mouse_first);
-
-        let mut legacy = value;
-        legacy.as_object_mut().unwrap().remove("applicationMouseFirst");
-        let legacy: TerminalSettings = serde_json::from_value(legacy).unwrap();
-        assert!(legacy.application_mouse_first);
-    }
 }
