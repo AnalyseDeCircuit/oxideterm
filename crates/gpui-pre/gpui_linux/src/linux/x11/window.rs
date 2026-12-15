@@ -169,8 +169,12 @@ struct VisualSet {
     black_pixel: u32,
 }
 
-fn find_visuals(xcb: &XCBConnection, screen_index: usize) -> VisualSet {
-    let screen = &xcb.setup().roots[screen_index];
+fn find_visuals(xcb: &XCBConnection, screen_index: usize) -> anyhow::Result<VisualSet> {
+    let screen = xcb
+        .setup()
+        .roots
+        .get(screen_index)
+        .with_context(|| format!("No X11 screen found with index {screen_index}"))?;
     let mut set = VisualSet {
         inherit: Visual {
             id: screen.root_visual,
@@ -224,7 +228,7 @@ fn find_visuals(xcb: &XCBConnection, screen_index: usize) -> VisualSet {
         }
     }
 
-    set
+    Ok(set)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -362,7 +366,8 @@ impl rwh::HasDisplayHandle for X11Window {
         };
         let screen_id = {
             let state = self.0.state.borrow();
-            u64::from(state.display.id()) as i32
+            // `display.id()` encodes RandR monitor identity, whereas XCB expects the screen index.
+            state.x_screen_index as i32
         };
         let handle = rwh::XcbDisplayHandle::new(Some(non_zero), screen_id);
         Ok(unsafe { rwh::DisplayHandle::borrow_raw(handle.into()) })
@@ -486,11 +491,15 @@ impl X11WindowState {
             return Err(PopupNotSupportedError.into());
         }
 
-        let x_screen_index = params
-            .display_id
-            .map_or(x_main_screen_index, |did| u64::from(did) as usize);
+        let display = Rc::new(X11Display::resolve_for_window(
+            xcb,
+            scale_factor,
+            params.display_id,
+            x_main_screen_index,
+        )?);
+        let x_screen_index = display.x_screen_index();
 
-        let visual_set = find_visuals(xcb, x_screen_index);
+        let visual_set = find_visuals(xcb, x_screen_index)?;
 
         let visual = match visual_set.transparent {
             Some(visual) => visual,
@@ -832,8 +841,6 @@ impl X11WindowState {
                     ),
                 )?;
             }
-
-            let display = Rc::new(X11Display::new(xcb, scale_factor, x_screen_index)?);
 
             Ok(Self {
                 parent,
