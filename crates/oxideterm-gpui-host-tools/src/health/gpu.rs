@@ -279,20 +279,12 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
-        #[cfg(not(target_family = "wasm"))]
-        let interval_button = Some(render_sampling_interval_button(
-            tokens,
+        let interval_button = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Gpu,
             &selected_id,
-            &oxideterm_connection_monitor::GPU_SAMPLING_INTERVALS,
-            oxideterm_connection_monitor::clamp_gpu_interval_secs(
-                self.monitoring.gpu_sampling_interval_secs,
-            ),
-            i18n.t("sidebar.host_gpu.sampling.interval"),
-            i18n.t("sidebar.host_gpu.sampling.interval_tooltip"),
-            |secs| HostToolsWindowIntent::SetGpuSamplingInterval { secs },
-        ));
-        #[cfg(target_family = "wasm")]
-        let interval_button: Option<AnyElement> = None;
+            tokens,
+            i18n,
+        );
         div()
             .flex()
             .items_center()

@@ -218,6 +218,12 @@ impl HostToolsEntity {
             } => i18n.t("sidebar.host_logs.capability.partial"),
             _ => i18n.t("sidebar.host_logs.capability.unknown"),
         };
+        let interval_pill = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Logs,
+            selected_connection_id,
+            tokens,
+            i18n,
+        );
         div()
             .flex()
             .items_center()
@@ -238,6 +244,7 @@ impl HostToolsEntity {
                     .flex()
                     .items_center()
                     .gap_1()
+                    .children(interval_pill)
                     .child(self.render_host_log_follow_action(
                         selected_connection_id.to_string(),
                         tokens,

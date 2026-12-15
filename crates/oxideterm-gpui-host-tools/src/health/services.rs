@@ -490,6 +490,12 @@ impl HostToolsEntity {
             } => i18n.t("sidebar.host_services.capability.partial"),
             _ => i18n.t("sidebar.host_services.capability.unknown"),
         };
+        let interval_pill = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Services,
+            &selected_id,
+            tokens,
+            i18n,
+        );
         div()
             .flex()
             .items_center()
@@ -504,28 +510,36 @@ impl HostToolsEntity {
                 i18n.t("sidebar.host_services.count_suffix"),
                 capability_label
             )))
-            .child(host_tools_tooltip_icon_button(
-                tokens,
-                "lucide/refresh-cw.svg",
-                13.0,
-                rgb(theme.text),
-                oxideterm_gpui_ui::button::IconButtonOptions {
-                    size: 24.0,
-                    has_background: true,
-                    background: Some(rgb(theme.bg_hover)),
-                    hover_background: Some(rgb(theme.bg_panel)),
-                    idle_opacity: 1.0,
-                    disabled: self.service_snapshot_in_flight(),
-                    ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
-                },
-                i18n.t("sidebar.host_services.actions.refresh"),
-                "host-service-refresh",
-                true,
-                cx.listener(move |host_tools, _event, _window, cx| {
-                    host_tools.request_service_snapshot_from_ui(selected_id.clone(), cx);
-                    cx.stop_propagation();
-                }),
-            ))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children(interval_pill)
+                    .child(host_tools_tooltip_icon_button(
+                        tokens,
+                        "lucide/refresh-cw.svg",
+                        13.0,
+                        rgb(theme.text),
+                        oxideterm_gpui_ui::button::IconButtonOptions {
+                            size: 24.0,
+                            has_background: true,
+                            background: Some(rgb(theme.bg_hover)),
+                            hover_background: Some(rgb(theme.bg_panel)),
+                            idle_opacity: 1.0,
+                            disabled: self.service_snapshot_in_flight(),
+                            ..oxideterm_gpui_ui::button::IconButtonOptions::compact(24.0)
+                        },
+                        i18n.t("sidebar.host_services.actions.refresh"),
+                        "host-service-refresh",
+                        true,
+                        cx.listener(move |host_tools, _event, _window, cx| {
+                            host_tools.request_service_snapshot_from_ui(selected_id.clone(), cx);
+                            cx.stop_propagation();
+                        }),
+                    )),
+            )
             .into_any_element()
     }
 

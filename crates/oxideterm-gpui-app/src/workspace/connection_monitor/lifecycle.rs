@@ -64,8 +64,8 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         let unlocked = !self.app_lock.locked;
-        self.host_tools.update(cx, |host_tools, _cx| {
-            host_tools.set_window_active(active && unlocked);
+        self.host_tools.update(cx, |host_tools, cx| {
+            host_tools.set_window_active(active && unlocked, cx);
         });
         self.workspace_input.update(cx, |input, cx| {
             input.set_window_active_and_visible(active && visible, cx);
@@ -194,6 +194,7 @@ impl WorkspaceApp {
         let host_tools = &self.settings_store.settings().host_tools;
         oxideterm_connection_monitor::ResourceSamplingConfig {
             sample_interval_secs: host_tools.monitor_sampling_interval_secs,
+            processes_interval_secs: host_tools.processes_sampling_interval_secs,
             system: host_tools.monitor_enabled,
             // The detailed GPU page owns its own task; this probe only feeds Monitor summaries.
             gpu: host_tools.monitor_enabled && host_tools.gpu_enabled,

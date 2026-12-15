@@ -78,6 +78,7 @@ pub struct FilesystemPanelView<'a> {
     pub tokens: &'a ThemeTokens,
     pub i18n: &'a I18n,
     pub mono_font_family: SharedString,
+    pub interval_pill: Option<AnyElement>,
     pub render_status: &'a dyn Fn(FilesystemStatusIcon, u32, String, &mut App) -> AnyElement,
     pub on_action: ActionHandler,
 }
@@ -94,7 +95,7 @@ fn mouse_action(
 }
 
 impl FilesystemPanelView<'_> {
-    pub fn render(self, connection_switcher: AnyElement, cx: &mut App) -> AnyElement {
+    pub fn render(mut self, connection_switcher: AnyElement, cx: &mut App) -> AnyElement {
         let tokens = self.tokens;
         let i18n = self.i18n;
         let selected_id = self.connection_id;
@@ -105,6 +106,7 @@ impl FilesystemPanelView<'_> {
             .map(|snapshot| snapshot.status.clone())
             .unwrap_or_default();
 
+        let interval_pill = self.interval_pill.take();
         div()
             .id("host-filesystems-panel")
             .w_full()
@@ -134,6 +136,7 @@ impl FilesystemPanelView<'_> {
                         rows.len(),
                         selected_id.to_owned(),
                         status.clone(),
+                        interval_pill,
                         tokens,
                         i18n,
                     )),
@@ -239,6 +242,7 @@ impl FilesystemPanelView<'_> {
         visible_count: usize,
         selected_id: String,
         status: ResourceFilesystemStatus,
+        interval_pill: Option<AnyElement>,
         tokens: &ThemeTokens,
         i18n: &I18n,
     ) -> AnyElement {
@@ -274,6 +278,7 @@ impl FilesystemPanelView<'_> {
                     .flex()
                     .items_center()
                     .gap_1()
+                    .children(interval_pill)
                     .child(icon_button_with_tooltip(
                         tokens,
                         "lucide/terminal.svg",

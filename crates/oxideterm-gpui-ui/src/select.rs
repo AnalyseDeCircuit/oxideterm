@@ -190,7 +190,12 @@ pub enum SelectAnchorId {
     SettingsClosedSessionRetention,
     SettingsMonitorSamplingInterval,
     SettingsGpuSamplingInterval,
+    SettingsProcessesSamplingInterval,
     SettingsContainerSamplingInterval,
+    SettingsServicesSamplingInterval,
+    SettingsLogsSamplingInterval,
+    SettingsPortsSamplingInterval,
+    SettingsFilesystemsSamplingInterval,
     SettingsReconnectMaxAttempts,
     SettingsReconnectBaseDelay,
     SettingsReconnectMaxDelay,
@@ -356,7 +361,12 @@ impl SelectAnchorId {
                 | Self::SettingsClosedSessionRetention
                 | Self::SettingsMonitorSamplingInterval
                 | Self::SettingsGpuSamplingInterval
+                | Self::SettingsProcessesSamplingInterval
                 | Self::SettingsContainerSamplingInterval
+                | Self::SettingsServicesSamplingInterval
+                | Self::SettingsLogsSamplingInterval
+                | Self::SettingsPortsSamplingInterval
+                | Self::SettingsFilesystemsSamplingInterval
                 | Self::SettingsReconnectMaxAttempts
                 | Self::SettingsReconnectBaseDelay
                 | Self::SettingsReconnectMaxDelay

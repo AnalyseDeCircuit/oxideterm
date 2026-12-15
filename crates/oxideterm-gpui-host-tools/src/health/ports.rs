@@ -176,6 +176,12 @@ impl HostToolsEntity {
         let diagnostic_title = i18n.t("sidebar.host_ports.diagnostic_title");
         let diagnostic_opened_notice = i18n.t("sidebar.host_ports.toast.diagnostic_opened");
         let diagnostic_missing_notice = i18n.t("sidebar.host_ports.toast.exec_terminal_missing");
+        let interval_pill = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Ports,
+            &selected_id,
+            tokens,
+            i18n,
+        );
         div()
             .flex()
             .items_center()
@@ -196,6 +202,7 @@ impl HostToolsEntity {
                     .flex()
                     .items_center()
                     .gap_1()
+                    .children(interval_pill)
                     .child(host_tools_tooltip_icon_button(
                         tokens,
                         "lucide/terminal.svg",

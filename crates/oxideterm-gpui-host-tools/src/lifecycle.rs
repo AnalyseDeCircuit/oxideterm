@@ -17,10 +17,9 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> bool {
         use ContextSidebarTool::*;
-        if tool == Container {
-            // Late deliveries can arrive before the settings observer refreshes the panel.
-            self.monitoring.docker_enabled = enabled;
-        }
+        // Apply the toggle before a pending timer or snapshot can observe stale settings.
+        tool.set_monitoring_enabled(&mut self.monitoring, enabled);
+        self.sync_snapshot_polling(cx);
         if !enabled {
             match tool {
                 Container => {
@@ -102,6 +101,56 @@ impl HostToolsEntity {
         cx.notify();
     }
 
+    fn snapshot_poll_target(&self) -> Option<(ContextSidebarTool, &str, u64, bool)> {
+        let tool = self.active_tool();
+        if !self.visibility.sidebar_is_visible()
+            || !tool.supports_optional_snapshot_polling()
+            || !tool.monitoring_enabled(&self.monitoring)
+        {
+            return None;
+        }
+        let secs = oxideterm_settings::clamp_snapshot_sampling_interval_secs(
+            tool.sampling_interval_secs(&self.monitoring)?,
+        );
+        let connection_id = self.selected_connection_id()?;
+        (secs > 0).then_some((tool, connection_id, secs, self.window_active))
+    }
+
+    pub(crate) fn sync_snapshot_polling(&mut self, cx: &mut Context<Self>) {
+        let target = self
+            .snapshot_poll_target()
+            .map(|(tool, id, secs, active)| (tool, id.to_owned(), secs, active));
+        if self.snapshot_poll_key == target {
+            return;
+        }
+        self.snapshot_poll_task = None;
+        self.snapshot_poll_key = target.clone();
+        let Some((tool, connection_id, secs, active)) = target else {
+            return;
+        };
+        let interval = Duration::from_secs(if active { secs } else { secs.saturating_mul(3) });
+        let executor = cx.background_executor().clone();
+        self.snapshot_poll_task = Some(cx.spawn(async move |host_tools, cx| {
+            loop {
+                executor.timer(interval).await;
+                let keep_polling = host_tools.update(cx, |host_tools, cx| {
+                    if host_tools.snapshot_poll_target()
+                        != Some((tool, connection_id.as_str(), secs, active))
+                    {
+                        host_tools.snapshot_poll_task = None;
+                        host_tools.snapshot_poll_key = None;
+                        return false;
+                    }
+                    host_tools.request_active_tool_snapshot(HostSnapshotFeedback::Silent, cx);
+                    true
+                });
+                if !matches!(keep_polling, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
     pub(crate) fn sync_lifecycle_refresh_task(&mut self, cx: &mut Context<Self>) {
         if !self.visibility.is_visible() {
             // Hidden or occluded Host Tools must not wake on a background timer.
@@ -173,6 +222,7 @@ impl HostToolsEntity {
         self.sampling_config = sampling_config;
         self.lifecycle_runtime = Some(runtime.clone());
         self.sync_lifecycle_refresh_task(cx);
+        self.sync_snapshot_polling(cx);
         self.retire_foreign_container_state(cx);
         let gpu_visible = self.monitoring.gpu_enabled
             && visibility.sidebar_is_visible()
@@ -295,5 +345,6 @@ impl HostToolsEntity {
             && self.active_tool() == ContextSidebarTool::Gpu;
         let selected_connection_id = self.selected_connection_id_owned();
         self.sync_gpu_sampling(gpu_visible, selected_connection_id, runtime, cx);
+        self.sync_snapshot_polling(cx);
     }
 }

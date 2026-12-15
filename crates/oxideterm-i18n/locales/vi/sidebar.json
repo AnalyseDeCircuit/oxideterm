@@ -119,7 +119,7 @@
     "host_monitor": {
       "sampling": {
         "interval": "{{seconds}} giây",
-        "interval_tooltip": "Chu kỳ làm mới Giám sát và tiến trình: {{seconds}} giây. Nhấp để thay đổi."
+        "interval_tooltip": "Làm mới giám sát hệ thống mỗi {{seconds}} giây. Nhấp để thay đổi."
       }
     },
     "host_gpu": {
@@ -218,7 +218,9 @@
         "action_failed": "Thao tác tiến trình thất bại.",
         "action_succeeded": "Đã hoàn tất thao tác tiến trình cho PID {{pid}}.",
         "partial_support": "Quản lý tiến trình chỉ được hỗ trợ một phần trên {{os}}."
-      }
+      },
+      "sampling_interval": "{{seconds}} giây",
+      "sampling_interval_tooltip": "Làm mới tiến trình mỗi {{seconds}} giây. Nhấp để thay đổi."
     },
     "host_docker": {
       "toast": {
@@ -1166,7 +1168,13 @@
         "unknown_error": "Lỗi quét gói không xác định."
       }
     },
-    "session_footer_counts": "Đang hoạt động: {{active}} · Đã chọn: {{selected}}"
+    "session_footer_counts": "Đang hoạt động: {{active}} · Đã chọn: {{selected}}",
+    "host_tools_polling": {
+      "manual": "Thủ công",
+      "interval": "{{seconds}} giây",
+      "manual_tooltip": "Chỉ làm mới thủ công. Nhấp để bật tự động lấy mẫu.",
+      "interval_tooltip": "Tự động làm mới mỗi {{seconds}} giây. Nhấp để thay đổi."
+    }
   },
   "sessions": {
     "tree": {

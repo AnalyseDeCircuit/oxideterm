@@ -119,7 +119,7 @@
     "host_monitor": {
       "sampling": {
         "interval": "Alle {{seconds}} s",
-        "interval_tooltip": "Aktualisierungsintervall für Überwachung und Prozesse: {{seconds}} s. Klicken zum Ändern."
+        "interval_tooltip": "Systemmonitor alle {{seconds}} Sekunden aktualisieren. Zum Ändern klicken."
       }
     },
     "host_gpu": {
@@ -218,7 +218,9 @@
         "action_failed": "Prozessaktion fehlgeschlagen.",
         "action_succeeded": "Prozessaktion für PID {{pid}} abgeschlossen.",
         "partial_support": "Prozessverwaltung wird unter {{os}} nur teilweise unterstützt."
-      }
+      },
+      "sampling_interval": "{{seconds}} s",
+      "sampling_interval_tooltip": "Prozessliste alle {{seconds}} Sekunden aktualisieren. Zum Ändern klicken."
     },
     "host_docker": {
       "toast": {
@@ -1166,7 +1168,13 @@
         "unknown_error": "Unbekannter Paket-Scan-Fehler."
       }
     },
-    "session_footer_counts": "Aktive: {{active}} · Ausgewählt: {{selected}}"
+    "session_footer_counts": "Aktive: {{active}} · Ausgewählt: {{selected}}",
+    "host_tools_polling": {
+      "manual": "Manuell",
+      "interval": "{{seconds}} s",
+      "manual_tooltip": "Nur manuelle Aktualisierung. Klicken, um automatische Abfrage zu aktivieren.",
+      "interval_tooltip": "Automatische Aktualisierung alle {{seconds}} Sekunden. Zum Ändern klicken."
+    }
   },
   "sessions": {
     "tree": {

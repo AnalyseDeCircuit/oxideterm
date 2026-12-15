@@ -7,6 +7,142 @@ use oxideterm_connection_monitor::{
 use oxideterm_ssh::{AuthMethod, ConnectionConsumer, RemoteEnvInfo, SshCommandOutput, SshConfig};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[test]
+fn sampling_controls_update_only_their_own_persisted_interval() {
+    use ContextSidebarTool::*;
+    use oxideterm_settings::HostToolsSettings;
+
+    let monitor: &[u64] = &[2, 5, 10, 15, 30, 60];
+    let snapshot: &[u64] = &[0, 5, 10, 15, 30, 60];
+    let mut settings = HostToolsSettings::default();
+    for (tool, presets, input, expected) in [
+        (Monitor, monitor, 0, 2),
+        (Processes, monitor, 59, 60),
+        (Gpu, &[1, 2, 5, 10, 15, 30][..], 0, 1),
+        (Container, &[5, 15, 30, 60][..], 10, 5),
+        (Services, snapshot, 3, 5),
+        (Logs, snapshot, 12, 10),
+        (Ports, snapshot, 16, 15),
+        (Filesystems, snapshot, 28, 30),
+    ] {
+        assert_eq!(tool.sampling_interval_presets(), Some(presets));
+        assert_eq!(
+            tool.supports_optional_snapshot_polling(),
+            presets == snapshot
+        );
+        tool.set_sampling_interval_secs(&mut settings, input);
+        assert_eq!(tool.sampling_interval_secs(&settings), Some(expected));
+    }
+    for tool in [Tmux, Schedules, Packages, Redis] {
+        tool.set_sampling_interval_secs(&mut settings, 60);
+        assert_eq!(tool.sampling_interval_presets(), None);
+        assert_eq!(tool.sampling_interval_secs(&settings), None);
+        assert!(!tool.supports_optional_snapshot_polling());
+    }
+    assert_eq!(
+        settings,
+        HostToolsSettings {
+            monitor_sampling_interval_secs: 2,
+            processes_sampling_interval_secs: 60,
+            gpu_sampling_interval_secs: 1,
+            container_sampling_interval_secs: 5,
+            services_sampling_interval_secs: 5,
+            logs_sampling_interval_secs: 10,
+            ports_sampling_interval_secs: 15,
+            filesystems_sampling_interval_secs: 30,
+            ..Default::default()
+        }
+    );
+}
+
+#[gpui::test]
+fn snapshot_timer_tracks_visibility_tool_and_monitoring(cx: &mut TestAppContext) {
+    use ContextSidebarTool::{Logs, Tmux};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    let config = oxideterm_connection_monitor::ResourceSamplingConfig {
+        system: false,
+        gpu: false,
+        docker: false,
+        containers: false,
+        processes: false,
+        ..Default::default()
+    };
+    let apply = |host: &mut HostToolsEntity, secs, cx: &mut Context<HostToolsEntity>| {
+        let mut settings = host.monitoring.clone();
+        settings.logs_sampling_interval_secs = secs;
+        host.apply_monitoring_settings(
+            HostToolsVisibility::VisibleSidebar,
+            settings,
+            config,
+            runtime.handle().clone(),
+            cx,
+        );
+    };
+    entity.update(cx, |host, cx| {
+        host.messages = Some(HostToolsMessages::default());
+        host.test_snapshot_dispatches = Some(Vec::new());
+        host.select_tool(Logs, cx);
+        host.select_connection("alpha".into(), None, cx);
+        apply(host, 0, cx);
+        assert!(host.snapshot_poll_task.is_none());
+        apply(host, 5, cx);
+        assert_eq!(
+            host.snapshot_poll_key,
+            Some((Logs, "alpha".into(), 5, true))
+        );
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    entity.update(cx, |host, cx| {
+        assert_eq!(host.test_snapshot_dispatches.as_deref(), Some(&[Logs][..]));
+        host.set_window_active(false, cx);
+        host.select_connection("beta".into(), None, cx);
+        assert_eq!(
+            host.snapshot_poll_key,
+            Some((Logs, "beta".into(), 5, false))
+        );
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    entity.read_with(cx, |host, _| {
+        assert_eq!(host.test_snapshot_dispatches.as_deref(), Some(&[Logs][..]));
+    });
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    entity.update(cx, |host, cx| {
+        assert_eq!(
+            host.test_snapshot_dispatches.as_deref(),
+            Some(&[Logs, Logs][..])
+        );
+        host.monitoring_toggled(Logs, false, cx);
+        assert!(host.snapshot_poll_task.is_none());
+        host.monitoring_toggled(Logs, true, cx);
+        assert!(host.snapshot_poll_task.is_some());
+        apply(host, 0, cx);
+        assert!(host.snapshot_poll_task.is_none());
+        apply(host, 5, cx);
+        assert!(host.snapshot_poll_task.is_some());
+        host.select_tool(Tmux, cx);
+        assert!(host.snapshot_poll_task.is_none());
+        host.select_tool(Logs, cx);
+        assert!(host.snapshot_poll_task.is_some());
+        host.update_lifecycle(
+            HostToolsVisibility::Hidden,
+            host.monitoring.clone(),
+            config,
+            runtime.handle().clone(),
+            false,
+            cx,
+        );
+        assert!(host.snapshot_poll_task.is_none());
+        assert_eq!(host.snapshot_poll_key, None);
+    });
+}
+
 #[gpui::test]
 fn filesystem_panel_routes_search_edits_only_while_focused(cx: &mut TestAppContext) {
     let (profiler_update_tx, profiler_update_rx) = tokio::sync::mpsc::channel(1);
