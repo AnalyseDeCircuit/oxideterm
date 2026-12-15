@@ -726,6 +726,11 @@
       "trzsz_disabled": "trzsz 드롭 대체 방식을 사용하려면 먼저 터미널 설정에서 trzsz 전송을 활성화하세요.",
       "handshake_timeout": "{{command}}의 전송 요청을 받지 못했습니다. 원격에 해당 도구가 설치되어 있는지 확인하세요.",
       "write_failed": "터미널에 {{command}}를 보낼 수 없습니다."
+    },
+    "long_line_view": {
+      "menu": "긴 줄 보기(자동 줄바꿈 끄기)",
+      "enable": "긴 줄 보기 켜기(가로 스크롤)",
+      "disable": "긴 줄 보기 끄기(자동 줄바꿈 복원)"
     }
   },
   "search": {

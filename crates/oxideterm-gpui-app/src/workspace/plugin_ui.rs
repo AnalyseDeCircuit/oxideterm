@@ -1874,7 +1874,7 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    fn blur_native_plugin_ui_input(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn blur_native_plugin_ui_input(&mut self, cx: &mut Context<Self>) {
         let was_focused = self.update_plugin_ui_state(cx, |ui| ui.focused_input.take().is_some());
         if was_focused {
             self.clear_ime_selection();

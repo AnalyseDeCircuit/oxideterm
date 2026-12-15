@@ -647,6 +647,15 @@
         "connect_first": "Questo host non è ancora connesso. Connettiti prima o fai clic su Apri nel terminale.",
         "timed_out": "Timeout del comando dopo 30 s."
       }
+    },
+    "floating_approval": {
+      "title": "Assistente IA · In attesa di approvazione",
+      "pill_count": "Approvazione IA ({{count}})",
+      "inspect": "Dettagli",
+      "inspect_and_confirm": "Verifica e conferma",
+      "deny": "Rifiuta",
+      "allow_once": "Consenti una volta",
+      "truncated_hint": "Controlla i dettagli completi nel pannello IA prima di approvare."
     }
   }
 }

@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "このコンピューター"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "システム監視を {{seconds}} 秒ごとに更新します。クリックして変更します。"
+      }
+    },
     "host_gpu": {
       "count_suffix": "アクセラレーター",
-      "refresh_interval": "2 秒ごとに更新",
-      "sampling": "GPU / NPU デバイスの状態を取得中...",
+      "sampling": {
+        "loading": "GPU / NPU デバイスの状態を取得中...",
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "GPU / NPUの更新間隔：{{seconds}} 秒。クリックで変更。"
+      },
       "unavailable": "このホストでは対応する GPU / NPU 監視ツールが見つかりません。",
       "unsupported": "このオペレーティングシステムでは GPU / NPU の監視をサポートしていません。",
       "no_devices": "対応する GPU / NPU デバイスが見つかりません。",
@@ -209,7 +218,9 @@
         "action_failed": "プロセス操作に失敗しました。",
         "action_succeeded": "PID {{pid}} のプロセス操作が完了しました。",
         "partial_support": "{{os}} のプロセス管理は部分対応です。"
-      }
+      },
+      "sampling_interval": "{{seconds}}秒",
+      "sampling_interval_tooltip": "プロセス一覧を {{seconds}} 秒ごとに更新します。クリックして変更します。"
     },
     "host_docker": {
       "toast": {
@@ -1157,7 +1168,13 @@
         "unknown_error": "不明なパッケージスキャンエラーです。"
       }
     },
-    "session_footer_counts": "アクティブ：{{active}} · 選択中：{{selected}}"
+    "session_footer_counts": "アクティブ：{{active}} · 選択中：{{selected}}",
+    "host_tools_polling": {
+      "manual": "手動",
+      "interval": "{{seconds}}秒",
+      "manual_tooltip": "手動更新のみです。クリックして自動ポーリングを有効にします。",
+      "interval_tooltip": "{{seconds}} 秒ごとに自動更新します。クリックして変更します。"
+    }
   },
   "sessions": {
     "tree": {

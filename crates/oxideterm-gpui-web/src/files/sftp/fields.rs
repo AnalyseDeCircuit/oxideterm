@@ -15,6 +15,8 @@ impl InputFields {
             SftpInput::LocalFilter,
             SftpInput::RemoteFilter,
             SftpInput::DialogValue,
+            SftpInput::BookmarkLocalPath,
+            SftpInput::BookmarkRemotePath,
         ];
         let views = inputs
             .into_iter()

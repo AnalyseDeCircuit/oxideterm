@@ -1106,29 +1106,28 @@ pub struct ConnectionInfo {
 
 impl ConnectionInfo {
     pub fn matches_search_query(&self, query: &str) -> bool {
-        let query = query.trim().to_lowercase();
-        if query.is_empty() {
-            return true;
-        }
+        let port = self.port.to_string();
+        crate::pinyin::matches_search_fields(
+            self.display_search_fields()
+                .chain([self.host.as_str(), port.as_str(), self.username.as_str()]),
+            query,
+        )
+    }
 
-        // Keep every saved-connection search surface on one non-secret field set.
-        self.name.to_lowercase().contains(&query)
-            || self.host.to_lowercase().contains(&query)
-            || self.port.to_string().contains(&query)
-            || self.username.to_lowercase().contains(&query)
-            || self
-                .group
-                .as_deref()
-                .is_some_and(|group| group.to_lowercase().contains(&query))
-            || self
-                .tags
-                .iter()
-                .any(|tag| tag.to_lowercase().contains(&query))
+    fn display_search_fields(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.name.as_str())
+            .chain(self.group.as_deref())
+            .chain(self.tags.iter().map(String::as_str))
     }
 
     pub fn search_text(&self) -> String {
-        // Palette filtering consumes one normalized haystack while the other
-        // surfaces use matches_search_query directly.
+        let mut text = self.raw_search_text();
+        crate::pinyin::append_pinyin_search_channels(&mut text, self.display_search_fields());
+        text
+    }
+
+    /// Catalog rows keep their own index separate from literal matches.
+    pub fn raw_search_text(&self) -> String {
         format!(
             "{}\n{}\n{}\n{}\n{}\n{}",
             self.name,

@@ -1382,6 +1382,28 @@
         "hint": "Tempo que uma sessão encerrada permanece na lista de sessões ativas.",
         "never": "Nunca remover automaticamente"
       },
+      "host_tools": {
+        "title": "Consulta das ferramentas do host",
+        "description": "Configure intervalos independentes para cada ferramenta de monitoramento e diagnóstico do host. Quando a janela está inativa, os intervalos desaceleram automaticamente.",
+        "monitor_interval": "Monitor do sistema",
+        "monitor_interval_hint": "Intervalo de coleta para CPU, memória, rede e uso de disco.",
+        "gpu_interval": "Monitor de GPU / NPU",
+        "gpu_interval_hint": "Intervalo de coleta para métricas de GPU e NPU em tempo real.",
+        "processes_interval": "Processos",
+        "processes_interval_hint": "Intervalo de coleta para a lista de processos em tempo real.",
+        "container_interval": "Contêineres",
+        "container_interval_hint": "Intervalo de atualização em segundo plano para contêineres Docker, Podman e nerdctl.",
+        "services_interval": "Serviços",
+        "services_interval_hint": "Intervalo opcional de atualização automática enquanto o painel Serviços estiver visível.",
+        "logs_interval": "Registros",
+        "logs_interval_hint": "Intervalo opcional de atualização automática enquanto o painel Registros estiver visível.",
+        "ports_interval": "Portas",
+        "ports_interval_hint": "Intervalo opcional de atualização automática enquanto o painel Portas estiver visível.",
+        "filesystems_interval": "Sistemas de arquivos",
+        "filesystems_interval_hint": "Intervalo opcional de atualização automática enquanto o painel Sistemas de arquivos estiver visível.",
+        "manual": "Desativado (Manual)",
+        "seconds": "A cada {{seconds}}s"
+      },
       "idle_timeout": {
         "title": "Conexões SSH em segundo plano",
         "description": "Configure quando conexões SSH em segundo plano sem uso são recuperadas.",
@@ -2087,7 +2109,10 @@
       "shortcut_privacy_mode": "Alternar modo de privacidade",
       "source_auto": "Automático (GitHub → AtomGit)",
       "copy_error": "Copiar",
-      "error_copied": "Copiado"
+      "error_copied": "Copiado",
+      "eta_seconds": "Restam {{seconds}} s",
+      "eta_minutes": "Restam {{minutes}} min {{seconds}} s",
+      "eta_hours": "Restam {{hours}} h {{minutes}} min"
     },
     "errors": {
       "create_group_failed": "Falha ao criar grupo: {{error}}",

@@ -74,6 +74,7 @@ pub(super) enum PaletteAction {
     ThemeNext(bool),
     CursorStyle(SettingsCursorStyle),
     ToggleTerminalPerformance,
+    ToggleTerminalLongLineView,
     ShowWelcome,
     ShowVersionMigration,
     RuntimePluginCommand {
@@ -641,6 +642,9 @@ impl WorkspaceApp {
                     },
                     cx,
                 );
+            }
+            PaletteAction::ToggleTerminalLongLineView => {
+                self.toggle_active_terminal_long_line_view(cx);
             }
             PaletteAction::ShowWelcome => self.open_onboarding_from_palette(Some(window), cx),
             PaletteAction::ShowVersionMigration => self.open_version_migration_from_palette(cx),
@@ -1560,16 +1564,18 @@ impl WorkspaceApp {
                     "{} {detail}",
                     self.i18n.t("command_palette.ssh_config_source")
                 );
+                let mut value = format!("{alias} {detail}");
+                oxideterm_connections::append_pinyin_search_channels(&mut value, [alias.as_str()]);
                 PaletteItem {
                     id: format!("ssh-config:{alias}"),
                     label: alias.clone(),
                     section: PaletteSection::Connections,
                     icon: LucideIcon::FileTerminal,
-                    detail: Some(detail.clone()),
+                    detail: Some(detail),
                     shortcut: None,
                     count: None,
                     active: false,
-                    value: format!("{alias} {detail}"),
+                    value,
                     action: PaletteAction::QuickConnectAlias(alias),
                     disabled: false,
                 }
@@ -1584,12 +1590,17 @@ impl WorkspaceApp {
             .iter()
             .map(|entry| {
                 let detail = entry.display_detail();
+                let mut value = format!("{} {}", entry.label, detail);
+                oxideterm_connections::append_pinyin_search_channels(
+                    &mut value,
+                    [entry.label.as_str(), detail.as_str()],
+                );
                 PaletteItem {
                     id: entry.row_id.clone(),
                     label: entry.label.clone(),
                     section: PaletteSection::Discovery,
                     icon: LucideIcon::FileTerminal,
-                    value: format!("{} {}", entry.label, detail),
+                    value,
                     detail: Some(detail),
                     shortcut: None,
                     count: None,
@@ -2696,6 +2707,13 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             icon: LucideIcon::Gauge,
             shortcut_action: None,
             action: PaletteAction::ToggleTerminalPerformance,
+        },
+        CommandSpec {
+            id: "cmd:toggle_long_line_view",
+            label_key: "command_palette.cmd_toggle_long_line_view".into(),
+            icon: LucideIcon::ArrowLeftRight,
+            shortcut_action: None,
+            action: PaletteAction::ToggleTerminalLongLineView,
         },
         keybinding_command(
             "cmd:toggle_free_type_mode",

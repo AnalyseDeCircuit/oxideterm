@@ -350,6 +350,13 @@ impl TerminalSessionBackend for LocalPtySession {
         LocalPtySession::try_render_snapshot(self, previous, allow_defer)
     }
 
+    fn capture_logical_viewport(
+        &self,
+        request: crate::LogicalViewportRequest,
+    ) -> Option<crate::LogicalViewport> {
+        LocalPtySession::capture_logical_viewport(self, request)
+    }
+
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

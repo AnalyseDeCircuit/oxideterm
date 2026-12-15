@@ -1524,7 +1524,8 @@ impl WorkspaceApp {
 
         let terminal_tab_visible = self.keyboard_content_tab(cx).is_some_and(is_terminal_tab);
         if terminal_tab_visible {
-            if self.terminal.read(cx).broadcast_group_editor().is_some() {
+            let panel_focused = self.terminal.read(cx).command_panel_input_focused;
+            if panel_focused && self.terminal.read(cx).broadcast_group_editor().is_some() {
                 return Some(WorkspaceImeTarget::TerminalBroadcastGroupName);
             }
             let quick_command_input = {
@@ -1538,11 +1539,11 @@ impl WorkspaceApp {
                 return Some(WorkspaceImeTarget::QuickCommand(input));
             }
 
-            if self.terminal.read(cx).cwd_picker_open() {
+            if panel_focused && self.terminal.read(cx).cwd_picker_open() {
                 return Some(WorkspaceImeTarget::TerminalCwdSearch);
             }
 
-            if self.terminal.read(cx).git_panel_open() {
+            if panel_focused && self.terminal.read(cx).git_panel_open() {
                 return match self.terminal.read(cx).git_panel_active_section() {
                     TerminalGitPanelSection::Branches => {
                         Some(WorkspaceImeTarget::TerminalGitBranchSearch)
@@ -1554,13 +1555,8 @@ impl WorkspaceApp {
                 };
             }
 
-            if self.terminal.read(cx).project_panel_open() {
+            if panel_focused && self.terminal.read(cx).project_panel_open() {
                 return Some(WorkspaceImeTarget::TerminalProjectSearch);
-            }
-
-            let sender = self.terminal_command_sender.read(cx);
-            if sender.is_visible() && !sender.is_expanded() && sender.compact_focused() {
-                return Some(WorkspaceImeTarget::TerminalCommandSenderCompact);
             }
         }
 
@@ -1662,6 +1658,12 @@ impl WorkspaceApp {
 
         if terminal_tab_visible && self.terminal.read(cx).cast_search_focused() {
             return Some(WorkspaceImeTarget::TerminalCastSearch);
+        }
+
+        // Entering the sender blurs the other fields. Any field focused since then
+        // owns input immediately, even before the next frame updates the caret.
+        if terminal_tab_visible && self.terminal_command_sender.read(cx).compact_focused() {
+            return Some(WorkspaceImeTarget::TerminalCommandSenderCompact);
         }
 
         if let Some(selection) = self.selected_ime_range.as_ref()
@@ -1895,6 +1897,9 @@ impl WorkspaceApp {
     ) -> bool {
         // This helper owns the repaint notification for all mouse-down
         // selection paths, so callers must not issue a second cx.notify().
+        if target != WorkspaceImeTarget::TerminalCommandSenderCompact {
+            self.blur_compact_terminal_command_sender(cx);
+        }
         if event.click_count <= 1 || event.modifiers.shift {
             return self.begin_ime_selection(
                 target,

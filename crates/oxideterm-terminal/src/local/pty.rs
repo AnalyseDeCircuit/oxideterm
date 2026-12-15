@@ -1177,6 +1177,17 @@ impl LocalPtySession {
         Some((snapshot, selection, *term.mode()))
     }
 
+    pub fn capture_logical_viewport(
+        &self,
+        request: crate::LogicalViewportRequest,
+    ) -> Option<crate::LogicalViewport> {
+        Some(crate::capture_logical_viewport_from_term(
+            &self.display_term().lock(),
+            &self.palette,
+            request,
+        ))
+    }
+
     pub fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

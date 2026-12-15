@@ -9,7 +9,8 @@ use super::{
 use crate::icons as session_icons;
 use oxideterm_connections::{
     BleProfile, ConnectionInfo, ConnectionStore, LocalTerminalProfile, MoshProfile,
-    RemoteDesktopProfile, SavedEtProfile, SerialProfile, SshConfigHost, TelnetProfile,
+    PinyinSearchIndex, RemoteDesktopProfile, SavedEtProfile, SerialProfile, SshConfigHost,
+    TelnetProfile,
 };
 use oxideterm_forwarding::PersistedForward;
 use oxideterm_gpui_ui::icons::LucideIcon;
@@ -244,6 +245,10 @@ pub fn duplicate_catalog_connection_form(
     Some(form)
 }
 
+// Native items are rebuilt before filtering. Keep only the current snapshot's display
+// fields so edits invalidate aliases and removed profiles leave no cached names.
+pub(super) type CatalogPinyin = HashMap<Vec<String>, PinyinSearchIndex>;
+
 impl super::SessionManagerState {
     pub fn display_catalog(
         &self,
@@ -265,7 +270,31 @@ impl super::SessionManagerState {
                     .cloned()
                     .map(SessionManagerDisplayItem::Discovery),
             );
-        super::catalog::filtered_catalog(items, self)
+        let query = self.search_query.trim().to_lowercase();
+        let mut previous = self.catalog_pinyin.borrow_mut();
+        let mut current = CatalogPinyin::new();
+        let mut visible = Vec::new();
+        for item in items {
+            let fields = item.pinyin_key(&item.subtitle());
+            let pinyin_match = !fields.is_empty()
+                && current
+                    .entry(fields)
+                    .or_insert_with_key(|key| {
+                        previous.remove(key).unwrap_or_else(|| {
+                            PinyinSearchIndex::from_fields(key.iter().map(String::as_str))
+                        })
+                    })
+                    .matches_query(&query);
+            if query.is_empty()
+                || pinyin_match
+                || item.raw_search_text().to_lowercase().contains(&query)
+            {
+                visible.push(item);
+            }
+        }
+        *previous = current;
+        sort_session_manager_items(&mut visible, self.sort_field, self.sort_direction);
+        visible
     }
 }
 
@@ -682,7 +711,41 @@ impl SessionManagerDisplayItem {
         }
     }
 
+    fn tags(&self) -> &[String] {
+        match self {
+            Self::Connection(connection) => &connection.tags,
+            Self::Discovery(entry) => &entry.tags,
+            _ => &[],
+        }
+    }
+
+    fn display_search_fields(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.name())
+            .chain(self.group())
+            .chain(self.tags().iter().map(String::as_str))
+    }
+
+    fn pinyin_key(&self, subtitle: &str) -> Vec<String> {
+        self.display_search_fields()
+            .chain([subtitle])
+            .filter(|field| oxideterm_connections::pinyin::contains_han(field))
+            .map(str::to_owned)
+            .collect()
+    }
+
     pub fn search_text(&self) -> String {
+        if let Self::Connection(connection) = self {
+            return connection.search_text();
+        }
+        let mut text = self.raw_search_text();
+        oxideterm_connections::append_pinyin_search_channels(
+            &mut text,
+            self.display_search_fields(),
+        );
+        text
+    }
+
+    fn raw_search_text(&self) -> String {
         match self {
             Self::Tunnel(item) => format!(
                 "{}\n{}\n{}\n{}\nssh tunnel",
@@ -698,7 +761,7 @@ impl SessionManagerDisplayItem {
                 profile.type_id,
                 profile.group.as_deref().unwrap_or_default()
             ),
-            Self::Connection(connection) => connection.search_text(),
+            Self::Connection(connection) => connection.raw_search_text(),
             Self::SshConfig(host) => format!(
                 "{}\n{}\n{}\n{}\nssh config",
                 host.alias,
@@ -1029,13 +1092,22 @@ impl CatalogEntry for SessionManagerDisplayItem {
         use std::hash::Hash;
         std::mem::discriminant(self).hash(hasher);
     }
-    fn matches_query(&self, query: &str) -> bool {
-        self.search_text().to_lowercase().contains(query)
-    }
 }
 
 impl From<SessionManagerDisplayItem> for CatalogRow {
     fn from(item: SessionManagerDisplayItem) -> Self {
+        Self::from_native(item, &CatalogPinyin::new())
+    }
+}
+
+impl CatalogRow {
+    pub(super) fn from_native(item: SessionManagerDisplayItem, cache: &CatalogPinyin) -> Self {
+        let subtitle = item.subtitle();
+        let fields = item.pinyin_key(&subtitle);
+        let pinyin = cache
+            .get(&fields)
+            .cloned()
+            .unwrap_or_else(|| PinyinSearchIndex::from_fields(fields.iter().map(String::as_str)));
         let discovery_row_id = match &item {
             SessionManagerDisplayItem::Discovery(entry) => entry.row_id.clone(),
             _ => String::new(),
@@ -1043,23 +1115,20 @@ impl From<SessionManagerDisplayItem> for CatalogRow {
         Self {
             discovery_row_id,
             group_paths: item.group_paths().to_vec(),
-            tags: match &item {
-                SessionManagerDisplayItem::Connection(connection) => connection.tags.clone(),
-                SessionManagerDisplayItem::Discovery(entry) => entry.tags.clone(),
-                _ => Vec::new(),
-            },
+            tags: item.tags().to_vec(),
+            pinyin,
             protocol_badge: item.protocol_badge(),
             active: false,
             target: item.open_target(),
             name: item.name().to_owned(),
             group: item.group().map(str::to_owned),
-            subtitle: item.subtitle(),
+            subtitle,
             host: item.host().to_owned(),
             port: item.port_sort_key(),
             username: item.username().to_owned(),
             auth_label: item.auth_sort_key(),
             last_used: item.last_used(),
-            search_text: item.search_text(),
+            search_text: item.raw_search_text(),
             icon: item.icon(),
             color: item.icon_color().map(str::to_owned),
             icon_background_color: item.icon_background_color().map(str::to_owned),

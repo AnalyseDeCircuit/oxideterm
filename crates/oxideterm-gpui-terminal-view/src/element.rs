@@ -18,7 +18,8 @@ use gpui::{
     TextRun, Window, fill, point, px, relative, rgb, rgba, size,
 };
 use oxideterm_terminal_emulator::{
-    TerminalCell, TerminalCursorShape, TerminalSearchMatch, TerminalSnapshot,
+    TerminalCell, TerminalCursorShape, TerminalSearchMatch, TerminalSelectionRange,
+    TerminalSnapshot,
 };
 use oxideterm_terminal_semantic::{
     CompiledSemanticScheme, SemanticLineRole, SemanticScheme, SemanticShellDialect,
@@ -81,7 +82,21 @@ pub use paint::{TerminalGhostTextSegment, ghost_text_grid_segments};
 
 type CursorTrailUpdate = Box<dyn FnMut(&Window, &App) -> Option<TerminalCursorTrail>>;
 
+#[derive(Clone, Copy, Debug)]
+pub struct TerminalLongLineHorizontalScroll {
+    /// Full horizontal position, including columns removed before layout.
+    pub total_offset_px: Pixels,
+    /// Timestamp gutter plus output overflow.
+    pub max_scroll_px: Pixels,
+    /// Only the gutter moves for active input and composition.
+    pub pinned_offset_px: Pixels,
+}
+
 pub struct TerminalElement<H> {
+    long_line_horizontal_scroll: Option<TerminalLongLineHorizontalScroll>,
+    scrollbar_override: Option<TerminalScrollbar>,
+    display_selection_spans: Option<Vec<TerminalSelectionRange>>,
+    scrollbar_search_matches: Option<(Arc<[TerminalSearchMatch]>, Option<usize>)>,
     snapshot: TerminalSnapshot,
     rendered_images: Vec<TerminalRenderedImage>,
     selection: Option<TerminalSelection>,
@@ -814,6 +829,10 @@ impl<H: 'static> TerminalElement<H> {
             search_query,
             search_matches: search_matches.into(),
             search_matches_precomputed: false,
+            long_line_horizontal_scroll: None,
+            scrollbar_override: None,
+            display_selection_spans: None,
+            scrollbar_search_matches: None,
             selection_highlight_query: None,
             selected_search_match,
             command_marks: Arc::from([]),
@@ -975,6 +994,40 @@ impl<H: 'static> TerminalElement<H> {
 
     pub fn viewport_rows(mut self, viewport_rows: usize) -> Self {
         self.viewport_rows = viewport_rows;
+        self
+    }
+
+    pub fn long_line_horizontal_scroll(
+        mut self,
+        scroll: Option<TerminalLongLineHorizontalScroll>,
+    ) -> Self {
+        self.long_line_horizontal_scroll = scroll;
+        self
+    }
+
+    pub fn scrollbar_override(mut self, scrollbar: Option<TerminalScrollbar>) -> Self {
+        self.scrollbar_override = scrollbar;
+        self
+    }
+
+    pub fn display_selection_spans(mut self, spans: Option<Vec<TerminalSelectionRange>>) -> Self {
+        if spans.is_some() {
+            self.selection = None;
+        }
+        self.display_selection_spans = spans;
+        self
+    }
+
+    /// Keep physical markers and their selected index independent of clipped grid hits.
+    pub fn display_search_matches(
+        mut self,
+        matches: Vec<TerminalSearchMatch>,
+        selected: Option<usize>,
+    ) -> Self {
+        self.scrollbar_search_matches = Some((self.search_matches, self.selected_search_match));
+        self.search_matches = matches.into();
+        self.selected_search_match = selected;
+        self.search_matches_precomputed = true;
         self
     }
 
@@ -1144,6 +1197,19 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         let viewport_origin = viewport_timestamp_origin + point(px(grid_gutter_width), px(0.0));
         let origin =
             timestamp_origin + point(px(grid_gutter_width) - self.scroll_x_offset, px(0.0));
+        let horizontal = self.long_line_horizontal_scroll;
+        let gutter_shift = horizontal.map_or(px(0.0), |hs| hs.pinned_offset_px);
+        let pinned_origin = horizontal.map_or(origin, |hs| {
+            viewport_origin - point(hs.pinned_offset_px, px(0.0))
+        });
+        let row_origin = |row: usize| {
+            if horizontal.is_some() && self.snapshot.lines.get(row).is_some_and(|r| r.active_input)
+            {
+                pinned_origin
+            } else {
+                origin
+            }
+        };
         let grid_viewport_width = px((f32::from(bounds.size.width) - grid_gutter_width).max(0.0));
         let viewport_mask_bounds = Bounds::new(
             viewport_timestamp_origin,
@@ -1163,7 +1229,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                         window.paint_layer(|window| {
                             paint_text_runs_in_layer(
                                 &layout.timestamp_runs,
-                                timestamp_origin,
+                                timestamp_origin - point(gutter_shift, px(0.0)),
                                 &self.metrics,
                                 gpui::GlyphEdgeEnhancement::None,
                                 None,
@@ -1172,7 +1238,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                             );
                         });
                     }
-                    let divider_x = viewport_timestamp_origin.x
+                    let divider_x = viewport_timestamp_origin.x - gutter_shift
                         + px((TERMINAL_TIMESTAMP_LABEL_CELLS as f32
                             + TERMINAL_TIMESTAMP_GUTTER_GAP_CELLS / 2.0)
                             * self.metrics.cell_width_f32());
@@ -1191,9 +1257,9 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             },
         );
         let grid_mask_bounds = Bounds::new(
-            viewport_origin,
+            viewport_origin - point(gutter_shift, px(0.0)),
             size(
-                grid_viewport_width.max(px(0.0)),
+                (grid_viewport_width + gutter_shift).max(px(0.0)),
                 px(self.viewport_rows as f32 * self.metrics.line_height_f32()),
             ),
         );
@@ -1212,7 +1278,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 let live_terminal_background = terminal_background(&self.theme);
                 let transition_colors = self.transition_colors.as_ref();
                 for rect in &layout.backgrounds {
-                    paint_terminal_rect(rect, origin, &self.metrics, window);
+                    paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
                 }
                 for cached_row in &layout.cached_rows {
                     for rect in &cached_row.layout.backgrounds {
@@ -1221,14 +1287,14 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                             rect,
                             transition_colors,
                             live_terminal_background,
-                            origin,
+                            row_origin(cached_row.row),
                             &self.metrics,
                             window,
                         );
                     }
                 }
                 for rect in &layout.highlight_backgrounds {
-                    paint_terminal_rect(rect, origin, &self.metrics, window);
+                    paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
                 }
                 for image in layout
                     .images
@@ -1238,10 +1304,10 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     paint_terminal_image(image, origin, &self.metrics, window, cx);
                 }
                 for rect in &layout.selection_matches {
-                    paint_terminal_rect(rect, origin, &self.metrics, window);
+                    paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
                 }
                 for rect in &layout.search_matches {
-                    paint_terminal_rect(rect, origin, &self.metrics, window);
+                    paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
                 }
                 for overlay in &layout.command_mark_overlays {
                     paint_command_mark_overlay(
@@ -1254,7 +1320,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     );
                 }
                 for rect in &layout.selections {
-                    paint_terminal_rect(rect, origin, &self.metrics, window);
+                    paint_terminal_rect(rect, row_origin(rect.row), &self.metrics, window);
                 }
                 for cached_row in &layout.cached_rows {
                     for rect in &cached_row.layout.selections {
@@ -1263,14 +1329,14 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                             rect,
                             transition_colors,
                             live_terminal_background,
-                            origin,
+                            row_origin(cached_row.row),
                             &self.metrics,
                             window,
                         );
                     }
                 }
                 if let Some((trail, update)) = self.cursor_trail.take() {
-                    paint_cursor_trail(trail, origin, window, update);
+                    paint_cursor_trail(trail, pinned_origin, window, update);
                 }
                 let glyph_edge_mode = if cfg!(target_os = "macos")
                     && !self.transparent_background
@@ -1300,20 +1366,29 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     // can batch glyphs, underlines, and box-drawing quads across rows instead of
                     // splitting GPU draw batches at every row boundary.
                     window.paint_layer(|window| {
-                        paint_text_runs_in_layer(
-                            &layout.text_runs,
-                            origin,
-                            &self.metrics,
-                            glyph_edge_mode,
-                            glyph_edge_exclusions.as_deref(),
-                            window,
-                            cx,
-                        );
+                        let mut paint_runs = |runs: &[BatchedTextRun], at| {
+                            paint_text_runs_in_layer(
+                                runs,
+                                at,
+                                &self.metrics,
+                                glyph_edge_mode,
+                                glyph_edge_exclusions.as_deref(),
+                                window,
+                                cx,
+                            );
+                        };
+                        if horizontal.is_some() {
+                            for runs in layout.text_runs.chunk_by(|a, b| a.row == b.row) {
+                                paint_runs(runs, row_origin(runs[0].row));
+                            }
+                        } else {
+                            paint_runs(&layout.text_runs, origin);
+                        }
                         for cached_row in &layout.cached_rows {
                             paint_cached_text_runs_in_layer(
                                 cached_row.row,
                                 &cached_row.layout.text_runs,
-                                origin,
+                                row_origin(cached_row.row),
                                 &self.metrics,
                                 glyph_edge_mode,
                                 glyph_edge_exclusions.as_deref(),
@@ -1327,10 +1402,10 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     });
                 }
                 if let Some(ghost_text) = &layout.ghost_text {
-                    paint_grid_text_run(ghost_text, origin, &self.metrics, window, cx);
+                    paint_grid_text_run(ghost_text, pinned_origin, &self.metrics, window, cx);
                 }
                 if let Some(marked_text) = &layout.marked_text {
-                    paint_grid_text_run(marked_text, origin, &self.metrics, window, cx);
+                    paint_grid_text_run(marked_text, pinned_origin, &self.metrics, window, cx);
                 }
                 for image in layout
                     .images
@@ -1340,10 +1415,10 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     paint_terminal_image(image, origin, &self.metrics, window, cx);
                 }
                 for rect in &layout.highlight_underlines {
-                    paint_terminal_underline(rect, origin, &self.metrics, window);
+                    paint_terminal_underline(rect, row_origin(rect.row), &self.metrics, window);
                 }
                 for rect in &layout.highlight_outlines {
-                    paint_terminal_outline(rect, origin, &self.metrics, window);
+                    paint_terminal_outline(rect, row_origin(rect.row), &self.metrics, window);
                 }
             },
         );
@@ -1358,7 +1433,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                     for overlay in &layout.command_mark_overlays {
                         paint_command_gutter(
                             overlay,
-                            origin,
+                            pinned_origin,
                             &self.metrics,
                             self.command_mark_gutter_width,
                             &self.theme,
@@ -1369,7 +1444,11 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
             );
         }
         if let Some(input) = &self.input {
-            let input_origin = viewport_origin - point(self.scroll_x_offset, px(0.0));
+            let input_origin = viewport_origin
+                - point(
+                    horizontal.map_or(self.scroll_x_offset, |hs| hs.pinned_offset_px),
+                    px(0.0),
+                );
             let content_bounds = terminal_content_bounds_for_rows(
                 input_origin,
                 self.viewport_rows,
@@ -1386,7 +1465,7 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
                 |window| {
                     paint_cursor(
                         cursor,
-                        origin,
+                        pinned_origin,
                         &self.metrics,
                         self.theme.header_foreground,
                         window,
@@ -1428,8 +1507,10 @@ impl<H: crate::TerminalCanvasHost> Element for TerminalElement<H> {
         }
         if let Some(horizontal_scrollbar) = terminal_horizontal_scrollbar_for_viewport(
             f32::from(grid_viewport_width),
-            timestamp_gutter_width,
-            f32::from(self.scroll_x_offset),
+            horizontal.map_or(timestamp_gutter_width, |hs| f32::from(hs.max_scroll_px)),
+            horizontal.map_or(f32::from(self.scroll_x_offset), |hs| {
+                f32::from(hs.total_offset_px)
+            }),
         ) {
             paint_horizontal_scrollbar(
                 horizontal_scrollbar,

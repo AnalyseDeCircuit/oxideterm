@@ -324,6 +324,7 @@ impl Render for TerminalPane {
             self.clear_terminal_hover(cx);
         }
         self.refresh_command_folding();
+        self.refresh_long_line_view();
         let now = Instant::now();
         let _ = self.advance_smooth_scroll_animation(now);
         let fold_animating = self.advance_command_fold_animations(now);
@@ -569,7 +570,7 @@ impl Render for TerminalPane {
                         self.timestamp_gutter_width() + self.command_mark_gutter_width();
                     (
                         text_left + (snapshot.cursor_col as f32 + 0.5) * cell_w
-                            - f32::from(self.horizontal_scroll_offset_px),
+                            - f32::from(self.pinned_horizontal_offset()),
                         (snapshot.cursor_row as f32 + 0.5) * line_h
                             + f32::from(smooth_scroll_y_offset),
                     )
@@ -700,6 +701,18 @@ impl Render for TerminalPane {
             self.theme.header_foreground,
             now,
         );
+        let logical = self.logical_viewport();
+        let display_hits = logical.map(|view| {
+            let hits = view.clipped_search_matches(&search_matches);
+            // Clipping drops whole matches, so the selected index can change.
+            let selected = self.selected_search_match.and_then(|index| {
+                let hit = search_matches.get(index)?;
+                let clipped = view.clipped_search_matches(std::slice::from_ref(hit));
+                let first = clipped.first()?;
+                hits.iter().position(|candidate| candidate == first)
+            });
+            (hits, selected)
+        });
         let terminal_element = TerminalElement::new_with_images_and_bidi(
             snapshot,
             rendered_images,
@@ -770,10 +783,23 @@ impl Render for TerminalPane {
         .scrollbar_opacity(scrollbar_opacity)
         .scrollbar_emphasis(scrollbar_emphasis)
         .scroll_y_offset(smooth_scroll_y_offset)
-        .scroll_x_offset(self.horizontal_scroll_offset_px)
+        .scroll_x_offset(self.output_slice_offset())
+        .long_line_horizontal_scroll(logical.map(|_| TerminalLongLineHorizontalScroll {
+            total_offset_px: self.horizontal_scroll_offset_px,
+            max_scroll_px: self.terminal_horizontal_scroll_limit(),
+            pinned_offset_px: self.pinned_horizontal_offset(),
+        }))
+        .scrollbar_override(self.long_line_scrollbar())
+        .display_selection_spans(logical.map(|view| {
+            view.selection_spans_for_display(view.selection.filter(|_| self.has_selection()))
+        }))
         .performance_metrics_enabled(performance_metrics_enabled)
         .command_mark_gutter_width(self.command_mark_gutter_width())
         .layout_cache(self.layout_cache.clone());
+        let terminal_element = match display_hits {
+            Some((hits, selected)) => terminal_element.display_search_matches(hits, selected),
+            None => terminal_element,
+        };
         let terminal_element = if let Some(trail) = cursor_trail {
             let state = Rc::downgrade(&self.cursor_trail);
             let settings = self.preferences.cursor_trail.clone();
@@ -2572,6 +2598,9 @@ impl TerminalPane {
     ) -> (TerminalSnapshot, gpui::Pixels, usize) {
         let snapshot = self.displayed_snapshot().clone();
         let viewport_rows = snapshot.rows;
+        if self.long_line_view_active() {
+            return (snapshot, px(0.0), self.snapshot.rows);
+        }
         if !self.settings.smooth_scroll {
             return (snapshot, px(0.0), viewport_rows);
         }
@@ -2789,6 +2818,11 @@ impl TerminalPane {
         } else if menu.serial_transfer_menu {
             self.render_serial_transfer_menu(cx)
         } else {
+            let long_line_label = self
+                .preferences
+                .command_selection_labels
+                .long_line_view
+                .clone();
             let mut label_rows: Vec<(&str, Option<&str>)> = vec![
                 (copy_label.as_str(), None),
                 (copy_command_label.as_str(), None),
@@ -2799,6 +2833,7 @@ impl TerminalPane {
                 (send_to_ai_label.as_str(), None),
                 (fill_command_bar_label.as_str(), None),
                 (find_label.as_str(), None),
+                (long_line_label.as_str(), None),
                 (manage_triggers_label.as_str(), None),
                 (select_command_label.as_str(), None),
                 (previous_command_label.as_str(), None),
@@ -3010,6 +3045,20 @@ impl TerminalPane {
                                 false,
                                 cx,
                             );
+                        },
+                        cx,
+                    ))
+                    .child(self.render_terminal_context_menu_item(
+                        if self.long_line_view_enabled() {
+                            "lucide/check.svg"
+                        } else {
+                            "lucide/arrow-left-right.svg"
+                        },
+                        long_line_label,
+                        false,
+                        |this, _, _, cx| {
+                            this.toggle_long_line_view(cx);
+                            this.dismiss_terminal_context_menu(cx);
                         },
                         cx,
                     ))

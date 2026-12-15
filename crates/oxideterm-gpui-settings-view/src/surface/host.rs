@@ -297,6 +297,7 @@ impl<'a> SettingsPageFrame<'a> {
             | ConnectionsDisplay
             | ConnectionsIdleTimeout
             | ConnectionsRetention
+            | ConnectionsHostTools
             | ConnectionsSshKeys
             | DiscoverySources
             | ConnectionsSshConfigImport

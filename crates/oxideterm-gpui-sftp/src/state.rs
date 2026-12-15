@@ -15,6 +15,8 @@ pub enum SftpInput {
     LocalFilter,
     RemoteFilter,
     DialogValue,
+    BookmarkLocalPath,
+    BookmarkRemotePath,
 }
 
 impl SftpInput {
@@ -25,7 +27,16 @@ impl SftpInput {
             Self::LocalFilter => 3,
             Self::RemoteFilter => 4,
             Self::DialogValue => 5,
+            Self::BookmarkLocalPath => 6,
+            Self::BookmarkRemotePath => 7,
         }
+    }
+
+    pub fn is_dialog(self) -> bool {
+        matches!(
+            self,
+            Self::DialogValue | Self::BookmarkLocalPath | Self::BookmarkRemotePath
+        )
     }
 }
 
@@ -379,8 +390,10 @@ pub enum SftpDialog {
         /// against its current directory.
         old_path: Option<String>,
     },
-    BookmarkRename {
+    BookmarkEdit {
         bookmark_id: String,
+        duplicate_notice: bool,
+        missing_local_notice: bool,
     },
     NewFolder {
         pane: SftpPane,
@@ -513,6 +526,9 @@ pub struct SftpWorkspaceEntity {
     pub(crate) dialog_exit_task: Option<Task<()>>,
     pub conflict_state: Option<SftpConflictState>,
     pub dialog_value: String,
+    pub dialog_bookmark_local_path: String,
+    pub dialog_bookmark_remote_path: String,
+    pub dialog_bookmark_sync_browsing: bool,
     pub preview_pane: Option<SftpPane>,
     pub preview_path: Option<String>,
     // Preview payloads can contain large text or media buffers. Renderers share
@@ -658,6 +674,9 @@ impl SftpWorkspaceEntity {
             dialog_exit_task: None,
             conflict_state: None,
             dialog_value: String::new(),
+            dialog_bookmark_local_path: String::new(),
+            dialog_bookmark_remote_path: String::new(),
+            dialog_bookmark_sync_browsing: false,
             preview_pane: None,
             preview_path: None,
             preview_content: None,
@@ -818,6 +837,8 @@ impl SftpWorkspaceEntity {
             SftpInput::LocalFilter => &self.local_filter,
             SftpInput::RemoteFilter => &self.remote_filter,
             SftpInput::DialogValue => &self.dialog_value,
+            SftpInput::BookmarkLocalPath => &self.dialog_bookmark_local_path,
+            SftpInput::BookmarkRemotePath => &self.dialog_bookmark_remote_path,
         }
     }
 
@@ -828,7 +849,37 @@ impl SftpWorkspaceEntity {
             SftpInput::LocalFilter => &mut self.local_filter,
             SftpInput::RemoteFilter => &mut self.remote_filter,
             SftpInput::DialogValue => &mut self.dialog_value,
+            SftpInput::BookmarkLocalPath => &mut self.dialog_bookmark_local_path,
+            SftpInput::BookmarkRemotePath => &mut self.dialog_bookmark_remote_path,
         }
+    }
+
+    pub fn open_bookmark_edit_dialog(
+        &mut self,
+        bookmark: &oxideterm_sftp::SftpPathBookmark,
+        duplicate_notice: bool,
+        missing_local_notice: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.dialog_value.clone_from(&bookmark.name);
+        self.dialog_bookmark_local_path
+            .clone_from(&bookmark.local_path);
+        self.dialog_bookmark_remote_path
+            .clone_from(&bookmark.remote_path);
+        self.dialog_bookmark_sync_browsing = bookmark.sync_browsing;
+        self.set_dialog(SftpDialog::BookmarkEdit {
+            bookmark_id: bookmark.id.clone(),
+            duplicate_notice,
+            missing_local_notice,
+        });
+        let initial_focus = if missing_local_notice {
+            SftpInput::BookmarkLocalPath
+        } else {
+            SftpInput::DialogValue
+        };
+        self.set_input_focus(Some(initial_focus), cx);
+        self.bookmark_menu = None;
+        cx.notify();
     }
 
     pub fn focused_input(&self) -> Option<SftpInput> {
@@ -853,7 +904,7 @@ impl SftpWorkspaceEntity {
         // Notify the owning view by EntityId instead of calling `view.update` so
         // pointer/focus events dispatched from inside SftpBrowserView or SftpDialogView
         // never re-entrantly lease the same view entity.
-        let target = if input == SftpInput::DialogValue {
+        let target = if input.is_dialog() {
             self.feature_views.dialog.as_ref().map(Entity::entity_id)
         } else {
             self.feature_views.browser.as_ref().map(Entity::entity_id)
@@ -950,6 +1001,9 @@ impl SftpWorkspaceEntity {
         self.dialog_exit_task = None;
         self.conflict_state = None;
         self.dialog_value.clear();
+        self.dialog_bookmark_local_path.clear();
+        self.dialog_bookmark_remote_path.clear();
+        self.dialog_bookmark_sync_browsing = false;
         self.preview_asset_owner = None;
         self.preview_plugin = None;
         self.preview_content = None;

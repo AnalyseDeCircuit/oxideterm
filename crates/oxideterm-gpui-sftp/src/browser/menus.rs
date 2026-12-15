@@ -534,6 +534,7 @@ impl SftpBrowserView {
         let edit_bookmark = bookmark.clone();
         let sync_id = bookmark.id.clone();
         let delete_id = bookmark.id;
+        let missing_local = !self.sidebar && local_bookmark_dir_missing(&bookmark.local_path);
 
         let tokens = self.tokens;
         let tooltip = self.i18n.t(if bookmark.sync_browsing {
@@ -541,6 +542,30 @@ impl SftpBrowserView {
         } else {
             "sftp.bookmarks.enable_sync_browsing"
         });
+        let row_preview_tooltip = {
+            let mut lines = vec![
+                bookmark.name.clone(),
+                format!(
+                    "{}  {}",
+                    self.i18n.t("sftp.bookmarks.local_path_label"),
+                    bookmark.local_path
+                ),
+                format!(
+                    "{}  {}",
+                    self.i18n.t("sftp.bookmarks.remote_path_label"),
+                    bookmark.remote_path
+                ),
+                self.i18n.t(if bookmark.sync_browsing {
+                    "sftp.bookmarks.sync_on_hint"
+                } else {
+                    "sftp.bookmarks.sync_off_hint"
+                }),
+            ];
+            if missing_local {
+                lines.push(self.i18n.t("sftp.bookmarks.local_missing_hint"));
+            }
+            lines.join("\n")
+        };
         let sync = icon_button(
             &tokens,
             render_lucide_icon(
@@ -584,13 +609,7 @@ impl SftpBrowserView {
                 MouseButton::Left,
                 cx.listener(move |this, _event, _window, cx| {
                     this.sftp_view().update(cx, |sftp, cx| {
-                        sftp.dialog_value.clone_from(&edit_bookmark.name);
-                        sftp.set_dialog(SftpDialog::BookmarkRename {
-                            bookmark_id: edit_bookmark.id.clone(),
-                        });
-                        sftp.set_input_focus(Some(SftpInput::DialogValue), cx);
-                        sftp.bookmark_menu = None;
-                        cx.notify();
+                        sftp.open_bookmark_edit_dialog(&edit_bookmark, false, missing_local, cx);
                     });
                     cx.stop_propagation();
                 }),
@@ -641,17 +660,46 @@ impl SftpBrowserView {
             .rounded(px(self.tokens.radii.md))
             .text_size(px(ui.text_xs))
             .text_color(rgb(theme.text))
-            .child(render_lucide_icon(
-                LucideIcon::Star,
-                ui.size(SFTP_ICON_SM),
-                rgb(theme.text_muted),
-            ))
             .child(
                 div()
+                    .id((
+                        gpui::ElementId::from("sftp-bookmark-row"),
+                        row_bookmark.id.clone(),
+                    ))
+                    .tooltip(move |_, cx| {
+                        oxideterm_gpui_ui::tooltip::tooltip_view(
+                            tokens,
+                            row_preview_tooltip.clone(),
+                            None,
+                            cx,
+                        )
+                    })
                     .flex_1()
                     .min_w(px(0.0))
-                    .truncate()
-                    .child(row_bookmark.name.clone()),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(render_lucide_icon(
+                        if missing_local {
+                            LucideIcon::AlertTriangle
+                        } else {
+                            LucideIcon::Star
+                        },
+                        ui.size(SFTP_ICON_SM),
+                        rgb(if missing_local {
+                            theme.warning
+                        } else {
+                            theme.text_muted
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .child(row_bookmark.name.clone()),
+                    ),
             )
             .child(sync)
             .child(pencil)
@@ -668,7 +716,14 @@ impl SftpBrowserView {
                         return None;
                     }
                     // A bookmark supplies both destinations; neither is relative to the old pair.
-                    sftp.change_path(SftpPane::Local, row_bookmark.local_path.clone(), None, cx);
+                    if !missing_local {
+                        sftp.change_path(
+                            SftpPane::Local,
+                            row_bookmark.local_path.clone(),
+                            None,
+                            cx,
+                        );
+                    }
                     let load = sftp.change_path(
                         SftpPane::Remote,
                         row_bookmark.remote_path.clone(),
@@ -676,7 +731,11 @@ impl SftpBrowserView {
                         cx,
                     );
                     sftp.sync_browsing = row_bookmark.sync_browsing && !this.sidebar;
-                    sftp.bookmark_menu = None;
+                    if missing_local {
+                        sftp.open_bookmark_edit_dialog(&row_bookmark, false, true, cx);
+                    } else {
+                        sftp.bookmark_menu = None;
+                    }
                     Some(load)
                 });
                 if let Some(load) = load {
@@ -686,5 +745,38 @@ impl SftpBrowserView {
             cx,
         )
         .into_any_element()
+    }
+}
+
+fn local_bookmark_dir_missing(path: &str) -> bool {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = path;
+        false
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return true;
+        }
+        let home_dir = || {
+            std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .map(std::path::PathBuf::from)
+        };
+        let expanded = if trimmed == "~" {
+            home_dir().unwrap_or_else(|| std::path::PathBuf::from(trimmed))
+        } else if let Some(rest) = trimmed
+            .strip_prefix("~/")
+            .or_else(|| trimmed.strip_prefix("~\\"))
+        {
+            home_dir()
+                .map(|home| home.join(rest))
+                .unwrap_or_else(|| std::path::PathBuf::from(trimmed))
+        } else {
+            std::path::PathBuf::from(trimmed)
+        };
+        !expanded.is_dir()
     }
 }

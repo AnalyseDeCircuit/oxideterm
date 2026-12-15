@@ -7,8 +7,8 @@
 use super::*;
 
 use oxideterm_connection_monitor::container::{
-    CONTAINER_SAMPLING_INTERVALS, ContainerCapture, ContainerInstance, ContainerStatus,
-    container_action_availability, pod_action_availability,
+    ContainerCapture, ContainerInstance, ContainerStatus, container_action_availability,
+    pod_action_availability,
 };
 use oxideterm_gpui_ui::button::IconButtonOptions;
 
@@ -811,67 +811,12 @@ impl HostToolsEntity {
                 .into_any_element()
         };
 
-        // Web has no background sampler, so the cadence control would do nothing.
-        #[cfg(not(target_family = "wasm"))]
-        let interval_button = {
-            let interval_secs = oxideterm_connection_monitor::container::clamp_interval_secs(
-                self.monitoring.container_sampling_interval_secs,
-            );
-            let next_interval = CONTAINER_SAMPLING_INTERVALS
-                .iter()
-                .position(|secs| *secs == interval_secs)
-                .map(|index| {
-                    CONTAINER_SAMPLING_INTERVALS[(index + 1) % CONTAINER_SAMPLING_INTERVALS.len()]
-                })
-                .unwrap_or(CONTAINER_SAMPLING_INTERVALS[0]);
-            let interval_tooltip = i18n
-                .t("sidebar.host_container.sampling.interval_tooltip")
-                .replace("{{seconds}}", &interval_secs.to_string());
-            let interval_label = i18n
-                .t("sidebar.host_container.sampling.interval")
-                .replace("{{seconds}}", &interval_secs.to_string());
-            let tooltip_tokens = *tokens;
-            Some(
-                div()
-                    .id(gpui::ElementId::from((
-                        gpui::ElementId::from("host-container-sampling-interval"),
-                        panel.selected_connection_id.clone(),
-                    )))
-                    .flex_none()
-                    .h(px(24.0))
-                    .px(px(6.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(tokens.radii.sm))
-                    .bg(rgb(theme.bg_hover))
-                    .text_size(px(tokens.metrics.ui_text_2xs))
-                    .text_color(rgb(theme.text_muted))
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(rgb(theme.bg_panel)).text_color(rgb(theme.text)))
-                    .tooltip(move |_window, cx| {
-                        oxideterm_gpui_ui::tooltip::tooltip_view(
-                            tooltip_tokens,
-                            interval_tooltip.clone(),
-                            None,
-                            cx,
-                        )
-                    })
-                    .on_mouse_down(MouseButton::Left, move |_event, window, cx| {
-                        window.dispatch_action(
-                            Box::new(HostToolsWindowRequest::new(
-                                HostToolsWindowIntent::SetContainerSamplingInterval {
-                                    secs: next_interval,
-                                },
-                            )),
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    })
-                    .child(interval_label),
-            )
-        };
-        #[cfg(target_family = "wasm")]
-        let interval_button: Option<AnyElement> = None;
+        let interval_button = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Container,
+            &panel.selected_connection_id,
+            tokens,
+            i18n,
+        );
 
         div()
             .w_full()
@@ -3105,6 +3050,9 @@ impl HostToolsEntity {
     }
 
     pub fn request_container_discovery_if_needed(&mut self, cx: &mut Context<Self>) {
+        if !self.monitoring.docker_enabled {
+            return;
+        }
         let Some(connection_id) = self.selected_connection_id_owned() else {
             return;
         };
@@ -3126,6 +3074,9 @@ impl HostToolsEntity {
     }
 
     pub(crate) fn refresh_host_container(&mut self, connection_id: String, cx: &mut Context<Self>) {
+        if !self.monitoring.docker_enabled {
+            return;
+        }
         // A manual refresh must also wake the sampler; otherwise the Containers
         // tab keeps showing the previous background tick.
         self.request_container_sampling_refresh(&connection_id);
@@ -3138,6 +3089,9 @@ impl HostToolsEntity {
         feedback: HostSnapshotFeedback,
         cx: &mut Context<Self>,
     ) {
+        if !self.monitoring.docker_enabled {
+            return;
+        }
         let Some(runtime) = self.lifecycle_runtime.clone() else {
             return;
         };
@@ -3187,6 +3141,9 @@ impl HostToolsEntity {
         instance: ContainerInstance,
         cx: &mut Context<Self>,
     ) {
+        if !self.monitoring.docker_enabled {
+            return;
+        }
         let Some(runtime) = self.lifecycle_runtime.clone() else {
             return;
         };
@@ -3350,7 +3307,7 @@ impl HostToolsEntity {
         ) && delivery.request.instance_id.as_deref().is_some_and(
             |instance_id| self.host_container.selected_instance_id.as_deref() != Some(instance_id),
         );
-        let stale = connection_stale || engine_stale;
+        let stale = !self.monitoring.docker_enabled || connection_stale || engine_stale;
         match delivery.request.kind {
             HostContainerCaptureKind::Discovery => {
                 if stale {
@@ -3860,6 +3817,9 @@ impl HostToolsEntity {
         connection_id: String,
         cx: &mut Context<Self>,
     ) {
+        if !self.monitoring.docker_enabled {
+            return;
+        }
         if self.host_container.registries_running {
             return;
         }
@@ -3903,6 +3863,9 @@ impl HostToolsEntity {
         connection_id: String,
         cx: &mut Context<Self>,
     ) {
+        if !self.monitoring.docker_enabled {
+            return;
+        }
         if self.host_container.stats_running {
             return;
         }

@@ -205,20 +205,90 @@ impl WorkspaceApp {
         changed
     }
 
+    pub(in crate::workspace) fn focus_command_panel_input(&mut self, cx: &mut Context<Self>) {
+        self.blur_compact_terminal_command_sender(cx);
+        self.terminal.update(cx, |terminal, _| {
+            terminal.command_panel_input_focused = true
+        });
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn prepare_command_sender_focus(&mut self, cx: &mut Context<Self>) {
+        // Sender clicks stop before the workspace's outside-click handler. Preserve
+        // the anchor on a second click (notably Shift-click) in the same input.
+        let _scope = self.enter_sftp_surface(sftp::SftpSurfaceId::Sidebar);
+        let target = self.active_ime_target(cx);
+        if target == Some(WorkspaceImeTarget::TerminalCommandSenderCompact) {
+            return;
+        }
+        self.terminal.update(cx, |terminal, _| {
+            terminal.command_panel_input_focused = false
+        });
+        self.blur_workspace_fields(cx);
+        match target {
+            Some(WorkspaceImeTarget::PluginControl { .. }) => self.blur_native_plugin_ui_input(cx),
+            Some(WorkspaceImeTarget::AiConversationRename) => {
+                self.ai.state.update(cx, |ai, cx| {
+                    ai.blur_conversation_rename();
+                    cx.notify();
+                });
+            }
+            _ => {}
+        }
+        self.ime_marked_text = None;
+        self.clear_ime_selection();
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn blur_compact_terminal_command_sender(
+        &mut self,
+        cx: &mut App,
+    ) -> bool {
+        if !self.terminal_command_sender.read(cx).compact_focused() {
+            return false;
+        }
+        self.terminal_command_sender.update(cx, |sender, cx| {
+            sender.set_compact_focused(false, cx);
+        });
+        // The receiving input may already have installed its own selection.
+        let sender = WorkspaceImeTarget::TerminalCommandSenderCompact;
+        if self
+            .ime_marked_text
+            .as_ref()
+            .is_some_and(|marked| marked.target == sender)
+        {
+            self.ime_marked_text = None;
+        }
+        if self.selected_ime_target == Some(sender)
+            || self.ime_selection_for_target(sender).is_some()
+        {
+            self.clear_ime_selection();
+        }
+        if self
+            .ime_drag_selection
+            .as_ref()
+            .is_some_and(|drag| drag.target == sender)
+        {
+            self.ime_drag_selection = None;
+        }
+        true
+    }
+
     pub(in crate::workspace) fn blur_text_inputs(&mut self, cx: &mut Context<Self>) {
+        if self.close_terminal_git_branch_picker(cx) {
+            cx.notify();
+        }
+        self.blur_workspace_fields(cx);
+    }
+
+    fn blur_workspace_fields(&mut self, cx: &mut Context<Self>) {
         let mut changed = self.search.blur();
         if changed {
             self.ime_marked_text = None;
             self.clear_ime_selection();
         }
         changed |= self.blur_host_tools_input(cx);
-        if self.terminal_command_sender.read(cx).compact_focused() {
-            self.terminal_command_sender.update(cx, |sender, cx| {
-                sender.set_compact_focused(false, cx);
-            });
-            self.ime_marked_text = None;
-            changed = true;
-        }
+        changed |= self.blur_compact_terminal_command_sender(cx);
         let blurred_settings = self.settings_workspace.update(cx, |settings, cx| {
             let focused = settings.settings_entity_focused_input();
             settings.blur_settings_entity_input(cx);
@@ -281,9 +351,6 @@ impl WorkspaceApp {
             changed = true;
         }
         if self.blur_terminal_quick_commands_input(cx) {
-            changed = true;
-        }
-        if self.close_terminal_git_branch_picker(cx) {
             changed = true;
         }
         if self

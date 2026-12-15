@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "Dieser Rechner"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "Alle {{seconds}} s",
+        "interval_tooltip": "Systemmonitor alle {{seconds}} Sekunden aktualisieren. Zum Ändern klicken."
+      }
+    },
     "host_gpu": {
       "count_suffix": "Beschleuniger",
-      "refresh_interval": "Aktualisierung alle 2 Sekunden",
-      "sampling": "GPU-/NPU-Geräte werden abgefragt...",
+      "sampling": {
+        "loading": "GPU-/NPU-Geräte werden abgefragt...",
+        "interval": "Alle {{seconds}} s",
+        "interval_tooltip": "Aktualisierungsintervall für GPU / NPU: {{seconds}} s. Klicken zum Ändern."
+      },
       "unavailable": "Auf diesem Host wurde kein unterstütztes GPU-/NPU-Überwachungswerkzeug gefunden.",
       "unsupported": "Die GPU-/NPU-Überwachung wird auf diesem Betriebssystem nicht unterstützt.",
       "no_devices": "Keine unterstützten GPU-/NPU-Geräte gefunden.",
@@ -209,7 +218,9 @@
         "action_failed": "Prozessaktion fehlgeschlagen.",
         "action_succeeded": "Prozessaktion für PID {{pid}} abgeschlossen.",
         "partial_support": "Prozessverwaltung wird unter {{os}} nur teilweise unterstützt."
-      }
+      },
+      "sampling_interval": "{{seconds}} s",
+      "sampling_interval_tooltip": "Prozessliste alle {{seconds}} Sekunden aktualisieren. Zum Ändern klicken."
     },
     "host_docker": {
       "toast": {
@@ -1157,7 +1168,13 @@
         "unknown_error": "Unbekannter Paket-Scan-Fehler."
       }
     },
-    "session_footer_counts": "Aktive: {{active}} · Ausgewählt: {{selected}}"
+    "session_footer_counts": "Aktive: {{active}} · Ausgewählt: {{selected}}",
+    "host_tools_polling": {
+      "manual": "Manuell",
+      "interval": "{{seconds}} s",
+      "manual_tooltip": "Nur manuelle Aktualisierung. Klicken, um automatische Abfrage zu aktivieren.",
+      "interval_tooltip": "Automatische Aktualisierung alle {{seconds}} Sekunden. Zum Ändern klicken."
+    }
   },
   "sessions": {
     "tree": {

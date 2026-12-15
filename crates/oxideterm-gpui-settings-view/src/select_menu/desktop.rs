@@ -20,8 +20,10 @@ use oxideterm_gpui_ui::{
 };
 use oxideterm_i18n::I18n;
 use oxideterm_settings::{
-    ConnectionPoolSettings, FrostedGlassMode, NO_TIMEOUT_SECS, PersistedSettings,
-    RemoteShellIntegrationMode, TerminalSemanticScheme,
+    CONTAINER_SAMPLING_INTERVAL_PRESETS, ConnectionPoolSettings, FrostedGlassMode,
+    GPU_SAMPLING_INTERVAL_PRESETS, MONITOR_SAMPLING_INTERVAL_PRESETS, NO_TIMEOUT_SECS,
+    PersistedSettings, RemoteShellIntegrationMode, SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+    TerminalSemanticScheme,
 };
 use oxideterm_settings_model::{
     SEMANTIC_CLASSES, SemanticRuleContext, edit_custom_semantic_scheme,
@@ -34,6 +36,7 @@ use oxideterm_theme::ThemeTokens;
 use super::{
     CoreSelectMenu, CoreSelectOwner, SelectMenuDispatch, SelectMenuRequest,
     application_semantic_scheme_label, connection_duration_label,
+    host_tools_sampling_interval_label,
 };
 use crate::{
     connections_page::{
@@ -1088,6 +1091,112 @@ impl SettingsSelectMenu<'_> {
                                         settings.connection_pool.idle_timeout_secs = seconds;
                                     }
                                 })),
+                                _window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
+            (
+                SettingsTab::Connections,
+                SettingsSelect::MonitorSamplingInterval
+                | SettingsSelect::GpuSamplingInterval
+                | SettingsSelect::ProcessesSamplingInterval
+                | SettingsSelect::ContainerSamplingInterval
+                | SettingsSelect::ServicesSamplingInterval
+                | SettingsSelect::LogsSamplingInterval
+                | SettingsSelect::PortsSamplingInterval
+                | SettingsSelect::FilesystemsSamplingInterval,
+            ) => {
+                let (presets, selected): (&[u64], u64) = match open_select {
+                    SettingsSelect::MonitorSamplingInterval => (
+                        &MONITOR_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.monitor_sampling_interval_secs,
+                    ),
+                    SettingsSelect::GpuSamplingInterval => (
+                        &GPU_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.gpu_sampling_interval_secs,
+                    ),
+                    SettingsSelect::ProcessesSamplingInterval => (
+                        &MONITOR_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.processes_sampling_interval_secs,
+                    ),
+                    SettingsSelect::ContainerSamplingInterval => (
+                        &CONTAINER_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.container_sampling_interval_secs,
+                    ),
+                    SettingsSelect::ServicesSamplingInterval => (
+                        &SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.services_sampling_interval_secs,
+                    ),
+                    SettingsSelect::LogsSamplingInterval => (
+                        &SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.logs_sampling_interval_secs,
+                    ),
+                    SettingsSelect::PortsSamplingInterval => (
+                        &SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.ports_sampling_interval_secs,
+                    ),
+                    SettingsSelect::FilesystemsSamplingInterval => (
+                        &SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.filesystems_sampling_interval_secs,
+                    ),
+                    _ => unreachable!(),
+                };
+                let mut popup = select_overlay_popup(&self.tokens, width);
+                for &seconds in presets {
+                    popup = popup.child(select_option_action(
+                        select_option(
+                            &self.tokens,
+                            host_tools_sampling_interval_label(seconds, &self.i18n),
+                            seconds == selected,
+                        ),
+                        false,
+                        false,
+                        self.action(move |this, _event, _window, cx| {
+                            this.send(SelectMenuRequest::Close, _window, cx);
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(
+                                    move |settings| match open_select {
+                                        SettingsSelect::MonitorSamplingInterval => {
+                                            settings.host_tools.monitor_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::GpuSamplingInterval => {
+                                            settings.host_tools.gpu_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::ProcessesSamplingInterval => {
+                                            settings.host_tools.processes_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::ContainerSamplingInterval => {
+                                            settings.host_tools.container_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::ServicesSamplingInterval => {
+                                            settings.host_tools.services_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::LogsSamplingInterval => {
+                                            settings.host_tools.logs_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::PortsSamplingInterval => {
+                                            settings.host_tools.ports_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::FilesystemsSamplingInterval => {
+                                            settings
+                                                .host_tools
+                                                .filesystems_sampling_interval_secs = seconds;
+                                        }
+                                        _ => {}
+                                    },
+                                )),
                                 _window,
                                 cx,
                             );

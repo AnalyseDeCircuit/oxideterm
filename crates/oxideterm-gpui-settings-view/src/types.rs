@@ -117,6 +117,16 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::LoginManagedKey => SelectAnchorId::SettingsLoginManagedKey,
             Self::ConnectionIdleTimeout => SelectAnchorId::SettingsConnectionIdleTimeout,
             Self::ClosedSessionRetention => SelectAnchorId::SettingsClosedSessionRetention,
+            Self::MonitorSamplingInterval => SelectAnchorId::SettingsMonitorSamplingInterval,
+            Self::GpuSamplingInterval => SelectAnchorId::SettingsGpuSamplingInterval,
+            Self::ProcessesSamplingInterval => SelectAnchorId::SettingsProcessesSamplingInterval,
+            Self::ContainerSamplingInterval => SelectAnchorId::SettingsContainerSamplingInterval,
+            Self::ServicesSamplingInterval => SelectAnchorId::SettingsServicesSamplingInterval,
+            Self::LogsSamplingInterval => SelectAnchorId::SettingsLogsSamplingInterval,
+            Self::PortsSamplingInterval => SelectAnchorId::SettingsPortsSamplingInterval,
+            Self::FilesystemsSamplingInterval => {
+                SelectAnchorId::SettingsFilesystemsSamplingInterval
+            }
             Self::ReconnectMaxAttempts => SelectAnchorId::SettingsReconnectMaxAttempts,
             Self::ReconnectBaseDelay => SelectAnchorId::SettingsReconnectBaseDelay,
             Self::ReconnectMaxDelay => SelectAnchorId::SettingsReconnectMaxDelay,

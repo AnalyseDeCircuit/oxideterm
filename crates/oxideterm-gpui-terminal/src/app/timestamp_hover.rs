@@ -114,7 +114,7 @@ impl TerminalPane {
     pub(super) fn hovered_text_point(&self, position: Point<Pixels>) -> Option<TerminalPoint> {
         let bounds = self.bounds.filter(|bounds| bounds.contains(&position))?;
         let x = f32::from(position.x - bounds.origin.x) - self.terminal_content_padding_x()
-            + f32::from(self.horizontal_scroll_offset_px);
+            + f32::from(self.pinned_horizontal_offset());
         let y = f32::from(position.y - bounds.origin.y)
             - TERMINAL_CONTENT_PADDING
             - f32::from(self.smooth_scroll_offset_px);

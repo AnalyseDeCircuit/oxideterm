@@ -11,7 +11,7 @@ mod capture;
 pub mod container;
 mod docker;
 mod filesystem;
-mod gpu;
+pub mod gpu;
 mod herdr;
 mod launchd;
 mod log;
@@ -54,12 +54,14 @@ pub use filesystem::{
     filesystem_row_signature, parse_filesystem_snapshot, visible_filesystem_rows,
 };
 pub use gpu::{
-    GPU_CHANNEL_OPEN_TIMEOUT, GPU_END_MARKER, GPU_MAX_OUTPUT_SIZE, GPU_SAMPLE_INTERVAL,
-    GPU_SAMPLE_TIMEOUT, GpuDevice, GpuProcess, GpuProvider, GpuSnapshot, GpuSnapshotStatus,
-    GpuSummary, GpuUpdate, build_gpu_sample_command, gpu_device_row_signature, parse_gpu_snapshot,
+    DEFAULT_GPU_SAMPLING_INTERVAL_SECS, GPU_CHANNEL_OPEN_TIMEOUT, GPU_END_MARKER,
+    GPU_MAX_OUTPUT_SIZE, GPU_SAMPLE_INTERVAL, GPU_SAMPLE_TIMEOUT, GPU_SAMPLING_INTERVALS,
+    GpuDevice, GpuProcess, GpuProvider, GpuSnapshot, GpuSnapshotStatus, GpuSummary, GpuUpdate,
+    build_gpu_sample_command, clamp_gpu_interval, clamp_gpu_interval_secs,
+    gpu_device_row_signature, parse_gpu_snapshot,
 };
 #[cfg(not(target_family = "wasm"))]
-pub use gpu::{GpuSamplingTask, start_gpu_sampling_on};
+pub use gpu::{GpuSamplingTask, start_gpu_sampling_on, start_gpu_sampling_on_with_interval};
 pub use log::{
     LogCaptureCommand, LogCommandCapability, LogPreset, ResourceLogEntry, ResourceLogSnapshot,
     ResourceLogStatus, build_log_follow_command, build_log_snapshot_command, log_level_label_key,
@@ -98,11 +100,13 @@ pub use process::{
 #[cfg(not(target_family = "wasm"))]
 pub use profiler::ProfilerRegistry;
 pub use profiler::{
-    ConnectionProfilerSnapshot, ProfilerFailure, ProfilerState, ProfilerUpdate,
-    RESOURCE_CHANNEL_OPEN_TIMEOUT, RESOURCE_END_MARKER, RESOURCE_MAX_CONSECUTIVE_FAILURES,
-    RESOURCE_MAX_OUTPUT_SIZE, RESOURCE_SAMPLE_INTERVAL, RESOURCE_SAMPLE_TIMEOUT,
-    ResourceSampleError, ResourceSampleShell, ResourceSampler, ResourceSamplerFuture,
-    ResourceSamplingConfig, build_sample_command, build_sample_command_for, shell_init_command,
+    ConnectionProfilerSnapshot, DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS, MONITOR_SAMPLING_INTERVALS,
+    ProfilerFailure, ProfilerState, ProfilerUpdate, RESOURCE_CHANNEL_OPEN_TIMEOUT,
+    RESOURCE_END_MARKER, RESOURCE_MAX_CONSECUTIVE_FAILURES, RESOURCE_MAX_OUTPUT_SIZE,
+    RESOURCE_SAMPLE_INTERVAL, RESOURCE_SAMPLE_TIMEOUT, ResourceSampleError, ResourceSampleShell,
+    ResourceSampler, ResourceSamplerFuture, ResourceSamplingConfig, build_sample_command,
+    build_sample_command_for, clamp_monitor_interval, clamp_monitor_interval_secs,
+    shell_init_command,
 };
 pub use redis::{
     REDIS_KEY_EXISTS_SENTINEL, REDIS_KEYS_PER_DATABASE_LIMIT, REDIS_PROBE_TARGET, RedisCreateKind,

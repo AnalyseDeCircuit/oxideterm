@@ -207,7 +207,8 @@
     "cmd_open_rdp_preview": "Apri anteprima RDP",
     "cmd_open_vnc_preview": "Apri anteprima VNC",
     "cmd_privacy_mode": "Attiva/disattiva modalità privacy",
-    "cmd_deploy_public_key": "Distribuisci chiave pubblica SSH sull'host attivo"
+    "cmd_deploy_public_key": "Distribuisci chiave pubblica SSH sull'host attivo",
+    "cmd_toggle_long_line_view": "Terminale: Attiva/disattiva vista righe lunghe (senza a capo)"
   },
   "common": {
     "enabled": "Attivato",

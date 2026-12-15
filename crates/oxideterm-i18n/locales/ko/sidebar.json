@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "이 컴퓨터"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}}초",
+        "interval_tooltip": "시스템 모니터를 {{seconds}}초마다 새로고침합니다. 클릭하여 변경하세요."
+      }
+    },
     "host_gpu": {
       "count_suffix": "가속기",
-      "refresh_interval": "2초마다 업데이트",
-      "sampling": "GPU / NPU 장치 상태를 읽는 중...",
+      "sampling": {
+        "loading": "GPU / NPU 장치 상태를 읽는 중...",
+        "interval": "{{seconds}}초",
+        "interval_tooltip": "GPU / NPU 새로 고침 간격: {{seconds}}초. 클릭하여 변경하세요."
+      },
       "unavailable": "이 호스트에서 지원되는 GPU / NPU 모니터링 도구를 찾지 못했습니다.",
       "unsupported": "이 운영 체제에서는 GPU / NPU 모니터링을 지원하지 않습니다.",
       "no_devices": "지원되는 GPU / NPU 장치를 찾지 못했습니다.",
@@ -209,7 +218,9 @@
         "action_failed": "프로세스 작업에 실패했습니다.",
         "action_succeeded": "PID {{pid}} 프로세스 작업을 완료했습니다.",
         "partial_support": "{{os}}의 프로세스 관리는 부분 지원입니다."
-      }
+      },
+      "sampling_interval": "{{seconds}}초",
+      "sampling_interval_tooltip": "프로세스 목록을 {{seconds}}초마다 새로고침합니다. 클릭하여 변경하세요."
     },
     "host_docker": {
       "toast": {
@@ -1157,7 +1168,13 @@
         "unknown_error": "알 수 없는 패키지 스캔 오류입니다."
       }
     },
-    "session_footer_counts": "활성 {{active}}개 · 선택 {{selected}}개"
+    "session_footer_counts": "활성 {{active}}개 · 선택 {{selected}}개",
+    "host_tools_polling": {
+      "manual": "수동",
+      "interval": "{{seconds}}초",
+      "manual_tooltip": "수동 새로고침만 사용 중입니다. 클릭하여 자동 폴링을 켜세요.",
+      "interval_tooltip": "{{seconds}}초마다 자동 새로고침합니다. 클릭하여 변경하세요."
+    }
   },
   "sessions": {
     "tree": {

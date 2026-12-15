@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "This machine"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}}s",
+        "interval_tooltip": "Refresh system monitor every {{seconds}} seconds. Click to change."
+      }
+    },
     "host_gpu": {
       "count_suffix": "accelerators",
-      "refresh_interval": "Updates every 2 seconds",
-      "sampling": "Sampling GPU / NPU devices...",
+      "sampling": {
+        "loading": "Sampling GPU / NPU devices...",
+        "interval": "{{seconds}}s",
+        "interval_tooltip": "GPU / NPU refresh interval: {{seconds}}s. Click to change."
+      },
       "unavailable": "No supported GPU / NPU monitoring tool was found on this host.",
       "unsupported": "GPU / NPU monitoring is not supported on this operating system.",
       "no_devices": "No supported GPU / NPU devices were found.",
@@ -209,7 +218,9 @@
         "action_failed": "Process action failed.",
         "action_succeeded": "Process action completed for PID {{pid}}.",
         "partial_support": "Process management is partial on {{os}}."
-      }
+      },
+      "sampling_interval": "{{seconds}}s",
+      "sampling_interval_tooltip": "Refresh processes every {{seconds}} seconds. Click to change."
     },
     "host_docker": {
       "toast": {
@@ -1157,7 +1168,13 @@
         "unknown_error": "Unknown package scan error."
       }
     },
-    "session_footer_counts": "Active: {{active}} · Selected: {{selected}}"
+    "session_footer_counts": "Active: {{active}} · Selected: {{selected}}",
+    "host_tools_polling": {
+      "manual": "Manual",
+      "interval": "{{seconds}}s",
+      "manual_tooltip": "Manual refresh only. Click to enable auto-polling.",
+      "interval_tooltip": "Auto-refresh every {{seconds}} seconds. Click to change."
+    }
   },
   "sessions": {
     "tree": {

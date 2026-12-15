@@ -568,7 +568,8 @@ impl WorkspaceApp {
                 TextInputView {
                     value: terminal.git_commit_message(),
                     placeholder: self.i18n.t("terminal.git.commit_message_placeholder"),
-                    focused: terminal.git_panel_open()
+                    focused: terminal.command_panel_input_focused
+                        && terminal.git_panel_open()
                         && terminal.git_panel_active_section() == TerminalGitPanelSection::Changes,
                     caret_visible: self.input_caret.visible(),
                     secret: false,
@@ -579,7 +580,7 @@ impl WorkspaceApp {
             )
             .h(px(32.0))
             .flex_1(),
-            |_this, _cx| {},
+            Self::focus_command_panel_input,
             cx,
         )
         .into_any_element()
@@ -1458,7 +1459,7 @@ impl WorkspaceApp {
                 TextInputView {
                     value: terminal.git_panel_query(),
                     placeholder: self.i18n.t("terminal.git.search_branches"),
-                    focused: terminal.git_panel_open(),
+                    focused: terminal.command_panel_input_focused && terminal.git_panel_open(),
                     caret_visible: self.input_caret.visible(),
                     secret: false,
                     selected_all: false,
@@ -1467,7 +1468,7 @@ impl WorkspaceApp {
                 },
             )
             .h(px(32.0)),
-            |_this, _cx| {},
+            Self::focus_command_panel_input,
             cx,
         )
         .into_any_element()

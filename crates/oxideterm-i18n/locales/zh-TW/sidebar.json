@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "本機"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "系統監控每 {{seconds}} 秒重新整理一次，點擊切換間隔。"
+      }
+    },
     "host_gpu": {
       "count_suffix": "個加速裝置",
-      "refresh_interval": "每 2 秒更新",
-      "sampling": "正在讀取 GPU / NPU 狀態...",
+      "sampling": {
+        "loading": "正在讀取 GPU / NPU 狀態...",
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "GPU / NPU每 {{seconds}} 秒重新整理一次，點擊切換間隔。"
+      },
       "unavailable": "此主機未提供受支援的 GPU / NPU 監控工具。",
       "unsupported": "此作業系統暫不支援 GPU / NPU 監控。",
       "no_devices": "未發現受支援的 GPU / NPU 裝置。",
@@ -209,7 +218,9 @@
         "action_failed": "程序操作失敗。",
         "action_succeeded": "PID {{pid}} 的程序操作已完成。",
         "partial_support": "{{os}} 上的程序管理為部分支援。"
-      }
+      },
+      "sampling_interval": "{{seconds}} 秒",
+      "sampling_interval_tooltip": "處理程序清單每 {{seconds}} 秒重新整理一次，點擊切換間隔。"
     },
     "host_docker": {
       "toast": {
@@ -1157,7 +1168,13 @@
         "unknown_error": "未知的套件掃描錯誤。"
       }
     },
-    "session_footer_counts": "作用中 {{active}} · 已選取 {{selected}}"
+    "session_footer_counts": "作用中 {{active}} · 已選取 {{selected}}",
+    "host_tools_polling": {
+      "manual": "手動",
+      "interval": "{{seconds}} 秒",
+      "manual_tooltip": "目前為手動重新整理，點擊開啟自動輪詢。",
+      "interval_tooltip": "每 {{seconds}} 秒自動重新整理，點擊切換間隔。"
+    }
   },
   "sessions": {
     "tree": {

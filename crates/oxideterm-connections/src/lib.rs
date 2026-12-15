@@ -4,6 +4,7 @@ mod connection_transport;
 mod draft;
 mod keychain;
 pub mod oxide_file;
+pub mod pinyin;
 mod secret;
 mod ssh_config;
 mod ssh_config_export;
@@ -39,6 +40,10 @@ pub use draft::{
     SSH_CONFIG_TAG, SSH_PROXY_COMMAND_TAG, SSH_REMOTE_COMMAND_TAG,
     first_available_default_key_path, save_request_from_draft, saved_auth_from_draft,
     saved_connection_from_ssh_host,
+};
+pub use pinyin::{
+    PINYIN_FULL_DELIMITER, PINYIN_INITIALS_DELIMITER, PinyinSearchIndex,
+    append_pinyin_search_channels, matches_search_fields,
 };
 pub use secret::SecretString;
 pub use ssh_config::{

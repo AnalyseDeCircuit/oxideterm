@@ -1382,6 +1382,28 @@
         "hint": "Thời gian giữ phiên đã đóng trong danh sách phiên đang hoạt động.",
         "never": "Không tự động xóa"
       },
+      "host_tools": {
+        "title": "Chu kỳ lấy mẫu công cụ máy chủ",
+        "description": "Cấu hình chu kỳ lấy mẫu độc lập cho từng công cụ giám sát và chẩn đoán máy chủ. Tự động giảm tần suất khi cửa sổ không hoạt động.",
+        "monitor_interval": "Giám sát hệ thống",
+        "monitor_interval_hint": "Chu kỳ lấy mẫu cho CPU, bộ nhớ, mạng và mức sử dụng ổ đĩa.",
+        "gpu_interval": "Giám sát GPU / NPU",
+        "gpu_interval_hint": "Chu kỳ lấy mẫu cho các chỉ số GPU và NPU trực tiếp.",
+        "processes_interval": "Tiến trình",
+        "processes_interval_hint": "Chu kỳ lấy mẫu cho danh sách tiến trình trực tiếp.",
+        "container_interval": "Container",
+        "container_interval_hint": "Chu kỳ làm mới nền cho container Docker, Podman và nerdctl.",
+        "services_interval": "Dịch vụ",
+        "services_interval_hint": "Chu kỳ tự động làm mới tùy chọn khi bảng Dịch vụ đang hiển thị.",
+        "logs_interval": "Nhật ký",
+        "logs_interval_hint": "Chu kỳ tự động làm mới tùy chọn khi bảng Nhật ký đang hiển thị.",
+        "ports_interval": "Cổng",
+        "ports_interval_hint": "Chu kỳ tự động làm mới tùy chọn khi bảng Cổng đang hiển thị.",
+        "filesystems_interval": "Hệ thống tệp",
+        "filesystems_interval_hint": "Chu kỳ tự động làm mới tùy chọn khi bảng Hệ thống tệp đang hiển thị.",
+        "manual": "Tắt (Thủ công)",
+        "seconds": "Mỗi {{seconds}} giây"
+      },
       "idle_timeout": {
         "title": "Kết nối SSH nền",
         "description": "Cấu hình thời điểm thu hồi các kết nối SSH nền không dùng đến.",
@@ -2087,7 +2109,10 @@
       "shortcut_privacy_mode": "Bật/tắt chế độ riêng tư",
       "source_auto": "Tự động (GitHub → AtomGit)",
       "copy_error": "Sao chép",
-      "error_copied": "Đã sao chép"
+      "error_copied": "Đã sao chép",
+      "eta_seconds": "Còn khoảng {{seconds}} giây",
+      "eta_minutes": "Còn khoảng {{minutes}} phút {{seconds}} giây",
+      "eta_hours": "Còn khoảng {{hours}} giờ {{minutes}} phút"
     },
     "errors": {
       "create_group_failed": "Không thể tạo nhóm: {{error}}",

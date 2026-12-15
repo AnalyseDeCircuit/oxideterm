@@ -171,7 +171,7 @@ impl SshParser {
 
     pub(super) fn restart_transport(&mut self, policy: Option<TrzszTransferPolicy>) {
         self.interrupt_trzsz_transfer();
-        self.interrupt_modem_transfer();
+        self.modem_consumer.reset();
         self.retire_transport();
         self.graphics_ingress.reset_stream();
         self.trzsz_consumer = None;
@@ -351,6 +351,10 @@ impl SshParser {
             bytes
         };
         if bytes.is_empty() {
+            return;
+        }
+        if self.modem_consumer.active_transfer_input().is_some() {
+            self.feed_transport_output_to_terminal(bytes);
             return;
         }
         if self.trzsz_consumer.is_some() {
@@ -612,20 +616,29 @@ impl SshParser {
         };
         let mut changed = false;
         while self.pending_writes.is_empty() {
+            if self.command_tx.is_none() {
+                if !self.transport_running {
+                    transfer.stop();
+                    while let Some(discarded) = transfer.take_server_write() {
+                        transfer.complete_server_write(discarded.len());
+                    }
+                }
+                break;
+            }
             let Some(bytes) = transfer.take_server_write() else {
                 break;
             };
             let byte_len = bytes.len();
-            if self
-                .send_command(SshTransportCommand::Data(bytes.clone()))
-                .is_ok()
-            {
-                transfer.complete_server_write(byte_len);
-                changed = true;
-            } else {
-                // A full bounded SSH command channel is transient; retain the
-                // frame and retry on the next terminal drain instead of dropping it.
-                transfer.restore_server_write(bytes);
+            // Backpressure already belongs to pending_writes. A closed channel
+            // cannot deliver this frame or any remaining frames on this transfer.
+            let result = self.send_command(SshTransportCommand::Data(bytes));
+            transfer.complete_server_write(byte_len);
+            changed = true;
+            if result.is_err() {
+                transfer.stop();
+                while let Some(discarded) = transfer.take_server_write() {
+                    transfer.complete_server_write(discarded.len());
+                }
                 break;
             }
         }
@@ -1051,8 +1064,12 @@ impl SshParser {
     }
 
     pub(super) fn finish_modem_transfer(&mut self) {
+        // Interrupt and finish can arrive in the same parser control batch.
+        self.flush_modem_server_writes();
         let trailing_output = self.modem_consumer.finish_transfer();
-        self.feed_plain_transport_output_to_terminal(&trailing_output);
+        if !trailing_output.is_empty() {
+            self.feed_transport_output(&trailing_output);
+        }
     }
 
     pub(super) fn mode(&self) -> TermMode {

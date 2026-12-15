@@ -581,7 +581,7 @@ impl WorkspaceApp {
                 TextInputView {
                     value: terminal.cwd_query(),
                     placeholder: self.i18n.t("terminal.cwd.search_directories"),
-                    focused: terminal.cwd_picker_open(),
+                    focused: terminal.command_panel_input_focused && terminal.cwd_picker_open(),
                     caret_visible: self.input_caret.visible(),
                     secret: false,
                     selected_all: false,
@@ -590,7 +590,7 @@ impl WorkspaceApp {
                 },
             )
             .h(px(32.0)),
-            |_this, _cx| {},
+            Self::focus_command_panel_input,
             cx,
         )
         .into_any_element()
@@ -1097,7 +1097,7 @@ impl WorkspaceApp {
                 TextInputView {
                     value: terminal.project_query(),
                     placeholder: self.i18n.t("terminal.project.search_tasks"),
-                    focused: terminal.project_panel_open(),
+                    focused: terminal.command_panel_input_focused && terminal.project_panel_open(),
                     caret_visible: self.input_caret.visible(),
                     secret: false,
                     selected_all: false,
@@ -1106,7 +1106,7 @@ impl WorkspaceApp {
                 },
             )
             .h(px(32.0)),
-            |_this, _cx| {},
+            Self::focus_command_panel_input,
             cx,
         )
         .into_any_element()

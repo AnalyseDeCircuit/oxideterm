@@ -38,6 +38,12 @@ impl HostToolsEntity {
         );
         let owner = cx.entity().downgrade();
         let action_i18n = i18n.clone();
+        let interval_pill = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Filesystems,
+            selected_id,
+            tokens,
+            i18n,
+        );
         FilesystemPanelView {
             state: &self.host_filesystems,
             connection_id: selected_id,
@@ -46,6 +52,7 @@ impl HostToolsEntity {
             tokens,
             i18n,
             mono_font_family,
+            interval_pill,
             render_status: &|icon, color, label, cx| {
                 let icon = match icon {
                     FilesystemStatusIcon::Drive => "lucide/hard-drive.svg",

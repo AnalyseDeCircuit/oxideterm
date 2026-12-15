@@ -7,6 +7,142 @@ use oxideterm_connection_monitor::{
 use oxideterm_ssh::{AuthMethod, ConnectionConsumer, RemoteEnvInfo, SshCommandOutput, SshConfig};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[test]
+fn sampling_controls_update_only_their_own_persisted_interval() {
+    use ContextSidebarTool::*;
+    use oxideterm_settings::HostToolsSettings;
+
+    let monitor: &[u64] = &[2, 5, 10, 15, 30, 60];
+    let snapshot: &[u64] = &[0, 5, 10, 15, 30, 60];
+    let mut settings = HostToolsSettings::default();
+    for (tool, presets, input, expected) in [
+        (Monitor, monitor, 0, 2),
+        (Processes, monitor, 59, 60),
+        (Gpu, &[1, 2, 5, 10, 15, 30][..], 0, 1),
+        (Container, &[5, 15, 30, 60][..], 10, 5),
+        (Services, snapshot, 3, 5),
+        (Logs, snapshot, 12, 10),
+        (Ports, snapshot, 16, 15),
+        (Filesystems, snapshot, 28, 30),
+    ] {
+        assert_eq!(tool.sampling_interval_presets(), Some(presets));
+        assert_eq!(
+            tool.supports_optional_snapshot_polling(),
+            presets == snapshot
+        );
+        tool.set_sampling_interval_secs(&mut settings, input);
+        assert_eq!(tool.sampling_interval_secs(&settings), Some(expected));
+    }
+    for tool in [Tmux, Schedules, Packages, Redis] {
+        tool.set_sampling_interval_secs(&mut settings, 60);
+        assert_eq!(tool.sampling_interval_presets(), None);
+        assert_eq!(tool.sampling_interval_secs(&settings), None);
+        assert!(!tool.supports_optional_snapshot_polling());
+    }
+    assert_eq!(
+        settings,
+        HostToolsSettings {
+            monitor_sampling_interval_secs: 2,
+            processes_sampling_interval_secs: 60,
+            gpu_sampling_interval_secs: 1,
+            container_sampling_interval_secs: 5,
+            services_sampling_interval_secs: 5,
+            logs_sampling_interval_secs: 10,
+            ports_sampling_interval_secs: 15,
+            filesystems_sampling_interval_secs: 30,
+            ..Default::default()
+        }
+    );
+}
+
+#[gpui::test]
+fn snapshot_timer_tracks_visibility_tool_and_monitoring(cx: &mut TestAppContext) {
+    use ContextSidebarTool::{Logs, Tmux};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    let config = oxideterm_connection_monitor::ResourceSamplingConfig {
+        system: false,
+        gpu: false,
+        docker: false,
+        containers: false,
+        processes: false,
+        ..Default::default()
+    };
+    let apply = |host: &mut HostToolsEntity, secs, cx: &mut Context<HostToolsEntity>| {
+        let mut settings = host.monitoring.clone();
+        settings.logs_sampling_interval_secs = secs;
+        host.apply_monitoring_settings(
+            HostToolsVisibility::VisibleSidebar,
+            settings,
+            config,
+            runtime.handle().clone(),
+            cx,
+        );
+    };
+    entity.update(cx, |host, cx| {
+        host.messages = Some(HostToolsMessages::default());
+        host.test_snapshot_dispatches = Some(Vec::new());
+        host.select_tool(Logs, cx);
+        host.select_connection("alpha".into(), None, cx);
+        apply(host, 0, cx);
+        assert!(host.snapshot_poll_task.is_none());
+        apply(host, 5, cx);
+        assert_eq!(
+            host.snapshot_poll_key,
+            Some((Logs, "alpha".into(), 5, true))
+        );
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    entity.update(cx, |host, cx| {
+        assert_eq!(host.test_snapshot_dispatches.as_deref(), Some(&[Logs][..]));
+        host.set_window_active(false, cx);
+        host.select_connection("beta".into(), None, cx);
+        assert_eq!(
+            host.snapshot_poll_key,
+            Some((Logs, "beta".into(), 5, false))
+        );
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    entity.read_with(cx, |host, _| {
+        assert_eq!(host.test_snapshot_dispatches.as_deref(), Some(&[Logs][..]));
+    });
+    cx.executor().advance_clock(Duration::from_secs(5));
+    cx.run_until_parked();
+    entity.update(cx, |host, cx| {
+        assert_eq!(
+            host.test_snapshot_dispatches.as_deref(),
+            Some(&[Logs, Logs][..])
+        );
+        host.monitoring_toggled(Logs, false, cx);
+        assert!(host.snapshot_poll_task.is_none());
+        host.monitoring_toggled(Logs, true, cx);
+        assert!(host.snapshot_poll_task.is_some());
+        apply(host, 0, cx);
+        assert!(host.snapshot_poll_task.is_none());
+        apply(host, 5, cx);
+        assert!(host.snapshot_poll_task.is_some());
+        host.select_tool(Tmux, cx);
+        assert!(host.snapshot_poll_task.is_none());
+        host.select_tool(Logs, cx);
+        assert!(host.snapshot_poll_task.is_some());
+        host.update_lifecycle(
+            HostToolsVisibility::Hidden,
+            host.monitoring.clone(),
+            config,
+            runtime.handle().clone(),
+            false,
+            cx,
+        );
+        assert!(host.snapshot_poll_task.is_none());
+        assert_eq!(host.snapshot_poll_key, None);
+    });
+}
+
 #[gpui::test]
 fn filesystem_panel_routes_search_edits_only_while_focused(cx: &mut TestAppContext) {
     let (profiler_update_tx, profiler_update_rx) = tokio::sync::mpsc::channel(1);
@@ -1289,6 +1425,70 @@ fn schedule_logs_and_actions_are_entity_owned_and_redacted(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn disabling_containers_cancels_discovery_and_rejects_late_inventory(cx: &mut TestAppContext) {
+    // Keep local captures queued until cancellation so the test never probes the machine.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    entity.update(cx, |entity, cx| {
+        let tool = ContextSidebarTool::Container;
+        let id = LOCAL_HOST_CONNECTION_ID.to_owned();
+        entity.lifecycle_runtime = Some(runtime.handle().clone());
+        entity.selected_connection_id = Some(id.clone());
+        assert!(tool.monitoring_enabled(&entity.monitoring));
+        entity.request_container_discovery_if_needed(cx);
+        let probe = entity.host_container.discovery_task.as_ref().unwrap().abort_handle();
+        assert!(entity.host_container.discovery_running);
+        entity.host_container.snapshot_running = true;
+        entity.host_container.registries_running = true;
+        entity.host_container.stats_running = true;
+        entity.host_container.stats = Some(vec![]);
+        entity.host_container.stats_error = Some("previous failure".into());
+
+        entity.monitoring_toggled(tool, false, cx);
+        assert!(!entity.monitoring.docker_enabled);
+        assert!(!tool.monitoring_enabled(&entity.monitoring));
+        runtime.block_on(tokio::task::yield_now());
+        assert!(probe.is_finished());
+        let state = &entity.host_container;
+        assert!(state.discovery_task.is_none());
+        assert!(!state.discovery_running && !state.snapshot_running);
+        assert!(!state.registries_running && !state.stats_running);
+        assert!(state.stats.is_none() && state.stats_error.is_none());
+
+        let output = "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===";
+        entity.finish_host_container_capture(HostContainerCaptureDelivery {
+            request: HostContainerCaptureRequest {
+                connection_id: id.clone(),
+                kind: HostContainerCaptureKind::Discovery,
+                instance_id: None,
+                failure_fallback: "failed".into(),
+            },
+            result: Ok(SshCommandOutput {
+                stdout: output.into(), stderr: String::new(), exit_code: Some(0), truncated: false,
+            }),
+        }, cx);
+        assert!(entity.host_container.discovery.is_none());
+        assert!(!entity.host_container.snapshot_running);
+        entity.request_container_discovery_if_needed(cx);
+        entity.refresh_host_container(id.clone(), cx);
+        assert!(entity.host_container.discovery_task.is_none());
+
+        let discovery = oxideterm_connection_monitor::container::parse_discovery(output);
+        let instance = discovery.instances[0].clone();
+        entity.host_container.discovery = Some(discovery);
+        entity.request_container_snapshot(id.clone(), instance, cx);
+        entity.request_container_stats(id.clone(), cx);
+        entity.request_container_registries(id, cx);
+        assert!(!entity.host_container.snapshot_running);
+        assert!(!entity.host_container.stats_running && !entity.host_container.registries_running);
+    });
+}
+
+#[gpui::test]
 fn connection_selector_lists_and_selects_local_after_ssh(cx: &mut TestAppContext) {
     let registry = SshConnectionRegistry::default();
     let handle = registry.acquire(
@@ -1323,6 +1523,47 @@ fn connection_selector_lists_and_selects_local_after_ssh(cx: &mut TestAppContext
         assert_eq!(connections[0].connection_id, connection_id);
         assert_eq!(connections[1].connection_id, LOCAL_HOST_CONNECTION_ID);
         assert_eq!(monitor_connection_label(&connections[1]), "This machine");
+        assert_eq!(monitor_connection_endpoint(&connections[1]), None);
+        entity.set_connection_labels(HashMap::from([(connection_id.clone(), "  ".into())]), cx);
+        assert_eq!(
+            monitor_connection_label(&entity.monitor_connections()[0]),
+            "alice@host.example:22"
+        );
+        entity.set_connection_labels(
+            HashMap::from([
+                (connection_id.clone(), "  Production  ".into()),
+                (LOCAL_HOST_CONNECTION_ID.into(), "Wrong host".into()),
+            ]),
+            cx,
+        );
+        let mut options = entity.monitor_connections();
+        assert_eq!(
+            monitor_connection_display_label(&options[0], &options),
+            "Production"
+        );
+        assert_eq!(
+            monitor_connection_display_label(&options[1], &options),
+            "This machine"
+        );
+        assert_eq!(
+            monitor_connection_endpoint(&options[0]).as_deref(),
+            Some("alice@host.example:22")
+        );
+        options.push(MonitorConnectionOption {
+            connection_id: "other".into(),
+            host: "other.example".into(),
+            port: 2222,
+            ..options[0].clone()
+        });
+        assert_eq!(
+            monitor_connection_display_label(&options[0], &options),
+            "Production (host.example)"
+        );
+        options[2].host = "host.example".into();
+        assert_eq!(
+            monitor_connection_display_label(&options[2], &options),
+            "Production (alice@host.example:2222)"
+        );
 
         for key in ["tab", "enter", "down", "escape"] {
             assert!(

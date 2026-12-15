@@ -647,6 +647,15 @@
         "connect_first": "This host is not connected yet. Connect first or click Open in Terminal.",
         "timed_out": "Command timed out after 30s."
       }
+    },
+    "floating_approval": {
+      "title": "AI Assistant · Awaiting approval",
+      "pill_count": "AI approval ({{count}})",
+      "inspect": "Inspect",
+      "inspect_and_confirm": "Inspect & confirm",
+      "deny": "Deny",
+      "allow_once": "Allow once",
+      "truncated_hint": "Full details must be reviewed in the AI panel before approving."
     }
   }
 }

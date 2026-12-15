@@ -141,6 +141,28 @@ impl HostToolsEntity {
             .when_some(metrics, |header, metrics| {
                 self.render_monitor_header_summary(header, selected_id, metrics, render, cx)
             })
+            .when(metrics.is_none() && monitor_enabled, |header| {
+                header.when_some(
+                    self.render_tool_sampling_interval_pill(
+                        ContextSidebarTool::Monitor,
+                        selected_id,
+                        &render.tokens,
+                        &render.i18n,
+                    ),
+                    |header, pill| {
+                        header.child(
+                            div()
+                                .px_1()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .child(pill),
+                        )
+                    },
+                )
+            })
             .when(can_retry_sampling, |header| {
                 header.child(
                     div()
@@ -307,6 +329,12 @@ impl HostToolsEntity {
         let (os_label, arch_label) = info
             .map(format_compact_system_parts)
             .unwrap_or((None, None));
+        let interval_pill = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Monitor,
+            selected_id,
+            &tokens,
+            &render.i18n,
+        );
         header
             .when(os_label.is_some() || arch_label.is_some(), |header| {
                 header.child(
@@ -348,43 +376,56 @@ impl HostToolsEntity {
                         }),
                 )
             })
-            .when(has_left || metrics.ssh_rtt_ms.is_some(), |header| {
-                header.child(
-                    div()
-                        .px_1()
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_2()
-                        .text_size(px(tokens.metrics.ui_text_2xs))
-                        .child(left)
-                        .when_some(metrics.ssh_rtt_ms, |row, ms| {
-                            row.child(
+            .when(
+                has_left || metrics.ssh_rtt_ms.is_some() || interval_pill.is_some(),
+                |header| {
+                    header.child(
+                        div()
+                            .px_1()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .text_size(px(tokens.metrics.ui_text_2xs))
+                            .child(left)
+                            .child(
                                 div()
                                     .flex_none()
                                     .flex()
                                     .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .text_color(rgb(theme.text_muted))
-                                            .child(render.i18n.t("profiler.panel.rtt")),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(render.mono_font_family.clone())
-                                            .text_color(usage_value_color(
-                                                rtt_level(Some(ms)),
-                                                &theme,
-                                            ))
-                                            .child(format!("{ms} ms")),
-                                    ),
-                            )
-                        }),
-                )
-            })
+                                    .gap_2()
+                                    .when_some(metrics.ssh_rtt_ms, |row, ms| {
+                                        row.child(
+                                            div()
+                                                .flex_none()
+                                                .flex()
+                                                .items_center()
+                                                .gap_1()
+                                                .child(
+                                                    div()
+                                                        .text_color(rgb(theme.text_muted))
+                                                        .child(render.i18n.t("profiler.panel.rtt")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .font_family(
+                                                            render.mono_font_family.clone(),
+                                                        )
+                                                        .text_color(usage_value_color(
+                                                            rtt_level(Some(ms)),
+                                                            &theme,
+                                                        ))
+                                                        .child(format!("{ms} ms")),
+                                                ),
+                                        )
+                                    })
+                                    .children(interval_pill),
+                            ),
+                    )
+                },
+            )
     }
 
     fn render_retry_sampling_button(

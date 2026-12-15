@@ -1275,6 +1275,13 @@ impl TerminalSessionBackend for SshPtySession {
         self.shared.core.lock().snapshot_incremental(previous)
     }
 
+    fn capture_logical_viewport(
+        &self,
+        request: crate::LogicalViewportRequest,
+    ) -> Option<crate::LogicalViewport> {
+        self.shared.core.lock().capture_logical_viewport(request)
+    }
+
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,
