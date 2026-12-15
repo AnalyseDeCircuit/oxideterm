@@ -1014,11 +1014,11 @@ impl WorkspaceApp {
         let main_window_tabs = make_strip(false);
         let right_window_tabs = make_strip(true);
         let mut workspace = Self {
+            chrome_menu: None,
             focus_handle,
             main_window_tabs,
             right_window_tabs,
             group_resize: None,
-            chrome_menu: None,
             tab_context_menu: None,
             tab_rename_dialog: None,
             detached_tab_return_drag: None,

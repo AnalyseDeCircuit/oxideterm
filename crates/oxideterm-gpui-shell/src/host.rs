@@ -21,6 +21,7 @@ pub trait ShellHost: Sized + 'static {
 }
 
 pub struct ShellEnvironment {
+    pub swap_sidebars: bool,
     pub tokens: ThemeTokens,
     pub i18n: I18n,
     pub zen_mode: bool,

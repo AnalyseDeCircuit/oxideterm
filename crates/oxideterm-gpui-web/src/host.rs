@@ -995,6 +995,7 @@ impl Workspace {
         let zen = settings.sidebar_ui.zen_mode;
         let tabbar_visible = !zen || settings.appearance.zen_mode_keep_tabbar;
         let env = ShellEnvironment {
+            swap_sidebars: false,
             tokens: t,
             i18n: self.i18n.clone(),
             zen_mode: zen,

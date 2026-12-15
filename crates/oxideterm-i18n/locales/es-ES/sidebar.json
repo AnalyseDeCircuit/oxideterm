@@ -35,6 +35,7 @@
       "connected_first": "Conectadas primero"
     },
     "actions": {
+      "swap_sides": "Intercambiar barras laterales",
       "enter_zen": "Entrar en modo Zen",
       "expand": "Expandir barra lateral",
       "collapse": "Contraer barra lateral",

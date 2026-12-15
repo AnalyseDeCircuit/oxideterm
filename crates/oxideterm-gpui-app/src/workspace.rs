@@ -419,8 +419,14 @@ pub(super) struct ThemeTransitionState {
     pub duration: Duration,
 }
 
+#[derive(Clone, Copy)]
+enum ChromeMenuAction {
+    NewTerminalInGroup,
+    SwapSidebars,
+}
+
 pub(crate) struct WorkspaceApp {
-    chrome_menu: Option<Point<Pixels>>,
+    chrome_menu: Option<(ChromeMenuAction, Point<Pixels>)>,
     focus_handle: FocusHandle,
     main_window_tabs: Entity<MeasuredTabStrip>,
     right_window_tabs: Entity<MeasuredTabStrip>,

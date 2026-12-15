@@ -7,13 +7,14 @@ impl Focusable for WorkspaceApp {
 }
 
 impl WorkspaceApp {
-    pub(in crate::workspace) fn chrome_menu_listener(
+    fn chrome_menu_listener_for(
+        action: ChromeMenuAction,
         cx: &Context<Self>,
     ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
             if !this.onboarding_disclaimer_locked() {
                 this.dismiss_workspace_context_menus(cx);
-                this.chrome_menu = Some(event.position);
+                this.chrome_menu = Some((action, event.position));
                 window.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
@@ -21,19 +22,53 @@ impl WorkspaceApp {
         })
     }
 
+    pub(in crate::workspace) fn chrome_menu_listener(
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        Self::chrome_menu_listener_for(ChromeMenuAction::NewTerminalInGroup, cx)
+    }
+
+    pub(in crate::workspace) fn sidebar_placement_menu_listener(
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        Self::chrome_menu_listener_for(ChromeMenuAction::SwapSidebars, cx)
+    }
+
+    pub(in crate::workspace) fn sidebar_placement_menu_target(
+        &self,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        div().flex_none().on_mouse_down(
+            MouseButton::Right,
+            Self::sidebar_placement_menu_listener(cx),
+        )
+    }
+
     fn run_chrome_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(position) = self.chrome_menu.take() {
-            if let Some(right) = self.strip_at(position, cx) {
-                self.new_terminal_in_group(right, window, cx);
+        if let Some((action, position)) = self.chrome_menu.take() {
+            match action {
+                ChromeMenuAction::NewTerminalInGroup => {
+                    if let Some(right) = self.strip_at(position, cx) {
+                        self.new_terminal_in_group(right, window, cx);
+                    }
+                    cx.notify();
+                }
+                ChromeMenuAction::SwapSidebars => self.swap_sidebars(cx),
             }
-            cx.notify();
         }
     }
 
     fn render_chrome_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         use oxideterm_gpui_ui::context_menu::*;
-        let position = self.chrome_menu?;
-        let (key, icon) = ("tabbar.new_terminal_in_group", "lucide/terminal.svg");
+        let (action, position) = self.chrome_menu?;
+        let (key, icon) = match action {
+            ChromeMenuAction::NewTerminalInGroup => {
+                ("tabbar.new_terminal_in_group", "lucide/terminal.svg")
+            }
+            ChromeMenuAction::SwapSidebars => {
+                ("sidebar.actions.swap_sides", "lucide/arrow-left-right.svg")
+            }
+        };
         let label = self.i18n.t(key);
         let width = oxideterm_gpui_ui::estimate_menu_width(
             &self.tokens,
@@ -243,6 +278,7 @@ impl WorkspaceApp {
 impl WorkspaceApp {
     pub(in crate::workspace) fn shell_environment(&self) -> ShellEnvironment {
         ShellEnvironment {
+            swap_sidebars: self.settings_store.settings().sidebar_ui.swap_sidebars,
             tokens: self.tokens,
             i18n: self.i18n.clone(),
             zen_mode: self.settings_store.settings().sidebar_ui.zen_mode,
@@ -1300,6 +1336,20 @@ impl WorkspaceApp {
         );
         let right_rail =
             (!zen_mode).then(|| self.render_context_activity_bar(window, &environment, cx));
+        let rail = |body| {
+            self.sidebar_placement_menu_target(cx)
+                .h_full()
+                .w(px(self.tokens.metrics.activity_bar_width))
+                .child(body)
+                .into_any_element()
+        };
+        let (left_rail, left_panel, right_panel, right_rail) = if environment.swap_sidebars {
+            (right_rail, right_panel, left_panel, left_rail)
+        } else {
+            (left_rail, left_panel, right_panel, right_rail)
+        };
+        let left_rail = left_rail.map(rail);
+        let right_rail = right_rail.map(rail);
         use super::modal_owner::DesktopPortal;
         let frame = ShellFrameSlots {
             root, environment, background: window_background_layer, title_row, left_rail, left_panel,
@@ -1598,11 +1648,7 @@ impl WorkspaceApp {
                     && self
                         .active_content_tab(cx)
                         .is_some_and(|tab| tab.kind == TabKind::RemoteDesktop);
-                let right_offset = if self.context_sidebar_visible() {
-                    self.context_sidebar_occupied_width()
-                } else {
-                    0.0
-                };
+                let right_offset = self.tabbar_right_width();
                 self.ai.floating_approval.update(cx, |overlay, cx| {
                     overlay.configure(
                         oxideterm_gpui_ai::floating_approval::FloatingApprovalFrame {

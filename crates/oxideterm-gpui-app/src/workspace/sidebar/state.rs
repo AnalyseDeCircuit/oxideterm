@@ -103,6 +103,13 @@ impl WorkspaceApp {
         self.persist_sidebar_settings_store(cx);
     }
 
+    pub(in crate::workspace) fn swap_sidebars(&mut self, cx: &mut Context<Self>) {
+        let ui = &mut self.settings_store.settings_mut().sidebar_ui;
+        ui.swap_sidebars = !ui.swap_sidebars;
+        self.persist_sidebar_settings_store(cx);
+        cx.notify();
+    }
+
     fn persist_sidebar_settings_store(&mut self, cx: &mut Context<Self>) {
         if self.settings_store.save().is_ok() {
             // Internal writes advance the Entity-owned watcher before its next tick.
@@ -240,14 +247,20 @@ impl WorkspaceApp {
     fn rail_cursor_width(&self, side: RailSide, x: Pixels, window: &Window) -> f32 {
         let viewport = f32::from(window.viewport_size().width);
         let activity = self.tokens.metrics.activity_bar_width;
+        // Rail ownership stays logical, so mirror the pointer in the original coordinate space.
+        let x = if self.settings_store.settings().sidebar_ui.swap_sidebars {
+            viewport - f32::from(x)
+        } else {
+            f32::from(x)
+        };
         match side {
             RailSide::Left => clamp_responsive_sidebar_width(
-                side.width_at(f32::from(x), viewport, activity),
+                side.width_at(x, viewport, activity),
                 viewport,
                 self.tokens.metrics.sidebar_min_width,
                 self.tokens.metrics.sidebar_max_width,
             ),
-            RailSide::Right => ai_sidebar_width_from_cursor_value(f32::from(x), viewport, activity),
+            RailSide::Right => ai_sidebar_width_from_cursor_value(x, viewport, activity),
         }
     }
 

@@ -35,6 +35,7 @@
       "connected_first": "Connected first"
     },
     "actions": {
+      "swap_sides": "Swap Sidebar Positions",
       "enter_zen": "Enter Zen mode",
       "expand": "Expand Sidebar",
       "collapse": "Collapse Sidebar",
