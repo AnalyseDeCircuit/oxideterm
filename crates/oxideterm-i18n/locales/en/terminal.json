@@ -248,6 +248,18 @@
       "ymodem_receive": "YMODEM receive",
       "zmodem_upload": "ZMODEM upload",
       "zmodem_receive": "ZMODEM receive",
+      "kermit_upload": "Kermit upload",
+      "kermit_receive": "Kermit receive",
+      "kermit_options": "Kermit options",
+      "kermit_binary": "Mode: binary",
+      "kermit_utf8": "Text: UTF-8",
+      "kermit_latin1": "Text: Latin-1",
+      "kermit_rename": "On conflict: rename",
+      "kermit_skip": "On conflict: skip",
+      "kermit_replace": "On conflict: replace",
+      "kermit_recursive": "Include subfolders",
+      "kermit_resume": "Request resume",
+      "kermit_streaming": "Stream over SSH",
       "remote_skipped": "The remote peer skipped the file (for example, it already exists)."
     },
     "serial_control": {

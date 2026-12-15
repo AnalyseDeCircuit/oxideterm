@@ -7,6 +7,10 @@ use std::time::Duration;
 use crate::error::ModemTransferError;
 
 pub trait ModemIo {
+    /// Streaming senders must notice peer cancellation without blocking for data ACKs.
+    fn peer_packet_waiting(&self) -> bool {
+        false
+    }
     fn read_byte(&mut self, timeout: Duration) -> Result<u8, ModemTransferError>;
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), ModemTransferError>;
 }

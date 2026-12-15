@@ -1429,10 +1429,10 @@ fn manual_modem_transfer_handoff_preserves_binary_data_and_wakes_writes() {
     let mut fixture = Fixture::new();
     fixture
         .terminal
-        .begin_modem_transfer(TerminalModemTransferRequest {
-            protocol: oxideterm_modem_transfer::DetectedModemProtocol::Xmodem,
-            direction: oxideterm_modem_transfer::ModemTransferDirection::Upload,
-        })
+        .begin_modem_transfer(TerminalModemTransferRequest::new(
+            oxideterm_modem_transfer::DetectedModemProtocol::Xmodem,
+            oxideterm_modem_transfer::ModemTransferDirection::Upload,
+        ))
         .unwrap();
     let mut transfer = None;
     wait_until(|| {

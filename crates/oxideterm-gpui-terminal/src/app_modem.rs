@@ -16,10 +16,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) {
         self.invalidate_drop_fallback_state();
-        let request = TerminalModemTransferRequest {
-            protocol,
-            direction,
-        };
+        let request = TerminalModemTransferRequest::new(protocol, direction);
         let result = self.terminal.lock().begin_modem_transfer(request.clone());
         match result {
             Ok(Some(transfer)) => self.handle_modem_transfer_prompt(
@@ -115,15 +112,23 @@ impl TerminalPane {
             .as_ref()
             .and_then(|operation| operation.id().map(str::to_owned));
 
+        let mut kermit = self.kermit_options.clone();
+        kermit.config.streaming &= self.session_kind == TerminalSessionKind::SshPty;
+        if let Some(serial) = &self.serial_session_config {
+            kermit.config.baud_rate = Some(serial.baud_rate);
+            kermit.config.seven_bit = serial.data_bits == 7;
+        }
+        let choose_tree = request.protocol == DetectedModemProtocol::Kermit
+            && request.profile != oxideterm_modem_transfer::ModemTransferProfile::UbootLoadb
+            && kermit.config.recursive;
         let receiver = if preselected_drop_path.is_some() {
             None
         } else {
             Some(match request.direction {
                 ModemTransferDirection::Upload => cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: request.protocol
-                        != oxideterm_modem_transfer::DetectedModemProtocol::Xmodem,
+                    files: !choose_tree,
+                    directories: choose_tree,
+                    multiple: request.allows_multiple_upload_files(),
                     prompt: Some(SharedString::from(
                         self.preferences
                             .trzsz_labels
@@ -207,6 +212,7 @@ impl TerminalPane {
                 run_modem_worker_job(
                     ModemWorkerJob {
                         auto_detected,
+                        kermit,
                         transfer,
                         request,
                         selection,

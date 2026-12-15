@@ -157,6 +157,18 @@
       "ymodem_receive": "YMODEM 受信",
       "zmodem_upload": "ZMODEM アップロード",
       "zmodem_receive": "ZMODEM 受信",
+      "kermit_upload": "Kermit アップロード",
+      "kermit_receive": "Kermit 受信",
+      "kermit_options": "Kermit オプション",
+      "kermit_binary": "モード：バイナリ",
+      "kermit_utf8": "テキスト：UTF-8",
+      "kermit_latin1": "テキスト：Latin-1",
+      "kermit_rename": "競合時：名前を変更",
+      "kermit_skip": "競合時：スキップ",
+      "kermit_replace": "競合時：上書き",
+      "kermit_recursive": "サブフォルダーを含める",
+      "kermit_resume": "転送の再開を要求",
+      "kermit_streaming": "SSH ストリーミング",
       "remote_skipped": "リモート側がこのファイルをスキップしました（同名ファイルが既に存在する場合など）。"
     },
     "serial_control": {

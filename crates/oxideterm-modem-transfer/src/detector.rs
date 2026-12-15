@@ -12,6 +12,7 @@ pub enum DetectedModemProtocol {
     XymodemNegotiation,
     Ymodem,
     Zmodem,
+    Kermit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,16 +47,14 @@ impl ModemDetector {
         let current_start = window.len();
         window.extend_from_slice(chunk);
 
-        let zmodem_start = find_zmodem_start(&window, current_start);
-        let xymodem_start = (zmodem_start.is_none())
-            .then(|| detect_xymodem_start(&window, current_start))
-            .flatten();
+        let found = find_packet_start(&window, current_start)
+            .or_else(|| detect_xymodem_start(&window, current_start));
 
         let keep = DETECTOR_TAIL_BYTES.min(window.len());
         self.tail.clear();
         self.tail.extend_from_slice(&window[window.len() - keep..]);
 
-        zmodem_start.or(xymodem_start).map(|mut start| {
+        found.map(|mut start| {
             start.offset = start.offset.saturating_sub(current_start);
             start
         })
@@ -63,30 +62,33 @@ impl ModemDetector {
 }
 
 pub(crate) fn detect_modem_start(bytes: &[u8]) -> Option<DetectedModemStart> {
-    let zmodem_start = find_zmodem_start(bytes, 0);
-    zmodem_start.or_else(|| detect_xymodem_start(bytes, 0))
+    find_packet_start(bytes, 0).or_else(|| detect_xymodem_start(bytes, 0))
 }
 
-fn find_zmodem_start(window: &[u8], current_start: usize) -> Option<DetectedModemStart> {
+fn find_packet_start(window: &[u8], current_start: usize) -> Option<DetectedModemStart> {
     // Stop at the first marker so resuming after a rejected candidate does
     // not repeatedly scan the entire packet for each encoding.
     for offset in current_start.saturating_sub(3)..window.len() {
-        let len = match &window[offset..] {
-            [ZPAD, ZPAD, ZDLE, ZHEX, ..] => 4,
-            [ZPAD, ZDLE, ZHEX | ZBIN | ZBIN32, ..] => 3,
+        let (protocol, len) = match &window[offset..] {
+            [ZPAD, ZPAD, ZDLE, ZHEX, ..] => (DetectedModemProtocol::Zmodem, 4),
+            [ZPAD, ZDLE, ZHEX | ZBIN | ZBIN32, ..] => (DetectedModemProtocol::Zmodem, 3),
+            [crate::kermit::SOH, b'#'..=b'~', b' ', b'S', ..] => (DetectedModemProtocol::Kermit, 4),
             _ => continue,
         };
         if offset + len > current_start {
-            return Some(DetectedModemStart {
-                protocol: DetectedModemProtocol::Zmodem,
-                offset,
-            });
+            return Some(DetectedModemStart { protocol, offset });
         }
     }
     None
 }
 
 fn detect_xymodem_start(window: &[u8], current_start: usize) -> Option<DetectedModemStart> {
+    // A printable Kermit LEN can itself be the X/YMODEM 'C' handshake.
+    let window = match window {
+        [prefix @ .., crate::kermit::SOH, WANT_CRC]
+        | [prefix @ .., crate::kermit::SOH, WANT_CRC, b' '] => prefix,
+        _ => window,
+    };
     // X/YMODEM data blocks are too small to identify safely without a prior
     // negotiation or explicit user action; serial boot noise can contain the
     // same SOH/STX + complement shape by chance.
@@ -122,6 +124,22 @@ fn find_pattern_crossing_current_chunk(
 mod tests {
     use super::*;
     use crate::xymodem::{SOH, STX};
+
+    #[test]
+    fn kermit_marker_crosses_chunks_without_replaying_old_candidates() {
+        let mut detector = ModemDetector::new();
+        assert_eq!(detector.scan_first(b"noise\x01) "), None);
+        assert_eq!(
+            detector.scan_first(b"S~% @-#R\rC"),
+            Some(DetectedModemStart {
+                protocol: DetectedModemProtocol::Kermit,
+                offset: 0,
+            })
+        );
+        assert_eq!(detector.scan_first(b"\x01  S"), None);
+        assert_eq!(detector.scan_first(b"\x01C"), None);
+        assert_eq!(detector.scan(b" S"), vec![DetectedModemProtocol::Kermit]);
+    }
 
     #[test]
     fn detects_zmodem_header_across_chunks() {

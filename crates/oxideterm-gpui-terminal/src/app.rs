@@ -710,6 +710,7 @@ pub struct TerminalPane {
     modem_prompt_active: bool,
     modem_connection_lost: bool,
     modem_transfer_generation: u64,
+    kermit_options: crate::modem_worker::KermitOptions,
     modem_progress: Option<ModemProgressState>,
     modem_transfer: Option<oxideterm_modem_transfer::ModemTransfer>,
     modem_worker: Option<std::thread::JoinHandle<()>>,
@@ -725,6 +726,7 @@ pub(crate) struct TerminalContextMenu {
     pub x: f32,
     pub y: f32,
     pub serial_transfer_menu: bool,
+    pub kermit_menu: bool,
     pub trigger: Option<trigger_interaction::TriggerMenu>,
     pub link: Option<TerminalLinkRange>,
     pub target: TerminalPoint,
@@ -1674,6 +1676,7 @@ impl TerminalPane {
             modem_prompt_active: false,
             modem_connection_lost: false,
             modem_transfer_generation: 0,
+            kermit_options: Default::default(),
             modem_progress: None,
             modem_transfer: None,
             modem_worker: None,
@@ -8271,10 +8274,10 @@ mod tests {
             // Wrong direction discards pending intent and returns None.
             assert_eq!(
                 pane.consume_pending_drop_upload_for_modem(
-                    &oxideterm_terminal::TerminalModemTransferRequest {
-                        protocol: oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
-                        direction: oxideterm_modem_transfer::ModemTransferDirection::Download,
-                    },
+                    &oxideterm_terminal::TerminalModemTransferRequest::new(
+                        oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
+                        oxideterm_modem_transfer::ModemTransferDirection::Download,
+                    ),
                     oxideterm_audit::AuditSource::System,
                 ),
                 None
@@ -8293,19 +8296,19 @@ mod tests {
             let prompt = pane.drop_fallback_prompt.clone().unwrap();
             pane.resolve_drop_fallback_prompt(&prompt, true, cx);
             let matched = pane.consume_pending_drop_upload_for_modem(
-                &oxideterm_terminal::TerminalModemTransferRequest {
-                    protocol: oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
-                    direction: oxideterm_modem_transfer::ModemTransferDirection::Upload,
-                },
+                &oxideterm_terminal::TerminalModemTransferRequest::new(
+                    oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
+                    oxideterm_modem_transfer::ModemTransferDirection::Upload,
+                ),
                 oxideterm_audit::AuditSource::System,
             );
             assert_eq!(matched, Some(file_a.clone()));
             assert_eq!(
                 pane.consume_pending_drop_upload_for_modem(
-                    &oxideterm_terminal::TerminalModemTransferRequest {
-                        protocol: oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
-                        direction: oxideterm_modem_transfer::ModemTransferDirection::Upload,
-                    },
+                    &oxideterm_terminal::TerminalModemTransferRequest::new(
+                        oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
+                        oxideterm_modem_transfer::ModemTransferDirection::Upload,
+                    ),
                     oxideterm_audit::AuditSource::System,
                 ),
                 None
@@ -8360,10 +8363,10 @@ mod tests {
         pane.update(cx, |pane, cx| {
             pane.test_accepts_input = true;
             pane.handle_modem_transfer_prompt(
-                oxideterm_terminal::TerminalModemTransferRequest {
-                    protocol: oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
-                    direction: oxideterm_modem_transfer::ModemTransferDirection::Upload,
-                },
+                oxideterm_terminal::TerminalModemTransferRequest::new(
+                    oxideterm_modem_transfer::DetectedModemProtocol::Zmodem,
+                    oxideterm_modem_transfer::ModemTransferDirection::Upload,
+                ),
                 transfer.clone(),
                 oxideterm_audit::AuditSource::System,
                 cx,

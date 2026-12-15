@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::detector::{DetectedModemProtocol, detect_modem_start};
+use crate::kermit::{KERMIT_CANCEL_BYTES, KERMIT_UBOOT_CANCEL_BYTES};
 use crate::stream::{ModemTransfer, ModemWakeCallback};
 use crate::zmodem::ZFrameType;
 use crate::zmodem_transfer::parse_zmodem_header_prefix_with_len;
@@ -17,6 +18,7 @@ const ZDLE_PREFIX_IDLE_TIMEOUT: Duration = Duration::from_millis(250);
 const PENDING_HEADER_IDLE_TIMEOUT: Duration = Duration::from_millis(500);
 const PENDING_HEADER_LIMIT: usize = 128;
 const XYMODEM_CANCEL_BYTES: &[u8] = &[crate::xymodem::CAN; 8];
+const LOADB_BANNER: &[u8] = b"## Ready for binary (kermit) download";
 const ZMODEM_CANCEL_BYTES: &[u8] = &[
     crate::zmodem::ZDLE,
     crate::zmodem::ZDLE,
@@ -42,10 +44,44 @@ pub enum ModemTransferDirection {
     Download,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ModemTransferProfile {
+    #[default]
+    Standard,
+    UbootLoadb,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ModemTransferRequest {
     pub protocol: DetectedModemProtocol,
     pub direction: ModemTransferDirection,
+    pub profile: ModemTransferProfile,
+}
+
+impl ModemTransferRequest {
+    pub fn new(protocol: DetectedModemProtocol, direction: ModemTransferDirection) -> Self {
+        Self {
+            protocol,
+            direction,
+            profile: ModemTransferProfile::Standard,
+        }
+    }
+
+    pub fn uboot_loadb() -> Self {
+        Self {
+            protocol: DetectedModemProtocol::Kermit,
+            direction: ModemTransferDirection::Upload,
+            profile: ModemTransferProfile::UbootLoadb,
+        }
+    }
+
+    pub fn allows_multiple_upload_files(&self) -> bool {
+        match self.protocol {
+            DetectedModemProtocol::Xmodem => false,
+            DetectedModemProtocol::Kermit => self.profile != ModemTransferProfile::UbootLoadb,
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,6 +94,7 @@ pub enum ModemConsumerEvent {
 }
 
 pub struct ModemConsumer {
+    final_ack: Option<Box<crate::stream::FinalAck>>,
     plain_tail: Vec<u8>,
     detection_tail: Vec<u8>,
     recent_detection_tail: Vec<u8>,
@@ -247,6 +284,7 @@ impl Default for ModemConsumer {
 impl ModemConsumer {
     pub fn new() -> Self {
         Self {
+            final_ack: None,
             plain_tail: Vec::new(),
             detection_tail: Vec::new(),
             recent_detection_tail: Vec::new(),
@@ -289,12 +327,27 @@ impl ModemConsumer {
     pub fn finish_transfer(&mut self) -> Vec<u8> {
         // A successful protocol may share its final transport packet with the
         // next shell prompt. Return those unconsumed bytes to the terminal.
-        let trailing_output = self
+        let mut replay = self
+            .transfer_input
+            .as_ref()
+            .and_then(ModemTransfer::take_final_ack);
+        let mut trailing_output = self
             .transfer_input
             .as_ref()
             .map(ModemTransfer::drain_remote_output)
             .unwrap_or_default();
         self.detach();
+        if let Some(state) = &mut replay
+            && trailing_output.len() < state.frame.len()
+            && state.frame.starts_with(&trailing_output)
+        {
+            // The parser can inherit a split retransmission at the detach boundary.
+            state.matched = trailing_output.len();
+            trailing_output.clear();
+        }
+        if trailing_output.is_empty() {
+            self.final_ack = replay;
+        }
         trailing_output
     }
 
@@ -329,7 +382,36 @@ impl ModemConsumer {
 
     fn process_server_output_at(&mut self, bytes: &[u8], now: Instant) -> Vec<ModemConsumerEvent> {
         let mut events = self.flush_expired_plain_output_at(now);
-        events.extend(self.process_server_output_inner(bytes, now));
+        let mut rest = bytes;
+        // Hold only an exact prefix of the just-acknowledged B packet. A shell
+        // prompt or the next transfer permanently hands ownership back.
+        if let Some(mut state) = self.final_ack.take() {
+            while let Some((&byte, tail)) = rest.split_first() {
+                if std::mem::take(&mut state.terminator) && byte == crate::kermit::CR {
+                    rest = tail;
+                    continue;
+                }
+                if state.frame[state.matched] != byte {
+                    if state.matched > 0 {
+                        events.push(ModemConsumerEvent::WriteTerminal(
+                            state.frame[..state.matched].to_vec(),
+                        ));
+                    }
+                    break;
+                }
+                rest = tail;
+                state.matched += 1;
+                if state.matched == state.frame.len() {
+                    events.push(ModemConsumerEvent::SendServer(state.ack.clone()));
+                    state.matched = 0;
+                    state.terminator = true;
+                }
+            }
+            if rest.is_empty() {
+                self.final_ack = Some(state);
+            }
+        }
+        events.extend(self.process_server_output_inner(rest, now));
         events
     }
 
@@ -376,7 +458,7 @@ impl ModemConsumer {
         if unbuffered && (ordinary_output || !contains_modem_candidate(masked_bytes.as_ref())) {
             self.remember_plain_output(masked_bytes.as_ref());
             let mut events = vec![ModemConsumerEvent::WriteTerminal(bytes.to_vec())];
-            if let Some(request) = self.xymodem_download_request() {
+            if let Some(request) = self.plain_transfer_request() {
                 self.start_transfer(&[], request.clone());
                 events.push(ModemConsumerEvent::TransferStarted(request));
             }
@@ -420,12 +502,6 @@ impl ModemConsumer {
                     };
                     self.plain_tail_deadline = Some(now + timeout);
                 }
-                if unseen > cursor.max(displayed)
-                    && let Some(request) = self.xymodem_download_request()
-                {
-                    self.start_transfer(&[], request.clone());
-                    events.push(ModemConsumerEvent::TransferStarted(request));
-                }
                 break;
             };
             let offset = cursor + start.offset;
@@ -437,25 +513,37 @@ impl ModemConsumer {
                 offset,
             );
             let candidate = &scan[offset..];
-            let request = if start.protocol == DetectedModemProtocol::Zmodem {
+            let request = if matches!(
+                start.protocol,
+                DetectedModemProtocol::Zmodem | DetectedModemProtocol::Kermit
+            ) {
                 let probe = &candidate[..candidate.len().min(PENDING_HEADER_LIMIT)];
-                match parse_zmodem_header_prefix_with_len(probe) {
-                    Ok(Some((header, consumed))) => {
-                        let direction = match header.frame_type {
-                            ZFrameType::ZrInit => ModemTransferDirection::Upload,
-                            ZFrameType::ZrqInit | ZFrameType::ZFile => {
-                                ModemTransferDirection::Download
-                            }
-                            _ => {
-                                // Stale frames end at their wire boundary, not at the end of the packet.
-                                cursor = offset + consumed;
-                                continue;
-                            }
-                        };
-                        ModemTransferRequest {
-                            protocol: start.protocol,
-                            direction,
-                        }
+                let parsed = if start.protocol == DetectedModemProtocol::Kermit {
+                    crate::kermit::packet::try_parse_send_init_prefix(probe).map(|packet| {
+                        packet.map(|(_, n)| (Some(ModemTransferDirection::Download), n))
+                    })
+                } else {
+                    parse_zmodem_header_prefix_with_len(probe).map(|packet| {
+                        packet.map(|(header, n)| {
+                            let direction = match header.frame_type {
+                                ZFrameType::ZrInit => Some(ModemTransferDirection::Upload),
+                                ZFrameType::ZrqInit | ZFrameType::ZFile => {
+                                    Some(ModemTransferDirection::Download)
+                                }
+                                _ => None,
+                            };
+                            (direction, n)
+                        })
+                    })
+                };
+                match parsed {
+                    Ok(Some((Some(direction), _))) => {
+                        ModemTransferRequest::new(start.protocol, direction)
+                    }
+                    Ok(Some((None, consumed))) => {
+                        // Stale frames end at their wire boundary, not at the end of the packet.
+                        cursor = offset + consumed;
+                        continue;
                     }
                     Ok(None) if candidate.len() < PENDING_HEADER_LIMIT => {
                         let unseen = offset.max(displayed);
@@ -483,10 +571,7 @@ impl ModemConsumer {
                 }
             } else if let Some(protocol) = xymodem_negotiation_protocol_hint(self.command_history())
             {
-                ModemTransferRequest {
-                    protocol,
-                    direction: ModemTransferDirection::Upload,
-                }
+                ModemTransferRequest::new(protocol, ModemTransferDirection::Upload)
             } else {
                 let split = scan.len() - possible_modem_prefix_suffix_len(&detection[offset..]);
                 self.emit_plain(&mut events, &scan, &detection, offset.max(displayed), split);
@@ -496,6 +581,14 @@ impl ModemConsumer {
             self.start_transfer(candidate, request.clone());
             events.push(ModemConsumerEvent::TransferStarted(request));
             break;
+        }
+        if self.transfer_input.is_none()
+            && self.pending.is_none()
+            && !events.is_empty()
+            && let Some(request) = self.plain_transfer_request()
+        {
+            self.start_transfer(&[], request.clone());
+            events.push(ModemConsumerEvent::TransferStarted(request));
         }
         events
     }
@@ -523,6 +616,7 @@ impl ModemConsumer {
             .as_ref()
             .map(|p| p.deadline)
             .or(self.plain_tail_deadline)
+            .or_else(|| self.final_ack.as_ref().map(|a| a.expires))
     }
 
     pub fn pending_plain_output_delay(&self) -> Option<Duration> {
@@ -535,6 +629,13 @@ impl ModemConsumer {
     }
 
     pub fn flush_pending_plain_output(&mut self) -> Vec<ModemConsumerEvent> {
+        if let Some(state) = self.final_ack.take()
+            && state.matched > 0
+        {
+            return vec![ModemConsumerEvent::WriteTerminal(
+                state.frame[..state.matched].to_vec(),
+            )];
+        }
         self.recent_detection_tail.clear();
         self.release_plain_output()
     }
@@ -559,7 +660,7 @@ impl ModemConsumer {
         if self.output_deadline().is_none_or(|deadline| now < deadline) {
             return Vec::new();
         }
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.final_ack.is_some() {
             return self.flush_pending_plain_output();
         }
         // The longest incomplete marker is two pads and one ZDLE.
@@ -573,7 +674,12 @@ impl ModemConsumer {
         initial_bytes: &[u8],
         request: ModemTransferRequest,
     ) -> ModemTransfer {
+        self.final_ack = None;
         let cancellation_bytes = match request.protocol {
+            DetectedModemProtocol::Kermit => match request.profile {
+                ModemTransferProfile::Standard => KERMIT_CANCEL_BYTES,
+                ModemTransferProfile::UbootLoadb => KERMIT_UBOOT_CANCEL_BYTES,
+            },
             DetectedModemProtocol::Zmodem => ZMODEM_CANCEL_BYTES,
             DetectedModemProtocol::Xmodem
             | DetectedModemProtocol::XymodemNegotiation
@@ -626,18 +732,25 @@ impl ModemConsumer {
         self.plain_history.extend_from_slice(bytes);
     }
 
-    fn xymodem_download_request(&self) -> Option<ModemTransferRequest> {
-        // PTYs echo characters while the user is still typing. Wait for the
-        // command line terminator so entering "sx" cannot open a prompt early.
+    fn plain_transfer_request(&self) -> Option<ModemTransferRequest> {
+        // PTYs echo characters while the user is still typing, and bootloaders
+        // may stream a banner across chunks. Wait for the line terminator so
+        // the full line reaches the terminal before starting a transfer.
         if !self.plain_history.ends_with(b"\r") && !self.plain_history.ends_with(b"\n") {
             return None;
         }
+        if self.plain_history.contains(&b'#')
+            && self
+                .plain_history
+                .windows(LOADB_BANNER.len())
+                .any(|w| w == LOADB_BANNER)
+        {
+            return Some(ModemTransferRequest::uboot_loadb());
+        }
         let text = String::from_utf8_lossy(self.command_history());
         let (protocol, direction) = xymodem_command_hint(text.lines().next_back()?)?;
-        (direction == ModemTransferDirection::Download).then_some(ModemTransferRequest {
-            protocol,
-            direction,
-        })
+        (direction == ModemTransferDirection::Download)
+            .then_some(ModemTransferRequest::new(protocol, direction))
     }
 
     fn command_history(&self) -> &[u8] {
@@ -718,6 +831,11 @@ fn is_shell_prompt_token(token: &str) -> bool {
 }
 
 fn possible_modem_prefix_suffix_len(bytes: &[u8]) -> usize {
+    match bytes {
+        [.., crate::kermit::SOH, b'#'..=b'~', b' '] => return 3,
+        [.., crate::kermit::SOH, b'#'..=b'~'] => return 2,
+        _ => {}
+    }
     const PREFIXES: [&[u8]; 6] = [
         &[crate::zmodem::ZPAD],
         &[crate::zmodem::ZPAD, crate::zmodem::ZPAD],
@@ -762,10 +880,124 @@ mod tests {
     const SZ_HEADER: &[u8] = b"**\x18B00000000000000\r\n\x11";
 
     fn started(direction: ModemTransferDirection) -> ModemConsumerEvent {
-        ModemConsumerEvent::TransferStarted(ModemTransferRequest {
-            protocol: DetectedModemProtocol::Zmodem,
+        ModemConsumerEvent::TransferStarted(ModemTransferRequest::new(
+            DetectedModemProtocol::Zmodem,
             direction,
+        ))
+    }
+
+    #[test]
+    fn kermit_replays_lost_final_ack_after_peer_timeout_without_owning_shell_output() {
+        let mut consumer = ModemConsumer::new();
+        consumer.process_server_output(b"\x01) S~% @-#R\r\x01#!B(\r");
+        let mut io = consumer.take_active_transfer().unwrap();
+        let config = crate::kermit::KermitConfig::default();
+        let files = crate::kermit::receive_kermit(&mut io, &config, |_| {
+            Ok(crate::kermit::KermitReceiveTarget::Write(std::io::sink()))
         })
+        .unwrap();
+        assert!(files.is_empty());
+        assert_eq!(consumer.finish_transfer(), b"");
+        let retry = Instant::now() + config.timeout;
+        assert!(
+            consumer
+                .process_server_output_at(b"\x01#", retry)
+                .is_empty()
+        );
+        assert_eq!(
+            consumer.process_server_output_at(b"!B(\r$ ", retry),
+            [
+                ModemConsumerEvent::SendServer(b"\x01#!Y?\r".to_vec()),
+                ModemConsumerEvent::WriteTerminal(b"$ ".to_vec()),
+            ]
+        );
+    }
+
+    #[test]
+    fn split_kermit_init_requires_a_valid_check_and_queues_the_original_frame() {
+        let mut consumer = ModemConsumer::new();
+        let bad = b"noise\x01) S~% @-#Q\r";
+        assert_eq!(
+            consumer.process_server_output(bad),
+            vec![ModemConsumerEvent::WriteTerminal(bad.to_vec())]
+        );
+        let init = b"\x01) S~% @-#R\r";
+        let now = Instant::now();
+        for byte in &init[..10] {
+            assert_eq!(consumer.process_server_output_at(&[*byte], now), vec![]);
+        }
+        assert_eq!(
+            consumer.process_server_output_at(&init[10..], now),
+            vec![ModemConsumerEvent::TransferStarted(ModemTransferRequest {
+                protocol: DetectedModemProtocol::Kermit,
+                direction: ModemTransferDirection::Download,
+                profile: ModemTransferProfile::Standard,
+            })]
+        );
+        assert_eq!(consumer.finish_transfer(), init);
+    }
+
+    #[test]
+    fn loadb_banner_starts_single_file_upload_and_interrupt_sends_ctrl_c() {
+        let mut consumer = ModemConsumer::new();
+        let first = b"kermit manual\r\n## Ready for binary (ker";
+        assert_eq!(
+            consumer.process_server_output(first),
+            vec![ModemConsumerEvent::WriteTerminal(first.to_vec())]
+        );
+        let rest = b"mit) download to 0x80000000 at 115200 bps...\r\n";
+        let events = consumer.process_server_output(rest);
+        assert_eq!(
+            events,
+            vec![
+                ModemConsumerEvent::WriteTerminal(rest.to_vec()),
+                ModemConsumerEvent::TransferStarted(ModemTransferRequest {
+                    protocol: DetectedModemProtocol::Kermit,
+                    direction: ModemTransferDirection::Upload,
+                    profile: ModemTransferProfile::UbootLoadb,
+                }),
+            ]
+        );
+        let ModemConsumerEvent::TransferStarted(request) = &events[1] else {
+            unreachable!()
+        };
+        assert!(!request.allows_multiple_upload_files());
+        let transfer = consumer.take_active_transfer().unwrap();
+        assert!(transfer.drain_remote_output().is_empty());
+        assert_eq!(
+            consumer.process_server_output(b"more"),
+            vec![ModemConsumerEvent::TransferDataQueued]
+        );
+        consumer.interrupt_transfer();
+        assert_eq!(transfer.take_server_write().unwrap(), b"\x03\x03\x03");
+        consumer.finish_transfer();
+        assert_eq!(
+            consumer.process_server_output(b"done"),
+            vec![ModemConsumerEvent::WriteTerminal(b"done".to_vec())]
+        );
+    }
+
+    #[test]
+    fn standard_kermit_allows_batch_upload_and_stops_with_error_packet() {
+        use crate::kermit::{KermitCheckType, KermitPacketType, packet};
+        let request = ModemTransferRequest::new(
+            DetectedModemProtocol::Kermit,
+            ModemTransferDirection::Upload,
+        );
+        assert_eq!(request.profile, ModemTransferProfile::Standard);
+        assert!(request.allows_multiple_upload_files());
+        let transfer = ModemConsumer::new().start_manual_transfer(request).unwrap();
+        transfer.stop();
+        let wire = transfer.take_server_write().unwrap();
+        assert_eq!(wire, KERMIT_CANCEL_BYTES);
+        assert_eq!(
+            packet::decode_packet(&wire, KermitCheckType::Type1),
+            Ok(packet::KermitPacket {
+                seq: 0,
+                packet_type: KermitPacketType::Error,
+                data: b"Cancelled".to_vec(),
+            })
+        );
     }
 
     #[test]
@@ -931,7 +1163,8 @@ mod tests {
                 ModemConsumerEvent::WriteTerminal(_),
                 ModemConsumerEvent::TransferStarted(ModemTransferRequest {
                     protocol: DetectedModemProtocol::Zmodem,
-                    direction: ModemTransferDirection::Download
+                    direction: ModemTransferDirection::Download,
+                    profile: ModemTransferProfile::Standard,
                 })
             ]
         ));
@@ -1012,7 +1245,8 @@ mod tests {
             event,
             ModemConsumerEvent::TransferStarted(ModemTransferRequest {
                 protocol: DetectedModemProtocol::Zmodem,
-                direction: ModemTransferDirection::Download
+                direction: ModemTransferDirection::Download,
+                profile: ModemTransferProfile::Standard,
             })
         )));
     }
@@ -1035,7 +1269,8 @@ mod tests {
             event,
             ModemConsumerEvent::TransferStarted(ModemTransferRequest {
                 protocol: DetectedModemProtocol::Zmodem,
-                direction: ModemTransferDirection::Download
+                direction: ModemTransferDirection::Download,
+                profile: ModemTransferProfile::Standard,
             })
         )));
     }
@@ -1115,6 +1350,7 @@ mod tests {
                 Some(ModemConsumerEvent::TransferStarted(request))
                     if request.protocol == protocol
                         && request.direction == direction
+                        && request.allows_multiple_upload_files() == (protocol != DetectedModemProtocol::Xmodem)
             ));
         }
     }
@@ -1135,7 +1371,8 @@ mod tests {
             submitted_events.last(),
             Some(ModemConsumerEvent::TransferStarted(ModemTransferRequest {
                 protocol: DetectedModemProtocol::Xmodem,
-                direction: ModemTransferDirection::Download
+                direction: ModemTransferDirection::Download,
+                profile: ModemTransferProfile::Standard,
             }))
         ));
     }
@@ -1255,10 +1492,7 @@ mod tests {
                         .collect::<Vec<_>>();
                     assert_eq!(
                         requests,
-                        vec![ModemTransferRequest {
-                            protocol,
-                            direction
-                        }],
+                        vec![ModemTransferRequest::new(protocol, direction)],
                         "split {split}"
                     );
                 }
@@ -1311,10 +1545,10 @@ mod tests {
     fn interrupt_keeps_protocol_cancellation_available_to_the_transport() {
         let mut consumer = ModemConsumer::new();
         let transfer = consumer
-            .start_manual_transfer(ModemTransferRequest {
-                protocol: DetectedModemProtocol::Zmodem,
-                direction: ModemTransferDirection::Upload,
-            })
+            .start_manual_transfer(ModemTransferRequest::new(
+                DetectedModemProtocol::Zmodem,
+                ModemTransferDirection::Upload,
+            ))
             .expect("manual transfer");
         let mut producer = transfer;
         producer.write_all(b"stale-frame").unwrap();
