@@ -7,43 +7,53 @@
 
 ## 2.5.3
 
-OxideTerm 2.5.3 带来隐私优先的 AI 智能导入与多款主流客户端批量迁移、主机列表隐私模式、动态发现目标列表本地副本、专属 `.oxide` 加密包图标与双击导入、可选内置交互式 SFTP 控制台、终端跨行链接识别与拖放 `rz`/`trz` 回退、全界面可选毛玻璃、设置页视觉规范统一与分类层级精简、主机工具统一容器采样，以及终端紧凑历史/GPU 渲染、启动延迟初始化与 Longbridge GPUI 0.3.16 升级。
+OxideTerm 2.5.3 带来隐私优先的 AI 智能导入与双模式外部 AI 导入、SSH 密钥生成与一键公钥部署、4 层 AI 模型上下文窗口自动发现、主机列表隐私模式，以及终端紧凑存储与 Longbridge GPUI 0.3.16 升级，并同步修复了 ProxyJump 重复节点、传统加密 PEM 解密、更新默认代理与报错溢出等问题。
 
-#### 🔗 连接管理、批量迁移与隐私保护
+#### 🔗 连接管理、批量迁移与密钥工具
 
-- **AI 智能导入与多客户端批量导入**：新增隐私优先的 **AI 智能导入**（支持本地 Fast Path、脱敏字段骨架与本机声明式解密/映射执行，凭据不离开本机，并支持联网查格式文档与附加本地说明文档），同时原生支持从 **Tabby、WinSCP、PuTTY、SuperPuTTY、Remote Desktop Manager (JSON)、Royal TS、mRemoteNG、FileZilla、Cyberduck、Transmit、ZOC、CSV** 导入连接，升级 Xshell 整目录树与 RDP 连带导入，并支持直接打开 `.xsh` / `.xrdp` 会话文件与 `jms://` 链接。
-- **主机列表隐私模式（Privacy Mode）**：新增纯展示层、重启自动关闭的运行时隐私模式开关（左侧「活动会话 / 连接管理器」标题栏眼睛图标、连接管理器工具栏、命令面板及默认快捷键 `Cmd+Shift+H` / `Ctrl+Shift+H`），一键掩码连接管理器、活动会话（含跳板链路与 Tooltip）、标签栏与窗口标题、欢迎页最近连接、命令面板、终端目标芯片、SFTP 远端标题与端口转发地址中的 IP/域名/账号，同时智能保留语义别名方便投屏演示。
+- **AI 智能导入与多客户端批量导入**：新增隐私优先的 **AI 智能导入**（本地 Fast Path、脱敏字段骨架与本机声明式解密/映射，凭据不离开本机；本地解密配方现已覆盖 XChaCha20-Poly1305、Argon2i/d、AES-192/ECB、EVP_BytesToKey、派生 IV 及字段级密码解密，并支持联网查格式文档与附加本地说明文档），原生新增 **Tabby、WinSCP、PuTTY、SuperPuTTY、Remote Desktop Manager (JSON)、Royal TS、mRemoteNG、FileZilla、Cyberduck、Transmit、ZOC、CSV** 导入器，升级 Xshell 整目录树与 RDP 连带导入，支持直接打开 `.xsh` / `.xrdp` 会话文件与 `jms://` 链接。
+- **外部 AI 导入重设计与多协议 JSON 规范**：为无需内置 AI 服务商的外部导入新增 **JSON 转换** 与 **单文件 Python 3 本地转换脚本** 双模式本地化提示词、包含全部 6 种协议（`ssh` / `sftp` / `ftp` / `ftps` / `rdp` / `vnc`）及 `proxy_chain` / `auth_type` / `password` 的多协议示例与在线 Schema/解析器源码参考链接；后端解析器新增严格 JSON 边界扫描、常见字段别名容错、逐条脱敏错误提示、密码跳过提醒，并在外部 AI 面板新增「选择 JSON 文件」入口。
+- **SSH 密钥生成与一键公钥部署（图形化 `ssh-copy-id`）**：支持在设置页本机生成 Ed25519 / RSA / ECDSA OpenSSH 密钥对并纳管，同时支持在侧边栏、连接管理器、仪表盘拓扑画布与命令面板一键将受管公钥部署至活跃 SSH 主机——POSIX 远端按 `0700`/`0600` 权限原子写入并自动去重，Windows OpenSSH 远端写入用户 `.ssh\authorized_keys` 并提示管理员账户注意事项（[#842](https://github.com/AnalyseDeCircuit/oxideterm/issues/842)）。
+- **修复 SSH ProxyJump 重复节点与跳板机名称丢失**：通过 `proxy_chain` 打开已保存的跳板连接时优先复用匹配路由、持久化跳板来源连接 ID 以保留跳板机名称，并在重启恢复会话树时清理已确认重复的失效路由，同时完整保留仍在被终端、SFTP、转发或子节点使用的共享连接（[#791](https://github.com/AnalyseDeCircuit/oxideterm/issues/791)）。
+- **传统加密 PEM 私钥只读解密与报错分类修复**：在底层 `russh` 补齐传统加密 PEM 私钥（`Proc-Type: 4,ENCRYPTED` + `DES-EDE3-CBC`、`AES-192-CBC`、`AES-256-CBC`，遵循 OpenSSL `EVP_BytesToKey(MD5)`，派生密钥与明文缓冲全程零化且不提供 3DES 导出）的只读解密支持，并修正私钥解码错误分类，避免不支持的加密算法或格式再被误报为 `Invalid SSH key passphrase`（[#949](https://github.com/AnalyseDeCircuit/oxideterm/issues/949)）。
+- **主机列表隐私模式（Privacy Mode）**：新增纯展示层、重启自动关闭的运行时隐私模式开关（侧边栏/会话管理器右键菜单、连接管理器工具栏、命令面板及默认快捷键 `Cmd+Shift+H` / `Ctrl+Shift+H`），一键掩码连接管理器、活动会话（含跳板链路与 Tooltip）、标签栏与窗口标题、欢迎页最近连接、命令面板、终端目标芯片、SFTP 远端标题与端口转发地址中的 IP/域名/账号，同时保留可读自定义别名。
 - **动态发现目标列表本地副本（可选开启）**：新增 opt-in 设置，支持按发现源保存最近一次完整目标列表的本地副本并在重启后即时恢复；当发现源停用、配置变更或访问权限被撤销时自动清理持久化副本，并落实跨重启撤销代次隔离、私有文件权限与串行持久化写入（PR [#945](https://github.com/AnalyseDeCircuit/oxideterm/pull/945)）。
 - **连接分组一键全部连接与默认展开选项**：主机分组右键与卡片菜单新增「连接分组」，可一键批量打开分组下所有可连接成员（PR [#914](https://github.com/AnalyseDeCircuit/oxideterm/pull/914)）；新增「主机列表默认展开分组」设置项以统一控制分组初始折叠状态（PR [#936](https://github.com/AnalyseDeCircuit/oxideterm/pull/936)）。
-- **连接管理器多选批量操作与紧凑协议徽章**：在连接管理器标签页与侧边栏新增多选模式与批量操作（批量移动/删除等）；为连接管理器与活动会话行新增紧凑型协议徽章（SSH / SFTP / RDP 等）并提供统一显隐开关；补齐 32 枚经过授权核验的操作系统与发行版图标及第三方许可声明。
-- **专属 `.oxide` 加密包图标与双击直达导入**：基于 OxideTerm 品牌几何 `O` 标志设计了深色加密挂锁箱图标（含 16px / 24px / 32px 小尺寸独立光学优化），并完成 macOS（`UTExportedTypeDeclarations` + `.icns`）、Windows（NSIS 注册 + `.ico` + 资源管理器图标刷新）、Linux（Shared MIME XML + hicolor 图标）三端关联与应用内文件管理器图标接入；支持在系统文件管理器中直接双击 `.oxide` 文件拉起 OxideTerm 并自动预加载至导入对话框，同时补充 `.oxide` 归档格式说明与离线解包示例文档。
-- **传统加密 PEM 私钥只读解密与报错分类修复**：在底层 `russh` 补齐传统加密 PEM 私钥（`Proc-Type: 4,ENCRYPTED` + `DES-EDE3-CBC`、`AES-192-CBC`、`AES-256-CBC`，遵循 OpenSSL `EVP_BytesToKey(MD5)`，派生密钥与明文缓冲全程零化且不提供 3DES 导出）的只读解密支持，同时修正私钥解码错误分类，避免不支持的加密算法或格式再被误报为 `Invalid SSH key passphrase`（[#949](https://github.com/AnalyseDeCircuit/oxideterm/issues/949)）。
+- **连接管理器多选批量操作、紧凑协议徽章与 32 枚 OS 图标**：在连接管理器标签页与侧边栏新增多选模式与批量操作；为连接管理器与活动会话行新增紧凑型协议徽章（含 SSH / SFTP / RDP 等）并提供统一显隐开关；补齐 32 枚经过授权核验的操作系统与发行版图标及第三方许可声明。
+- **专属 `.oxide` 加密包图标、双击导入与 8 种外部 URI 协议对齐**：设计深色加密挂锁箱图标（含 16/24/32px 小尺寸独立优化）并完成 macOS / Windows / Linux 三端文件关联与应用内文件管理器图标接入，支持在系统文件管理器双击 `.oxide` 直接拉起导入对话框；打包与 Nix 配置同步对齐全部 8 种外部连接 URI 协议（`ssh://`、`telnet://`、`mosh://`、`et://`、`rdp://`、`vnc://`、`spice://`、`jms://`），并补充 `.oxide` 归档格式说明与离线解包示例文档。
 
-#### ⌨️ 终端体验、SFTP、IDE 与 CLI
+#### 🤖 AI 上下文自动发现与交互体验
 
-- **终端跨行 URL 与路径识别修复**：修复软换行场景下跨多行 URL 和文件路径识别截断的问题，支持结合卷动回滚上下文还原完整目标并保持布局缓存一致性（[#941](https://github.com/AnalyseDeCircuit/oxideterm/issues/941)）。
-- **无终端目录时的拖放 `rz` / `trz` 回退与 ZMODEM 跳过修复**：在 **设置 → 终端 → 带内文件传输** 新增默认关闭的「终端拖放上传备用方式」（`关闭` / `ZMODEM (rz)` / `trzsz (trz)`）；当 SSH 终端无法获取当前目录时，在通过全屏/鼠标追踪/密码提示/半截输入等护栏检查并经窗格内确认后，向当前窗格发送固定 `rz` 或 `trz` 并在 10 秒窗口内直传拖入的单个文件（免二次文件选择框）；同时修复 ZMODEM 远端发送 `ZSkip` 跳过同名文件时被误报为上传成功的问题（[#942](https://github.com/AnalyseDeCircuit/oxideterm/issues/942)）。
-- **内置交互式 SFTP 控制台（默认关闭可选开启）**：新增内置交互式 SFTP 命令行控制台，并在 **设置 → 文件传输** 提供默认关闭的 opt-in 开关（关闭时隐藏侧边栏、SFTP 工具栏、会话管理器及命令面板入口）；同步修复输入广播在 `TerminalPane` 更新租约期间重入读取导致的崩溃。
+- **4 层模型上下文窗口自动发现与上下文设置页重设计**：将未知模型默认回退上限提升至 `128K`，扩展 `/models` 多种上下文长度字段与 Ollama `<arch>.context_length` 解析，支持从运行期上下文溢出报错中自学习实际窗口上限，并新增默认关闭、尊重离线模式的 `models.dev` 模型目录同步（附明确联网与隐私说明）；同步重设计 **AI → 上下文** 设置页，采用标准卡片布局、搜索与「全部 / 已自定义」筛选、默认仅展开当前活跃供应商、`128k` / `1m` 人性化输入与快捷档位，并仅在已覆写项显示重置按钮。
+- **AI 提问卡片与表单弹窗打磨**：重设计 AI `ask_user` 交互式提问卡片视觉层级，并统一凭据、子代理、MCP、触发器与确认弹窗的表单间距和交互状态。
+
+#### ⌨️ 终端体验、SFTP / 文件管理、IDE 与 CLI
+
+- **SFTP / FTP 与本地文件管理器滚动条、精简状态栏与双击返回上级**：为 SFTP / FTP 面板及本地文件管理器列表补齐竖向滚动条，底部状态栏精简为紧凑的条目数/已选数与大小摘要，并支持双击列表空白区域快速返回上级目录（[#871](https://github.com/AnalyseDeCircuit/oxideterm/issues/871)）。
+- **终端跨行 URL 与路径识别修复**：修复软换行场景下跨多行 URL 和文件路径识别截断的问题，结合卷动回滚上下文还原完整目标并保持布局缓存一致性（[#941](https://github.com/AnalyseDeCircuit/oxideterm/issues/941)）。
+- **无终端目录时的拖放 `rz` / `trz` 回退与 ZMODEM 跳过修复**：在 **设置 → 终端 → 传输与日志** 新增默认关闭的「终端拖放上传备用方式」（`关闭` / `ZMODEM (rz)` / `trzsz (trz)`）；当 SSH 终端无法获取当前目录时，经安全护栏检查与窗格内确认后发送固定 `rz` / `trz` 并在 10 秒窗口内直传单个拖入文件；同步修复 ZMODEM 远端发送 `ZSkip` 时被误报为上传成功的问题（[#942](https://github.com/AnalyseDeCircuit/oxideterm/issues/942)）。
+- **内置交互式 SFTP 控制台（默认关闭可选开启）**：新增内置交互式 SFTP 命令行控制台，在 **设置 → 文件传输** 提供默认关闭的 opt-in 开关；同步修复输入广播在 `TerminalPane` 更新租约期间重入读取导致的崩溃。
 - **远程 IDE 删除确认弹窗增强**：删除文件/目录确认弹窗清晰列出待删除目标条目及高风险操作警告提示。
-- **CLI 快捷命令编辑与精准 ID 匹配修复**：修复仅修改快捷命令元数据（名称、描述、标签等）时未持久化的问题并按存储规则校验编辑预览（PR [#946](https://github.com/AnalyseDeCircuit/oxideterm/pull/946)）；修复通过 CLI 查找快捷命令时未优先精确匹配 ID 导致与同名条目冲突的问题（PR [#947](https://github.com/AnalyseDeCircuit/oxideterm/pull/947)）。
+- **CLI 快捷命令编辑与精准 ID 匹配修复**：修复仅修改快捷命令元数据时未持久化的问题并按存储规则校验编辑预览（PR [#946](https://github.com/AnalyseDeCircuit/oxideterm/pull/946)）；修复通过 CLI 查找快捷命令时未优先精确匹配 ID 的问题（PR [#947](https://github.com/AnalyseDeCircuit/oxideterm/pull/947)）。
 - **终端扩展能力增强**：
   - 支持在命令块左侧边轨任意行点击快速折叠/展开长命令输出；
   - 新增可选的 **DEC Mode 2027** 字素簇宽度支持并修复宽字符占位符选区问题；
-  - 新增可选可配置的光标拖尾效果与动画护栏，并在窗口帧回调中复用兼容 WGPU 渲染场景、追踪图集版本并在动画结束后释放中间离屏目标（PR [#944](https://github.com/AnalyseDeCircuit/oxideterm/pull/944)）；
+  - 新增可选可配置的光标拖尾效果与动画护栏，在窗口帧回调中复用兼容 WGPU 渲染场景、追踪图集版本并在动画结束后释放中间离屏目标（PR [#944](https://github.com/AnalyseDeCircuit/oxideterm/pull/944)）；
   - 支持自主选择并记忆终端会话日志保存目录（PR [#937](https://github.com/AnalyseDeCircuit/oxideterm/pull/937)）；
-  - 命令面板支持直接搜索与派发快捷命令（支持单条命令配置是否自动发送回车）；
+  - 命令面板支持直接搜索与派发快捷命令（支持单条配置是否自动发送回车）；
   - macOS 新增 **XQuartz** 检测、一键复制安装命令引导与连接时自动拉起，并移除 README 中过时的 `xattr` 隔离指令说明。
 
-#### 🎨 界面视觉、主机工具、性能与底层引擎升级
+#### 🔄 自动更新、界面视觉、主机工具与底层引擎
 
-- **全界面可选毛玻璃与提问卡片重设计**：新增独立开关控制的「界面毛玻璃」及 `0–100%` 线性不透明度滑块，统一覆盖顶部标题栏、标签栏、左右图标栏与侧边栏抽屉、独立窗口标题栏、分屏头、终端底部命令栏/同步头、浮层与 Toast；重设计 AI `ask_user` 交互式提问卡片视觉层级。
-- **设置页卡片、控件对齐统一与分类层级精简**：统一设置页卡片壳体与毛玻璃材质、表单行分隔线、提示条、最小行高与留白节奏，消除下拉框按当前值拉伸导致的左缘抖动并收齐至 `220px` 主对齐轨道，同时为全部设置页引入统一的 `1440px` 响应式阅读宽度上限（小窗盛满、超宽屏居中不跳宽）。在完全兼容旧版自定义侧边栏布局与搜索直达的前提下，将 **便携运行时** 并入 **常规**，将 **连接与密钥** 拆分为 3 个二级子页（**常规 · 密钥与信任 · 导入**），将 **终端** 8 个二级子页收拢为 5 个（**显示 · 输入与命令栏 · 本地 · 高亮与触发 · 传输与日志**），并将外部 MCP 服务器与对外 MCP 控制合并至 **AI → MCP**（[#824](https://github.com/AnalyseDeCircuit/oxideterm/issues/824)）。
-- **主机工具容器采样统一与稳定性加固**：将主机工具容器监控统一为单一容器采样管线、移除废弃的独立 Docker 面板 UI 并保留 AI Docker 操作执行器（PR [#940](https://github.com/AnalyseDeCircuit/oxideterm/pull/940)、PR [#943](https://github.com/AnalyseDeCircuit/oxideterm/pull/943)）；重新发现失败时保留最近一次健康容器清单与原始时间戳并上报错误，按底层 SSH 传输身份在重连/切主机时自动退场旧采样器与在途操作，并在插件快照中暴露 `containers` 字段；右侧主机工具服务器选择器支持滚动，日志弹窗改用双向滚动条，表格行高跟随 UI 字号令牌自动缩放。
+- **自动更新默认遵循应用/系统代理、`Auto` 镜像回退与报错可复制**：将更新代理默认模式从直连修正为 **跟随应用网络**（默认自动走 Windows / macOS 系统代理）；新增默认启用的 **自动（GitHub → AtomGit）** 下载源，在 GitHub 不可达或返回 5xx 时自动回退至 AtomGit 官方镜像（覆盖更新检查、包下载与版本历史），手动选择单源时仍严格锁定；版本信息页报错改由下方独立错误卡片完整折行展示（含长 URL 断点）并新增一键复制按钮，右上角错误 Toast 同步适配长 URL 折行（[#951](https://github.com/AnalyseDeCircuit/oxideterm/issues/951)）。
+- **全界面可选毛玻璃与便携解锁页视觉对齐**：新增独立开关控制的「界面毛玻璃」及 `0–100%` 线性不透明度滑块，统一覆盖顶部标题栏、标签栏、侧边栏、独立窗口、分屏头、终端命令栏与浮层 Toast；将便携模式启动解锁页视觉样式与 App Lock 对齐。
+- **设置页视觉规范统一、分类精简与帮助页刷新**：统一设置页卡片壳体、表单行分隔线、最小行高、`220px` 右列主对齐轨道与 `1440px` 响应式阅读宽度上限；在完整兼容旧版自定义侧边栏布局的前提下，将 **便携运行时** 并入 **常规**，将 **连接与密钥** 拆分为 **常规 · 密钥与信任 · 导入**，将 **终端** 8 个子页收拢为 5 个，将外部 MCP 服务器与对外 MCP 控制合并至 **AI → MCP**（[#824](https://github.com/AnalyseDeCircuit/oxideterm/issues/824)）；同步对齐标题栏右侧工具图标，并刷新帮助与关于页资源入口（移动端、插件仓库、AtomGit 镜像、社区交流）、等宽技术栈徽章与安全声明布局。
+- **主机工具容器采样统一与稳定性加固**：将主机工具容器监控统一为单一容器采样管线、移除废弃的独立 Docker 面板 UI 并保留 AI Docker 操作执行器（PR [#940](https://github.com/AnalyseDeCircuit/oxideterm/pull/940)、PR [#943](https://github.com/AnalyseDeCircuit/oxideterm/pull/943)）；重新发现失败时保留最近一次健康容器清单与时间戳并上报错误，按 SSH 传输身份自动退场旧采样器，右侧服务器选择器支持滚动、日志弹窗改用双向滚动条、表格行高跟随 UI 字号令牌缩放。
 - **终端紧凑存储、GPU 绘制与启动延迟初始化优化**：
   - 终端回滚历史、渲染快照与行时间戳全面紧凑化存储并批量解析 PTY 输入，同时在 GPUI 渲染侧缓存终端单元格几何并直接在 GPU 上绘制盲文点阵条带，降低高吞吐输出与滚动场景的内存和 CPU 开销；
   - 延后空闲服务、注册表与平台发现初始化以加快冷启动并降低空载常驻内存；
-  - `oxideterm-i18n` 改为共享 Key 表与按语种压缩按需解压以显著减小二进制体积与常驻内存，补全原生自动更新安装阶段与状态提示的多语言本地化。
-- **Longbridge GPUI 0.3.16、Rust 1.100.1 与渲染修复**：升级 Longbridge GPUI 至 `0.3.16`（含独立 D3D11 后端支持、异步窗口适配与更新绘制 API）、Rust 工具链升级至 `1.100.1`、更新 `libzstd` 至 `1.6.0`（PR [#948](https://github.com/AnalyseDeCircuit/oxideterm/pull/948)）；同步修复 WGPU 滤镜分 Pass 时帧查询未成对关闭及保留路径中间帧缓冲缺失问题。
+  - `oxideterm-i18n` 改为共享 Key 表与按语种压缩按需解压以减小二进制体积与常驻内存，补全原生自动更新安装阶段与状态提示的多语言本地化。
+- **Longbridge GPUI 0.3.16、Rust 1.100.1 与渲染修复**：升级 Longbridge GPUI 至 `0.3.16`（含独立 D3D11 后端、异步窗口适配与更新绘制 API）、Rust 工具链升级至 `1.100.1`、更新 `libzstd` 至 `1.6.0`（PR [#948](https://github.com/AnalyseDeCircuit/oxideterm/pull/948)）；同步修复 WGPU 滤镜分 Pass 时帧查询未成对关闭及保留路径中间帧缓冲缺失问题。
 
 #### 👥 贡献者
 
