@@ -7,6 +7,87 @@ impl Focusable for WorkspaceApp {
 }
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn sidebar_placement_menu_listener(
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+            if !this.onboarding_disclaimer_locked() {
+                this.sidebar_placement_menu = Some(event.position);
+                window.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }
+        })
+    }
+
+    pub(in crate::workspace) fn sidebar_placement_menu_target(
+        &self,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
+        div().flex_none().on_mouse_down(
+            MouseButton::Right,
+            Self::sidebar_placement_menu_listener(cx),
+        )
+    }
+
+    fn run_sidebar_placement_action(&mut self, cx: &mut Context<Self>) {
+        if self.sidebar_placement_menu.take().is_some() {
+            self.swap_sidebars(cx);
+        }
+    }
+
+    fn render_sidebar_placement_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        use oxideterm_gpui_ui::context_menu::*;
+        let position = self.sidebar_placement_menu?;
+        let (key, icon) = ("sidebar.actions.swap_sides", "lucide/arrow-left-right.svg");
+        let label = self.i18n.t(key);
+        let width = oxideterm_gpui_ui::estimate_menu_width(
+            &self.tokens,
+            180.,
+            380.,
+            true,
+            [label.as_str()].into_iter(),
+        );
+        let item = context_menu_action(
+            context_menu_item_with_icon(&self.tokens, icon, label, false, false),
+            false,
+            false,
+            cx.listener(|this, _, _window, cx| {
+                cx.stop_propagation();
+                this.run_sidebar_placement_action(cx);
+            }),
+        );
+        let menu = context_menu_event_boundary(
+            context_menu_content(&self.tokens).w(px(width)).child(item),
+        );
+        let mut backdrop = context_menu_backdrop();
+        for button in [MouseButton::Left, MouseButton::Right] {
+            backdrop = backdrop.on_mouse_down(
+                button,
+                cx.listener(|this, _, _, cx| {
+                    this.sidebar_placement_menu = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
+        }
+        Some(
+            backdrop
+                .child(
+                    deferred(
+                        anchored()
+                            .anchor(gpui::Corner::TopLeft)
+                            .position_mode(gpui::AnchoredPositionMode::Window)
+                            .position(position)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(menu),
+                    )
+                    .with_priority(oxideterm_gpui_ui::modal::TAURI_SELECT_LAYER_PRIORITY),
+                )
+                .into_any_element(),
+        )
+    }
+
     /// Renders modal overlays owned by the tab displayed in the current window.
     pub(in crate::workspace) fn render_tab_window_modals(
         &mut self,
@@ -168,6 +249,7 @@ impl WorkspaceApp {
 impl WorkspaceApp {
     pub(in crate::workspace) fn shell_environment(&self) -> ShellEnvironment {
         ShellEnvironment {
+            swap_sidebars: self.settings_store.settings().sidebar_ui.swap_sidebars,
             tokens: self.tokens,
             i18n: self.i18n.clone(),
             zen_mode: self.settings_store.settings().sidebar_ui.zen_mode,
@@ -503,6 +585,19 @@ impl WorkspaceApp {
                 return;
             }
             if this.tab_context_menu.is_some() {
+                return;
+            }
+            if this.sidebar_placement_menu.is_some() {
+                match event.keystroke.key.as_str() {
+                    "escape" => {
+                        this.sidebar_placement_menu = None;
+                        cx.notify();
+                    }
+                    "enter" => this.run_sidebar_placement_action(cx),
+                    _ => {}
+                }
+                window.prevent_default();
+                cx.stop_propagation();
                 return;
             }
             if this.active_window_modal_owner(cx).is_some() {
@@ -1199,6 +1294,20 @@ impl WorkspaceApp {
         );
         let right_rail =
             (!zen_mode).then(|| self.render_context_activity_bar(window, &environment, cx));
+        let rail = |body| {
+            self.sidebar_placement_menu_target(cx)
+                .h_full()
+                .w(px(self.tokens.metrics.activity_bar_width))
+                .child(body)
+                .into_any_element()
+        };
+        let (left_rail, left_panel, right_panel, right_rail) = if environment.swap_sidebars {
+            (right_rail, right_panel, left_panel, left_rail)
+        } else {
+            (left_rail, left_panel, right_panel, right_rail)
+        };
+        let left_rail = left_rail.map(rail);
+        let right_rail = right_rail.map(rail);
         use super::modal_owner::DesktopPortal;
         let frame = ShellFrameSlots {
             root, environment, background: window_background_layer, title_row, left_rail, left_panel,
@@ -1240,6 +1349,9 @@ impl WorkspaceApp {
                 self.render_active_session_selection_menu(window, cx),
                 |root, menu| root.child(menu),
             )
+            .when_some(self.render_sidebar_placement_menu(cx), |root, menu| {
+                root.child(menu)
+            })
             .when_some(self.render_context_tools_menu(window, cx), |root, menu| {
                 root.child(menu)
             })
@@ -1496,11 +1608,7 @@ impl WorkspaceApp {
                     && self
                         .active_content_tab(cx)
                         .is_some_and(|tab| tab.kind == TabKind::RemoteDesktop);
-                let right_offset = if self.context_sidebar_visible() {
-                    self.context_sidebar_occupied_width()
-                } else {
-                    0.0
-                };
+                let right_offset = self.tabbar_right_width();
                 self.ai.floating_approval.update(cx, |overlay, cx| {
                     overlay.configure(
                         oxideterm_gpui_ai::floating_approval::FloatingApprovalFrame {

@@ -1007,6 +1007,7 @@ impl WorkspaceApp {
             })
         });
         let mut workspace = Self {
+            sidebar_placement_menu: None,
             focus_handle,
             main_window_tabs,
             tab_context_menu: None,

@@ -250,6 +250,10 @@ impl WorkspaceApp {
                     }),
                 )
             })
+            .on_mouse_down(
+                MouseButton::Right,
+                Self::sidebar_placement_menu_listener(cx),
+            )
             .child(content)
             .into_any_element()
     }

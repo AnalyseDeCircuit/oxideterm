@@ -310,9 +310,17 @@ impl WorkspaceApp {
                 )
                 .child(deferred(
                     anchored()
-                        .anchor(Corner::TopRight)
+                        .anchor(if self.settings_store.settings().sidebar_ui.swap_sidebars {
+                            Corner::TopLeft
+                        } else {
+                            Corner::TopRight
+                        })
                         .position(point(
-                            window.viewport_size().width - px(metrics.activity_bar_width + 4.0),
+                            if self.settings_store.settings().sidebar_ui.swap_sidebars {
+                                px(metrics.activity_bar_width + 4.0)
+                            } else {
+                                window.viewport_size().width - px(metrics.activity_bar_width + 4.0)
+                            },
                             px(top),
                         ))
                         .position_mode(AnchoredPositionMode::Window)

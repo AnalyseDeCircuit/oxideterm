@@ -1497,7 +1497,7 @@ impl WorkspaceApp {
 
     fn tabbar_outer_width(&self, window: &Window) -> f32 {
         let window_width = f32::from(window.inner_window_bounds().get_bounds().size.width);
-        let context_sidebar_width = self.context_sidebar_occupied_width();
+        let context_sidebar_width = self.tabbar_right_width();
         (window_width
             - self.tabbar_left_x(window)
             - context_sidebar_width
@@ -1531,14 +1531,36 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn tabbar_left_x(&self, window: &Window) -> f32 {
-        if self.settings_store.settings().sidebar_ui.zen_mode {
-            // AppKit keeps its native window buttons above the first row in windowed mode.
-            if cfg!(target_os = "macos") && !window.is_fullscreen() {
-                self.tokens.metrics.titlebar_label_x()
-            } else {
-                0.0
-            }
-        } else if self.rails.left.collapsed() {
+        let settings = &self.settings_store.settings().sidebar_ui;
+        let macos_zen_inset = if cfg!(target_os = "macos") && !window.is_fullscreen() {
+            self.tokens.metrics.titlebar_label_x()
+        } else {
+            0.0
+        };
+        physical_sidebar_widths(
+            settings.zen_mode,
+            settings.swap_sidebars,
+            macos_zen_inset,
+            self.navigator_width(),
+            self.context_sidebar_occupied_width(),
+        )
+        .0
+    }
+
+    pub(in crate::workspace) fn tabbar_right_width(&self) -> f32 {
+        let settings = &self.settings_store.settings().sidebar_ui;
+        physical_sidebar_widths(
+            settings.zen_mode,
+            settings.swap_sidebars,
+            0.0,
+            self.navigator_width(),
+            self.context_sidebar_occupied_width(),
+        )
+        .1
+    }
+
+    fn navigator_width(&self) -> f32 {
+        if self.rails.left.collapsed() {
             self.tokens.metrics.activity_bar_width
         } else {
             self.rails.left.width()
@@ -1652,6 +1674,23 @@ impl WorkspaceApp {
     }
 }
 
+fn physical_sidebar_widths(
+    zen_mode: bool,
+    swap_sidebars: bool,
+    macos_zen_inset: f32,
+    navigator_width: f32,
+    context_width: f32,
+) -> (f32, f32) {
+    if zen_mode {
+        // AppKit keeps its native window buttons above the first row in windowed mode.
+        (macos_zen_inset, 0.0)
+    } else if swap_sidebars {
+        (context_width, navigator_width)
+    } else {
+        (navigator_width, context_width)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1666,5 +1705,76 @@ mod tests {
 
         assert_eq!(active_node_id, Some(node_id.clone()));
         assert!(expanded_node_ids.contains(&node_id));
+    }
+
+    #[test]
+    fn physical_sidebar_widths_follow_swapped_rails_and_zen_mode() {
+        for (
+            label,
+            zen_mode,
+            swap_sidebars,
+            macos_zen_inset,
+            navigator_width,
+            context_width,
+            expected,
+        ) in [
+            (
+                "unswapped asymmetric expanded rails",
+                false,
+                false,
+                78.0,
+                280.0,
+                360.0,
+                (280.0, 360.0),
+            ),
+            (
+                "swapped asymmetric expanded rails",
+                false,
+                true,
+                78.0,
+                280.0,
+                360.0,
+                (360.0, 280.0),
+            ),
+            (
+                "swapped with collapsed context rail and expanded navigator",
+                false,
+                true,
+                78.0,
+                280.0,
+                40.0,
+                (40.0, 280.0),
+            ),
+            (
+                "windowed zen mode keeps macos traffic-light inset only on the left",
+                true,
+                true,
+                78.0,
+                280.0,
+                360.0,
+                (78.0, 0.0),
+            ),
+            (
+                "fullscreen zen mode clears both chrome edges",
+                true,
+                false,
+                0.0,
+                280.0,
+                360.0,
+                (0.0, 0.0),
+            ),
+        ] {
+            assert_eq!(
+                physical_sidebar_widths(
+                    zen_mode,
+                    swap_sidebars,
+                    macos_zen_inset,
+                    navigator_width,
+                    context_width,
+                ),
+                expected,
+                "{label}"
+            );
+        }
     }
 }

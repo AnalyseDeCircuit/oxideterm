@@ -420,6 +420,7 @@ pub(super) struct ThemeTransitionState {
 }
 
 pub(crate) struct WorkspaceApp {
+    sidebar_placement_menu: Option<Point<Pixels>>,
     focus_handle: FocusHandle,
     main_window_tabs: Entity<MeasuredTabStrip>,
     tab_context_menu: Option<(TabId, Entity<oxideterm_gpui_shell::tabs::menu::TabMenu>)>,
