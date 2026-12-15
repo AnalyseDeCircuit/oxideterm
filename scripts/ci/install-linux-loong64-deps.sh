@@ -101,4 +101,35 @@ printf 'int main(void) { return 0; }\n' > "${PROBE_DIR}/probe.c"
 loongarch64-linux-gnu-gcc "${PROBE_DIR}/probe.c" -o "${PROBE_DIR}/probe"
 file "${PROBE_DIR}/probe"
 
+# Rust 1.100+ passes -Wl,--no-rosegment on Linux ELF targets, which binutils
+# earlier than 2.40 (as shipped in Deepin crimson) rejects. Install a minimal
+# linker wrapper when the probe confirms GNU ld lacks --no-rosegment.
+if ! loongarch64-linux-gnu-gcc -Wl,--no-rosegment "${PROBE_DIR}/probe.c" -o "${PROBE_DIR}/probe-rosegment" 2>/dev/null; then
+  WRAPPER="/usr/local/bin/loongarch64-linux-gnu-gcc-ldwrap"
+  "${SUDO[@]}" tee "${WRAPPER}" >/dev/null <<'WRAP'
+#!/usr/bin/env bash
+set -euo pipefail
+args=()
+for arg in "$@"; do
+  if [[ "${arg}" == "-Wl,--no-rosegment" || "${arg}" == "--no-rosegment" ]]; then
+    continue
+  elif [[ "${arg}" == -Wl,*--no-rosegment* ]]; then
+    cleaned="${arg#-Wl,}"
+    cleaned="${cleaned//--no-rosegment,/}"
+    cleaned="${cleaned//,--no-rosegment/}"
+    cleaned="${cleaned//--no-rosegment/}"
+    if [[ -n "${cleaned}" ]]; then
+      args+=("-Wl,${cleaned}")
+    fi
+  else
+    args+=("${arg}")
+  fi
+done
+exec /usr/bin/loongarch64-linux-gnu-gcc "${args[@]}"
+WRAP
+  "${SUDO[@]}" chmod 0755 "${WRAPPER}"
+  "${WRAPPER}" -Wl,--no-rosegment "${PROBE_DIR}/probe.c" -o "${PROBE_DIR}/probe-wrapped"
+  echo "Installed loongarch64 linker compatibility wrapper at ${WRAPPER}"
+fi
+
 echo "::endgroup::"

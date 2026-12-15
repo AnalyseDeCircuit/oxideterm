@@ -22,6 +22,22 @@ on:
         required: false
         default: true
         type: boolean
+      only_job:
+        description: 'Optional single package job to run (leave as all for full builds)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - package
+          - linux
+          - linux-loong64
+          - linux-riscv64
+      reuse_run_id:
+        description: 'Optional completed Native Package run id whose OxideTerm-* artifacts are merged into release'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -118,6 +134,7 @@ jobs:
   package:
     name: Package ${{ matrix.label }}
     needs: validate-release-request
+    if: inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'package'
     runs-on: ${{ matrix.os }}
     permissions:
       actions: write
@@ -395,6 +412,7 @@ jobs:
   package-linux:
     name: Package ${{ matrix.label }}
     needs: validate-release-request
+    if: inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'linux'
     runs-on: ${{ matrix.os }}
     container:
       image: python:3.12-bullseye
@@ -526,6 +544,7 @@ jobs:
   package-linux-loong64:
     name: Package linux-loong64
     needs: validate-release-request
+    if: inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'linux-loong64'
     runs-on: ubuntu-latest
     container:
       image: linuxdeepin/deepin:crimson-amd64-v1.6.0
@@ -541,6 +560,46 @@ jobs:
       - name: Install Linux loong64 cross-compilation dependencies
         shell: bash
         run: bash scripts/ci/install-linux-loong64-deps.sh
+
+      - name: Configure loongarch64 linker compatibility
+        id: loong64_linker
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROBE_DIR="$(mktemp -d)"
+          trap 'rm -rf "${PROBE_DIR}"' EXIT
+          printf 'int main(void) { return 0; }\n' > "${PROBE_DIR}/probe.c"
+          if loongarch64-linux-gnu-gcc -Wl,--no-rosegment "${PROBE_DIR}/probe.c" -o "${PROBE_DIR}/probe" 2>/dev/null; then
+            echo "linker=loongarch64-linux-gnu-gcc" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          WRAPPER="/usr/local/bin/loongarch64-linux-gnu-gcc-ldwrap"
+          if [[ ! -x "${WRAPPER}" ]]; then
+            cat > "${WRAPPER}" <<'WRAP'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          args=()
+          for arg in "$@"; do
+            if [[ "${arg}" == "-Wl,--no-rosegment" || "${arg}" == "--no-rosegment" ]]; then
+              continue
+            elif [[ "${arg}" == -Wl,*--no-rosegment* ]]; then
+              cleaned="${arg#-Wl,}"
+              cleaned="${cleaned//--no-rosegment,/}"
+              cleaned="${cleaned//,--no-rosegment/}"
+              cleaned="${cleaned//--no-rosegment/}"
+              if [[ -n "${cleaned}" ]]; then
+                args+=("-Wl,${cleaned}")
+              fi
+            else
+              args+=("${arg}")
+            fi
+          done
+          exec /usr/bin/loongarch64-linux-gnu-gcc "${args[@]}"
+          WRAP
+            chmod 0755 "${WRAPPER}"
+          fi
+          "${WRAPPER}" -Wl,--no-rosegment "${PROBE_DIR}/probe.c" -o "${PROBE_DIR}/probe-wrapped"
+          echo "linker=${WRAPPER}" >> "${GITHUB_OUTPUT}"
 
       - name: Bootstrap rustup
         shell: bash
@@ -568,7 +627,7 @@ jobs:
       - name: Package native app (loongarch64)
         env:
           OXIDETERM_VERSION: ${{ needs.validate-release-request.outputs.raw_version }}
-          CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_LINKER: loongarch64-linux-gnu-gcc
+          CARGO_TARGET_LOONGARCH64_UNKNOWN_LINUX_GNU_LINKER: ${{ steps.loong64_linker.outputs.linker }}
           CC_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-gcc
           CXX_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-g++
           AR_loongarch64_unknown_linux_gnu: loongarch64-linux-gnu-ar
@@ -631,6 +690,7 @@ jobs:
   package-linux-riscv64:
     name: Package linux-riscv64
     needs: validate-release-request
+    if: inputs.only_job == '' || inputs.only_job == 'all' || inputs.only_job == 'linux-riscv64'
     runs-on: ubuntu-latest
     container:
       image: debian:trixie
@@ -741,8 +801,9 @@ jobs:
       - package-linux-loong64
       - package-linux-riscv64
     runs-on: ubuntu-latest
-    if: inputs.upload_release
+    if: ${{ always() && inputs.upload_release && needs.validate-release-request.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     permissions:
+      actions: read
       contents: write
     outputs:
       tag: ${{ steps.release_meta.outputs.tag }}
@@ -753,6 +814,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-release-request.outputs.release_commit }}
+
+      - name: Download reused package artifacts
+        if: inputs.reuse_run_id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          run-id: ${{ inputs.reuse_run_id }}
+          github-token: ${{ github.token }}
+          pattern: OxideTerm-*
+          path: dist-release
+          merge-multiple: true
 
       - name: Download package artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
