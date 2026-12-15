@@ -35,6 +35,8 @@ pub enum TerminalScrollAction {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TerminalShortcut {
     Copy,
+    SelectAll,
+    CopyAll,
     Paste,
     Terminate,
     Kill,
@@ -73,6 +75,8 @@ impl TerminalKeybindings {
 impl TerminalShortcut {
     pub const BINDINGS: &'static [(&'static str, Self)] = &[
         ("terminal.copy", Self::Copy),
+        ("terminal.selectAll", Self::SelectAll),
+        ("terminal.copyAll", Self::CopyAll),
         ("terminal.paste", Self::Paste),
         ("terminal.copyAlternate", Self::Copy),
         ("terminal.pasteAlternate", Self::Paste),

@@ -36,6 +36,10 @@ use tokio::{
 };
 
 pub use crate::backpressure::{TerminalDrainBudget, TerminalDrainReport, TerminalMagicKind};
+use crate::{
+    GridTextExtractRequest, GridTextExtractResult, TerminalRetainedBounds,
+    extract_grid_text_from_term, retained_grid_bounds_from_term,
+};
 
 use crate::{
     LocalEventListener, LocalEventReceiver, LocalPtyConfig, LocalPtySession, TermMode,

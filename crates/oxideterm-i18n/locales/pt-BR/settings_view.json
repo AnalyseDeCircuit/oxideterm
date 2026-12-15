@@ -2373,6 +2373,8 @@
         "app.fontReset": "Redefinir tamanho da fonte",
         "app.showShortcuts": "Mostrar atalhos",
         "terminal.search": "Pesquisar no terminal",
+        "terminal.selectAll": "Selecionar tudo",
+        "terminal.copyAll": "Copiar tudo",
         "terminal.copy": "Copiar do terminal",
         "terminal.cut": "Recortar seleção do terminal",
         "terminal.paste": "Colar no terminal",

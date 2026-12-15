@@ -2373,6 +2373,8 @@
         "app.fontReset": "フォントサイズをリセット",
         "app.showShortcuts": "ショートカット表示",
         "terminal.search": "ターミナル内検索",
+        "terminal.selectAll": "すべて選択",
+        "terminal.copyAll": "すべてコピー",
         "terminal.copy": "ターミナルからコピー",
         "terminal.cut": "ターミナルの選択範囲を切り取り",
         "terminal.paste": "ターミナルに貼り付ける",

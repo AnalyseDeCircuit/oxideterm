@@ -536,6 +536,10 @@ pub struct TerminalCommandSelectionLabels {
     pub actions: String,
     pub open_link: String,
     pub copy: String,
+    pub select_all: String,
+    pub select_all_shortcut: Option<String>,
+    pub copy_all: String,
+    pub copy_all_shortcut: Option<String>,
     pub copy_title: String,
     pub copy_command: String,
     pub shell_ide: String,
@@ -564,6 +568,10 @@ impl Default for TerminalCommandSelectionLabels {
             actions: "Command selection actions".to_string(),
             open_link: "Open link".to_string(),
             copy: "Copy".to_string(),
+            select_all: "Select All".to_string(),
+            select_all_shortcut: None,
+            copy_all: "Copy All".to_string(),
+            copy_all_shortcut: None,
             copy_title: "Copy command output".to_string(),
             copy_command: "Copy command".to_string(),
             shell_ide: "Convert to IDE".to_string(),
@@ -1048,6 +1056,13 @@ impl TerminalMetricsExt for TerminalMetrics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_menu_actions_have_standalone_fallbacks() {
+        let labels = TerminalCommandSelectionLabels::default();
+        assert_eq!(labels.select_all, "Select All");
+        assert_eq!(labels.copy_all, "Copy All");
+    }
 
     #[test]
     fn host_overrides_replace_only_terminal_protocol_defaults() {

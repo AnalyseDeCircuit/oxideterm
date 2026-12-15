@@ -2373,6 +2373,8 @@
         "app.fontReset": "Schriftgröße zurücksetzen",
         "app.showShortcuts": "Tastenkürzel anzeigen",
         "terminal.search": "Im Terminal suchen",
+        "terminal.selectAll": "Alles auswählen",
+        "terminal.copyAll": "Alles kopieren",
         "terminal.copy": "Aus Terminal kopieren",
         "terminal.cut": "Terminalauswahl ausschneiden",
         "terminal.paste": "In Terminal einfügen",

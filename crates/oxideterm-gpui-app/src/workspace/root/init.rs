@@ -1886,6 +1886,20 @@ impl WorkspaceApp {
                 actions: self.i18n.t("terminal.command_selection.actions"),
                 open_link: self.i18n.t("terminal.command_selection.open_link"),
                 copy: self.i18n.t("terminal.command_selection.copy"),
+                select_all: self
+                    .i18n
+                    .t("settings_view.keybindings.actions.terminal.selectAll"),
+                select_all_shortcut: tabs::effective_shortcut_label(
+                    "terminal.selectAll",
+                    &settings.keybindings.overrides,
+                ),
+                copy_all: self
+                    .i18n
+                    .t("settings_view.keybindings.actions.terminal.copyAll"),
+                copy_all_shortcut: tabs::effective_shortcut_label(
+                    "terminal.copyAll",
+                    &settings.keybindings.overrides,
+                ),
                 copy_title: self.i18n.t("terminal.command_selection.copy_title"),
                 copy_command: self.i18n.t("terminal.command_selection.copy_command"),
                 shell_ide: self.i18n.t("terminal.shell_ide.convert"),

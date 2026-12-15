@@ -10,8 +10,9 @@ use gpui::{
 };
 use oxideterm_settings::TerminalRightClickAction;
 use oxideterm_terminal::{
-    ObservedInputOutcome, TermMode, TerminalEditorApplication, TerminalEditorClipboardOperation,
-    TerminalRow, TerminalSearchMatch, TerminalSnapshot,
+    GridTextExtractMode, GridTextExtractRequest, GridTextExtractResult, ObservedInputOutcome,
+    TermMode, TerminalEditorApplication, TerminalEditorClipboardOperation, TerminalRow,
+    TerminalSearchMatch, TerminalSnapshot,
 };
 use oxideterm_terminal_unicode::visual_line_for_row;
 use unicode_segmentation::UnicodeSegmentation;
@@ -29,6 +30,7 @@ use crate::command_facts::TerminalAutosuggestInputState;
 use crate::terminal_ui::*;
 use crate::terminal_view::*;
 
+const MAX_CLIPBOARD_EXTRACT_BYTES: usize = 32 * 1024 * 1024;
 const TERMINAL_SELECTION_AUTOSCROLL_INTERVAL_MS: u64 = 16;
 const TERMINAL_SELECTION_AUTOSCROLL_MAX_ROWS: i32 = 4;
 const TERMINAL_FREE_TYPE_MAX_CURSOR_STEPS: usize = 4096;
@@ -211,6 +213,18 @@ impl TerminalPane {
             return true;
         }
 
+        // AltGr (including Shift+AltGr) can look like a configured Control+Alt chord.
+        let printable_altgr = !modifiers.platform
+            && modifiers.control
+            && modifiers.alt
+            && event
+                .keystroke
+                .key_char
+                .as_deref()
+                .is_some_and(|text| !text.is_empty() && !text.chars().any(char::is_control));
+        if !self.modem_transfer_active() && (event.prefer_character_input || printable_altgr) {
+            return false;
+        }
         if self.handle_terminal_autosuggest_key(&event.keystroke, cx) {
             return true;
         }
@@ -296,6 +310,17 @@ impl TerminalPane {
         }
         if self.handle_free_type_clipboard_shortcut(event, mode, cx) {
             return true;
+        }
+        match configured {
+            Some(TerminalShortcut::SelectAll) => {
+                self.select_all(cx);
+                return true;
+            }
+            Some(TerminalShortcut::CopyAll) => {
+                self.copy_all(cx);
+                return true;
+            }
+            _ => {}
         }
         if configured == Some(TerminalShortcut::Copy)
             || (legacy && is_legacy_terminal_copy_shortcut(key, modifiers))
@@ -984,17 +1009,15 @@ impl TerminalPane {
         self.terminal.lock().mode().contains(TermMode::ALT_SCREEN)
     }
 
-    fn copy_text(&self) -> String {
-        self.selected_text()
-            .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| self.snapshot_text())
-    }
-
     pub(super) fn copy_current_selection_or_snapshot(&mut self, cx: &mut Context<Self>) {
-        let had_selection = self
-            .selection
-            .is_some_and(|selection| !selection.is_empty());
-        cx.write_to_clipboard(ClipboardItem::new_string(self.copy_text()));
+        let had_selection = self.has_selection();
+        let text = match self.selected_text() {
+            Some(text) if !text.is_empty() => text,
+            // A rejected selection must never silently turn into a viewport copy.
+            None if had_selection => return,
+            _ => self.snapshot_text(),
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
         if had_selection && !self.settings.keep_selection_on_copy {
             self.set_selection(None);
             cx.notify();
@@ -1210,12 +1233,9 @@ impl TerminalPane {
     }
 
     fn copy_selection_after_select_if_configured(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.copy_on_select {
+        if !self.settings.copy_on_select || !self.has_selection() {
             return;
         }
-        let Some(_) = self.selected_text().filter(|text| !text.is_empty()) else {
-            return;
-        };
 
         self.copy_on_select_generation = self.copy_on_select_generation.wrapping_add(1);
         let generation = self.copy_on_select_generation;
@@ -1242,19 +1262,76 @@ impl TerminalPane {
     }
 
     fn selected_text(&self) -> Option<String> {
-        let selection = self.selection?;
-        let Some(request) = snapshot_request_for_selection(&self.snapshot, selection) else {
-            return selected_text_for_selection(&self.snapshot, selection);
-        };
+        self.text_for_selection(&self.snapshot, self.selection?)
+    }
 
-        // Cross-page selections outlive a viewport snapshot. Materialize only the selected grid
-        // range when copying text or deriving a new selection-highlight query.
-        let snapshot = self.terminal.lock().snapshot_with_display_offset(
-            request.display_offset,
-            request.rows,
-            Some(&self.snapshot),
-        );
-        selected_text_for_selection(&snapshot, selection)
+    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        let bounds = self.terminal.lock().retained_grid_bounds();
+        // Grid lines are relative to the live screen, even when the viewport is scrolled up.
+        let selection = TerminalSelection {
+            anchor: TerminalGridPoint {
+                line: -(bounds.scrollback_lines as i32),
+                col: 0,
+            },
+            head: TerminalGridPoint {
+                line: bounds.rows.saturating_sub(1) as i32,
+                col: bounds.cols.saturating_sub(1),
+            },
+            // Coincident simple endpoints represent a click, not a selected cell.
+            mode: if bounds.scrollback_lines == 0 && bounds.rows == 1 && bounds.cols == 1 {
+                TerminalSelectionMode::Semantic
+            } else {
+                TerminalSelectionMode::Simple
+            },
+        };
+        self.selecting = false;
+        self.selection_autoscroll_position = None;
+        self.copy_on_select_generation = self.copy_on_select_generation.wrapping_add(1);
+        self.set_selection(Some(selection));
+        cx.notify();
+    }
+
+    pub(super) fn copy_all(&mut self, cx: &mut Context<Self>) {
+        // A direct copy leaves the user's selection and viewport untouched.
+        let request = GridTextExtractRequest::retained(Some(MAX_CLIPBOARD_EXTRACT_BYTES));
+        let result = self.terminal.lock().extract_grid_text(request);
+        if let GridTextExtractResult::Extracted(text) = result {
+            self.copy_on_select_generation = self.copy_on_select_generation.wrapping_add(1);
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn text_for_selection(
+        &self,
+        viewport: &TerminalSnapshot,
+        selection: TerminalSelection,
+    ) -> Option<String> {
+        if snapshot_request_for_selection(viewport, selection).is_none() {
+            return selected_text_for_selection(viewport, selection);
+        }
+        self.extract_selection(selection, MAX_CLIPBOARD_EXTRACT_BYTES)
+    }
+
+    fn extract_selection(&self, selection: TerminalSelection, max_bytes: usize) -> Option<String> {
+        let (start, end) = selection.normalized();
+        let request = GridTextExtractRequest {
+            start_line: start.line,
+            start_col: start.col,
+            end_line: end.line,
+            end_col: end.col,
+            mode: match selection.mode {
+                TerminalSelectionMode::Block => GridTextExtractMode::Block,
+                TerminalSelectionMode::Lines => GridTextExtractMode::Lines,
+                TerminalSelectionMode::Simple | TerminalSelectionMode::Semantic => {
+                    GridTextExtractMode::Simple
+                }
+            },
+            max_bytes: Some(max_bytes),
+        };
+        match self.terminal.lock().extract_grid_text(request) {
+            GridTextExtractResult::Extracted(text) => Some(text),
+            GridTextExtractResult::TooLarge { .. } => None,
+        }
     }
 
     pub(super) fn selection_highlight_query(&mut self) -> Option<Arc<Zeroizing<String>>> {
@@ -1272,17 +1349,19 @@ impl TerminalPane {
         }
         let (start, end) = selection.normalized();
         // Reject ordinary multiline selections before materializing potentially large scrollback.
-        let multiline = selection.mode == TerminalSelectionMode::Lines
+        let skip_query = start.line.abs_diff(end.line) as usize > MAX_HIGHLIGHT_PATTERN_LENGTH
+            || selection.mode == TerminalSelectionMode::Lines
             || (selection.mode == TerminalSelectionMode::Block && start.line != end.line)
             || self.snapshot.lines.iter().enumerate().any(|(row, line)| {
                 let grid_line = row as i32 - self.snapshot.display_offset as i32;
                 grid_line >= start.line && grid_line < end.line && !line.wrapped
             });
-        let query = if multiline {
+        let query = if skip_query {
             None
         } else {
-            self.selected_text_snapshot()
+            self.extract_selection(selection, MAX_HIGHLIGHT_PATTERN_LENGTH * 4)
                 .map(Zeroizing::new)
+                .filter(|text| text.chars().count() <= MAX_HIGHLIGHT_PATTERN_LENGTH)
                 .filter(|text| !text.trim().is_empty() && !text.contains(['\n', '\r']))
                 .map(Arc::new)
         };
@@ -2170,7 +2249,7 @@ impl TerminalPane {
             trigger: None,
             link,
             target: self.terminal_point_for_position(event.position),
-            has_selection: self.selected_text_snapshot().is_some(),
+            has_selection: self.has_selection(),
             reference_line: navigation_line,
             command_mark_id,
             has_previous_command: command_mark_ui_visible
@@ -4605,14 +4684,26 @@ mod tests {
     }
 
     #[gpui::test]
-    fn configured_terminal_keybindings_replace_fixed_scroll_keys(cx: &mut TestAppContext) {
+    fn configured_terminal_keybindings_scroll_select_and_copy_retained_text(
+        cx: &mut TestAppContext,
+    ) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
         let pane = cx.update(|window, cx| {
             cx.set_global(TerminalKeybindings {
-                bindings: vec![(
-                    gpui::KeyBinding::new("ctrl-u", gpui::NoAction {}, None),
-                    TerminalShortcut::Top,
-                )],
+                bindings: vec![
+                    (
+                        gpui::KeyBinding::new("ctrl-u", gpui::NoAction {}, None),
+                        TerminalShortcut::Top,
+                    ),
+                    (
+                        gpui::KeyBinding::new("ctrl-alt-shift-a", gpui::NoAction {}, None),
+                        TerminalShortcut::SelectAll,
+                    ),
+                    (
+                        gpui::KeyBinding::new("ctrl-alt-shift-c", gpui::NoAction {}, None),
+                        TerminalShortcut::CopyAll,
+                    ),
+                ],
                 normalize: |key| Some(key.clone()),
             });
             cx.new(|cx| {
@@ -4634,7 +4725,7 @@ mod tests {
         pane.update(cx, |pane, cx| {
             pane.terminal
                 .lock()
-                .feed_recording_output(b"zero\r\none\r\ntwo\r\nthree");
+                .feed_recording_output(b"zero\r\none-1234567890123456two\r\nthree");
             let snapshot = pane.terminal.lock().snapshot();
             pane.snapshot = pane.stamp_snapshot(snapshot);
             pane.handle_key(&event("shift-home"), cx);
@@ -4649,6 +4740,57 @@ mod tests {
                     .trim_end(),
                 "zero"
             );
+            let expected = "zero\none-1234567890123456two\nthree";
+            for (key, text) in [("ctrl-alt-shift-a", "Ą"), ("ctrl-alt-shift-c", "{")] {
+                let mut printable = event(key);
+                printable.keystroke.key_char = Some(text.into());
+                assert!(!pane.handle_key(&printable, cx));
+            }
+            pane.handle_key(&event("ctrl-alt-shift-c"), cx);
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some(expected)
+            );
+            assert!(pane.selection.is_none());
+            let selection = TerminalSelection {
+                anchor: TerminalGridPoint { line: -2, col: 0 },
+                head: TerminalGridPoint { line: -2, col: 3 },
+                mode: TerminalSelectionMode::Simple,
+            };
+            pane.set_selection(Some(selection));
+            pane.set_long_line_view(true, cx);
+            assert!(pane.long_line_view_active());
+            cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
+            pane.handle_key(&event("ctrl-alt-shift-c"), cx);
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some(expected)
+            );
+            assert_eq!(pane.selection, Some(selection));
+            assert_eq!(pane.terminal.lock().snapshot().display_offset, 2);
+            pane.settings.copy_on_select = true;
+            cx.write_to_clipboard(ClipboardItem::new_string("pending".into()));
+            pane.copy_selection_after_select_if_configured(cx);
+            pane.handle_key(&event("ctrl-alt-shift-a"), cx);
+            assert_eq!(pane.selected_text_snapshot().as_deref(), Some(expected));
+            assert_eq!(pane.snapshot.display_offset, 2);
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(150));
+        cx.run_until_parked();
+        pane.update(cx, |pane, cx| {
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some("pending")
+            );
+            pane.copy_to_clipboard(cx);
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some("zero\none-1234567890123456two\nthree")
+            );
+            pane.set_long_line_view(false, cx);
             pane.apply_scroll_action(TerminalScrollAction::Bottom, cx);
             cx.set_global(TerminalKeybindings {
                 bindings: Vec::new(),
@@ -4656,6 +4798,14 @@ mod tests {
             });
             pane.handle_key(&event("ctrl-u"), cx);
             assert_eq!(pane.snapshot.display_offset, 0);
+            pane.terminal
+                .lock()
+                .feed_recording_output(b"\x1b[?1049h\x1b[Halt\r\nonly");
+            pane.copy_all(cx);
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some("alt\nonly")
+            );
         });
     }
 
@@ -5252,6 +5402,15 @@ mod tests {
                 head: TerminalGridPoint { line: 0, col: 5 },
                 mode: TerminalSelectionMode::Semantic,
             }));
+            assert!(pane.selection_highlight_query().is_none());
+            let snapshot = {
+                let mut terminal = pane.terminal.lock();
+                terminal.feed_recording_output(b"\x1b[2J\x1b[H");
+                terminal.feed_recording_output(&[b'x'; MAX_HIGHLIGHT_PATTERN_LENGTH + 40]);
+                terminal.snapshot()
+            };
+            pane.snapshot = pane.stamp_snapshot(snapshot);
+            pane.select_all(cx);
             assert!(pane.selection_highlight_query().is_none());
             pane.set_selection_highlighting_override(Some(false), cx);
             assert!(pane.selection_highlight_query().is_none());

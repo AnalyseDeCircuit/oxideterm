@@ -28,6 +28,18 @@ use oxideterm_gpui_settings_view::keybindings::{normalize_combo, override_bindin
 
 pub(crate) static ACTION_DEFINITIONS: LazyLock<Vec<ActionDefinition>> = LazyLock::new(|| {
     let mut actions = shortcuts::workspace_definitions();
+    // Keep bare control keys and AltGr text available to the terminal.
+    for (id, key) in [("terminal.selectAll", "a"), ("terminal.copyAll", "c")] {
+        actions.push(def(
+            id,
+            ActionScope::Terminal,
+            KeyCombo::cmd_alt(key),
+            KeyCombo {
+                alt: true,
+                ..KeyCombo::ctrl_shift(key)
+            },
+        ));
+    }
     actions.push(def(
         "app.quit",
         ActionScope::Global,
@@ -662,6 +674,20 @@ mod tests {
         cx.update(|cx| install_context_keybindings(&overrides, cx));
         cx.read(|cx| {
             let bindings = cx.global::<TerminalKeybindings>();
+            for (mac, other, action) in [
+                ("cmd-alt-a", "ctrl-alt-shift-a", TerminalShortcut::SelectAll),
+                ("cmd-alt-c", "ctrl-alt-shift-c", TerminalShortcut::CopyAll),
+            ] {
+                let chord = if cfg!(target_os = "macos") {
+                    mac
+                } else {
+                    other
+                };
+                assert_eq!(
+                    bindings.resolve(&Keystroke::parse(chord).unwrap()),
+                    Some(action)
+                );
+            }
             assert_eq!(
                 bindings.resolve(&Keystroke::parse("ctrl-u").unwrap()),
                 Some(TerminalShortcut::Top)
@@ -1279,7 +1305,9 @@ fn terminal_leaf_action(id: &str) -> bool {
     id.starts_with("terminal.scroll")
         || matches!(
             id,
-            "terminal.copyAlternate"
+            "terminal.selectAll"
+                | "terminal.copyAll"
+                | "terminal.copyAlternate"
                 | "terminal.pasteAlternate"
                 | "terminal.wordBackward"
                 | "terminal.wordForward"
