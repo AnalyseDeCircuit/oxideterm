@@ -2789,8 +2789,11 @@ impl TerminalPane {
         } else if menu.serial_transfer_menu {
             self.render_serial_transfer_menu(cx)
         } else {
+            let labels = &self.preferences.command_selection_labels;
             let mut label_rows: Vec<(&str, Option<&str>)> = vec![
                 (copy_label.as_str(), None),
+                (&labels.copy_all, labels.copy_all_shortcut.as_deref()),
+                (&labels.select_all, labels.select_all_shortcut.as_deref()),
                 (copy_command_label.as_str(), None),
                 (paste_label.as_str(), None),
                 (self.preferences.paste_labels.edit_title.as_str(), None),
@@ -2889,6 +2892,28 @@ impl TerminalPane {
                         !menu.has_selection,
                         |this, _event, _window, cx| {
                             this.copy_selection_from_context_menu(cx);
+                        },
+                        cx,
+                    ))
+                    .child(self.render_terminal_context_menu_item_with_shortcut(
+                        "lucide/copy.svg",
+                        labels.copy_all.clone(),
+                        labels.copy_all_shortcut.clone(),
+                        false,
+                        |this, _, _, cx| {
+                            this.dismiss_terminal_context_menu(cx);
+                            this.copy_all(cx);
+                        },
+                        cx,
+                    ))
+                    .child(self.render_terminal_context_menu_item_with_shortcut(
+                        "lucide/check-square.svg",
+                        labels.select_all.clone(),
+                        labels.select_all_shortcut.clone(),
+                        false,
+                        |this, _, _, cx| {
+                            this.dismiss_terminal_context_menu(cx);
+                            this.select_all(cx);
                         },
                         cx,
                     ))

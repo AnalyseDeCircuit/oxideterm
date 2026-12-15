@@ -2343,6 +2343,8 @@
         "app.fontReset": "Đặt lại cỡ chữ",
         "app.showShortcuts": "Hiển thị phím tắt",
         "terminal.search": "Tìm trong terminal",
+        "terminal.selectAll": "Chọn tất cả",
+        "terminal.copyAll": "Sao chép tất cả",
         "terminal.copy": "Sao chép từ terminal",
         "terminal.cut": "Cắt vùng chọn trong terminal",
         "terminal.paste": "Dán vào terminal",

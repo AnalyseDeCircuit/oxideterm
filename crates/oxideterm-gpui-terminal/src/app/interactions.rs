@@ -215,6 +215,17 @@ impl TerminalPane {
         let bindings = cx.try_global::<TerminalKeybindings>();
         let legacy = bindings.is_none();
         let configured = bindings.and_then(|bindings| bindings.resolve(&event.keystroke));
+        match configured {
+            Some(TerminalShortcut::SelectAll) => {
+                self.select_all(cx);
+                return true;
+            }
+            Some(TerminalShortcut::CopyAll) => {
+                self.copy_all(cx);
+                return true;
+            }
+            _ => {}
+        }
         if matches!(
             configured,
             Some(TerminalShortcut::Terminate | TerminalShortcut::Kill)
@@ -1191,9 +1202,50 @@ impl TerminalPane {
     }
 
     fn selected_text(&self) -> Option<String> {
-        let selection = self.selection?;
-        let Some(request) = snapshot_request_for_selection(&self.snapshot, selection) else {
-            return selected_text_for_selection(&self.snapshot, selection);
+        self.text_for_selection(&self.snapshot, self.selection?)
+    }
+
+    fn retained_selection(snapshot: &TerminalSnapshot) -> TerminalSelection {
+        // Grid lines are relative to the live screen, even when the viewport is scrolled up.
+        TerminalSelection {
+            anchor: TerminalGridPoint {
+                line: -(snapshot.scrollback_lines as i32),
+                col: 0,
+            },
+            head: TerminalGridPoint {
+                line: snapshot.rows.saturating_sub(1) as i32,
+                col: snapshot.cols.saturating_sub(1),
+            },
+            mode: TerminalSelectionMode::Simple,
+        }
+    }
+
+    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        let snapshot = self.terminal.lock().snapshot();
+        self.selecting = false;
+        self.selection_autoscroll_position = None;
+        self.copy_on_select_generation = self.copy_on_select_generation.wrapping_add(1);
+        self.set_selection(Some(Self::retained_selection(&snapshot)));
+        cx.notify();
+    }
+
+    pub(super) fn copy_all(&mut self, cx: &mut Context<Self>) {
+        // A direct copy leaves the user's selection and viewport untouched.
+        let snapshot = self.terminal.lock().snapshot();
+        if let Some(text) = self.text_for_selection(&snapshot, Self::retained_selection(&snapshot))
+        {
+            self.copy_on_select_generation = self.copy_on_select_generation.wrapping_add(1);
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn text_for_selection(
+        &self,
+        viewport: &TerminalSnapshot,
+        selection: TerminalSelection,
+    ) -> Option<String> {
+        let Some(request) = snapshot_request_for_selection(viewport, selection) else {
+            return selected_text_for_selection(viewport, selection);
         };
 
         // Cross-page selections outlive a viewport snapshot. Materialize only the selected grid
@@ -1201,7 +1253,7 @@ impl TerminalPane {
         let snapshot = self.terminal.lock().snapshot_with_display_offset(
             request.display_offset,
             request.rows,
-            Some(&self.snapshot),
+            Some(viewport),
         );
         selected_text_for_selection(&snapshot, selection)
     }
@@ -4375,14 +4427,26 @@ mod tests {
     }
 
     #[gpui::test]
-    fn configured_terminal_keybindings_replace_fixed_scroll_keys(cx: &mut TestAppContext) {
+    fn configured_terminal_keybindings_scroll_select_and_copy_retained_text(
+        cx: &mut TestAppContext,
+    ) {
         let (_, cx) = cx.add_window_view(|_, _| TerminalScrollTestRoot);
         let pane = cx.update(|window, cx| {
             cx.set_global(TerminalKeybindings {
-                bindings: vec![(
-                    gpui::KeyBinding::new("ctrl-u", gpui::NoAction {}, None),
-                    TerminalShortcut::Top,
-                )],
+                bindings: vec![
+                    (
+                        gpui::KeyBinding::new("ctrl-u", gpui::NoAction {}, None),
+                        TerminalShortcut::Top,
+                    ),
+                    (
+                        gpui::KeyBinding::new("ctrl-alt-a", gpui::NoAction {}, None),
+                        TerminalShortcut::SelectAll,
+                    ),
+                    (
+                        gpui::KeyBinding::new("ctrl-alt-c", gpui::NoAction {}, None),
+                        TerminalShortcut::CopyAll,
+                    ),
+                ],
                 normalize: |key| Some(key.clone()),
             });
             cx.new(|cx| {
@@ -4419,6 +4483,18 @@ mod tests {
                     .trim_end(),
                 "zero"
             );
+            let expected = "zero\none\ntwo\nthree";
+            pane.handle_key(&event("ctrl-alt-c"), cx);
+            assert_eq!(
+                cx.read_from_clipboard()
+                    .and_then(|item| item.text())
+                    .as_deref(),
+                Some(expected)
+            );
+            assert!(pane.selection.is_none());
+            pane.handle_key(&event("ctrl-alt-a"), cx);
+            assert_eq!(pane.selected_text_snapshot().as_deref(), Some(expected));
+            assert_eq!(pane.snapshot.display_offset, 2);
             pane.apply_scroll_action(TerminalScrollAction::Bottom, cx);
             cx.set_global(TerminalKeybindings {
                 bindings: Vec::new(),

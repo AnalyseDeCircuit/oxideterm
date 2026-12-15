@@ -28,6 +28,18 @@ use oxideterm_gpui_settings_view::keybindings::{normalize_combo, override_bindin
 
 pub(crate) static ACTION_DEFINITIONS: LazyLock<Vec<ActionDefinition>> = LazyLock::new(|| {
     let mut actions = shortcuts::workspace_definitions();
+    // Keep bare control keys and AltGr text available to the terminal.
+    for (id, key) in [("terminal.selectAll", "a"), ("terminal.copyAll", "c")] {
+        actions.push(def(
+            id,
+            ActionScope::Terminal,
+            KeyCombo::cmd_alt(key),
+            KeyCombo {
+                alt: true,
+                ..KeyCombo::ctrl_shift(key)
+            },
+        ));
+    }
     actions.push(def(
         "app.quit",
         ActionScope::Global,
@@ -1279,7 +1291,9 @@ fn terminal_leaf_action(id: &str) -> bool {
     id.starts_with("terminal.scroll")
         || matches!(
             id,
-            "terminal.copyAlternate"
+            "terminal.selectAll"
+                | "terminal.copyAll"
+                | "terminal.copyAlternate"
                 | "terminal.pasteAlternate"
                 | "terminal.wordBackward"
                 | "terminal.wordForward"
