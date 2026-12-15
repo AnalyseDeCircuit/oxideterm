@@ -2087,7 +2087,10 @@
       "shortcut_privacy_mode": "プライバシーモード切替",
       "source_auto": "自動（GitHub → AtomGit）",
       "copy_error": "コピー",
-      "error_copied": "コピー済み"
+      "error_copied": "コピー済み",
+      "eta_seconds": "残り約 {{seconds}} 秒",
+      "eta_minutes": "残り約 {{minutes}} 分 {{seconds}} 秒",
+      "eta_hours": "残り約 {{hours}} 時間 {{minutes}} 分"
     },
     "errors": {
       "create_group_failed": "グループの作成に失敗しました: {{error}}",

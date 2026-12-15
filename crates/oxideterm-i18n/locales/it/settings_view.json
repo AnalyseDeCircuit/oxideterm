@@ -2087,7 +2087,10 @@
       "shortcut_privacy_mode": "Attiva/disattiva modalità privacy",
       "source_auto": "Auto (GitHub → AtomGit)",
       "copy_error": "Copia",
-      "error_copied": "Copiato"
+      "error_copied": "Copiato",
+      "eta_seconds": "{{seconds}} s rimanenti",
+      "eta_minutes": "{{minutes}} min {{seconds}} s rimanenti",
+      "eta_hours": "{{hours}} h {{minutes}} min rimanenti"
     },
     "errors": {
       "create_group_failed": "Impossibile creare gruppo: {{error}}",

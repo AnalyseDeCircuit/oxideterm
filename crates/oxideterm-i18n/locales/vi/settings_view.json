@@ -2087,7 +2087,10 @@
       "shortcut_privacy_mode": "Bật/tắt chế độ riêng tư",
       "source_auto": "Tự động (GitHub → AtomGit)",
       "copy_error": "Sao chép",
-      "error_copied": "Đã sao chép"
+      "error_copied": "Đã sao chép",
+      "eta_seconds": "Còn khoảng {{seconds}} giây",
+      "eta_minutes": "Còn khoảng {{minutes}} phút {{seconds}} giây",
+      "eta_hours": "Còn khoảng {{hours}} giờ {{minutes}} phút"
     },
     "errors": {
       "create_group_failed": "Không thể tạo nhóm: {{error}}",

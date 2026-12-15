@@ -2087,7 +2087,10 @@
       "shortcut_privacy_mode": "프라이버시 모드 전환",
       "source_auto": "자동 (GitHub → AtomGit)",
       "copy_error": "복사",
-      "error_copied": "복사됨"
+      "error_copied": "복사됨",
+      "eta_seconds": "약 {{seconds}}초 남음",
+      "eta_minutes": "약 {{minutes}}분 {{seconds}}초 남음",
+      "eta_hours": "약 {{hours}}시간 {{minutes}}분 남음"
     },
     "errors": {
       "create_group_failed": "그룹 생성 실패: {{error}}",

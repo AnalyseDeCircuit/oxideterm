@@ -2087,7 +2087,10 @@
       "shortcut_privacy_mode": "切换隐私模式",
       "source_auto": "自动（GitHub → AtomGit）",
       "copy_error": "复制",
-      "error_copied": "已复制"
+      "error_copied": "已复制",
+      "eta_seconds": "预计剩余 {{seconds}} 秒",
+      "eta_minutes": "预计剩余 {{minutes}} 分 {{seconds}} 秒",
+      "eta_hours": "预计剩余 {{hours}} 小时 {{minutes}} 分"
     },
     "errors": {
       "create_group_failed": "创建分组失败: {{error}}",

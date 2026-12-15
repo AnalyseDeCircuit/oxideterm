@@ -2087,7 +2087,10 @@
       "shortcut_privacy_mode": "切換隱私模式",
       "source_auto": "自動（GitHub → AtomGit）",
       "copy_error": "複製",
-      "error_copied": "已複製"
+      "error_copied": "已複製",
+      "eta_seconds": "預計剩餘 {{seconds}} 秒",
+      "eta_minutes": "預計剩餘 {{minutes}} 分 {{seconds}} 秒",
+      "eta_hours": "預計剩餘 {{hours}} 小時 {{minutes}} 分"
     },
     "errors": {
       "create_group_failed": "無法建立群組：{{error}}",

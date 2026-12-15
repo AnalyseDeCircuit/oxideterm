@@ -2087,7 +2087,10 @@
       "shortcut_privacy_mode": "Datenschutzmodus umschalten",
       "source_auto": "Auto (GitHub → AtomGit)",
       "copy_error": "Kopieren",
-      "error_copied": "Kopiert"
+      "error_copied": "Kopiert",
+      "eta_seconds": "Noch ca. {{seconds}} s",
+      "eta_minutes": "Noch ca. {{minutes}} min {{seconds}} s",
+      "eta_hours": "Noch ca. {{hours}} h {{minutes}} min"
     },
     "errors": {
       "create_group_failed": "Gruppe konnte nicht erstellt werden: {{error}}",
