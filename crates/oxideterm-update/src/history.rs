@@ -58,10 +58,53 @@ impl NativeUpdateClient {
         page: u32,
         per_page: u32,
     ) -> Result<ReleaseHistoryPage, NativeUpdateError> {
+        match source {
+            UpdateSource::Github | UpdateSource::Atomgit => {
+                self.fetch_release_history_from_source(source, page, per_page)
+                    .await
+            }
+            UpdateSource::Auto => {
+                match self
+                    .fetch_release_history_from_source(UpdateSource::Github, page, per_page)
+                    .await
+                {
+                    Ok(history_page) => Ok(history_page),
+                    Err(primary_error) if is_fallback_eligible_history_error(&primary_error) => {
+                        tracing::warn!(
+                            page,
+                            error = %primary_error,
+                            "GitHub release history unreachable in Auto mode; falling back to AtomGit"
+                        );
+                        match self
+                            .fetch_release_history_from_source(
+                                UpdateSource::Atomgit,
+                                page,
+                                per_page,
+                            )
+                            .await
+                        {
+                            Ok(history_page) => Ok(history_page),
+                            Err(fallback_error) => Err(NativeUpdateError::Network(format!(
+                                "GitHub: {primary_error}; AtomGit: {fallback_error}"
+                            ))),
+                        }
+                    }
+                    Err(primary_error) => Err(primary_error),
+                }
+            }
+        }
+    }
+
+    async fn fetch_release_history_from_source(
+        &self,
+        source: UpdateSource,
+        page: u32,
+        per_page: u32,
+    ) -> Result<ReleaseHistoryPage, NativeUpdateError> {
         let page = page.max(1);
         let per_page = per_page.clamp(1, 50);
         let (url, accept) = match source {
-            UpdateSource::Github => (
+            UpdateSource::Auto | UpdateSource::Github => (
                 format!("{GITHUB_RELEASES_API_URL}?per_page={per_page}&page={page}"),
                 "application/vnd.github+json",
             ),
@@ -129,6 +172,18 @@ impl NativeUpdateClient {
     }
 }
 
+fn is_fallback_eligible_history_error(error: &NativeUpdateError) -> bool {
+    match error {
+        NativeUpdateError::ReleaseHistoryFetch(_) => true,
+        NativeUpdateError::ReleaseHistoryStatus { status, .. } => {
+            status.is_server_error()
+                || *status == reqwest::StatusCode::REQUEST_TIMEOUT
+                || *status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        }
+        _ => false,
+    }
+}
+
 fn parse_release_history_page<'a>(
     source: UpdateSource,
     page: u32,
@@ -153,7 +208,7 @@ fn parse_release_history_page<'a>(
         raw.len() >= per_page as usize
     };
     let prefix = match source {
-        UpdateSource::Github => GITHUB_RELEASE_TAG_PREFIX,
+        UpdateSource::Auto | UpdateSource::Github => GITHUB_RELEASE_TAG_PREFIX,
         UpdateSource::Atomgit => ATOMGIT_RELEASE_TAG_PREFIX,
     };
     let entries = raw

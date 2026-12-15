@@ -139,28 +139,36 @@ impl HelpPage<'_> {
             self.help_update_status_inline(&update_state)
         };
 
-        let mut area = div().flex().flex_col().gap(px(12.0)).child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(12.0))
-                .child(page.help_outline_button_with_disabled(
-                    self.i18n.t("settings_view.help.check_update"),
-                    button_icon,
-                    disabled,
-                    HelpRequest::Check,
-                    cx,
-                ))
-                .child(page.help_outline_button_with_disabled(
-                    self.i18n.t("settings_view.help.version_history"),
-                    "lucide/history.svg",
-                    offline_mode,
-                    HelpRequest::ReleaseHistory,
-                    cx,
-                ))
-                .children(inline_status),
-        );
+        let mut area = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(page.help_outline_button_with_disabled(
+                        self.i18n.t("settings_view.help.check_update"),
+                        button_icon,
+                        disabled,
+                        HelpRequest::Check,
+                        cx,
+                    ))
+                    .child(page.help_outline_button_with_disabled(
+                        self.i18n.t("settings_view.help.version_history"),
+                        "lucide/history.svg",
+                        offline_mode,
+                        HelpRequest::ReleaseHistory,
+                        cx,
+                    ))
+                    .children(inline_status),
+            );
 
         if let Some(detail) = self.help_update_detail(page, &update_state, cx) {
             area = area.child(detail);
@@ -225,12 +233,8 @@ impl HelpPage<'_> {
                     self.tokens.ui.success,
                 )
             }
-            NativeUpdateRenderState::Error(error) => (
-                if error.is_empty() {
-                    self.i18n.t("settings_view.help.update_error")
-                } else {
-                    error.clone()
-                },
+            NativeUpdateRenderState::Error(_) => (
+                self.i18n.t("settings_view.help.update_error"),
                 Some("lucide/alert-circle.svg"),
                 self.tokens.ui.error,
             ),
@@ -240,6 +244,7 @@ impl HelpPage<'_> {
         };
 
         let mut row = div()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(6.0))
@@ -330,8 +335,75 @@ impl HelpPage<'_> {
                     ))
                     .into_any_element(),
             ),
+            NativeUpdateRenderState::Error(error) if !error.is_empty() => {
+                Some(self.help_update_error_callout(error, cx))
+            }
             _ => None,
         }
+    }
+
+    fn help_update_error_callout(&self, error: &str, cx: &App) -> AnyElement {
+        let raw_error = error.to_string();
+        let display_error = wrappable_url_text(error);
+        let copied = self.state.read(cx).help_update_error_copied.as_deref() == Some(error);
+        let copy_label = self.i18n.t(if copied {
+            "settings_view.help.error_copied"
+        } else {
+            "settings_view.help.copy_error"
+        });
+        let copy_icon = if copied {
+            "lucide/check.svg"
+        } else {
+            "lucide/copy.svg"
+        };
+        let state = self.state.downgrade();
+        let copy_button = toolbar_button(
+            &self.tokens,
+            copy_label,
+            Some(render_icon(copy_icon, 13.0, rgb(self.tokens.ui.text))),
+            ToolbarButtonOptions {
+                button: ButtonOptions {
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Sm,
+                    radius: ButtonRadius::Md,
+                    disabled: false,
+                },
+                icon_gap: Some(5.0),
+                ..ToolbarButtonOptions::default()
+            },
+        )
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(raw_error.clone()));
+            let _ = state.update(cx, |state, cx| {
+                state.help_update_error_copied = Some(raw_error.clone());
+                cx.notify();
+            });
+            cx.stop_propagation();
+        });
+
+        let body = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_start()
+            .justify_between()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .whitespace_normal()
+                    .overflow_hidden()
+                    .font_family(settings_mono_font_family(self.settings))
+                    .child(display_error),
+            )
+            .child(div().flex_none().child(copy_button));
+
+        self.settings_callout(
+            SettingsCalloutTone::Error,
+            Some("lucide/alert-circle.svg"),
+            body.into_any_element(),
+        )
     }
 
     fn resolved_help_portable_mode(&self, cx: &App) -> bool {

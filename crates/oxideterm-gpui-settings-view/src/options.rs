@@ -657,6 +657,7 @@ pub fn update_channel_label(channel: UpdateChannel, i18n: &I18n) -> String {
 
 pub fn update_source_label(source: UpdateSource, i18n: &I18n) -> String {
     match source {
+        UpdateSource::Auto => i18n.t("settings_view.help.source_auto"),
         UpdateSource::Github => i18n.t("settings_view.help.source_github"),
         UpdateSource::Atomgit => i18n.t("settings_view.help.source_atomgit"),
     }

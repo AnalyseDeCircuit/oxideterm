@@ -2084,7 +2084,10 @@
       "update_proxy_legal_hint": "プロキシ機能は現地の法令に従って使用してください。",
       "third_party_notices": "第三者に関する表記",
       "third_party_notices_description": "同梱の依存ライブラリと画像の帰属表示、および原ライセンスへのリンク。",
-      "shortcut_privacy_mode": "プライバシーモード切替"
+      "shortcut_privacy_mode": "プライバシーモード切替",
+      "source_auto": "自動（GitHub → AtomGit）",
+      "copy_error": "コピー",
+      "error_copied": "コピー済み"
     },
     "errors": {
       "create_group_failed": "グループの作成に失敗しました: {{error}}",

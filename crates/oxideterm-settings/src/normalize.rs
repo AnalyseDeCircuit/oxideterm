@@ -1041,8 +1041,8 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     sanitize_enum(
         &mut settings,
         &["general", "updateSource"],
-        &["github", "atomgit"],
-        "github",
+        &["auto", "github", "atomgit"],
+        "auto",
         &mut validation_warnings,
     );
     sanitize_enum(

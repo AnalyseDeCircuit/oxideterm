@@ -2084,7 +2084,10 @@
       "update_proxy_legal_hint": "請遵守當地法律規定使用代理功能。",
       "third_party_notices": "第三方聲明",
       "third_party_notices_description": "應用程式隨附的依賴與圖像資源署名，以及原始授權條款連結。",
-      "shortcut_privacy_mode": "切換隱私模式"
+      "shortcut_privacy_mode": "切換隱私模式",
+      "source_auto": "自動（GitHub → AtomGit）",
+      "copy_error": "複製",
+      "error_copied": "已複製"
     },
     "errors": {
       "create_group_failed": "無法建立群組：{{error}}",

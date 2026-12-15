@@ -92,6 +92,7 @@ impl ReleaseHistoryState {
     }
 
     fn apply_page(&mut self, page: ReleaseHistoryPage) {
+        self.source = page.source;
         self.page = page.page;
         self.has_more = page.has_more;
         if page.page == 1 {

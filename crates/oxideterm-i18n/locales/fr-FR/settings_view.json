@@ -2084,7 +2084,10 @@
       "update_proxy_legal_hint": "Veuillez utiliser la fonction proxy conformément aux lois et réglementations locales.",
       "third_party_notices": "Mentions de tiers",
       "third_party_notices_description": "Attribution des dépendances et illustrations incluses, avec des liens vers leurs licences originales.",
-      "shortcut_privacy_mode": "Basculer le mode confidentialité"
+      "shortcut_privacy_mode": "Basculer le mode confidentialité",
+      "source_auto": "Auto (GitHub → AtomGit)",
+      "copy_error": "Copier",
+      "error_copied": "Copié"
     },
     "errors": {
       "create_group_failed": "Échec de la création du groupe : {{error}}",

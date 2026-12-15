@@ -838,3 +838,16 @@ impl HelpPresentation<'_> {
             .into_any_element()
     }
 }
+
+/// Inserts zero-width break points after URL delimiters so long unbroken URLs
+/// wrap inside narrow error callouts and toasts without altering clipboard copies.
+pub(crate) fn wrappable_url_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        out.push(ch);
+        if matches!(ch, '/' | '?' | '&') {
+            out.push('\u{200B}');
+        }
+    }
+    out
+}

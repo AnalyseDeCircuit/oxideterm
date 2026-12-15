@@ -36,6 +36,7 @@ pub fn endpoint_for_channel(channel: UpdateChannel) -> UpdateEndpoint {
 /// source while leaving unrecognized origins untouched.
 pub fn rewrite_download_url_for_source(url: &str, source: UpdateSource) -> String {
     match source {
+        UpdateSource::Auto => url.to_string(),
         UpdateSource::Github => {
             if let Some(rest) = url.strip_prefix(ATOMGIT_RELEASE_DOWNLOAD_PREFIX) {
                 format!("{GITHUB_RELEASE_DOWNLOAD_PREFIX}{rest}")
@@ -114,10 +115,13 @@ mod tests {
         let external_url = "https://mirror.example.invalid/OxideTerm.tar.gz";
 
         let cases = [
+            (github_url, UpdateSource::Auto, github_url),
+            (atomgit_url, UpdateSource::Auto, atomgit_url),
             (github_url, UpdateSource::Atomgit, atomgit_url),
             (atomgit_url, UpdateSource::Atomgit, atomgit_url),
             (atomgit_url, UpdateSource::Github, github_url),
             (github_url, UpdateSource::Github, github_url),
+            (external_url, UpdateSource::Auto, external_url),
             (external_url, UpdateSource::Atomgit, external_url),
             (external_url, UpdateSource::Github, external_url),
         ];

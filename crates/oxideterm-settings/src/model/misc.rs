@@ -744,7 +744,7 @@ impl PersistedSettings {
 #[cfg(test)]
 mod misc_tests {
     use super::{PersistedSettings, SettingsApplicationProxyMode};
-    use crate::DEFAULT_WINDOW_OPACITY;
+    use crate::{DEFAULT_WINDOW_OPACITY, UpdateProxyMode, UpdateSource};
 
     #[test]
     fn command_palette_mru_deduplicates_promotes_and_bounds_entries() {
@@ -798,15 +798,36 @@ mod misc_tests {
             .as_object_mut()
             .unwrap()
             .remove("wrapTabSwitching");
+        sparse["general"]
+            .as_object_mut()
+            .unwrap()
+            .remove("updateSource");
+        sparse["general"]
+            .as_object_mut()
+            .unwrap()
+            .remove("update_proxy");
 
         let defaulted: PersistedSettings = serde_json::from_value(sparse).unwrap();
         assert!(!defaulted.onboarding_disclaimer_accepted);
         assert!(defaulted.general.wrap_tab_switching);
+        assert_eq!(defaulted.general.update_source, UpdateSource::Auto);
+        assert_eq!(
+            defaulted.general.update_proxy.mode,
+            UpdateProxyMode::Application
+        );
         assert!(defaulted.appearance.show_window_titlebar);
         assert_eq!(defaulted.appearance.window_opacity, DEFAULT_WINDOW_OPACITY);
         assert!(defaulted.ssh_config.auto_load_hosts);
         assert!(!defaulted.ssh_config.auto_sync_hosts);
         assert!(!defaulted.ssh_config.allow_proxy_command);
+
+        // Explicit legacy selections must remain honored instead of being overwritten by defaults.
+        let mut explicit = PersistedSettings::default().to_value();
+        explicit["general"]["updateSource"] = serde_json::json!("github");
+        explicit["general"]["update_proxy"]["mode"] = serde_json::json!("direct");
+        let preserved: PersistedSettings = serde_json::from_value(explicit).unwrap();
+        assert_eq!(preserved.general.update_source, UpdateSource::Github);
+        assert_eq!(preserved.general.update_proxy.mode, UpdateProxyMode::Direct);
     }
 
     #[test]

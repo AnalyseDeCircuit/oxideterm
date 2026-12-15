@@ -237,7 +237,7 @@ impl NativeUpdateNotice<'_> {
             }
             NativeUpdateRenderState::Error(error) => (
                 self.i18n.t("settings_view.help.update_error"),
-                (!error.is_empty()).then(|| error.clone()),
+                (!error.is_empty()).then(|| crate::help_page::wrappable_url_text(error)),
                 None,
                 ToastVariant::Error,
             ),

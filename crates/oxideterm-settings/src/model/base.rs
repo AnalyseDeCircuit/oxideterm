@@ -172,6 +172,7 @@ impl Default for UpdateChannel {
 #[serde(rename_all = "kebab-case")]
 pub enum UpdateSource {
     #[default]
+    Auto,
     Github,
     Atomgit,
 }
@@ -179,8 +180,8 @@ pub enum UpdateSource {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum UpdateProxyMode {
-    #[default]
     Direct,
+    #[default]
     Application,
     System,
     Custom,
@@ -210,7 +211,7 @@ pub struct UpdateProxySettings {
 impl Default for UpdateProxySettings {
     fn default() -> Self {
         Self {
-            mode: UpdateProxyMode::Direct,
+            mode: UpdateProxyMode::Application,
             protocol: UpdateProxyProtocol::Http,
             host: "127.0.0.1".to_string(),
             port: 7890,

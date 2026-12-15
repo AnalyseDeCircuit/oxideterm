@@ -161,7 +161,9 @@ impl NativeUpdateClient {
         source: UpdateSource,
     ) -> Result<String, NativeUpdateError> {
         match (source, channel) {
-            (UpdateSource::Github, _) => Ok(endpoint_for_channel(channel).url.to_string()),
+            (UpdateSource::Auto | UpdateSource::Github, _) => {
+                Ok(endpoint_for_channel(channel).url.to_string())
+            }
             (UpdateSource::Atomgit, UpdateChannel::Beta) => {
                 Ok(ATOMGIT_BETA_UPDATE_ENDPOINT.to_string())
             }
@@ -196,12 +198,47 @@ impl NativeUpdateClient {
             return Ok(NativeUpdateStatus::ManagedByNix);
         }
 
-        let manifest_url = self
-            .resolve_manifest_url(request.channel, request.source)
-            .await?;
+        match request.source {
+            UpdateSource::Github | UpdateSource::Atomgit => {
+                self.check_single_source(&request, request.source).await
+            }
+            UpdateSource::Auto => {
+                match self
+                    .check_single_source(&request, UpdateSource::Github)
+                    .await
+                {
+                    Ok(status) => Ok(status),
+                    Err(primary_error) if is_fallback_eligible_manifest_error(&primary_error) => {
+                        tracing::warn!(
+                            channel = ?request.channel,
+                            error = %primary_error,
+                            "Primary GitHub update source unreachable in Auto mode; falling back to AtomGit"
+                        );
+                        match self
+                            .check_single_source(&request, UpdateSource::Atomgit)
+                            .await
+                        {
+                            Ok(status) => Ok(status),
+                            Err(fallback_error) => Err(NativeUpdateError::Network(format!(
+                                "GitHub: {primary_error}; AtomGit: {fallback_error}"
+                            ))),
+                        }
+                    }
+                    Err(primary_error) => Err(primary_error),
+                }
+            }
+        }
+    }
+
+    async fn check_single_source(
+        &self,
+        request: &NativeUpdateRequest,
+        source: UpdateSource,
+    ) -> Result<NativeUpdateStatus, NativeUpdateError> {
+        let manifest_url = self.resolve_manifest_url(request.channel, source).await?;
         tracing::debug!(
             channel = ?request.channel,
-            source = ?request.source,
+            source = ?source,
             current_version = %request.current_version,
             install_flavor = ?request.install_flavor,
             manifest_url = %manifest_url,
@@ -210,7 +247,7 @@ impl NativeUpdateClient {
         let response = self.http.get(&manifest_url).send().await.map_err(|error| {
             tracing::warn!(
                 channel = ?request.channel,
-                source = ?request.source,
+                source = ?source,
                 manifest_url = %manifest_url,
                 error = %error,
                 "Update manifest fetch failed"
@@ -221,7 +258,7 @@ impl NativeUpdateClient {
             let status = response.status();
             tracing::warn!(
                 channel = ?request.channel,
-                source = ?request.source,
+                source = ?source,
                 status = status.as_u16(),
                 manifest_url = %manifest_url,
                 "Update manifest endpoint returned non-success status"
@@ -239,7 +276,7 @@ impl NativeUpdateClient {
         let manifest: NativeUpdateManifest = serde_json::from_slice(&bytes).map_err(|error| {
             tracing::warn!(
                 channel = ?request.channel,
-                source = ?request.source,
+                source = ?source,
                 error = %error,
                 "Failed to parse update manifest JSON"
             );
@@ -252,10 +289,11 @@ impl NativeUpdateClient {
             request.install_flavor,
         ) {
             Some(mut package) => {
-                package.url = rewrite_download_url_for_source(&package.url, request.source);
+                // Rewrite against the concrete source that answered so downloads use the reachable mirror.
+                package.url = rewrite_download_url_for_source(&package.url, source);
                 tracing::info!(
                     channel = ?request.channel,
-                    source = ?request.source,
+                    source = ?source,
                     version = %package.version,
                     platform_key = %package.platform_key,
                     "Update package available"
@@ -683,6 +721,18 @@ impl NativeUpdateClient {
     }
 }
 
+fn is_fallback_eligible_manifest_error(error: &NativeUpdateError) -> bool {
+    match error {
+        NativeUpdateError::ManifestFetch(_) => true,
+        NativeUpdateError::ManifestStatus { status, .. } => {
+            status.is_server_error()
+                || *status == StatusCode::REQUEST_TIMEOUT
+                || *status == StatusCode::TOO_MANY_REQUESTS
+        }
+        _ => false,
+    }
+}
+
 fn build_update_http_client(
     proxy: &UpdateProxySettings,
 ) -> Result<reqwest::Client, NativeUpdateError> {
@@ -997,5 +1047,97 @@ mod tests {
         assert!(name.starts_with("1.2.0-beta.1-"));
         assert!(!name.contains('/'));
         assert!(!name.contains('?'));
+    }
+
+    #[tokio::test]
+    async fn auto_source_falls_back_to_atomgit_while_explicit_github_stays_locked() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        async fn read_connect_target(listener: &tokio::net::TcpListener) -> String {
+            let (mut stream, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .expect("expected proxy connection")
+                .expect("accept failed");
+            let mut buf = [0u8; 512];
+            let n = stream.read(&mut buf).await.unwrap_or(0);
+            let _ = stream
+                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                .await;
+            let request_line = String::from_utf8_lossy(&buf[..n])
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string();
+            request_line
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let proxy_settings = UpdateProxySettings {
+            mode: oxideterm_settings::UpdateProxyMode::Custom,
+            protocol: oxideterm_settings::UpdateProxyProtocol::Http,
+            host: "127.0.0.1".to_string(),
+            port,
+            no_proxy: String::new(),
+            extra: oxideterm_settings::ExtraFields::default(),
+        };
+        let client = NativeUpdateClient::with_update_proxy(&proxy_settings).unwrap();
+
+        // Auto mode tries GitHub first, then falls back to AtomGit when GitHub fails.
+        let auto_client = client.clone();
+        let auto_task = tokio::spawn(async move {
+            auto_client
+                .check(NativeUpdateRequest {
+                    channel: oxideterm_settings::UpdateChannel::Stable,
+                    source: oxideterm_settings::UpdateSource::Auto,
+                    current_version: "1.0.0".into(),
+                    target: PlatformTarget::new("windows", "x86_64"),
+                    install_flavor: InstallFlavor::Portable,
+                })
+                .await
+        });
+
+        let first = read_connect_target(&listener).await;
+        let second = read_connect_target(&listener).await;
+        assert!(
+            first.contains("github.com:443"),
+            "Auto mode must try GitHub first, got: {first}"
+        );
+        assert!(
+            second.contains("api.atomgit.com:443"),
+            "Auto mode must fall back to AtomGit after GitHub fails, got: {second}"
+        );
+        let auto_err = auto_task.await.unwrap().unwrap_err().to_string();
+        assert!(
+            auto_err.contains("GitHub:") && auto_err.contains("AtomGit:"),
+            "Combined fallback failure must report both sources, got: {auto_err}"
+        );
+
+        // Explicit GitHub selection must remain locked and never contact AtomGit.
+        let locked_client = client.clone();
+        let locked_task = tokio::spawn(async move {
+            locked_client
+                .check(NativeUpdateRequest {
+                    channel: oxideterm_settings::UpdateChannel::Stable,
+                    source: oxideterm_settings::UpdateSource::Github,
+                    current_version: "1.0.0".into(),
+                    target: PlatformTarget::new("windows", "x86_64"),
+                    install_flavor: InstallFlavor::Portable,
+                })
+                .await
+        });
+
+        let only_request = read_connect_target(&listener).await;
+        assert!(
+            only_request.contains("github.com:443"),
+            "Explicit GitHub source must request GitHub, got: {only_request}"
+        );
+        assert!(locked_task.await.unwrap().is_err());
+        let unexpected_second =
+            tokio::time::timeout(Duration::from_millis(80), listener.accept()).await;
+        assert!(
+            unexpected_second.is_err(),
+            "Explicit GitHub source must not fall back to AtomGit"
+        );
     }
 }

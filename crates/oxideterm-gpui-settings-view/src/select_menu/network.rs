@@ -73,7 +73,11 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
             }
             (SettingsTab::Help, SettingsSelect::UpdateSource) => {
                 let mut popup = select_overlay_popup(&self.tokens, width);
-                for source in [UpdateSource::Github, UpdateSource::Atomgit] {
+                for source in [
+                    UpdateSource::Auto,
+                    UpdateSource::Github,
+                    UpdateSource::Atomgit,
+                ] {
                     let label = update_source_label(source, &self.i18n);
                     popup = popup.child(select_option_action(
                         select_option(
@@ -102,9 +106,9 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                 let mut popup = select_overlay_popup(&self.tokens, width);
                 let current = settings.general.update_proxy.mode;
                 for mode in [
-                    UpdateProxyMode::Direct,
                     UpdateProxyMode::Application,
                     UpdateProxyMode::System,
+                    UpdateProxyMode::Direct,
                     UpdateProxyMode::Custom,
                 ] {
                     popup = popup.child(select_option_action(
