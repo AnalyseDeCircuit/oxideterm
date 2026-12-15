@@ -119,7 +119,7 @@
     "host_monitor": {
       "sampling": {
         "interval": "{{seconds}} s",
-        "interval_tooltip": "Monitoraggio e processi: aggiornamento ogni {{seconds}} s. Fai clic per cambiare intervallo."
+        "interval_tooltip": "Aggiorna il monitor di sistema ogni {{seconds}} secondi. Fai clic per cambiare."
       }
     },
     "host_gpu": {
@@ -218,7 +218,9 @@
         "action_failed": "Azione processo non riuscita.",
         "action_succeeded": "Azione del processo per il PID {{pid}} completata.",
         "partial_support": "La gestione processi è parziale su {{os}}."
-      }
+      },
+      "sampling_interval": "{{seconds}} s",
+      "sampling_interval_tooltip": "Aggiorna i processi ogni {{seconds}} secondi. Fai clic per cambiare."
     },
     "host_docker": {
       "toast": {
@@ -1166,7 +1168,13 @@
         "unknown_error": "Errore sconosciuto durante la scansione dei pacchetti."
       }
     },
-    "session_footer_counts": "Attive: {{active}} · Selezionate: {{selected}}"
+    "session_footer_counts": "Attive: {{active}} · Selezionate: {{selected}}",
+    "host_tools_polling": {
+      "manual": "Manuale",
+      "interval": "{{seconds}} s",
+      "manual_tooltip": "Solo aggiornamento manuale. Fai clic per attivare il polling automatico.",
+      "interval_tooltip": "Aggiornamento automatico ogni {{seconds}} secondi. Fai clic per cambiare."
+    }
   },
   "sessions": {
     "tree": {

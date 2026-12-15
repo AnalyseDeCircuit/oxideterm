@@ -811,21 +811,12 @@ impl HostToolsEntity {
                 .into_any_element()
         };
 
-        // Web has no background sampler, so the cadence control would do nothing.
-        #[cfg(not(target_family = "wasm"))]
-        let interval_button = Some(render_sampling_interval_button(
-            tokens,
+        let interval_button = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Container,
             &panel.selected_connection_id,
-            &oxideterm_connection_monitor::container::CONTAINER_SAMPLING_INTERVALS,
-            oxideterm_connection_monitor::container::clamp_interval_secs(
-                self.monitoring.container_sampling_interval_secs,
-            ),
-            i18n.t("sidebar.host_container.sampling.interval"),
-            i18n.t("sidebar.host_container.sampling.interval_tooltip"),
-            |secs| HostToolsWindowIntent::SetContainerSamplingInterval { secs },
-        ));
-        #[cfg(target_family = "wasm")]
-        let interval_button: Option<AnyElement> = None;
+            tokens,
+            i18n,
+        );
 
         div()
             .w_full()

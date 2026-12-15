@@ -109,7 +109,9 @@ pub struct HostToolsEntity {
     connection_labels: HashMap<String, String>,
     pub(crate) messages: Option<HostToolsMessages>,
     pub(crate) lifecycle_refresh_task: Option<Task<()>>,
-    window_active: bool,
+    pub(crate) snapshot_poll_task: Option<Task<()>>,
+    pub(crate) snapshot_poll_key: Option<(ContextSidebarTool, String, u64, bool)>,
+    pub(crate) window_active: bool,
     #[cfg(all(test, not(target_family = "wasm")))]
     test_resource_sampler: Option<Arc<dyn ResourceSampler>>,
     #[cfg(test)]
@@ -356,6 +358,8 @@ impl HostToolsEntity {
             connection_labels: HashMap::new(),
             messages: None,
             lifecycle_refresh_task: None,
+            snapshot_poll_task: None,
+            snapshot_poll_key: None,
             window_active: true,
             #[cfg(all(test, not(target_family = "wasm")))]
             test_resource_sampler: None,
@@ -475,11 +479,12 @@ impl HostToolsEntity {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub fn set_window_active(&mut self, active: bool) {
+    pub fn set_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.window_active == active {
             return;
         }
         self.window_active = active;
+        self.sync_snapshot_polling(cx);
         #[cfg(not(target_family = "wasm"))]
         {
             let throttled = !active;
@@ -707,6 +712,7 @@ impl HostToolsEntity {
             return false;
         }
         self.active_tool = tool;
+        self.sync_snapshot_polling(cx);
         cx.notify();
         true
     }
@@ -1258,6 +1264,7 @@ impl HostToolsEntity {
             self.host_redis.expanded_segments.clear();
         }
         self.selected_connection_id = Some(connection_id);
+        self.sync_snapshot_polling(cx);
         self.selector_open = false;
         self.selector_highlighted_index = None;
         self.selector_focus_origin = focus_origin;
@@ -1326,6 +1333,7 @@ impl HostToolsEntity {
                     return;
                 };
                 self.selected_connection_id = Some(connection.connection_id.clone());
+                self.sync_snapshot_polling(cx);
                 cx.notify();
                 connection.connection_id
             }
@@ -1434,6 +1442,7 @@ impl HostToolsEntity {
     pub fn take_selected_connection(&mut self, cx: &mut Context<Self>) -> Option<String> {
         self.ui.host_redis_password = zeroize::Zeroizing::default();
         let selected = self.selected_connection_id.take();
+        self.sync_snapshot_polling(cx);
         if let Some(id) = selected.as_deref() {
             self.cancel_bridge_captures(Some(id));
             self.retire_docker_action(id);

@@ -77,15 +77,10 @@ pub enum HostToolsWindowIntent {
         tool: ContextSidebarTool,
         enabled: bool,
     },
-    SetMonitorSamplingInterval {
-        secs: u64,
-    },
-    SetGpuSamplingInterval {
-        secs: u64,
-    },
-    /// Persists the container inventory cadence; the sampler restarts through
-    /// the settings observer so the panel never owns a second timer.
-    SetContainerSamplingInterval {
+    /// Persists a Host Tools polling interval; the settings observer restarts
+    /// or cancels the corresponding sampler/timer.
+    SetSamplingInterval {
+        tool: ContextSidebarTool,
         secs: u64,
     },
 }

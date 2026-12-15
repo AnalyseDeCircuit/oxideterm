@@ -64,6 +64,87 @@ impl ContextSidebarTool {
 }
 
 impl ContextSidebarTool {
+    pub fn sampling_interval_presets(self) -> Option<&'static [u64]> {
+        match self {
+            Self::Monitor | Self::Processes => {
+                Some(&oxideterm_settings::MONITOR_SAMPLING_INTERVAL_PRESETS)
+            }
+            Self::Gpu => Some(&oxideterm_settings::GPU_SAMPLING_INTERVAL_PRESETS),
+            Self::Container => Some(&oxideterm_settings::CONTAINER_SAMPLING_INTERVAL_PRESETS),
+            Self::Services | Self::Logs | Self::Ports | Self::Filesystems => {
+                Some(&oxideterm_settings::SNAPSHOT_SAMPLING_INTERVAL_PRESETS)
+            }
+            Self::Tmux | Self::Schedules | Self::Packages | Self::Redis => None,
+        }
+    }
+
+    pub fn sampling_interval_secs(
+        self,
+        settings: &oxideterm_settings::HostToolsSettings,
+    ) -> Option<u64> {
+        Some(match self {
+            Self::Monitor => settings.monitor_sampling_interval_secs,
+            Self::Processes => settings.processes_sampling_interval_secs,
+            Self::Gpu => settings.gpu_sampling_interval_secs,
+            Self::Container => settings.container_sampling_interval_secs,
+            Self::Services => settings.services_sampling_interval_secs,
+            Self::Logs => settings.logs_sampling_interval_secs,
+            Self::Ports => settings.ports_sampling_interval_secs,
+            Self::Filesystems => settings.filesystems_sampling_interval_secs,
+            Self::Tmux | Self::Schedules | Self::Packages | Self::Redis => return None,
+        })
+    }
+
+    pub fn set_sampling_interval_secs(
+        self,
+        settings: &mut oxideterm_settings::HostToolsSettings,
+        secs: u64,
+    ) {
+        use oxideterm_settings::{
+            clamp_container_sampling_interval_secs, clamp_gpu_sampling_interval_secs,
+            clamp_monitor_sampling_interval_secs, clamp_snapshot_sampling_interval_secs,
+        };
+        match self {
+            Self::Monitor => {
+                settings.monitor_sampling_interval_secs =
+                    clamp_monitor_sampling_interval_secs(secs);
+            }
+            Self::Processes => {
+                settings.processes_sampling_interval_secs =
+                    clamp_monitor_sampling_interval_secs(secs);
+            }
+            Self::Gpu => {
+                settings.gpu_sampling_interval_secs = clamp_gpu_sampling_interval_secs(secs);
+            }
+            Self::Container => {
+                settings.container_sampling_interval_secs =
+                    clamp_container_sampling_interval_secs(secs);
+            }
+            Self::Services => {
+                settings.services_sampling_interval_secs =
+                    clamp_snapshot_sampling_interval_secs(secs);
+            }
+            Self::Logs => {
+                settings.logs_sampling_interval_secs = clamp_snapshot_sampling_interval_secs(secs);
+            }
+            Self::Ports => {
+                settings.ports_sampling_interval_secs = clamp_snapshot_sampling_interval_secs(secs);
+            }
+            Self::Filesystems => {
+                settings.filesystems_sampling_interval_secs =
+                    clamp_snapshot_sampling_interval_secs(secs);
+            }
+            Self::Tmux | Self::Schedules | Self::Packages | Self::Redis => {}
+        }
+    }
+
+    pub fn supports_optional_snapshot_polling(self) -> bool {
+        matches!(
+            self,
+            Self::Services | Self::Logs | Self::Ports | Self::Filesystems
+        )
+    }
+
     pub fn monitoring_enabled(self, settings: &oxideterm_settings::HostToolsSettings) -> bool {
         match self {
             Self::Monitor => settings.monitor_enabled,
@@ -126,23 +207,39 @@ fn sampling_controls_advance_and_wrap_on_their_own_presets() {
 #[cfg(not(target_family = "wasm"))]
 fn render_sampling_interval_button(
     tokens: &ThemeTokens,
+    tool: ContextSidebarTool,
     connection_id: &str,
     presets: &[u64],
     interval_secs: u64,
     label: String,
     tooltip: String,
-    intent: fn(u64) -> HostToolsWindowIntent,
+    active_tint: bool,
 ) -> AnyElement {
     let next = next_sampling_interval(presets, interval_secs);
     let seconds = interval_secs.to_string();
     let tooltip = tooltip.replace("{{seconds}}", &seconds);
     let tooltip_tokens = *tokens;
     let theme = tokens.ui;
+    let base_bg = if active_tint {
+        rgba((theme.accent << 8) | 0x22)
+    } else {
+        rgb(theme.bg_hover).into()
+    };
+    let hover_bg = if active_tint {
+        rgba((theme.accent << 8) | 0x33)
+    } else {
+        rgb(theme.bg_panel).into()
+    };
+    let base_text = if active_tint {
+        rgb(theme.accent)
+    } else {
+        rgb(theme.text_muted)
+    };
     div()
         .id(host_tools_row_id(
             "host-sampling-interval",
             connection_id,
-            seconds.clone(),
+            format!("{tool:?}-{seconds}"),
         ))
         .flex_none()
         .h(px(24.0))
@@ -150,16 +247,21 @@ fn render_sampling_interval_button(
         .flex()
         .items_center()
         .rounded(px(tokens.radii.sm))
-        .bg(rgb(theme.bg_hover))
+        .bg(base_bg)
         .text_size(px(tokens.metrics.ui_text_2xs))
-        .text_color(rgb(theme.text_muted))
+        .text_color(base_text)
         .cursor_pointer()
-        .hover(move |style| style.bg(rgb(theme.bg_panel)).text_color(rgb(theme.text)))
+        .hover(move |style| style.bg(hover_bg).text_color(rgb(theme.text)))
         .tooltip(move |_, cx| {
             oxideterm_gpui_ui::tooltip::tooltip_view(tooltip_tokens, tooltip.clone(), None, cx)
         })
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            window.dispatch_action(Box::new(HostToolsWindowRequest::new(intent(next))), cx);
+            window.dispatch_action(
+                Box::new(HostToolsWindowRequest::new(
+                    HostToolsWindowIntent::SetSamplingInterval { tool, secs: next },
+                )),
+                cx,
+            );
             cx.stop_propagation();
         })
         .child(label.replace("{{seconds}}", &seconds))
@@ -190,25 +292,74 @@ fn connection_secondary_host<'a>(
 }
 
 impl HostToolsEntity {
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn render_monitor_sampling_interval_pill(
+    pub(crate) fn render_tool_sampling_interval_pill(
         &self,
+        tool: ContextSidebarTool,
         connection_id: &str,
         tokens: &ThemeTokens,
         i18n: &I18n,
-    ) -> AnyElement {
-        use oxideterm_connection_monitor::{
-            MONITOR_SAMPLING_INTERVALS, clamp_monitor_interval_secs,
-        };
-        render_sampling_interval_button(
-            tokens,
-            connection_id,
-            &MONITOR_SAMPLING_INTERVALS,
-            clamp_monitor_interval_secs(self.monitoring.monitor_sampling_interval_secs),
-            i18n.t("sidebar.host_monitor.sampling.interval"),
-            i18n.t("sidebar.host_monitor.sampling.interval_tooltip"),
-            |secs| HostToolsWindowIntent::SetMonitorSamplingInterval { secs },
-        )
+    ) -> Option<AnyElement> {
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (tool, connection_id, tokens, i18n);
+            None
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let presets = tool.sampling_interval_presets()?;
+            let interval_secs = tool.sampling_interval_secs(&self.monitoring)?;
+            let (label, tooltip, active_tint) = match tool {
+                ContextSidebarTool::Monitor => (
+                    i18n.t("sidebar.host_monitor.sampling.interval"),
+                    i18n.t("sidebar.host_monitor.sampling.interval_tooltip"),
+                    false,
+                ),
+                ContextSidebarTool::Processes => (
+                    i18n.t("sidebar.host_processes.sampling_interval"),
+                    i18n.t("sidebar.host_processes.sampling_interval_tooltip"),
+                    false,
+                ),
+                ContextSidebarTool::Gpu => (
+                    i18n.t("sidebar.host_gpu.sampling.interval"),
+                    i18n.t("sidebar.host_gpu.sampling.interval_tooltip"),
+                    false,
+                ),
+                ContextSidebarTool::Container => (
+                    i18n.t("sidebar.host_container.sampling.interval"),
+                    i18n.t("sidebar.host_container.sampling.interval_tooltip"),
+                    false,
+                ),
+                ContextSidebarTool::Services
+                | ContextSidebarTool::Logs
+                | ContextSidebarTool::Ports
+                | ContextSidebarTool::Filesystems => {
+                    if interval_secs == 0 {
+                        (
+                            i18n.t("sidebar.host_tools_polling.manual"),
+                            i18n.t("sidebar.host_tools_polling.manual_tooltip"),
+                            false,
+                        )
+                    } else {
+                        (
+                            i18n.t("sidebar.host_tools_polling.interval"),
+                            i18n.t("sidebar.host_tools_polling.interval_tooltip"),
+                            true,
+                        )
+                    }
+                }
+                _ => return None,
+            };
+            Some(render_sampling_interval_button(
+                tokens,
+                tool,
+                connection_id,
+                presets,
+                interval_secs,
+                label,
+                tooltip,
+                active_tint,
+            ))
+        }
     }
 
     pub fn render_connection_switcher(

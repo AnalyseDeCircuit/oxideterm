@@ -142,27 +142,26 @@ impl HostToolsEntity {
                 self.render_monitor_header_summary(header, selected_id, metrics, render, cx)
             })
             .when(metrics.is_none() && monitor_enabled, |header| {
-                #[cfg(target_family = "wasm")]
-                {
-                    header
-                }
-                #[cfg(not(target_family = "wasm"))]
-                {
-                    header.child(
-                        div()
-                            .px_1()
-                            .w_full()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .child(self.render_monitor_sampling_interval_pill(
-                                selected_id,
-                                &render.tokens,
-                                &render.i18n,
-                            )),
-                    )
-                }
+                header.when_some(
+                    self.render_tool_sampling_interval_pill(
+                        ContextSidebarTool::Monitor,
+                        selected_id,
+                        &render.tokens,
+                        &render.i18n,
+                    ),
+                    |header, pill| {
+                        header.child(
+                            div()
+                                .px_1()
+                                .w_full()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .child(pill),
+                        )
+                    },
+                )
             })
             .when(can_retry_sampling, |header| {
                 header.child(
@@ -330,11 +329,12 @@ impl HostToolsEntity {
         let (os_label, arch_label) = info
             .map(format_compact_system_parts)
             .unwrap_or((None, None));
-        #[cfg(not(target_family = "wasm"))]
-        let interval_pill =
-            Some(self.render_monitor_sampling_interval_pill(selected_id, &tokens, &render.i18n));
-        #[cfg(target_family = "wasm")]
-        let interval_pill: Option<AnyElement> = None;
+        let interval_pill = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Monitor,
+            selected_id,
+            &tokens,
+            &render.i18n,
+        );
         header
             .when(os_label.is_some() || arch_label.is_some(), |header| {
                 header.child(

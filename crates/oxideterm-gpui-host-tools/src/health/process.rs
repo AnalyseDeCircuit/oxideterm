@@ -104,14 +104,12 @@ impl HostToolsEntity {
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        #[cfg(target_family = "wasm")]
-        let interval_pill: Option<AnyElement> = {
-            let _ = selected_id;
-            None
-        };
-        #[cfg(not(target_family = "wasm"))]
-        let interval_pill =
-            Some(self.render_monitor_sampling_interval_pill(selected_id, tokens, i18n));
+        let interval_pill = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Processes,
+            selected_id,
+            tokens,
+            i18n,
+        );
         div()
             .flex()
             .flex_wrap()

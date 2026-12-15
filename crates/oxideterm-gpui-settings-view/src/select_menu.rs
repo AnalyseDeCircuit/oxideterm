@@ -1071,6 +1071,9 @@ pub fn connection_duration_label(select: SettingsSelect, seconds: i64, i18n: &I1
 }
 
 pub fn host_tools_sampling_interval_label(seconds: u64, i18n: &I18n) -> String {
+    if seconds == 0 {
+        return i18n.t("settings_view.connections.host_tools.manual");
+    }
     i18n.t("settings_view.connections.host_tools.seconds")
         .replace("{{seconds}}", &seconds.to_string())
 }

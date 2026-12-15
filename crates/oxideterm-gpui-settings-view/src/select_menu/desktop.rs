@@ -22,7 +22,8 @@ use oxideterm_i18n::I18n;
 use oxideterm_settings::{
     CONTAINER_SAMPLING_INTERVAL_PRESETS, ConnectionPoolSettings, FrostedGlassMode,
     GPU_SAMPLING_INTERVAL_PRESETS, MONITOR_SAMPLING_INTERVAL_PRESETS, NO_TIMEOUT_SECS,
-    PersistedSettings, RemoteShellIntegrationMode, TerminalSemanticScheme,
+    PersistedSettings, RemoteShellIntegrationMode, SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+    TerminalSemanticScheme,
 };
 use oxideterm_settings_model::{
     SEMANTIC_CLASSES, SemanticRuleContext, edit_custom_semantic_scheme,
@@ -1103,7 +1104,12 @@ impl SettingsSelectMenu<'_> {
                 SettingsTab::Connections,
                 SettingsSelect::MonitorSamplingInterval
                 | SettingsSelect::GpuSamplingInterval
-                | SettingsSelect::ContainerSamplingInterval,
+                | SettingsSelect::ProcessesSamplingInterval
+                | SettingsSelect::ContainerSamplingInterval
+                | SettingsSelect::ServicesSamplingInterval
+                | SettingsSelect::LogsSamplingInterval
+                | SettingsSelect::PortsSamplingInterval
+                | SettingsSelect::FilesystemsSamplingInterval,
             ) => {
                 let (presets, selected): (&[u64], u64) = match open_select {
                     SettingsSelect::MonitorSamplingInterval => (
@@ -1114,9 +1120,29 @@ impl SettingsSelectMenu<'_> {
                         &GPU_SAMPLING_INTERVAL_PRESETS,
                         settings.host_tools.gpu_sampling_interval_secs,
                     ),
+                    SettingsSelect::ProcessesSamplingInterval => (
+                        &MONITOR_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.processes_sampling_interval_secs,
+                    ),
                     SettingsSelect::ContainerSamplingInterval => (
                         &CONTAINER_SAMPLING_INTERVAL_PRESETS,
                         settings.host_tools.container_sampling_interval_secs,
+                    ),
+                    SettingsSelect::ServicesSamplingInterval => (
+                        &SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.services_sampling_interval_secs,
+                    ),
+                    SettingsSelect::LogsSamplingInterval => (
+                        &SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.logs_sampling_interval_secs,
+                    ),
+                    SettingsSelect::PortsSamplingInterval => (
+                        &SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.ports_sampling_interval_secs,
+                    ),
+                    SettingsSelect::FilesystemsSamplingInterval => (
+                        &SNAPSHOT_SAMPLING_INTERVAL_PRESETS,
+                        settings.host_tools.filesystems_sampling_interval_secs,
                     ),
                     _ => unreachable!(),
                 };
@@ -1143,9 +1169,30 @@ impl SettingsSelectMenu<'_> {
                                             settings.host_tools.gpu_sampling_interval_secs =
                                                 seconds;
                                         }
+                                        SettingsSelect::ProcessesSamplingInterval => {
+                                            settings.host_tools.processes_sampling_interval_secs =
+                                                seconds;
+                                        }
                                         SettingsSelect::ContainerSamplingInterval => {
                                             settings.host_tools.container_sampling_interval_secs =
                                                 seconds;
+                                        }
+                                        SettingsSelect::ServicesSamplingInterval => {
+                                            settings.host_tools.services_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::LogsSamplingInterval => {
+                                            settings.host_tools.logs_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::PortsSamplingInterval => {
+                                            settings.host_tools.ports_sampling_interval_secs =
+                                                seconds;
+                                        }
+                                        SettingsSelect::FilesystemsSamplingInterval => {
+                                            settings
+                                                .host_tools
+                                                .filesystems_sampling_interval_secs = seconds;
                                         }
                                         _ => {}
                                     },

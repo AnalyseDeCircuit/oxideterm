@@ -119,7 +119,7 @@
     "host_monitor": {
       "sampling": {
         "interval": "{{seconds}}s",
-        "interval_tooltip": "Monitor and Processes refresh interval: {{seconds}}s. Click to change."
+        "interval_tooltip": "Refresh system monitor every {{seconds}} seconds. Click to change."
       }
     },
     "host_gpu": {
@@ -218,7 +218,9 @@
         "action_failed": "Process action failed.",
         "action_succeeded": "Process action completed for PID {{pid}}.",
         "partial_support": "Process management is partial on {{os}}."
-      }
+      },
+      "sampling_interval": "{{seconds}}s",
+      "sampling_interval_tooltip": "Refresh processes every {{seconds}} seconds. Click to change."
     },
     "host_docker": {
       "toast": {
@@ -1166,7 +1168,13 @@
         "unknown_error": "Unknown package scan error."
       }
     },
-    "session_footer_counts": "Active: {{active}} · Selected: {{selected}}"
+    "session_footer_counts": "Active: {{active}} · Selected: {{selected}}",
+    "host_tools_polling": {
+      "manual": "Manual",
+      "interval": "{{seconds}}s",
+      "manual_tooltip": "Manual refresh only. Click to enable auto-polling.",
+      "interval_tooltip": "Auto-refresh every {{seconds}} seconds. Click to change."
+    }
   },
   "sessions": {
     "tree": {
