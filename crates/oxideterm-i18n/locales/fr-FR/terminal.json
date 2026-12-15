@@ -726,6 +726,11 @@
       "trzsz_disabled": "Activez le transfert trzsz dans les paramètres du terminal avant d'utiliser ce repli.",
       "handshake_timeout": "Aucune demande de transfert reçue de {{command}}. Vérifiez que l'outil distant est installé.",
       "write_failed": "Impossible d'envoyer {{command}} au terminal."
+    },
+    "long_line_view": {
+      "menu": "Affichage lignes longues (sans retour)",
+      "enable": "Activer l'affichage lignes longues (défilement horizontal)",
+      "disable": "Désactiver l'affichage lignes longues (rétablir le retour à la ligne)"
     }
   },
   "search": {

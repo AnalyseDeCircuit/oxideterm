@@ -113,11 +113,17 @@ impl WorkspaceApp {
         let session_log_active =
             self.active_terminal_session_log_status(cx).state != TerminalSessionLogState::Idle;
         let timestamps_active = self.active_terminal_timestamps_enabled(cx);
+        let long_line_view_active = self.active_terminal_long_line_view_enabled(cx);
         let highlight_override_active = self.active_terminal_highlight_override(cx);
         let timestamps_tooltip_title = if timestamps_active {
             self.i18n.t("terminal.recording.hide_timestamps")
         } else {
             self.i18n.t("terminal.recording.show_timestamps")
+        };
+        let long_line_tooltip_title = if long_line_view_active {
+            self.i18n.t("terminal.long_line_view.disable")
+        } else {
+            self.i18n.t("terminal.long_line_view.enable")
         };
         let recording_toggle_tooltip_title = match recording_status.state {
             TerminalRecordingState::Idle => self.i18n.t("terminal.recording.title"),
@@ -345,9 +351,7 @@ impl WorkspaceApp {
                                     let expanding =
                                         !this.terminal_command_sender.read(cx).is_expanded();
                                     if expanding {
-                                        this.close_terminal_quick_commands_panel(cx);
-                                        this.close_terminal_command_overlays(cx);
-                                        this.ime_marked_text = None;
+                                        this.cleanup_after_terminal_command_sender_expand(cx);
                                     }
                                     this.terminal_command_sender.update(cx, |sender, cx| {
                                         sender.toggle_expanded(cx);
@@ -537,6 +541,27 @@ impl WorkspaceApp {
                                 timestamps_tooltip_title,
                                 |this, _event, _window, cx| {
                                     this.toggle_active_terminal_timestamps(cx);
+                                    cx.stop_propagation();
+                                },
+                                cx,
+                            ))
+                            .child(self.terminal_command_action_button(
+                                LucideIcon::ArrowLeftRight,
+                                if long_line_view_active {
+                                    rgb(theme.accent)
+                                } else {
+                                    rgb(theme.text_muted)
+                                },
+                                false,
+                                Some(if long_line_view_active {
+                                    rgba((theme.accent << 8) | 0x26)
+                                } else {
+                                    rgba(0x00000000)
+                                }),
+                                "terminal-command-long-line-view",
+                                long_line_tooltip_title,
+                                |this, _event, _window, cx| {
+                                    this.toggle_active_terminal_long_line_view(cx);
                                     cx.stop_propagation();
                                 },
                                 cx,
@@ -1170,7 +1195,7 @@ impl WorkspaceApp {
                                     placeholder: self
                                         .i18n
                                         .t("terminal.broadcast.group_name_placeholder"),
-                                    focused: true,
+                                    focused: self.terminal.read(cx).command_panel_input_focused,
                                     caret_visible: self.input_caret.visible(),
                                     secret: false,
                                     selected_all: false,
@@ -1179,7 +1204,7 @@ impl WorkspaceApp {
                                 },
                             )
                             .h(px(28.0)),
-                            |_this, _cx| {},
+                            Self::focus_command_panel_input,
                             cx,
                         ),
                     )

@@ -121,7 +121,7 @@ impl TerminalPane {
         let Some(bounds) = self.bounds.filter(|bounds| bounds.contains(&position)) else {
             return false;
         };
-        let left = self.timestamp_gutter_width() - f32::from(self.horizontal_scroll_offset_px);
+        let left = self.timestamp_gutter_width() - f32::from(self.pinned_horizontal_offset());
         let x = f32::from(position.x - bounds.origin.x) - TERMINAL_CONTENT_PADDING;
         let y = f32::from(position.y - bounds.origin.y) - TERMINAL_CONTENT_PADDING;
         x >= left
@@ -173,7 +173,7 @@ impl TerminalPane {
                     div()
                         .absolute()
                         .left(px(TERMINAL_CONTENT_PADDING + self.timestamp_gutter_width()
-                            - f32::from(self.horizontal_scroll_offset_px)))
+                            - f32::from(self.pinned_horizontal_offset())))
                         .top(px(y_offset + start_row as f32 * line_height))
                         .w(px(gutter_width))
                         .h(px(row_count as f32 * line_height))
@@ -203,7 +203,8 @@ impl TerminalPane {
     }
 
     fn foldable_output(&self, mark: &TerminalCommandMark) -> Option<Range<usize>> {
-        if !self.preferences.command_folding_enabled
+        if self.long_line_view_enabled()
+            || !self.preferences.command_folding_enabled
             || !self.command_actions_available(self.render_mode)
         {
             return None;
@@ -232,7 +233,7 @@ impl TerminalPane {
         if !self.preferences.command_folding_enabled {
             return;
         }
-        if self.command_reflow_pending {
+        if self.command_reflow_pending || self.long_line_view_enabled() {
             if !self.command_folding.ranges.is_empty() {
                 self.smooth_scroll_snapshot_cache = None;
                 self.command_marks_render_cache_dirty = true;
@@ -316,6 +317,13 @@ impl TerminalPane {
     }
 
     pub(super) fn displayed_snapshot(&self) -> &TerminalSnapshot {
+        if self.long_line_view_active() {
+            return self
+                .long_line_view
+                .snapshot
+                .as_ref()
+                .unwrap_or(&self.snapshot);
+        }
         self.command_folding
             .snapshot
             .as_ref()
@@ -497,6 +505,9 @@ impl TerminalPane {
     }
 
     pub(super) fn displayed_absolute_line(&self, row: usize) -> usize {
+        if let Some(line) = self.logical_viewport().and_then(|view| view.rows.get(row)) {
+            return line.absolute_line;
+        }
         let snapshot = self.displayed_snapshot();
         self.command_folding.physical_line(
             snapshot
@@ -507,6 +518,12 @@ impl TerminalPane {
     }
 
     pub(super) fn physical_grid_point(&self, point: TerminalPoint) -> Option<TerminalGridPoint> {
+        if let Some(view) = self.logical_viewport() {
+            let row = view.rows.get(point.row)?;
+            let (line, col) =
+                view.visual_to_physical(point.row, row.visible_col_start + point.col)?;
+            return Some(TerminalGridPoint { line, col });
+        }
         (point.row
             < self
                 .displayed_snapshot()
@@ -525,12 +542,31 @@ impl TerminalPane {
         let row = grid.line as i64 + self.snapshot.display_offset as i64;
         Some(TerminalPoint {
             row: usize::try_from(row).ok()?,
-            col: point.col,
+            col: grid.col,
         })
     }
 
     pub(super) fn physical_selection(&self, mut selection: TerminalSelection) -> TerminalSelection {
         let history = self.visible_scroll_history() as i64;
+        if let Some(view) = self.logical_viewport() {
+            let offset = self.displayed_snapshot().display_offset as i32;
+            let lines = selection.mode == TerminalSelectionMode::Lines;
+            for (point, is_end) in [(&mut selection.anchor, false), (&mut selection.head, true)] {
+                let row = (point.line + offset) as usize;
+                let Some(display) = view.rows.get(row) else {
+                    continue;
+                };
+                let col = match (lines, is_end) {
+                    (true, false) => 0,
+                    (true, true) => display.total_width.saturating_sub(1),
+                    _ => display.visible_col_start + point.col,
+                };
+                if let Some((line, col)) = view.visual_to_physical(row, col) {
+                    *point = TerminalGridPoint { line, col };
+                }
+            }
+            return selection;
+        }
         for point in [&mut selection.anchor, &mut selection.head] {
             let visible = (history + i64::from(point.line)).max(0) as usize;
             point.line = self.command_folding.physical_line(visible) as i32
@@ -859,7 +895,7 @@ impl TerminalPane {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use gpui::TestAppContext;
     use oxideterm_terminal::{
@@ -867,7 +903,7 @@ mod tests {
         TerminalCommandMarkDetectionSource, TerminalCommandPosition,
     };
 
-    pub(super) fn foldable_mark(id: &str) -> TerminalCommandMark {
+    pub(in crate::app) fn foldable_mark(id: &str) -> TerminalCommandMark {
         TerminalCommandMark {
             command_id: id.to_string(),
             command: Some("ls -la".to_string()),

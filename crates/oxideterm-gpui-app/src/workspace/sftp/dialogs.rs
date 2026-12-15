@@ -36,6 +36,8 @@ impl WorkspaceApp {
                 &self.settings_store.settings().appearance.ui_font_family,
             ),
             ime: self.sftp_input_ime(surface, SftpInput::DialogValue, cx),
+            bookmark_local_ime: self.sftp_input_ime(surface, SftpInput::BookmarkLocalPath, cx),
+            bookmark_remote_ime: self.sftp_input_ime(surface, SftpInput::BookmarkRemotePath, cx),
             has_background,
             selectable: Rc::new(move |id, value, color| {
                 text.render_display_text_with_id_in_group(
@@ -79,11 +81,11 @@ impl WorkspaceApp {
             } => self.spawn_remote_sftp_preview_hex(path, offset, generation, cx),
             SftpDialogRequest::Resolve(action) => self.resolve_sftp_transfer_conflict(action, cx),
             SftpDialogRequest::CancelConflicts => self.cancel_sftp_transfer_conflicts(cx),
-            SftpDialogRequest::InputPressed(event) => {
+            SftpDialogRequest::InputPressed(input, event) => {
                 self.ime_marked_text = None;
                 window.focus(&self.focus_handle, cx);
                 self.begin_ime_selection_from_mouse_down(
-                    WorkspaceImeTarget::Sftp(surface, SftpInput::DialogValue),
+                    WorkspaceImeTarget::Sftp(surface, input),
                     &event,
                     window,
                     cx,

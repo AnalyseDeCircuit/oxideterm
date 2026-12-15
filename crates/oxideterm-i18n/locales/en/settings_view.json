@@ -1382,6 +1382,28 @@
         "hint": "How long a closed session stays in Active Sessions.",
         "never": "Never remove automatically"
       },
+      "host_tools": {
+        "title": "Host Tools Polling",
+        "description": "Configure polling intervals independently for each host monitor and diagnostic tool. Intervals slow down automatically while the window is inactive.",
+        "monitor_interval": "System Monitor",
+        "monitor_interval_hint": "Sampling interval for CPU, memory, network, and disk usage.",
+        "gpu_interval": "GPU / NPU Monitor",
+        "gpu_interval_hint": "Sampling interval for live GPU and NPU metrics.",
+        "processes_interval": "Processes",
+        "processes_interval_hint": "Sampling interval for the live process table.",
+        "container_interval": "Containers",
+        "container_interval_hint": "Background refresh interval for Docker, Podman, and nerdctl containers.",
+        "services_interval": "Services",
+        "services_interval_hint": "Optional auto-refresh interval while the Services panel is visible.",
+        "logs_interval": "Logs",
+        "logs_interval_hint": "Optional auto-refresh interval while the Logs panel is visible.",
+        "ports_interval": "Ports",
+        "ports_interval_hint": "Optional auto-refresh interval while the Ports panel is visible.",
+        "filesystems_interval": "Filesystems",
+        "filesystems_interval_hint": "Optional auto-refresh interval while the Filesystems panel is visible.",
+        "manual": "Off (Manual)",
+        "seconds": "Every {{seconds}}s"
+      },
       "idle_timeout": {
         "title": "Background SSH Connections",
         "description": "Configure how unused background SSH connections are reclaimed.",
@@ -2087,7 +2109,10 @@
       "shortcut_privacy_mode": "Toggle Privacy Mode",
       "source_auto": "Auto (GitHub → AtomGit)",
       "copy_error": "Copy",
-      "error_copied": "Copied"
+      "error_copied": "Copied",
+      "eta_seconds": "{{seconds}}s left",
+      "eta_minutes": "{{minutes}}m {{seconds}}s left",
+      "eta_hours": "{{hours}}h {{minutes}}m left"
     },
     "errors": {
       "create_group_failed": "Failed to create group: {{error}}",

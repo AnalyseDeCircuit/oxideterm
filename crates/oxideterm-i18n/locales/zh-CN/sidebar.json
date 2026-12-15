@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "本机"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "系统监控每 {{seconds}} 秒刷新一次，点击切换间隔。"
+      }
+    },
     "host_gpu": {
       "count_suffix": "个加速设备",
-      "refresh_interval": "每 2 秒更新",
-      "sampling": "正在读取 GPU / NPU 状态...",
+      "sampling": {
+        "loading": "正在读取 GPU / NPU 状态...",
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "GPU / NPU每 {{seconds}} 秒刷新一次，点击切换间隔。"
+      },
       "unavailable": "此主机未提供受支持的 GPU / NPU 监控工具。",
       "unsupported": "此操作系统暂不支持 GPU / NPU 监控。",
       "no_devices": "未发现受支持的 GPU / NPU 设备。",
@@ -209,7 +218,9 @@
         "action_failed": "进程操作失败。",
         "action_succeeded": "PID {{pid}} 的进程操作已完成。",
         "partial_support": "{{os}} 上的进程管理为部分支持。"
-      }
+      },
+      "sampling_interval": "{{seconds}} 秒",
+      "sampling_interval_tooltip": "进程列表每 {{seconds}} 秒刷新一次，点击切换间隔。"
     },
     "host_docker": {
       "toast": {
@@ -1157,7 +1168,13 @@
         "unknown_error": "未知的软件包扫描错误。"
       }
     },
-    "session_footer_counts": "活动 {{active}} · 已选 {{selected}}"
+    "session_footer_counts": "活动 {{active}} · 已选 {{selected}}",
+    "host_tools_polling": {
+      "manual": "手动",
+      "interval": "{{seconds}} 秒",
+      "manual_tooltip": "当前为手动刷新，点击开启自动轮询。",
+      "interval_tooltip": "每 {{seconds}} 秒自动刷新，点击切换间隔。"
+    }
   },
   "sessions": {
     "tree": {

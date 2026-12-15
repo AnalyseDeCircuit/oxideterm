@@ -106,9 +106,12 @@ pub struct HostToolsEntity {
     // Host Tools receives one read-only settings snapshot. Persistent writes
     // remain owned by SettingsStore and are applied back through lifecycle.
     pub monitoring: oxideterm_settings::HostToolsSettings,
+    connection_labels: HashMap<String, String>,
     pub(crate) messages: Option<HostToolsMessages>,
     pub(crate) lifecycle_refresh_task: Option<Task<()>>,
-    window_active: bool,
+    pub(crate) snapshot_poll_task: Option<Task<()>>,
+    pub(crate) snapshot_poll_key: Option<(ContextSidebarTool, String, u64, bool)>,
+    pub(crate) window_active: bool,
     #[cfg(all(test, not(target_family = "wasm")))]
     test_resource_sampler: Option<Arc<dyn ResourceSampler>>,
     #[cfg(test)]
@@ -352,8 +355,11 @@ impl HostToolsEntity {
             lifecycle_runtime: None,
             sampling_config: oxideterm_connection_monitor::ResourceSamplingConfig::default(),
             monitoring: oxideterm_settings::HostToolsSettings::default(),
+            connection_labels: HashMap::new(),
             messages: None,
             lifecycle_refresh_task: None,
+            snapshot_poll_task: None,
+            snapshot_poll_key: None,
             window_active: true,
             #[cfg(all(test, not(target_family = "wasm")))]
             test_resource_sampler: None,
@@ -473,11 +479,12 @@ impl HostToolsEntity {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub fn set_window_active(&mut self, active: bool) {
+    pub fn set_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.window_active == active {
             return;
         }
         self.window_active = active;
+        self.sync_snapshot_polling(cx);
         #[cfg(not(target_family = "wasm"))]
         {
             let throttled = !active;
@@ -549,13 +556,30 @@ impl HostToolsEntity {
         self.topology_snapshot.clone()
     }
 
+    pub fn set_connection_labels(
+        &mut self,
+        labels: HashMap<String, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.connection_labels != labels {
+            self.connection_labels = labels;
+            cx.notify();
+        }
+    }
+
     pub fn monitor_connections(&self) -> Vec<MonitorConnectionOption> {
         match &self.backend {
-            HostBackend::Bridge(bridge) => bridge.connections(),
-            #[cfg(not(target_family = "wasm"))]
-            HostBackend::Desktop(host) => {
-                host.monitor_connections(&self.pool_summaries, self.messages.as_ref())
+            HostBackend::Bridge(bridge) => {
+                let mut options = bridge.connections();
+                apply_connection_labels(&mut options, &self.connection_labels);
+                options
             }
+            #[cfg(not(target_family = "wasm"))]
+            HostBackend::Desktop(host) => host.monitor_connections(
+                &self.pool_summaries,
+                self.messages.as_ref(),
+                &self.connection_labels,
+            ),
         }
     }
 
@@ -688,6 +712,7 @@ impl HostToolsEntity {
             return false;
         }
         self.active_tool = tool;
+        self.sync_snapshot_polling(cx);
         cx.notify();
         true
     }
@@ -1239,6 +1264,7 @@ impl HostToolsEntity {
             self.host_redis.expanded_segments.clear();
         }
         self.selected_connection_id = Some(connection_id);
+        self.sync_snapshot_polling(cx);
         self.selector_open = false;
         self.selector_highlighted_index = None;
         self.selector_focus_origin = focus_origin;
@@ -1307,6 +1333,7 @@ impl HostToolsEntity {
                     return;
                 };
                 self.selected_connection_id = Some(connection.connection_id.clone());
+                self.sync_snapshot_polling(cx);
                 cx.notify();
                 connection.connection_id
             }
@@ -1415,6 +1442,7 @@ impl HostToolsEntity {
     pub fn take_selected_connection(&mut self, cx: &mut Context<Self>) -> Option<String> {
         self.ui.host_redis_password = zeroize::Zeroizing::default();
         let selected = self.selected_connection_id.take();
+        self.sync_snapshot_polling(cx);
         if let Some(id) = selected.as_deref() {
             self.cancel_bridge_captures(Some(id));
             self.retire_docker_action(id);
@@ -1597,12 +1625,12 @@ impl HostToolsEntity {
                 let Some(connection_id) = selected_connection_id else {
                     return;
                 };
-                if self
-                    .host_gpu
-                    .sampling_task
-                    .as_ref()
-                    .is_some_and(|task| task.connection_id() == connection_id)
-                {
+                let interval_secs = oxideterm_connection_monitor::gpu::clamp_gpu_interval_secs(
+                    self.monitoring.gpu_sampling_interval_secs,
+                );
+                if self.host_gpu.sampling_task.as_ref().is_some_and(|task| {
+                    task.connection_id() == connection_id && task.interval_secs() == interval_secs
+                }) {
                     return;
                 }
                 if let Some(task) = self.host_gpu.sampling_task.take() {
@@ -1611,14 +1639,17 @@ impl HostToolsEntity {
                 let Some((sampler, os_type)) = self.desktop_sampler(host, &connection_id) else {
                     return;
                 };
-                self.host_gpu.snapshot_connection_id = Some(connection_id.clone());
-                self.host_gpu.snapshot = None;
-                self.host_gpu.expanded_uuid = None;
+                if self.host_gpu.snapshot_connection_id.as_deref() != Some(connection_id.as_str()) {
+                    self.host_gpu.snapshot_connection_id = Some(connection_id.clone());
+                    self.host_gpu.snapshot = None;
+                    self.host_gpu.expanded_uuid = None;
+                }
                 // The Entity owns only the page sampler shell; the registry retains the shared node.
-                let task = start_gpu_sampling_on(
+                let task = start_gpu_sampling_on_with_interval(
                     connection_id,
                     sampler,
                     os_type,
+                    interval_secs,
                     self.host_gpu.update_tx.clone(),
                     runtime,
                 );

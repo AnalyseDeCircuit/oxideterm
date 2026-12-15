@@ -64,6 +64,7 @@ pub enum SettingsSectionId {
     ConnectionsIdleTimeout,
     ConnectionsRetention,
     ConnectionsReconnect,
+    ConnectionsHostTools,
     ConnectionsSshKeys,
     ConnectionsKnownHosts,
     ConnectionsSshConfigImport,
@@ -291,6 +292,7 @@ pub fn connections_settings_sections(
             SettingsSectionId::ConnectionsIdleTimeout,
             SettingsSectionId::ConnectionsRetention,
             SettingsSectionId::ConnectionsReconnect,
+            SettingsSectionId::ConnectionsHostTools,
         ],
         ConnectionsSettingsPage::KeysAndTrust => &[
             SettingsSectionId::ConnectionsPageSwitcher,

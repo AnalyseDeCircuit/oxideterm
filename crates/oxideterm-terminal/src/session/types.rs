@@ -438,6 +438,13 @@ pub trait TerminalSessionBackend: Send {
             self.mode(),
         ))
     }
+    fn capture_logical_viewport(
+        &self,
+        _request: crate::LogicalViewportRequest,
+    ) -> Option<crate::LogicalViewport> {
+        None
+    }
+
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

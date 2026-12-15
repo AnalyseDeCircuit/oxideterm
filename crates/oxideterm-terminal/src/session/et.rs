@@ -513,6 +513,17 @@ macro_rules! stream_grid_methods {
             )
         }
 
+        fn capture_logical_viewport(
+            &self,
+            request: crate::LogicalViewportRequest,
+        ) -> Option<crate::LogicalViewport> {
+            Some(crate::capture_logical_viewport_from_term(
+                &self.parser_state.display_term().lock(),
+                &self.parser_state.palette,
+                request,
+            ))
+        }
+
         fn snapshot_with_display_offset(
             &self,
             display_offset: usize,

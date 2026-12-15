@@ -24,4 +24,5 @@ pub use consumer::{
 pub use detector::{DetectedModemProtocol, ModemDetector};
 pub use error::{ModemError, ModemTransferError};
 pub use io::{MemoryModemIo, ModemIo};
-pub use stream::{ModemTransfer, ModemWakeCallback};
+pub use stream::{ModemReceiveIo, ModemTransfer, ModemWakeCallback};
+pub use zmodem_transfer::receive_zmodem_detected;

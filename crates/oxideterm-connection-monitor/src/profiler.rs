@@ -27,10 +27,29 @@ use crate::{
 };
 use crate::{ResourceMetrics, docker_sample_command};
 
-pub const RESOURCE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
-// Unfocused visible windows (e.g. Windows/X11 covered windows where the OS
-// does not report occlusion) stretch sampling 3x to cut background SSH probes.
-pub const RESOURCE_BACKGROUND_SAMPLE_INTERVAL: Duration = Duration::from_secs(30);
+pub const MONITOR_SAMPLING_INTERVALS: [u64; 6] = [2, 5, 10, 15, 30, 60];
+pub const DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS: u64 = 10;
+pub const RESOURCE_SAMPLE_INTERVAL: Duration =
+    Duration::from_secs(DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS);
+
+pub fn clamp_monitor_interval_secs(interval_secs: u64) -> u64 {
+    MONITOR_SAMPLING_INTERVALS
+        .into_iter()
+        .min_by_key(|value| value.abs_diff(interval_secs))
+        .unwrap_or(DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS)
+}
+
+pub fn clamp_monitor_interval(interval_secs: u64) -> Duration {
+    Duration::from_secs(clamp_monitor_interval_secs(interval_secs))
+}
+
+#[test]
+fn monitor_interval_snaps_to_nearest_preset() {
+    for (input, expected) in [(0, 2), (4, 5), (45, 30), (999, 60)] {
+        assert_eq!(clamp_monitor_interval_secs(input), expected, "{input}");
+    }
+}
+
 // A full Windows sample measures around eight seconds (CIM system info,
 // formatted GPU counter classes, two process passes); the timeout only bounds
 // hung reads, so it needs headroom for cold-start CIM schema loads.
@@ -138,6 +157,8 @@ const METRICS_COMMAND_UNSUPPORTED: &str =
 /// Selects only the recurring probes the user has enabled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ResourceSamplingConfig {
+    pub sample_interval_secs: u64,
+    pub processes_interval_secs: u64,
     pub system: bool,
     pub gpu: bool,
     pub processes: bool,
@@ -151,14 +172,20 @@ pub struct ResourceSamplingConfig {
 }
 
 impl ResourceSamplingConfig {
+    fn has_system_probe(self) -> bool {
+        self.system || self.gpu || self.docker
+    }
+
     pub fn is_empty(self) -> bool {
-        !self.system && !self.gpu && !self.processes && !self.docker && !self.containers
+        !self.has_system_probe() && !self.processes && !self.containers
     }
 }
 
 impl Default for ResourceSamplingConfig {
     fn default() -> Self {
         Self {
+            sample_interval_secs: DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS,
+            processes_interval_secs: DEFAULT_MONITOR_SAMPLING_INTERVAL_SECS,
             system: true,
             gpu: true,
             processes: true,
@@ -338,14 +365,6 @@ impl ProfilerRegistry {
     /// panel interval does not keep probing the remote host in the background.
     pub fn background_throttled(&self) -> bool {
         self.background_throttled.load(Ordering::Acquire)
-    }
-
-    fn current_sample_interval(&self) -> Duration {
-        if self.background_throttled.load(Ordering::Acquire) {
-            RESOURCE_BACKGROUND_SAMPLE_INTERVAL
-        } else {
-            RESOURCE_SAMPLE_INTERVAL
-        }
     }
 
     /// Start is Tauri-compatible: running profilers are idempotent, while
@@ -610,6 +629,10 @@ impl ProfilerRegistry {
     }
 
     pub fn record_metrics(&self, update: ProfilerUpdate) -> bool {
+        self.record_tick(update, ResourceSamplingConfig::default())
+    }
+
+    fn record_tick(&self, mut update: ProfilerUpdate, tick: ResourceSamplingConfig) -> bool {
         let mut profilers = lock(&self.profilers);
         let Some(entry) = profilers.get_mut(&update.connection_id) else {
             return false;
@@ -619,6 +642,21 @@ impl ProfilerRegistry {
             MetricsSource::Full | MetricsSource::Partial
         ) {
             entry.snapshot.failure = None;
+        }
+        if !tick.has_system_probe() {
+            // Process refreshes replace only the live list, never the trend baseline.
+            if let Some(previous) = entry.snapshot.metrics.as_mut() {
+                previous.top_processes = update.metrics.top_processes;
+                previous.timestamp_ms = update.metrics.timestamp_ms;
+            } else {
+                entry.snapshot.metrics = Some(update.metrics);
+            }
+            return true;
+        }
+        if !tick.processes
+            && let Some(previous) = entry.snapshot.metrics.as_mut()
+        {
+            update.metrics.top_processes = std::mem::take(&mut previous.top_processes);
         }
         entry.snapshot.metrics = Some(update.metrics.clone());
         push_history(&mut entry.snapshot.history, update.metrics);
@@ -1045,6 +1083,13 @@ async fn sample_loop(
     mut stop_rx: oneshot::Receiver<()>,
     refresh: Arc<Notify>,
 ) {
+    let has_system_probe = config.has_system_probe();
+    let has_process_probe = config.processes;
+    if !has_system_probe && !has_process_probe {
+        // The inventory task is owned by the caller until this loop returns.
+        let _ = stop_rx.await;
+        return;
+    }
     let opened = tokio::select! {
         biased;
         _ = &mut stop_rx => return,
@@ -1060,74 +1105,76 @@ async fn sample_loop(
                 &update_tx,
                 connection_id,
                 ResourceMetrics::empty(now_ms(), MetricsSource::RttOnly),
+                config,
             );
             return;
         }
     };
 
-    let initial_command = build_sample_command_for(&os_type, config);
-    let live_command = build_sample_command_with_system_info(&os_type, config, false);
+    let system_interval = clamp_monitor_interval(config.sample_interval_secs);
+    let processes_interval = clamp_monitor_interval(config.processes_interval_secs);
     let mut system_info_sampled = false;
     let mut cached_system_info: Option<CachedSystemInfo> = None;
     let mut previous_sample: Option<PreviousResourceSample> = None;
     let mut consecutive_failures = 0_u32;
-    let mut last_sample_started: Option<Instant> = None;
+    let mut last_system_started: Option<Instant> = None;
+    let mut last_processes_started: Option<Instant> = None;
 
     loop {
-        if let Some(last_started) = last_sample_started {
-            // Re-evaluate the remaining sleep on cadence changes so returning
-            // from background throttling resumes normal cadence without waiting
-            // out the full 3x window.
-            let mut stopped = false;
-            loop {
-                let target = registry.current_sample_interval();
-                let remaining = target.saturating_sub(last_started.elapsed());
-                if remaining.is_zero() {
-                    break;
+        let (run_system, run_processes) = loop {
+            let wake = registry.cadence_wake.notified();
+            let factor = if registry.background_throttled() {
+                3
+            } else {
+                1
+            };
+            let now = Instant::now();
+            let remaining = |enabled: bool, last: Option<Instant>, interval: Duration| {
+                if !enabled {
+                    Duration::MAX
+                } else if let Some(started) = last {
+                    (interval * factor).saturating_sub(now.duration_since(started))
+                } else {
+                    Duration::ZERO
                 }
-                tokio::select! {
-                    biased;
-                    _ = &mut stop_rx => {
-                        let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
-                        stopped = true;
-                        break;
-                    }
-                    _ = refresh.notified() => break,
-                    _ = registry.cadence_wake.notified() => {}
-                    _ = tokio::time::sleep(remaining) => break,
-                }
-            }
-            if stopped {
-                break;
-            }
-        }
-        if stop_rx.try_recv().is_ok() {
-            let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
-            break;
-        }
-        last_sample_started = Some(Instant::now());
-        if consecutive_failures >= RESOURCE_MAX_CONSECUTIVE_FAILURES {
-            registry.mark_degraded_for(&connection_id, Some(&refresh));
-            let timestamp_ms = now_ms();
-            record_and_emit(
-                &registry,
-                &update_tx,
-                connection_id.clone(),
-                empty_metrics_with_cached_system_info(
-                    timestamp_ms,
-                    MetricsSource::Unsupported,
-                    cached_system_info.as_ref(),
-                ),
+            };
+            let system = remaining(has_system_probe, last_system_started, system_interval);
+            let processes = remaining(
+                has_process_probe,
+                last_processes_started,
+                processes_interval,
             );
-            let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
-            break;
-        }
-
-        let command = if system_info_sampled {
-            &live_command
-        } else {
-            &initial_command
+            let wait = system.min(processes);
+            tokio::select! {
+                biased;
+                _ = &mut stop_rx => {
+                    let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
+                    return;
+                }
+                _ = refresh.notified() => break (has_system_probe, has_process_probe),
+                _ = std::future::ready(()), if wait.is_zero() => {
+                    break (system.is_zero(), processes.is_zero());
+                }
+                _ = wake => {}
+                _ = tokio::time::sleep(wait) => {}
+            }
         };
+        let started = Instant::now();
+        if run_system {
+            last_system_started = Some(started);
+        }
+        if run_processes {
+            last_processes_started = Some(started);
+        }
+        let tick_config = ResourceSamplingConfig {
+            system: run_system && config.system,
+            gpu: run_system && config.gpu,
+            docker: run_system && config.docker,
+            processes: run_processes,
+            ..config
+        };
+        let command =
+            build_sample_command_with_system_info(&os_type, tick_config, !system_info_sampled);
         // Stop must also cancel the in-flight read, not just the interval wait.
         let sampled = tokio::select! {
             biased;
@@ -1136,23 +1183,32 @@ async fn sample_loop(
                 return;
             }
             result = shell.sample_until(
-                command,
+                &command,
                 RESOURCE_END_MARKER,
                 RESOURCE_SAMPLE_TIMEOUT,
                 RESOURCE_MAX_OUTPUT_SIZE,
             ) => result,
+        };
+        let emit = |metrics| {
+            record_and_emit(
+                &registry,
+                &update_tx,
+                connection_id.clone(),
+                metrics,
+                tick_config,
+            );
         };
         match sampled {
             Ok(output) => {
                 let timestamp_ms = now_ms();
                 let mut metrics =
                     parse_resource_metrics(&output, previous_sample.as_ref(), timestamp_ms);
-                if config.docker
+                if tick_config.docker
                     && matches!(metrics.docker.status, crate::ResourceDockerStatus::Unknown)
                 {
                     metrics.docker.status = crate::ResourceDockerStatus::Incomplete;
                 }
-                if !system_info_sampled {
+                if run_system && !system_info_sampled {
                     system_info_sampled = true;
                     if let Some(system_info) = metrics.system_info.clone() {
                         cached_system_info = Some(CachedSystemInfo {
@@ -1177,21 +1233,18 @@ async fn sample_loop(
                 if consecutive_failures >= RESOURCE_MAX_CONSECUTIVE_FAILURES {
                     registry.mark_degraded_for(&connection_id, Some(&refresh));
                     let timestamp_ms = now_ms();
-                    record_and_emit(
-                        &registry,
-                        &update_tx,
-                        connection_id.clone(),
-                        empty_metrics_with_cached_system_info(
-                            timestamp_ms,
-                            MetricsSource::Unsupported,
-                            cached_system_info.as_ref(),
-                        ),
-                    );
+                    emit(empty_metrics_with_cached_system_info(
+                        timestamp_ms,
+                        MetricsSource::Unsupported,
+                        cached_system_info.as_ref(),
+                    ));
                     let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
                     break;
                 }
-                previous_sample = previous_sample_from_metrics(&metrics, &output);
-                record_and_emit(&registry, &update_tx, connection_id.clone(), metrics);
+                if run_system {
+                    previous_sample = previous_sample_from_metrics(&metrics, &output);
+                }
+                emit(metrics);
             }
             Err(error) => {
                 let channel_reusable = error.channel_reusable();
@@ -1202,7 +1255,7 @@ async fn sample_loop(
                     MetricsSource::Failed,
                     cached_system_info.as_ref(),
                 );
-                if config.docker {
+                if tick_config.docker {
                     failed_metrics.docker.status = match error {
                         ResourceSampleError::OutputLimit { .. } => {
                             crate::ResourceDockerStatus::OutputLimit
@@ -1212,7 +1265,7 @@ async fn sample_loop(
                 }
                 if consecutive_failures >= RESOURCE_MAX_CONSECUTIVE_FAILURES {
                     registry.mark_degraded_for(&connection_id, Some(&refresh));
-                    record_and_emit(&registry, &update_tx, connection_id.clone(), failed_metrics);
+                    emit(failed_metrics);
                     let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
                     break;
                 }
@@ -1222,7 +1275,7 @@ async fn sample_loop(
                 // inert until the profiler finally degrades.
                 // Retire only this sampler's channel before acquiring its replacement.
                 if channel_reusable {
-                    record_and_emit(&registry, &update_tx, connection_id.clone(), failed_metrics);
+                    emit(failed_metrics);
                     continue;
                 }
                 let _ = tokio::time::timeout(RESOURCE_SAMPLE_TIMEOUT, shell.close()).await;
@@ -1237,7 +1290,7 @@ async fn sample_loop(
                 if let Ok(new_shell) = reopened {
                     shell = new_shell;
                 }
-                record_and_emit(&registry, &update_tx, connection_id.clone(), failed_metrics);
+                emit(failed_metrics);
             }
         }
     }
@@ -1271,12 +1324,13 @@ fn record_and_emit(
     update_tx: &Option<mpsc::Sender<()>>,
     connection_id: String,
     metrics: ResourceMetrics,
+    tick: ResourceSamplingConfig,
 ) {
     let update = ProfilerUpdate {
         connection_id,
         metrics,
     };
-    if registry.record_metrics(update)
+    if registry.record_tick(update, tick)
         && let Some(update_tx) = update_tx
     {
         // The registry owns the latest sample and bounded history. A full notification
@@ -1329,6 +1383,56 @@ mod tests {
             (idle.disk_read_bytes_per_sec, idle.disk_write_bytes_per_sec),
             (Some(0), Some(0))
         );
+    }
+
+    #[test]
+    fn independent_ticks_merge_live_metrics_without_repeating_system_history() {
+        let registry = ProfilerRegistry::new();
+        registry.start("conn");
+        let mut first = ResourceMetrics::empty(100, MetricsSource::Full);
+        first.cpu_percent = Some(37.0);
+        first.memory_used = Some(4096);
+        first.net_rx_bytes_per_sec = Some(128);
+        first.top_processes = crate::parse_top_processes("===TOPPROCS===\n11\t1.0\told\n");
+        let record = |metrics, tick| {
+            registry.record_tick(
+                ProfilerUpdate {
+                    connection_id: "conn".into(),
+                    metrics,
+                },
+                tick,
+            );
+        };
+        record(first.clone(), ResourceSamplingConfig::default());
+        record(
+            parse_resource_metrics("===TOPPROCS===\n22\t3.0\tworker\n", None, 200),
+            ResourceSamplingConfig {
+                system: false,
+                gpu: false,
+                docker: false,
+                ..Default::default()
+            },
+        );
+        let live = registry.latest("conn").unwrap();
+        assert_eq!(live.timestamp_ms, 200);
+        assert_eq!(live.top_processes[0].pid, "22");
+        assert_eq!(live.cpu_percent, Some(37.0));
+        assert_eq!(live.memory_used, Some(4096));
+        assert_eq!(live.net_rx_bytes_per_sec, Some(128));
+        assert_eq!(registry.history("conn"), vec![first.clone()]);
+
+        let mut next = ResourceMetrics::empty(300, MetricsSource::Partial);
+        next.cpu_percent = Some(64.0);
+        record(
+            next.clone(),
+            ResourceSamplingConfig {
+                processes: false,
+                ..Default::default()
+            },
+        );
+        next.top_processes = live.top_processes;
+        assert_eq!(registry.latest("conn"), Some(next.clone()));
+        assert_eq!(registry.history("conn"), vec![first, next]);
     }
 
     #[test]
@@ -1385,7 +1489,13 @@ mod tests {
                 system_version: Some("v".repeat(2_048)),
                 ..Default::default()
             });
-            record_and_emit(&registry, &tx, "conn-1".into(), metrics);
+            record_and_emit(
+                &registry,
+                &tx,
+                "conn-1".into(),
+                metrics,
+                ResourceSamplingConfig::default(),
+            );
         }
         assert_eq!(
             rx.len(),
@@ -1431,7 +1541,7 @@ mod tests {
                 processes: true,
                 docker: false,
                 containers: false,
-                container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         );
 
@@ -1449,7 +1559,7 @@ mod tests {
                 processes: false,
                 docker: true,
                 containers: false,
-                container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         );
         use base64::Engine as _;
@@ -1513,7 +1623,7 @@ mod tests {
                 processes: false,
                 docker: false,
                 containers: false,
-                container_interval_secs: crate::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         );
         let encoded = command
@@ -2048,6 +2158,52 @@ fi
                 Handle::current(),
             )
         }
+    }
+
+    #[tokio::test]
+    async fn changing_either_monitor_or_process_interval_restarts_sampling() {
+        let registry = ProfilerRegistry::new();
+        let (requests, mut samples) = mpsc::unbounded_channel();
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let sampler = Arc::new(ControlledSampler {
+            requests,
+            opens: opens.clone(),
+        });
+        let start = |sample_interval_secs, processes_interval_secs| {
+            registry.start_with_sampler_on_config(
+                "conn",
+                sampler.clone(),
+                "Linux",
+                ResourceSamplingConfig {
+                    sample_interval_secs,
+                    processes_interval_secs,
+                    containers: false,
+                    ..Default::default()
+                },
+                None,
+                Handle::current(),
+            )
+        };
+        assert!(start(10, 10));
+        let first = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!start(10, 10));
+        assert!(start(5, 10));
+        let second = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(opens.load(Ordering::SeqCst), 2);
+        assert!(start(5, 15));
+        let third = tokio::time::timeout(Duration::from_secs(1), samples.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(opens.load(Ordering::SeqCst), 3);
+        registry.stop("conn");
+        drop((first, second, third));
     }
 
     struct ControlledSampler {

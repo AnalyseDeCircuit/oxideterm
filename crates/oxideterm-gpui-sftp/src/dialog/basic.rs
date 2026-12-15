@@ -203,4 +203,198 @@ impl SftpDialogView {
             )
             .into_any_element()
     }
+
+    pub(super) fn render_sftp_bookmark_edit_body(
+        &self,
+        duplicate_notice: bool,
+        missing_local_notice: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        let (focused_input, name, local_path, remote_path, sync_browsing) = {
+            let sftp_view = self.sftp_view().read(cx);
+            (
+                sftp_view.focused_input,
+                sftp_view.dialog_value.clone(),
+                sftp_view.dialog_bookmark_local_path.clone(),
+                sftp_view.dialog_bookmark_remote_path.clone(),
+                sftp_view.dialog_bookmark_sync_browsing,
+            )
+        };
+
+        let mut body = div()
+            .px(px(16.0))
+            .py(px(12.0))
+            .flex()
+            .flex_col()
+            .gap(px(10.0));
+
+        if duplicate_notice {
+            body = body.child(
+                div()
+                    .w_full()
+                    .rounded(px(self.tokens.radii.md))
+                    .border_1()
+                    .border_color(rgba((theme.info << 8) | 0x4d))
+                    .bg(rgba((theme.info << 8) | 0x14))
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .text_size(px(ui.text_xs))
+                    .text_color(rgb(theme.text))
+                    .child(self.i18n.t("sftp.bookmarks.duplicate_found_hint")),
+            );
+        }
+
+        if missing_local_notice {
+            body = body.child(
+                div()
+                    .w_full()
+                    .rounded(px(self.tokens.radii.md))
+                    .border_1()
+                    .border_color(rgba((theme.warning << 8) | 0x55))
+                    .bg(rgba((theme.warning << 8) | 0x14))
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .text_size(px(ui.text_xs))
+                    .text_color(rgb(theme.text))
+                    .child(self.i18n.t("sftp.bookmarks.local_missing_hint")),
+            );
+        }
+
+        let field = |label_key: &'static str,
+                     input: SftpInput,
+                     value: String,
+                     placeholder_key: &'static str,
+                     cx: &mut Context<Self>| {
+            let focused = focused_input == Some(input);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .text_size(px(ui.text_xs))
+                        .text_color(rgb(theme.text_muted))
+                        .child(self.i18n.t(label_key)),
+                )
+                .child(
+                    div()
+                        .h(px(ui.size(34.0)))
+                        .w_full()
+                        .rounded(px(self.tokens.radii.md))
+                        .border_1()
+                        .border_color(if focused {
+                            rgb(theme.accent)
+                        } else {
+                            rgb(theme.border)
+                        })
+                        .bg(rgb(theme.bg))
+                        .px(px(10.0))
+                        .flex()
+                        .items_center()
+                        .child(self.render_sftp_inline_text(
+                            input,
+                            None,
+                            &value,
+                            placeholder_key,
+                            focused,
+                            cx,
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, _window, cx| {
+                                this.sftp_view().update(cx, |sftp_view, cx| {
+                                    if sftp_view.set_input_focus(Some(input), cx) {
+                                        cx.notify();
+                                    }
+                                });
+                                cx.stop_propagation();
+                            }),
+                        ),
+                )
+        };
+
+        body = body
+            .child(field(
+                "sftp.bookmarks.name_label",
+                SftpInput::DialogValue,
+                name,
+                "sftp.dialogs.rename_bookmark_desc",
+                cx,
+            ))
+            .child(field(
+                "sftp.bookmarks.local_path_label",
+                SftpInput::BookmarkLocalPath,
+                local_path,
+                "sftp.bookmarks.local_path_placeholder",
+                cx,
+            ))
+            .child(field(
+                "sftp.bookmarks.remote_path_label",
+                SftpInput::BookmarkRemotePath,
+                remote_path,
+                "sftp.bookmarks.remote_path_placeholder",
+                cx,
+            ))
+            .child(
+                div()
+                    .mt(px(2.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .rounded(px(self.tokens.radii.md))
+                    .border_1()
+                    .border_color(rgba((theme.border << 8) | 0x66))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .cursor_pointer()
+                    .hover(|row| row.bg(rgb(theme.bg_hover)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp_view, cx| {
+                                sftp_view.dialog_bookmark_sync_browsing =
+                                    !sftp_view.dialog_bookmark_sync_browsing;
+                                cx.notify();
+                            });
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(ui.text_xs))
+                            .text_color(rgb(theme.text))
+                            .child(render_lucide_icon(
+                                LucideIcon::Link2,
+                                ui.size(SFTP_ICON_SM),
+                                rgb(if sync_browsing {
+                                    theme.accent
+                                } else {
+                                    theme.text_muted
+                                }),
+                            ))
+                            .child(self.i18n.t("sftp.bookmarks.sync_browsing_toggle")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(ui.text_xs))
+                            .text_color(rgb(if sync_browsing {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            }))
+                            .child(self.i18n.t(if sync_browsing {
+                                "sftp.bookmarks.sync_on_hint"
+                            } else {
+                                "sftp.bookmarks.sync_off_hint"
+                            })),
+                    ),
+            );
+
+        body.into_any_element()
+    }
 }

@@ -207,7 +207,8 @@
     "cmd_open_rdp_preview": "RDP 미리보기 열기",
     "cmd_open_vnc_preview": "VNC 미리보기 열기",
     "cmd_privacy_mode": "프라이버시 모드 전환",
-    "cmd_deploy_public_key": "활성 호스트에 SSH 공개 키 배포"
+    "cmd_deploy_public_key": "활성 호스트에 SSH 공개 키 배포",
+    "cmd_toggle_long_line_view": "터미널: 긴 줄 보기 전환(자동 줄바꿈 끄기)"
   },
   "common": {
     "enabled": "활성화됨",

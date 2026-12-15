@@ -116,6 +116,14 @@ impl TrzszFilter {
     }
 
     pub fn process_server_output(&mut self, output: &[u8]) -> Vec<TrzszFilterOutput> {
+        self.process_server_output_for_platform(output, false)
+    }
+
+    pub(crate) fn process_server_output_for_platform(
+        &mut self,
+        output: &[u8],
+        is_windows_shell: bool,
+    ) -> Vec<TrzszFilterOutput> {
         if self.disposed {
             return Vec::new();
         }
@@ -128,8 +136,15 @@ impl TrzszFilter {
             return Vec::new();
         }
 
-        let terminal_output = if self.upload_skip_trz_command {
-            self.upload_skip_trz_command = false;
+        let skip_command = std::mem::take(&mut self.upload_skip_trz_command);
+        if let Some((end, start)) = self.queue_magic_detection(output, is_windows_shell) {
+            return vec![
+                TrzszFilterOutput::WriteTerminal(output[..end].to_vec()),
+                start,
+                TrzszFilterOutput::TransferData(output[end..].to_vec()),
+            ];
+        }
+        let terminal_output = if skip_command && self.pending_detect_buffers.is_empty() {
             let stripped = strip_server_output(output);
             if matches!(stripped.as_deref(), Some("trz" | "trz -d")) {
                 return vec![TrzszFilterOutput::WriteTerminal(b"\r\n".to_vec())];
@@ -139,7 +154,6 @@ impl TrzszFilter {
             output.to_vec()
         };
 
-        self.queue_magic_detection(&terminal_output);
         vec![TrzszFilterOutput::WriteTerminal(terminal_output)]
     }
 
@@ -231,24 +245,37 @@ impl TrzszFilter {
         })
     }
 
-    fn queue_magic_detection(&mut self, output: &[u8]) {
+    fn queue_magic_detection(
+        &mut self,
+        output: &[u8],
+        is_windows_shell: bool,
+    ) -> Option<(usize, TrzszFilterOutput)> {
         let mut buffer = Vec::with_capacity(self.detect_tail.len() + output.len());
         buffer.extend_from_slice(&self.detect_tail);
         buffer.extend_from_slice(output);
 
-        if let Some(magic) = find_trzsz_magic_key_bytes(&buffer)
-            && magic.contains('\n')
-        {
-            // Version, ID and optional port can all end at a packet boundary.
-            // Wait for the wire line terminator before routing subsequent bytes to the transfer.
-            self.pending_detect_buffers.push(magic);
+        let mut consumed = 0;
+        for line in buffer.split_inclusive(|byte| *byte == b'\n') {
+            if !line.ends_with(b"\n") {
+                break;
+            }
+            consumed += line.len();
+            if let Some(magic) = find_trzsz_magic_key_bytes(line) {
+                self.pending_detect_buffers.push(magic);
+                // Resolve ownership before any coalesced binary bytes reach display transforms.
+                let end = consumed - self.detect_tail.len();
+                if end < output.len()
+                    && let Some(start) = self.drain_detected_handshakes(is_windows_shell).pop()
+                {
+                    return Some((end, start));
+                }
+            }
         }
 
-        if buffer.len() > MAGIC_DETECT_BUFFER_BYTES {
-            self.detect_tail = buffer[buffer.len() - MAGIC_DETECT_BUFFER_BYTES..].to_vec();
-        } else {
-            self.detect_tail = buffer;
-        }
+        let tail = consumed.max(buffer.len().saturating_sub(MAGIC_DETECT_BUFFER_BYTES));
+        self.detect_tail.clear();
+        self.detect_tail.extend_from_slice(&buffer[tail..]);
+        None
     }
 
     fn unique_id_exists(&mut self, unique_id: &str, is_windows_shell: bool) -> bool {

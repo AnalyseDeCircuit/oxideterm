@@ -28,11 +28,15 @@ impl SftpDialogView {
                 self.render_sftp_dialog_input("sftp.dialogs.rename_desc", cx),
                 Some(self.i18n.t("sftp.dialogs.rename")),
             ),
-            SftpDialog::BookmarkRename { .. } => (
-                self.i18n.t("sftp.dialogs.rename_bookmark"),
-                self.i18n.t("sftp.dialogs.rename_bookmark_desc"),
-                self.render_sftp_dialog_input("sftp.dialogs.rename_bookmark_desc", cx),
-                Some(self.i18n.t("sftp.dialogs.rename_bookmark")),
+            SftpDialog::BookmarkEdit {
+                duplicate_notice,
+                missing_local_notice,
+                ..
+            } => (
+                self.i18n.t("sftp.dialogs.edit_bookmark"),
+                self.i18n.t("sftp.dialogs.edit_bookmark_desc"),
+                self.render_sftp_bookmark_edit_body(duplicate_notice, missing_local_notice, cx),
+                Some(self.i18n.t("sftp.dialogs.save_bookmark")),
             ),
             SftpDialog::NewFolder { .. } => (
                 self.i18n.t("sftp.dialogs.new_folder"),
@@ -77,10 +81,9 @@ impl SftpDialogView {
         let width = match &dialog {
             SftpDialog::Drives => SFTP_DIALOG_WIDTH_XS,
             SftpDialog::Rename { .. }
-            | SftpDialog::BookmarkRename { .. }
             | SftpDialog::NewFolder { .. }
             | SftpDialog::Delete { .. } => SFTP_DIALOG_WIDTH_SM,
-            SftpDialog::Conflict => SFTP_DIALOG_WIDTH_LG,
+            SftpDialog::BookmarkEdit { .. } | SftpDialog::Conflict => SFTP_DIALOG_WIDTH_LG,
             SftpDialog::Diff { .. } => SFTP_DIALOG_WIDTH_5XL,
             SftpDialog::Preview { .. } => SFTP_DIALOG_WIDTH_4XL,
             SftpDialog::Editor { .. } => SFTP_EDITOR_DIALOG_WIDTH_6XL,

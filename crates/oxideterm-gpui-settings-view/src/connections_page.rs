@@ -3,7 +3,7 @@ use crate::{
     components::{SettingsCalloutTone, SettingsControls, settings_mono_font_family},
     dialog::settings_dialog_transition,
     entity::{ManagedKeyDialogSnapshot, SettingsWorkspaceEntity},
-    select_menu::connection_duration_label,
+    select_menu::{connection_duration_label, host_tools_sampling_interval_label},
     surface::nav::render_icon,
 };
 use gpui::{
@@ -194,6 +194,77 @@ impl ConnectionPage<'_> {
                         control,
                         cx,
                     )],
+                )
+            }
+            ConnectionsHostTools => {
+                let host_tools = &self.settings.host_tools;
+                let width = self.tokens.metrics.settings_select_width;
+                let rows = [
+                    (
+                        "settings_view.connections.host_tools.monitor_interval",
+                        "settings_view.connections.host_tools.monitor_interval_hint",
+                        SettingsSelect::MonitorSamplingInterval,
+                        host_tools.monitor_sampling_interval_secs,
+                    ),
+                    (
+                        "settings_view.connections.host_tools.gpu_interval",
+                        "settings_view.connections.host_tools.gpu_interval_hint",
+                        SettingsSelect::GpuSamplingInterval,
+                        host_tools.gpu_sampling_interval_secs,
+                    ),
+                    (
+                        "settings_view.connections.host_tools.processes_interval",
+                        "settings_view.connections.host_tools.processes_interval_hint",
+                        SettingsSelect::ProcessesSamplingInterval,
+                        host_tools.processes_sampling_interval_secs,
+                    ),
+                    (
+                        "settings_view.connections.host_tools.container_interval",
+                        "settings_view.connections.host_tools.container_interval_hint",
+                        SettingsSelect::ContainerSamplingInterval,
+                        host_tools.container_sampling_interval_secs,
+                    ),
+                    (
+                        "settings_view.connections.host_tools.services_interval",
+                        "settings_view.connections.host_tools.services_interval_hint",
+                        SettingsSelect::ServicesSamplingInterval,
+                        host_tools.services_sampling_interval_secs,
+                    ),
+                    (
+                        "settings_view.connections.host_tools.logs_interval",
+                        "settings_view.connections.host_tools.logs_interval_hint",
+                        SettingsSelect::LogsSamplingInterval,
+                        host_tools.logs_sampling_interval_secs,
+                    ),
+                    (
+                        "settings_view.connections.host_tools.ports_interval",
+                        "settings_view.connections.host_tools.ports_interval_hint",
+                        SettingsSelect::PortsSamplingInterval,
+                        host_tools.ports_sampling_interval_secs,
+                    ),
+                    (
+                        "settings_view.connections.host_tools.filesystems_interval",
+                        "settings_view.connections.host_tools.filesystems_interval_hint",
+                        SettingsSelect::FilesystemsSamplingInterval,
+                        host_tools.filesystems_sampling_interval_secs,
+                    ),
+                ]
+                .into_iter()
+                .map(|(label_key, hint_key, select_id, secs)| {
+                    self.select_setting_row(
+                        label_key,
+                        hint_key,
+                        select_id,
+                        host_tools_sampling_interval_label(secs, &self.i18n),
+                        width,
+                        cx,
+                    )
+                })
+                .collect();
+                self.settings_card(
+                    "settings_view.connections.host_tools.title",
+                    "settings_view.connections.host_tools.description",
+                    self.separated_settings_rows(rows),
                 )
             }
             ConnectionsSshKeys => self.settings_ssh_section(0, cx),

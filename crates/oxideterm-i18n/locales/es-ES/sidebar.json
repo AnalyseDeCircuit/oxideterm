@@ -116,10 +116,19 @@
     "host_connection": {
       "local_machine": "Este equipo"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} s",
+        "interval_tooltip": "Actualiza el monitor del sistema cada {{seconds}} segundos. Haz clic para cambiar."
+      }
+    },
     "host_gpu": {
       "count_suffix": "aceleradores",
-      "refresh_interval": "Se actualiza cada 2 segundos",
-      "sampling": "Consultando dispositivos GPU / NPU...",
+      "sampling": {
+        "loading": "Consultando dispositivos GPU / NPU...",
+        "interval": "{{seconds}} s",
+        "interval_tooltip": "GPU / NPU: actualización cada {{seconds}} s. Haz clic para cambiar el intervalo."
+      },
       "unavailable": "No se encontró una herramienta compatible para supervisar GPU / NPU en este host.",
       "unsupported": "La supervisión de GPU / NPU no es compatible con este sistema operativo.",
       "no_devices": "No se encontraron dispositivos GPU / NPU compatibles.",
@@ -209,7 +218,9 @@
         "action_failed": "La acción de proceso falló.",
         "action_succeeded": "La acción del proceso para el PID {{pid}} se completó.",
         "partial_support": "La gestión de procesos es parcial en {{os}}."
-      }
+      },
+      "sampling_interval": "{{seconds}} s",
+      "sampling_interval_tooltip": "Actualiza la lista de procesos cada {{seconds}} segundos. Haz clic para cambiar."
     },
     "host_docker": {
       "toast": {
@@ -1157,7 +1168,13 @@
         "unknown_error": "Error desconocido al analizar paquetes."
       }
     },
-    "session_footer_counts": "Activas: {{active}} · Seleccionadas: {{selected}}"
+    "session_footer_counts": "Activas: {{active}} · Seleccionadas: {{selected}}",
+    "host_tools_polling": {
+      "manual": "Manual",
+      "interval": "{{seconds}} s",
+      "manual_tooltip": "Solo actualización manual. Haz clic para activar el sondeo automático.",
+      "interval_tooltip": "Actualización automática cada {{seconds}} segundos. Haz clic para cambiar."
+    }
   },
   "sessions": {
     "tree": {

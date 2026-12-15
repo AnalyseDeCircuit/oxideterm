@@ -262,7 +262,7 @@ fn capture_command(resource: &str, os_type: &str, args: &Value) -> Result<String
                 processes: false,
                 docker: true,
                 containers: false,
-                container_interval_secs: oxideterm_connection_monitor::container::DEFAULT_CONTAINER_SAMPLING_INTERVAL_SECS,
+                ..ResourceSamplingConfig::default()
             },
         )),
         "services" => Ok(build_service_snapshot_command(os_type).command),

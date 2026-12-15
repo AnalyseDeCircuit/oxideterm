@@ -100,7 +100,7 @@ impl HostToolsEntity {
             return host_tools_center_state(
                 "lucide/cpu.svg",
                 tokens.ui.text_muted,
-                i18n.t("sidebar.host_gpu.sampling"),
+                i18n.t("sidebar.host_gpu.sampling.loading"),
                 selectable_text,
                 cx,
             );
@@ -149,7 +149,7 @@ impl HostToolsEntity {
                 return host_tools_center_state(
                     "lucide/cpu.svg",
                     tokens.ui.text_muted,
-                    i18n.t("sidebar.host_gpu.sampling"),
+                    i18n.t("sidebar.host_gpu.sampling.loading"),
                     selectable_text,
                     cx,
                 );
@@ -279,6 +279,12 @@ impl HostToolsEntity {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = tokens.ui;
+        let interval_button = self.render_tool_sampling_interval_pill(
+            ContextSidebarTool::Gpu,
+            &selected_id,
+            tokens,
+            i18n,
+        );
         div()
             .flex()
             .items_center()
@@ -288,11 +294,11 @@ impl HostToolsEntity {
             .text_size(px(tokens.metrics.ui_text_2xs))
             .text_color(rgb(theme.text_muted))
             .child(div().min_w_0().flex_1().truncate().child(format!(
-                "{} {} · {}",
+                "{} {}",
                 count,
-                i18n.t("sidebar.host_gpu.count_suffix"),
-                i18n.t("sidebar.host_gpu.refresh_interval")
+                i18n.t("sidebar.host_gpu.count_suffix")
             )))
+            .children(interval_button)
             .child(host_tools_tooltip_icon_button(
                 tokens,
                 "lucide/refresh-cw.svg",

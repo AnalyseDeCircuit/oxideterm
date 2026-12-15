@@ -11,7 +11,13 @@ pub enum SftpDialogSubmission {
     Close,
     Wait,
     ResolveConflict,
-    RenameBookmark { id: String, name: String },
+    UpdateBookmark {
+        id: String,
+        name: String,
+        local_path: String,
+        remote_path: String,
+        sync_browsing: bool,
+    },
     LocalNotice(TerminalNotice),
     Remote(SftpRemoteMutation),
 }
@@ -205,13 +211,24 @@ impl SftpWorkspaceEntity {
                 let clear = pane == SftpPane::Remote || !dir.remote;
                 (pane, SftpFileOperation::Delete(targets), notice, clear)
             }
-            SftpDialog::BookmarkRename { bookmark_id } => {
-                return if name.is_empty() {
+            SftpDialog::BookmarkEdit { bookmark_id, .. } => {
+                let local_path = self
+                    .input_value(SftpInput::BookmarkLocalPath)
+                    .trim()
+                    .to_owned();
+                let remote_path = self
+                    .input_value(SftpInput::BookmarkRemotePath)
+                    .trim()
+                    .to_owned();
+                return if name.is_empty() || local_path.is_empty() || remote_path.is_empty() {
                     Wait
                 } else {
-                    RenameBookmark {
+                    UpdateBookmark {
                         id: bookmark_id,
                         name,
+                        local_path,
+                        remote_path,
+                        sync_browsing: self.dialog_bookmark_sync_browsing,
                     }
                 };
             }

@@ -90,7 +90,11 @@ impl<H: 'static> TerminalElement<H> {
             } else {
                 visible_search_match_rects(
                     &self.search_matches,
-                    self.snapshot.display_offset,
+                    if self.scrollbar_search_matches.is_some() {
+                        0
+                    } else {
+                        self.snapshot.display_offset
+                    },
                     visible_rows.clone(),
                     self.selected_search_match,
                 )
@@ -144,12 +148,14 @@ impl<H: 'static> TerminalElement<H> {
         let mut timestamp_runs = Vec::new();
         let mut cached_rows = Vec::new();
         let mut cursor = None;
-        let scrollbar = terminal_scrollbar_for_viewport_display_offset(
-            &self.snapshot,
-            &self.metrics,
-            self.viewport_rows,
-            self.scrollbar_display_offset,
-        );
+        let scrollbar = self.scrollbar_override.or_else(|| {
+            terminal_scrollbar_for_viewport_display_offset(
+                &self.snapshot,
+                &self.metrics,
+                self.viewport_rows,
+                self.scrollbar_display_offset,
+            )
+        });
         let terminal_background = terminal_background(&self.theme);
         let cursor_row_visible = visible_rows.contains(&self.snapshot.cursor_row);
         let ime_cursor_bounds = cursor_row_visible
@@ -280,6 +286,19 @@ impl<H: 'static> TerminalElement<H> {
                 timestamp_runs.push(timestamp_run);
             }
         }
+        if let Some(spans) = &self.display_selection_spans {
+            let rects = spans
+                .iter()
+                .map(|span| TerminalRect {
+                    row: span.start_line as usize,
+                    col: span.start_col,
+                    cells: span.end_col - span.start_col + 1,
+                    color: self.theme.selection_background,
+                    powerline_cutout: None,
+                })
+                .collect();
+            selections = map_rects_to_visual(&self.snapshot, self.bidi_enabled, rects);
+        }
         if let Some(marked_text) = &marked_text {
             cursor = self.composition_caret(marked_text);
         }
@@ -306,12 +325,17 @@ impl<H: 'static> TerminalElement<H> {
                 .as_ref()
                 .is_some_and(|query| !query.is_empty())
             {
+                let (matches, selected) = self
+                    .scrollbar_search_matches
+                    .as_ref()
+                    .map(|(matches, selected)| (matches, *selected))
+                    .unwrap_or((&self.search_matches, self.selected_search_match));
                 search_scrollbar_markers(
-                    &self.search_matches,
+                    matches,
                     self.snapshot.scrollback_lines,
                     self.viewport_rows,
                     self.viewport_rows as f32 * self.metrics.line_height_f32(),
-                    self.selected_search_match,
+                    selected,
                 )
             } else {
                 Vec::new()
@@ -619,6 +643,14 @@ impl<H: 'static> TerminalElement<H> {
             return Arc::new(self.layout_for_bounds(bounds));
         };
         let visible_rows = self.visible_rows_for_bounds(bounds);
+        // Display spans and frozen drag geometry can change independently of grid damage.
+        // Reuse shaped rows, but never reuse a physical frame for these overlays.
+        if self.display_selection_spans.is_some()
+            || self.scrollbar_override.is_some()
+            || self.scrollbar_search_matches.is_some()
+        {
+            return Arc::new(self.layout_for_rows(visible_rows, Some(&mut cache.borrow_mut())));
+        }
         let frame_key = self.frame_layout_cache_key(&visible_rows);
         let mut cache = cache.borrow_mut();
         if let Some((cached_key, layout)) = &cache.last_frame

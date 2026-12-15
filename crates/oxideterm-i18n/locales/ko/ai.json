@@ -647,6 +647,15 @@
         "connect_first": "이 호스트가 아직 연결되지 않았습니다. 먼저 연결하거나 '터미널에서 열기'를 클릭하세요.",
         "timed_out": "명령 실행 시간이 초과되었습니다(30초)."
       }
+    },
+    "floating_approval": {
+      "title": "AI 어시스턴트 · 승인 대기 중",
+      "pill_count": "AI 승인 대기 ({{count}})",
+      "inspect": "자세히 보기",
+      "inspect_and_confirm": "확인 후 승인",
+      "deny": "거부",
+      "allow_once": "한 번 허용",
+      "truncated_hint": "승인하기 전에 AI 패널에서 전체 내용을 확인해야 합니다."
     }
   }
 }

@@ -93,7 +93,8 @@ impl WorkspaceApp {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.terminal.read(cx).project_panel_open() {
+        let terminal = self.terminal.read(cx);
+        if !terminal.command_panel_input_focused || !terminal.project_panel_open() {
             return false;
         }
         let key = event.keystroke.key.as_str();

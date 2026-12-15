@@ -3,7 +3,8 @@
 
 use gpui::Context;
 use oxideterm_sftp::bookmarks::{
-    SftpPathBookmark, default_sftp_bookmark_name, new_sftp_path_bookmark_id,
+    SftpPathBookmark, find_duplicate_sftp_bookmark, new_sftp_path_bookmark_id,
+    normalize_sftp_bookmark_path, smart_sftp_bookmark_name,
 };
 #[cfg(not(target_family = "wasm"))]
 use oxideterm_sftp::bookmarks::{load_sftp_path_bookmarks, save_sftp_path_bookmarks};
@@ -56,6 +57,23 @@ impl SftpBookmarks {
         bookmarks
     }
 
+    pub fn find_duplicate(
+        &mut self,
+        remote_key: &str,
+        local_path: &str,
+        remote_path: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<SftpPathBookmark> {
+        self.load(cx);
+        find_duplicate_sftp_bookmark(
+            self.entries.as_deref().unwrap_or_default(),
+            remote_key,
+            local_path,
+            remote_path,
+        )
+        .cloned()
+    }
+
     pub fn save_paths(
         &mut self,
         remote_key: String,
@@ -65,12 +83,20 @@ impl SftpBookmarks {
         name_template: &str,
         cx: &mut Context<Self>,
     ) -> io::Result<bool> {
+        let local_path = normalize_sftp_bookmark_path(&local_path);
+        let remote_path = normalize_sftp_bookmark_path(&remote_path);
         if local_path.is_empty() || remote_path.is_empty() {
             return Ok(false);
         }
         self.edit(cx, |bookmarks| {
             bookmarks.push(SftpPathBookmark {
-                name: default_sftp_bookmark_name(bookmarks, &remote_key, name_template),
+                name: smart_sftp_bookmark_name(
+                    bookmarks,
+                    &remote_key,
+                    &local_path,
+                    &remote_path,
+                    name_template,
+                ),
                 id: new_sftp_path_bookmark_id(),
                 local_path,
                 remote_path,
@@ -96,6 +122,33 @@ impl SftpBookmarks {
                 return false;
             };
             bookmark.sync_browsing = !bookmark.sync_browsing;
+            true
+        })
+    }
+
+    pub fn update_bookmark(
+        &mut self,
+        id: &str,
+        name: String,
+        local_path: String,
+        remote_path: String,
+        sync_browsing: bool,
+        cx: &mut Context<Self>,
+    ) -> io::Result<bool> {
+        let name = name.trim().to_owned();
+        let local_path = normalize_sftp_bookmark_path(&local_path);
+        let remote_path = normalize_sftp_bookmark_path(&remote_path);
+        if name.is_empty() || local_path.is_empty() || remote_path.is_empty() {
+            return Ok(false);
+        }
+        self.edit(cx, |bookmarks| {
+            let Some(bookmark) = bookmarks.iter_mut().find(|bookmark| bookmark.id == id) else {
+                return false;
+            };
+            bookmark.name = name;
+            bookmark.local_path = local_path;
+            bookmark.remote_path = remote_path;
+            bookmark.sync_browsing = sync_browsing;
             true
         })
     }

@@ -52,27 +52,42 @@ pub fn command_palette_match(
     }
 
     let searchable_value = searchable_value.to_lowercase();
+    // Keep the palette independent of the connections crate's table and storage dependencies.
+    let (value, initials) = searchable_value
+        .split_once('\x1f')
+        .unwrap_or((&searchable_value, ""));
+    let (raw_value, full_pinyin) = value.split_once('\x1e').unwrap_or((value, ""));
+    let (label_lower, indices) = lowercase_with_original_indices(label);
     let normalized_query = query.to_lowercase();
     let mut result = CommandPaletteMatch {
-        score: 3.0,
+        score: 4.0,
         highlights: Vec::new(),
     };
     // Each term must match, but separators and term order need not match the label.
     for term in normalized_query.split_whitespace() {
-        let term_score = if let Some(highlights) = substring_highlights(label, term) {
-            let chars: Vec<_> = label.chars().collect();
-            let start = highlights[0];
-            let end = highlights[highlights.len() - 1] + 1;
-            let whole_word = (start == 0 || !chars[start - 1].is_alphanumeric())
-                && (end == chars.len() || !chars[end].is_alphanumeric());
+        let term_score = if let Some((highlights, whole_word)) =
+            substring_highlights(&label_lower, &indices, term)
+        {
             result.highlights.extend(highlights);
-            if whole_word { 3.0 } else { 2.0 }
-        } else if searchable_value.contains(term) {
+            if label_lower == term {
+                4.0
+            } else if label_lower.starts_with(term) {
+                3.5
+            } else if whole_word {
+                3.0
+            } else {
+                2.0
+            }
+        } else if raw_value.contains(term) {
             1.0
+        } else if full_pinyin.contains(term) {
+            0.85
+        } else if initials.contains(term) {
+            0.70
         } else {
             result
                 .highlights
-                .extend(subsequence_highlights(label, term)?);
+                .extend(subsequence_highlights(&label_lower, &indices, term)?);
             0.5
         };
         // The weakest term determines the tier so auxiliary fields cannot
@@ -84,9 +99,12 @@ pub fn command_palette_match(
     Some(result)
 }
 
-fn substring_highlights(label: &str, normalized_query: &str) -> Option<Vec<usize>> {
-    let (normalized_label, original_indices) = lowercase_with_original_indices(label);
-    let start_byte = normalized_label
+fn substring_highlights(
+    normalized_label: &str,
+    original_indices: &[usize],
+    normalized_query: &str,
+) -> Option<(Vec<usize>, bool)> {
+    let whole_word = normalized_label
         .match_indices(normalized_query)
         .find(|(start, matched)| {
             normalized_label[..*start]
@@ -98,17 +116,21 @@ fn substring_highlights(label: &str, normalized_query: &str) -> Option<Vec<usize
                     .next()
                     .is_none_or(|ch| !ch.is_alphanumeric())
         })
-        .map(|(start, _)| start)
-        .or_else(|| normalized_label.find(normalized_query))?;
+        .map(|(start, _)| start);
+    let start_byte = whole_word.or_else(|| normalized_label.find(normalized_query))?;
     let start = normalized_label[..start_byte].chars().count();
     let len = normalized_query.chars().count();
-    Some(unique_original_indices(
-        &original_indices[start..start + len],
+    Some((
+        unique_original_indices(&original_indices[start..start + len]),
+        whole_word.is_some(),
     ))
 }
 
-fn subsequence_highlights(label: &str, normalized_query: &str) -> Option<Vec<usize>> {
-    let (normalized_label, original_indices) = lowercase_with_original_indices(label);
+fn subsequence_highlights(
+    normalized_label: &str,
+    original_indices: &[usize],
+    normalized_query: &str,
+) -> Option<Vec<usize>> {
     let mut highlights = Vec::new();
     let mut query_chars = normalized_query.chars();
     let mut current = query_chars.next()?;
@@ -194,6 +216,26 @@ mod tests {
             command_palette_match("Open Settings", "open settings preferences", "xyz"),
             None
         );
+    }
+
+    #[test]
+    fn literal_names_rank_above_metadata_then_full_pinyin_then_initials() {
+        let server = "北京生产服务器";
+        let channels = "北京生产服务器\x1ebeijingshengchanfuwuqi\x1fbjscfwq";
+        for (label, value, query, score) in [
+            ("bj", "bj", "bj", 4.0),
+            ("bj-production", "", "bj", 3.5),
+            ("production", "zone bj", "bj", 1.0),
+            ("北京DB节点", "\x1ebeijingdbjiedian\x1fbjdbjd", "bj", 0.85),
+            (server, channels, "bj", 0.70),
+            (server, channels, "beijing", 0.85),
+        ] {
+            let matched = command_palette_match(label, value, query).unwrap();
+            assert_eq!(matched.score, score, "{label}: {query}");
+            if score <= 1.0 {
+                assert!(matched.highlights.is_empty());
+            }
+        }
     }
 
     #[test]
@@ -285,7 +327,7 @@ mod tests {
         assert_eq!(
             command_palette_match("İnfo 设置", "İnfo 设置", "设置 i"),
             Some(CommandPaletteMatch {
-                score: 2.0,
+                score: 3.0,
                 highlights: vec![0, 5, 6]
             }),
         );

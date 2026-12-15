@@ -110,14 +110,74 @@ pub fn host_tools_center_state(
         .into_any_element()
 }
 
-pub(crate) fn monitor_connection_label(connection: &MonitorConnectionOption) -> String {
-    if let Some(label) = connection.label.as_ref() {
-        return label.clone();
+fn has_connection_endpoint(connection: &MonitorConnectionOption) -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    if connection.connection_id == LOCAL_HOST_CONNECTION_ID {
+        return false;
     }
-    format!(
+    !connection.host.is_empty()
+}
+
+pub(crate) fn apply_connection_labels(
+    connections: &mut [MonitorConnectionOption],
+    labels: &HashMap<String, String>,
+) {
+    for option in connections {
+        if option.label.is_none() && has_connection_endpoint(option) {
+            option.label = labels
+                .get(&option.connection_id)
+                .map(|name| name.trim())
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
+        }
+    }
+}
+
+pub(crate) fn monitor_connection_endpoint(connection: &MonitorConnectionOption) -> Option<String> {
+    if !has_connection_endpoint(connection) {
+        return None;
+    }
+    Some(format!(
         "{}@{}:{}",
         connection.username, connection.host, connection.port
-    )
+    ))
+}
+
+pub(crate) fn monitor_connection_label(connection: &MonitorConnectionOption) -> String {
+    connection
+        .label
+        .as_deref()
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| monitor_connection_endpoint(connection))
+        .unwrap_or_default()
+}
+
+pub(crate) fn monitor_connection_display_label(
+    connection: &MonitorConnectionOption,
+    connections: &[MonitorConnectionOption],
+) -> String {
+    let label = monitor_connection_label(connection);
+    if connection.label.is_none() || !has_connection_endpoint(connection) {
+        return label;
+    }
+    let mut duplicate = false;
+    for other in connections {
+        if other.connection_id != connection.connection_id && other.label.as_deref() == Some(&label)
+        {
+            duplicate = true;
+            if other.host == connection.host
+                && let Some(endpoint) = monitor_connection_endpoint(connection)
+            {
+                return format!("{label} ({endpoint})");
+            }
+        }
+    }
+    if duplicate {
+        format!("{label} ({})", connection.host)
+    } else {
+        label
+    }
 }
 
 pub fn monitor_connection_can_switch(connections: &[MonitorConnectionOption]) -> bool {

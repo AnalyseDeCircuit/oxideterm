@@ -647,6 +647,15 @@
         "connect_first": "Cet hôte n'est pas encore connecté. Connectez-vous d'abord ou ouvrez-le dans le terminal.",
         "timed_out": "Délai d'exécution dépassé (30 s)."
       }
+    },
+    "floating_approval": {
+      "title": "Assistant IA · En attente d'approbation",
+      "pill_count": "Approbation IA ({{count}})",
+      "inspect": "Voir les détails",
+      "inspect_and_confirm": "Vérifier et confirmer",
+      "deny": "Refuser",
+      "allow_once": "Autoriser une fois",
+      "truncated_hint": "Consultez le détail complet dans le panneau IA avant d'approuver."
     }
   }
 }
