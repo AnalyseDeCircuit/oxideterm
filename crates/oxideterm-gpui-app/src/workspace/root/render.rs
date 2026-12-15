@@ -8,12 +8,12 @@ impl Focusable for WorkspaceApp {
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn chrome_menu_listener(
-        action: TabGroupAction,
         cx: &Context<Self>,
     ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
             if !this.onboarding_disclaimer_locked() {
-                this.chrome_menu = Some((action, event.position));
+                this.dismiss_workspace_context_menus(cx);
+                this.chrome_menu = Some(event.position);
                 window.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
@@ -22,9 +22,9 @@ impl WorkspaceApp {
     }
 
     fn run_chrome_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((action, _)) = self.chrome_menu.take() {
-            match action {
-                TabGroupAction::NewTerminal(right) => self.new_terminal_in_group(right, window, cx),
+        if let Some(position) = self.chrome_menu.take() {
+            if let Some(right) = self.strip_at(position, cx) {
+                self.new_terminal_in_group(right, window, cx);
             }
             cx.notify();
         }
@@ -32,7 +32,7 @@ impl WorkspaceApp {
 
     fn render_chrome_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         use oxideterm_gpui_ui::context_menu::*;
-        let (_, position) = self.chrome_menu?;
+        let position = self.chrome_menu?;
         let (key, icon) = ("tabbar.new_terminal_in_group", "lucide/terminal.svg");
         let label = self.i18n.t(key);
         let width = oxideterm_gpui_ui::estimate_menu_width(
@@ -263,6 +263,7 @@ impl WorkspaceApp {
         let window_id = window.window_handle().window_id();
         let previous_tab = self.active_tab_id(cx);
         self.sync_tab_scope(cx);
+        self.sync_visible_main_tabs(cx);
         if previous_tab != self.active_tab_id(cx) {
             self.sync_active_tab_surface(cx);
             self.needs_active_pane_focus = true;
@@ -403,7 +404,7 @@ impl WorkspaceApp {
             self.render_empty_workspace(available_width, has_background, cx)
         };
         let content = if let Some((tab, _, _)) = &active_tab_projection {
-            self.wrap_split_drop_region(*tab, None, content, window, cx)
+            self.wrap_split_drop_region(*tab, None, content, window)
         } else {
             content
         };
@@ -481,7 +482,7 @@ impl WorkspaceApp {
         let embedded_sftp_resize_cursor_active = self.embedded_sftp_sidebar_resizing;
         let disclaimer_locked = environment.chrome_locked;
         let read_only_selection_workspace = cx.entity();
-        self.update_main_window_tabbar_drop_bounds(window, titlebar_visible, tabbar_visible, cx);
+        self.tab_strip_window_origin = tabbar_visible.then(|| window.bounds().origin);
 
         let mut key_context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
         key_context.add(oxideterm_gpui_shell::shortcuts::WORKSPACE_CONTEXT);
@@ -1276,6 +1277,17 @@ impl WorkspaceApp {
             cx,
         );
         let (tab_bar, content) = self.render_tab_groups(content, tabbar_visible, window, cx);
+        let owner = cx.entity().downgrade();
+        // Both columns must finish measuring before a drag target can be invalidated.
+        let content = div()
+            .size_full()
+            .child(content)
+            .on_children_prepainted(move |_, window, cx| {
+                let _ = owner.update(cx, |host, cx| {
+                    host.refresh_split_drop_after_layout(window, cx)
+                });
+            })
+            .into_any_element();
         let right_body = (!zen_mode && self.rails.right.mounted())
             .then(|| self.render_context_right_sidebar_frame(cx));
         let right_visible = self.context_sidebar_visible();

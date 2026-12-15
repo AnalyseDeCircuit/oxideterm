@@ -3,6 +3,7 @@ use super::*;
 
 use oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget;
 
+use oxideterm_gpui_shell::tabs::GroupClose;
 use oxideterm_gpui_shell::tabs::menu::{Command as TabCommand, Options as TabMenuOptions, TabMenu};
 use oxideterm_gpui_ui::button::ButtonVariant;
 use oxideterm_gpui_ui::modal::overlay_content_boundary;
@@ -114,36 +115,6 @@ fn detached_tab_surface_route(tab_id: TabId, kind: &TabKind) -> DetachedTabSurfa
 }
 
 impl WorkspaceApp {
-    pub(in crate::workspace) fn update_main_window_tabbar_drop_bounds(
-        &mut self,
-        window: &Window,
-        titlebar_visible: bool,
-        tabbar_visible: bool,
-        _: &App,
-    ) {
-        if !tabbar_visible {
-            self.main_window_tabbar_drop_bounds = None;
-            return;
-        }
-
-        let window_bounds = window.bounds();
-        let titlebar_height = if titlebar_visible {
-            self.tokens.metrics.titlebar_height
-        } else {
-            0.0
-        };
-        let left_offset = self.tabbar_left_x(window);
-        let right_offset = self.context_sidebar_occupied_width() + self.zen_exit_tabbar_width();
-        let width = (f32::from(window_bounds.size.width) - left_offset - right_offset).max(0.0);
-        self.main_window_tabbar_drop_bounds = Some(Bounds::new(
-            gpui::point(
-                window_bounds.origin.x + px(left_offset),
-                window_bounds.origin.y + px(titlebar_height),
-            ),
-            gpui::size(px(width), px(self.tokens.metrics.tabbar_height)),
-        ));
-    }
-
     pub(in crate::workspace) fn open_tab_context_menu(
         &mut self,
         tab: TabId,
@@ -848,6 +819,8 @@ impl WorkspaceApp {
                         workspace.sync_ide_surface_mount(tab_id, cx);
                         workspace.sync_knowledge_cache_visibility(cx);
                         workspace.sync_host_tools_lifecycle(false, cx);
+                        workspace.sync_graphics_surface_visibility(cx);
+                        workspace.sync_forwarding_sampling_visibility(cx);
                         workspace.bind_remote_desktop_window(tab_id, detached_window_handle, cx);
                         workspace.resume_remote_desktop_frame_delivery(tab_id, cx);
                         if let Some(exiting_visual) = exiting_visual {
@@ -915,6 +888,16 @@ impl WorkspaceApp {
         current_window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.return_detached_tab_at(tab_id, None, current_window, cx);
+    }
+
+    fn return_detached_tab_at(
+        &mut self,
+        tab_id: TabId,
+        destination: Option<(bool, usize)>,
+        current_window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let source_window_id = current_window.window_handle().window_id();
         let main_window_id = self
             .window_registry
@@ -931,7 +914,7 @@ impl WorkspaceApp {
             }
         }
         let transition = self.tab_host.update(cx, |tab_host, _cx| {
-            tab_host.return_to_main_and_select(tab_id, tabs::TabMountCloseReason::ReturnToMain)
+            tab_host.return_to_main_and_select(tab_id, destination)
         });
         if let Some(transition) = transition {
             // Close the source shell directly; re-entering its handle from its own event fails.
@@ -946,7 +929,9 @@ impl WorkspaceApp {
             self.split_drop_target = None;
             self.sync_active_tab_surface(cx);
             cx.notify();
+            return true;
         }
+        false
     }
 
     pub(in crate::workspace) fn release_detached_tab_window(
@@ -1088,7 +1073,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         let screen_point = Self::detached_window_screen_point(window, event.position);
-        self.main_window_tabs.update(cx, |strip, cx| {
+        self.drag_strip(cx).update(cx, |strip, cx| {
             strip.state.drag = None;
             cx.notify()
         });
@@ -1134,7 +1119,7 @@ impl WorkspaceApp {
             return;
         }
         let was_active = drag.active;
-        let previous_placeholder = self.tab_strip_layout(window, cx).return_index();
+        let previous_placeholder = self.detached_return_destination(window, cx);
         drag.current_screen_x = f32::from(screen_point.x);
         drag.current_screen_y = f32::from(screen_point.y);
         let delta_x = drag.current_screen_x - drag.start_screen_x;
@@ -1146,7 +1131,7 @@ impl WorkspaceApp {
         if drag.active {
             self.update_detached_split_destination(tab_id, screen_point, cx);
         }
-        let next_placeholder = self.tab_strip_layout(window, cx).return_index();
+        let next_placeholder = self.detached_return_destination(window, cx);
         if drag.active != was_active || previous_placeholder != next_placeholder {
             // Repaint only when the pointer crosses an insertion midpoint or
             // enters/leaves the drop strip, not for every native window move.
@@ -1166,7 +1151,7 @@ impl WorkspaceApp {
             drag.current_screen_x = f32::from(screen_point.x);
             drag.current_screen_y = f32::from(screen_point.y);
         }
-        let return_index = self.tab_strip_layout(window, cx).return_index();
+        let destination = self.detached_return_destination(window, cx);
         let Some(drag) = self.detached_tab_return_drag.take() else {
             return false;
         };
@@ -1181,22 +1166,15 @@ impl WorkspaceApp {
         if self.finish_tab_split_drop(tab_id, screen_point, window, cx) {
             return true;
         }
-        let should_return = self
-            .main_window_tabbar_drop_bounds
-            .as_ref()
-            .is_some_and(|bounds| bounds.contains(&screen_point));
-        if should_return {
-            let handoff_origin = self.detached_tab_return_handoff_origin(screen_point, window);
-            if let Some(visible_index) = return_index {
-                self.move_tab_to_visible_index(tab_id, visible_index, cx);
+        if let Some(destination) = destination {
+            let origin = self.detached_tab_return_handoff_origin(screen_point, window);
+            if self.return_detached_tab_at(tab_id, Some(destination), window, cx) {
+                self.begin_detached_tab_return_handoff(tab_id, origin, cx);
+                return true;
             }
-            self.begin_detached_tab_return_handoff(tab_id, handoff_origin, cx);
-            self.return_detached_tab_to_main(tab_id, window, cx);
-            true
-        } else {
-            cx.notify();
-            false
         }
+        cx.notify();
+        false
     }
 
     fn render_tab_window_handoff_surface(
@@ -1274,7 +1252,12 @@ impl WorkspaceApp {
     ) -> Option<AnyElement> {
         let handoff = self.detached_tab_return_handoff?;
         let tab = self.tab_by_id(handoff.tab_id, cx)?;
-        let tab_bounds = self.tab_strip_layout(window, cx).bounds(handoff.tab_id)?;
+        let right = self.tab_host.read(cx).in_right_group(handoff.tab_id);
+        let state = &self.group_strip(right).read(cx).state;
+        let strip = state.scroll_handle.bounds();
+        let layout = self.measure_tab_strip(right, state, window, cx);
+        let tab_bounds = layout.bounds(handoff.tab_id)?;
+        let scroll = state.offset((layout.content_width() - f32::from(strip.size.width)).max(0.));
         let window_bounds = window.bounds();
         let origin = TabWindowHandoffRect {
             left: handoff.origin.screen_left - f32::from(window_bounds.origin.x),
@@ -1283,12 +1266,8 @@ impl WorkspaceApp {
             height: handoff.origin.height,
         };
         let target = TabWindowHandoffRect {
-            left: self.tabbar_left_x(window) - self.tabbar_effective_scroll_x(window, cx)
-                + tab_bounds.start,
-            top: self
-                .main_window_tabbar_drop_bounds
-                .map(|bounds| f32::from(bounds.origin.y - window_bounds.origin.y))
-                .unwrap_or_else(|| self.window_titlebar_height(window)),
+            left: f32::from(strip.left()) - scroll + tab_bounds.start,
+            top: f32::from(strip.origin.y),
             width: tab_bounds.end - tab_bounds.start,
             height: self.tokens.metrics.tabbar_height,
         };
@@ -1498,11 +1477,12 @@ impl WorkspaceApp {
         } else {
             Detach
         }];
-        if !self.tab_host.read(cx).is_outside_main_window(id) {
+        let host = self.tab_host.read(cx);
+        if !host.is_outside_main_window(id) {
             actions.push(NewTerminalInGroup);
-        }
-        if tab.root_pane.is_some() && !self.tab_host.read(cx).is_outside_main_window(id) {
-            actions.push(MoveGroup);
+            if host.group_eligible(id) {
+                actions.push(MoveGroup);
+            }
         }
         if self.editable_saved_target_for_tab(id, cx).is_some() {
             actions.push(Edit);
@@ -1566,7 +1546,9 @@ impl WorkspaceApp {
                 let right = self.tab_host.read(cx).in_right_group(id);
                 self.new_terminal_in_group(right, w, cx);
             }
-            MoveGroup => self.move_tab_group(id, w, cx),
+            MoveGroup => {
+                self.move_tab_group(id, w, cx);
+            }
             Rename => {
                 self.begin_tab_rename(id, w, cx);
             }
@@ -1638,26 +1620,9 @@ impl WorkspaceApp {
             Close => {
                 self.request_close_tab_by_id(id, w, cx);
             }
-            Others | All | Right => {
-                let ids = match cmd {
-                    Right => self
-                        .tab_host
-                        .read(cx)
-                        .group_tabs(self.tab_host.read(cx).in_right_group(id))
-                        .skip_while(|(_, t)| t.id != id)
-                        .skip(1)
-                        .map(|(_, t)| t.id)
-                        .collect(),
-                    Others => self.tab_host.read(cx).other_main_tab_ids(id),
-                    _ => self
-                        .tab_host
-                        .read(cx)
-                        .group_tabs(self.tab_host.read(cx).in_right_group(id))
-                        .map(|(_, t)| t.id)
-                        .collect(),
-                };
-                self.request_close_tab_batch(ids, w, cx);
-            }
+            Others => self.request_group_close(id, GroupClose::Others, w, cx),
+            All => self.request_group_close(id, GroupClose::All, w, cx),
+            Right => self.request_group_close(id, GroupClose::Right, w, cx),
             CloseTerminals => {}
         }
     }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::workspace::sftp::{SftpRemoteId, SftpSurfaceId};
+use oxideterm_gpui_shell::tabs::GroupClose;
 
 fn is_terminal_tab_kind(kind: &TabKind) -> bool {
     // Terminal focus and display behavior is transport-neutral.
@@ -142,7 +143,6 @@ impl WorkspaceApp {
                 self.release_remote_desktop_inputs_for_tab(previous_tab_id, cx);
             }
             self.set_main_window_active_tab(Some(tab_id), cx);
-            self.resume_remote_desktop_frame_delivery(tab_id, cx);
             self.sync_active_tab_surface(cx);
             self.needs_active_pane_focus = self
                 .active_tab(cx)
@@ -777,7 +777,17 @@ impl WorkspaceApp {
             return;
         }
 
-        let tab_ids = self.tab_host.read(cx).other_main_tab_ids(active_tab_id);
+        self.request_group_close(active_tab_id, GroupClose::Others, window, cx);
+    }
+
+    pub(in crate::workspace) fn request_group_close(
+        &mut self,
+        id: TabId,
+        action: GroupClose,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_ids = self.tab_host.read(cx).group_close_targets(id, action);
         self.request_close_tab_batch(tab_ids, window, cx);
     }
     pub(in crate::workspace) fn request_close_tab_batch(
@@ -1550,16 +1560,6 @@ impl WorkspaceApp {
         }
     }
 
-    pub(super) fn tabbar_effective_scroll_x(&self, window: &Window, cx: &App) -> f32 {
-        self.group_strip(self.tab_host.read(cx).right_focused())
-            .read(cx)
-            .state
-            .offset(
-                (self.tab_strip_layout(window, cx).content_width()
-                    - self.tabbar_scroll_viewport_width(window, cx))
-                .max(0.),
-            )
-    }
     pub(in crate::workspace) fn reveal_active_tab(&mut self, window: &Window, cx: &App) {
         self.group_strip(self.tab_host.read(cx).right_focused())
             .read(cx)

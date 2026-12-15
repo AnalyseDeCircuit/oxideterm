@@ -11,7 +11,6 @@ impl WorkspaceApp {
         pane: Option<PaneId>,
         content: AnyElement,
         window: &Window,
-        cx: &Context<Self>,
     ) -> AnyElement {
         let main = self
             .window_registry
@@ -20,14 +19,7 @@ impl WorkspaceApp {
             return content;
         }
         let regions = self.split_drop_regions.clone();
-        let owner = cx.entity().downgrade();
-        measure_drop_region(tab, pane, content, regions, move |window, cx| {
-            if pane.is_none() {
-                let _ = owner.update(cx, |host, cx| {
-                    host.refresh_split_drop_after_layout(window, cx)
-                });
-            }
-        })
+        measure_drop_region(tab, pane, content, regions, |_, _| {})
     }
     fn tab_drop_target(
         &self,
@@ -51,7 +43,11 @@ impl WorkspaceApp {
         )
     }
 
-    fn refresh_split_drop_after_layout(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn refresh_split_drop_after_layout(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let source = self
             .drag_strip(cx)
             .read(cx)
@@ -110,9 +106,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let point = event.position + window.bounds().origin;
-        let over_strip = self
-            .main_window_tabbar_drop_bounds
-            .is_some_and(|bounds| bounds.contains(&point));
+        let over_strip = self.strip_at(event.position, cx).is_some();
         if self.over_other_strip(drag.tab_id, event.position, cx) {
             self.split_drop_target = None;
             return true;
@@ -164,8 +158,7 @@ impl WorkspaceApp {
     ) -> bool {
         if self.over_other_strip(source, point - window.bounds().origin, cx) {
             self.split_drop_target = None;
-            self.move_tab_group(source, window, cx);
-            return true;
+            return self.move_tab_group(source, window, cx);
         }
         // Revalidate at release: a destination can close or reach its pane limit while dragging.
         let target = self.tab_drop_target(source, point, cx);

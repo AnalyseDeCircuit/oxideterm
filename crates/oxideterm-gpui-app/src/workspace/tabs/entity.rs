@@ -10,6 +10,7 @@ const RECORDING_ELAPSED_TICK_INTERVAL: Duration = Duration::from_millis(530);
 /// Owns workspace-wide tab identity, terminal mounts, navigation, and close lifecycle.
 pub(in crate::workspace) struct WorkspaceTabHostEntity {
     layout: TabLayout<TabAffinity, TabMount>,
+    pub(super) synced_main_tabs: [Option<TabId>; 2],
     next_session_id: u64,
     panes: HashMap<PaneId, Entity<TerminalPane>>,
     pane_subscriptions: HashMap<PaneId, Subscription>,
@@ -151,6 +152,7 @@ impl WorkspaceTabHostEntity {
     pub(in crate::workspace) fn new() -> Self {
         Self {
             layout: TabLayout::default(),
+            synced_main_tabs: [None; 2],
             next_session_id: 1,
             panes: HashMap::new(),
             pane_subscriptions: HashMap::new(),
@@ -528,16 +530,9 @@ impl WorkspaceTabHostEntity {
         &mut self,
         tab_id: TabId,
     ) -> Option<TabDetachTransition> {
-        let tab_index = self.tab_index_by_id(tab_id)?;
         let previous = self.active_tab_id();
-        let mount_id = self.begin_detach(tab_id)?;
-        self.clear_highlights(tab_id);
-        let current = if previous == Some(tab_id) {
-            self.nearest_main_tab(tab_index)
-        } else {
-            previous
-        };
-        self.select_main_tab(current);
+        let mount_id = self.detach_from_main(tab_id)?;
+        let current = self.active_tab_id();
         Some(TabDetachTransition {
             mount_id,
             selection: MainTabSelectionChange { previous, current },
@@ -592,21 +587,37 @@ impl WorkspaceTabHostEntity {
         tab_id: TabId,
         reason: TabMountCloseReason,
     ) -> Option<TabMountCleanupPlan> {
-        let TabMount::Detached { handle, .. } = self.layout.return_mount(tab_id)?;
+        let mount = self.layout.return_mount(tab_id)?;
+        Some(self.finish_return(tab_id, reason, mount))
+    }
+
+    fn finish_return(
+        &mut self,
+        tab_id: TabId,
+        reason: TabMountCloseReason,
+        mount: TabMount,
+    ) -> TabMountCleanupPlan {
+        let TabMount::Detached { handle, .. } = mount;
         self.restore_tab_panes_to_home_window(tab_id);
-        Some(TabMountCleanupPlan {
+        TabMountCleanupPlan {
             tab_id,
             reason,
             detached_window: Some(handle),
-        })
+        }
     }
 
     pub(in crate::workspace) fn return_to_main_and_select(
         &mut self,
         tab_id: TabId,
-        reason: TabMountCloseReason,
+        destination: Option<(bool, usize)>,
     ) -> Option<TabReturnTransition> {
-        let cleanup = self.return_to_main(tab_id, reason)?;
+        let reason = TabMountCloseReason::ReturnToMain;
+        let cleanup = if let Some((right, index)) = destination {
+            let mount = self.layout.return_mount_at(tab_id, right, index)?;
+            self.finish_return(tab_id, reason, mount)
+        } else {
+            self.return_to_main(tab_id, reason)?
+        };
         let previous = self.active_tab_id();
         let current = self.tab_by_id(tab_id).map(|tab| tab.id);
         self.select_main_tab(current);
@@ -1052,20 +1063,6 @@ mod tests {
                     .collect::<Vec<_>>(),
                 vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12]
             );
-            assert_eq!(
-                host.group_slots(),
-                vec![false, false, false, false, false, false, false, true]
-            );
-            let mut restored = WorkspaceTabHostEntity::new();
-            restored.restore_group_slots(&host.group_slots());
-            for id in 101..=108 {
-                restored.insert_and_select_main_tab(test_tab(
-                    TabId(id),
-                    Some(PaneNode::leaf(PaneId(id), TerminalSessionId(id))),
-                ));
-            }
-            assert_eq!(restored.group_selection(false), Some(TabId(107)));
-            assert_eq!(restored.group_selection(true), Some(TabId(108)));
             for index in 0..17 {
                 assert_eq!(
                     host.terminal_pane_for_target(pane_ids[index], sessions[index]),
@@ -1404,7 +1401,7 @@ mod tests {
     }
 
     #[test]
-    fn explicit_terminal_group_overrides_focus_and_saved_placement() {
+    fn explicit_terminal_group_overrides_focus() {
         let mut host = WorkspaceTabHostEntity::new();
         let terminal = |id| {
             test_tab(
@@ -1413,13 +1410,12 @@ mod tests {
             )
         };
         host.insert_and_select_main_tab(terminal(1));
-        host.restore_group_slots(&[false, true]);
         host.insert_and_select_group_terminal(terminal(2), true);
         assert_eq!(host.group_selection(false), Some(TabId(1)));
         assert_eq!(host.group_selection(true), Some(TabId(2)));
         assert!(host.right_focused());
         host.insert_and_select_group_terminal(terminal(3), false);
-        assert_eq!(host.group_slots(), vec![false, true, false]);
+        assert_eq!(host.other_main_tab_ids(TabId(3)), vec![TabId(1)]);
         assert_eq!(host.group_selection(true), Some(TabId(2)));
         assert_eq!(host.group_selection(false), Some(TabId(3)));
         assert!(!host.right_focused());

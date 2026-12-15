@@ -19,18 +19,31 @@ impl WorkspaceApp {
         self.group_strip(self.right_window_tabs.read(cx).state.drag.is_some())
     }
 
+    pub(in crate::workspace) fn strip_at(&self, point: Point<Pixels>, cx: &App) -> Option<bool> {
+        self.tab_strip_window_origin?;
+        [false, true].into_iter().find(|&right| {
+            (!right || self.two_groups_visible(cx))
+                && self
+                    .group_strip(right)
+                    .read(cx)
+                    .state
+                    .scroll_handle
+                    .bounds()
+                    .contains(&point)
+        })
+    }
+
+    pub(super) fn two_groups_visible(&self, cx: &App) -> bool {
+        self.tab_host.read(cx).group_selection(true).is_some()
+            && !self.onboarding_disclaimer_locked()
+    }
+
     pub(super) fn over_other_strip(&self, id: TabId, point: Point<Pixels>, cx: &App) -> bool {
         let host = self.tab_host.read(cx);
-        self.main_window_tabbar_drop_bounds.is_some()
-            && host.group_selection(true).is_some()
+        host.group_eligible(id)
             && !host.is_outside_main_window(id)
-            && self
-                .group_strip(!host.in_right_group(id))
-                .read(cx)
-                .state
-                .scroll_handle
-                .bounds()
-                .contains(&point)
+            && self.two_groups_visible(cx)
+            && self.strip_at(point, cx) == Some(!host.in_right_group(id))
     }
 
     pub(super) fn move_tab_group(
@@ -38,14 +51,15 @@ impl WorkspaceApp {
         id: TabId,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if self
+    ) -> bool {
+        if !self
             .tab_host
             .update(cx, |host, _| host.move_to_other_group(id))
         {
-            self.set_active_tab(id, window, cx);
-            self.save_group_layout(cx);
+            return false;
         }
+        self.set_active_tab(id, window, cx);
+        true
     }
 
     pub(in crate::workspace) fn update_group_resize(
@@ -75,7 +89,7 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn finish_group_resize(&mut self, cx: &mut Context<Self>) {
         if self.group_resize.take().is_some() {
-            self.save_group_layout(cx);
+            self.persist_main_window_state(cx);
             cx.notify();
         }
     }
@@ -88,7 +102,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> (Option<AnyElement>, AnyElement) {
         let host = self.tab_host.read(cx);
-        if host.group_selection(true).is_none() || self.onboarding_disclaimer_locked() {
+        if !self.two_groups_visible(cx) {
             return (
                 show_tabs.then(|| self.main_window_tabs.clone().into_any_element()),
                 focused,
@@ -103,7 +117,7 @@ impl WorkspaceApp {
             let id = tab.id;
             let body =
                 self.render_tab_content_for_id(id, &tab.kind, tab.root_pane.as_ref(), window, cx);
-            let body = self.wrap_split_drop_region(id, None, body, window, cx);
+            let body = self.wrap_split_drop_region(id, None, body, window);
             div()
                 .size_full()
                 .capture_any_mouse_down(cx.listener(move |this, _: &MouseDownEvent, window, cx| {
@@ -171,7 +185,7 @@ impl WorkspaceApp {
                             .settings_mut()
                             .window_ui
                             .left_group_percent = None;
-                        this.save_group_layout(cx);
+                        this.persist_main_window_state(cx);
                     } else {
                         this.group_resize = Some(GroupResize {
                             start: event.position.x,

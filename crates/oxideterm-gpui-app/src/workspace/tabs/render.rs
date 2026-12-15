@@ -259,10 +259,7 @@ impl WorkspaceApp {
             leading_margin: if zen { self.tabbar_left_x(window) } else { 0. },
             filler: Some(
                 self.render_window_drag_region("workspace-tabbar-drag-region", cx)
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        Self::chrome_menu_listener(TabGroupAction::NewTerminal(right), cx),
-                    )
+                    .on_mouse_down(MouseButton::Right, Self::chrome_menu_listener(cx))
                     .into_any_element(),
             ),
             quick_actions,

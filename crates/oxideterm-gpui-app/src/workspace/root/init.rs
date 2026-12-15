@@ -899,11 +899,7 @@ impl WorkspaceApp {
             &forwarding_runtime,
             cx,
         );
-        let tab_host = cx.new(|_| {
-            let mut host = tabs::WorkspaceTabHostEntity::new();
-            host.restore_group_slots(&settings.window_ui.terminal_group_slots);
-            host
-        });
+        let tab_host = cx.new(|_| tabs::WorkspaceTabHostEntity::new());
         let tab_host_subscription = cx.subscribe(
             &tab_host,
             |workspace, _tab_host, event: &tabs::WorkspaceTabHostEvent, cx| {
@@ -1028,7 +1024,7 @@ impl WorkspaceApp {
             detached_tab_return_drag: None,
             detached_tab_return_handoff: None,
             next_tab_window_handoff_generation: 0,
-            main_window_tabbar_drop_bounds: None,
+            tab_strip_window_origin: None,
             split_drop_regions: Rc::new(RefCell::new(Vec::new())),
             split_drop_target: None,
             pending_auto_close_terminal_sessions: HashSet::new(),

@@ -1070,6 +1070,11 @@ impl WorkspaceApp {
     ) -> bool {
         let mut changed = false;
 
+        if self.chrome_menu.is_some() {
+            self.chrome_menu = None;
+            changed = true;
+        }
+
         // Radix ContextMenu uses one close policy for outside pointer and Esc.
         // Keep all native context-menu owners here so feature handlers do not
         // each mutate their own menu state differently.

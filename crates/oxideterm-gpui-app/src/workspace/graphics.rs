@@ -670,11 +670,7 @@ impl WorkspaceApp {
             .tabs(cx)
             .iter()
             .find(|tab| tab.kind == TabKind::Graphics)
-            .is_some_and(|tab| {
-                let tab_host = self.tab_host.read(cx);
-                (self.active_tab_id(cx) == Some(tab.id) && !tab_host.is_outside_main_window(tab.id))
-                    || tab_host.is_detached(tab.id)
-            });
+            .is_some_and(|tab| self.tab_host.read(cx).surface_is_visible(tab.id));
         self.graphics.update(cx, |graphics, cx| {
             graphics.set_surface_visible(visible, cx);
         });

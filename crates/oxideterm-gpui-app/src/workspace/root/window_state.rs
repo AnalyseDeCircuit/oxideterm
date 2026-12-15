@@ -57,23 +57,6 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn flush_main_window_state(&mut self, cx: &mut App) {
         self.window_state_save_task = None;
         self.commit_main_window_state(cx);
-        if self
-            .settings_store
-            .settings()
-            .window_ui
-            .terminal_group_slots
-            != self.tab_host.read(cx).group_slots()
-        {
-            self.save_group_layout(cx);
-        }
-    }
-
-    pub(in crate::workspace) fn save_group_layout(&mut self, cx: &mut App) {
-        self.settings_store
-            .settings_mut()
-            .window_ui
-            .terminal_group_slots = self.tab_host.read(cx).group_slots();
-        self.persist_main_window_state(cx);
     }
 
     fn commit_main_window_state(&mut self, cx: &mut App) {
@@ -87,9 +70,6 @@ impl WorkspaceApp {
             .knowledge_editor
             .clone();
         let current = &self.settings_store.settings().window_ui;
-        state
-            .terminal_group_slots
-            .clone_from(&current.terminal_group_slots);
         state.left_group_percent = current.left_group_percent;
         if self.settings_store.settings().window_ui != state {
             self.settings_store.settings_mut().window_ui = state;
@@ -97,7 +77,7 @@ impl WorkspaceApp {
         }
     }
 
-    fn persist_main_window_state(&mut self, cx: &mut App) {
+    pub(in crate::workspace) fn persist_main_window_state(&mut self, cx: &mut App) {
         if self.settings_store.save().is_ok() {
             // Keep the external watcher aligned with this Entity-owned write.
             self.settings_workspace.update(cx, |settings, _cx| {
