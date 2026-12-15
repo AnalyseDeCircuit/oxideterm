@@ -38,6 +38,12 @@ pub enum TabContent {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct TabMountId(u64);
 
+pub enum GroupClose {
+    Others,
+    All,
+    Right,
+}
+
 pub struct RemovedTab<M> {
     pub tab: Tab,
     pub mount: Option<M>,
@@ -91,6 +97,8 @@ pub struct TabLayout<A = (), M = ()> {
     // Utility descriptors retain their IDs while only their container appears in the tab strip.
     embedded_pages: HashMap<TabId, TabId>,
     zoomed_panes: HashMap<TabId, PaneId>,
+    right_tabs: HashSet<TabId>,
+    selected: [Option<TabId>; 2],
     active_tab_id: Option<TabId>,
     active_tab_index_cache: Cell<Option<(TabId, usize)>>,
     next_tab_id: u64,
@@ -109,6 +117,8 @@ impl<A: Eq + Hash + Clone, M> Default for TabLayout<A, M> {
             tabs: Vec::new(),
             embedded_pages: HashMap::new(),
             zoomed_panes: HashMap::new(),
+            right_tabs: HashSet::new(),
+            selected: [None; 2],
             active_tab_id: None,
             scope: TabScope::All,
             affinities: HashMap::new(),
@@ -136,6 +146,87 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     pub fn main_tabs(&self) -> impl DoubleEndedIterator<Item = (usize, &Tab)> {
         self.unfiltered_main_tabs()
             .filter(|(_, tab)| self.matches_scope(tab.id))
+    }
+
+    pub fn in_right_group(&self, id: TabId) -> bool {
+        self.right_tabs.contains(&id)
+    }
+
+    pub fn right_focused(&self) -> bool {
+        self.active_tab_id.is_some_and(|id| self.in_right_group(id))
+    }
+
+    pub fn group_tabs(&self, right: bool) -> impl DoubleEndedIterator<Item = (usize, &Tab)> {
+        self.main_tabs()
+            .filter(move |(_, tab)| self.in_right_group(tab.id) == right)
+    }
+
+    pub fn group_selection(&self, right: bool) -> Option<TabId> {
+        if right && self.right_tabs.is_empty() {
+            return None;
+        }
+        let selected = self.selected[right as usize];
+        let mut tabs = self.group_tabs(right).map(|(_, tab)| tab.id);
+        let first = tabs.next()?;
+        if Some(first) == selected {
+            return selected;
+        }
+        tabs.find(|id| Some(*id) == selected).or(Some(first))
+    }
+
+    pub fn group_eligible(&self, id: TabId) -> bool {
+        self.tab_by_id(id)
+            .is_some_and(|tab| tab.root_pane.is_some())
+    }
+
+    // Group changes never unmount a tab or rebind its pane/session locations.
+    pub fn move_to_other_group(&mut self, id: TabId) -> bool {
+        if !self.group_eligible(id) || self.is_outside_main_window(id) || !self.matches_scope(id) {
+            return false;
+        }
+        let right = self.in_right_group(id);
+        if right {
+            self.right_tabs.remove(&id);
+        } else {
+            self.right_tabs.insert(id);
+        }
+        self.selected[right as usize] = if self.right_tabs.is_empty() {
+            None
+        } else {
+            self.group_selection(right)
+        };
+        self.selected[(!right) as usize] = Some(id);
+        true
+    }
+
+    fn select_after_departure(&mut self, id: TabId, index: usize, right: bool) -> Option<TabId> {
+        let next = self
+            .active_tab_id
+            .filter(|active| {
+                *active != id
+                    && !self.is_outside_main_window(*active)
+                    && self.matches_scope(*active)
+            })
+            .or_else(|| {
+                self.group_tabs(right)
+                    .find(|(i, _)| *i >= index)
+                    .or_else(|| self.group_tabs(right).next_back())
+                    .map(|(_, tab)| tab.id)
+                    .or_else(|| self.group_selection(!right))
+            });
+        if !right
+            && self.group_selection(false).is_none()
+            && let Some(selected) = self.group_selection(true)
+        {
+            // A filtered strip must not move tabs outside the current scope.
+            let survivors: Vec<_> = self.group_tabs(true).map(|(_, tab)| tab.id).collect();
+            for tab in survivors {
+                self.right_tabs.remove(&tab);
+            }
+            self.selected = [Some(selected), None];
+        }
+        self.select_main_tab(next);
+        next
     }
 
     pub fn unfiltered_main_tabs(&self) -> impl DoubleEndedIterator<Item = (usize, &Tab)> {
@@ -197,11 +288,26 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         self.select_main_tab(next)
     }
 
-    pub fn other_main_tab_ids(&self, tab_id: TabId) -> Vec<TabId> {
-        self.main_tabs()
-            .filter(|(_, tab)| tab.id != tab_id)
+    pub fn group_close_targets(&self, id: TabId, action: GroupClose) -> Vec<TabId> {
+        let mut ids: Vec<_> = self
+            .group_tabs(self.in_right_group(id))
             .map(|(_, tab)| tab.id)
-            .collect()
+            .collect();
+        let Some(index) = ids.iter().position(|tab| *tab == id) else {
+            return Vec::new();
+        };
+        match action {
+            GroupClose::All => ids,
+            GroupClose::Others => {
+                ids.remove(index);
+                ids
+            }
+            GroupClose::Right => ids.split_off(index + 1),
+        }
+    }
+
+    pub fn other_main_tab_ids(&self, tab_id: TabId) -> Vec<TabId> {
+        self.group_close_targets(tab_id, GroupClose::Others)
     }
 
     pub fn active_tab_id(&self) -> Option<TabId> {
@@ -276,12 +382,26 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
 
     /// Inserts a tab into the canonical collection and invalidates index projections.
     pub fn insert_tab(&mut self, tab: Tab) {
+        let right = self.right_focused() && tab.root_pane.is_some();
+        self.insert_in_group(tab, right);
+    }
+
+    fn insert_in_group(&mut self, tab: Tab, right: bool) {
         debug_assert!(
             self.tab_by_id(tab.id).is_none(),
             "tab identity must be unique inside one workspace"
         );
+        if right {
+            self.right_tabs.insert(tab.id);
+        }
         self.tabs.push(tab);
         self.active_tab_index_cache.set(None);
+    }
+
+    pub fn insert_and_select_group_terminal(&mut self, tab: Tab, right: bool) -> Option<TabId> {
+        let id = tab.id;
+        self.insert_in_group(tab, right);
+        self.select_main_tab(Some(id))
     }
 
     pub fn insert_and_select_main_tab(&mut self, tab: Tab) -> Option<TabId> {
@@ -312,25 +432,12 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             }
         }
         let previous_active_tab_id = self.active_tab_id;
-        let tab = self.tabs.get(index)?;
-        let removed_was_active = Some(tab.id) == previous_active_tab_id;
         let tab = self.tabs.remove(index);
+        let right = self.right_tabs.remove(&tab.id);
         self.tabs_with_unread_terminal_output.remove(&tab.id);
         self.tabs_with_bell_highlight.remove(&tab.id);
         let mount = self.forget_mount(tab.id);
-        let next_active_tab_id = if !removed_was_active
-            && previous_active_tab_id.is_some_and(|tab_id| {
-                self.tab_by_id(tab_id)
-                    .is_some_and(|tab| !self.is_outside_main_window(tab.id))
-            }) {
-            previous_active_tab_id
-        } else {
-            self.main_tabs()
-                .find(|(i, _)| *i >= index.min(self.tabs.len().saturating_sub(1)))
-                .or_else(|| self.main_tabs().rev().find(|(i, _)| *i < index))
-                .map(|(_, tab)| tab.id)
-        };
-        self.select_main_tab(next_active_tab_id);
+        let next_active_tab_id = self.select_after_departure(tab.id, index, right);
         Some(RemovedTab {
             tab,
             mount,
@@ -345,20 +452,28 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         tab_id: TabId,
         target_visible_index: usize,
     ) -> bool {
-        let Some(source_index) = self
-            .main_tabs()
-            .find(|(_, tab)| tab.id == tab_id)
-            .map(|(i, _)| i)
-        else {
+        if !self.matches_scope(tab_id) {
+            return false;
+        }
+        self.reorder_mounted_tab(tab_id, target_visible_index)
+    }
+
+    fn reorder_mounted_tab(&mut self, tab_id: TabId, target_visible_index: usize) -> bool {
+        let right = self.in_right_group(tab_id);
+        // A returning tab has no scope entry until the host refreshes its affinities.
+        let (visible_slots, mut visible_tab_ids): (Vec<_>, Vec<_>) = self
+            .unfiltered_main_tabs()
+            .filter(|(_, tab)| {
+                self.in_right_group(tab.id) == right
+                    && (tab.id == tab_id || self.matches_scope(tab.id))
+            })
+            .map(|(index, tab)| (index, tab.id))
+            .unzip();
+        let Some(source) = visible_tab_ids.iter().position(|id| *id == tab_id) else {
             return false;
         };
-        let visible_slots = self.main_tabs().map(|(index, _)| index).collect::<Vec<_>>();
-        let mut visible_tab_ids = self.main_tabs().map(|(_, tab)| tab.id).collect::<Vec<_>>();
-        if self.scope != TabScope::All {
-            let source = visible_slots
-                .iter()
-                .position(|index| *index == source_index)
-                .unwrap();
+        let source_index = visible_slots[source];
+        if self.scope != TabScope::All || !self.right_tabs.is_empty() {
             let target = target_visible_index.min(visible_slots.len().saturating_sub(1));
             if source == target {
                 return false;
@@ -504,7 +619,10 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
 
     pub fn surface_is_visible(&self, page: TabId) -> bool {
         let container = self.container_tab_id(page);
-        (self.active_tab_id == Some(container) || self.is_detached(container))
+        (self.active_tab_id == Some(container)
+            || self.is_detached(container)
+            || (!self.right_tabs.is_empty()
+                && self.group_selection(!self.right_focused()) == Some(container)))
             && (page == container || self.zoomed_pane(container).is_none())
     }
 
@@ -547,7 +665,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             && self.container_tab_id(source) == source
             && !self.pending_detach_mounts.contains_key(&source)
             && !self.is_outside_main_window(target)
-            && self.active_tab_id == Some(target)
+            && self.surface_is_visible(target)
             && self.pages_fit_together(source, target)
     }
 
@@ -642,7 +760,10 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             root_pane: Some(root),
             active_pane_id: Some(focus),
         };
-        self.insert_and_select_main_tab(tab.clone());
+        let right = self.in_right_group(target);
+        self.insert_in_group(tab.clone(), right);
+        self.select_main_tab(Some(id));
+        self.right_tabs.retain(|old| !removed.contains(old));
         Some((tab, removed))
     }
 
@@ -736,7 +857,9 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             root_pane: Some(root),
             active_pane_id: Some(active),
         };
-        self.insert_and_select_main_tab(tab.clone());
+        self.insert_in_group(tab.clone(), self.right_focused());
+        self.select_main_tab(Some(id));
+        self.right_tabs.retain(|old| !removed.contains(old));
         Some((tab, removed))
     }
 
@@ -939,6 +1062,10 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         );
         let previous_active_tab_id = self.active_tab_id;
         self.active_tab_id = active_tab_id;
+        if let Some(id) = active_tab_id {
+            let right = self.in_right_group(id);
+            self.selected[right as usize] = Some(id);
+        }
         if let Some(tab_id) = active_tab_id {
             self.tabs_with_unread_terminal_output.remove(&tab_id);
             self.tabs_with_bell_highlight.remove(&tab_id);
@@ -965,7 +1092,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     }
 
     pub fn mark_bell(&mut self, tab_id: TabId) -> Option<TabId> {
-        if Some(tab_id) == self.active_tab_id || self.is_outside_main_window(tab_id) {
+        if self.surface_is_visible(tab_id) || self.is_outside_main_window(tab_id) {
             return None;
         }
         self.tabs_with_bell_highlight
@@ -989,7 +1116,7 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         if !self.terminal_output_highlight_enabled {
             return None;
         }
-        if self.active_tab_id == Some(tab_id)
+        if self.surface_is_visible(tab_id)
             || self.is_outside_main_window(tab_id)
             || self.tab_by_id(tab_id).is_none()
         {
@@ -1047,11 +1174,27 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
             || self.tab_mounts.contains_key(&tab_id)
     }
 
-    pub fn nearest_main_tab(&self, index: usize) -> Option<TabId> {
-        self.main_tabs()
-            .find(|(i, _)| *i > index)
-            .or_else(|| self.main_tabs().rev().find(|(i, _)| *i < index))
-            .map(|(_, tab)| tab.id)
+    pub fn detach_from_main(&mut self, id: TabId) -> Option<TabMountId> {
+        let index = self.tab_index_by_id(id)?;
+        let reservation = self.begin_detach(id)?;
+        self.clear_highlights(id);
+        self.select_after_departure(id, index, self.in_right_group(id));
+        Some(reservation)
+    }
+
+    pub fn return_mount_at(&mut self, id: TabId, right: bool, index: usize) -> Option<M> {
+        if right && !self.group_eligible(id) {
+            return None;
+        }
+        let mount = self.return_mount(id)?;
+        if right {
+            self.right_tabs.insert(id);
+        } else {
+            self.right_tabs.remove(&id);
+        }
+        // Only mounted tabs have a slot in the destination strip.
+        self.reorder_mounted_tab(id, index);
+        Some(mount)
     }
 
     pub fn is_detached(&self, tab_id: TabId) -> bool {
@@ -1078,5 +1221,98 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
         self.history
             .get_mut(&self.scope)?
             .navigate(forward, visible)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn groups(sides: &[bool]) -> TabLayout {
+        let mut layout = TabLayout::default();
+        for (index, &right) in sides.iter().enumerate() {
+            let id = index as u64 + 1;
+            layout.insert_and_select_group_terminal(
+                Tab {
+                    id: TabId(id),
+                    title: id.to_string(),
+                    title_source: TabTitleSource::Static,
+                    kind: TabKind::LocalTerminal,
+                    root_pane: Some(PaneNode::leaf(PaneId(id), TerminalSessionId(id))),
+                    active_pane_id: Some(PaneId(id)),
+                },
+                right,
+            );
+        }
+        layout
+    }
+
+    fn strip(layout: &TabLayout, right: bool) -> Vec<TabId> {
+        layout.group_tabs(right).map(|(_, tab)| tab.id).collect()
+    }
+
+    #[test]
+    fn batch_close_respects_interleaved_group_boundaries() {
+        let layout = groups(&[false, true, false, true, false]);
+        for (id, action, expected) in [
+            (3, GroupClose::Others, vec![TabId(1), TabId(5)]),
+            (3, GroupClose::Right, vec![TabId(5)]),
+            (2, GroupClose::All, vec![TabId(2), TabId(4)]),
+        ] {
+            assert_eq!(layout.group_close_targets(TabId(id), action), expected);
+        }
+    }
+
+    #[test]
+    fn last_left_departure_preserves_right_order_and_selection() {
+        for detach in [false, true] {
+            let mut layout = groups(&[false, true, true]);
+            layout.select_main_tab(Some(TabId(1)));
+            if detach {
+                layout.detach_from_main(TabId(1)).unwrap();
+            } else {
+                layout.remove_tab_at(0).unwrap();
+            }
+            assert_eq!(strip(&layout, false), [TabId(2), TabId(3)]);
+            assert_eq!(layout.group_selection(true), None);
+            assert_eq!(layout.group_selection(false), Some(TabId(3)));
+            assert_eq!(layout.active_tab_id(), Some(TabId(3)));
+        }
+    }
+
+    #[test]
+    fn detach_prefers_same_group_successor_over_adjacent_other_group() {
+        let mut layout = groups(&[false, true, false, true, false]);
+        layout.select_main_tab(Some(TabId(3)));
+        layout.detach_from_main(TabId(3)).unwrap();
+        assert_eq!(layout.active_tab_id(), Some(TabId(5)));
+        assert_eq!(layout.group_selection(true), Some(TabId(4)));
+    }
+
+    #[test]
+    fn detached_return_uses_destination_index_and_rejects_utility_tabs() {
+        let mut layout = groups(&[false, true, false, true]);
+        let reservation = layout.detach_from_main(TabId(1)).unwrap();
+        assert!(layout.commit_mount(TabId(1), reservation, ()));
+        layout.return_mount_at(TabId(1), true, 1).unwrap();
+        assert_eq!(strip(&layout, true), [TabId(2), TabId(1), TabId(4)]);
+        assert_eq!(strip(&layout, false), [TabId(3)]);
+
+        let id = TabId(5);
+        layout.insert_and_select_main_tab(Tab {
+            id,
+            kind: TabKind::Settings,
+            title: "Settings".into(),
+            title_source: TabTitleSource::Static,
+            root_pane: None,
+            active_pane_id: None,
+        });
+        assert!(!layout.move_to_other_group(id));
+        let reservation = layout.detach_from_main(id).unwrap();
+        assert!(layout.commit_mount(id, reservation, ()));
+        assert_eq!(layout.return_mount_at(id, true, 0), None);
+        assert!(layout.is_detached(id));
+        layout.return_mount_at(id, false, 0).unwrap();
+        assert_eq!(strip(&layout, false), [id, TabId(3)]);
     }
 }

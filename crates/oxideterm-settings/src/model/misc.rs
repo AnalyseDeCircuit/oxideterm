@@ -683,6 +683,8 @@ where
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowUiState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_group_percent: Option<f32>,
     #[serde(default)]
     pub knowledge_editor: KnowledgeEditorUiState,
     #[serde(default)]
@@ -867,6 +869,8 @@ mod misc_tests {
     #[test]
     fn persisted_settings_round_trip_and_missing_field_defaults() {
         let mut settings = PersistedSettings::default();
+        assert_eq!(settings.window_ui.left_group_percent, None);
+        settings.window_ui.left_group_percent = Some(37.5);
         settings.settings_navigation.groups = vec![
             vec!["terminal".to_string(), "general".to_string()],
             vec!["appearance".to_string()],
@@ -878,11 +882,14 @@ mod misc_tests {
             serde_json::from_value(serialized.clone()).expect("settings should deserialize");
         assert_eq!(serialized["settingsNavigation"]["groups"][0][0], "terminal");
         assert_eq!(restored.settings_navigation, settings.settings_navigation);
+        assert_eq!(serialized["windowUI"]["leftGroupPercent"], 37.5);
+        assert_eq!(restored.window_ui.left_group_percent, Some(37.5));
         assert_eq!(serialized["onboardingDisclaimerAccepted"], true);
         assert!(restored.onboarding_disclaimer_accepted);
         assert!(!restored.onboarding_completed);
 
         let mut sparse = PersistedSettings::default().to_value();
+        sparse["windowUI"] = serde_json::json!({"maximized": true});
         let root = sparse.as_object_mut().unwrap();
         root.remove("onboardingDisclaimerAccepted");
         root.remove("sshConfig");
@@ -904,6 +911,8 @@ mod misc_tests {
             .remove("update_proxy");
 
         let defaulted: PersistedSettings = serde_json::from_value(sparse).unwrap();
+        assert!(defaulted.window_ui.maximized);
+        assert_eq!(defaulted.window_ui.left_group_percent, None);
         assert!(!defaulted.onboarding_disclaimer_accepted);
         assert!(defaulted.general.wrap_tab_switching);
         assert_eq!(defaulted.general.update_source, UpdateSource::Auto);

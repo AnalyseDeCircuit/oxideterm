@@ -139,12 +139,13 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn tab_strip_frame(
         &mut self,
+        right: bool,
         state: &TabStripState,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> TabStripFrame {
-        let layout = self.measure_tab_strip(state, window, cx);
-        let active = self.active_tab_id(cx);
+        let layout = self.measure_tab_strip(right, state, window, cx);
+        let active = self.tab_host.read(cx).group_selection(right);
         let theme = self.tokens.ui;
         let host = self.tab_host.read(cx);
         let bells = host.bell_highlighted_tab_ids();
@@ -205,7 +206,7 @@ impl WorkspaceApp {
                 }
             })
             .collect();
-        let zen = self.settings_store.settings().sidebar_ui.zen_mode;
+        let zen = !right && self.settings_store.settings().sidebar_ui.zen_mode;
         let quick_actions = zen.then(|| {
             let label = self.i18n.t("zen_mode.exit");
             let shortcut = effective_shortcut_label(
@@ -256,9 +257,17 @@ impl WorkspaceApp {
             idle_background: self.workspace_tab_background(false),
             translucent,
             leading_margin: if zen { self.tabbar_left_x(window) } else { 0. },
-            filler: Some(self.render_window_drag_region("workspace-tabbar-drag-region", cx)),
+            filler: Some(
+                self.render_window_drag_region("workspace-tabbar-drag-region", cx)
+                    .on_mouse_down(MouseButton::Right, Self::chrome_menu_listener(cx))
+                    .into_any_element(),
+            ),
             quick_actions,
-            quick_actions_width: self.zen_exit_tabbar_width(),
+            quick_actions_width: if right {
+                0.
+            } else {
+                self.zen_exit_tabbar_width()
+            },
         }
     }
     fn workspace_tab_background(&self, active: bool) -> Rgba {

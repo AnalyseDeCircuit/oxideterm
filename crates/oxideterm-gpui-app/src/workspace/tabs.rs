@@ -5,6 +5,8 @@ mod affinity;
 mod create;
 mod detach;
 mod entity;
+mod groups;
+pub(super) use groups::GroupResize;
 mod helpers;
 mod layout;
 mod navigation;
@@ -21,6 +23,6 @@ pub(in crate::workspace) use helpers::effective_shortcut_label;
 
 pub(in crate::workspace) use entity::{
     TabCloseConfirmKeyAction, TabCloseProcessProbe, TabDetachTransition, TabMountCleanupPlan,
-    TabMountCloseReason, TabMountId, TabRemovalTransition, TerminalLocation,
-    WorkspaceTabHostEntity, WorkspaceTabHostEvent,
+    TabMountId, TabRemovalTransition, TerminalLocation, WorkspaceTabHostEntity,
+    WorkspaceTabHostEvent,
 };

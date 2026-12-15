@@ -419,16 +419,24 @@ pub(super) struct ThemeTransitionState {
     pub duration: Duration,
 }
 
+#[derive(Clone, Copy)]
+enum ChromeMenuAction {
+    NewTerminalInGroup,
+    SwapSidebars,
+}
+
 pub(crate) struct WorkspaceApp {
-    sidebar_placement_menu: Option<Point<Pixels>>,
+    chrome_menu: Option<(ChromeMenuAction, Point<Pixels>)>,
     focus_handle: FocusHandle,
     main_window_tabs: Entity<MeasuredTabStrip>,
+    right_window_tabs: Entity<MeasuredTabStrip>,
+    group_resize: Option<tabs::GroupResize>,
     tab_context_menu: Option<(TabId, Entity<oxideterm_gpui_shell::tabs::menu::TabMenu>)>,
     tab_rename_dialog: Option<TabRenameDialog>,
     detached_tab_return_drag: Option<DetachedTabReturnDrag>,
     detached_tab_return_handoff: Option<DetachedTabReturnHandoff>,
     next_tab_window_handoff_generation: u64,
-    main_window_tabbar_drop_bounds: Option<Bounds<Pixels>>,
+    tab_strip_window_origin: Option<Point<Pixels>>,
     split_drop_regions: Rc<RefCell<Vec<tabs::split_drop::SplitDropRegion>>>,
     split_drop_target: Option<tabs::split_drop::SplitDropTarget>,
     pending_auto_close_terminal_sessions: HashSet<TerminalSessionId>,

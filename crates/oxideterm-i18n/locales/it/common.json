@@ -1463,6 +1463,8 @@
     "close_all_tabs": "Chiudi tutte le schede",
     "copy_title": "Copia titolo",
     "detach_to_window": "Sposta in nuova finestra",
+    "new_terminal_in_group": "Nuovo terminale nel gruppo",
+    "move_group": "Sposta nell’altro gruppo di schede",
     "return_to_main_window": "Riporta alla finestra principale",
     "switch_to_sidebar": "Mostra nella barra laterale",
     "split_into_active_horizontal": "Unisci alla scheda attiva (affiancate)",

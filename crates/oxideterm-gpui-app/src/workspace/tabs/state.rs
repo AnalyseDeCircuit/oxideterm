@@ -2,15 +2,25 @@ use super::*;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn insert_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.insert_tab_in_group(tab, None, cx);
+    }
+
+    pub(super) fn insert_tab_in_group(
+        &mut self,
+        tab: Tab,
+        group: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
         let tab_id = tab.id;
         tracing::debug!(tab_id = ?tab_id, kind = ?tab.kind, "workspace tab opened");
         if tab.kind == TabKind::Sftp {
             self.ensure_sftp_page(tab_id, cx);
         }
         self.register_tab_surface(&tab, cx);
-        let previous_active_tab_id = self
-            .tab_host
-            .update(cx, |tab_host, _| tab_host.insert_and_select_main_tab(tab));
+        let previous_active_tab_id = self.tab_host.update(cx, |tab_host, _| match group {
+            Some(right) => tab_host.insert_and_select_group_terminal(tab, right),
+            None => tab_host.insert_and_select_main_tab(tab),
+        });
         self.apply_main_window_active_tab_change(previous_active_tab_id, Some(tab_id), cx);
     }
 
@@ -79,10 +89,10 @@ impl WorkspaceApp {
         active_tab_id: Option<TabId>,
         cx: &mut App,
     ) {
+        self.sync_visible_main_tabs(cx);
         if previous_active_tab_id != active_tab_id {
             self.terminal
                 .update(cx, |state, _| state.sftp_focus_pane = None);
-            self.sync_terminal_render_caches(cx);
             let mut previous_panes = Vec::new();
             if let Some(root) = previous_active_tab_id
                 .and_then(|id| self.tab_by_id(id, cx))
@@ -95,25 +105,44 @@ impl WorkspaceApp {
                     pane.update(cx, |pane, cx| pane.clear_terminal_interactions(cx));
                 }
             }
-            if let Some(tab_id) = previous_active_tab_id {
-                self.sync_ide_surface_mount(tab_id, cx);
-                self.sync_remote_desktop_frame_visibility(tab_id, cx);
-            }
-            if let Some(tab_id) = active_tab_id {
-                self.sync_ide_surface_mount(tab_id, cx);
-                self.sync_remote_desktop_frame_visibility(tab_id, cx);
-            }
-            // Host Tools owns its timer; root only pushes mount visibility changes.
-            self.sync_host_tools_lifecycle(false, cx);
-            // Forwarding owns its sampler; root only pushes aggregate mount visibility.
-            self.sync_forwarding_sampling_visibility(cx);
-            // Graphics owns frame presentation; tab navigation only supplies mount visibility.
-            self.sync_graphics_surface_visibility(cx);
-            self.sync_knowledge_cache_visibility(cx);
             self.sync_active_terminal_metadata_context(cx);
             self.sync_active_terminal_recording_elapsed_tick(cx);
             self.sync_active_privilege_prompt_inline_hint(cx);
         }
+    }
+
+    pub(in crate::workspace) fn sync_visible_main_tabs(&mut self, cx: &mut App) {
+        let host = self.tab_host.read(cx);
+        let visible = [host.group_selection(false), host.group_selection(true)];
+        let previous = host.synced_main_tabs;
+        if previous == visible {
+            return;
+        }
+        self.tab_host
+            .update(cx, |host, _| host.synced_main_tabs = visible);
+        self.sync_terminal_render_caches(cx);
+        // Moving focus between two mounted surfaces must not pause either one.
+        for id in previous.into_iter().chain(visible).flatten() {
+            if previous.contains(&Some(id)) == visible.contains(&Some(id)) {
+                continue;
+            }
+            self.sync_ide_surface_mount(id, cx);
+            self.sync_remote_desktop_frame_visibility(id, cx);
+            let mut pages = Vec::new();
+            if let Some(root) = self
+                .tab_by_id(id, cx)
+                .and_then(|tab| tab.root_pane.as_ref())
+            {
+                root.collect_page_ids(&mut pages);
+            }
+            for page in pages {
+                self.sync_remote_desktop_frame_visibility(page, cx);
+            }
+        }
+        self.sync_host_tools_lifecycle(false, cx);
+        self.sync_forwarding_sampling_visibility(cx);
+        self.sync_graphics_surface_visibility(cx);
+        self.sync_knowledge_cache_visibility(cx);
     }
 
     pub(in crate::workspace) fn sync_terminal_render_caches(&self, cx: &mut App) {

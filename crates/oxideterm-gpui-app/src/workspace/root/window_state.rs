@@ -30,11 +30,10 @@ impl WorkspaceApp {
         };
         let current = self.settings_store.settings().window_ui.clone();
         let next = WindowUiState {
-            knowledge_editor: current.knowledge_editor.clone(),
             normal_bounds,
             maximized,
             fullscreen,
-            extra: current.extra.clone(),
+            ..current.clone()
         };
         if current == next {
             self.pending_window_ui_state = None;
@@ -70,13 +69,15 @@ impl WorkspaceApp {
             .window_ui
             .knowledge_editor
             .clone();
+        let current = &self.settings_store.settings().window_ui;
+        state.left_group_percent = current.left_group_percent;
         if self.settings_store.settings().window_ui != state {
             self.settings_store.settings_mut().window_ui = state;
             self.persist_main_window_state(cx);
         }
     }
 
-    fn persist_main_window_state(&mut self, cx: &mut App) {
+    pub(in crate::workspace) fn persist_main_window_state(&mut self, cx: &mut App) {
         if self.settings_store.save().is_ok() {
             // Keep the external watcher aligned with this Entity-owned write.
             self.settings_workspace.update(cx, |settings, _cx| {

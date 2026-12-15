@@ -1463,6 +1463,8 @@
     "close_all_tabs": "Đóng tất cả tab",
     "copy_title": "Sao chép tiêu đề",
     "detach_to_window": "Chuyển sang cửa sổ mới",
+    "new_terminal_in_group": "Mở terminal mới trong nhóm",
+    "move_group": "Chuyển sang nhóm thẻ khác",
     "return_to_main_window": "Đưa về cửa sổ chính",
     "switch_to_sidebar": "Hiển thị trong thanh bên",
     "split_into_active_horizontal": "Gộp vào tab đang hoạt động (cạnh nhau)",

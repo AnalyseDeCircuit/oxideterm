@@ -1463,6 +1463,8 @@
     "close_all_tabs": "すべてのタブを閉じる",
     "copy_title": "タイトルをコピー",
     "detach_to_window": "新しいウィンドウへ移動",
+    "new_terminal_in_group": "グループに新しいターミナルを開く",
+    "move_group": "別のタブグループに移動",
     "return_to_main_window": "メインウィンドウへ戻す",
     "switch_to_sidebar": "サイドバーに表示",
     "split_into_active_horizontal": "アクティブなタブに統合（左右分割）",

@@ -82,12 +82,12 @@ impl WorkspaceApp {
                 .quick_commands
                 .panel
                 .is_resizing(),
-            pane_splitter_dragging: self.split_drag.is_some(),
+            pane_splitter_dragging: self.split_drag.is_some() || self.group_resize.is_some(),
             settings_slider_dragging: self.settings_workspace.read(cx).slider_drag().is_some(),
             terminal_cast_seekbar_dragging: self.terminal.read(cx).cast_seek_dragging(),
             text_selection_dragging: self.ime_drag_selection.is_some(),
             sftp_file_dragging: sftp.has_drag_capture(),
-            tab_dragging: self.main_window_tabs.read(cx).state.drag.is_some(),
+            tab_dragging: self.drag_strip(cx).read(cx).state.drag.is_some(),
         })
     }
 }

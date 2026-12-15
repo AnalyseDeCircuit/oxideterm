@@ -10,6 +10,8 @@ use std::rc::Rc;
 pub enum Command {
     Rename,
     Edit,
+    NewTerminalInGroup,
+    MoveGroup,
     Detach,
     Return,
     Terminal(TerminalSessionId),
@@ -111,6 +113,16 @@ impl Options {
             );
         }
         for (cmd, key, icon) in [
+            (
+                NewTerminalInGroup,
+                "tabbar.new_terminal_in_group",
+                "lucide/terminal.svg",
+            ),
+            (
+                MoveGroup,
+                "tabbar.move_group",
+                "lucide/arrow-left-right.svg",
+            ),
             (
                 Detach,
                 "tabbar.detach_to_window",

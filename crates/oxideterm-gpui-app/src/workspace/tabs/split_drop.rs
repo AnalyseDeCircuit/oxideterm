@@ -11,7 +11,6 @@ impl WorkspaceApp {
         pane: Option<PaneId>,
         content: AnyElement,
         window: &Window,
-        cx: &Context<Self>,
     ) -> AnyElement {
         let main = self
             .window_registry
@@ -20,14 +19,7 @@ impl WorkspaceApp {
             return content;
         }
         let regions = self.split_drop_regions.clone();
-        let owner = cx.entity().downgrade();
-        measure_drop_region(tab, pane, content, regions, move |window, cx| {
-            if pane.is_none() {
-                let _ = owner.update(cx, |host, cx| {
-                    host.refresh_split_drop_after_layout(window, cx)
-                });
-            }
-        })
+        measure_drop_region(tab, pane, content, regions, |_, _| {})
     }
     fn tab_drop_target(
         &self,
@@ -51,9 +43,13 @@ impl WorkspaceApp {
         )
     }
 
-    fn refresh_split_drop_after_layout(&mut self, window: &Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn refresh_split_drop_after_layout(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let source = self
-            .main_window_tabs
+            .drag_strip(cx)
             .read(cx)
             .state
             .drag
@@ -81,13 +77,13 @@ impl WorkspaceApp {
         let next = self.tab_drop_target(source, point, cx);
         let over_content = self.split_drop_regions.borrow().iter().any(|region| {
             region.tab != source
-                && self.active_tab_id(cx) == Some(region.tab)
+                && self.tab_host.read(cx).surface_is_visible(region.tab)
                 && region.bounds.contains(&point)
         });
         let mut changed = self.split_drop_target != next;
         self.split_drop_target = next;
         if over_content {
-            self.main_window_tabs.update(cx, |strip, cx| {
+            self.drag_strip(cx).update(cx, |strip, cx| {
                 if let Some(drag) = strip.state.drag.as_mut() {
                     changed |= drag.mode != TabDragMode::Content;
                     drag.mode = TabDragMode::Content;
@@ -110,28 +106,13 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let point = event.position + window.bounds().origin;
-        let over_strip = self
-            .main_window_tabbar_drop_bounds
-            .is_some_and(|bounds| bounds.contains(&point));
+        let over_strip = self.strip_at(event.position, cx).is_some();
+        if self.over_other_strip(drag.tab_id, event.position, cx) {
+            self.split_drop_target = None;
+            return true;
+        }
         if over_strip {
-            let bounds = self.main_window_tabbar_drop_bounds.unwrap();
-            let x = f32::from(point.x - bounds.origin.x)
-                + f32::from(
-                    -self
-                        .main_window_tabs
-                        .read(cx)
-                        .state
-                        .scroll_handle
-                        .offset()
-                        .x,
-                );
-            let layout = self.tab_strip_layout(window, cx);
-            let hovered = self.main_tabs(cx).find_map(|(_, tab)| {
-                layout
-                    .bounds(tab.id)
-                    .filter(|bounds| bounds.contains(&x))
-                    .map(|_| tab.id)
-            });
+            let hovered = self.drag_strip(cx).read(cx).live_tab_at(event.position);
             if let Some(tab) = hovered.filter(|tab| *tab != drag.tab_id) {
                 drag.destination_tab = Some(tab);
                 if self.active_tab_id(cx) != Some(tab) {
@@ -150,7 +131,7 @@ impl WorkspaceApp {
         !over_strip
             && self.split_drop_regions.borrow().iter().any(|region| {
                 region.tab != drag.tab_id
-                    && self.active_tab_id(cx) == Some(region.tab)
+                    && self.tab_host.read(cx).surface_is_visible(region.tab)
                     && region.bounds.contains(&point)
             })
     }
@@ -175,6 +156,10 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.over_other_strip(source, point - window.bounds().origin, cx) {
+            self.split_drop_target = None;
+            return self.move_tab_group(source, window, cx);
+        }
         // Revalidate at release: a destination can close or reach its pane limit while dragging.
         let target = self.tab_drop_target(source, point, cx);
         self.split_drop_target = None;
@@ -185,7 +170,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn cancel_tab_merge_drag(&mut self, cx: &mut Context<Self>) -> bool {
-        let main_drag = self.main_window_tabs.update(cx, |strip, cx| {
+        let main_drag = self.drag_strip(cx).update(cx, |strip, cx| {
             let drag = strip.state.drag.take();
             if drag.is_some() {
                 cx.notify()

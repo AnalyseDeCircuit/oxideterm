@@ -1463,6 +1463,8 @@
     "close_all_tabs": "Cerrar todas las pestañas",
     "copy_title": "Copiar título",
     "detach_to_window": "Mover a una nueva ventana",
+    "new_terminal_in_group": "Nuevo terminal en el grupo",
+    "move_group": "Mover al otro grupo de pestañas",
     "return_to_main_window": "Volver a la ventana principal",
     "switch_to_sidebar": "Mostrar en la barra lateral",
     "split_into_active_horizontal": "Combinar con la pestaña activa (lado a lado)",

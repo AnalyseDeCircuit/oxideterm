@@ -9,6 +9,7 @@ pub(in crate::workspace) use entity::CommandPaletteEntity;
 use oxideterm_connections::{resolve_ssh_config_alias, saved_connection_from_ssh_host};
 use oxideterm_gpui_settings_view::{OXIDE_THEME_IDS, built_in_theme_exists, is_oxide_theme};
 use oxideterm_gpui_shell::palette::CommandPaletteView;
+use oxideterm_gpui_shell::tabs::GroupClose;
 use oxideterm_gpui_ui::modal::{
     TauriBackdropRole, dialog_content, overlay_content_boundary, rounded_shell_child_radius,
     staged_overlay_root, staged_overlay_scrim,
@@ -857,23 +858,13 @@ impl WorkspaceApp {
         let Some(active_tab_id) = self.active_tab_id(cx) else {
             return;
         };
-        // Tauri splits command-palette behavior from the global keybinding:
-        // the shortcut closes an active split pane in terminal tabs, while the
-        // palette command directly closes all tabs except the active tab.
-        let tab_ids = self
-            .main_tabs(cx)
-            .filter(|(_, tab)| tab.id != active_tab_id)
-            .map(|(_, tab)| tab.id)
-            .collect::<Vec<_>>();
-        self.request_close_tab_batch(tab_ids, window, cx);
+        self.request_group_close(active_tab_id, GroupClose::Others, window, cx);
     }
 
     fn close_all_tabs_from_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let tab_ids = self
-            .main_tabs(cx)
-            .map(|(_, tab)| tab.id)
-            .collect::<Vec<_>>();
-        self.request_close_tab_batch(tab_ids, window, cx);
+        if let Some(id) = self.active_tab_id(cx) {
+            self.request_group_close(id, GroupClose::All, window, cx);
+        }
     }
 
     fn open_saved_connection_from_palette(

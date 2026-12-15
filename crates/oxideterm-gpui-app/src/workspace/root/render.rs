@@ -7,17 +7,31 @@ impl Focusable for WorkspaceApp {
 }
 
 impl WorkspaceApp {
-    pub(in crate::workspace) fn sidebar_placement_menu_listener(
+    fn chrome_menu_listener_for(
+        action: ChromeMenuAction,
         cx: &Context<Self>,
     ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
             if !this.onboarding_disclaimer_locked() {
-                this.sidebar_placement_menu = Some(event.position);
+                this.dismiss_workspace_context_menus(cx);
+                this.chrome_menu = Some((action, event.position));
                 window.prevent_default();
                 cx.stop_propagation();
                 cx.notify();
             }
         })
+    }
+
+    pub(in crate::workspace) fn chrome_menu_listener(
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        Self::chrome_menu_listener_for(ChromeMenuAction::NewTerminalInGroup, cx)
+    }
+
+    pub(in crate::workspace) fn sidebar_placement_menu_listener(
+        cx: &Context<Self>,
+    ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+        Self::chrome_menu_listener_for(ChromeMenuAction::SwapSidebars, cx)
     }
 
     pub(in crate::workspace) fn sidebar_placement_menu_target(
@@ -30,16 +44,31 @@ impl WorkspaceApp {
         )
     }
 
-    fn run_sidebar_placement_action(&mut self, cx: &mut Context<Self>) {
-        if self.sidebar_placement_menu.take().is_some() {
-            self.swap_sidebars(cx);
+    fn run_chrome_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((action, position)) = self.chrome_menu.take() {
+            match action {
+                ChromeMenuAction::NewTerminalInGroup => {
+                    if let Some(right) = self.strip_at(position, cx) {
+                        self.new_terminal_in_group(right, window, cx);
+                    }
+                    cx.notify();
+                }
+                ChromeMenuAction::SwapSidebars => self.swap_sidebars(cx),
+            }
         }
     }
 
-    fn render_sidebar_placement_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    fn render_chrome_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
         use oxideterm_gpui_ui::context_menu::*;
-        let position = self.sidebar_placement_menu?;
-        let (key, icon) = ("sidebar.actions.swap_sides", "lucide/arrow-left-right.svg");
+        let (action, position) = self.chrome_menu?;
+        let (key, icon) = match action {
+            ChromeMenuAction::NewTerminalInGroup => {
+                ("tabbar.new_terminal_in_group", "lucide/terminal.svg")
+            }
+            ChromeMenuAction::SwapSidebars => {
+                ("sidebar.actions.swap_sides", "lucide/arrow-left-right.svg")
+            }
+        };
         let label = self.i18n.t(key);
         let width = oxideterm_gpui_ui::estimate_menu_width(
             &self.tokens,
@@ -52,9 +81,9 @@ impl WorkspaceApp {
             context_menu_item_with_icon(&self.tokens, icon, label, false, false),
             false,
             false,
-            cx.listener(|this, _, _window, cx| {
+            cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
-                this.run_sidebar_placement_action(cx);
+                this.run_chrome_action(window, cx);
             }),
         );
         let menu = context_menu_event_boundary(
@@ -65,7 +94,7 @@ impl WorkspaceApp {
             backdrop = backdrop.on_mouse_down(
                 button,
                 cx.listener(|this, _, _, cx| {
-                    this.sidebar_placement_menu = None;
+                    this.chrome_menu = None;
                     cx.stop_propagation();
                     cx.notify();
                 }),
@@ -270,6 +299,7 @@ impl WorkspaceApp {
         let window_id = window.window_handle().window_id();
         let previous_tab = self.active_tab_id(cx);
         self.sync_tab_scope(cx);
+        self.sync_visible_main_tabs(cx);
         if previous_tab != self.active_tab_id(cx) {
             self.sync_active_tab_surface(cx);
             self.needs_active_pane_focus = true;
@@ -410,7 +440,7 @@ impl WorkspaceApp {
             self.render_empty_workspace(available_width, has_background, cx)
         };
         let content = if let Some((tab, _, _)) = &active_tab_projection {
-            self.wrap_split_drop_region(*tab, None, content, window, cx)
+            self.wrap_split_drop_region(*tab, None, content, window)
         } else {
             content
         };
@@ -488,7 +518,7 @@ impl WorkspaceApp {
         let embedded_sftp_resize_cursor_active = self.embedded_sftp_sidebar_resizing;
         let disclaimer_locked = environment.chrome_locked;
         let read_only_selection_workspace = cx.entity();
-        self.update_main_window_tabbar_drop_bounds(window, titlebar_visible, tabbar_visible, cx);
+        self.tab_strip_window_origin = tabbar_visible.then(|| window.bounds().origin);
 
         let mut key_context = gpui::KeyContext::new_with_defaults(cx.platform_info().os);
         key_context.add(oxideterm_gpui_shell::shortcuts::WORKSPACE_CONTEXT);
@@ -584,20 +614,20 @@ impl WorkspaceApp {
                 cx.stop_propagation();
                 return;
             }
-            if this.tab_context_menu.is_some() {
-                return;
-            }
-            if this.sidebar_placement_menu.is_some() {
+            if this.chrome_menu.is_some() {
                 match event.keystroke.key.as_str() {
                     "escape" => {
-                        this.sidebar_placement_menu = None;
+                        this.chrome_menu = None;
                         cx.notify();
                     }
-                    "enter" => this.run_sidebar_placement_action(cx),
+                    "enter" => this.run_chrome_action(window, cx),
                     _ => {}
                 }
                 window.prevent_default();
                 cx.stop_propagation();
+                return;
+            }
+            if this.tab_context_menu.is_some() {
                 return;
             }
             if this.active_window_modal_owner(cx).is_some() {
@@ -908,6 +938,7 @@ impl WorkspaceApp {
             this.update_sftp_resize(event, window, cx);
             this.update_terminal_command_sender_resize(event, window, cx);
             this.update_terminal_quick_commands_resize(event, cx);
+            this.update_group_resize(event, cx);
             this.update_split_drag(event, window, cx);
             this.update_settings_slider_drag(event, cx);
             this.update_terminal_cast_seek_drag(event, cx);
@@ -1281,7 +1312,18 @@ impl WorkspaceApp {
             effective_titlebar_height,
             cx,
         );
-        let tab_bar = tabbar_visible.then(|| self.main_window_tabs.clone().into_any_element());
+        let (tab_bar, content) = self.render_tab_groups(content, tabbar_visible, window, cx);
+        let owner = cx.entity().downgrade();
+        // Both columns must finish measuring before a drag target can be invalidated.
+        let content = div()
+            .size_full()
+            .child(content)
+            .on_children_prepainted(move |_, window, cx| {
+                let _ = owner.update(cx, |host, cx| {
+                    host.refresh_split_drop_after_layout(window, cx)
+                });
+            })
+            .into_any_element();
         let right_body = (!zen_mode && self.rails.right.mounted())
             .then(|| self.render_context_right_sidebar_frame(cx));
         let right_visible = self.context_sidebar_visible();
@@ -1349,9 +1391,7 @@ impl WorkspaceApp {
                 self.render_active_session_selection_menu(window, cx),
                 |root, menu| root.child(menu),
             )
-            .when_some(self.render_sidebar_placement_menu(cx), |root, menu| {
-                root.child(menu)
-            })
+            .when_some(self.render_chrome_menu(cx), |root, menu| root.child(menu))
             .when_some(self.render_context_tools_menu(window, cx), |root, menu| {
                 root.child(menu)
             })
@@ -1700,6 +1740,7 @@ impl WorkspaceApp {
         self.finish_sftp_resize(cx);
         self.finish_terminal_command_sender_resize(cx);
         self.finish_terminal_quick_commands_resize(cx);
+        self.finish_group_resize(cx);
         self.finish_split_drag(cx);
         self.finish_settings_slider_drag(cx);
         self.finish_terminal_cast_seek_drag(cx);

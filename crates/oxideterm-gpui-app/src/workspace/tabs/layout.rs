@@ -3,10 +3,53 @@ use oxideterm_gpui_shell::tabs::geometry::{TabStripLayout, TabStripState};
 
 impl WorkspaceApp {
     pub(super) fn tab_strip_layout(&self, window: &Window, cx: &App) -> TabStripLayout {
-        self.measure_tab_strip(&self.main_window_tabs.read(cx).state, window, cx)
+        let right = self.tab_host.read(cx).right_focused();
+        self.measure_tab_strip(right, &self.group_strip(right).read(cx).state, window, cx)
     }
+    fn return_pointer_x(
+        &self,
+        right: bool,
+        state: &TabStripState,
+        cx: &App,
+    ) -> Option<(TabId, f32)> {
+        let drag = self.detached_tab_return_drag.filter(|drag| drag.active)?;
+        if right
+            && (!self.two_groups_visible(cx) || !self.tab_host.read(cx).group_eligible(drag.tab_id))
+        {
+            return None;
+        }
+        let point = gpui::point(px(drag.current_screen_x), px(drag.current_screen_y));
+        let local = point - self.tab_strip_window_origin?;
+        let bounds = state.scroll_handle.bounds();
+        if !bounds.contains(&local)
+            || (!drag.native_window_move && drag.source_bounds.contains(&point))
+        {
+            return None;
+        }
+        Some((
+            drag.tab_id,
+            f32::from(local.x - bounds.left() - state.scroll_handle.offset().x),
+        ))
+    }
+
+    pub(super) fn detached_return_destination(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<(bool, usize)> {
+        [false, true].into_iter().find_map(|right| {
+            let state = &self.group_strip(right).read(cx).state;
+            self.return_pointer_x(right, state, cx)?;
+            let index = self
+                .measure_tab_strip(right, state, window, cx)
+                .return_index()?;
+            Some((right, index))
+        })
+    }
+
     pub(super) fn measure_tab_strip(
         &self,
+        right: bool,
         state: &TabStripState,
         window: &Window,
         cx: &App,
@@ -34,26 +77,13 @@ impl WorkspaceApp {
             )
         };
         let returning = self
-            .detached_tab_return_drag
-            .filter(|drag| drag.active)
-            .and_then(|drag| {
-                let bounds = self.main_window_tabbar_drop_bounds?;
-                if !bounds.contains(&gpui::point(
-                    px(drag.current_screen_x),
-                    px(drag.current_screen_y),
-                )) {
-                    return None;
-                }
-                let tab = self.tab_by_id(drag.tab_id, cx)?;
-                Some((
-                    tab.id,
-                    width(tab),
-                    drag.current_screen_x
-                        - f32::from(bounds.left() + state.scroll_handle.offset().x),
-                ))
-            });
+            .return_pointer_x(right, state, cx)
+            .and_then(|(id, x)| Some((id, width(self.tab_by_id(id, cx)?), x)));
         state.layout(
-            self.main_tabs(cx).map(|(_, tab)| (tab.id, width(tab))),
+            self.tab_host
+                .read(cx)
+                .group_tabs(right)
+                .map(|(_, tab)| (tab.id, width(tab))),
             returning,
             &self.tokens,
             cx.background_executor().now(),

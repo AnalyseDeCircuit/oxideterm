@@ -1463,6 +1463,8 @@
     "close_all_tabs": "Alle Tabs schließen",
     "copy_title": "Titel kopieren",
     "detach_to_window": "In neues Fenster verschieben",
+    "new_terminal_in_group": "Neues Terminal in Gruppe",
+    "move_group": "In andere Tabgruppe verschieben",
     "return_to_main_window": "Ins Hauptfenster zurückholen",
     "switch_to_sidebar": "In Seitenleiste anzeigen",
     "split_into_active_horizontal": "In aktiven Tab einfügen (nebeneinander)",

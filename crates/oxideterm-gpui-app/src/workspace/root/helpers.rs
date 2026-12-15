@@ -928,7 +928,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.session_sort_menu_open = false;
-        self.sidebar_placement_menu = None;
+        self.chrome_menu = None;
         self.context_tools_menu = None;
         // Tauri dialogs are Radix modal roots: opening one dismisses background
         // popovers and input focus before the overlay starts trapping events.
@@ -1069,6 +1069,11 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> bool {
         let mut changed = false;
+
+        if self.chrome_menu.is_some() {
+            self.chrome_menu = None;
+            changed = true;
+        }
 
         // Radix ContextMenu uses one close policy for outside pointer and Esc.
         // Keep all native context-menu owners here so feature handlers do not

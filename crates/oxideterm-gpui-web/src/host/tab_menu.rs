@@ -191,7 +191,7 @@ impl Workspace {
                 let ids = self.layout.main_tabs().map(|(_, t)| t.id).collect();
                 self.request_close(CloseTarget::All(ids), w, cx);
             }
-            Detach | Return | DrillIn | Disconnect => {}
+            NewTerminalInGroup | MoveGroup | Detach | Return | DrillIn | Disconnect => {}
         }
     }
 }
