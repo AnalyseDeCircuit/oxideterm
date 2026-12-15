@@ -784,6 +784,15 @@ impl WaylandClientStatePtr {
     pub fn enable_ime(&self) {
         let client = self.get_client();
         let mut state = client.borrow_mut();
+        if state
+            .keyboard_focused_window
+            .as_ref()
+            .is_some_and(|window| window.is_secure_input())
+        {
+            drop(state);
+            self.disable_ime();
+            return;
+        }
         state.ime_enabled = Some(true);
         state.last_ime_cursor_rectangle = None;
         let Some(text_input) = state.text_input.take() else {
@@ -811,6 +820,11 @@ impl WaylandClientStatePtr {
         let client = self.get_client();
         let mut state = client.borrow_mut();
         state.ime_enabled = Some(false);
+        state.ime_pre_edit = None;
+        state.pre_edit_text = None;
+        if let Some(compose) = state.compose_state.as_mut() {
+            compose.reset();
+        }
         state.composing = false;
         if let Some(text_input) = &state.text_input {
             text_input.disable();
@@ -2376,7 +2390,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     wl_keyboard::KeyState::Pressed if !keysym.is_modifier_key() => {
                         let mut keystroke =
                             keystroke_from_xkb(keymap_state, state.modifiers, keycode);
-                        if let Some(mut compose) = state.compose_state.take() {
+                        if !focused_window.is_secure_input()
+                            && let Some(mut compose) = state.compose_state.take()
+                        {
                             compose.feed(keysym);
                             match compose.status() {
                                 xkb::Status::Composing => {
@@ -2504,6 +2520,14 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
             zwp_text_input_v3::Event::Leave { .. } => {
                 drop(state);
                 this.disable_ime();
+            }
+            // A compositor can still deliver the last transaction after disable.
+            _ if state
+                .keyboard_focused_window
+                .as_ref()
+                .is_some_and(|window| window.is_secure_input()) =>
+            {
+                return;
             }
             zwp_text_input_v3::Event::CommitString { text } => {
                 state.composing = false;

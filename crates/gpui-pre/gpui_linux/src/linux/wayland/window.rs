@@ -1168,6 +1168,14 @@ impl WaylandWindowStatePtr {
         self.schedule_frame();
     }
 
+    pub(super) fn is_secure_input(&self) -> bool {
+        self.state
+            .borrow()
+            .input_handler
+            .as_ref()
+            .is_some_and(PlatformInputHandler::is_secure)
+    }
+
     fn update_ime_enabled(&self) {
         let mut state = self.state.borrow_mut();
         if !state.active {
@@ -1176,7 +1184,8 @@ impl WaylandWindowStatePtr {
         let client = state.client.clone();
         let ime_enabled = if let Some(mut input_handler) = state.input_handler.take() {
             drop(state);
-            let accepts_text_input = input_handler.query_accepts_text_input();
+            let accepts_text_input =
+                !input_handler.is_secure() && input_handler.query_accepts_text_input();
             self.state.borrow_mut().input_handler = Some(input_handler);
             accepts_text_input
         } else {
@@ -1615,7 +1624,7 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn handle_ime(&self, ime: ImeInput) {
-        if self.is_blocked() {
+        if self.is_blocked() || self.is_secure_input() {
             return;
         }
         let mut state = self.state.borrow_mut();

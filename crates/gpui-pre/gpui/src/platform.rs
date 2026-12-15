@@ -2374,6 +2374,7 @@ impl From<TileId> for etagere::AllocId {
 pub struct PlatformInputHandler {
     cx: AsyncWindowContext,
     handler: Box<dyn InputHandler>,
+    secure: bool,
     focus_id: Option<crate::FocusId>,
 }
 
@@ -2390,6 +2391,7 @@ impl PlatformInputHandler {
         Self {
             cx,
             handler,
+            secure: false,
             focus_id: None,
         }
     }
@@ -2417,8 +2419,25 @@ impl PlatformInputHandler {
             .flatten()
     }
 
-    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    /// Whether the currently rendered field accepts direct input but not IME composition.
+    pub fn is_secure(&self) -> bool {
+        self.secure
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn paste_during_update(
+        &mut self,
+        item: ClipboardItem,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.handler.paste(item, window, cx);
+    }
+
     pub fn marked_text_range(&mut self) -> Option<Range<usize>> {
+        if self.secure {
+            return None;
+        }
         self.cx
             .update(|window, cx| self.handler.marked_text_range(window, cx))
             .ok()
@@ -2434,6 +2453,9 @@ impl PlatformInputHandler {
         range_utf16: Range<usize>,
         adjusted: &mut Option<Range<usize>>,
     ) -> Option<String> {
+        if self.secure {
+            return None;
+        }
         self.cx
             .update(|window, cx| {
                 self.handler
@@ -2458,6 +2480,9 @@ impl PlatformInputHandler {
         new_text: &str,
         new_selected_range: Option<Range<usize>>,
     ) {
+        if self.secure {
+            return;
+        }
         self.cx
             .update(|window, cx| {
                 self.handler.replace_and_mark_text_in_range(
@@ -2648,7 +2673,10 @@ impl PlatformInputHandler {
         window: &mut Window,
         cx: &mut App,
     ) -> TextInputConfiguration {
-        self.handler.text_input_configuration(window, cx)
+        let configuration = self.handler.text_input_configuration(window, cx);
+        // A single focus handle may serve several fields with different input policies.
+        self.secure = configuration.secure;
+        configuration
     }
 
     /// See [`InputHandler::text_input_editable_range`].
@@ -2886,6 +2914,8 @@ pub trait InputHandler: 'static {
 /// key presentation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextInputConfiguration {
+    /// Accept direct typing and paste, but bypass input methods for password fields.
+    pub secure: bool,
     /// Whether the platform may automatically correct entered text.
     pub autocorrect: bool,
     /// How software keyboards automatically capitalize entered text.
@@ -3530,6 +3560,17 @@ impl ClipboardItem {
         Self {
             entries: vec![ClipboardEntry::Image(image.clone())],
         }
+    }
+
+    /// Like [`Self::text`], but transfer the common single string to the recipient
+    /// so a password field can zeroize the original allocation rather than a clone.
+    pub fn into_text(mut self) -> Option<String> {
+        if matches!(self.entries.as_slice(), [ClipboardEntry::String(_)])
+            && let Some(ClipboardEntry::String(value)) = self.entries.pop()
+        {
+            return (!value.text.is_empty()).then_some(value.text);
+        }
+        self.text()
     }
 
     /// Concatenates together all the ClipboardString entries in the item.

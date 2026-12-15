@@ -98,7 +98,6 @@ struct BootstrapWindow {
     selection_reversed: bool,
     input_viewports: [TextInputViewport; 2],
     drag_anchor: Option<usize>,
-    marked_range: Option<Range<usize>>,
     password_bounds: Option<Bounds<Pixels>>,
     confirm_password_bounds: Option<Bounds<Pixels>>,
     error: Option<String>,
@@ -240,7 +239,6 @@ impl BootstrapWindow {
             selection_reversed: false,
             input_viewports: Default::default(),
             drag_anchor: None,
-            marked_range: None,
             password_bounds: None,
             confirm_password_bounds: None,
             error: None,
@@ -290,7 +288,6 @@ impl BootstrapWindow {
 
     fn focus_input(&mut self, input: BootstrapInput, window: &mut Window, cx: &mut Context<Self>) {
         self.active_input = input;
-        self.marked_range = None;
         self.drag_anchor = None;
         let end = self.input_value(input).encode_utf16().count();
         self.selection = end..end;
@@ -303,16 +300,13 @@ impl BootstrapWindow {
         &mut self,
         replacement_range: Option<Range<usize>>,
         text: &str,
-        mark_inserted_text: bool,
         cx: &mut Context<Self>,
     ) {
         if !self.accepts_input() {
             return;
         }
         let value_len = self.input_value(self.active_input).encode_utf16().count();
-        let range = replacement_range
-            .or_else(|| self.marked_range.clone())
-            .unwrap_or_else(|| self.selection.clone());
+        let range = replacement_range.unwrap_or_else(|| self.selection.clone());
         let clamped = range.start.min(value_len)..range.end.min(value_len);
         let inserted_len = text.encode_utf16().count();
         replace_utf16(
@@ -323,13 +317,12 @@ impl BootstrapWindow {
         let inserted_range = clamped.start..clamped.start + inserted_len;
         self.selection = inserted_range.end..inserted_range.end;
         self.selection_reversed = false;
-        self.marked_range = mark_inserted_text.then_some(inserted_range);
         cx.notify();
     }
 
     fn delete_backward(&mut self, cx: &mut Context<Self>) {
         if self.selection.start != self.selection.end {
-            self.replace_active_text(None, "", false, cx);
+            self.replace_active_text(None, "", cx);
             return;
         }
         let caret = self.selection.start;
@@ -338,21 +331,21 @@ impl BootstrapWindow {
         }
         let value = self.input_value(self.active_input);
         let previous = previous_utf16_boundary(value, caret);
-        self.replace_active_text(Some(previous..caret), "", false, cx);
+        self.replace_active_text(Some(previous..caret), "", cx);
     }
 
-    fn paste_from_clipboard(&mut self, cx: &mut Context<Self>) {
+    fn paste_item(&mut self, item: gpui::ClipboardItem, cx: &mut Context<Self>) {
         if !self.accepts_input() {
             return;
         }
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+        let Some(text) = item.into_text() else {
             return;
         };
         let clipboard_text = Zeroizing::new(text);
         // Browser password inputs are single-line. Keep that contract while
         // zeroizing both the clipboard copy and its normalized replacement.
         let normalized = Zeroizing::new(clipboard_text.replace(['\r', '\n'], ""));
-        self.replace_active_text(None, normalized.as_str(), false, cx);
+        self.replace_active_text(None, normalized.as_str(), cx);
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -373,7 +366,6 @@ impl BootstrapWindow {
         let password = std::mem::replace(&mut self.password, Zeroizing::new(String::new()));
         self.confirm_password.zeroize();
         self.selection = 0..0;
-        self.marked_range = None;
         self.error = None;
         let action = self.action;
         let window_handle = window.window_handle();
@@ -478,16 +470,12 @@ impl BootstrapWindow {
                     let end = self.input_value(self.active_input).encode_utf16().count();
                     self.selection = 0..end;
                     self.selection_reversed = false;
-                    self.marked_range = None;
                     cx.stop_propagation();
                     cx.notify();
                 }
                 // Passwords must never leave the bootstrap owner via
                 // an ordinary copy or cut action.
                 "c" | "x" => cx.stop_propagation(),
-                // The bound Paste action owns clipboard insertion. Stop the
-                // following raw key event so the same text cannot be inserted twice.
-                "v" => cx.stop_propagation(),
                 _ => {}
             }
             return;
@@ -969,7 +957,9 @@ impl Render for BootstrapWindow {
             cx.stop_propagation();
         }))
         .on_action(cx.listener(|this, _: &crate::Paste, _window, cx| {
-            this.paste_from_clipboard(cx);
+            if let Some(item) = cx.read_from_clipboard() {
+                this.paste_item(item, cx);
+            }
             cx.stop_propagation();
         }))
         .child(lock_screen_visual::render_lock_screen_backdrop(
@@ -1077,9 +1067,8 @@ impl InputHandler for BootstrapInputHandler {
         }))
     }
 
-    fn marked_text_range(&mut self, _window: &mut Window, cx: &mut App) -> Option<Range<usize>> {
-        self.entity
-            .update(cx, |this, _cx| this.marked_range.clone())
+    fn marked_text_range(&mut self, _: &mut Window, _: &mut App) -> Option<Range<usize>> {
+        None
     }
 
     fn text_for_range(
@@ -1102,28 +1091,24 @@ impl InputHandler for BootstrapInputHandler {
         cx: &mut App,
     ) {
         self.entity.update(cx, |this, cx| {
-            this.replace_active_text(replacement_range, text, false, cx);
+            this.replace_active_text(replacement_range, text, cx);
         });
     }
 
     fn replace_and_mark_text_in_range(
         &mut self,
-        range_utf16: Option<Range<usize>>,
-        new_text: &str,
-        _new_selected_range: Option<Range<usize>>,
-        _window: &mut Window,
-        cx: &mut App,
+        _: Option<Range<usize>>,
+        _: &str,
+        _: Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut App,
     ) {
-        self.entity.update(cx, |this, cx| {
-            this.replace_active_text(range_utf16, new_text, true, cx);
-        });
     }
 
-    fn unmark_text(&mut self, _window: &mut Window, cx: &mut App) {
-        self.entity.update(cx, |this, cx| {
-            this.marked_range = None;
-            cx.notify();
-        });
+    fn unmark_text(&mut self, _: &mut Window, _: &mut App) {}
+
+    fn paste(&mut self, item: gpui::ClipboardItem, _: &mut Window, cx: &mut App) {
+        self.entity.update(cx, |this, cx| this.paste_item(item, cx));
     }
 
     fn bounds_for_range(
@@ -1160,8 +1145,15 @@ impl InputHandler for BootstrapInputHandler {
         })
     }
 
-    fn prefers_ime_for_printable_keys(&mut self, _window: &mut Window, _cx: &mut App) -> bool {
-        true
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut App,
+    ) -> gpui::TextInputConfiguration {
+        gpui::TextInputConfiguration {
+            secure: true,
+            ..Default::default()
+        }
     }
 }
 

@@ -871,9 +871,12 @@ impl WindowsWindowInner {
     }
 
     fn update_ime_enabled(&self, handle: HWND) {
-        let ime_enabled = self
-            .with_input_handler(|input_handler| input_handler.query_accepts_text_input())
-            .unwrap_or(false);
+        let (ime_enabled, secure) = self
+            .with_input_handler(|handler| {
+                let secure = handler.is_secure();
+                (!secure && handler.query_accepts_text_input(), secure)
+            })
+            .unwrap_or_default();
         if ime_enabled == self.state.ime_enabled.get() {
             return;
         }
@@ -889,7 +892,9 @@ impl WindowsWindowInner {
                 if GetFocus() == handle
                     && let Some(ctx) = ImeContext::get(handle)
                 {
-                    ImmNotifyIME(*ctx, NI_COMPOSITIONSTR, CPS_COMPLETE, 0)
+                    // A late result belongs to the previous field, not the password.
+                    let action = if secure { CPS_CANCEL } else { CPS_COMPLETE };
+                    ImmNotifyIME(*ctx, NI_COMPOSITIONSTR, action, 0)
                         .ok()
                         .log_err();
                 }
@@ -901,6 +906,9 @@ impl WindowsWindowInner {
     }
 
     fn handle_ime_composition(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
+        if self.with_input_handler(|handler| handler.is_secure()) == Some(true) {
+            return Some(0);
+        }
         let ctx = ImeContext::get(handle)?;
         self.handle_ime_composition_inner(*ctx, lparam)
     }

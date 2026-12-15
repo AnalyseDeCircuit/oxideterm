@@ -210,6 +210,17 @@ impl Render for LineField {
 }
 
 impl EntityInputHandler for LineField {
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> gpui::TextInputConfiguration {
+        gpui::TextInputConfiguration {
+            secure: self.secret,
+            ..Default::default()
+        }
+    }
+
     fn text_for_range(
         &mut self,
         range: Range<usize>,
@@ -257,7 +268,7 @@ impl EntityInputHandler for LineField {
         }
     }
     fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = item.text().map(Zeroizing::new) {
+        if let Some(text) = item.into_text().map(Zeroizing::new) {
             self.replace_text_in_range(None, &text, w, cx);
         }
     }
@@ -285,6 +296,9 @@ impl EntityInputHandler for LineField {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.secret {
+            return;
+        }
         self.draft.prepare_replacement(range);
         let end = text.encode_utf16().count();
         let sel = selected.unwrap_or(end..end);
@@ -369,7 +383,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn masked_composition_keeps_utf16_offsets_without_exposing_text(cx: &mut TestAppContext) {
+    fn masked_field_rejects_preedit_and_pastes_once_over_utf16_selection(cx: &mut TestAppContext) {
         let (field, cx) = cx.add_window_view(|w, cx| {
             let mut f = LineField::new(oxideterm_theme::default_tokens(), String::new(), false, cx)
                 .masked();
@@ -379,15 +393,23 @@ mod tests {
         });
         cx.update(|w, app| {
             field.update(app, |f, cx| {
+                f.set_selected_text_range(1..3, w, cx);
                 f.replace_and_mark_text_in_range(None, "密", Some(1..1), w, cx);
-                assert_eq!(
-                    f.text_for_range(0..4, &mut None, w, cx).as_deref(),
-                    Some("•🔒•")
-                );
-                assert_eq!(f.marked_text_range(w, cx), Some(3..4));
+                assert_eq!(f.marked_text_range(w, cx), None);
                 f.unmark_text(w, cx);
-                assert_eq!(f.text(), "私🚀密");
-            })
+                assert_eq!(f.text(), "私🚀");
+                assert_eq!(
+                    f.text_for_range(0..3, &mut None, w, cx).as_deref(),
+                    Some("•🔒")
+                );
+            });
+            w.draw(app).clear(app);
+            app.write_to_clipboard(gpui::ClipboardItem::new_string("界🌙".into()));
         });
+        cx.simulate_keystrokes("secondary-v");
+        cx.simulate_input("!");
+        cx.update(|_, app| assert_eq!(field.read(app).text(), "私界🌙!"));
+        cx.simulate_keystrokes("shift-insert");
+        cx.update(|_, app| assert_eq!(field.read(app).text(), "私界🌙!界🌙"));
     }
 }

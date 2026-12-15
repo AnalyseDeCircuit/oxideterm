@@ -1076,6 +1076,14 @@ impl X11Window {
 }
 
 impl X11WindowStatePtr {
+    pub(super) fn is_secure_input(&self) -> bool {
+        self.state
+            .borrow()
+            .input_handler
+            .as_ref()
+            .is_some_and(PlatformInputHandler::is_secure)
+    }
+
     pub fn should_close(&self) -> bool {
         let mut cb = self.callbacks.borrow_mut();
         if let Some(mut should_close) = cb.should_close.take() {
@@ -1266,7 +1274,7 @@ impl X11WindowStatePtr {
     }
 
     pub fn handle_ime_commit(&self, text: String) {
-        if self.is_blocked() {
+        if self.is_blocked() || self.is_secure_input() {
             return;
         }
         let mut state = self.state.borrow_mut();
@@ -1569,6 +1577,15 @@ impl PlatformWindow for X11Window {
             .upgrade()
             .map(|ref_cell| ref_cell.borrow().capslock)
             .unwrap_or_default()
+    }
+
+    fn set_text_input_configuration(&mut self, configuration: gpui::TextInputConfiguration) {
+        if configuration.secure
+            && self.0.state.borrow().active
+            && let Some(client) = self.0.state.borrow().client.get_client()
+        {
+            client.reset_ime();
+        }
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {

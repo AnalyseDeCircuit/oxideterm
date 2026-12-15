@@ -54,7 +54,10 @@ const MIN_EDGE_CHARS: usize = 64;
 /// module; other code interacts through read accessors, focus and
 /// virtual-keyboard control, and [`ImeMirror::schedule_sync`].
 pub(crate) struct ImeMirror {
+    container: web_sys::Element,
     element: web_sys::HtmlTextAreaElement,
+    password: web_sys::HtmlInputElement,
+    secure: Cell<bool>,
     /// The mirror text most recently synced to (or observed in) the hidden
     /// element. `input` events diff the element's new value against this to
     /// recover what edit the IME performed.
@@ -108,7 +111,28 @@ impl ImeMirror {
         // whose font is smaller than 16px; with page zoom disabled the user
         // can never zoom back out, so keep the hidden IME input at 16px.
         style.set_property("font-size", "16px").ok();
-        body.append_child(&element)
+        // Both controls bubble to the same listeners. The password control
+        // accepts browser paste and direct input but never mirrors the draft.
+        let container = document
+            .create_element("div")
+            .map_err(|e| anyhow::anyhow!("Failed to create input container: {e:?}"))?;
+        let password: web_sys::HtmlInputElement = document
+            .create_element("input")
+            .map_err(|e| anyhow::anyhow!("Failed to create password input: {e:?}"))?
+            .unchecked_into();
+        password.set_type("password");
+        password.set_disabled(true);
+        if touch_input {
+            password.set_attribute("inputmode", "none").ok();
+        }
+        password.set_autocomplete("off");
+        password.set_spellcheck(false);
+        password.set_tab_index(-1);
+        password.style().set_css_text(&style.css_text());
+        container
+            .append_child(&element)
+            .and_then(|_| container.append_child(&password))
+            .and_then(|_| body.append_child(&container))
             .map_err(|e| anyhow::anyhow!("Failed to append input to body: {e:?}"))?;
         Self::focus_element(&element);
         // The element must stay focused to receive hardware-key and IME
@@ -123,7 +147,10 @@ impl ImeMirror {
         }
 
         let this = Self {
+            container,
             element,
+            password,
+            secure: Cell::new(false),
             text: RefCell::new(String::new()),
             selection: Cell::new((0, 0)),
             window_hint: Cell::new(0),
@@ -142,6 +169,23 @@ impl ImeMirror {
     /// changes (GPUI diffs before forwarding): mutating the focused element
     /// can restart the IME's input connection.
     pub(crate) fn apply_configuration(&self, configuration: &TextInputConfiguration) {
+        if self.secure.get() != configuration.secure {
+            let focused = self.is_focused();
+            self.secure.set(configuration.secure);
+            self.element.set_value("");
+            self.text.borrow_mut().clear();
+            self.selection.set((0, 0));
+            self.window_hint.set(0);
+            self.password.set_value("");
+            self.password.set_disabled(!configuration.secure);
+            self.element.set_disabled(configuration.secure);
+            if focused {
+                self.focus();
+            }
+        }
+        if configuration.secure {
+            return;
+        }
         let element: &web_sys::Element = self.element.as_ref();
         self.element.set_spellcheck(configuration.suggestions);
         let on_off = |enabled: bool| if enabled { "on" } else { "off" };
@@ -178,15 +222,41 @@ impl ImeMirror {
         };
     }
 
+    pub(crate) fn is_secure(&self) -> bool {
+        self.secure.get()
+    }
+
+    pub(crate) fn take_password_input(&self) -> String {
+        let text = self.password.value();
+        self.clear_password_input();
+        text
+    }
+
+    pub(crate) fn clear_password_input(&self) {
+        self.password.set_value("");
+    }
+
+    fn active_element(&self) -> &web_sys::HtmlElement {
+        if self.is_secure() {
+            &self.password
+        } else {
+            &self.element
+        }
+    }
+
+    pub(crate) fn accepts_event(&self, event: &web_sys::Event) -> bool {
+        event.target().as_ref() == Some(self.active_element().as_ref())
+    }
+
     pub(crate) fn event_target(&self) -> &web_sys::EventTarget {
-        self.element.as_ref()
+        self.container.as_ref()
     }
 
     pub(crate) fn focus(&self) {
-        Self::focus_element(&self.element);
+        Self::focus_element(self.active_element());
     }
 
-    fn focus_element(element: &web_sys::HtmlTextAreaElement) {
+    fn focus_element(element: &web_sys::HtmlElement) {
         // The hidden mirror is not a scroll target: revealing its caret can
         // pan Android Chrome's visual viewport when the keyboard opens.
         let options = web_sys::FocusOptions::new();
@@ -197,7 +267,7 @@ impl ImeMirror {
     }
 
     pub(crate) fn is_focused(&self) -> bool {
-        let element: &web_sys::Element = self.element.as_ref();
+        let element: &web_sys::Element = self.active_element().as_ref();
         web_sys::window()
             .and_then(|window| window.document())
             .and_then(|document| document.active_element())
@@ -205,7 +275,7 @@ impl ImeMirror {
     }
 
     pub(crate) fn blur(&self) {
-        self.element.blur().ok();
+        self.active_element().blur().ok();
     }
 
     pub(crate) fn virtual_keyboard_enabled(&self) -> bool {
@@ -214,20 +284,22 @@ impl ImeMirror {
 
     pub(crate) fn set_read_only(&self, read_only: bool) {
         self.element.set_read_only(read_only);
+        self.password.set_read_only(read_only);
     }
 
     pub(crate) fn set_virtual_keyboard_enabled(&self, enabled: bool) {
+        let mode = if enabled { "text" } else { "none" };
         if let Err(error) = self
             .element
-            .set_attribute("inputmode", if enabled { "text" } else { "none" })
+            .set_attribute("inputmode", mode)
+            .and_then(|_| self.password.set_attribute("inputmode", mode))
         {
             log::warn!("Failed to configure input mode: {error:?}");
         }
     }
 
     pub(crate) fn remove(&self) {
-        let element: &web_sys::Element = self.element.as_ref();
-        element.remove();
+        self.container.remove();
     }
 
     pub(crate) fn value(&self) -> String {
@@ -330,7 +402,7 @@ impl ImeMirror {
         /// edit inside the window) or the selection drifted too close to
         /// the window's edge to give the IME context.
         fn sync(window: &WebWindowInner) {
-            if window.is_composing.get() {
+            if window.is_composing.get() || window.ime_mirror.is_secure() {
                 return;
             }
             let mirror = &window.ime_mirror;

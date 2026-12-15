@@ -936,7 +936,10 @@ impl X11Client {
 
             for event in events.into_iter() {
                 let mut state = self.0.borrow_mut();
-                if !state.has_xim() {
+                // Do not let XIM inspect a password key, even in filter_event.
+                let secure_key = matches!(&event, Event::KeyPress(key) | Event::KeyRelease(key)
+                    if state.windows.get(&key.event).is_some_and(|entry| entry.window.is_secure_input()));
+                if secure_key || !state.has_xim() {
                     drop(state);
                     self.handle_event(event);
                     continue;
@@ -1054,6 +1057,10 @@ impl X11Client {
 
     pub fn reset_ime(&self) {
         let mut state = self.0.borrow_mut();
+        state.pre_edit_text = None;
+        if let Some(compose) = state.compose_state.as_mut() {
+            compose.reset();
+        }
         state.composing = false;
         if let Some(mut ximc) = state.ximc.take() {
             if let Some(xim_handler) = state.xim_handler.as_ref() {
@@ -1357,7 +1364,9 @@ impl X11Client {
                         return Some(());
                     }
 
-                    if let Some(mut compose_state) = state.compose_state.take() {
+                    if !window.is_secure_input()
+                        && let Some(mut compose_state) = state.compose_state.take()
+                    {
                         compose_state.feed(keysym);
                         match compose_state.status() {
                             xkbc::Status::Composed => {
@@ -1753,6 +1762,11 @@ impl X11Client {
     fn handle_xim_callback_event(&self, event: XimCallbackEvent) {
         match event {
             XimCallbackEvent::XimXEvent(event) => {
+                if matches!(&event, Event::KeyPress(key) | Event::KeyRelease(key)
+                    if self.get_window(key.event).is_some_and(|window| window.is_secure_input()))
+                {
+                    return;
+                }
                 self.handle_event(event);
             }
             XimCallbackEvent::XimCommitEvent(window, text) => {
@@ -1814,6 +1828,9 @@ impl X11Client {
         };
 
         let mut state = self.0.borrow_mut();
+        if window.is_secure_input() {
+            return None;
+        }
         let (mut ximc, xim_handler) = state.take_xim()?;
         state.composing = !text.is_empty();
         drop(state);

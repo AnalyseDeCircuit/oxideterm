@@ -328,6 +328,17 @@ impl PortableConnectionFormView {
     }
 }
 impl EntityInputHandler for PortableConnectionFormView {
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::TextInputConfiguration {
+        gpui::TextInputConfiguration {
+            secure: self.active_field(cx).is_some_and(|field| field.is_secret()),
+            ..Default::default()
+        }
+    }
+
     fn text_for_range(
         &mut self,
         range: Range<usize>,
@@ -430,6 +441,9 @@ impl EntityInputHandler for PortableConnectionFormView {
         let Some(field) = self.active_field(cx) else {
             return;
         };
+        if field.is_secret() {
+            return;
+        }
         if let Some(r) = range.filter(|r| Some(r) != self.marked_text_range(window, cx).as_ref()) {
             self.input.anchor = r.start;
             self.input.caret = r.end
@@ -447,7 +461,8 @@ impl EntityInputHandler for PortableConnectionFormView {
         self.refresh(cx);
     }
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(field), Some(text)) = (self.active_field(cx), item.text().map(Zeroizing::new))
+        let (Some(field), Some(text)) =
+            (self.active_field(cx), item.into_text().map(Zeroizing::new))
         else {
             return;
         };

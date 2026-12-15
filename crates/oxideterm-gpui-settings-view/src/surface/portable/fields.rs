@@ -382,6 +382,23 @@ impl PageState {
 }
 
 impl EntityInputHandler for PageState {
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> gpui::TextInputConfiguration {
+        gpui::TextInputConfiguration {
+            secure: self.fields.editing_password(),
+            ..Default::default()
+        }
+    }
+
+    fn paste(&mut self, item: gpui::ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = item.into_text().map(Zeroizing::new) {
+            self.replace_text_in_range(None, &text, window, cx);
+        }
+    }
+
     fn text_for_range(
         &mut self,
         range: Range<usize>,
@@ -454,7 +471,7 @@ impl EntityInputHandler for PageState {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.fields.active.is_none() {
+        if self.fields.active.is_none() || self.fields.editing_password() {
             return;
         }
         if let Some(range) = range

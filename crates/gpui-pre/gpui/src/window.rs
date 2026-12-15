@@ -8053,6 +8053,32 @@ impl Window {
             return;
         };
 
+        // Native password fields own paste even outside an application's keymap.
+        // Browsers supply clipboard data in the DOM paste event instead.
+        #[cfg(not(target_family = "wasm"))]
+        if self
+            .last_text_input_configuration
+            .as_ref()
+            .is_some_and(|config| config.secure)
+            && ((keystroke.key == "v" && keystroke.modifiers == Modifiers::secondary_key(cx))
+                || (keystroke.key == "insert" && keystroke.modifiers == Modifiers::shift()))
+            && let Some(mut handler) = self.platform_window.take_input_handler()
+        {
+            let owns_paste = handler.is_secure() && handler.focus_id() == self.focus;
+            if owns_paste
+                && handler.accepts_text_input(self, cx)
+                && let Some(item) = cx.read_from_clipboard()
+            {
+                handler.paste_during_update(item, self, cx);
+            }
+            self.platform_window.set_input_handler(handler);
+            if owns_paste {
+                self.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
+        }
+
         let input_preference = self.input_preference(event, cx);
 
         cx.propagate_event = true;

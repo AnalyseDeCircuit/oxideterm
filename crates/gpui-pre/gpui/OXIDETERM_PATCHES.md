@@ -173,6 +173,32 @@ the actual WGPU uniform.
 
 ## Local Patch Inventory
 
+### Password input and paste ownership (#962)
+
+- `gpui/src/platform.rs` and `gpui/src/window.rs`: keep
+  `TextInputConfiguration::secure` independent of `accepts_text_input`. Refresh
+  it on every rendered handler, even when several fields share one focus ID.
+  Do not expose surrounding text or forward marked text in secure mode.
+  Route native Ctrl+V (Cmd+V on macOS) and Shift+Insert to the focused
+  secure handler's `paste` once, before application bindings. Keep normal
+  keyboard input and menu paste available. `ClipboardItem::into_text`
+  transfers a single string to the application for zeroizing disposal.
+- `gpui_windows/src/events.rs`: cancel old composition and detach IMM for
+  password entry without disabling WM_CHAR. Restore the default association
+  for ordinary text fields.
+- `gpui_macos/src/window.rs`: bypass the input context for secure keystrokes
+  and balance Secure Event Input on key-window changes, field changes and close.
+- `gpui_linux/src/linux/{x11,wayland}/{client,window}.rs`: bypass XIM before
+  filtering, disable Wayland text-input-v3, skip local compose and ignore late
+  transactions while the focused field is secure.
+- `gpui_web/src/{ime_mirror,events,window}.rs` and the web-sys feature list:
+  use a separate password input instead of mirroring the password in the
+  textarea. Keep DOM clipboard events synchronous and ignore composition.
+- Rebase check: with an IME active, switch between ordinary and masked fields
+  sharing a focus handle. Verify direct typing, a single Unicode paste over
+  a selection, no preedit or stale commit, and restored ordinary composition.
+  Include the standalone unlock window without workspace key bindings.
+
 ### Native fullscreen exit failure delivery
 
 The macOS window delegate posts the window-scoped

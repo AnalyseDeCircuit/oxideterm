@@ -150,6 +150,7 @@ features = [
     "FocusOptions",
     "HtmlCanvasElement",
     "HtmlElement",
+    "HtmlInputElement",
     "HtmlTextAreaElement",
     "IdleDeadline",
     "IdleRequestOptions",

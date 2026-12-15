@@ -781,6 +781,9 @@ impl PlatformWindow for WebWindow {
     }
 
     fn set_text_input_configuration(&mut self, configuration: TextInputConfiguration) {
+        if self.inner.ime_mirror.is_secure() != configuration.secure {
+            self.inner.is_composing.set(false);
+        }
         self.inner.ime_mirror.apply_configuration(&configuration);
     }
 

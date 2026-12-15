@@ -210,7 +210,14 @@ impl WebWindowInner {
         event_name: &'static str,
         handler: impl FnMut(JsValue) + 'static,
     ) -> EventListenerHandle {
-        EventListenerHandle::add(self.ime_mirror.event_target(), event_name, handler)
+        let this = Rc::clone(self);
+        let mut handler = handler;
+        EventListenerHandle::add(self.ime_mirror.event_target(), event_name, move |event| {
+            // Switching controls can finish the previous IME transaction synchronously.
+            if this.ime_mirror.accepts_event(event.unchecked_ref()) {
+                handler(event);
+            }
+        })
     }
 
     fn listen_non_passive(
@@ -780,6 +787,13 @@ impl WebWindowInner {
                 return;
             }
 
+            if this.ime_mirror.is_secure()
+                && ((key == "v" && (modifiers.control || modifiers.platform) && !modifiers.alt)
+                    || (key == "insert" && modifiers.shift))
+            {
+                // Leave paste to ClipboardEvent, including in modal key contexts.
+                return;
+            }
             let is_held = event.repeat();
             let key_char = compute_key_char(&event, &key, &modifiers);
 
@@ -900,6 +914,24 @@ impl WebWindowInner {
         let this = Rc::clone(self);
         self.listen_input("input", move |event: JsValue| {
             let event: web_sys::InputEvent = event.unchecked_into();
+
+            if this.ime_mirror.is_secure() {
+                // Mobile keyboards and autofill can edit without a hardware keydown.
+                if this.is_composing.get()
+                    || event.is_composing()
+                    || event.input_type().contains("Composition")
+                {
+                    this.ime_mirror.clear_password_input();
+                    return;
+                }
+                let text = this.ime_mirror.take_password_input();
+                if !text.is_empty() {
+                    this.with_input_handler(|handler| {
+                        handler.paste(ClipboardItem::new_string(text));
+                    });
+                }
+                return;
+            }
 
             // Composition text is delivered through the composition events;
             // the mirror is reconciled once on compositionend.
@@ -1028,7 +1060,10 @@ impl WebWindowInner {
             document.as_ref(),
             "selectionchange",
             move |_event: JsValue| {
-                if this.is_composing.get() || !this.ime_mirror.is_focused() {
+                if this.ime_mirror.is_secure()
+                    || this.is_composing.get()
+                    || !this.ime_mirror.is_focused()
+                {
                     return;
                 }
                 // An in-flight edit owns the selection; its import adopts it.
@@ -1093,6 +1128,29 @@ impl WebWindowInner {
         self.listen_input("beforeinput", move |event: JsValue| {
             let event: web_sys::InputEvent = event.unchecked_into();
 
+            if this.ime_mirror.is_secure() {
+                let kind = event.input_type();
+                if this.is_composing.get() || event.is_composing() || kind.contains("Composition") {
+                    event.prevent_default();
+                    return;
+                }
+                // There is no surrounding text in the password control for a
+                // software keyboard to delete. Route it to the real selection.
+                if matches!(
+                    kind.as_str(),
+                    "deleteContentBackward" | "deleteContentForward"
+                ) {
+                    event.prevent_default();
+                    let key = if kind == "deleteContentBackward" {
+                        "backspace"
+                    } else {
+                        "delete"
+                    };
+                    this.dispatch_synthetic_keystroke(key, Modifiers::default());
+                    return;
+                }
+            }
+
             // During composition the composition{update,end} handlers own
             // the text.
             if this.is_composing.get() || event.is_composing() {
@@ -1139,6 +1197,16 @@ impl WebWindowInner {
                 .get_data("text/plain")
                 .ok()
                 .filter(|text| !text.is_empty());
+
+            if this.ime_mirror.is_secure() {
+                event.prevent_default();
+                if let Some(text) = text {
+                    this.with_input_handler(|handler| {
+                        handler.paste(ClipboardItem::new_string(text))
+                    });
+                }
+                return;
+            }
 
             // File handles must be collected synchronously: the browser
             // clears `clipboardData`'s item list once this handler returns,
@@ -1213,6 +1281,9 @@ impl WebWindowInner {
     fn register_composition_update(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
         self.listen_input("compositionupdate", move |event: JsValue| {
+            if this.ime_mirror.is_secure() {
+                return;
+            }
             let event: web_sys::CompositionEvent = event.unchecked_into();
             let data = event.data().unwrap_or_default();
             this.is_composing.set(true);
@@ -1225,6 +1296,11 @@ impl WebWindowInner {
     fn register_composition_end(self: &Rc<Self>) -> EventListenerHandle {
         let this = Rc::clone(self);
         self.listen_input("compositionend", move |event: JsValue| {
+            if this.ime_mirror.is_secure() {
+                this.is_composing.set(false);
+                this.ime_mirror.clear_password_input();
+                return;
+            }
             let event: web_sys::CompositionEvent = event.unchecked_into();
             let data = event.data().unwrap_or_default();
             this.is_composing.set(false);

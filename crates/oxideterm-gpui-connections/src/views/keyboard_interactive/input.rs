@@ -19,6 +19,22 @@ impl PortableKeyboardInteractiveDialog {
 }
 
 impl EntityInputHandler for PortableKeyboardInteractiveDialog {
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> gpui::TextInputConfiguration {
+        gpui::TextInputConfiguration {
+            secure: self.editing()
+                && self
+                    .frame
+                    .prompts
+                    .get(self.focused)
+                    .is_some_and(|prompt| !prompt.echo),
+            ..Default::default()
+        }
+    }
+
     fn text_for_range(
         &mut self,
         range: Range<usize>,
@@ -70,7 +86,7 @@ impl EntityInputHandler for PortableKeyboardInteractiveDialog {
     }
 
     fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = item.text().map(Zeroizing::new) {
+        if let Some(text) = item.into_text().map(Zeroizing::new) {
             self.replace_text_in_range(None, &text, window, cx);
         }
     }
@@ -102,6 +118,14 @@ impl EntityInputHandler for PortableKeyboardInteractiveDialog {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self
+            .frame
+            .prompts
+            .get(self.focused)
+            .is_some_and(|prompt| prompt.echo)
+        {
+            return;
+        }
         let Some(draft) = self.active_draft_mut() else {
             return;
         };

@@ -699,6 +699,8 @@ struct MacWindowState {
     close_callback: Option<Box<dyn FnOnce()>>,
     appearance_changed_callback: Option<Box<dyn FnMut()>>,
     input_handler: Option<PlatformInputHandler>,
+    secure_field: bool,
+    secure_input_active: bool,
     last_key_equivalent: Option<KeyDownEvent>,
     last_left_mouse_down_event: Option<Retained<AnyObject>>,
     synthetic_drag_counter: usize,
@@ -734,7 +736,33 @@ struct MacWindowState {
     native_views: native_views::NativeViews,
 }
 
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn EnableSecureEventInput() -> i32;
+    fn DisableSecureEventInput() -> i32;
+}
+
 impl MacWindowState {
+    // Secure Event Input is process-wide and reference counted. Balance only
+    // this window's successful acquisition, including on asynchronous close.
+    fn update_secure_input(&mut self, is_key: bool) {
+        let enable = self.secure_field && is_key;
+        if enable != self.secure_input_active {
+            let status = unsafe {
+                if enable {
+                    EnableSecureEventInput()
+                } else {
+                    DisableSecureEventInput()
+                }
+            };
+            if status == 0 {
+                self.secure_input_active = enable;
+            } else {
+                log::warn!("Secure Event Input transition failed: {status}");
+            }
+        }
+    }
+
     /// Re-attaches the cursor to the pointer after a relative capture.
     ///
     /// Guests that stop the capture expect the cursor to start following the
@@ -1259,6 +1287,8 @@ impl MacWindow {
                     close_callback: None,
                     appearance_changed_callback: None,
                     input_handler: None,
+                    secure_field: false,
+                    secure_input_active: false,
                     last_key_equivalent: None,
                     last_left_mouse_down_event: None,
                     synthetic_drag_counter: 0,
@@ -1553,6 +1583,7 @@ impl Drop for MacWindow {
     fn drop(&mut self) {
         let mut this = self.0.lock();
         this.release_mouse_capture();
+        this.update_secure_input(false);
         // AppKit closes asynchronously, but GPUI has already removed this window.
         this.closed.store(true, Ordering::Release);
         this.request_frame_callback.take();
@@ -1931,6 +1962,13 @@ impl PlatformWindow for MacWindow {
 
     fn capslock(&self) -> Capslock {
         current_capslock()
+    }
+
+    fn set_text_input_configuration(&mut self, configuration: gpui::TextInputConfiguration) {
+        let mut state = self.0.lock();
+        state.secure_field = configuration.secure;
+        let is_key = state.native_window().isKeyWindow();
+        state.update_secure_input(is_key);
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
@@ -3166,7 +3204,44 @@ extern "C" fn handle_key_event(
                 return Bool::NO;
             }
 
+            let secure = lock.secure_field;
             drop(lock);
+
+            if secure {
+                // Do not give the input context a chance to open a candidate
+                // window, even for keys without a printable representation.
+                let mut key_down_event = key_down_event;
+                if let Some(text) = &mut key_down_event.keystroke.key_char {
+                    // The shortcut parser reconstructs a layout character without
+                    // Caps Lock. Use the event's actual text for direct insertion.
+                    let characters: *mut AnyObject = unsafe { msg_send![native_event, characters] };
+                    if !characters.is_null() {
+                        let characters = unsafe { characters.to_str() };
+                        if !characters.is_empty() {
+                            characters.clone_into(text);
+                        }
+                    }
+                }
+                let handled = run_callback(PlatformInput::KeyDown(key_down_event.clone()));
+                if handled == Bool::YES {
+                    return handled;
+                }
+                let key = &key_down_event.keystroke;
+                if !key.modifiers.platform
+                    && !key.modifiers.control
+                    && let Some(text) = key.key_char.as_deref()
+                    && !text.is_empty()
+                    && !text.chars().any(char::is_control)
+                {
+                    with_input_handler(this, |handler| {
+                        if handler.is_secure() {
+                            handler.replace_text_in_range(None, text);
+                        }
+                    });
+                    return Bool::YES;
+                }
+                return Bool::NO;
+            }
 
             let is_composing =
                 with_input_handler(this, |input_handler| input_handler.marked_text_range())
@@ -3684,6 +3759,7 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
         return;
     }
     let is_active = lock.native_window().isKeyWindow();
+    lock.update_secure_input(is_active);
     if !is_active {
         // The OS keeps delivering motion to a non-key window; continuing the
         // capture would leave the guest without any pointer to release.
@@ -4100,7 +4176,9 @@ extern "C" fn insert_text(
         let text = text.to_str();
         let replacement_range = replacement_range.to_range();
         with_input_handler(this, |input_handler| {
-            input_handler.replace_text_in_range(replacement_range, text)
+            if !input_handler.is_secure() {
+                input_handler.replace_text_in_range(replacement_range, text);
+            }
         });
     }
 }

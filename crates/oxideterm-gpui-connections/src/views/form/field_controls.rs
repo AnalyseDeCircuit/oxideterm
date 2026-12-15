@@ -1548,8 +1548,9 @@ impl ConnectionFormView {
                 }),
             );
 
+        #[cfg(not(target_family = "wasm"))]
         let theme = self.tokens.ui;
-        let mut control_row = div()
+        let control_row = div()
             .w_full()
             .min_w_0()
             .flex()
@@ -1562,6 +1563,10 @@ impl ConnectionFormView {
                     .child(self.track_new_connection_select_anchor(select_id, trigger, cx)),
             );
 
+        #[cfg(not(target_family = "wasm"))]
+        let mut control_row = control_row;
+        // The browser catalog carries key metadata, not the public key itself.
+        #[cfg(not(target_family = "wasm"))]
         if let Some(key) = selected_key {
             let public_key = key.public_key.clone();
             control_row = control_row.child(self.workspace_icon_action_button(

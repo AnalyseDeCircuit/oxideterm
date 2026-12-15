@@ -280,6 +280,7 @@ fn connection_secondary_host<'a>(
     if connection.label.is_none() || connection.host.is_empty() {
         return None;
     }
+    #[cfg(not(target_family = "wasm"))]
     if connection.connection_id == LOCAL_HOST_CONNECTION_ID {
         return None;
     }
