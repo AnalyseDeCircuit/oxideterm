@@ -448,12 +448,36 @@ fn snapshot_row_from_source<T: EventListener>(
     let terminal_row = &term.grid()[Line(grid_line)];
     let overrides = term.colors();
     let mut cells = Vec::with_capacity(size.cols);
+    let wrapped = append_styled_cells(
+        &mut cells,
+        terminal_row.iter().take(source.populated_cols),
+        palette,
+        overrides,
+    );
+    cells.resize(size.cols, default_terminal_cell(palette, overrides));
+    TerminalRow {
+        line_id: 0,
+        source_id: source.source_id,
+        absolute_line: i64::from(grid_line),
+        wrapped,
+        active_input: false,
+        signature: 0,
+        cells: Arc::new(cells),
+    }
+}
+
+pub(crate) fn append_styled_cells<'a>(
+    cells: &mut Vec<TerminalCell>,
+    source: impl Iterator<Item = alacritty_terminal::term::cell::CellRef<'a>>,
+    palette: &TerminalPalette,
+    overrides: &Colors,
+) -> bool {
     let mut recent_styles = [None, None];
     let mut next_style_slot = 0;
     let mut previous_extra = None;
     let mut wrapped = false;
     // Default trailing cells have fixed paint data, so skip color and metadata conversion.
-    for cell in terminal_row.iter().take(source.populated_cols) {
+    for cell in source {
         // A wrap flag makes the cell non-default, even on a wide-character spacer.
         wrapped |= cell.flags.contains(Flags::WRAPLINE);
         let leading_wide_spacer = cell.flags.contains(Flags::LEADING_WIDE_CHAR_SPACER);
@@ -533,16 +557,7 @@ fn snapshot_row_from_source<T: EventListener>(
         }
         cells.push(snapshot_cell);
     }
-    cells.resize(size.cols, default_terminal_cell(palette, overrides));
-    TerminalRow {
-        line_id: 0,
-        source_id: source.source_id,
-        absolute_line: i64::from(grid_line),
-        wrapped,
-        active_input: false,
-        signature: 0,
-        cells: Arc::new(cells),
-    }
+    wrapped
 }
 
 pub fn blank_snapshot_row(

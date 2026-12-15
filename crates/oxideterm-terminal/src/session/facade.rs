@@ -1155,6 +1155,13 @@ impl TerminalSession {
         self.backend.try_render_snapshot(previous, allow_defer)
     }
 
+    pub fn capture_logical_viewport(
+        &self,
+        request: crate::LogicalViewportRequest,
+    ) -> Option<crate::LogicalViewport> {
+        self.backend.capture_logical_viewport(request)
+    }
+
     pub fn snapshot_with_display_offset(
         &self,
         display_offset: usize,

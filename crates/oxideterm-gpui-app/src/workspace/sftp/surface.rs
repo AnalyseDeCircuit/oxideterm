@@ -382,6 +382,14 @@ impl WorkspaceApp {
         );
         let remote_key = self.sftp_bookmark_key_for_remote(remote);
         let sync_browsing = view.sync_browsing;
+        if let Some(existing) = self.sftp_bookmarks.update(cx, |bookmarks, cx| {
+            bookmarks.find_duplicate(&remote_key, &local_path, &remote_path, cx)
+        }) {
+            self.sftp_view().update(cx, |sftp, cx| {
+                sftp.open_bookmark_edit_dialog(&existing, true, false, cx);
+            });
+            return;
+        }
         let template = self.i18n.t("sftp.bookmarks.default_name");
         match self.sftp_bookmarks.update(cx, |bookmarks, cx| {
             bookmarks.save_paths(

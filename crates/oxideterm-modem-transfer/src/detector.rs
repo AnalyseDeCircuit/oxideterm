@@ -68,19 +68,22 @@ pub(crate) fn detect_modem_start(bytes: &[u8]) -> Option<DetectedModemStart> {
 }
 
 fn find_zmodem_start(window: &[u8], current_start: usize) -> Option<DetectedModemStart> {
-    let patterns: [&[u8]; 3] = [
-        &[ZPAD, ZPAD, ZDLE, ZHEX],
-        &[ZPAD, ZDLE, ZBIN],
-        &[ZPAD, ZDLE, ZBIN32],
-    ];
-    patterns
-        .iter()
-        .filter_map(|pattern| find_pattern_crossing_current_chunk(window, current_start, pattern))
-        .min()
-        .map(|offset| DetectedModemStart {
-            protocol: DetectedModemProtocol::Zmodem,
-            offset,
-        })
+    // Stop at the first marker so resuming after a rejected candidate does
+    // not repeatedly scan the entire packet for each encoding.
+    for offset in current_start.saturating_sub(3)..window.len() {
+        let len = match &window[offset..] {
+            [ZPAD, ZPAD, ZDLE, ZHEX, ..] => 4,
+            [ZPAD, ZDLE, ZHEX | ZBIN | ZBIN32, ..] => 3,
+            _ => continue,
+        };
+        if offset + len > current_start {
+            return Some(DetectedModemStart {
+                protocol: DetectedModemProtocol::Zmodem,
+                offset,
+            });
+        }
+    }
+    None
 }
 
 fn detect_xymodem_start(window: &[u8], current_start: usize) -> Option<DetectedModemStart> {

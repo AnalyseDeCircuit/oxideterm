@@ -117,10 +117,19 @@
     "host_connection": {
       "local_machine": "Este computador"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} s",
+        "interval_tooltip": "Monitoramento e processos: atualização a cada {{seconds}} s. Clique para alterar o intervalo."
+      }
+    },
     "host_gpu": {
       "count_suffix": "aceleradores",
-      "refresh_interval": "Atualiza a cada 2 segundos",
-      "sampling": "Consultando dispositivos GPU / NPU...",
+      "sampling": {
+        "loading": "Consultando dispositivos GPU / NPU...",
+        "interval": "{{seconds}} s",
+        "interval_tooltip": "GPU / NPU: atualização a cada {{seconds}} s. Clique para alterar o intervalo."
+      },
       "unavailable": "Nenhuma ferramenta compatível de monitoramento GPU / NPU foi encontrada neste host.",
       "unsupported": "O monitoramento de GPU / NPU não é compatível com este sistema operacional.",
       "no_devices": "Nenhum dispositivo GPU / NPU compatível foi encontrado.",

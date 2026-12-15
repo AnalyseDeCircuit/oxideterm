@@ -72,7 +72,13 @@ impl HostToolsEntity {
                         cx,
                     ))
                     .child(self.render_host_process_search(&search_ime, tokens, i18n, cx))
-                    .child(self.render_host_process_filter_row(tokens, i18n, selectable_text, cx))
+                    .child(self.render_host_process_filter_row(
+                        selected_id,
+                        tokens,
+                        i18n,
+                        selectable_text,
+                        cx,
+                    ))
                     .child(self.render_host_process_sort_row(rows.len(), tokens, i18n, cx)),
             )
             .child(self.render_host_process_list(
@@ -92,49 +98,68 @@ impl HostToolsEntity {
 
     fn render_host_process_filter_row(
         &self,
+        selected_id: &str,
         tokens: &ThemeTokens,
         i18n: &I18n,
         selectable_text: &HostToolsText,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        #[cfg(target_family = "wasm")]
+        let interval_pill: Option<AnyElement> = {
+            let _ = selected_id;
+            None
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let interval_pill =
+            Some(self.render_monitor_sampling_interval_pill(selected_id, tokens, i18n));
         div()
             .flex()
             .flex_wrap()
             .items_center()
+            .justify_between()
             .gap_1()
             .min_w_0()
-            .child(self.render_host_process_filter_chip(
-                ProcessFilter::All,
-                "sidebar.host_processes.filters.all",
-                tokens,
-                i18n,
-                selectable_text,
-                cx,
-            ))
-            .child(self.render_host_process_filter_chip(
-                ProcessFilter::Running,
-                "sidebar.host_processes.filters.running",
-                tokens,
-                i18n,
-                selectable_text,
-                cx,
-            ))
-            .child(self.render_host_process_filter_chip(
-                ProcessFilter::HighCpu,
-                "sidebar.host_processes.filters.high_cpu",
-                tokens,
-                i18n,
-                selectable_text,
-                cx,
-            ))
-            .child(self.render_host_process_filter_chip(
-                ProcessFilter::HighMemory,
-                "sidebar.host_processes.filters.high_memory",
-                tokens,
-                i18n,
-                selectable_text,
-                cx,
-            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .child(self.render_host_process_filter_chip(
+                        ProcessFilter::All,
+                        "sidebar.host_processes.filters.all",
+                        tokens,
+                        i18n,
+                        selectable_text,
+                        cx,
+                    ))
+                    .child(self.render_host_process_filter_chip(
+                        ProcessFilter::Running,
+                        "sidebar.host_processes.filters.running",
+                        tokens,
+                        i18n,
+                        selectable_text,
+                        cx,
+                    ))
+                    .child(self.render_host_process_filter_chip(
+                        ProcessFilter::HighCpu,
+                        "sidebar.host_processes.filters.high_cpu",
+                        tokens,
+                        i18n,
+                        selectable_text,
+                        cx,
+                    ))
+                    .child(self.render_host_process_filter_chip(
+                        ProcessFilter::HighMemory,
+                        "sidebar.host_processes.filters.high_memory",
+                        tokens,
+                        i18n,
+                        selectable_text,
+                        cx,
+                    )),
+            )
+            .children(interval_pill)
             .into_any_element()
     }
 

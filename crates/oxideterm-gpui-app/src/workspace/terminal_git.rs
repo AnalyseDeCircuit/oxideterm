@@ -288,6 +288,7 @@ impl WorkspaceTerminalEntity {
         cx: &mut Context<Self>,
     ) {
         let generation = self.git_panel.next_generation();
+        self.command_panel_input_focused = true;
         self.git_panel.open = true;
         self.git_panel.active_section = active_section;
         self.git_panel.key = Some(key.clone());
@@ -1051,7 +1052,8 @@ impl WorkspaceApp {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.terminal.read(cx).git_panel_open() {
+        let terminal = self.terminal.read(cx);
+        if !terminal.command_panel_input_focused || !terminal.git_panel_open() {
             return false;
         }
         let key = event.keystroke.key.as_str();

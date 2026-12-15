@@ -207,7 +207,8 @@
     "cmd_open_rdp_preview": "RDP-Vorschau öffnen",
     "cmd_open_vnc_preview": "VNC-Vorschau öffnen",
     "cmd_privacy_mode": "Datenschutzmodus umschalten",
-    "cmd_deploy_public_key": "SSH-Schlüssel auf aktivem Host bereitstellen"
+    "cmd_deploy_public_key": "SSH-Schlüssel auf aktivem Host bereitstellen",
+    "cmd_toggle_long_line_view": "Terminal: Langzeilenansicht umschalten (ohne Umbruch)"
   },
   "common": {
     "enabled": "Aktiviert",

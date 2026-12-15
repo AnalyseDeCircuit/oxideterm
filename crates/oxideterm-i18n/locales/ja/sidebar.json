@@ -117,10 +117,19 @@
     "host_connection": {
       "local_machine": "このコンピューター"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "監視とプロセスの更新間隔：{{seconds}} 秒。クリックで変更。"
+      }
+    },
     "host_gpu": {
       "count_suffix": "アクセラレーター",
-      "refresh_interval": "2 秒ごとに更新",
-      "sampling": "GPU / NPU デバイスの状態を取得中...",
+      "sampling": {
+        "loading": "GPU / NPU デバイスの状態を取得中...",
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "GPU / NPUの更新間隔：{{seconds}} 秒。クリックで変更。"
+      },
       "unavailable": "このホストでは対応する GPU / NPU 監視ツールが見つかりません。",
       "unsupported": "このオペレーティングシステムでは GPU / NPU の監視をサポートしていません。",
       "no_devices": "対応する GPU / NPU デバイスが見つかりません。",

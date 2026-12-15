@@ -726,6 +726,11 @@
       "trzsz_disabled": "使用 trzsz 拖放备用上传前，请先在终端设置中启用 trzsz 传输。",
       "handshake_timeout": "未收到 {{command}} 的传输请求，请确认远端已安装对应工具。",
       "write_failed": "无法向终端发送 {{command}}。"
+    },
+    "long_line_view": {
+      "menu": "长行查看模式（关闭自动换行）",
+      "enable": "开启长行查看模式（横向滚动）",
+      "disable": "关闭长行查看模式（恢复自动换行）"
     }
   },
   "search": {

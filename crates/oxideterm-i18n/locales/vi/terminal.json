@@ -726,6 +726,11 @@
       "trzsz_disabled": "Hãy bật truyền tệp trzsz trong cài đặt Terminal trước khi dùng dự phòng trzsz.",
       "handshake_timeout": "Không nhận được yêu cầu truyền từ {{command}}. Hãy kiểm tra xem công cụ tương ứng đã được cài trên máy chủ chưa.",
       "write_failed": "Không thể gửi {{command}} tới terminal."
+    },
+    "long_line_view": {
+      "menu": "Chế độ dòng dài (tắt tự xuống dòng)",
+      "enable": "Bật chế độ dòng dài (cuộn ngang)",
+      "disable": "Tắt chế độ dòng dài (khôi phục tự xuống dòng)"
     }
   },
   "search": {

@@ -44,10 +44,16 @@ impl WorkspaceApp {
                 self.resolve_sftp_transfer_conflict(SftpConflictResolution::Rename, cx);
                 return;
             }
-            SftpDialogSubmission::RenameBookmark { id, name } => {
-                let result = self
-                    .sftp_bookmarks
-                    .update(cx, |bookmarks, cx| bookmarks.rename(&id, name, cx));
+            SftpDialogSubmission::UpdateBookmark {
+                id,
+                name,
+                local_path,
+                remote_path,
+                sync_browsing,
+            } => {
+                let result = self.sftp_bookmarks.update(cx, |bookmarks, cx| {
+                    bookmarks.update_bookmark(&id, name, local_path, remote_path, sync_browsing, cx)
+                });
                 if !self.sftp_bookmark_write_result(result, cx) {
                     return;
                 }

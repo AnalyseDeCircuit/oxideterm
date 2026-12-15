@@ -1382,6 +1382,17 @@
         "hint": "How long a closed session stays in Active Sessions.",
         "never": "Never remove automatically"
       },
+      "host_tools": {
+        "title": "Host Tools Polling",
+        "description": "Configure sidebar monitoring refresh intervals. Intervals slow down automatically while the window is inactive.",
+        "monitor_interval": "System Monitor & Processes",
+        "monitor_interval_hint": "Refresh cadence shared by Host Monitor and Processes.",
+        "gpu_interval": "GPU / NPU Monitor",
+        "gpu_interval_hint": "Refresh cadence for live GPU and NPU metrics.",
+        "container_interval": "Container Inventory",
+        "container_interval_hint": "Background refresh cadence for Docker, Podman, and nerdctl containers.",
+        "seconds": "Every {{seconds}}s"
+      },
       "idle_timeout": {
         "title": "Background SSH Connections",
         "description": "Configure how unused background SSH connections are reclaimed.",
@@ -2087,7 +2098,10 @@
       "shortcut_privacy_mode": "Toggle Privacy Mode",
       "source_auto": "Auto (GitHub → AtomGit)",
       "copy_error": "Copy",
-      "error_copied": "Copied"
+      "error_copied": "Copied",
+      "eta_seconds": "{{seconds}}s left",
+      "eta_minutes": "{{minutes}}m {{seconds}}s left",
+      "eta_hours": "{{hours}}h {{minutes}}m left"
     },
     "errors": {
       "create_group_failed": "Failed to create group: {{error}}",

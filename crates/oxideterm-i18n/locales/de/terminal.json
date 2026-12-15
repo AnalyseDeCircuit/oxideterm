@@ -726,6 +726,11 @@
       "trzsz_disabled": "Aktivieren Sie die trzsz-Übertragung in den Terminaleinstellungen, bevor Sie den trzsz-Fallback verwenden.",
       "handshake_timeout": "Keine Übertragungsanfrage von {{command}} erhalten. Prüfen Sie, ob das Remote-Tool installiert ist.",
       "write_failed": "{{command}} konnte nicht an das Terminal gesendet werden."
+    },
+    "long_line_view": {
+      "menu": "Langzeilenansicht (ohne Umbruch)",
+      "enable": "Langzeilenansicht aktivieren (horizontal scrollen)",
+      "disable": "Langzeilenansicht deaktivieren (Umbruch wiederherstellen)"
     }
   },
   "search": {

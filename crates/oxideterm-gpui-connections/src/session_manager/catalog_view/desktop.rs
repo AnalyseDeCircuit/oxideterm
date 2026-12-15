@@ -77,12 +77,14 @@ impl CatalogView {
         cx: &mut Context<Self>,
     ) -> Self {
         let catalog = bindings.catalog.clone();
+        let search_manager = manager.clone();
         Self::mount(
             mount,
             manager,
             theme,
             Rc::new(move |include_items, cx| {
                 let frame = catalog(include_items, cx)?;
+                let pinyin = search_manager.read(cx).catalog_pinyin.borrow();
                 let show_protocol_badges = frame.show_protocol_badges;
                 let privacy_mode = frame.privacy_mode;
                 Some(CatalogFrame {
@@ -107,7 +109,7 @@ impl CatalogView {
                             } else {
                                 None
                             };
-                            let mut row = CatalogRow::from(item);
+                            let mut row = CatalogRow::from_native(item, &pinyin);
                             // Keep virtual-list signatures in sync when protocol badges or privacy mode toggle.
                             if !show_protocol_badges {
                                 row.protocol_badge = None;

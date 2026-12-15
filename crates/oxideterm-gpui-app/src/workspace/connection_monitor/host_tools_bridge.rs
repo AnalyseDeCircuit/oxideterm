@@ -66,6 +66,30 @@ impl WorkspaceApp {
         }
     }
 
+    pub(in crate::workspace) fn set_host_tool_monitor_sampling_interval(
+        &mut self,
+        secs: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let secs = oxideterm_connection_monitor::clamp_monitor_interval_secs(secs);
+        self.edit_settings(
+            move |settings| settings.host_tools.monitor_sampling_interval_secs = secs,
+            cx,
+        );
+    }
+
+    pub(in crate::workspace) fn set_host_tool_gpu_sampling_interval(
+        &mut self,
+        secs: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let secs = oxideterm_connection_monitor::clamp_gpu_interval_secs(secs);
+        self.edit_settings(
+            move |settings| settings.host_tools.gpu_sampling_interval_secs = secs,
+            cx,
+        );
+    }
+
     pub(in crate::workspace) fn set_host_tool_container_sampling_interval(
         &mut self,
         secs: u64,

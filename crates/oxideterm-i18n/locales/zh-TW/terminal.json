@@ -726,6 +726,11 @@
       "trzsz_disabled": "使用 trzsz 拖放備用上傳前，請先在終端機設定中啟用 trzsz 傳輸。",
       "handshake_timeout": "未收到 {{command}} 的傳輸請求，請確認遠端已安裝對應工具。",
       "write_failed": "無法向終端機傳送 {{command}}。"
+    },
+    "long_line_view": {
+      "menu": "長行檢視模式（關閉自動換行）",
+      "enable": "開啟長行檢視模式（橫向捲動）",
+      "disable": "關閉長行檢視模式（恢復自動換行）"
     }
   },
   "search": {

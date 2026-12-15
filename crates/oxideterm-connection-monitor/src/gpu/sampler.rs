@@ -6,7 +6,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use tokio::{
@@ -19,13 +19,14 @@ use crate::{ResourceSampleShell, ResourceSampler, shell_init_command};
 
 use super::provider::gpu_os_supported;
 use super::{
-    GPU_CHANNEL_OPEN_TIMEOUT, GPU_END_MARKER, GPU_MAX_OUTPUT_SIZE, GPU_SAMPLE_INTERVAL,
-    GPU_SAMPLE_TIMEOUT, GpuSnapshot, GpuSnapshotStatus, GpuUpdate, build_gpu_sample_command,
-    parse_gpu_snapshot,
+    DEFAULT_GPU_SAMPLING_INTERVAL_SECS, GPU_CHANNEL_OPEN_TIMEOUT, GPU_END_MARKER,
+    GPU_MAX_OUTPUT_SIZE, GPU_SAMPLE_TIMEOUT, GpuSnapshot, GpuSnapshotStatus, GpuUpdate,
+    build_gpu_sample_command, clamp_gpu_interval_secs, parse_gpu_snapshot,
 };
 
 /// Owns one page-scoped GPU sampler and its cancellation path.
 pub struct GpuSamplingTask {
+    interval_secs: u64,
     connection_id: String,
     stop_tx: Option<oneshot::Sender<()>>,
     background_throttled: Arc<AtomicBool>,
@@ -37,6 +38,10 @@ pub struct GpuSamplingTask {
 impl GpuSamplingTask {
     pub fn connection_id(&self) -> &str {
         &self.connection_id
+    }
+
+    pub fn interval_secs(&self) -> u64 {
+        self.interval_secs
     }
 
     pub fn is_finished(&self) -> bool {
@@ -76,6 +81,25 @@ pub fn start_gpu_sampling_on(
     update_tx: mpsc::UnboundedSender<GpuUpdate>,
     runtime: Handle,
 ) -> GpuSamplingTask {
+    start_gpu_sampling_on_with_interval(
+        connection_id,
+        sampler,
+        os_type,
+        DEFAULT_GPU_SAMPLING_INTERVAL_SECS,
+        update_tx,
+        runtime,
+    )
+}
+
+pub fn start_gpu_sampling_on_with_interval(
+    connection_id: String,
+    sampler: Arc<dyn ResourceSampler>,
+    os_type: String,
+    interval_secs: u64,
+    update_tx: mpsc::UnboundedSender<GpuUpdate>,
+    runtime: Handle,
+) -> GpuSamplingTask {
+    let interval_secs = clamp_gpu_interval_secs(interval_secs);
     let (stop_tx, stop_rx) = oneshot::channel();
     let background_throttled = Arc::new(AtomicBool::new(false));
     let cadence_wake = Arc::new(Notify::new());
@@ -85,6 +109,7 @@ pub fn start_gpu_sampling_on(
     let task = runtime.spawn(async move {
         sample_loop(
             task_connection_id,
+            interval_secs,
             sampler,
             os_type,
             update_tx,
@@ -95,6 +120,7 @@ pub fn start_gpu_sampling_on(
         .await;
     });
     GpuSamplingTask {
+        interval_secs,
         connection_id,
         stop_tx: Some(stop_tx),
         background_throttled,
@@ -105,6 +131,7 @@ pub fn start_gpu_sampling_on(
 
 async fn sample_loop(
     connection_id: String,
+    interval_secs: u64,
     sampler: Arc<dyn ResourceSampler>,
     os_type: String,
     update_tx: mpsc::UnboundedSender<GpuUpdate>,
@@ -134,6 +161,7 @@ async fn sample_loop(
         }
     };
     let command = build_gpu_sample_command(&os_type);
+    let interval = Duration::from_secs(interval_secs);
     let mut last_sample_started: Option<Instant> = None;
 
     loop {
@@ -141,9 +169,9 @@ async fn sample_loop(
             let mut stopped = false;
             loop {
                 let target = if background_throttled.load(Ordering::Acquire) {
-                    GPU_SAMPLE_INTERVAL.saturating_mul(3)
+                    interval.saturating_mul(3)
                 } else {
-                    GPU_SAMPLE_INTERVAL
+                    interval
                 };
                 let remaining = target.saturating_sub(last_started.elapsed());
                 if remaining.is_zero() {
@@ -332,13 +360,15 @@ mod tests {
             output: available_gpu_output(),
         });
         let (update_tx, mut update_rx) = mpsc::unbounded_channel();
-        let task = start_gpu_sampling_on(
+        let task = start_gpu_sampling_on_with_interval(
             "connection-a".into(),
             sampler,
             "Linux".into(),
+            8,
             update_tx,
             Handle::current(),
         );
+        assert_eq!(task.interval_secs(), 10);
 
         let update = tokio::time::timeout(Duration::from_secs(1), update_rx.recv())
             .await

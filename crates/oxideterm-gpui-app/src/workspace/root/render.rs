@@ -279,7 +279,18 @@ impl WorkspaceApp {
             self.sync_active_tab_surface(cx);
             self.needs_active_pane_focus = true;
         }
-        let active_ime_target = self.active_ime_target_for_window(window_id, cx);
+        let mut active_ime_target = self.active_ime_target_for_window(window_id, cx);
+        // Shared fields can take focus without changing GPUI's FocusHandle. An
+        // independent editor, on the other hand, takes the handle itself.
+        if self.terminal_command_sender.read(cx).compact_focused()
+            && (active_ime_target != Some(WorkspaceImeTarget::TerminalCommandSenderCompact)
+                || !self.focus_handle.is_focused(window))
+        {
+            self.blur_compact_terminal_command_sender(cx);
+            if active_ime_target == Some(WorkspaceImeTarget::TerminalCommandSenderCompact) {
+                active_ime_target = None;
+            }
+        }
         self.workspace_input.update(cx, |input, cx| {
             input.sync_active_target(active_ime_target, cx);
         });
@@ -638,8 +649,14 @@ impl WorkspaceApp {
                 // route that gives document keys to the focused editor.
                 return;
             }
-            let active_ime_target =
-                this.active_ime_target_for_window(window.window_handle().window_id(), cx);
+            // The expanded sender has its own editor. Workspace text shortcuts must not
+            // consume its keystrokes before the editor receives them.
+            let sender_editor_focused = this.terminal_command_sender_editor_focused(window, cx);
+            let active_ime_target = if sender_editor_focused {
+                None
+            } else {
+                this.active_ime_target_for_window(window.window_handle().window_id(), cx)
+            };
             let active_ime_should_receive_key = active_ime_target.is_some()
                 && this.defer_active_ime_key(&event.keystroke, window, cx);
             if active_ime_should_receive_key {
@@ -682,7 +699,9 @@ impl WorkspaceApp {
             } else if this.handle_terminal_git_branch_picker_key(event, cx) {
                 window.prevent_default();
                 cx.stop_propagation();
-            } else if this.handle_compact_terminal_command_sender_key(event, window, cx) {
+            } else if active_ime_target == Some(WorkspaceImeTarget::TerminalCommandSenderCompact)
+                && this.handle_compact_terminal_command_sender_key(event, window, cx)
+            {
                 window.prevent_default();
                 cx.stop_propagation();
             } else if active_ime_target.is_some()
@@ -746,7 +765,7 @@ impl WorkspaceApp {
             } else if this.handle_privilege_prompt_helper_key(event, window, cx) {
                 window.prevent_default();
                 cx.stop_propagation();
-            } else if this.terminal_command_sender_editor_focused(window, cx)
+            } else if sender_editor_focused
                 || (window.context_stack().iter().any(|context| {
                     context
                         .primary()
@@ -1587,6 +1606,31 @@ impl WorkspaceApp {
             .at(DesktopPortal::MermaidZoom as u16)
             .when(self.mermaid_zoom.is_some(), |root| {
                 root.child(self.render_mermaid_zoom_modal(window, cx))
+            })
+            .at(DesktopPortal::AiFloatingApproval as u16)
+            .child({
+                let remote_desktop_fullscreen = window.is_fullscreen()
+                    && self
+                        .active_content_tab(cx)
+                        .is_some_and(|tab| tab.kind == TabKind::RemoteDesktop);
+                let right_offset = if self.context_sidebar_visible() {
+                    self.context_sidebar_occupied_width()
+                } else {
+                    0.0
+                };
+                self.ai.floating_approval.update(cx, |overlay, cx| {
+                    overlay.configure(
+                        oxideterm_gpui_ai::floating_approval::FloatingApprovalFrame {
+                            ai_sidebar_visible: self.ai_sidebar_visible(),
+                            remote_desktop_fullscreen,
+                            right_offset,
+                            tokens: self.tokens,
+                            i18n: self.i18n.clone(),
+                        },
+                        cx,
+                    );
+                });
+                self.ai.floating_approval.clone()
             })
             .children(overlay_layers)
             .when(self.app_lock.unlock_exiting, |root| {

@@ -207,7 +207,8 @@
     "cmd_open_rdp_preview": "Ouvrir l’aperçu RDP",
     "cmd_open_vnc_preview": "Ouvrir l’aperçu VNC",
     "cmd_privacy_mode": "Basculer le mode confidentialité",
-    "cmd_deploy_public_key": "Déployer une clé publique SSH sur l'hôte actif"
+    "cmd_deploy_public_key": "Déployer une clé publique SSH sur l'hôte actif",
+    "cmd_toggle_long_line_view": "Terminal : Basculer l'affichage lignes longues (sans retour)"
   },
   "common": {
     "enabled": "Activé",

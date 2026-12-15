@@ -1289,6 +1289,70 @@ fn schedule_logs_and_actions_are_entity_owned_and_redacted(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn disabling_containers_cancels_discovery_and_rejects_late_inventory(cx: &mut TestAppContext) {
+    // Keep local captures queued until cancellation so the test never probes the machine.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    entity.update(cx, |entity, cx| {
+        let tool = ContextSidebarTool::Container;
+        let id = LOCAL_HOST_CONNECTION_ID.to_owned();
+        entity.lifecycle_runtime = Some(runtime.handle().clone());
+        entity.selected_connection_id = Some(id.clone());
+        assert!(tool.monitoring_enabled(&entity.monitoring));
+        entity.request_container_discovery_if_needed(cx);
+        let probe = entity.host_container.discovery_task.as_ref().unwrap().abort_handle();
+        assert!(entity.host_container.discovery_running);
+        entity.host_container.snapshot_running = true;
+        entity.host_container.registries_running = true;
+        entity.host_container.stats_running = true;
+        entity.host_container.stats = Some(vec![]);
+        entity.host_container.stats_error = Some("previous failure".into());
+
+        entity.monitoring_toggled(tool, false, cx);
+        assert!(!entity.monitoring.docker_enabled);
+        assert!(!tool.monitoring_enabled(&entity.monitoring));
+        runtime.block_on(tokio::task::yield_now());
+        assert!(probe.is_finished());
+        let state = &entity.host_container;
+        assert!(state.discovery_task.is_none());
+        assert!(!state.discovery_running && !state.snapshot_running);
+        assert!(!state.registries_running && !state.stats_running);
+        assert!(state.stats.is_none() && state.stats_error.is_none());
+
+        let output = "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===";
+        entity.finish_host_container_capture(HostContainerCaptureDelivery {
+            request: HostContainerCaptureRequest {
+                connection_id: id.clone(),
+                kind: HostContainerCaptureKind::Discovery,
+                instance_id: None,
+                failure_fallback: "failed".into(),
+            },
+            result: Ok(SshCommandOutput {
+                stdout: output.into(), stderr: String::new(), exit_code: Some(0), truncated: false,
+            }),
+        }, cx);
+        assert!(entity.host_container.discovery.is_none());
+        assert!(!entity.host_container.snapshot_running);
+        entity.request_container_discovery_if_needed(cx);
+        entity.refresh_host_container(id.clone(), cx);
+        assert!(entity.host_container.discovery_task.is_none());
+
+        let discovery = oxideterm_connection_monitor::container::parse_discovery(output);
+        let instance = discovery.instances[0].clone();
+        entity.host_container.discovery = Some(discovery);
+        entity.request_container_snapshot(id.clone(), instance, cx);
+        entity.request_container_stats(id.clone(), cx);
+        entity.request_container_registries(id, cx);
+        assert!(!entity.host_container.snapshot_running);
+        assert!(!entity.host_container.stats_running && !entity.host_container.registries_running);
+    });
+}
+
+#[gpui::test]
 fn connection_selector_lists_and_selects_local_after_ssh(cx: &mut TestAppContext) {
     let registry = SshConnectionRegistry::default();
     let handle = registry.acquire(
@@ -1323,6 +1387,47 @@ fn connection_selector_lists_and_selects_local_after_ssh(cx: &mut TestAppContext
         assert_eq!(connections[0].connection_id, connection_id);
         assert_eq!(connections[1].connection_id, LOCAL_HOST_CONNECTION_ID);
         assert_eq!(monitor_connection_label(&connections[1]), "This machine");
+        assert_eq!(monitor_connection_endpoint(&connections[1]), None);
+        entity.set_connection_labels(HashMap::from([(connection_id.clone(), "  ".into())]), cx);
+        assert_eq!(
+            monitor_connection_label(&entity.monitor_connections()[0]),
+            "alice@host.example:22"
+        );
+        entity.set_connection_labels(
+            HashMap::from([
+                (connection_id.clone(), "  Production  ".into()),
+                (LOCAL_HOST_CONNECTION_ID.into(), "Wrong host".into()),
+            ]),
+            cx,
+        );
+        let mut options = entity.monitor_connections();
+        assert_eq!(
+            monitor_connection_display_label(&options[0], &options),
+            "Production"
+        );
+        assert_eq!(
+            monitor_connection_display_label(&options[1], &options),
+            "This machine"
+        );
+        assert_eq!(
+            monitor_connection_endpoint(&options[0]).as_deref(),
+            Some("alice@host.example:22")
+        );
+        options.push(MonitorConnectionOption {
+            connection_id: "other".into(),
+            host: "other.example".into(),
+            port: 2222,
+            ..options[0].clone()
+        });
+        assert_eq!(
+            monitor_connection_display_label(&options[0], &options),
+            "Production (host.example)"
+        );
+        options[2].host = "host.example".into();
+        assert_eq!(
+            monitor_connection_display_label(&options[2], &options),
+            "Production (alice@host.example:2222)"
+        );
 
         for key in ["tab", "enter", "down", "escape"] {
             assert!(

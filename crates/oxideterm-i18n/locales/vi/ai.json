@@ -647,6 +647,15 @@
         "connect_first": "Máy chủ này chưa kết nối. Hãy kết nối trước hoặc nhấn Mở trong Terminal.",
         "timed_out": "Lệnh quá thời gian chờ (30 giây)."
       }
+    },
+    "floating_approval": {
+      "title": "Trợ lý AI · Chờ xác nhận",
+      "pill_count": "AI chờ xác nhận ({{count}})",
+      "inspect": "Xem chi tiết",
+      "inspect_and_confirm": "Xem và xác nhận",
+      "deny": "Từ chối",
+      "allow_once": "Cho phép một lần",
+      "truncated_hint": "Cần xem đầy đủ chi tiết trong bảng AI trước khi phê duyệt."
     }
   }
 }

@@ -4,7 +4,7 @@
 use crate::detector::{DetectedModemProtocol, detect_modem_start};
 use crate::stream::{ModemTransfer, ModemWakeCallback};
 use crate::zmodem::ZFrameType;
-use crate::zmodem_transfer::parse_zmodem_header_prefix;
+use crate::zmodem_transfer::parse_zmodem_header_prefix_with_len;
 use std::{
     borrow::Cow,
     fmt,
@@ -13,6 +13,9 @@ use std::{
 
 const PLAIN_HISTORY_LIMIT: usize = 512;
 const MODEM_PREFIX_IDLE_TIMEOUT: Duration = Duration::from_millis(50);
+const ZDLE_PREFIX_IDLE_TIMEOUT: Duration = Duration::from_millis(250);
+const PENDING_HEADER_IDLE_TIMEOUT: Duration = Duration::from_millis(500);
+const PENDING_HEADER_LIMIT: usize = 128;
 const XYMODEM_CANCEL_BYTES: &[u8] = &[crate::xymodem::CAN; 8];
 const ZMODEM_CANCEL_BYTES: &[u8] = &[
     crate::zmodem::ZDLE,
@@ -57,6 +60,7 @@ pub enum ModemConsumerEvent {
 pub struct ModemConsumer {
     plain_tail: Vec<u8>,
     detection_tail: Vec<u8>,
+    recent_detection_tail: Vec<u8>,
     plain_tail_deadline: Option<Instant>,
     plain_history: Vec<u8>,
     plain_history_starts_mid_line: bool,
@@ -74,7 +78,7 @@ impl fmt::Debug for ModemConsumer {
             .field("plain_tail_len", &self.plain_tail.len())
             .field("detection_tail_len", &self.detection_tail.len())
             .field("plain_history_len", &self.plain_history.len())
-            .field("pending", &self.pending)
+            .field("pending", &self.pending.is_some())
             .field("has_transfer", &self.transfer.is_some())
             .field("has_transfer_input", &self.transfer_input.is_some())
             .finish_non_exhaustive()
@@ -83,8 +87,9 @@ impl fmt::Debug for ModemConsumer {
 
 #[derive(Debug)]
 struct PendingTransfer {
-    protocol: DetectedModemProtocol,
     bytes: Vec<u8>,
+    detection: Vec<u8>,
+    deadline: Instant,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,7 +100,13 @@ enum TerminalControlStringKind {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum ModemDetectionScope {
+struct ModemDetectionScope {
+    state: ControlState,
+    utf8_remaining: u8,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum ControlState {
     #[default]
     Ground,
     Escape,
@@ -111,10 +122,10 @@ impl ModemDetectionScope {
         // payload bytes to participate in modem marker or command detection.
         const MASKED_BYTE: u8 = b' ';
 
-        if matches!(self, Self::Ground)
+        if self.is_ground()
             && !bytes
                 .iter()
-                .any(|byte| matches!(*byte, 0x1b | 0x90 | 0x9d | 0x9f))
+                .any(|byte| matches!(*byte, 0x1b | 0x90 | 0x9d | 0x9f | 0xc2..=0xf4))
         {
             return Cow::Borrowed(bytes);
         }
@@ -124,46 +135,71 @@ impl ModemDetectionScope {
                 .iter()
                 .map(|byte| {
                     let byte = *byte;
-                    match *self {
-                        Self::Ground => match byte {
+                    // UTF-8 continuation bytes can alias both C1 openers and ST.
+                    if self.utf8_remaining > 0 && (0x80..=0xbf).contains(&byte) {
+                        self.utf8_remaining -= 1;
+                        return if matches!(self.state, ControlState::ControlString { .. }) {
+                            MASKED_BYTE
+                        } else {
+                            byte
+                        };
+                    }
+                    self.utf8_remaining = match byte {
+                        0xc2..=0xdf => 1,
+                        0xe0..=0xef => 2,
+                        0xf0..=0xf4 => 3,
+                        _ => 0,
+                    };
+                    if matches!(byte, 0x18 | 0x1a) {
+                        self.state = ControlState::Ground;
+                        return byte;
+                    }
+                    match self.state {
+                        ControlState::Ground => match byte {
                             0x1b => {
-                                *self = Self::Escape;
+                                self.state = ControlState::Escape;
                                 MASKED_BYTE
                             }
                             0x90 => {
-                                *self = Self::control_string(TerminalControlStringKind::Dcs);
+                                self.state =
+                                    ControlState::control_string(TerminalControlStringKind::Dcs);
                                 MASKED_BYTE
                             }
                             0x9d => {
-                                *self = Self::control_string(TerminalControlStringKind::Osc);
+                                self.state =
+                                    ControlState::control_string(TerminalControlStringKind::Osc);
                                 MASKED_BYTE
                             }
                             0x9f => {
-                                *self = Self::control_string(TerminalControlStringKind::Apc);
+                                self.state =
+                                    ControlState::control_string(TerminalControlStringKind::Apc);
                                 MASKED_BYTE
                             }
                             _ => byte,
                         },
-                        Self::Escape => match byte {
+                        ControlState::Escape => match byte {
                             b']' => {
-                                *self = Self::control_string(TerminalControlStringKind::Osc);
+                                self.state =
+                                    ControlState::control_string(TerminalControlStringKind::Osc);
                                 MASKED_BYTE
                             }
                             b'P' => {
-                                *self = Self::control_string(TerminalControlStringKind::Dcs);
+                                self.state =
+                                    ControlState::control_string(TerminalControlStringKind::Dcs);
                                 MASKED_BYTE
                             }
                             b'_' => {
-                                *self = Self::control_string(TerminalControlStringKind::Apc);
+                                self.state =
+                                    ControlState::control_string(TerminalControlStringKind::Apc);
                                 MASKED_BYTE
                             }
                             0x1b => MASKED_BYTE,
                             _ => {
-                                *self = Self::Ground;
+                                self.state = ControlState::Ground;
                                 byte
                             }
                         },
-                        Self::ControlString {
+                        ControlState::ControlString {
                             kind,
                             escape_pending,
                         } => {
@@ -173,9 +209,9 @@ impl ModemDetectionScope {
                                 || byte == 0x9c
                                 || (escape_pending && byte == b'\\')
                             {
-                                *self = Self::Ground;
+                                self.state = ControlState::Ground;
                             } else {
-                                *self = Self::ControlString {
+                                self.state = ControlState::ControlString {
                                     kind,
                                     escape_pending: byte == 0x1b,
                                 };
@@ -188,15 +224,17 @@ impl ModemDetectionScope {
         )
     }
 
+    fn is_ground(&self) -> bool {
+        self.state == ControlState::Ground && self.utf8_remaining == 0
+    }
+}
+
+impl ControlState {
     const fn control_string(kind: TerminalControlStringKind) -> Self {
         Self::ControlString {
             kind,
             escape_pending: false,
         }
-    }
-
-    fn reset(&mut self) {
-        *self = Self::Ground;
     }
 }
 
@@ -211,6 +249,7 @@ impl ModemConsumer {
         Self {
             plain_tail: Vec::new(),
             detection_tail: Vec::new(),
+            recent_detection_tail: Vec::new(),
             plain_tail_deadline: None,
             plain_history: Vec::new(),
             plain_history_starts_mid_line: false,
@@ -255,23 +294,25 @@ impl ModemConsumer {
             .as_ref()
             .map(ModemTransfer::drain_remote_output)
             .unwrap_or_default();
-        self.transfer = None;
-        self.transfer_input = None;
-        self.pending = None;
-        self.plain_tail.clear();
-        self.detection_tail.clear();
-        self.plain_tail_deadline = None;
-        self.plain_history.clear();
-        self.plain_history_starts_mid_line = false;
-        self.detection_scope.reset();
+        self.detach();
         trailing_output
     }
 
+    pub fn reset(&mut self) {
+        self.interrupt_transfer();
+        self.detach();
+    }
+
+    fn detach(&mut self) {
+        *self = Self {
+            wake_host: self.wake_host.take(),
+            ..Self::new()
+        };
+    }
+
     pub fn interrupt_transfer(&mut self) {
-        if let Some(transfer) = &self.transfer {
-            transfer.stop();
-        }
-        if let Some(input) = &self.transfer_input {
+        // Both handles share the same queue, even after the worker takes its handle.
+        if let Some(input) = self.transfer_input.as_ref().or(self.transfer.as_ref()) {
             input.stop();
         }
         // Keep the stopped transfer attached until the transport drains its
@@ -306,15 +347,13 @@ impl ModemConsumer {
             return vec![ModemConsumerEvent::TransferDataQueued];
         }
 
-        if self.pending.is_some() {
-            return self.process_pending_server_output(bytes);
-        }
-
-        let unbuffered = self.plain_tail.is_empty() && self.detection_tail.is_empty();
+        let unbuffered = self.pending.is_none()
+            && self.recent_detection_tail.is_empty()
+            && self.plain_tail.is_empty();
         // Ordinary output needs one scan for both control strings and modem
         // markers. Buffered prefixes still require the stateful detector.
         let ordinary_output = unbuffered
-            && matches!(self.detection_scope, ModemDetectionScope::Ground)
+            && self.detection_scope.is_ground()
             && !bytes.iter().any(|byte| {
                 matches!(
                     *byte,
@@ -326,6 +365,7 @@ impl ModemConsumer {
                         | crate::xymodem::NAK
                         | crate::xymodem::SOH
                         | crate::xymodem::STX
+                        | 0xc2..=0xf4
                 )
             });
         let masked_bytes = if ordinary_output {
@@ -343,83 +383,150 @@ impl ModemConsumer {
             return events;
         }
 
-        let scan_bytes = if self.plain_tail.is_empty() {
-            Cow::Borrowed(bytes)
+        // Only unmasked marker fragments can be replayed. Their raw and
+        // detection bytes are identical, and they already belong to history.
+        let recent = std::mem::take(&mut self.recent_detection_tail);
+        let displayed = recent.len();
+        let (raw, masked) = if let Some(pending) = self.pending.take() {
+            (pending.bytes, pending.detection)
         } else {
-            let mut combined = Vec::with_capacity(self.plain_tail.len() + bytes.len());
-            combined.extend_from_slice(&self.plain_tail);
-            combined.extend_from_slice(bytes);
-            self.plain_tail.clear();
             self.plain_tail_deadline = None;
-            Cow::Owned(combined)
+            (
+                std::mem::take(&mut self.plain_tail),
+                std::mem::take(&mut self.detection_tail),
+            )
         };
-        let detection_bytes = if self.detection_tail.is_empty() {
-            Cow::Borrowed(masked_bytes.as_ref())
-        } else {
-            let mut combined = Vec::with_capacity(self.detection_tail.len() + masked_bytes.len());
-            combined.extend_from_slice(&self.detection_tail);
-            combined.extend_from_slice(masked_bytes.as_ref());
-            self.detection_tail.clear();
-            Cow::Owned(combined)
-        };
-
-        let Some(start) = detect_modem_start(detection_bytes.as_ref()) else {
-            let hold = possible_modem_prefix_suffix_len(detection_bytes.as_ref());
-            if hold == scan_bytes.len() {
-                self.hold_plain_tail(scan_bytes.as_ref(), detection_bytes.as_ref(), now);
-                return Vec::new();
-            }
-            let split = scan_bytes.len() - hold;
-            self.hold_plain_tail(&scan_bytes[split..], &detection_bytes[split..], now);
-            self.remember_plain_output(&detection_bytes[..split]);
-            let mut events = vec![ModemConsumerEvent::WriteTerminal(
-                scan_bytes[..split].to_vec(),
-            )];
-            if let Some(request) = self.xymodem_download_request() {
-                self.start_transfer(&[], request.clone());
-                events.push(ModemConsumerEvent::TransferStarted(request));
-            }
-            return events;
-        };
-
+        let scan = join_fragments(&recent, &raw, bytes);
+        let detection = join_fragments(&recent, &masked, &masked_bytes);
         let mut events = Vec::new();
-        if start.offset > 0 {
-            self.remember_plain_output(&detection_bytes[..start.offset]);
-            events.push(ModemConsumerEvent::WriteTerminal(
-                scan_bytes[..start.offset].to_vec(),
-            ));
-        }
-
-        let protocol_bytes = &scan_bytes[start.offset..];
-        if let Some(request) =
-            request_for_protocol(start.protocol, protocol_bytes, self.command_history())
-        {
-            self.start_transfer(protocol_bytes, request.clone());
+        let mut cursor = 0;
+        while cursor < scan.len() {
+            let Some(start) = detect_modem_start(&detection[cursor..]) else {
+                let hold = possible_modem_prefix_suffix_len(&detection[cursor..]);
+                let split = scan.len() - hold;
+                self.emit_plain(&mut events, &scan, &detection, cursor.max(displayed), split);
+                if split < displayed {
+                    self.recent_detection_tail
+                        .extend_from_slice(&scan[split..displayed]);
+                }
+                let unseen = split.max(displayed);
+                if hold != 0 {
+                    self.plain_tail.extend_from_slice(&scan[unseen..]);
+                    self.detection_tail.extend_from_slice(&detection[unseen..]);
+                    let timeout = if scan.ends_with(&[crate::zmodem::ZDLE]) {
+                        ZDLE_PREFIX_IDLE_TIMEOUT
+                    } else {
+                        MODEM_PREFIX_IDLE_TIMEOUT
+                    };
+                    self.plain_tail_deadline = Some(now + timeout);
+                }
+                if unseen > cursor.max(displayed)
+                    && let Some(request) = self.xymodem_download_request()
+                {
+                    self.start_transfer(&[], request.clone());
+                    events.push(ModemConsumerEvent::TransferStarted(request));
+                }
+                break;
+            };
+            let offset = cursor + start.offset;
+            self.emit_plain(
+                &mut events,
+                &scan,
+                &detection,
+                cursor.max(displayed),
+                offset,
+            );
+            let candidate = &scan[offset..];
+            let request = if start.protocol == DetectedModemProtocol::Zmodem {
+                let probe = &candidate[..candidate.len().min(PENDING_HEADER_LIMIT)];
+                match parse_zmodem_header_prefix_with_len(probe) {
+                    Ok(Some((header, consumed))) => {
+                        let direction = match header.frame_type {
+                            ZFrameType::ZrInit => ModemTransferDirection::Upload,
+                            ZFrameType::ZrqInit | ZFrameType::ZFile => {
+                                ModemTransferDirection::Download
+                            }
+                            _ => {
+                                // Stale frames end at their wire boundary, not at the end of the packet.
+                                cursor = offset + consumed;
+                                continue;
+                            }
+                        };
+                        ModemTransferRequest {
+                            protocol: start.protocol,
+                            direction,
+                        }
+                    }
+                    Ok(None) if candidate.len() < PENDING_HEADER_LIMIT => {
+                        let unseen = offset.max(displayed);
+                        self.recent_detection_tail
+                            .extend_from_slice(&scan[offset..unseen]);
+                        self.pending = Some(PendingTransfer {
+                            bytes: scan[unseen..].to_vec(),
+                            detection: detection[unseen..].to_vec(),
+                            deadline: now + PENDING_HEADER_IDLE_TIMEOUT,
+                        });
+                        break;
+                    }
+                    _ => {
+                        // Keep overlapping retry markers eligible after a bad header.
+                        cursor = offset + 1;
+                        self.emit_plain(
+                            &mut events,
+                            &scan,
+                            &detection,
+                            offset.max(displayed),
+                            cursor,
+                        );
+                        continue;
+                    }
+                }
+            } else if let Some(protocol) = xymodem_negotiation_protocol_hint(self.command_history())
+            {
+                ModemTransferRequest {
+                    protocol,
+                    direction: ModemTransferDirection::Upload,
+                }
+            } else {
+                let split = scan.len() - possible_modem_prefix_suffix_len(&detection[offset..]);
+                self.emit_plain(&mut events, &scan, &detection, offset.max(displayed), split);
+                cursor = split;
+                continue;
+            };
+            self.start_transfer(candidate, request.clone());
             events.push(ModemConsumerEvent::TransferStarted(request));
-        } else if should_wait_for_protocol_confirmation(start.protocol, protocol_bytes) {
-            self.pending = Some(PendingTransfer {
-                protocol: start.protocol,
-                bytes: protocol_bytes.to_vec(),
-            });
-        } else if let Some(control_len) = zmodem_control_prefix_len(start.protocol, protocol_bytes)
-        {
-            // A retried completion/control header belongs to the previous peer
-            // state and must not become terminal text or a new file prompt.
-            let remaining = &protocol_bytes[control_len..];
-            if !remaining.is_empty() {
-                self.remember_plain_output(remaining);
-                events.push(ModemConsumerEvent::WriteTerminal(remaining.to_vec()));
-            }
-        } else {
-            self.remember_plain_output(protocol_bytes);
-            events.push(ModemConsumerEvent::WriteTerminal(protocol_bytes.to_vec()));
+            break;
         }
-
         events
     }
 
+    fn emit_plain(
+        &mut self,
+        events: &mut Vec<ModemConsumerEvent>,
+        raw: &[u8],
+        masked: &[u8],
+        start: usize,
+        end: usize,
+    ) {
+        if start < end {
+            self.remember_plain_output(&masked[start..end]);
+            if let Some(ModemConsumerEvent::WriteTerminal(bytes)) = events.last_mut() {
+                bytes.extend_from_slice(&raw[start..end]);
+            } else {
+                events.push(ModemConsumerEvent::WriteTerminal(raw[start..end].to_vec()));
+            }
+        }
+    }
+
+    fn output_deadline(&self) -> Option<Instant> {
+        self.pending
+            .as_ref()
+            .map(|p| p.deadline)
+            .or(self.plain_tail_deadline)
+    }
+
     pub fn pending_plain_output_delay(&self) -> Option<Duration> {
-        self.plain_tail_deadline
+        self.output_deadline()
             .map(|deadline| deadline.saturating_duration_since(Instant::now()))
     }
 
@@ -428,66 +535,37 @@ impl ModemConsumer {
     }
 
     pub fn flush_pending_plain_output(&mut self) -> Vec<ModemConsumerEvent> {
+        self.recent_detection_tail.clear();
+        self.release_plain_output()
+    }
+
+    fn release_plain_output(&mut self) -> Vec<ModemConsumerEvent> {
+        self.plain_tail_deadline = None;
+        if let Some(pending) = self.pending.take() {
+            self.remember_plain_output(&pending.detection);
+            return vec![ModemConsumerEvent::WriteTerminal(pending.bytes)];
+        }
         if self.plain_tail.is_empty() {
-            self.plain_tail_deadline = None;
             return Vec::new();
         }
-
-        let plain = std::mem::take(&mut self.plain_tail);
         let detection = std::mem::take(&mut self.detection_tail);
-        self.plain_tail_deadline = None;
         self.remember_plain_output(&detection);
-        vec![ModemConsumerEvent::WriteTerminal(plain)]
+        vec![ModemConsumerEvent::WriteTerminal(std::mem::take(
+            &mut self.plain_tail,
+        ))]
     }
 
     fn flush_expired_plain_output_at(&mut self, now: Instant) -> Vec<ModemConsumerEvent> {
-        if self
-            .plain_tail_deadline
-            .is_none_or(|deadline| now < deadline)
-        {
+        if self.output_deadline().is_none_or(|deadline| now < deadline) {
             return Vec::new();
         }
-        self.flush_pending_plain_output()
-    }
-
-    fn hold_plain_tail(&mut self, plain: &[u8], detection: &[u8], now: Instant) {
-        if plain.is_empty() {
-            self.plain_tail_deadline = None;
-            return;
+        if self.pending.is_some() {
+            return self.flush_pending_plain_output();
         }
-        self.plain_tail.extend_from_slice(plain);
-        self.detection_tail.extend_from_slice(detection);
-        // A short idle window joins transport fragments without hiding ordinary
-        // text indefinitely when it happens to share a modem header prefix.
-        self.plain_tail_deadline = Some(now + MODEM_PREFIX_IDLE_TIMEOUT);
-    }
-
-    fn process_pending_server_output(&mut self, bytes: &[u8]) -> Vec<ModemConsumerEvent> {
-        let mut pending = self.pending.take().expect("pending transfer");
-        pending.bytes.extend_from_slice(bytes);
-        if let Some(request) =
-            request_for_protocol(pending.protocol, &pending.bytes, self.command_history())
-        {
-            let initial = pending.bytes;
-            self.start_transfer(&initial, request.clone());
-            vec![ModemConsumerEvent::TransferStarted(request)]
-        } else if should_wait_for_protocol_confirmation(pending.protocol, &pending.bytes) {
-            self.pending = Some(pending);
-            Vec::new()
-        } else if let Some(control_len) =
-            zmodem_control_prefix_len(pending.protocol, &pending.bytes)
-        {
-            let remaining = pending.bytes[control_len..].to_vec();
-            self.remember_plain_output(&remaining);
-            (!remaining.is_empty())
-                .then_some(ModemConsumerEvent::WriteTerminal(remaining))
-                .into_iter()
-                .collect()
-        } else {
-            let plain = pending.bytes;
-            self.remember_plain_output(&plain);
-            vec![ModemConsumerEvent::WriteTerminal(plain)]
-        }
+        // The longest incomplete marker is two pads and one ZDLE.
+        self.recent_detection_tail
+            .extend_from_slice(&self.detection_tail);
+        self.release_plain_output()
     }
 
     fn start_transfer(
@@ -506,6 +584,10 @@ impl ModemConsumer {
             self.wake_host.clone(),
             cancellation_bytes,
         );
+        self.pending = None;
+        self.recent_detection_tail.clear();
+        self.plain_tail.clear();
+        self.detection_tail.clear();
         self.transfer_input = Some(transfer.clone());
         self.transfer = Some(transfer.clone());
         self.plain_tail_deadline = None;
@@ -572,81 +654,12 @@ impl ModemConsumer {
     }
 }
 
-fn request_for_protocol(
-    protocol: DetectedModemProtocol,
-    bytes: &[u8],
-    plain_history: &[u8],
-) -> Option<ModemTransferRequest> {
-    let (protocol, direction) = match protocol {
-        DetectedModemProtocol::Zmodem => match parse_zmodem_header_prefix(bytes).ok().flatten()? {
-            header if header.frame_type == ZFrameType::ZrInit => {
-                (protocol, ModemTransferDirection::Upload)
-            }
-            header
-                if matches!(
-                    header.frame_type,
-                    ZFrameType::ZrqInit | ZFrameType::ZFile | ZFrameType::ZData
-                ) =>
-            {
-                (protocol, ModemTransferDirection::Download)
-            }
-            _ => return None,
-        },
-        DetectedModemProtocol::XymodemNegotiation => {
-            let protocol = xymodem_negotiation_protocol_hint(plain_history)?;
-            (protocol, ModemTransferDirection::Upload)
-        }
-        DetectedModemProtocol::Xmodem | DetectedModemProtocol::Ymodem => {
-            (protocol, ModemTransferDirection::Download)
-        }
-    };
-    Some(ModemTransferRequest {
-        protocol,
-        direction,
-    })
-}
-
-fn should_wait_for_protocol_confirmation(protocol: DetectedModemProtocol, bytes: &[u8]) -> bool {
-    // Only framed ZMODEM headers have enough structure to justify holding output
-    // while waiting for more bytes; lone X/YMODEM negotiation bytes are common text.
-    matches!(protocol, DetectedModemProtocol::Zmodem)
-        && matches!(parse_zmodem_header_prefix(bytes), Ok(None))
-}
-
-fn zmodem_control_prefix_len(protocol: DetectedModemProtocol, bytes: &[u8]) -> Option<usize> {
-    if protocol != DetectedModemProtocol::Zmodem {
-        return None;
-    }
-    let header = parse_zmodem_header_prefix(bytes).ok().flatten()?;
-    if matches!(
-        header.frame_type,
-        ZFrameType::ZrInit | ZFrameType::ZrqInit | ZFrameType::ZFile | ZFrameType::ZData
-    ) {
-        return None;
-    }
-    let encoded = crate::zmodem::encode_hex_header(header.frame_type, header.position, false);
-    // Match the 18-byte hex header body (`**^XB` + 14 hex digits), then accept
-    // standard `\r\n`, legacy `\r\x8a`, or PTY-expanded `\r\r\n`, plus optional XON.
-    let body = &encoded[..18];
-    if !bytes.starts_with(body) {
-        return None;
-    }
-    let mut len = body.len();
-    if bytes.get(len) == Some(&b'\r') {
-        len += 1;
-        if bytes.get(len) == Some(&b'\r') {
-            len += 1;
-        }
-    }
-    if bytes.get(len).is_some_and(|byte| byte & 0x7f == b'\n') {
-        len += 1;
+fn join_fragments<'a>(recent: &[u8], held: &[u8], chunk: &'a [u8]) -> Cow<'a, [u8]> {
+    if recent.is_empty() && held.is_empty() {
+        Cow::Borrowed(chunk)
     } else {
-        return None;
+        Cow::Owned([recent, held, chunk].concat())
     }
-    if bytes.get(len) == Some(&crate::zmodem::XON) {
-        len += 1;
-    }
-    Some(len)
 }
 
 fn xymodem_negotiation_protocol_hint(plain_history: &[u8]) -> Option<DetectedModemProtocol> {
@@ -744,6 +757,163 @@ mod tests {
     use crate::io::ModemIo;
     use crate::zmodem::{ZFrameType, encode_hex_header, position_header};
     use std::time::Duration;
+
+    const RZ_HEADER: &[u8] = b"**\x18B0100000023be50\r\x8a\x11";
+    const SZ_HEADER: &[u8] = b"**\x18B00000000000000\r\n\x11";
+
+    fn started(direction: ModemTransferDirection) -> ModemConsumerEvent {
+        ModemConsumerEvent::TransferStarted(ModemTransferRequest {
+            protocol: DetectedModemProtocol::Zmodem,
+            direction,
+        })
+    }
+
+    #[test]
+    fn split_utf8_and_cancelled_control_strings_allow_rz() {
+        for prefix in [
+            "成功 权限 系统".as_bytes(),
+            "😀".as_bytes(),
+            b"\x1b]title\x18",
+            b"\x90image\x1a",
+            b"\x9fpayload\x18",
+        ] {
+            let mut consumer = ModemConsumer::new();
+            for byte in prefix {
+                assert_eq!(
+                    consumer.process_server_output(&[*byte]),
+                    [ModemConsumerEvent::WriteTerminal(vec![*byte])]
+                );
+            }
+            assert_eq!(
+                consumer.process_server_output(
+                    b"rz waiting to receive.\r**\x18B0100000023be50\r\x8a\x11"
+                ),
+                [
+                    ModemConsumerEvent::WriteTerminal(b"rz waiting to receive.\r".to_vec()),
+                    started(ModemTransferDirection::Upload),
+                ]
+            );
+            assert_eq!(consumer.finish_transfer(), RZ_HEADER);
+        }
+    }
+
+    #[test]
+    fn displayed_pads_are_replayed_only_to_the_adjacent_header() {
+        let now = Instant::now();
+        let mut consumer = ModemConsumer::new();
+        assert!(consumer.process_server_output_at(b"**", now).is_empty());
+        assert_eq!(
+            terminal_bytes(
+                &consumer.flush_expired_plain_output_at(now + Duration::from_millis(50))
+            ),
+            b"**"
+        );
+        assert_eq!(
+            consumer.process_server_output_at(&RZ_HEADER[2..], now + Duration::from_millis(60)),
+            [started(ModemTransferDirection::Upload)]
+        );
+        assert_eq!(consumer.finish_transfer(), RZ_HEADER);
+        assert!(consumer.process_server_output_at(b"**\x18", now).is_empty());
+        assert!(
+            consumer
+                .flush_expired_plain_output_at(now + Duration::from_millis(60))
+                .is_empty()
+        );
+        assert_eq!(
+            terminal_bytes(
+                &consumer.flush_expired_plain_output_at(now + Duration::from_millis(250))
+            ),
+            b"**\x18"
+        );
+        assert_eq!(terminal_bytes(&consumer.process_server_output(b"x")), b"x");
+        assert_eq!(
+            terminal_bytes(&consumer.process_server_output(&RZ_HEADER[3..])),
+            &RZ_HEADER[3..]
+        );
+    }
+
+    #[test]
+    fn retry_after_truncated_or_stale_header_starts_at_the_retry() {
+        let truncated = b"**\x18B010000";
+        let packet = [truncated.as_slice(), RZ_HEADER].concat();
+        for split in 0..=truncated.len() {
+            let mut consumer = ModemConsumer::new();
+            let mut events = consumer.process_server_output(&packet[..split]);
+            events.extend(consumer.process_server_output(&packet[split..]));
+            assert_eq!(terminal_bytes(&events), truncated);
+            assert_eq!(
+                events.last(),
+                Some(&started(ModemTransferDirection::Upload))
+            );
+            assert_eq!(consumer.finish_transfer(), RZ_HEADER);
+        }
+        let mut consumer = ModemConsumer::new();
+        let stale = b"**\x18B0800000000022D\r\r\n\x11";
+        assert_eq!(
+            consumer.process_server_output(&[stale.as_slice(), SZ_HEADER].concat()),
+            [started(ModemTransferDirection::Download)]
+        );
+        assert_eq!(consumer.finish_transfer(), SZ_HEADER);
+    }
+
+    #[test]
+    fn partial_headers_are_released_at_idle_eof_or_byte_limit() {
+        let now = Instant::now();
+        let mut consumer = ModemConsumer::new();
+        let partial = b"**\x18B010000";
+        for eof in [false, true] {
+            assert!(consumer.process_server_output_at(partial, now).is_empty());
+            assert!(consumer.pending_plain_output_delay().is_some());
+            let events = if eof {
+                consumer.flush_pending_plain_output()
+            } else {
+                consumer.flush_expired_plain_output_at(now + Duration::from_millis(500))
+            };
+            assert_eq!(terminal_bytes(&events), partial);
+            assert_eq!(consumer.pending_plain_output_delay(), None);
+        }
+        let noise = [b"*\x18A".as_slice(), &[0x11; 125]].concat();
+        assert_eq!(
+            terminal_bytes(&consumer.process_server_output(&noise)),
+            noise
+        );
+    }
+
+    #[test]
+    fn reconnect_detaches_worker_and_discards_old_detection_state() {
+        let mut consumer = ModemConsumer::new();
+        assert!(
+            consumer
+                .process_server_output(b"**\x18B0a0000000046ae\r\n")
+                .is_empty()
+        );
+        assert_eq!(
+            consumer.process_server_output(RZ_HEADER),
+            [started(ModemTransferDirection::Upload)]
+        );
+        let worker = consumer.take_active_transfer().unwrap();
+        consumer.reset();
+        assert!(worker.is_stopped());
+        assert!(consumer.active_transfer_input().is_none());
+        consumer.process_server_output(b"**");
+        consumer.reset();
+        assert_eq!(
+            terminal_bytes(&consumer.process_server_output(&RZ_HEADER[2..])),
+            &RZ_HEADER[2..]
+        );
+        assert!(consumer.process_server_output(&RZ_HEADER[..8]).is_empty());
+        consumer.reset();
+        assert_eq!(
+            terminal_bytes(&consumer.process_server_output(&RZ_HEADER[8..])),
+            &RZ_HEADER[8..]
+        );
+        consumer.process_server_output(b"\x1b]title");
+        consumer.reset();
+        assert_eq!(
+            consumer.process_server_output(SZ_HEADER),
+            [started(ModemTransferDirection::Download)]
+        );
+    }
 
     #[test]
     fn zmodem_download_detection_swallows_protocol_bytes() {

@@ -62,6 +62,8 @@ mod stream_apply;
 mod stream_records;
 
 pub mod agents;
+#[path = "floating_approval.rs"]
+pub mod floating_approval;
 pub mod history;
 #[cfg(not(target_family = "wasm"))]
 pub mod local_command;
@@ -732,6 +734,10 @@ impl AiWorkspaceEntity {
         self.chat_ui.editing_message_focused = false;
     }
 
+    pub fn blur_conversation_rename(&mut self) {
+        self.chat_ui.renaming_conversation_focused = false;
+    }
+
     pub fn begin_conversation_rename(&mut self, conversation_id: String, title: String) {
         self.chat_ui.renaming_conversation_id = Some(conversation_id);
         self.chat_ui.renaming_conversation_draft = title;
@@ -741,7 +747,7 @@ impl AiWorkspaceEntity {
     pub fn clear_conversation_rename(&mut self) {
         self.chat_ui.renaming_conversation_id = None;
         self.chat_ui.renaming_conversation_draft.clear();
-        self.chat_ui.renaming_conversation_focused = false;
+        self.blur_conversation_rename();
     }
 
     pub fn pop_message_edit(&mut self) -> bool {

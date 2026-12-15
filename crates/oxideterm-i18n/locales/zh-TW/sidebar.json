@@ -117,10 +117,19 @@
     "host_connection": {
       "local_machine": "本機"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "監控與處理程序每 {{seconds}} 秒重新整理一次，點擊切換間隔。"
+      }
+    },
     "host_gpu": {
       "count_suffix": "個加速裝置",
-      "refresh_interval": "每 2 秒更新",
-      "sampling": "正在讀取 GPU / NPU 狀態...",
+      "sampling": {
+        "loading": "正在讀取 GPU / NPU 狀態...",
+        "interval": "{{seconds}} 秒",
+        "interval_tooltip": "GPU / NPU每 {{seconds}} 秒重新整理一次，點擊切換間隔。"
+      },
       "unavailable": "此主機未提供受支援的 GPU / NPU 監控工具。",
       "unsupported": "此作業系統暫不支援 GPU / NPU 監控。",
       "no_devices": "未發現受支援的 GPU / NPU 裝置。",

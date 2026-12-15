@@ -751,6 +751,36 @@ impl HelpPresentation<'_> {
         self.help_outline_button_with_disabled(label, icon, false, request, cx)
     }
 
+    fn help_primary_button(
+        &self,
+        label: String,
+        icon: &'static str,
+        request: HelpRequest,
+        _: &App,
+    ) -> AnyElement {
+        let action = self.action(request);
+        toolbar_button(
+            self.tokens,
+            label,
+            Some(render_icon(icon, 14.0, rgb(self.tokens.ui.accent_text))),
+            ToolbarButtonOptions {
+                button: ButtonOptions {
+                    variant: ButtonVariant::Default,
+                    size: ButtonSize::Sm,
+                    radius: ButtonRadius::Md,
+                    disabled: false,
+                },
+                icon_position: ToolbarButtonIconPosition::Leading,
+                ..ToolbarButtonOptions::default()
+            },
+        )
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            action(event, window, cx);
+            cx.stop_propagation();
+        })
+        .into_any_element()
+    }
+
     fn help_outline_button_with_disabled(
         &self,
         label: String,

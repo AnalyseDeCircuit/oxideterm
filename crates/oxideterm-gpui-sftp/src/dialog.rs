@@ -82,7 +82,7 @@ pub enum SftpDialogRequest {
     },
     Resolve(SftpConflictResolution),
     CancelConflicts,
-    InputPressed(MouseDownEvent),
+    InputPressed(SftpInput, MouseDownEvent),
     InputDragged(MouseMoveEvent),
 }
 
@@ -162,6 +162,8 @@ pub struct SftpDialogFrame {
     pub mono_font: SharedString,
     pub ui_font: SharedString,
     pub ime: SftpDialogIme,
+    pub bookmark_local_ime: SftpDialogIme,
+    pub bookmark_remote_ime: SftpDialogIme,
     pub has_background: bool,
     pub selectable: Selectable,
     pub dispatch: Dispatch,
@@ -187,7 +189,7 @@ impl SftpDialogView {
         cx: &mut App,
     ) -> AnyElement {
         source.update(cx, |state, _| {
-            state.ime_overrides.remove(&SftpInput::DialogValue);
+            state.ime_overrides.retain(|input, _| !input.is_dialog());
         });
         if let Some(view) = source.read(cx).feature_views.dialog.clone() {
             view.update(cx, |view, cx| view.configure(frame, cx));
@@ -299,9 +301,17 @@ impl SftpDialogView {
         view.into_any_element()
     }
 
+    fn dialog_ime_for(&self, input: SftpInput) -> &SftpDialogIme {
+        match input {
+            SftpInput::BookmarkLocalPath => &self.bookmark_local_ime,
+            SftpInput::BookmarkRemotePath => &self.bookmark_remote_ime,
+            _ => &self.ime,
+        }
+    }
+
     fn render_sftp_inline_text(
         &self,
-        _input: SftpInput,
+        input: SftpInput,
         _pane: Option<SftpPane>,
         value: &str,
         placeholder_key: &'static str,
@@ -309,9 +319,10 @@ impl SftpDialogView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let source = self.sftp_view();
-        if let Some(field) = self.ime.mount_field(
+        let frame_ime = self.dialog_ime_for(input);
+        if let Some(field) = frame_ime.mount_field(
             &source,
-            SftpInput::DialogValue,
+            input,
             None,
             value,
             self.i18n.t(placeholder_key),
@@ -322,10 +333,7 @@ impl SftpDialogView {
         }
         let (control, anchor_id, update) = {
             let state = source.read(cx);
-            let ime = state
-                .ime_overrides
-                .get(&SftpInput::DialogValue)
-                .unwrap_or(&self.ime);
+            let ime = state.ime_overrides.get(&input).unwrap_or(frame_ime);
             let control = text_input_with_viewport_and_content_align(
                 &self.tokens,
                 TextInputView {
@@ -359,11 +367,15 @@ impl SftpDialogView {
                 MouseButton::Left,
                 move |event: &MouseDownEvent, window, cx| {
                     source.update(cx, |state, cx| {
-                        if state.set_input_focus(Some(SftpInput::DialogValue), cx) {
+                        if state.set_input_focus(Some(input), cx) {
                             cx.notify();
                         }
                     });
-                    (press_dispatch)(SftpDialogRequest::InputPressed(event.clone()), window, cx);
+                    (press_dispatch)(
+                        SftpDialogRequest::InputPressed(input, event.clone()),
+                        window,
+                        cx,
+                    );
                     cx.stop_propagation();
                 },
             )

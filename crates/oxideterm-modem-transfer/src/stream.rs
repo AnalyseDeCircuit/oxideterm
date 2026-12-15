@@ -7,7 +7,27 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::error::ModemTransferError;
-use crate::io::ModemIo;
+use crate::io::{MemoryModemIo, ModemIo};
+
+/// ZMODEM completion may inspect bytes owned by the next terminal reader.
+pub trait ModemReceiveIo: ModemIo {
+    fn unread_bytes(&mut self, bytes: &[u8]);
+}
+
+impl ModemReceiveIo for MemoryModemIo {
+    fn unread_bytes(&mut self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        // The in-memory FIFO exposes append only. Preserve queued writes while
+        // moving the unread suffix behind the speculative bytes.
+        let mut input = bytes.to_vec();
+        while let Ok(byte) = self.read_byte(Duration::ZERO) {
+            input.push(byte);
+        }
+        self.push_input(&input);
+    }
+}
 
 pub type ModemWakeCallback = Arc<dyn Fn() + Send + Sync + 'static>;
 
@@ -70,6 +90,10 @@ impl ModemTransfer {
     }
 
     pub fn push_remote_output(&self, bytes: &[u8]) {
+        self.queue_remote_output(bytes, false);
+    }
+
+    fn queue_remote_output(&self, bytes: &[u8], prepend: bool) {
         if bytes.is_empty() {
             return;
         }
@@ -87,7 +111,13 @@ impl ModemTransfer {
             self.wake_host();
             return;
         }
-        state.remote_output.extend(bytes);
+        if prepend {
+            for &byte in bytes.iter().rev() {
+                state.remote_output.push_front(byte);
+            }
+        } else {
+            state.remote_output.extend(bytes);
+        }
         self.inner.available.notify_all();
     }
 
@@ -125,6 +155,14 @@ impl ModemTransfer {
     pub fn drain_remote_output(&self) -> Vec<u8> {
         let mut state = self.inner.state.lock().expect("modem transfer state");
         state.remote_output.drain(..).collect()
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.inner
+            .state
+            .lock()
+            .expect("modem transfer state")
+            .stopped
     }
 
     pub fn stop(&self) {
@@ -166,6 +204,12 @@ impl fmt::Debug for ModemTransfer {
         formatter
             .debug_struct("ModemTransfer")
             .finish_non_exhaustive()
+    }
+}
+
+impl ModemReceiveIo for ModemTransfer {
+    fn unread_bytes(&mut self, bytes: &[u8]) {
+        self.queue_remote_output(bytes, true);
     }
 }
 

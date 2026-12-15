@@ -544,11 +544,7 @@ impl WorkspaceApp {
                         app.clear_ime_selection();
                         app.focus_compact_terminal_command_sender(w, cx);
                     }
-                    SenderAction::BlurHostInput => {
-                        if app.blur_host_tools_input(cx) {
-                            cx.notify();
-                        }
-                    }
+                    SenderAction::BlurHostInput => app.prepare_command_sender_focus(cx),
                 });
             },
         )
@@ -671,7 +667,11 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.close_terminal_quick_commands_panel(cx);
-        self.close_terminal_command_overlays(cx);
+        self.dismiss_terminal_recording_menu();
+        self.dismiss_terminal_highlight_popover();
+        if self.terminal.read(cx).broadcast_group_editor().is_none() {
+            self.dismiss_terminal_broadcast_menu(cx);
+        }
         self.ime_marked_text = None;
         self.clear_ime_selection();
     }
@@ -690,9 +690,7 @@ impl WorkspaceApp {
             .find(|document| document.id == sender_id)
             .map(|document| document.editor);
         if let Some(editor) = editor {
-            if self.blur_host_tools_input(cx) {
-                cx.notify();
-            }
+            self.prepare_command_sender_focus(cx);
             let focus_handle = editor.read(cx).focus_handle(cx);
             window.focus(&focus_handle, cx);
         }
@@ -703,11 +701,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.blur_terminal_quick_commands_input(cx);
-        // Both inputs use the workspace FocusHandle, so GPUI cannot blur the sidebar for us.
-        if self.blur_host_tools_input(cx) {
-            cx.notify();
-        }
+        self.prepare_command_sender_focus(cx);
         self.terminal_command_sender.update(cx, |sender, cx| {
             sender.set_compact_focused(true, cx);
         });
@@ -722,7 +716,6 @@ impl WorkspaceApp {
     ) {
         let expanded = self.terminal_command_sender.read(cx).is_expanded();
         if expanded {
-            self.blur_terminal_quick_commands_input(cx);
             self.focus_terminal_command_sender_editor(sender_id, window, cx);
             return;
         }

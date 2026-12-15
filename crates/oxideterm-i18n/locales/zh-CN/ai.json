@@ -647,6 +647,15 @@
         "connect_first": "该主机尚未连接，请先连接或点击「在终端打开」。",
         "timed_out": "命令执行超时（30 秒）。"
       }
+    },
+    "floating_approval": {
+      "title": "AI 助手 · 等待确认",
+      "pill_count": "AI 等待确认 ({{count}})",
+      "inspect": "查看详情",
+      "inspect_and_confirm": "查看并确认",
+      "deny": "拒绝",
+      "allow_once": "允许一次",
+      "truncated_hint": "完整操作内容需在 AI 面板中查看后确认。"
     }
   }
 }

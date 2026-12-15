@@ -117,10 +117,19 @@
     "host_connection": {
       "local_machine": "This machine"
     },
+    "host_monitor": {
+      "sampling": {
+        "interval": "{{seconds}}s",
+        "interval_tooltip": "Monitor and Processes refresh interval: {{seconds}}s. Click to change."
+      }
+    },
     "host_gpu": {
       "count_suffix": "accelerators",
-      "refresh_interval": "Updates every 2 seconds",
-      "sampling": "Sampling GPU / NPU devices...",
+      "sampling": {
+        "loading": "Sampling GPU / NPU devices...",
+        "interval": "{{seconds}}s",
+        "interval_tooltip": "GPU / NPU refresh interval: {{seconds}}s. Click to change."
+      },
       "unavailable": "No supported GPU / NPU monitoring tool was found on this host.",
       "unsupported": "GPU / NPU monitoring is not supported on this operating system.",
       "no_devices": "No supported GPU / NPU devices were found.",

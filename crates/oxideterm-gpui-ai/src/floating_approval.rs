@@ -1,0 +1,644 @@
+use std::{collections::HashSet, rc::Rc};
+
+use gpui::{App, Context, Entity, Render, Window, div, prelude::*, px, rgb, svg};
+use oxideterm_gpui_ui::{
+    button::{
+        ButtonOptions, ButtonSize, ButtonVariant, IconButtonOptions, button_with, icon_button,
+    },
+    icons::LucideIcon,
+};
+use oxideterm_i18n::I18n;
+use oxideterm_theme::ThemeTokens;
+use serde_json::Value;
+
+use super::AiWorkspaceEntity;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FloatingApprovalItem {
+    pub generation: u64,
+    pub tool_call_id: String,
+    pub conversation_id: String,
+    pub conversation_title: String,
+    pub agent_run_id: Option<String>,
+    pub target_label: Option<String>,
+    pub tool_name: String,
+    pub preview_lines: Vec<String>,
+    /// Only boolean decisions with a complete, compact execution payload qualify.
+    pub can_approve_inline: bool,
+}
+
+type ApprovalKey = (u64, String);
+
+impl AiWorkspaceEntity {
+    fn approval_keys(&self) -> impl Iterator<Item = &ApprovalKey> {
+        self.pending_tool_approvals
+            .keys()
+            .chain(self.pending_acp_permission_choices.keys())
+            .chain(self.pending_tool_candidate_selections.keys())
+    }
+
+    pub fn pending_background_approvals(
+        &self,
+        ai_sidebar_visible: bool,
+    ) -> Vec<FloatingApprovalItem> {
+        let mut keys: Vec<_> = self.approval_keys().collect();
+        keys.sort_unstable();
+        keys.dedup();
+        keys.into_iter()
+            .filter_map(|key| self.background_approval(key, ai_sidebar_visible))
+            .collect()
+    }
+
+    fn background_approval(
+        &self,
+        key: &ApprovalKey,
+        ai_sidebar_visible: bool,
+    ) -> Option<FloatingApprovalItem> {
+        let (generation, id) = key;
+        let run = self.chat_stream_runs.get(generation)?;
+        let chat = self.conversation_state();
+        let agent_id = run.agent.as_ref().map(|agent| &agent.run_id);
+        if ai_sidebar_visible
+            && chat.active_conversation_id.as_ref() == Some(&run.conversation_id)
+            && agent_id.is_none_or(|id| self.agents.detail.as_ref() == Some(id))
+        {
+            return None;
+        }
+
+        let conversation = chat
+            .conversations
+            .iter()
+            .find(|c| c.id == run.conversation_id);
+        let record = agent_id.and_then(|id| self.agents.records.get(id));
+        let call = record
+            .into_iter()
+            .flat_map(|r| r.messages.iter().rev())
+            .chain(
+                conversation
+                    .into_iter()
+                    .flat_map(|c| c.messages.iter().rev()),
+            )
+            .filter(|message| message.id == run.assistant_id)
+            .flat_map(|message| message.tool_calls.iter().rev())
+            .find(|call| {
+                call["id"].as_str() == Some(id.as_str())
+                    && call["approvalGeneration"]
+                        .as_u64()
+                        .is_none_or(|g| g == *generation)
+            });
+        let field = |name: &str| {
+            let call = call?;
+            call.get(name).or_else(|| call.get("function")?.get(name))
+        };
+        let runtime = self.tool_approval_previews.get(key);
+        let arguments = runtime
+            .map(|preview| preview.as_str())
+            .or_else(|| field("arguments").and_then(Value::as_str));
+        let parsed = arguments.and_then(|text| serde_json::from_str::<Value>(text).ok());
+        let value = parsed
+            .as_ref()
+            .or_else(|| field("arguments").filter(|v| arguments.is_none() && !v.is_null()));
+        let target_label = value
+            .and_then(target)
+            .or_else(|| call.and_then(target))
+            .map(oxideterm_ai::sanitize_for_persistence)
+            .or_else(|| {
+                let labels = &record?.target_labels;
+                (!labels.is_empty()).then(|| {
+                    labels
+                        .iter()
+                        .map(|label| label.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+            });
+        let payload = match value {
+            Some(Value::Null) => String::new(),
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Object(fields)) if fields.is_empty() => String::new(),
+            Some(Value::Array(values)) if values.is_empty() => String::new(),
+            Some(value) => execution_payload(value),
+            None => arguments.unwrap_or_default().to_owned(),
+        };
+        let sanitized;
+        let payload = if runtime.is_some() {
+            payload.as_str()
+        } else {
+            sanitized = oxideterm_ai::sanitize_for_persistence(&payload);
+            &sanitized
+        };
+        let (preview_lines, complete) = compact_preview(payload);
+        // Persisted calls can omit the command or file contents even when a path remains.
+        let history_only = runtime.is_none() && field("approvalGeneration").is_some();
+        Some(FloatingApprovalItem {
+            generation: *generation,
+            tool_call_id: id.clone(),
+            conversation_id: run.conversation_id.clone(),
+            conversation_title: conversation.map(|c| c.title.clone()).unwrap_or_default(),
+            agent_run_id: agent_id.map(ToString::to_string),
+            target_label,
+            tool_name: field("name")
+                .and_then(Value::as_str)
+                .unwrap_or(id)
+                .to_owned(),
+            preview_lines,
+            can_approve_inline: complete
+                && !history_only
+                && self.pending_tool_approvals.contains_key(key)
+                && !self.pending_acp_permission_choices.contains_key(key)
+                && !self.pending_tool_candidate_selections.contains_key(key),
+        })
+    }
+}
+
+fn target(value: &Value) -> Option<&str> {
+    ["target_label", "targetLabel", "host", "hostname", "target"]
+        .into_iter()
+        .find_map(|key| value.get(key)?.as_str().filter(|s| !s.trim().is_empty()))
+}
+
+fn execution_payload(value: &Value) -> String {
+    for key in [
+        "command",
+        "path",
+        "remote_path",
+        "local_path",
+        "url",
+        "query",
+    ] {
+        if let Some(text) = value.get(key).and_then(Value::as_str) {
+            // Never silently omit additional inputs such as a destination or file contents.
+            let mut rest = value
+                .as_object()
+                .expect("named fields require an object")
+                .clone();
+            rest.remove(key);
+            if rest.is_empty() {
+                return text.to_owned();
+            }
+            return format!("{text}\n{}", Value::Object(rest));
+        }
+    }
+    value.to_string()
+}
+
+fn compact_preview(payload: &str) -> (Vec<String>, bool) {
+    let mut lines = Vec::new();
+    let mut remaining = 240;
+    let mut complete = payload.chars().take(241).count() <= remaining
+        && !payload.contains("[REDACTED")
+        && !payload.contains("[TRUNCATED]")
+        && !payload.trim_end().ends_with('…')
+        && !payload.trim_end().ends_with("...")
+        && !payload
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t');
+    for line in payload.lines().filter(|line| !line.trim().is_empty()) {
+        if lines.len() == 3 || remaining == 0 {
+            complete = false;
+            break;
+        }
+        let mut chars = line.chars();
+        let visible: String = chars.by_ref().take(remaining.min(120)).collect();
+        remaining -= visible.chars().count();
+        lines.push(visible);
+        if chars.next().is_some() {
+            complete = false;
+            break;
+        }
+    }
+    complete &= !lines.is_empty();
+    (lines, complete)
+}
+
+pub struct FloatingApprovalFrame {
+    pub ai_sidebar_visible: bool,
+    pub remote_desktop_fullscreen: bool,
+    pub right_offset: f32,
+    pub tokens: ThemeTokens,
+    pub i18n: I18n,
+}
+
+impl FloatingApprovalFrame {
+    fn visual_signature(&self) -> (bool, bool, u32, u32, u32, u32, oxideterm_i18n::Locale) {
+        (
+            self.ai_sidebar_visible,
+            self.remote_desktop_fullscreen,
+            self.right_offset.to_bits(),
+            self.tokens.ui.bg_elevated,
+            self.tokens.ui.accent,
+            self.tokens.ui.text,
+            self.i18n.locale(),
+        )
+    }
+}
+
+pub struct FloatingApprovalOverlay {
+    ai: Entity<AiWorkspaceEntity>,
+    collapsed: bool,
+    active_index: usize,
+    known_keys: HashSet<ApprovalKey>,
+    frame: FloatingApprovalFrame,
+    on_inspect: Rc<dyn Fn(String, Option<String>, &mut App)>,
+}
+
+impl FloatingApprovalOverlay {
+    pub fn new(
+        ai: Entity<AiWorkspaceEntity>,
+        frame: FloatingApprovalFrame,
+        on_inspect: Rc<dyn Fn(String, Option<String>, &mut App)>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&ai, |this, _, cx| {
+            this.sync_known_keys(cx);
+            cx.notify();
+        })
+        .detach();
+        let known_keys = ai.read(cx).approval_keys().cloned().collect();
+        Self {
+            ai,
+            collapsed: false,
+            active_index: 0,
+            known_keys,
+            frame,
+            on_inspect,
+        }
+    }
+
+    pub fn configure(&mut self, frame: FloatingApprovalFrame, cx: &mut Context<Self>) {
+        let changed = self.frame.visual_signature() != frame.visual_signature();
+        self.frame = frame;
+        if changed {
+            cx.notify();
+        }
+    }
+
+    fn sync_known_keys(&mut self, cx: &App) {
+        let ai = self.ai.read(cx);
+        let keys: HashSet<_> = ai.approval_keys().cloned().collect();
+        if self.collapsed && !keys.is_subset(&self.known_keys) {
+            if !self.frame.remote_desktop_fullscreen {
+                let items = ai.pending_background_approvals(self.frame.ai_sidebar_visible);
+                if let Some(index) = items.iter().position(|item| {
+                    !self
+                        .known_keys
+                        .contains(&(item.generation, item.tool_call_id.clone()))
+                }) {
+                    self.active_index = index;
+                    self.collapsed = false;
+                }
+            }
+        }
+        self.known_keys = keys;
+    }
+}
+
+impl Render for FloatingApprovalOverlay {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = &self.frame;
+        let remote_desktop_fullscreen = frame.remote_desktop_fullscreen;
+        let items = self
+            .ai
+            .read(cx)
+            .pending_background_approvals(frame.ai_sidebar_visible);
+        let count = items.len();
+        if count == 0 {
+            self.active_index = 0;
+            return div().into_any_element();
+        }
+        self.active_index = self.active_index.min(count - 1);
+        let item = &items[self.active_index];
+        let tokens = &frame.tokens;
+        let theme = tokens.ui;
+        let i18n = &frame.i18n;
+        let conversation = item.conversation_id.clone();
+        let agent = item.agent_run_id.clone();
+        let inspect = move |this: &Self, cx: &mut App| {
+            (this.on_inspect)(conversation.clone(), agent.clone(), cx);
+        };
+        let alert = svg()
+            .path(LucideIcon::ShieldAlert.path())
+            .size(px(16.0))
+            .flex_none()
+            .text_color(rgb(theme.accent));
+        let shell = div()
+            .absolute()
+            .bottom(px(20.0))
+            .right(px(20.0 + frame.right_offset))
+            .occlude()
+            .flex()
+            .bg(rgb(theme.bg_elevated))
+            .border_1()
+            .border_color(rgb(theme.border))
+            .shadow_lg()
+            .text_size(px(tokens.metrics.ui_text_sm))
+            .text_color(rgb(theme.text));
+        if self.collapsed || remote_desktop_fullscreen {
+            return shell
+                .id("ai-approval-pill")
+                .rounded_full()
+                .items_center()
+                .gap(px(6.0))
+                .px(px(12.0))
+                .py(px(7.0))
+                .cursor_pointer()
+                .hover(|style| style.border_color(rgb(theme.accent)))
+                .child(alert)
+                .child(
+                    i18n.t("ai.floating_approval.pill_count")
+                        .replace("{{count}}", &count.to_string()),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if remote_desktop_fullscreen {
+                        inspect(this, cx);
+                    } else {
+                        this.collapsed = false;
+                        cx.notify();
+                    }
+                }))
+                .into_any_element();
+        }
+
+        let icon = |name: LucideIcon| {
+            icon_button(
+                tokens,
+                svg()
+                    .path(name.path())
+                    .size(px(14.0))
+                    .text_color(rgb(theme.text_muted))
+                    .into_any_element(),
+                IconButtonOptions::compact(24.0),
+            )
+        };
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .child(alert)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(i18n.t("ai.floating_approval.title")),
+            )
+            .when(count > 1, |row| {
+                row.child(
+                    icon(LucideIcon::ChevronLeft)
+                        .id("ai-approval-prev")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.active_index = (this.active_index + count - 1) % count;
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(theme.text_muted))
+                        .child(format!("{} / {count}", self.active_index + 1)),
+                )
+                .child(
+                    icon(LucideIcon::ChevronRight)
+                        .id("ai-approval-next")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.active_index = (this.active_index + 1) % count;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                icon(LucideIcon::X)
+                    .id("ai-approval-collapse")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.collapsed = true;
+                        cx.notify();
+                    })),
+            );
+
+        let inspect_key = if item.can_approve_inline {
+            "ai.floating_approval.inspect"
+        } else {
+            "ai.floating_approval.inspect_and_confirm"
+        };
+        let action = |label: String, variant| {
+            button_with(
+                tokens,
+                label,
+                ButtonOptions {
+                    variant,
+                    size: ButtonSize::Sm,
+                    ..Default::default()
+                },
+            )
+            .px(px(8.0))
+            .hover(|style| style.border_color(rgb(theme.accent)))
+        };
+        let mut footer = div().flex().flex_wrap().items_center().gap(px(6.0)).child(
+            action(i18n.t(inspect_key), ButtonVariant::Ghost)
+                .id("ai-approval-inspect")
+                .on_click(cx.listener(move |this, _, _, cx| inspect(this, cx))),
+        );
+        if item.can_approve_inline {
+            footer = footer.child(div().flex_1());
+            for (approved, label, variant) in [
+                (
+                    false,
+                    i18n.t("ai.floating_approval.deny"),
+                    ButtonVariant::Outline,
+                ),
+                (
+                    true,
+                    i18n.t("ai.floating_approval.allow_once"),
+                    ButtonVariant::Default,
+                ),
+            ] {
+                let generation = item.generation;
+                let id = item.tool_call_id.clone();
+                footer = footer.child(
+                    action(label, variant)
+                        .id(gpui::SharedString::from(format!(
+                            "ai-approval-{generation}-{id}-{approved}"
+                        )))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.ai.update(cx, |state, cx| {
+                                state.resolve_tool_approval(generation, &id, approved);
+                                cx.notify();
+                            });
+                        })),
+                );
+            }
+        }
+
+        let badge = item
+            .target_label
+            .as_ref()
+            .unwrap_or(&item.conversation_title);
+        shell
+            .w(px(360.0))
+            .rounded(px(tokens.radii.lg))
+            .flex_col()
+            .p(px(12.0))
+            .gap(px(10.0))
+            .child(header)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .when(!badge.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .bg(rgb(theme.bg_panel))
+                                .rounded(px(tokens.radii.sm))
+                                .px(px(6.0))
+                                .py(px(2.0))
+                                .text_color(rgb(theme.text_muted))
+                                .child(badge.clone()),
+                        )
+                    })
+                    .child(
+                        div()
+                            .min_w_0()
+                            .whitespace_normal()
+                            .child(item.tool_name.clone()),
+                    ),
+            )
+            .when(!item.preview_lines.is_empty(), |card| {
+                card.child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .bg(rgb(theme.bg))
+                        .rounded(px(tokens.radii.md))
+                        .p(px(8.0))
+                        .font_family("monospace")
+                        .text_size(px(tokens.metrics.ui_text_xs))
+                        .child(item.preview_lines.join("\n")),
+                )
+            })
+            .when(
+                !item.can_approve_inline
+                    && self
+                        .ai
+                        .read(cx)
+                        .pending_tool_approvals
+                        .contains_key(&(item.generation, item.tool_call_id.clone())),
+                |card| {
+                    card.child(
+                        div()
+                            .text_color(rgb(theme.text_muted))
+                            .text_size(px(tokens.metrics.ui_text_xs))
+                            .child(i18n.t("ai.floating_approval.truncated_hint")),
+                    )
+                },
+            )
+            .child(footer)
+            .into_any_element()
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+    use oxideterm_ai::{AiChatRole, AiProviderKeyStore, agent_chat_message};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    #[gpui::test]
+    fn background_approvals_follow_visibility_and_live_decisions(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let entity =
+            cx.new(|cx| AiWorkspaceEntity::new(Arc::new(runtime), AiProviderKeyStore::new(), cx));
+        entity.update(cx, |ai, _| {
+            let chat = ai.conversation_state_mut();
+            chat.create_conversation("active".into(), Some("Deploy".into()), 0, None);
+            let mut message = agent_chat_message(AiChatRole::Assistant, String::new());
+            message.id = "reply".into();
+            message.tool_calls.push(json!({
+                "id": "call", "function": {"name": "shell", "arguments": "{}"}, "host": "dev"
+            }));
+            chat.add_message("active", message);
+            let generation = ai.begin_chat_stream("active".into(), "reply".into()).0;
+            let (tx, mut rx) = tokio::sync::oneshot::channel();
+            assert!(ai.register_tool_approval(generation, "call".into(), tx));
+            ai.update_tool_approval_preview(
+                generation,
+                "reply",
+                "call",
+                r#"{"command":"pwd"}"#,
+                "pending_user_approval",
+            );
+            assert!(ai.pending_background_approvals(true).is_empty());
+            let expected = FloatingApprovalItem {
+                generation,
+                tool_call_id: "call".into(),
+                conversation_id: "active".into(),
+                conversation_title: "Deploy".into(),
+                agent_run_id: None,
+                target_label: Some("dev".into()),
+                tool_name: "shell".into(),
+                preview_lines: vec!["pwd".into()],
+                can_approve_inline: true,
+            };
+            assert_eq!(ai.pending_background_approvals(false), [expected.clone()]);
+            ai.conversation_state_mut()
+                .create_conversation("other".into(), None, 1, None);
+            assert_eq!(ai.pending_background_approvals(true), [expected]);
+
+            for command in [
+                "a\nb\nc\nd".to_owned(),
+                "界".repeat(121),
+                vec!["x".repeat(80); 3].join("\n"),
+            ] {
+                ai.update_tool_approval_preview(
+                    generation,
+                    "reply",
+                    "call",
+                    &json!({"command": command}).to_string(),
+                    "pending_user_approval",
+                );
+                let item = &ai.pending_background_approvals(true)[0];
+                assert!(!item.can_approve_inline, "{command}");
+                assert!(item.preview_lines.len() <= 3);
+                assert!(
+                    item.preview_lines
+                        .iter()
+                        .all(|line| line.chars().count() <= 120)
+                );
+            }
+            assert!(ai.resolve_tool_approval(generation, "call", false));
+            assert_eq!(rx.try_recv(), Ok(false));
+            assert!(ai.pending_background_approvals(false).is_empty());
+
+            ai.register_tool_candidate_selection_decision(
+                generation,
+                "select".into(),
+                2,
+                Box::new(|_| {}),
+            );
+            ai.register_acp_permission_decision(generation, "acp".into(), Box::new(|_| {}));
+            for id in ["select", "acp"] {
+                ai.update_tool_approval_preview(
+                    generation,
+                    "reply",
+                    id,
+                    r#"{"command":"pwd"}"#,
+                    "pending_user_approval",
+                );
+            }
+            let items = ai.pending_background_approvals(true);
+            assert_eq!(
+                items
+                    .iter()
+                    .map(|item| (item.tool_call_id.as_str(), item.can_approve_inline))
+                    .collect::<Vec<_>>(),
+                [("acp", false), ("select", false)]
+            );
+        });
+    }
+}

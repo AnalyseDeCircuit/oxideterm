@@ -1033,6 +1033,17 @@ impl TerminalSessionBackend for SshPtyCore {
         )
     }
 
+    fn capture_logical_viewport(
+        &self,
+        request: crate::LogicalViewportRequest,
+    ) -> Option<crate::LogicalViewport> {
+        Some(crate::capture_logical_viewport_from_term(
+            &self.parser_state.display_term().lock(),
+            &self.parser_state.palette,
+            request,
+        ))
+    }
+
     fn snapshot_with_display_offset(
         &self,
         display_offset: usize,
@@ -1307,6 +1318,64 @@ mod ssh_output_protocol_tests {
                 .flush_buffered_modem_output(session.lifecycle.is_running());
             assert!(session.buffer_text().contains("AFTER"));
         }
+    }
+
+    #[test]
+    fn restart_transport_discards_stopped_modem_and_partial_detection() {
+        let mut session = session();
+        let header = encode_hex_header(ZFrameType::ZrqInit, position_header(0), true);
+        let parser = &mut session.parser_state;
+        parser.feed_transport_output(&header);
+        parser.interrupt_modem_transfer();
+        let stopped = parser.modem_consumer.active_transfer_input().unwrap();
+        assert!(!stopped.server_writes_drained());
+        parser.restart_transport(Some(TrzszTransferPolicy::default()));
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        parser.command_tx = Some(tx.into());
+        parser.flush_modem_server_writes();
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
+        parser.feed_transport_output(b"fresh shell\r\n");
+        assert!(session.buffer_text().contains("FRESH SHELL"));
+
+        let parser = &mut session.parser_state;
+        parser.feed_transport_output(&header[..5]);
+        parser.restart_transport(Some(TrzszTransferPolicy::default()));
+        parser.feed_transport_output(&header[5..]);
+        assert!(parser.modem_consumer.active_transfer_input().is_none());
+    }
+
+    #[test]
+    fn active_zmodem_owns_embedded_trzsz_magic_until_finish() {
+        let mut session = session();
+        let header = encode_hex_header(ZFrameType::ZrqInit, position_header(0), true);
+        session.parser_state.feed_transport_output(&header);
+        let transfer = session
+            .parser_state
+            .modem_consumer
+            .active_transfer_input()
+            .unwrap();
+        assert_eq!(transfer.drain_remote_output(), header);
+        let magic = b"::TRZSZ:TRANSFER:S:1.1.6:1234567890120\r\n";
+        session.parser_state.feed_transport_output(magic);
+        assert_eq!(transfer.drain_remote_output(), magic);
+        assert!(
+            !session
+                .take_events()
+                .iter()
+                .any(|event| matches!(event, TerminalEvent::TrzszTransferPrompt { .. }))
+        );
+
+        session.parser_state.feed_transport_output(magic);
+        session.finish_modem_transfer();
+        assert!(
+            session
+                .take_events()
+                .iter()
+                .any(|event| matches!(event, TerminalEvent::TrzszTransferPrompt { .. }))
+        );
     }
 
     #[test]

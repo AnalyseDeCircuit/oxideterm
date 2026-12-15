@@ -70,13 +70,16 @@ impl DesktopHost {
         &self,
         summaries: &[ConnectionPoolEntrySummary],
         messages: Option<&HostToolsMessages>,
+        connection_labels: &HashMap<String, String>,
     ) -> Vec<MonitorConnectionOption> {
         let mut connections = if !summaries.is_empty() {
-            summaries
+            let mut connections = summaries
                 .iter()
                 .filter(|summary| summary.is_displayed_in_pool())
                 .map(MonitorConnectionOption::from_pool_summary)
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            apply_connection_labels(&mut connections, connection_labels);
+            connections
         } else {
             let mut connections = self
                 .registry
@@ -84,6 +87,7 @@ impl DesktopHost {
                 .into_iter()
                 .map(MonitorConnectionOption::from_connection_info)
                 .collect::<Vec<_>>();
+            apply_connection_labels(&mut connections, connection_labels);
             connections.sort_by(|left, right| {
                 monitor_connection_label(left).cmp(&monitor_connection_label(right))
             });
