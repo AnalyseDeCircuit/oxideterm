@@ -207,7 +207,8 @@
     "cmd_open_rdp_preview": "Mở bản xem trước RDP",
     "cmd_open_vnc_preview": "Mở bản xem trước VNC",
     "cmd_privacy_mode": "Bật/tắt chế độ riêng tư",
-    "cmd_deploy_public_key": "Triển khai khóa công khai SSH lên máy chủ hiện tại"
+    "cmd_deploy_public_key": "Triển khai khóa công khai SSH lên máy chủ hiện tại",
+    "cmd_toggle_long_line_view": "Terminal: Bật/tắt chế độ dòng dài (không xuống dòng)"
   },
   "common": {
     "enabled": "Đã bật",

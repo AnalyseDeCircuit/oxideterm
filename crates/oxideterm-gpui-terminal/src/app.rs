@@ -61,6 +61,7 @@ mod image_animation;
 mod image_cache;
 mod ime;
 mod interactions;
+mod long_line_view;
 mod paste;
 mod render;
 mod scrollbar;
@@ -581,6 +582,7 @@ pub struct TerminalPane {
         Option<(oxideterm_terminal_triggers::TriggerMatched, Option<usize>)>,
     hovered_command_mark_id: Option<String>,
     command_folding: command_folding::CommandFolding,
+    long_line_view: long_line_view::LongLineViewState,
     command_reflow_pending: bool,
     selecting: bool,
     free_type_drag: Option<FreeTypeDragState>,
@@ -635,8 +637,7 @@ pub struct TerminalPane {
     scrollbar_motion: ScrollbarMotionState,
     scrollbar_hide_deadline: Option<Instant>,
     scrollbar_hide_task: Option<gpui::Task<()>>,
-    // Horizontal panning belongs to the visual timestamp overlay and never
-    // changes the backing PTY grid or remote window size.
+    // Horizontal panning never changes the backing PTY grid or remote window size.
     horizontal_scroll_offset_px: Pixels,
     horizontal_scrollbar_drag: Option<HorizontalScrollbarDrag>,
     tmux_separator_drag: Option<TmuxSeparatorDrag>,
@@ -1529,6 +1530,7 @@ impl TerminalPane {
             trigger_interaction_requested: None,
             hovered_command_mark_id: None,
             command_folding: command_folding::CommandFolding::default(),
+            long_line_view: Default::default(),
             command_reflow_pending: false,
             selecting: false,
             free_type_drag: None,
@@ -1806,6 +1808,12 @@ impl TerminalPane {
         selection: Option<oxideterm_terminal::TerminalSelectionRange>,
     ) -> TerminalSnapshot {
         self.snapshot_deferred_since = None;
+        if self.long_line_view_active()
+            && snapshot.display_offset == 0
+            && self.snapshot.display_offset != 0
+        {
+            self.long_line_view.anchor = oxideterm_terminal::LogicalViewportAnchor::FollowBottom;
+        }
         self.sync_selection_from_range(selection);
         let backend_reused_rows = snapshot.lines.iter().any(|row| row.line_id != 0);
         if let Some(cached) = &self.smooth_scroll_snapshot_cache {
@@ -1866,7 +1874,7 @@ impl TerminalPane {
 
     pub fn toggle_terminal_timestamps(&mut self, cx: &mut Context<Self>) {
         self.terminal_timestamps_enabled = !self.terminal_timestamps_enabled;
-        self.horizontal_scroll_offset_px = px(0.0);
+        self.set_horizontal_offset(px(0.0));
         self.horizontal_scrollbar_drag = None;
         // Timestamp visibility is paint-only. Do not restamp or resize here:
         // both would make old scrollback look like it was modified at toggle time.
@@ -5787,7 +5795,10 @@ impl TerminalPane {
     }
 
     fn terminal_horizontal_scroll_limit(&self) -> Pixels {
-        px(self.timestamp_gutter_width())
+        self.logical_viewport().map_or_else(
+            || px(self.timestamp_gutter_width()),
+            |view| self.long_line_limit(view),
+        )
     }
 
     fn command_mark_gutter_width(&self) -> f32 {
@@ -5811,7 +5822,7 @@ impl TerminalPane {
             x: self.preferences.padding_horizontal
                 + f32::from(cursor_bounds.origin.x)
                 + self.terminal_content_padding_x()
-                - f32::from(self.horizontal_scroll_offset_px),
+                - f32::from(self.pinned_horizontal_offset()),
             y: self.preferences.padding_vertical
                 + f32::from(cursor_bounds.origin.y)
                 + TERMINAL_CONTENT_PADDING,

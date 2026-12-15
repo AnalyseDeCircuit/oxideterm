@@ -268,7 +268,7 @@ impl WorkspaceApp {
                     self.sftp_view()
                         .read(cx)
                         .focused_input()
-                        .filter(|i| *i == SftpInput::DialogValue)
+                        .filter(|i| i.is_dialog())
                         .map(|i| Target::Sftp(surface, i))
                 }
                 _ => None,

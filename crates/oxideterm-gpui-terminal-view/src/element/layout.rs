@@ -70,8 +70,7 @@ pub fn terminal_horizontal_scrollbar_for_viewport(
     max_scroll: f32,
     scroll_offset: f32,
 ) -> Option<TerminalHorizontalScrollbar> {
-    // Only the timestamp overlay width is scrollable; the PTY grid remains
-    // fixed while this geometry exposes the otherwise clipped columns.
+    // The caller includes any pre-sliced output overflow in the visual extent.
     if viewport_width <= 0.0 || max_scroll <= 0.0 {
         return None;
     }

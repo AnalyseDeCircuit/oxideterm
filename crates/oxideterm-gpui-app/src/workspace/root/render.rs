@@ -1471,6 +1471,31 @@ impl WorkspaceApp {
             .when(self.mermaid_zoom.is_some(), |root| {
                 root.child(self.render_mermaid_zoom_modal(window, cx))
             })
+            .at(DesktopPortal::AiFloatingApproval as u16)
+            .child({
+                let remote_desktop_fullscreen = window.is_fullscreen()
+                    && self
+                        .active_content_tab(cx)
+                        .is_some_and(|tab| tab.kind == TabKind::RemoteDesktop);
+                let right_offset = if self.context_sidebar_visible() {
+                    self.context_sidebar_occupied_width()
+                } else {
+                    0.0
+                };
+                self.ai.floating_approval.update(cx, |overlay, cx| {
+                    overlay.configure(
+                        oxideterm_gpui_ai::floating_approval::FloatingApprovalFrame {
+                            ai_sidebar_visible: self.ai_sidebar_visible(),
+                            remote_desktop_fullscreen,
+                            right_offset,
+                            tokens: self.tokens,
+                            i18n: self.i18n.clone(),
+                        },
+                        cx,
+                    );
+                });
+                self.ai.floating_approval.clone()
+            })
             .children(overlay_layers)
             .when(self.app_lock.unlock_exiting, |root| {
                 root.child(self.render_app_lock_exit_overlay(window, cx))

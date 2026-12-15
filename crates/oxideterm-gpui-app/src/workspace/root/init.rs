@@ -714,6 +714,28 @@ impl WorkspaceApp {
             cx,
         );
         let inline_owner = cx.weak_entity();
+        let floating_approval_owner = inline_owner.clone();
+        let floating_approval = cx.new(|cx| {
+            use oxideterm_gpui_ai::floating_approval::{
+                FloatingApprovalFrame, FloatingApprovalOverlay,
+            };
+            FloatingApprovalOverlay::new(
+                ai_entity.clone(),
+                FloatingApprovalFrame {
+                    ai_sidebar_visible: false,
+                    remote_desktop_fullscreen: false,
+                    right_offset: 0.0,
+                    tokens,
+                    i18n: i18n.clone(),
+                },
+                Rc::new(move |conversation_id, agent_run_id, cx| {
+                    let _ = floating_approval_owner.update(cx, |workspace, cx| {
+                        workspace.inspect_ai_floating_approval(conversation_id, agent_run_id, cx);
+                    });
+                }),
+                cx,
+            )
+        });
         let inline_request_owner = inline_owner.clone();
         let inline_anchor_owner = inline_owner.clone();
         let inline_target = ime::WorkspaceImeTarget::AiInlinePrompt;
@@ -1098,6 +1120,7 @@ impl WorkspaceApp {
                 acp: acp_entity,
                 background: ai_background_tasks,
                 inline_panel,
+                floating_approval,
                 transcript,
                 model_picker,
                 authority: ai_runtime_context,
@@ -1875,6 +1898,7 @@ impl WorkspaceApp {
                 next_command: self.i18n.t("terminal.command_selection.next_command"),
                 clear_screen: self.i18n.t("terminal.command_selection.clear_screen"),
                 clear_screen_shortcut,
+                long_line_view: self.i18n.t("terminal.long_line_view.menu"),
             },
             modem_labels: TerminalModemLabels {
                 binary_transfer: self.i18n.t("terminal.modem.binary_transfer"),

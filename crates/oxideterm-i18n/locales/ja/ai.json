@@ -647,6 +647,15 @@
         "connect_first": "このホストは未接続です。先に接続するか「ターミナルで開く」を使用してください。",
         "timed_out": "コマンドがタイムアウトしました（30秒）。"
       }
+    },
+    "floating_approval": {
+      "title": "AI アシスタント · 承認待ち",
+      "pill_count": "AI 承認待ち ({{count}})",
+      "inspect": "詳細を表示",
+      "inspect_and_confirm": "確認して承認",
+      "deny": "拒否",
+      "allow_once": "1回許可",
+      "truncated_hint": "承認前に AI パネルで完全な内容を確認してください。"
     }
   }
 }

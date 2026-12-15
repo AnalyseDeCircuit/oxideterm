@@ -647,6 +647,15 @@
         "connect_first": "該主機尚未連線，請先連線或點擊「在終端機開啟」。",
         "timed_out": "命令執行逾時（30 秒）。"
       }
+    },
+    "floating_approval": {
+      "title": "AI 助手 · 等待確認",
+      "pill_count": "AI 等待確認 ({{count}})",
+      "inspect": "檢視詳情",
+      "inspect_and_confirm": "檢視並確認",
+      "deny": "拒絕",
+      "allow_once": "允許一次",
+      "truncated_hint": "完整操作內容須在 AI 面板中檢視後再確認。"
     }
   }
 }

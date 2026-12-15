@@ -564,12 +564,22 @@ impl AiWorkspaceEntity {
         conversation_id: &str,
         message_id: &str,
     ) -> Option<String> {
+        self.agent_attention_description_for_visibility(conversation_id, message_id, true)
+    }
+
+    pub fn agent_attention_description_for_visibility(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        ai_sidebar_visible: bool,
+    ) -> Option<String> {
         let record = self
             .agents
             .message_runs
             .get(message_id)
             .and_then(|id| self.agents.records.get(id));
-        if self.conversation_state().active_conversation_id.as_deref() == Some(conversation_id)
+        if ai_sidebar_visible
+            && self.conversation_state().active_conversation_id.as_deref() == Some(conversation_id)
             && record.is_none_or(|record| {
                 self.agents.detail.as_ref() == Some(&record.snapshot.run.run_id)
             })

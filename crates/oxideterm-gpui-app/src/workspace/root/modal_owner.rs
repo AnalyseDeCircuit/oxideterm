@@ -250,6 +250,7 @@ pub(super) enum DesktopPortal {
     Shortcuts,
     AppLockDialog,
     MermaidZoom,
+    AiFloatingApproval,
 }
 
 impl ActiveWindowModalOwner {

@@ -43,6 +43,31 @@ impl WorkspaceApp {
         });
     }
 
+    pub(in crate::workspace) fn inspect_ai_floating_approval(
+        &mut self,
+        conversation_id: String,
+        agent_run_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings_store.settings().sidebar_ui.zen_mode {
+            self.toggle_zen_mode(cx);
+        }
+        if !self.open_context_sidebar_panel(ContextSidebarPanel::Assistant, cx) {
+            return;
+        }
+        self.select_ai_conversation(conversation_id, cx);
+        if let Some(run_id) = agent_run_id
+            .as_deref()
+            .and_then(|id| oxideterm_ai::agent::AgentRunId::parse(id).ok())
+        {
+            self.ai.state.update(cx, |ai, cx| {
+                ai.open_agent_detail(run_id, cx);
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
     pub(in crate::workspace) fn begin_ai_conversation_rename(
         &mut self,
         id: String,

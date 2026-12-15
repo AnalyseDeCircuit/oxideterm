@@ -647,6 +647,15 @@
         "connect_first": "Dieser Host ist noch nicht verbunden. Zuerst verbinden oder Im Terminal öffnen wählen.",
         "timed_out": "Zeitüberschreitung nach 30 Sekunden."
       }
+    },
+    "floating_approval": {
+      "title": "KI-Assistent · Wartet auf Freigabe",
+      "pill_count": "KI-Freigabe ({{count}})",
+      "inspect": "Details",
+      "inspect_and_confirm": "Prüfen & bestätigen",
+      "deny": "Ablehnen",
+      "allow_once": "Einmal erlauben",
+      "truncated_hint": "Vollständige Details vor der Freigabe im KI-Panel prüfen."
     }
   }
 }

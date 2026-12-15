@@ -66,6 +66,88 @@ pub fn new_sftp_path_bookmark_id() -> String {
     oxideterm_local_files::new_file_manager_bookmark_id()
 }
 
+fn is_drive_path(path: &str) -> bool {
+    matches!(path.as_bytes(), [letter, b':', b'/' | b'\\', ..] if letter.is_ascii_alphabetic())
+}
+
+fn trimmed_bookmark_path(path: &str) -> &str {
+    let path = path.trim();
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    if trimmed.is_empty() && !path.is_empty() {
+        &path[..1]
+    } else if trimmed.len() == 2 && is_drive_path(path) {
+        &path[..3]
+    } else {
+        trimmed
+    }
+}
+
+pub fn normalize_sftp_bookmark_path(path: &str) -> String {
+    trimmed_bookmark_path(path).to_owned()
+}
+
+fn local_bookmark_key(path: &str) -> String {
+    let path = trimmed_bookmark_path(path);
+    if !is_drive_path(path) {
+        return path.to_owned();
+    }
+    let mut key = path.replace('\\', "/");
+    key[..1].make_ascii_uppercase();
+    key
+}
+
+pub fn find_duplicate_sftp_bookmark<'a>(
+    bookmarks: &'a [SftpPathBookmark],
+    remote_key: &str,
+    local_path: &str,
+    remote_path: &str,
+) -> Option<&'a SftpPathBookmark> {
+    let local = local_bookmark_key(local_path);
+    let remote = trimmed_bookmark_path(remote_path);
+    bookmarks.iter().find(|bookmark| {
+        bookmark.remote_key == remote_key
+            && trimmed_bookmark_path(&bookmark.remote_path) == remote
+            && local_bookmark_key(&bookmark.local_path) == local
+    })
+}
+
+fn bookmark_leaf(path: &str) -> Option<&str> {
+    trimmed_bookmark_path(path)
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|leaf| !matches!(*leaf, "" | "~"))
+}
+
+pub fn smart_sftp_bookmark_name(
+    bookmarks: &[SftpPathBookmark],
+    remote_key: &str,
+    local_path: &str,
+    remote_path: &str,
+    fallback_template: &str,
+) -> String {
+    let base = match (bookmark_leaf(local_path), bookmark_leaf(remote_path)) {
+        (Some(local), Some(remote)) if local != remote => format!("{local} ↔ {remote}"),
+        (Some(leaf), _) | (None, Some(leaf)) => leaf.to_owned(),
+        (None, None) => default_sftp_bookmark_name(bookmarks, remote_key, fallback_template),
+    };
+    let taken = |name: &str| {
+        bookmarks
+            .iter()
+            .any(|bookmark| bookmark.remote_key == remote_key && bookmark.name == name)
+    };
+    if !taken(&base) {
+        return base;
+    }
+    let mut index = 2;
+    loop {
+        let candidate = format!("{base} ({index})");
+        if !taken(&candidate) {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
 /// Pick the smallest unused `{{index}}` substitution within the same endpoint.
 pub fn default_sftp_bookmark_name(
     bookmarks: &[SftpPathBookmark],
@@ -121,6 +203,81 @@ mod tests {
             sync_browsing: false,
             created_at: 1,
         }
+    }
+
+    #[test]
+    fn bookmark_paths_keep_roots_and_strip_trailing_separators() {
+        for (path, expected) in [
+            (" / ", "/"),
+            ("~/", "~"),
+            (r"C:\", r"C:\"),
+            ("C://", "C:/"),
+            (" /var/www/html// ", "/var/www/html"),
+            (r"C:\Work\\", r"C:\Work"),
+        ] {
+            assert_eq!(normalize_sftp_bookmark_path(path), expected, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn smart_names_use_distinct_leaves_or_the_endpoint_default() {
+        let bookmarks = [bookmark("1", "Pair 1", "saved:a")];
+        for (local, remote, expected) in [
+            (
+                "~/Projects/OxideTerm",
+                "/opt/oxideterm",
+                "OxideTerm ↔ oxideterm",
+            ),
+            ("~/Projects/OxideTerm/", "/opt/OxideTerm", "OxideTerm"),
+            ("/", "/var/www/html/", "html"),
+            (r"C:\Work\dist\", "~", "dist"),
+            ("/", "/", "Pair 2"),
+            (r"C:\", " ", "Pair 2"),
+        ] {
+            assert_eq!(
+                smart_sftp_bookmark_name(&bookmarks, "saved:a", local, remote, "Pair {{index}}"),
+                expected,
+                "{local:?} and {remote:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn smart_name_suffixes_are_scoped_to_the_endpoint() {
+        let bookmarks = [
+            bookmark("1", "dist", "saved:a"),
+            bookmark("2", "dist (2)", "saved:a"),
+        ];
+        let name = |key: &str| {
+            smart_sftp_bookmark_name(&bookmarks, key, "/Users/a/dist", "/var/www/dist", "Pair")
+        };
+        assert_eq!(name("saved:a"), "dist (3)");
+        assert_eq!(name("saved:b"), "dist");
+    }
+
+    #[test]
+    fn duplicate_requires_both_paths_on_the_same_endpoint() {
+        let bookmarks = [
+            bookmark("one", "Work", "saved:a"),
+            SftpPathBookmark {
+                local_path: r"C:\Work\dist\".into(),
+                ..bookmark("two", "Build", "saved:a")
+            },
+        ];
+        let find = |key: &str, local: &str, remote: &str| {
+            find_duplicate_sftp_bookmark(&bookmarks, key, local, remote)
+        };
+        assert_eq!(
+            find("saved:a", " /local/one/", "/remote/one// "),
+            Some(&bookmarks[0])
+        );
+        assert_eq!(
+            find("saved:a", "c:/Work/dist", "/remote/two"),
+            Some(&bookmarks[1])
+        );
+        assert_eq!(find("saved:b", "/local/one", "/remote/one"), None);
+        assert_eq!(find("saved:a", "/local/one", "/remote/two"), None);
+        assert_eq!(find("saved:a", "C:/work/dist", "/remote/two"), None);
     }
 
     #[test]

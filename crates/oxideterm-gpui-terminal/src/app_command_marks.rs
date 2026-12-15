@@ -334,6 +334,12 @@ impl TerminalPane {
 
     fn scroll_to_absolute_line(&mut self, absolute_line: usize, cx: &mut Context<Self>) {
         let desired_row = (self.snapshot.rows / 3).max(1);
+        if self.long_line_view_active() {
+            let line = absolute_line as i32 - self.snapshot.scrollback_lines as i32;
+            self.seek_long_lines(Some(line), -(desired_row as i32));
+            cx.notify();
+            return;
+        }
         let target_offset = self
             .visible_scroll_history()
             .saturating_add(desired_row)

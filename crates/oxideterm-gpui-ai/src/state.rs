@@ -62,6 +62,8 @@ mod stream_apply;
 mod stream_records;
 
 pub mod agents;
+#[path = "floating_approval.rs"]
+pub mod floating_approval;
 pub mod history;
 #[cfg(not(target_family = "wasm"))]
 pub mod local_command;

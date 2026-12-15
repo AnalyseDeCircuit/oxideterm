@@ -345,6 +345,8 @@ pub struct SessionManagerState {
     pub sort_field: SessionSortField,
     pub sort_direction: SortDirection,
     pub search_query: String,
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) catalog_pinyin: RefCell<super::catalog_native::CatalogPinyin>,
     pub sidebar_search_open: bool,
     pub sidebar_sort_open: bool,
     pub selected_items: HashSet<SessionManagerSelectionTarget>,
@@ -513,6 +515,8 @@ impl Default for SessionManagerState {
                 ),
             ),
             main_grid_list_cache: RefCell::new(VirtualListSignatureCache::default()),
+            #[cfg(not(target_family = "wasm"))]
+            catalog_pinyin: RefCell::default(),
             main_list_state: tauri_virtual_list_state(
                 0,
                 ListAlignment::Top,

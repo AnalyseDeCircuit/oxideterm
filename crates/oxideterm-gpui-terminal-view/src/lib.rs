@@ -20,7 +20,7 @@ pub use annotations::{
 };
 pub use element::{
     TerminalCursorTrail, TerminalElement, TerminalElementLayout, TerminalLayoutCache,
-    terminal_visual_cursor_cell,
+    TerminalLongLineHorizontalScroll, TerminalScrollbar, terminal_visual_cursor_cell,
 };
 pub use host::{TerminalCanvasHost, TerminalElementInput};
 pub use metrics::TerminalMetrics;

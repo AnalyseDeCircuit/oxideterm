@@ -232,6 +232,18 @@ impl TerminalPane {
             return true;
         }
 
+        if self.long_line_view_active() && modifiers.platform && matches!(key, "home" | "end") {
+            self.apply_scroll_action(
+                if key == "home" {
+                    TerminalScrollAction::Top
+                } else {
+                    TerminalScrollAction::Bottom
+                },
+                cx,
+            );
+            return true;
+        }
+
         if key == "end" && modifiers.platform {
             self.pending_search_reveal = false;
             self.search_navigation_needs_viewport_anchor = true;
@@ -320,6 +332,15 @@ impl TerminalPane {
             Some(TerminalShortcut::LineDown) => Some(TerminalScrollAction::LineDown),
             Some(TerminalShortcut::Top) => Some(TerminalScrollAction::Top),
             Some(TerminalShortcut::Bottom) => Some(TerminalScrollAction::Bottom),
+            None if self.long_line_view_active() && modifiers == Modifiers::default() => {
+                match key {
+                    "pageup" => Some(TerminalScrollAction::PageUp),
+                    "pagedown" => Some(TerminalScrollAction::PageDown),
+                    "home" => Some(TerminalScrollAction::Top),
+                    "end" => Some(TerminalScrollAction::Bottom),
+                    _ => None,
+                }
+            }
             _ if legacy => oxideterm_terminal_scroll_action(&event.keystroke),
             _ => None,
         };
@@ -620,6 +641,13 @@ impl TerminalPane {
         }
 
         self.show_scrollbar(cx);
+        if self.long_line_view_active() {
+            if scroll_delta.rows != 0 {
+                self.move_logical_rows(scroll_delta.rows.saturating_neg());
+                cx.notify();
+            }
+            return;
+        }
         if scroll_delta.rows == 0 {
             let clamped_remainder = self.clamp_smooth_scroll_remainder_to_bounds();
             if scroll_delta.repaint || clamped_remainder {
@@ -715,7 +743,7 @@ impl TerminalPane {
         let next_offset =
             (self.horizontal_scroll_offset_px - requested_delta).clamp(px(0.0), max_scroll);
         if next_offset != self.horizontal_scroll_offset_px {
-            self.horizontal_scroll_offset_px = next_offset;
+            self.set_horizontal_offset(next_offset);
             cx.notify();
         }
         cx.stop_propagation();
@@ -791,7 +819,7 @@ impl TerminalPane {
                     self.scroll_input_remainder_px -=
                         px(rows as f32 * self.metrics.line_height_f32());
                 }
-                let smooth_scroll = self.settings.smooth_scroll;
+                let smooth_scroll = self.settings.smooth_scroll && !self.long_line_view_active();
                 if smooth_scroll && precise {
                     self.smooth_scroll_offset_px = self.scroll_input_remainder_px;
                 } else if !smooth_scroll {
@@ -1267,12 +1295,8 @@ impl TerminalPane {
         position: gpui::Point<Pixels>,
     ) -> TerminalPoint {
         let origin = self.content_origin();
-        let col = ((f32::from(position.x - origin.x) - self.terminal_content_padding_x()
-            + f32::from(self.horizontal_scroll_offset_px))
-            / self.metrics.cell_width_f32())
-        .floor()
-        .max(0.0) as usize;
-        let smooth_scroll_y_offset = if self.settings.smooth_scroll {
+        let smooth_scroll_y_offset = if self.settings.smooth_scroll && !self.long_line_view_active()
+        {
             f32::from(self.smooth_scroll_offset_px)
         } else {
             0.0
@@ -1281,8 +1305,24 @@ impl TerminalPane {
             f32::from(position.y - origin.y),
             smooth_scroll_y_offset,
             self.metrics.line_height_f32(),
-            self.snapshot.rows,
+            self.displayed_snapshot().rows.min(self.snapshot.rows),
         );
+        let offset = if self.logical_viewport().is_some()
+            && self
+                .displayed_snapshot()
+                .lines
+                .get(row)
+                .is_some_and(|line| line.active_input)
+        {
+            self.pinned_horizontal_offset()
+        } else {
+            self.output_slice_offset()
+        };
+        let col = ((f32::from(position.x - origin.x) - self.terminal_content_padding_x()
+            + f32::from(offset))
+            / self.metrics.cell_width_f32())
+        .floor()
+        .max(0.0) as usize;
         let logical_col = self
             .displayed_snapshot()
             .lines
@@ -1294,7 +1334,11 @@ impl TerminalPane {
 
         TerminalPoint {
             row,
-            col: logical_col.min(self.snapshot.cols.saturating_sub(1)),
+            col: logical_col.min(if self.logical_viewport().is_some() {
+                self.snapshot.cols + 1
+            } else {
+                self.snapshot.cols.saturating_sub(1)
+            }),
         }
     }
 
@@ -1404,27 +1448,30 @@ impl TerminalPane {
     }
 
     fn scrollbar_geometry(&self) -> Option<ScrollbarGeometry> {
-        terminal_scrollbar_for_viewport_display_offset(
-            self.displayed_snapshot(),
-            &self.metrics,
-            self.snapshot.rows,
-            self.smooth_scroll_display_offset(),
-        )
-        .map(|scrollbar| {
-            let origin = self.content_origin();
-            let viewport_width = self
-                .bounds
-                .map(|bounds| bounds.size.width)
-                .unwrap_or_else(|| px(0.0));
-            let x = terminal_scrollbar_x_for_viewport(viewport_width);
-            ScrollbarGeometry {
-                x: origin.x + x,
-                y: origin.y + px(TERMINAL_CONTENT_PADDING),
-                top: px(scrollbar.top),
-                height: px(scrollbar.height),
-                track_height: px(self.snapshot.rows as f32 * self.metrics.line_height_f32()),
-            }
-        })
+        self.long_line_scrollbar()
+            .or_else(|| {
+                terminal_scrollbar_for_viewport_display_offset(
+                    self.displayed_snapshot(),
+                    &self.metrics,
+                    self.snapshot.rows,
+                    self.smooth_scroll_display_offset(),
+                )
+            })
+            .map(|scrollbar| {
+                let origin = self.content_origin();
+                let viewport_width = self
+                    .bounds
+                    .map(|bounds| bounds.size.width)
+                    .unwrap_or_else(|| px(0.0));
+                let x = terminal_scrollbar_x_for_viewport(viewport_width);
+                ScrollbarGeometry {
+                    x: origin.x + x,
+                    y: origin.y + px(TERMINAL_CONTENT_PADDING),
+                    top: px(scrollbar.top),
+                    height: px(scrollbar.height),
+                    track_height: px(self.snapshot.rows as f32 * self.metrics.line_height_f32()),
+                }
+            })
     }
 
     fn horizontal_scrollbar_geometry(&self) -> Option<HorizontalScrollbarGeometry> {
@@ -1460,7 +1507,7 @@ impl TerminalPane {
         let thumb_left = (position.x - geometry.x - thumb_offset_x).clamp(px(0.0), thumb_travel);
         let next_offset = thumb_left / thumb_travel * geometry.max_scroll;
         if next_offset != self.horizontal_scroll_offset_px {
-            self.horizontal_scroll_offset_px = next_offset;
+            self.set_horizontal_offset(next_offset);
             cx.notify();
         }
     }
@@ -1481,6 +1528,10 @@ impl TerminalPane {
         let available = (geometry.track_height - geometry.height).max(px(1.0));
         let y = (position.y - geometry.y - thumb_offset_y).clamp(px(0.0), available);
         let scroll_fraction = y / available;
+        if self.drag_long_lines(scroll_fraction) {
+            cx.notify();
+            return;
+        }
         let history = self.visible_scroll_history();
         let offset = ((1.0 - scroll_fraction) * history as f32).round() as usize;
         let offset = self.physical_scroll_offset(offset);
@@ -1624,6 +1675,20 @@ impl TerminalPane {
             return;
         }
 
+        if let Some(view) = self.logical_viewport() {
+            let previous = view.physical_top_line;
+            self.pending_search_reveal = false;
+            self.search_navigation_needs_viewport_anchor = true;
+            self.move_logical_rows(-delta_rows);
+            if self
+                .logical_viewport()
+                .is_some_and(|v| v.physical_top_line != previous)
+            {
+                self.update_selection(position, cx);
+                self.schedule_selection_autoscroll(cx);
+            }
+            return;
+        }
         let current_offset = self.visible_scroll_offset();
         let target_offset = if delta_rows > 0 {
             current_offset.saturating_add(delta_rows as usize)
@@ -1663,6 +1728,22 @@ impl TerminalPane {
         self.show_scrollbar(cx);
         self.pending_search_reveal = false;
         self.search_navigation_needs_viewport_anchor = true;
+        if self.long_line_view_active() {
+            self.clear_smooth_scroll_remainder();
+            let page = self.snapshot.rows.saturating_sub(1).max(1) as i32;
+            match action {
+                TerminalScrollAction::PageUp => self.move_logical_rows(-page),
+                TerminalScrollAction::PageDown => self.move_logical_rows(page),
+                TerminalScrollAction::LineUp => self.move_logical_rows(-1),
+                TerminalScrollAction::LineDown => self.move_logical_rows(1),
+                TerminalScrollAction::Top => {
+                    self.seek_long_lines(Some(-(self.snapshot.scrollback_lines as i32)), 0)
+                }
+                TerminalScrollAction::Bottom => self.seek_long_lines(None, 0),
+            }
+            cx.notify();
+            return;
+        }
         let folded_offset = self.folding_active().then(|| {
             let current = self.visible_scroll_offset();
             let page = self.snapshot.rows.saturating_sub(1).max(1);
@@ -1731,8 +1812,10 @@ impl TerminalPane {
     pub(super) fn nearest_search_match(&self, matches: &[TerminalSearchMatch]) -> Option<usize> {
         let origin = self.snapshot.scrollback_lines as i64;
         let top = self.displayed_absolute_line(0) as i64 - origin;
-        let bottom =
-            self.displayed_absolute_line(self.snapshot.rows.saturating_sub(1)) as i64 - origin;
+        let bottom = self.logical_viewport().map_or_else(
+            || self.displayed_absolute_line(self.snapshot.rows.saturating_sub(1)) as i64 - origin,
+            |view| i64::from(view.physical_bottom_line),
+        );
         matches
             .iter()
             .enumerate()
@@ -1766,6 +1849,11 @@ impl TerminalPane {
         // Refresh its history origin before translating relative result lines.
         let snapshot = self.terminal.lock().snapshot();
         self.snapshot = self.stamp_snapshot(snapshot);
+        if self.long_line_view_active() {
+            self.reveal_long_line_match(search_match);
+            cx.notify();
+            return;
+        }
         self.expand_folds_for_search(search_match);
         let line =
             (self.snapshot.scrollback_lines as i64 + i64::from(search_match.line)).max(0) as usize;
@@ -1814,6 +1902,7 @@ impl TerminalPane {
         {
             let thumb_offset_y = event.position.y - geometry.y - geometry.top;
             self.scrollbar_drag = Some(ScrollbarDrag { thumb_offset_y });
+            self.begin_long_line_drag();
             self.set_scrollbar_position(event.position, thumb_offset_y, cx);
             return;
         }
@@ -2203,6 +2292,10 @@ impl TerminalPane {
         }
 
         if self.scrollbar_drag.take().is_some() {
+            self.end_long_line_drag();
+            if self.long_line_view_active() {
+                cx.notify();
+            }
             let hovered = self
                 .scrollbar_geometry()
                 .is_some_and(|geometry| geometry.contains_thumb(event.position));
