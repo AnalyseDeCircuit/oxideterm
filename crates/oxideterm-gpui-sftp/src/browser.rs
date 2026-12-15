@@ -114,6 +114,7 @@ pub struct SftpBrowserFrame {
     #[cfg(target_family = "wasm")]
     pub device_folder_picker: bool,
     pub sidebar: bool,
+    pub scrollbar_right_inset: f32,
     pub sidebar_target: Option<NodeId>,
     pub sidebar_open: Option<NodeId>,
     pub active_sftp_tab: bool,
@@ -628,6 +629,7 @@ impl SftpBrowserView {
         let frame = SftpFileListFrame {
             pane,
             tree_enabled: self.tree_enabled,
+            scrollbar_right_inset: self.scrollbar_right_inset,
             tokens: self.tokens,
             i18n: self.i18n.clone(),
             focus: self.focus_handle.clone(),
@@ -990,6 +992,7 @@ mod tests {
     fn browser_frame(bookmarks: Entity<SftpBookmarks>, cx: &mut gpui::App) -> SftpBrowserFrame {
         SftpBrowserFrame {
             sidebar: false,
+            scrollbar_right_inset: 0.0,
             sidebar_target: None,
             sidebar_open: None,
             active_sftp_tab: true,

@@ -96,6 +96,11 @@ impl WorkspaceApp {
                     panel_background: app
                         .context_sidebar_content_background(app.tokens.ui.shell_bg()),
                     divider: app.workspace_chrome_divider(),
+                    scrollbar_right_inset: if settings.sidebar_ui.swap_sidebars {
+                        oxideterm_gpui_ui::separator::SIDEBAR_RESIZE_HOTZONE_WIDTH
+                    } else {
+                        0.0
+                    },
                     window_background: app.window_background_preferences().is_some(),
                     thinking_style: settings.ai.thinking_style,
                     thinking_default_expanded: settings.ai.thinking_default_expanded,

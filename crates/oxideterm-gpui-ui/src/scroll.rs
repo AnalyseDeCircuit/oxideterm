@@ -227,6 +227,7 @@ pub struct Scrollable<E: InteractiveElement + Styled + ParentElement + Element> 
     id: ElementId,
     element: E,
     axis: ScrollbarAxis,
+    vertical_right_inset: f32,
 }
 
 impl<E> Scrollable<E>
@@ -239,7 +240,15 @@ where
             id: ElementId::CodeLocation(*Location::caller()),
             element,
             axis,
+            vertical_right_inset: 0.0,
         }
+    }
+
+    /// Offsets the vertical scrollbar inward from the right edge so it stays
+    /// outside an overlaid right-edge resize hotzone.
+    pub fn vertical_scrollbar_right_inset(mut self, inset: f32) -> Self {
+        self.vertical_right_inset = inset.max(0.0);
+        self
     }
 }
 
@@ -325,7 +334,8 @@ where
         .child(
             Scrollbar::new(&scroll_handle)
                 .id("scrollbar")
-                .axis(self.axis),
+                .axis(self.axis)
+                .right_inset(self.vertical_right_inset),
         )
     }
 }
@@ -343,6 +353,7 @@ pub struct Scrollbar {
     id: ElementId,
     scroll_handle: ScrollbarHandle,
     axis: ScrollbarAxis,
+    right_inset: f32,
 }
 
 impl Scrollbar {
@@ -352,6 +363,7 @@ impl Scrollbar {
             id: "scrollbar".into(),
             scroll_handle: ScrollbarHandle::Scroll(scroll_handle.clone()),
             axis: ScrollbarAxis::Vertical,
+            right_inset: 0.0,
         }
     }
 
@@ -361,6 +373,7 @@ impl Scrollbar {
             id: "list-scrollbar".into(),
             scroll_handle: ScrollbarHandle::List(state.clone()),
             axis: ScrollbarAxis::Vertical,
+            right_inset: 0.0,
         }
     }
 
@@ -374,6 +387,13 @@ impl Scrollbar {
         self
     }
 
+    /// Offsets a vertical scrollbar away from the container's right edge so it
+    /// does not fall beneath an overlaid right-edge resize hotzone.
+    pub fn right_inset(mut self, inset: f32) -> Self {
+        self.right_inset = inset.max(0.0);
+        self
+    }
+
     pub fn on_vertical_scroll(mut self, callback: impl Fn() + 'static) -> Self {
         self.on_scroll = Some(Rc::new(callback));
         self
@@ -383,9 +403,13 @@ impl Scrollbar {
 impl RenderOnce for Scrollbar {
     fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         match self.axis {
-            ScrollbarAxis::Vertical => {
-                render_vertical_scrollbar(self.id, &self.scroll_handle, self.on_scroll, window)
-            }
+            ScrollbarAxis::Vertical => render_vertical_scrollbar(
+                self.id,
+                &self.scroll_handle,
+                self.right_inset,
+                self.on_scroll,
+                window,
+            ),
             ScrollbarAxis::Horizontal => {
                 render_horizontal_scrollbar(self.id, &self.scroll_handle, window)
             }
@@ -399,6 +423,7 @@ impl RenderOnce for Scrollbar {
                 .child(render_vertical_scrollbar(
                     "vertical-scrollbar",
                     &self.scroll_handle,
+                    self.right_inset,
                     self.on_scroll,
                     window,
                 ))
@@ -415,6 +440,7 @@ impl RenderOnce for Scrollbar {
 fn render_vertical_scrollbar(
     id: impl Into<ElementId>,
     scroll_handle: &ScrollbarHandle,
+    right_inset: f32,
     on_scroll: Option<Rc<dyn Fn()>>,
     window: &mut Window,
 ) -> AnyElement {
@@ -440,7 +466,7 @@ fn render_vertical_scrollbar(
         .id(id)
         .absolute()
         .top_0()
-        .right_0()
+        .right(px(right_inset))
         .bottom_0()
         .w(px(SCROLLBAR_LAYER_WIDTH))
         .child(
@@ -812,5 +838,125 @@ mod tests {
             "horizontal wheel must scroll bidirectional container horizontally"
         );
         assert_eq!(after_horizontal.top(), after_vertical.top());
+    }
+
+    struct LeftSidebarWithHotzone {
+        scroll: ScrollHandle,
+        right_inset: f32,
+        resize_hits: Rc<Cell<usize>>,
+    }
+
+    impl Render for LeftSidebarWithHotzone {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let resize_hits = self.resize_hits.clone();
+            div()
+                .relative()
+                .w(px(240.0))
+                .h(px(200.0))
+                .child(
+                    div()
+                        .id("left-sidebar-scroll-body")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .child(div().w_full().h(px(800.0))),
+                )
+                .child(
+                    Scrollbar::new(&self.scroll)
+                        .id("left-sidebar-vertical-scrollbar")
+                        .right_inset(self.right_inset),
+                )
+                .child(
+                    crate::separator::sidebar_resize_hotzone_chrome(
+                        "left-sidebar-hotzone-test",
+                        gpui::rgb(0x445566),
+                        true,
+                    )
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        move |_, window, cx| {
+                            resize_hits.set(resize_hits.get() + 1);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        },
+                    ),
+                )
+        }
+    }
+
+    #[gpui::test]
+    fn vertical_scrollbar_right_inset_clears_overlaid_left_sidebar_resize_hotzone(
+        cx: &mut TestAppContext,
+    ) {
+        let scroll = ScrollHandle::new();
+        let resize_hits = Rc::new(Cell::new(0));
+        let (view, cx) = cx.add_window_view(|_, _| LeftSidebarWithHotzone {
+            scroll: scroll.clone(),
+            right_inset: crate::separator::SIDEBAR_RESIZE_HOTZONE_WIDTH,
+            resize_hits: resize_hits.clone(),
+        });
+        cx.simulate_resize(size(px(240.0), px(200.0)));
+        for _ in 0..2 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+
+        // With a 9px right-edge resize hotzone on a 240px left panel, the thumb
+        // sits inside [224, 229] while the resize hotzone owns [231, 240].
+        let thumb = point(px(226.0), px(18.0));
+        let drag_end = point(thumb.x, px(120.0));
+        cx.simulate_mouse_down(thumb, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            thumb + point(px(0.0), px(12.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_move(drag_end, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(drag_end, MouseButton::Left, Modifiers::default());
+        assert_eq!(
+            resize_hits.get(),
+            0,
+            "dragging the inset vertical scrollbar must not hit the sidebar resize hotzone"
+        );
+        assert!(
+            scroll.offset().y < px(-100.0),
+            "dragging the inset vertical scrollbar must scroll the panel"
+        );
+
+        let scrolled_offset = scroll.offset().y;
+        let hotzone = point(px(236.0), px(40.0));
+        cx.simulate_mouse_down(hotzone, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_up(hotzone, MouseButton::Left, Modifiers::default());
+        assert_eq!(
+            resize_hits.get(),
+            1,
+            "the right-edge resize hotzone must remain interactive beside the inset scrollbar"
+        );
+        assert_eq!(scroll.offset().y, scrolled_offset);
+
+        // Regression contrast: without the inset, the default thumb at x=235 is
+        // occluded by the 9px hotzone and hits resize instead of scrolling.
+        scroll.set_offset(point(px(0.0), px(0.0)));
+        view.update(cx, |view, cx| {
+            view.right_inset = 0.0;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let default_thumb = point(px(235.0), px(18.0));
+        cx.simulate_mouse_down(default_thumb, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            point(default_thumb.x, px(120.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_up(
+            point(default_thumb.x, px(120.0)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        assert_eq!(resize_hits.get(), 2);
+        assert_eq!(scroll.offset().y, px(0.0));
     }
 }

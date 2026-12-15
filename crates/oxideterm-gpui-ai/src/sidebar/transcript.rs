@@ -215,6 +215,7 @@ pub struct AiTranscriptFrame {
     pub mono_font: SharedString,
     pub panel_background: Rgba,
     pub divider: Rgba,
+    pub scrollbar_right_inset: f32,
     pub window_background: bool,
     pub thinking_style: AiThinkingStyle,
     pub thinking_default_expanded: bool,

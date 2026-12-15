@@ -107,6 +107,9 @@ impl WorkspaceApp {
         let ui = &mut self.settings_store.settings_mut().sidebar_ui;
         ui.swap_sidebars = !ui.swap_sidebars;
         self.persist_sidebar_settings_store(cx);
+        // Refresh the AI sidebar immediately so its scrollbar inset follows the
+        // new rail side without waiting for an unrelated AI state update.
+        App::notify(cx, self.ai.transcript.entity_id());
         cx.notify();
     }
 

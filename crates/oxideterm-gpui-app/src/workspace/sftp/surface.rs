@@ -196,6 +196,13 @@ impl WorkspaceApp {
             .map(|remote| self.sftp_bookmark_key_for_remote(remote));
         let frame = SftpBrowserFrame {
             sidebar,
+            scrollbar_right_inset: if sidebar
+                && !self.settings_store.settings().sidebar_ui.swap_sidebars
+            {
+                oxideterm_gpui_ui::separator::SIDEBAR_RESIZE_HOTZONE_WIDTH
+            } else {
+                0.0
+            },
             sidebar_target: target,
             sidebar_open: self.embedded_sftp_node_id.clone(),
             active_sftp_tab: self

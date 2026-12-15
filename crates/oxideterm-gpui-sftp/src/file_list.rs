@@ -67,6 +67,7 @@ pub struct SftpFileListData<'a> {
 pub struct SftpFileListFrame {
     pub pane: SftpPane,
     pub tree_enabled: bool,
+    pub scrollbar_right_inset: f32,
     pub tokens: ThemeTokens,
     pub i18n: I18n,
     pub focus: FocusHandle,
@@ -354,7 +355,11 @@ impl SftpFileListView {
                     .collect::<Vec<_>>()
             },
         ))
-        .child(Scrollbar::new(&scrollbar_handle).id("sftp-tree-vertical-scrollbar"))
+        .child(
+            Scrollbar::new(&scrollbar_handle)
+                .id("sftp-tree-vertical-scrollbar")
+                .right_inset(self.frame.scrollbar_right_inset),
+        )
         .into_any_element()
     }
 }
@@ -657,7 +662,8 @@ impl Render for SftpFileListView {
         ))
         .child(
             Scrollbar::new(&scrollbar_handle)
-                .id(("sftp-file-list-vertical-scrollbar", pane as usize)),
+                .id(("sftp-file-list-vertical-scrollbar", pane as usize))
+                .right_inset(self.frame.scrollbar_right_inset),
         )
         .into_any_element()
     }

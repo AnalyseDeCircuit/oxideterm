@@ -236,8 +236,9 @@ impl AiAssistantSidebarView {
         let entity = cx.entity();
         let state = self.state.read(cx).chat_ui().message_list_state.clone();
         let viewport = self.ai_chat_list_viewport_snapshot(cx);
-        let scrollbar =
-            oxideterm_gpui_ui::scroll::Scrollbar::for_list(&state).id("ai-chat-scrollbar");
+        let scrollbar = oxideterm_gpui_ui::scroll::Scrollbar::for_list(&state)
+            .id("ai-chat-scrollbar")
+            .right_inset(self.frame().scrollbar_right_inset);
         let list = tauri_virtual_list(state.clone(), virtual_spec, move |index, _window, cx| {
             let Some(item) = items.get(index).cloned() else {
                 return div().into_any_element();

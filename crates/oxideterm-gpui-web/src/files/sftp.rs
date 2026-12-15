@@ -1085,6 +1085,7 @@ impl Render for Browser {
         let frame = SftpBrowserFrame {
             device_folder_picker: self.primary_title.is_none() && super::can_pick_directory(),
             sidebar: self.sidebar.is_some(),
+            scrollbar_right_inset: 0.0,
             sidebar_target: self
                 .sidebar
                 .filter(|s| s.has_target)

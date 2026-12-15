@@ -297,6 +297,7 @@ impl Assistant {
                             mono_font: "Lilex".into(),
                             panel_background: rgb(t.ui.bg_panel),
                             divider: rgb(t.ui.border),
+                            scrollbar_right_inset: 0.0,
                             window_background: false,
                             thinking_style: Default::default(),
                             thinking_default_expanded: false,

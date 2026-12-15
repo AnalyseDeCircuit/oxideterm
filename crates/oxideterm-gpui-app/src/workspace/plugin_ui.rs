@@ -636,6 +636,11 @@ impl WorkspaceApp {
             return self.render_plugin_sidebar_placeholder();
         };
 
+        let scrollbar_right_inset = if self.settings_store.settings().sidebar_ui.swap_sidebars {
+            0.0
+        } else {
+            oxideterm_gpui_ui::separator::SIDEBAR_RESIZE_HOTZONE_WIDTH
+        };
         // Tauri renders exactly the selected plugin panel component under
         // `sidebarActiveSection === "plugin:<pluginId>:<panelId>"`. Do not add
         // a native panel header here; the plugin-provided schema owns its body.
@@ -644,6 +649,7 @@ impl WorkspaceApp {
             .min_h_0()
             .w_full()
             .overflow_y_scrollbar()
+            .vertical_scrollbar_right_inset(scrollbar_right_inset)
             .on_scroll(cx.listener(|this, _event, _window, cx| {
                 this.close_native_plugin_select(cx);
             }))
