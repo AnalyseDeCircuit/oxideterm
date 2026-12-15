@@ -1206,6 +1206,14 @@ impl TerminalSessionBackend for SshPtySession {
         self.shared.core.lock().scroll_to_display_offset(offset)
     }
 
+    fn retained_grid_bounds(&self) -> TerminalRetainedBounds {
+        self.shared.core.lock().retained_grid_bounds()
+    }
+
+    fn extract_grid_text(&self, request: GridTextExtractRequest) -> GridTextExtractResult {
+        self.shared.core.lock().extract_grid_text(request)
+    }
+
     fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch> {
         self.shared.core.lock().search_matches(query)
     }

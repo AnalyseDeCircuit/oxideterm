@@ -1059,6 +1059,14 @@ impl LocalPtySession {
         }
     }
 
+    pub fn retained_grid_bounds(&self) -> TerminalRetainedBounds {
+        retained_grid_bounds_from_term(&self.display_term().lock())
+    }
+
+    pub fn extract_grid_text(&self, request: GridTextExtractRequest) -> GridTextExtractResult {
+        extract_grid_text_from_term(&self.display_term().lock(), request)
+    }
+
     pub fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch> {
         let term = self.display_term();
         let term = term.lock();

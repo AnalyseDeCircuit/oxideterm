@@ -83,6 +83,10 @@ pub use oxideterm_terminal_emulator::{
     TerminalLogicalMember, TerminalRow, TerminalSearchMatch, TerminalSearchRange, TerminalSnapshot,
     TerminalStyleOrigin, TerminalUnderlineStyle,
 };
+pub use oxideterm_terminal_emulator::{
+    GridTextExtractMode, GridTextExtractRequest, GridTextExtractResult, TerminalRetainedBounds,
+};
+use oxideterm_terminal_emulator::{extract_grid_text_from_term, retained_grid_bounds_from_term};
 pub use oxideterm_terminal_encoding::command_sender::{
     TerminalSenderFrame, TerminalSenderInputMode, TerminalSenderPacing, TerminalSenderPlan,
     TerminalSenderPlanError, build_terminal_sender_plan,

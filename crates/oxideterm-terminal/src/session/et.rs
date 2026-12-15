@@ -382,6 +382,14 @@ macro_rules! stream_grid_methods {
             }
         }
 
+        fn retained_grid_bounds(&self) -> TerminalRetainedBounds {
+            retained_grid_bounds_from_term(&self.parser_state.display_term().lock())
+        }
+
+        fn extract_grid_text(&self, request: GridTextExtractRequest) -> GridTextExtractResult {
+            extract_grid_text_from_term(&self.parser_state.display_term().lock(), request)
+        }
+
         fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch> {
             let term = self.parser_state.display_term();
             let term = term.lock();

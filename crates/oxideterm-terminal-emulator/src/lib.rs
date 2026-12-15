@@ -3,6 +3,7 @@
 pub mod convert;
 mod emulator;
 pub mod graphics;
+mod grid_text;
 mod logical_context;
 pub mod logical_viewport;
 pub mod palette;
@@ -14,6 +15,10 @@ mod snapshot;
 pub use alacritty_terminal::term::{ClipboardType, TermMode, UnicodeWidthPolicy};
 pub use emulator::{TerminalEmulator, TerminalEmulatorEvent, TerminalEmulatorEvents};
 pub use graphics::{TerminalGraphicsState, terminal_image_data_bytes};
+pub use grid_text::{
+    GridTextExtractMode, GridTextExtractRequest, GridTextExtractResult, TerminalRetainedBounds,
+    extract_grid_text_from_term, retained_grid_bounds_from_term,
+};
 pub use logical_viewport::{
     LogicalDisplayRow, LogicalPhysicalSegment, LogicalRowKind, LogicalViewport,
     LogicalViewportAnchor, LogicalViewportRequest, MAX_LOGICAL_CHAIN_SEGMENTS,

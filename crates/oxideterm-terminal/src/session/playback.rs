@@ -326,6 +326,14 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
         }
     }
 
+    fn retained_grid_bounds(&self) -> TerminalRetainedBounds {
+        retained_grid_bounds_from_term(&self.term.lock())
+    }
+
+    fn extract_grid_text(&self, request: GridTextExtractRequest) -> GridTextExtractResult {
+        extract_grid_text_from_term(&self.term.lock(), request)
+    }
+
     fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch> {
         PlaybackTerminalSession::search_matches(self, query)
     }

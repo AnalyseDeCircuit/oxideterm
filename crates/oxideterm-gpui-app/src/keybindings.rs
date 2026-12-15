@@ -674,6 +674,20 @@ mod tests {
         cx.update(|cx| install_context_keybindings(&overrides, cx));
         cx.read(|cx| {
             let bindings = cx.global::<TerminalKeybindings>();
+            for (mac, other, action) in [
+                ("cmd-alt-a", "ctrl-alt-shift-a", TerminalShortcut::SelectAll),
+                ("cmd-alt-c", "ctrl-alt-shift-c", TerminalShortcut::CopyAll),
+            ] {
+                let chord = if cfg!(target_os = "macos") {
+                    mac
+                } else {
+                    other
+                };
+                assert_eq!(
+                    bindings.resolve(&Keystroke::parse(chord).unwrap()),
+                    Some(action)
+                );
+            }
             assert_eq!(
                 bindings.resolve(&Keystroke::parse("ctrl-u").unwrap()),
                 Some(TerminalShortcut::Top)

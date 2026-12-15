@@ -3487,7 +3487,7 @@ impl TerminalPane {
         cx: &mut Context<Self>,
     ) {
         self.dismiss_terminal_context_menu(cx);
-        if requires_selection && self.selected_text_snapshot().is_none() {
+        if requires_selection && !self.has_selection() {
             return;
         }
         // Workspace owns AI and command-bar behavior; the terminal only records

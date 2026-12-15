@@ -8370,6 +8370,13 @@ mod tests {
             assert!(pane.modem_prompt_active);
 
             // Ctrl+C cancels the transfer with ZMODEM abort bytes and detaches immediately.
+            cx.set_global(TerminalKeybindings {
+                bindings: vec![(
+                    gpui::KeyBinding::new("ctrl-c", gpui::NoAction {}, None),
+                    TerminalShortcut::CopyAll,
+                )],
+                normalize: |key| Some(key.clone()),
+            });
             assert!(pane.handle_key(
                 &gpui::KeyDownEvent {
                     keystroke: gpui::Keystroke::parse("ctrl-c").unwrap(),

@@ -1083,6 +1083,14 @@ impl TerminalSession {
         self.backend.scroll_to_display_offset(offset);
     }
 
+    pub fn retained_grid_bounds(&self) -> TerminalRetainedBounds {
+        self.backend.retained_grid_bounds()
+    }
+
+    pub fn extract_grid_text(&self, request: GridTextExtractRequest) -> GridTextExtractResult {
+        self.backend.extract_grid_text(request)
+    }
+
     pub fn search_matches(&self, query: &str) -> Vec<TerminalSearchMatch> {
         self.backend.search_matches(query)
     }
