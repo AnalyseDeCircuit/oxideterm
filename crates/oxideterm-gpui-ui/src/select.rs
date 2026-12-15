@@ -163,6 +163,7 @@ pub enum SelectAnchorId {
     SettingsSshLatencyInterval,
     SettingsTerminalBackspaceSequence,
     SettingsTerminalDeleteSequence,
+    SettingsTerminalMousePriority,
     SettingsTerminalRightClickAction,
     SettingsTerminalSessionLogFileMode,
     SettingsTerminalCursorStyle,

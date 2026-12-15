@@ -288,6 +288,12 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             SettingsSectionId::TerminalInputMouseLinks,
             "settings_view.terminal.input_mouse_links",
             &[
+                #[cfg(not(target_family = "wasm"))]
+                "settings_view.terminal.mouse_priority",
+                #[cfg(not(target_family = "wasm"))]
+                "settings_view.terminal.mouse_priority_hint",
+                #[cfg(not(target_family = "wasm"))]
+                "settings_view.terminal.mouse_priority_disabled_hint",
                 "settings_view.terminal.selection_requires_shift",
                 "settings_view.terminal.selection_requires_shift_hint",
                 "settings_view.terminal.open_links_with_modifier",

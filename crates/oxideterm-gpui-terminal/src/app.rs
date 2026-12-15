@@ -483,6 +483,12 @@ struct TerminalThemeTransition {
     duration: Duration,
 }
 
+#[derive(Clone, Copy)]
+enum LeftMouseGesture {
+    Application { modifiers: gpui::Modifiers },
+    LocalSelection,
+}
+
 pub struct TerminalPane {
     terminal: Arc<Mutex<TerminalSession>>,
     // The backend kind is immutable for the pane's full lifetime.
@@ -587,6 +593,8 @@ pub struct TerminalPane {
     selecting: bool,
     free_type_drag: Option<FreeTypeDragState>,
     last_mouse_report_point: Option<TerminalPoint>,
+    left_mouse_gesture: Option<LeftMouseGesture>,
+    tracked_right_application_modifiers: Option<gpui::Modifiers>,
     mouse_paste_button: Option<gpui::MouseButton>,
     title: SharedString,
     cwd: Option<String>,
@@ -1536,6 +1544,8 @@ impl TerminalPane {
             selecting: false,
             free_type_drag: None,
             last_mouse_report_point: None,
+            left_mouse_gesture: None,
+            tracked_right_application_modifiers: None,
             mouse_paste_button: None,
             title: SharedString::from("OxideTerm"),
             cwd: None,
@@ -5124,6 +5134,11 @@ impl TerminalPane {
         self.focused = focused;
         if !focused {
             self.win32_pressed_keys.clear();
+            self.left_mouse_gesture = None;
+            self.tracked_right_application_modifiers = None;
+            self.last_mouse_report_point = None;
+            self.selecting = false;
+            self.selection_autoscroll_position = None;
             self.mouse_paste_button = None;
         }
         if !focused && self.context_menu.take().is_some() {

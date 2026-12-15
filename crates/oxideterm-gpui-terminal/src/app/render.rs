@@ -870,19 +870,13 @@ impl Render for TerminalPane {
             .text_size(self.metrics.font_size)
             .line_height(self.metrics.line_height)
             .track_focus(&self.focus_handle)
-            // Releasing the left button outside the pane (or the window) ends the
-            // drag and stops the autoscroll. A `mouse_up` outside the window never
-            // reaches the pane's `on_mouse_up`, so this is the only place that can
-            // catch it; otherwise dragging past the window edge keeps scrolling.
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    if this.selecting {
-                        this.selecting = false;
-                        this.selection_autoscroll_position = None;
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, event, _window, cx| this.handle_mouse_up_out(event, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Right,
+                cx.listener(|this, event, _window, cx| this.handle_mouse_up_out(event, cx)),
             )
             .when(accepts_ssh_path_drop, |pane| {
                 let accent = self.theme.tokens.ui.accent;
@@ -932,17 +926,10 @@ impl Render for TerminalPane {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    this.clear_terminal_hover(cx);
                     window.focus(&this.focus_handle, cx);
-                    let mode = this.terminal.lock().mode();
-                    if this.right_click_paste_requested(mode, event.modifiers) {
+                    this.handle_mouse_down(event, cx);
+                    if this.tracked_right_application_modifiers.is_none() {
                         window.prevent_default();
-                        this.handle_mouse_down(event, cx);
-                    } else if mouse_mode(mode, event.modifiers.shift) {
-                        this.handle_mouse_down(event, cx);
-                    } else {
-                        window.prevent_default();
-                        this.open_terminal_context_menu(event, cx);
                     }
                 }),
             )

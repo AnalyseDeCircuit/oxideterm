@@ -398,6 +398,10 @@ fn default_terminal_semantic_coloring() -> bool {
     false
 }
 
+fn default_application_mouse_first() -> bool {
+    true
+}
+
 fn default_confirm_before_closing_ssh() -> bool {
     true
 }
@@ -659,6 +663,8 @@ pub struct TerminalSettings {
     // Existing installations keep the protective prompt until the user opts out.
     #[serde(default = "default_confirm_before_closing_ssh")]
     pub confirm_before_closing_ssh: bool,
+    #[serde(default = "default_application_mouse_first")]
+    pub application_mouse_first: bool,
     pub selection_requires_shift: bool,
     // Keep the legacy JSON key so local and cloud-synced settings remain compatible.
     #[serde(default, rename = "freeTypeCursorPositioning")]
@@ -878,6 +884,7 @@ impl Default for TerminalSettings {
             detect_file_paths_as_links: true,
             timestamp_hover: true,
             confirm_before_closing_ssh: true,
+            application_mouse_first: default_application_mouse_first(),
             selection_requires_shift: false,
             free_type_mode: false,
             autosuggest: TerminalAutosuggestSettings::default(),
@@ -953,7 +960,10 @@ mod tests {
 
     #[test]
     fn missing_terminal_fields_preserve_legacy_and_safe_defaults() {
-        let defaults: [(&str, bool, fn(&TerminalSettings) -> bool); 11] = [
+        let defaults: [(&str, bool, fn(&TerminalSettings) -> bool); 12] = [
+            ("applicationMouseFirst", true, |settings| {
+                settings.application_mouse_first
+            }),
             ("smoothScroll", true, |settings| settings.smooth_scroll),
             ("osc52ClipboardRead", false, |settings| {
                 settings.osc52_clipboard_read
@@ -985,7 +995,13 @@ mod tests {
             }),
         ];
 
-        let mut value = serde_json::to_value(TerminalSettings::default()).expect("settings value");
+        let mut fresh = TerminalSettings::default();
+        assert!(fresh.application_mouse_first);
+        fresh.application_mouse_first = false;
+        let mut value = serde_json::to_value(fresh).expect("settings value");
+        assert_eq!(value["applicationMouseFirst"], false);
+        let personal: TerminalSettings = serde_json::from_value(value.clone()).unwrap();
+        assert!(!personal.application_mouse_first);
         for field in [
             "sessionLog",
             "triggers",

@@ -688,6 +688,26 @@ impl SettingsControls<'_> {
             }
             SettingsSectionId::TerminalInputMouseLinks => {
                 let rows = vec![
+                    #[cfg(not(target_family = "wasm"))]
+                    self.setting_row(
+                        "settings_view.terminal.mouse_priority",
+                        if settings.terminal.selection_requires_shift {
+                            "settings_view.terminal.mouse_priority_disabled_hint"
+                        } else {
+                            "settings_view.terminal.mouse_priority_hint"
+                        },
+                        self.settings_select_control(
+                            SettingsSelect::TerminalMousePriority,
+                            mouse_priority_label(
+                                settings.terminal.application_mouse_first,
+                                &self.i18n,
+                            ),
+                            settings.terminal.selection_requires_shift,
+                            Some(self.tokens.metrics.settings_select_width),
+                            cx,
+                        ),
+                        cx,
+                    ),
                     self.bool_row(
                         "settings_view.terminal.selection_requires_shift",
                         "settings_view.terminal.selection_requires_shift_hint",

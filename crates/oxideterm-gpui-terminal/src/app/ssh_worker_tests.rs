@@ -546,7 +546,7 @@ fn mouse_clipboard_paste_overrides_tracking_and_preserves_confirmation(cx: &mut 
     });
     let (sender, channel) = peer.ready.recv_timeout(Duration::from_secs(10)).unwrap();
     peer.runtime
-        .block_on(sender.data(channel, b"\x1b[?2004h\x1b[?1003h\x1b[?1006h".to_vec()))
+        .block_on(sender.data(channel, b"ab\x1b[?2004h\x1b[?1003h\x1b[?1006h".to_vec()))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while !pane.read_with(cx, |pane, _| {
@@ -617,6 +617,13 @@ fn mouse_clipboard_paste_overrides_tracking_and_preserves_confirmation(cx: &mut 
         );
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
+    let assert_reports = |expected: &str| {
+        let mut received = Vec::new();
+        while !received.ends_with(b"after-mouse") {
+            received.extend(peer.input.recv_timeout(Duration::from_secs(5)).unwrap().0);
+        }
+        assert_eq!(received, format!("{expected}after-mouse").as_bytes());
+    };
     for (button, right_click_action, middle_click_paste, expected) in [
         (
             MouseButton::Right,
@@ -653,30 +660,80 @@ fn mouse_clipboard_paste_overrides_tracking_and_preserves_confirmation(cx: &mut 
         cx.simulate_mouse_move(end, button, Default::default());
         cx.simulate_mouse_up(end, button, Default::default());
         pane.update(cx, |pane, cx| pane.send_protocol_bytes(b"after-mouse", cx));
-        let mut received = Vec::new();
-        while !received.ends_with(b"after-mouse") {
-            received.extend(peer.input.recv_timeout(Duration::from_secs(5)).unwrap().0);
-        }
-        assert_eq!(received, format!("{expected}after-mouse").as_bytes());
+        assert_reports(expected);
     }
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    cx.simulate_mouse_down(
-        start,
-        MouseButton::Right,
-        gpui::Modifiers {
-            shift: true,
-            ..Default::default()
-        },
-    );
-    cx.simulate_mouse_up(start, MouseButton::Right, Default::default());
-    pane.update(cx, |pane, cx| {
-        assert!(pane.context_menu.is_some());
-        pane.send_protocol_bytes(b"after-menu", cx);
-    });
-    assert_eq!(
-        peer.input.recv_timeout(Duration::from_secs(5)).unwrap().0,
-        b"after-menu"
-    );
+
+    let plain = gpui::Modifiers::none();
+    let shift = gpui::Modifiers {
+        shift: true,
+        ..plain
+    };
+    let alt = gpui::Modifiers { alt: true, ..plain };
+    let left_drag = "\x1b[<0;1;1M\x1b[<32;2;1M\x1b[<0;2;1m";
+    let outside = point(px(-10.0), px(-10.0));
+    for (app_first, require_shift, press, drag, release_at, expected) in [
+        (true, false, plain, shift, end, left_drag),
+        (true, false, shift, plain, end, ""),
+        (false, false, plain, alt, end, ""),
+        (false, false, alt, plain, end, left_drag),
+        (false, false, alt, plain, outside, left_drag),
+        (false, true, plain, shift, end, left_drag),
+        (false, true, shift, plain, end, ""),
+    ] {
+        pane.update(cx, |pane, _| {
+            pane.set_selection(None);
+            pane.settings.copy_on_select = false;
+            pane.settings.application_mouse_first = app_first;
+            pane.settings.selection_requires_shift = require_shift;
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_mouse_down(start, MouseButton::Left, press);
+        cx.simulate_mouse_move(end, MouseButton::Left, drag);
+        if expected.is_empty() {
+            pane.read_with(cx, |pane, _| {
+                assert_eq!(pane.selected_text_snapshot().as_deref(), Some("ab"));
+            });
+        }
+        cx.simulate_mouse_up(release_at, MouseButton::Left, drag);
+        pane.update(cx, |pane, cx| {
+            if expected.is_empty() {
+                assert_eq!(pane.selected_text_snapshot().as_deref(), Some("ab"));
+            }
+            pane.send_protocol_bytes(b"after-mouse", cx);
+        });
+        assert_reports(expected);
+    }
+
+    // Keep the text selected by the preceding Shift drag for each right-click route.
+    let right_drag = "\x1b[<2;1;1M\x1b[<34;2;1M\x1b[<2;2;1m";
+    for (require_shift, press, drag, expected) in [
+        (false, alt, plain, right_drag),
+        (true, plain, shift, right_drag),
+        (false, plain, alt, ""),
+        (true, shift, plain, ""),
+    ] {
+        pane.update(cx, |pane, _| {
+            assert_eq!(pane.selected_text_snapshot().as_deref(), Some("ab"));
+            pane.settings.right_click_action = if press.shift {
+                TerminalRightClickAction::PasteAlways
+            } else {
+                TerminalRightClickAction::Menu
+            };
+            pane.settings.selection_requires_shift = require_shift;
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_mouse_down(start, MouseButton::Right, press);
+        pane.update(cx, |pane, cx| {
+            assert_eq!(pane.context_menu.is_some(), expected.is_empty());
+            // A dismissed menu must not turn the rest of the gesture into TUI input.
+            pane.context_menu = None;
+            cx.notify();
+        });
+        cx.simulate_mouse_move(end, MouseButton::Right, drag);
+        cx.simulate_mouse_up(end, MouseButton::Right, drag);
+        pane.update(cx, |pane, cx| pane.send_protocol_bytes(b"after-mouse", cx));
+        assert_reports(expected);
+    }
     pane.update(cx, |pane, _| pane.terminal.lock().shutdown());
 }
 
