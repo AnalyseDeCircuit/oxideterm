@@ -351,9 +351,7 @@ impl WorkspaceApp {
                                     let expanding =
                                         !this.terminal_command_sender.read(cx).is_expanded();
                                     if expanding {
-                                        this.close_terminal_quick_commands_panel(cx);
-                                        this.close_terminal_command_overlays(cx);
-                                        this.ime_marked_text = None;
+                                        this.cleanup_after_terminal_command_sender_expand(cx);
                                     }
                                     this.terminal_command_sender.update(cx, |sender, cx| {
                                         sender.toggle_expanded(cx);
@@ -1197,7 +1195,7 @@ impl WorkspaceApp {
                                     placeholder: self
                                         .i18n
                                         .t("terminal.broadcast.group_name_placeholder"),
-                                    focused: true,
+                                    focused: self.terminal.read(cx).command_panel_input_focused,
                                     caret_visible: self.input_caret.visible(),
                                     secret: false,
                                     selected_all: false,
@@ -1206,7 +1204,7 @@ impl WorkspaceApp {
                                 },
                             )
                             .h(px(28.0)),
-                            |_this, _cx| {},
+                            Self::focus_command_panel_input,
                             cx,
                         ),
                     )

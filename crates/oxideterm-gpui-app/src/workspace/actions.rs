@@ -240,36 +240,14 @@ mod terminal_search_tests {
     use super::*;
 
     #[cfg(unix)]
-    #[gpui::test]
-    fn terminal_search_accepts_multiline_paste_without_inserting_newlines(
+    fn terminal_input_workspace(
         cx: &mut gpui::TestAppContext,
-    ) {
-        let executable = std::env::current_exe().unwrap();
-        let fixture_key = "OXIDETERM_SEARCH_INPUT_TEST_DIR";
-        let Some(fixture_dir) = std::env::var_os(fixture_key) else {
-            // Workspace storage is process-wide; isolate it in a portable child.
-            let directory = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
-            let child = directory.path().join(executable.file_name().unwrap());
-            std::fs::hard_link(&executable, &child).unwrap();
-            std::fs::write(directory.path().join("portable"), []).unwrap();
-            let output = std::process::Command::new(child)
-                .arg(cx.test_function_name().unwrap())
-                .arg("--nocapture")
-                .env(fixture_key, directory.path())
-                .env_remove("APPIMAGE")
-                .current_dir(directory.path())
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            return;
-        };
+    ) -> Option<(Entity<WorkspaceApp>, PaneId, &mut gpui::VisualTestContext)> {
+        crate::workspace::session_manager::tests::isolated_workspace_fixture(
+            cx,
+            "OXIDETERM_SEARCH_INPUT_TEST_DIR",
+        )?;
         let settings_path = default_settings_path();
-        assert!(settings_path.starts_with(PathBuf::from(fixture_dir)));
         let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
         settings.settings_mut().ssh_config.auto_load_hosts = false;
         settings.settings_mut().onboarding_completed = true;
@@ -318,6 +296,103 @@ mod terminal_search_tests {
         });
         let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
         cx.simulate_resize(gpui::size(px(1000.0), px(650.0)));
+        Some((workspace, pane_id, cx))
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn sender_and_sidebar_transfer_edit_shortcuts_without_changing_the_other_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::sftp::{SftpInput, SftpPane, SftpRemoteId, SftpSurfaceId};
+        let Some((workspace, _, cx)) = terminal_input_workspace(cx) else {
+            return;
+        };
+        let modifier = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        cx.update(|window, cx| {
+            workspace.update(cx, |ws, cx| {
+                let node = NodeId::new("sidebar");
+                ws.set_sidebar_section(SidebarSection::Sessions, cx);
+                ws.node_router
+                    .upsert_node(node.clone(), SshConfig::default());
+                ws.embedded_sftp_node_id = Some(node.clone());
+                ws.embedded_sftp_pinned = true;
+                ws.sftp_view.update(cx, |sftp, cx| {
+                    sftp.current_surface_id = Some(SftpSurfaceId::Sidebar);
+                    sftp.current_remote_id = Some(SftpRemoteId::Node(node));
+                    sftp.remote_path = "/draft".into();
+                    sftp.start_path_edit(SftpPane::Remote, cx);
+                });
+                assert_eq!(
+                    ws.active_ime_target(cx),
+                    Some(WorkspaceImeTarget::Sftp(
+                        SftpSurfaceId::Sidebar,
+                        SftpInput::RemotePath,
+                    ))
+                );
+                let id = ws.terminal_command_sender.read(cx).active_document_id();
+                ws.focus_terminal_command_sender_input(id, window, cx);
+                assert_eq!(ws.sftp_view.read(cx).focused_input(), None);
+            });
+            window.draw(cx).clear(cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("one".into()));
+        });
+        cx.simulate_keystrokes(&format!("{modifier}-v shift-enter"));
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("two".into()));
+        });
+        cx.simulate_keystrokes(&format!("{modifier}-v {modifier}-a {modifier}-c"));
+        cx.update(|_, cx| {
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().unwrap(),
+                "one\ntwo"
+            );
+        });
+        cx.simulate_keystrokes(&format!("{modifier}-x"));
+        let editor = workspace.read_with(cx, |ws, cx| {
+            ws.terminal_command_sender
+                .read(cx)
+                .active_document_snapshot()
+                .unwrap()
+                .editor
+        });
+        assert_eq!(editor.read_with(cx, |editor, _| editor.buffer().text()), "");
+        cx.simulate_keystrokes(&format!("{modifier}-z"));
+        cx.update(|window, cx| {
+            workspace.update(cx, |ws, cx| {
+                assert_eq!(ws.sftp_view.read(cx).remote_path_input, "/draft");
+                ws.terminal_command_sender
+                    .update(cx, |sender, cx| sender.set_expanded(false, cx));
+                let id = ws.terminal_command_sender.read(cx).active_document_id();
+                ws.focus_terminal_command_sender_input(id, window, cx);
+                ws.sftp_view
+                    .update(cx, |sftp, cx| sftp.start_path_edit(SftpPane::Remote, cx));
+            });
+            window.draw(cx).clear(cx);
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("/other".into()));
+        });
+        cx.simulate_keystrokes(&format!("{modifier}-a {modifier}-v"));
+        workspace.read_with(cx, |ws, cx| {
+            let sender = ws.terminal_command_sender.read(cx);
+            assert!(!sender.compact_focused());
+            assert_eq!(sender.active_compact_draft(), Some("one\ntwo"));
+            assert_eq!(ws.sftp_view.read(cx).remote_path_input, "/other");
+        });
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    fn terminal_search_accepts_multiline_paste_without_inserting_newlines(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let Some((workspace, pane_id, cx)) = terminal_input_workspace(cx) else {
+            return;
+        };
         cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
                 workspace.open_search_for_pane(pane_id, window, cx)
@@ -1786,7 +1861,8 @@ impl WorkspaceApp {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
 
-        if self.terminal.read(cx).broadcast_group_editor().is_some()
+        if self.terminal.read(cx).command_panel_input_focused
+            && self.terminal.read(cx).broadcast_group_editor().is_some()
             && !modifiers.platform
             && !modifiers.control
             && !modifiers.alt
