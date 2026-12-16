@@ -53,6 +53,20 @@ Bộ nhớ khi rảnh trước và sau khi chuyển từ Tauri (1.x) sang GPUI g
 
 </details>
 
+<details>
+<summary><b>So sánh bộ nhớ lưu lịch sử cuộn với xterm.js (ước tính)</b></summary>
+
+Với 20 terminal, mỗi terminal lưu một triệu dòng lịch sử, bộ nhớ ước tính cho dữ liệu các dòng là **3,28 GiB** trên OxideTerm và **26,82 GiB** trên xterm.js, giảm **87,8%**.
+
+![Với 20 triệu dòng, xterm.js cần khoảng 26,82 GiB và OxideTerm cần 3,28 GiB, ít hơn 87,8%.](../../docs/screenshots/oxideterm-scrollback-comparison.png)
+
+- **xterm.js 6.0.0** · [ba số nguyên 32 bit mỗi ô](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
+- **OxideTerm 2.5.3** · [phần đầu dòng 56 byte](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120 byte văn bản](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
+
+Ước tính trên hệ thống 64 bit với 120 cột chứa đầy ký tự ASCII theo kiểu mặc định, không lặp lại ký tự cuối dòng. Không tính phần bộ nhớ phụ của đối tượng JavaScript và bộ cấp phát, dung lượng dự phòng hay tài nguyên kết xuất. Kết quả có thể thay đổi theo ký tự Unicode và kiểu định dạng.
+
+</details>
+
 ---
 
 ## Ảnh chụp màn hình

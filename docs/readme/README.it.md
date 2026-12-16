@@ -53,6 +53,20 @@ Memoria a riposo prima e dopo il passaggio da Tauri (1.x) a GPUI nativo (2.0). I
 
 </details>
 
+<details>
+<summary><b>Memoria della cronologia del terminale a confronto con xterm.js (stima)</b></summary>
+
+Per 20 terminali con un milione di righe di cronologia ciascuno, la memoria stimata per i dati delle righe è di **3,28 GiB** con OxideTerm contro **26,82 GiB** con xterm.js, l’**87,8%** in meno.
+
+![Per 20 milioni di righe si stimano 26,82 GiB con xterm.js e 3,28 GiB con OxideTerm, l’87,8% in meno.](../../docs/screenshots/oxideterm-scrollback-comparison.png)
+
+- **xterm.js 6.0.0** · [tre interi a 32 bit per cella](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
+- **OxideTerm 2.5.3** · [un’intestazione di 56 byte](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120 byte di testo](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
+
+La stima si riferisce a un sistema a 64 bit con 120 colonne riempite di caratteri ASCII nello stile predefinito, senza ripetizioni a fine riga. Sono esclusi i costi aggiuntivi degli oggetti JavaScript e dell’allocatore di memoria, la capacità inutilizzata e le risorse di rendering. I caratteri Unicode e gli stili possono cambiare il risultato.
+
+</details>
+
 ---
 
 ## Schermate

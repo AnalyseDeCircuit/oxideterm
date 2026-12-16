@@ -53,6 +53,20 @@ Tauri（1.x）からネイティブ GPUI（2.0）への移行前後のアイド�
 
 </details>
 
+<details>
+<summary><b>xterm.js とのスクロールバック用メモリーの比較（理論値）</b></summary>
+
+20 個のターミナルにそれぞれ 100 万行の履歴を保持すると、行データの推定容量は OxideTerm で **3.28 GiB**、xterm.js で **26.82 GiB** となり、約 **87.8%** の削減になります。
+
+![2,000 万行の履歴の推定容量は xterm.js が 26.82 GiB、OxideTerm が 3.28 GiB で、87.8% の削減です。](../../docs/screenshots/oxideterm-scrollback-comparison.png)
+
+- **xterm.js 6.0.0** · [1 セルあたり 32 ビット整数 3 個](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
+- **OxideTerm 2.5.3** · [56 バイトの行ヘッダー](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120 バイトのテキスト](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
+
+64 ビット環境で、各行を既定の書式の ASCII 文字で 120 列すべて埋め、行末に同じ文字が連続しないと仮定します。JavaScript オブジェクトやメモリー割り当てのオーバーヘッド、未使用の予約領域、描画用リソースは含みません。Unicode 文字や書式によって結果は変わります。
+
+</details>
+
 ---
 
 ## スクリーンショット

@@ -53,6 +53,20 @@ Idle memory before and after the move from Tauri (1.x) to native GPUI (2.0). The
 
 </details>
 
+<details>
+<summary><b>Scrollback storage compared with xterm.js (estimate)</b></summary>
+
+For 20 terminals with one million lines each, scrollback rows would take **3.28 GiB** in OxideTerm versus **26.82 GiB** in xterm.js, or **87.8% less**.
+
+![Estimated storage for 20 million lines: 26.82 GiB for xterm.js and 3.28 GiB for OxideTerm, a reduction of 87.8%.](docs/screenshots/oxideterm-scrollback-comparison.png)
+
+- **xterm.js 6.0.0** · [three 32-bit integers per cell](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
+- **OxideTerm 2.5.3** · [56-byte row header](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120 bytes of text](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
+
+This estimate assumes a 64-bit system and 120 columns filled with default-style ASCII, with no repeated characters at the end of each line. It excludes JavaScript object overhead, spare capacity, allocator overhead and rendering resources. Unicode and styling can change the result.
+
+</details>
+
 ---
 
 ## Screenshots

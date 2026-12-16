@@ -53,6 +53,20 @@ Mémoire au repos avant et après le passage de Tauri (1.x) à GPUI natif (2.0).
 
 </details>
 
+<details>
+<summary><b>Mémoire de l’historique de défilement : comparaison avec xterm.js (estimation)</b></summary>
+
+Pour 20 terminaux conservant chacun un million de lignes, les données d’historique occuperaient **3,28 GiB** avec OxideTerm contre **26,82 GiB** avec xterm.js, soit **87,8 %** de moins.
+
+![Pour 20 millions de lignes, l’estimation passe de 26,82 GiB avec xterm.js à 3,28 GiB avec OxideTerm, soit 87,8 % de moins.](../../docs/screenshots/oxideterm-scrollback-comparison.png)
+
+- **xterm.js 6.0.0** · [trois entiers de 32 bits par cellule](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
+- **OxideTerm 2.5.3** · [un en-tête de 56 octets](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120 octets de texte](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
+
+Estimation sur un système 64 bits, avec 120 colonnes remplies de caractères ASCII dans le style par défaut, sans répétition du dernier caractère. Le surcoût des objets JavaScript et de l’allocateur, la capacité inutilisée et les ressources de rendu sont exclus. Les caractères Unicode et les styles peuvent modifier le résultat.
+
+</details>
+
 ---
 
 ## Captures d’écran

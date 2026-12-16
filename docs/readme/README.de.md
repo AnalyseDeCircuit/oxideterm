@@ -53,6 +53,20 @@ Leerlaufspeicher vor und nach dem Wechsel von Tauri (1.x) zu nativem GPUI (2.0).
 
 </details>
 
+<details>
+<summary><b>Speicherbedarf des Scrollbacks im Vergleich zu xterm.js (Schätzung)</b></summary>
+
+Bei 20 Terminals mit jeweils einer Million Zeilen Verlauf benötigen die Zeilendaten in OxideTerm rechnerisch **3,28 GiB** statt **26,82 GiB** in xterm.js. Das sind **87,8 %** weniger.
+
+![Für 20 Millionen Zeilen benötigt xterm.js rechnerisch 26,82 GiB und OxideTerm 3,28 GiB, also 87,8 % weniger.](../../docs/screenshots/oxideterm-scrollback-comparison.png)
+
+- **xterm.js 6.0.0** · [drei 32-Bit-Ganzzahlen pro Zelle](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
+- **OxideTerm 2.5.3** · [einen 56 Byte großen Zeilenkopf](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120 Byte Text](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
+
+Die Schätzung gilt für ein 64-Bit-System mit 120 vollständig belegten Spalten, ASCII-Zeichen im Standardstil und ohne Zeichenwiederholung am Zeilenende. Zusätzlicher Speicher für JavaScript-Objekte, Speicherverwaltung, ungenutzte Kapazität und Rendering ist nicht enthalten. Unicode-Zeichen und Formatierungen können das Ergebnis verändern.
+
+</details>
+
 ---
 
 ## Screenshots

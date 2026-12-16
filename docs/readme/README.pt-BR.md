@@ -53,6 +53,20 @@ Memória em repouso antes e depois da migração de Tauri (1.x) para GPUI nativo
 
 </details>
 
+<details>
+<summary><b>Memória do histórico do terminal em comparação com o xterm.js (estimativa)</b></summary>
+
+Para 20 terminais com um milhão de linhas de histórico cada, a memória estimada para os dados das linhas é de **3,28 GiB** no OxideTerm e **26,82 GiB** no xterm.js, uma redução de **87,8%**.
+
+![Para 20 milhões de linhas, a estimativa é de 26,82 GiB no xterm.js e 3,28 GiB no OxideTerm, uma redução de 87,8%.](../../docs/screenshots/oxideterm-scrollback-comparison.png)
+
+- **xterm.js 6.0.0** · [três inteiros de 32 bits por célula](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
+- **OxideTerm 2.5.3** · [um cabeçalho de 56 bytes](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120 bytes de texto](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
+
+A estimativa considera um sistema de 64 bits com 120 colunas preenchidas por caracteres ASCII no estilo padrão, sem repetições no fim da linha. Não inclui o custo adicional dos objetos JavaScript e do alocador de memória, a capacidade não utilizada nem os recursos de renderização. Os caracteres Unicode e os estilos podem alterar o resultado.
+
+</details>
+
 ---
 
 ## Capturas de tela

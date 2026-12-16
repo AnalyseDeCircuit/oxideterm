@@ -53,6 +53,20 @@ OxideTerm 是一款免費開源的原生 SSH 用戶端，支援 macOS、Windows 
 
 </details>
 
+<details>
+<summary><b>與 xterm.js 的歷史行記憶體用量比較（理論估算）</b></summary>
+
+20 個終端機各保留 100 萬行歷史，依下列方式估算，OxideTerm 的歷史行占用 **3.28 GiB**，比 xterm.js 的 **26.82 GiB** 少 **87.8%**。
+
+![保留 2,000 萬行歷史，xterm.js 預估使用 26.82 GiB，OxideTerm 預估使用 3.28 GiB，減少 87.8%。](../../docs/screenshots/oxideterm-scrollback-comparison.png)
+
+- **xterm.js 6.0.0** · [每格 3 個 32 位元整數](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
+- **OxideTerm 2.5.3** · [56 位元組的行首資料](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120 位元組的文字](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
+
+以 64 位元系統估算，每行以預設樣式的 ASCII 字元填滿 120 欄，行尾沒有連續重複的字元。僅計算歷史行，不計 JavaScript 物件、預留容量、記憶體配置器的額外開銷及繪製資源。Unicode 字元和樣式變化會影響結果。
+
+</details>
+
 ---
 
 ## 截圖

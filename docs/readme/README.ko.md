@@ -53,6 +53,20 @@ Tauri(1.x)에서 네이티브 GPUI(2.0)로 전환하기 전후의 유휴 메모�
 
 </details>
 
+<details>
+<summary><b>xterm.js와 스크롤백 메모리 사용량 비교 (이론값)</b></summary>
+
+터미널 20개에서 각각 100만 줄의 기록을 보관하면 행 데이터의 예상 메모리 사용량은 OxideTerm이 **3.28 GiB**로, xterm.js의 **26.82 GiB**보다 **87.8%** 적습니다.
+
+![2,000만 줄의 예상 저장 공간은 xterm.js가 26.82 GiB, OxideTerm이 3.28 GiB로 87.8% 적습니다.](../../docs/screenshots/oxideterm-scrollback-comparison.png)
+
+- **xterm.js 6.0.0** · [셀마다 32비트 정수 3개](https://github.com/xtermjs/xterm.js/blob/6.0.0/src/common/buffer/BufferLine.ts#L18-L61) · `120 × 3 × 4 = 1,440 B`
+- **OxideTerm 2.5.3** · [56바이트 행 헤더](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/grid/row.rs#L14-L34) + [120바이트 텍스트](https://github.com/AnalyseDeCircuit/oxideterm/blob/v2.5.3/crates/alacritty-terminal/src/term/cell/history.rs#L321-L335) · `56 + 120 = 176 B`
+
+64비트 시스템에서 한 줄의 120열을 기본 스타일의 ASCII 문자로 채우고 줄 끝에 같은 문자가 연속으로 나오지 않는다고 가정합니다. JavaScript 객체 및 메모리 할당기의 오버헤드, 미사용 할당 공간, 렌더링 리소스는 제외했습니다. 유니코드 문자와 스타일에 따라 결과가 달라질 수 있습니다.
+
+</details>
+
 ---
 
 ## 스크린샷
