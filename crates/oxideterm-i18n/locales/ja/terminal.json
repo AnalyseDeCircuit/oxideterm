@@ -125,8 +125,10 @@
     "command_selection": {
       "actions": "コマンド選択アクション",
       "copy": "コピー",
-      "copy_title": "コマンド出力をコピー",
+      "copy_title": "出力をコピー",
       "copy_command": "コマンドをコピー",
+      "copy_command_and_output": "コマンドと出力をコピー",
+      "copy_options": "コピーオプション",
       "open_link": "リンクを開く",
       "send_to_ai": "OxideSensに送信",
       "fill_command_bar": "コマンドバーに入力",

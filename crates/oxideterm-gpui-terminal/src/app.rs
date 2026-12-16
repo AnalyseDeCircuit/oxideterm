@@ -725,6 +725,7 @@ pub struct TerminalPane {
 pub(crate) struct TerminalContextMenu {
     pub x: f32,
     pub y: f32,
+    pub command_copy: bool,
     pub serial_transfer_menu: bool,
     pub kermit_menu: bool,
     pub trigger: Option<trigger_interaction::TriggerMenu>,

@@ -125,8 +125,10 @@
     "command_selection": {
       "actions": "명령 선택 작업",
       "copy": "복사",
-      "copy_title": "명령 출력 복사",
+      "copy_title": "출력 복사",
       "copy_command": "명령 복사",
+      "copy_command_and_output": "명령과 출력 복사",
+      "copy_options": "복사 옵션",
       "open_link": "링크 열기",
       "send_to_ai": "OxideSens로 보내기",
       "fill_command_bar": "명령 표시줄 채우기",

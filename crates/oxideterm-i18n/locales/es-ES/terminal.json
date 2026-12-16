@@ -125,8 +125,10 @@
     "command_selection": {
       "actions": "Acciones de selección de comando",
       "copy": "Copiar",
-      "copy_title": "Copiar salida del comando",
+      "copy_title": "Copiar salida",
       "copy_command": "Copiar comando",
+      "copy_command_and_output": "Copiar comando y salida",
+      "copy_options": "Opciones de copia",
       "open_link": "Abrir enlace",
       "send_to_ai": "Enviar a OxideSens",
       "fill_command_bar": "Rellenar barra de comandos",

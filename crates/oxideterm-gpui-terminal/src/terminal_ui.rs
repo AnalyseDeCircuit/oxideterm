@@ -542,6 +542,8 @@ pub struct TerminalCommandSelectionLabels {
     pub copy_all_shortcut: Option<String>,
     pub copy_title: String,
     pub copy_command: String,
+    pub copy_command_and_output: String,
+    pub copy_options: String,
     pub shell_ide: String,
     pub shell_ide_preparing: String,
     pub send_to_ai: String,
@@ -564,6 +566,7 @@ pub struct TerminalCommandSelectionLabels {
 
 impl Default for TerminalCommandSelectionLabels {
     fn default() -> Self {
+        let i18n = oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En);
         Self {
             actions: "Command selection actions".to_string(),
             open_link: "Open link".to_string(),
@@ -572,8 +575,10 @@ impl Default for TerminalCommandSelectionLabels {
             select_all_shortcut: None,
             copy_all: "Copy All".to_string(),
             copy_all_shortcut: None,
-            copy_title: "Copy command output".to_string(),
-            copy_command: "Copy command".to_string(),
+            copy_title: i18n.t("terminal.command_selection.copy_title"),
+            copy_command: i18n.t("terminal.command_selection.copy_command"),
+            copy_command_and_output: i18n.t("terminal.command_selection.copy_command_and_output"),
+            copy_options: i18n.t("terminal.command_selection.copy_options"),
             shell_ide: "Convert to IDE".to_string(),
             shell_ide_preparing: "Starting IDE file service; terminal input is paused…".into(),
             send_to_ai: "Send to OxideSens".to_string(),

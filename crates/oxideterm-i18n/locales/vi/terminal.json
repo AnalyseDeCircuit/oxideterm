@@ -125,8 +125,10 @@
     "command_selection": {
       "actions": "Thao tác chọn lệnh",
       "copy": "Sao chép",
-      "copy_title": "Sao chép đầu ra lệnh",
+      "copy_title": "Sao chép đầu ra",
       "copy_command": "Sao chép lệnh",
+      "copy_command_and_output": "Sao chép lệnh và đầu ra",
+      "copy_options": "Tùy chọn sao chép",
       "open_link": "Mở liên kết",
       "send_to_ai": "Gửi tới OxideSens",
       "fill_command_bar": "Điền vào thanh lệnh",

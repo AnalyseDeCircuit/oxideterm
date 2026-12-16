@@ -526,6 +526,139 @@ fn exited_ssh_pane_requests_reconnect_only_for_enter_and_resumes_in_place(cx: &m
 }
 
 #[gpui::test]
+fn command_block_copy_menu_uses_the_selected_ssh_block_even_when_folded(cx: &mut TestAppContext) {
+    let mut peer = ssh_peer::SshPeer::new();
+    let config =
+        SshSessionConfig::from(peer.config.take().unwrap()).with_runtime(peer.runtime.clone());
+    let (pane, cx) = cx.add_window_view(move |window, cx| {
+        TerminalPane::new_ssh_with_preferences(
+            config,
+            TerminalUiPreferences {
+                command_folding_enabled: true,
+                cursor_blink: false,
+                ..Default::default()
+            },
+            window,
+            cx,
+        )
+        .unwrap()
+    });
+    let (sender, channel) = peer.ready.recv_timeout(Duration::from_secs(10)).unwrap();
+    cx.simulate_resize(size(px(900.), px(600.)));
+    cx.update(|window, cx| {
+        window.activate_window();
+        pane.update(cx, |pane, cx| {
+            // Manual draws don't deliver the canvas's next-frame viewport callback.
+            pane.apply_viewport_bounds(
+                gpui::Bounds::new(point(px(0.), px(0.)), window.viewport_size()),
+                window.scale_factor(),
+                cx,
+            );
+            pane.focus(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    // Settle the initial viewport before the command arrives. While an SSH
+    // resize is pending the pane deliberately hides all command actions.
+    cx.run_until_parked();
+    cx.executor().advance_clock(PTY_RESIZE_DEBOUNCE);
+    cx.run_until_parked();
+    let activity = pane.read_with(cx, |pane, _| pane.terminal.lock().activity_receiver());
+    let grid = pane.read_with(cx, |pane, _| pane.last_pty_resize.unwrap());
+    let stream = "\x1b]133;A\x07$ \x1b]133;B\x07seq 3\r\n\x1b]133;C\x071\r\n2\r\n3\r\n\x1b]133;D;0\x07$ next";
+    peer.runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !pane.read_with(cx, |pane, _| {
+                let snapshot = pane.terminal.lock().snapshot();
+                (snapshot.cols, snapshot.rows) == (grid.0, grid.1)
+            }) {
+                assert!(activity.notified().await);
+            }
+        })
+        .await
+        .expect("initial SSH resize was not acknowledged");
+        sender
+            .data(channel, stream.as_bytes().to_vec())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !pane.read_with(cx, |pane, _| {
+                pane.terminal.lock().buffer_text().contains("$ next")
+            }) {
+                assert!(activity.notified().await);
+            }
+        })
+        .await
+        .expect("SSH output did not reach the grid");
+    });
+    cx.executor().advance_clock(PTY_RESIZE_DEBOUNCE);
+    cx.run_until_parked();
+    pane.update(cx, |pane, cx| {
+        pane.tick(cx);
+        pane.theme.tokens.motion.enabled = false;
+        let id = pane.command_marks.last().unwrap().command_id.clone();
+        pane.select_command_mark_by_id(Some(id.clone()), cx);
+        pane.toggle_command_fold(&id, cx);
+        assert!(pane.collapsed_command_ids().contains(&id));
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let primary = cx.debug_bounds("command-copy-output").unwrap().center();
+    cx.simulate_click(primary, Default::default());
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text())
+            .as_deref(),
+        Some("1\n2\n3")
+    );
+
+    let close_delay = pane.read_with(cx, |pane, _| {
+        oxideterm_gpui_ui::motion::exit_settle_duration(
+            &pane.theme.tokens,
+            oxideterm_gpui_ui::motion::MotionDuration::Micro,
+        )
+    });
+    for (row, expected) in [
+        (0, Some("seq 3")),
+        (1, Some("1\n2\n3")),
+        (2, Some("seq 3\n1\n2\n3")),
+        (2, None),
+    ] {
+        cx.run_until_parked();
+        cx.executor().advance_clock(close_delay);
+        cx.run_until_parked();
+        if expected.is_none() {
+            // Losing trusted input must not turn a combined copy into a silent
+            // output-only copy or overwrite the user's current clipboard.
+            pane.update(cx, |pane, cx| {
+                pane.command_marks.last_mut().unwrap().command = None;
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".into()));
+                cx.notify();
+            });
+        }
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let arrow = cx
+            .debug_bounds("command-copy-options")
+            .expect("the selected block should keep its copy menu trigger")
+            .center();
+        cx.simulate_click(arrow, Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let menu = cx
+            .debug_bounds("terminal-context-menu")
+            .expect("the arrow should open the command copy menu");
+        let click = point(
+            menu.center().x,
+            menu.origin.y + menu.size.height * ((row as f32 + 0.5) / 3.),
+        );
+        cx.simulate_click(click, Default::default());
+        assert_eq!(
+            cx.update(|_, cx| cx.read_from_clipboard().unwrap().text())
+                .as_deref(),
+            Some(expected.unwrap_or("keep"))
+        );
+    }
+    pane.update(cx, |pane, _| pane.terminal.lock().shutdown());
+}
+
+#[gpui::test]
 fn mouse_clipboard_paste_overrides_tracking_and_preserves_confirmation(cx: &mut TestAppContext) {
     let mut peer = ssh_peer::SshPeer::new();
     let config =

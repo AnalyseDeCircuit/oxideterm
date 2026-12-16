@@ -2245,6 +2245,7 @@ impl TerminalPane {
         self.context_menu = Some(TerminalContextMenu {
             x: f32::from(event.position.x - bounds.origin.x),
             y: f32::from(event.position.y - bounds.origin.y),
+            command_copy: false,
             serial_transfer_menu: false,
             kermit_menu: false,
             trigger: None,

@@ -1902,6 +1902,10 @@ impl WorkspaceApp {
                 ),
                 copy_title: self.i18n.t("terminal.command_selection.copy_title"),
                 copy_command: self.i18n.t("terminal.command_selection.copy_command"),
+                copy_command_and_output: self
+                    .i18n
+                    .t("terminal.command_selection.copy_command_and_output"),
+                copy_options: self.i18n.t("terminal.command_selection.copy_options"),
                 shell_ide: self.i18n.t("terminal.shell_ide.convert"),
                 shell_ide_preparing: self.i18n.t("terminal.shell_ide.preparing"),
                 send_to_ai: self.i18n.t("terminal.command_selection.send_to_ai"),

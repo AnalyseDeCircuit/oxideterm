@@ -216,8 +216,10 @@
     "command_selection": {
       "actions": "命令选区操作",
       "copy": "复制",
-      "copy_title": "复制命令输出",
+      "copy_title": "复制输出",
       "copy_command": "复制命令",
+      "copy_command_and_output": "复制命令及输出",
+      "copy_options": "复制选项",
       "open_link": "打开链接",
       "send_to_ai": "发送到 OxideSens",
       "fill_command_bar": "填入命令栏",

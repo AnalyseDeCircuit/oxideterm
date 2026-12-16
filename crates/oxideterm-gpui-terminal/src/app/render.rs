@@ -24,8 +24,9 @@ use oxideterm_terminal::{
     BleConnectionStatus, DetectedModemProtocol, KittyFileTransmissionControl,
     KittyFileTransmissionPrompt, ModemTransferDirection, SerialControlLine, SerialDisplayMode,
     SerialFlowControl, SerialLineEnding, SerialParity, SerialRuntimeOptions, SerialSendMode,
-    SerialSessionConfig, TermMode, TerminalCommandMark, TerminalCursorShape, TerminalLifecycle,
-    TerminalSessionKind, TerminalSnapshot, TmuxAction, TmuxUiState,
+    SerialSessionConfig, TermMode, TerminalCommandMark, TerminalCommandMarkConfidence,
+    TerminalCursorShape, TerminalLifecycle, TerminalSessionKind, TerminalSnapshot, TmuxAction,
+    TmuxUiState,
 };
 
 use super::{
@@ -38,6 +39,24 @@ use super::{
 use crate::background_cache::background_display_target;
 use crate::terminal_ui::*;
 use crate::terminal_view::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CommandBlockCopy {
+    Command,
+    Output,
+    CommandAndOutput,
+}
+
+fn copyable_command(mark: &TerminalCommandMark) -> Option<&str> {
+    // Observed keystrokes and guessed prompt lines may include input that was
+    // never submitted as a command. Do not reconstruct it from screen text.
+    if mark.stale || mark.confidence != TerminalCommandMarkConfidence::High {
+        return None;
+    }
+    mark.command
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+}
 
 // Bound stale frames under continuous output when the parser repeatedly wins the lock.
 const MAX_SNAPSHOT_DEFER_DURATION: std::time::Duration = std::time::Duration::from_millis(32);
@@ -333,12 +352,15 @@ impl Render for TerminalPane {
             .theme_dilation_settle_row
             .filter(|_| theme_transition_colors.is_none());
         let scrollbar_display_offset = self.smooth_scroll_display_offset();
-        if self
-            .context_menu
-            .as_ref()
-            .and_then(|menu| menu.trigger.as_ref())
-            .is_some_and(|menu| menu.generation != self.snapshot_generation)
-        {
+        if self.context_menu.as_ref().is_some_and(|menu| {
+            menu.trigger
+                .as_ref()
+                .is_some_and(|trigger| trigger.generation != self.snapshot_generation)
+                || (menu.command_copy
+                    && self
+                        .command_copy_target(menu.command_mark_id.as_deref())
+                        .is_none())
+        }) {
             self.dismiss_terminal_context_menu(cx);
         }
         let (mut snapshot, smooth_scroll_y_offset, viewport_rows) =
@@ -2779,7 +2801,9 @@ impl TerminalPane {
         let menu_visible =
             self.context_menu_presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible;
         let telnet_line_endings = self.terminal.lock().telnet_line_endings();
-        let popup = if let Some(trigger) = menu.trigger.as_ref() {
+        let popup = if menu.command_copy {
+            self.render_command_copy_menu(menu.command_mark_id.as_deref(), cx)
+        } else if let Some(trigger) = menu.trigger.as_ref() {
             let trigger_menu_width = oxideterm_gpui_ui::estimate_menu_width(
                 tokens,
                 TERMINAL_CONTEXT_MENU_WIDTH,
@@ -3661,7 +3685,7 @@ impl TerminalPane {
         cx.notify();
     }
 
-    fn selected_command_mark(&self) -> Option<TerminalCommandMark> {
+    fn selected_command_mark(&self) -> Option<&TerminalCommandMark> {
         let selected_id = self.selected_command_mark_id.as_deref()?;
         let snapshot = self.displayed_snapshot();
         let top = snapshot
@@ -3677,7 +3701,6 @@ impl TerminalPane {
                         .visible_line(self.selectable_command_mark_end_line(mark))
                         >= top
             })
-            .cloned()
     }
 
     fn render_terminal_performance_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4275,11 +4298,10 @@ impl TerminalPane {
 
     fn render_command_mark_actions(
         &self,
-        mark: TerminalCommandMark,
+        mark: &TerminalCommandMark,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let action_top = self.command_mark_action_top(&mark);
-        let copy_label = self.preferences.command_selection_labels.copy.clone();
+        let action_top = self.command_mark_action_top(mark);
         let fold_action = self
             .command_fold_action(&mark.command_id)
             .map(|label| (mark.command_id.clone(), label));
@@ -4300,15 +4322,137 @@ impl TerminalPane {
                     }),
                 ))
             })
-            .child(self.render_command_mark_button(copy_label).on_mouse_down(
+            .child(self.render_command_copy_button(mark, cx))
+            .into_any_element()
+    }
+
+    fn render_command_copy_button(
+        &self,
+        mark: &TerminalCommandMark,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let labels = &self.preferences.command_selection_labels;
+        let tokens = &self.theme.tokens;
+        let output_id = mark.command_id.clone();
+        let menu_id = mark.command_id.clone();
+        let hover = rgb(tokens.ui.bg_hover);
+        let copy = div()
+            .debug_selector(|| "command-copy-output".into())
+            .id("command-copy-output")
+            .role(gpui::Role::Button)
+            .aria_label(labels.copy_title.clone())
+            .h_full()
+            .px(px(6.))
+            .flex()
+            .items_center()
+            .whitespace_nowrap()
+            .hover(move |button| button.bg(hover))
+            .child(labels.copy.clone())
+            .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, _, window, cx| {
                     window.prevent_default();
                     cx.stop_propagation();
-                    this.copy_command_mark_output_to_clipboard(&mark, cx);
+                    this.copy_command_block(&output_id, CommandBlockCopy::Output, cx);
                 }),
-            ))
-            .into_any_element()
+            );
+        let options = div()
+            .debug_selector(|| "command-copy-options".into())
+            .id("command-copy-options")
+            .role(gpui::Role::Button)
+            .aria_label(labels.copy_options.clone())
+            .aria_expanded(
+                self.context_menu
+                    .as_ref()
+                    .is_some_and(|menu| menu.command_copy),
+            )
+            .h_full()
+            .w(px(20.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .hover(move |button| button.bg(hover))
+            .border_l_1()
+            .border_color(rgba((tokens.ui.border << 8) | 0x66))
+            .child(
+                gpui::svg()
+                    .path("lucide/chevron-down.svg")
+                    .size(px(12.))
+                    .text_color(rgb(tokens.ui.text_muted)),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    window.focus(&this.focus_handle, cx);
+                    this.open_terminal_context_menu(event, cx);
+                    if let Some(menu) = &mut this.context_menu {
+                        // The chip may sit above or below the block. Its pointer
+                        // row does not identify the command the user selected.
+                        menu.command_copy = true;
+                        menu.command_mark_id = Some(menu_id.clone());
+                    }
+                }),
+            );
+        context_chip(
+            tokens,
+            ContextChipOptions::new()
+                .padding_x(0.)
+                .gap(0.)
+                .hover_background_color(rgba(0)),
+            None,
+            copy.into_any_element(),
+            vec![options.into_any_element()],
+        )
+    }
+
+    fn render_command_copy_menu(&self, id: Option<&str>, cx: &mut Context<Self>) -> gpui::Div {
+        let tokens = &self.theme.tokens;
+        let labels = &self.preferences.command_selection_labels;
+        let mark = self.command_copy_target(id);
+        let has_command = mark.and_then(copyable_command).is_some();
+        let items = [
+            (
+                CommandBlockCopy::Command,
+                "lucide/terminal.svg",
+                &labels.copy_command,
+            ),
+            (
+                CommandBlockCopy::Output,
+                "lucide/copy.svg",
+                &labels.copy_title,
+            ),
+            (
+                CommandBlockCopy::CommandAndOutput,
+                "lucide/file-text.svg",
+                &labels.copy_command_and_output,
+            ),
+        ];
+        let width = oxideterm_gpui_ui::estimate_menu_width(
+            tokens,
+            TERMINAL_CONTEXT_MENU_WIDTH,
+            360.,
+            true,
+            items.iter().map(|(_, _, label)| label.as_str()),
+        );
+        context_menu_event_boundary(context_menu_content(tokens).w(px(width)).children(
+            items.into_iter().map(|(part, icon, label)| {
+                let id = id.map(str::to_owned);
+                self.render_terminal_context_menu_item(
+                    icon,
+                    label.clone(),
+                    mark.is_none() || (part != CommandBlockCopy::Output && !has_command),
+                    move |this, _, _, cx| {
+                        this.dismiss_terminal_context_menu(cx);
+                        if let Some(id) = id.as_deref() {
+                            this.copy_command_block(id, part, cx);
+                        }
+                    },
+                    cx,
+                )
+            }),
+        ))
     }
 
     fn render_command_mark_button(&self, label: String) -> gpui::Div {
@@ -4328,12 +4472,14 @@ impl TerminalPane {
         let end_line = self
             .command_folding
             .visible_line(self.selectable_command_mark_end_line(mark));
-        let mark = self.displayed_command_mark(mark.clone());
         let viewport_start = self
             .displayed_snapshot()
             .scrollback_lines
             .saturating_sub(self.displayed_snapshot().display_offset);
-        let visible_start = mark.start_line.max(viewport_start);
+        let visible_start = self
+            .command_folding
+            .visible_line(mark.start_line)
+            .max(viewport_start);
         let visible_end =
             end_line.min(viewport_start.saturating_add(self.snapshot.rows.saturating_sub(1)));
         let start_row = visible_start.saturating_sub(viewport_start);
@@ -4355,13 +4501,43 @@ impl TerminalPane {
             + top.clamp(0.0, (viewport_height - actions_height).max(0.0))
     }
 
-    fn copy_command_mark_output_to_clipboard(
-        &mut self,
-        mark: &TerminalCommandMark,
-        cx: &mut Context<Self>,
-    ) {
-        let output = self.terminal.lock().command_output_text(mark);
-        cx.write_to_clipboard(ClipboardItem::new_string(output));
+    fn command_copy_target(&self, id: Option<&str>) -> Option<&TerminalCommandMark> {
+        let id = id?;
+        self.selected_command_mark().filter(|mark| {
+            !mark.stale && mark.command_id == id && self.command_actions_available(self.render_mode)
+        })
+    }
+
+    fn copy_command_block(&self, id: &str, part: CommandBlockCopy, cx: &mut Context<Self>) {
+        // Resolve the physical range at click time, including output that
+        // arrived or was reflowed while the menu was open.
+        let Some(mark) = self.command_copy_target(Some(id)) else {
+            return;
+        };
+        let command = if part == CommandBlockCopy::Output {
+            None
+        } else {
+            let Some(command) = copyable_command(mark) else {
+                return;
+            };
+            if part == CommandBlockCopy::Command {
+                cx.write_to_clipboard(ClipboardItem::new_string(command.to_owned()));
+                return;
+            }
+            Some(command)
+        };
+        let mut text = self.terminal.lock().command_output_text(mark);
+        if let Some(command) = command {
+            // Reuse the output allocation even for a large folded block.
+            let mut prefix = zeroize::Zeroizing::new(String::with_capacity(command.len() + 1));
+            prefix.push_str(command);
+            if !text.is_empty() && !command.ends_with('\n') {
+                prefix.push('\n');
+            }
+            text.reserve_exact(prefix.len());
+            text.insert_str(0, &prefix);
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
     fn render_kitty_file_transmission_confirm(
