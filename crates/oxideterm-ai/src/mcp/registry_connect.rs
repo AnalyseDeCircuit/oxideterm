@@ -461,11 +461,18 @@ impl McpRegistry {
                     "Legacy MCP initialize response is missing protocolVersion".to_string(),
                 )
             })?;
-        if negotiated_version != protocol.version {
-            return Err(McpError::Message(format!(
-                "Legacy MCP server selected unsupported protocol version {negotiated_version}"
-            )));
-        }
+        // A POST-only gateway can negotiate an older revision without switching
+        // transports. Modern revisions require discovery and per-request metadata.
+        let protocol = match negotiated_version {
+            LEGACY_STREAMABLE_HTTP_PROTOCOL_VERSION | LEGACY_SSE_PROTOCOL_VERSION => {
+                McpProtocol::legacy(negotiated_version)
+            }
+            _ => {
+                return Err(McpError::Message(format!(
+                    "Legacy MCP server selected unsupported protocol version {negotiated_version}"
+                )));
+            }
+        };
         let capabilities = initialize_result
             .get("capabilities")
             .cloned()
