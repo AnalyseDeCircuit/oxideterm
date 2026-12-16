@@ -39,12 +39,15 @@ impl ConnectionFlowEntity {
                 mut config,
                 upstream_proxy,
                 title,
-                intent,
+                mut intent,
                 host,
                 port,
                 checked_hop,
                 status,
             } => {
+                if let Err(stale) = self.claim_terminal_preflight(&mut intent) {
+                    return Some(Request::RetirePreflight(stale));
+                }
                 // Move the original proxy (including credentials) back to its launch owner.
                 config.upstream_proxy = upstream_proxy;
                 let discovery = config.discovery_origin.is_some();

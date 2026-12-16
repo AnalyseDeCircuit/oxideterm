@@ -569,6 +569,7 @@ impl WorkspaceApp {
                         &expansion.target_node_id,
                         oxideterm_ssh::ConnectionTraceMode::Connect,
                         Some(tx),
+                        None,
                         cx,
                     );
                     let step = *rx.borrow();

@@ -1478,6 +1478,7 @@ impl WorkspaceApp {
             if self.ensure_node_connection_started_without_ancestors_with_mode(
                 &node_id,
                 ConnectionTraceMode::Reconnect,
+                None,
                 cx,
             ) {
                 return true;
@@ -1653,6 +1654,15 @@ impl WorkspaceApp {
         node_id: &NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.ensure_node_connection_started_for_open(node_id, None, cx)
+    }
+
+    pub(super) fn ensure_node_connection_started_for_open(
+        &mut self,
+        node_id: &NodeId,
+        preflight: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let trace_mode = if self
             .workspace_runtime
             .read(cx)
@@ -1662,7 +1672,7 @@ impl WorkspaceApp {
         } else {
             ConnectionTraceMode::Connect
         };
-        self.connect_node_with_ancestors(node_id, trace_mode, None, cx)
+        self.connect_node_with_ancestors(node_id, trace_mode, None, preflight, cx)
     }
 
     pub(in crate::workspace) fn ensure_node_connection_started_without_ancestors(
@@ -1670,17 +1680,32 @@ impl WorkspaceApp {
         node_id: &NodeId,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.ensure_node_connection_started_without_ancestors_with_mode(
+        let attempt = self
+            .connections
+            .flow
+            .read(cx)
+            .active_proxy_step()
+            .filter(|(step, _)| &step.node_id == node_id)
+            .map(|(_, id)| id);
+        let started = self.ensure_node_connection_started_without_ancestors_with_mode(
             node_id,
             ConnectionTraceMode::Connect,
+            attempt.as_deref(),
             cx,
-        )
+        );
+        if let Some(id) = attempt
+            && !self.workspace_runtime.read(cx).has_trace_attempt(&id)
+        {
+            self.finish_ssh_preflight_card(&id, None, cx);
+        }
+        started
     }
 
     fn ensure_node_connection_started_without_ancestors_with_mode(
         &mut self,
         node_id: &NodeId,
         trace_mode: ConnectionTraceMode,
+        preflight: Option<&str>,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.node_connection_is_active_or_connecting(node_id) {
@@ -1702,7 +1727,7 @@ impl WorkspaceApp {
             node.readiness = NodeReadiness::Disconnected;
         }
         let trace_plan = self.workspace_runtime.update(cx, |runtime, _cx| {
-            runtime.new_connection_trace_plan(trace_mode, vec![node_id.clone()])
+            runtime.connection_trace_plan_for_open(trace_mode, vec![node_id.clone()], preflight)
         });
         if !self.ensure_single_node_connection_started_with_trace(node_id, Some(&trace_plan), cx) {
             self.workspace_runtime
@@ -1736,6 +1761,7 @@ impl WorkspaceApp {
         node_id: &NodeId,
         trace_mode: ConnectionTraceMode,
         progress: Option<tokio::sync::watch::Sender<oxideterm_ssh::ConnectionChainProgress>>,
+        preflight: Option<&str>,
         cx: &mut Context<Self>,
     ) -> bool {
         let Ok(path_node_ids) = self.node_router.path_to_node(node_id) else {
@@ -1773,6 +1799,7 @@ impl WorkspaceApp {
             return self.ensure_node_connection_started_without_ancestors_with_mode(
                 &nodes_to_connect[0],
                 trace_mode,
+                preflight,
                 cx,
             );
         }

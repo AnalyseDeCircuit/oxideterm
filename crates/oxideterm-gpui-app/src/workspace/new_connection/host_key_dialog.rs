@@ -66,6 +66,21 @@ impl WorkspaceApp {
                 title,
                 intent,
             }) => {
+                // The trust dialog retired the visible card. Restore its saved
+                // identity before the transport starts reporting a physical node.
+                if let (Some(target), Some(attempt)) = (
+                    intent.saved_preflight_target(),
+                    intent.preflight_attempt_id(),
+                ) {
+                    let event = oxideterm_gpui_connections::preflight::terminal_preflight_event(
+                        target,
+                        attempt.to_owned(),
+                        title.clone(),
+                        format!("{}@{}:{}", config.username, config.host, config.port),
+                        self.i18n.t("connections.trace.stage.preparing"),
+                    );
+                    self.apply_workspace_runtime_connection_trace_event(event, cx);
+                }
                 self.continue_verified_ssh_flow(config, title, intent, window, cx);
             }
             Some(HostKeyApproval::Report(message)) => self.set_connection_status(Some(message), cx),

@@ -34,6 +34,19 @@ pub struct NativeProxyConnectRun {
     pub upstream_proxy: Option<UpstreamProxyConfig>,
 }
 
+impl NativeProxyConnectRun {
+    pub fn current_attempt_id(&self) -> String {
+        // The first hop continues the card that was visible during the local command.
+        if self.plan.current_index == 0
+            && let Some(attempt) = self.intent.preflight_attempt_id()
+        {
+            return attempt.to_owned();
+        }
+        // The same hop may be retried in another run while its old worker is still returning.
+        format!("ssh-hop-{}-{}", self.generation, self.plan.current_index)
+    }
+}
+
 /// Moves the one upstream-proxy value through a single preflight worker.
 pub struct ProxyConnectPreflightContext {
     pub(crate) parent_lease: Option<oxideterm_ssh::ConnectionConsumerLease>,
@@ -73,6 +86,7 @@ pub struct ConnectionFlowEntity {
     ble_worker_results: VecDeque<BleConnectionWorkerResult>,
     active_proxy_connect_run: Option<NativeProxyConnectRun>,
     cancelled_proxy_connect_runs: VecDeque<NativeProxyConnectRun>,
+    pub(crate) terminal_preflights: HashMap<String, crate::preflight::PendingTerminalPreflight>,
     pending_sftp_pair_launches: HashMap<String, PendingStandaloneSftpPairLaunch>,
     next_proxy_connect_generation: u64,
     path_picker_task: Option<Task<()>>,
@@ -164,6 +178,7 @@ impl ConnectionFlowEntity {
             ble_worker_results: VecDeque::new(),
             active_proxy_connect_run: None,
             cancelled_proxy_connect_runs: VecDeque::new(),
+            terminal_preflights: HashMap::new(),
             pending_sftp_pair_launches: HashMap::new(),
             next_proxy_connect_generation: 0,
             path_picker_task: None,
@@ -298,6 +313,48 @@ impl ConnectionFlowEntity {
 
     pub fn has_active_proxy_connect_run(&self) -> bool {
         self.active_proxy_connect_run.is_some()
+    }
+
+    /// A repeated palette open may request SFTP in addition to the original shell.
+    /// Never attach it to a chain merely because the endpoints look alike.
+    pub fn join_saved_proxy_open(
+        &mut self,
+        id: &str,
+        target: &oxideterm_ssh::NodeId,
+        sftp: bool,
+    ) -> bool {
+        let Some(run) = self.active_proxy_connect_run.as_mut() else {
+            return false;
+        };
+        if &run.plan.target_node_id == target
+            && let SshConnectionIntent::ConnectSaved {
+                id: saved,
+                open_sftp_on_connect,
+                ..
+            } = &mut run.intent
+            && saved == id
+        {
+            *open_sftp_on_connect |= sftp;
+            return true;
+        }
+        false
+    }
+
+    pub fn active_proxy_step(
+        &self,
+    ) -> Option<(&oxideterm_ssh::NativeSessionTreeConnectStep, String)> {
+        let run = self.active_proxy_connect_run.as_ref()?;
+        Some((
+            run.plan.steps.get(run.plan.current_index)?,
+            run.current_attempt_id(),
+        ))
+    }
+
+    pub fn active_proxy_preflight_target(&self) -> Option<oxideterm_ssh::NodeId> {
+        self.active_proxy_connect_run
+            .as_ref()?
+            .intent
+            .saved_preflight_target()
     }
 
     pub fn start_proxy_connect_run(
@@ -954,6 +1011,15 @@ impl ConnectionFlowEntity {
         self.host_key_challenge
             .as_ref()
             .map(|challenge| challenge.intent.clone())
+    }
+
+    pub fn host_key_preflight_attempt_id(&self) -> Option<String> {
+        let challenge = self.host_key_challenge.as_ref()?;
+        if challenge.session_tree_challenge {
+            self.active_proxy_step().map(|(_, id)| id)
+        } else {
+            challenge.intent.preflight_attempt_id().map(str::to_owned)
+        }
     }
 
     pub fn host_key_dialog_snapshot(&self) -> Option<HostKeyDialogSnapshot> {

@@ -1368,6 +1368,7 @@ impl WorkspaceApp {
         title: String,
         mut auth_save_target: Option<new_connection::SavedAuthSaveTarget>,
         open_sftp_on_connect_override: bool,
+        preflight: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -1406,24 +1407,6 @@ impl WorkspaceApp {
                 node.dedicated_new_terminal_connection = saved_dedicated_new_terminal_connection;
                 node.ssh_channel_strategy = saved_ssh_channel_strategy;
             }
-            if let Some(session_id) = self
-                .workspace_runtime
-                .read(cx)
-                .ssh_terminal_session_ids_for_node(&node_id)
-                .first()
-                .copied()
-                && self.focus_terminal_session(session_id, window, cx)
-            {
-                let _ = self.connection_store.mark_used(&saved_connection_id);
-                self.maybe_open_sftp_after_terminal_open(
-                    &node_id,
-                    session_id,
-                    open_sftp_on_connect,
-                    window,
-                    cx,
-                );
-                return Ok(());
-            }
             if self.ssh_nodes.contains_key(&node_id) {
                 let node_config = self
                     .config_for_reused_saved_node(&node_id, &config)
@@ -1436,6 +1419,7 @@ impl WorkspaceApp {
                 self.queue_ssh_terminal_tab_for_node_with_mark_used(
                     origin,
                     node_id,
+                    preflight,
                     post_connect_command,
                     node_config,
                     title,
@@ -1481,6 +1465,7 @@ impl WorkspaceApp {
             self.queue_ssh_terminal_tab_for_node_with_mark_used(
                 origin,
                 target_node_id,
+                preflight,
                 post_connect_command,
                 target_config,
                 title,
@@ -1511,24 +1496,6 @@ impl WorkspaceApp {
                         saved_dedicated_new_terminal_connection;
                     node.ssh_channel_strategy = saved_ssh_channel_strategy;
                 }
-                if let Some(session_id) = self
-                    .workspace_runtime
-                    .read(cx)
-                    .ssh_terminal_session_ids_for_node(&existing_node_id)
-                    .first()
-                    .copied()
-                    && self.focus_terminal_session(session_id, window, cx)
-                {
-                    let _ = self.connection_store.mark_used(&saved_connection_id);
-                    self.maybe_open_sftp_after_terminal_open(
-                        &existing_node_id,
-                        session_id,
-                        open_sftp_on_connect,
-                        window,
-                        cx,
-                    );
-                    return Ok(());
-                }
                 if let Some((node_title, node_saved_connection_id)) = self
                     .ssh_nodes
                     .get(&existing_node_id)
@@ -1549,6 +1516,7 @@ impl WorkspaceApp {
                     self.queue_ssh_terminal_tab_for_node_with_mark_used(
                         origin,
                         existing_node_id,
+                        preflight,
                         post_connect_command,
                         node_config,
                         node_title,
@@ -1578,6 +1546,7 @@ impl WorkspaceApp {
             let result = self.queue_ssh_terminal_tab_for_node_with_mark_used(
                 origin,
                 node_id,
+                preflight,
                 post_connect_command,
                 config,
                 title,
@@ -1656,6 +1625,33 @@ impl WorkspaceApp {
         updated_saved_node_config_for_connect(&self.node_router, node_id, accepted_config)
     }
 
+    fn saved_terminal_for_node(
+        &self,
+        node_id: &NodeId,
+        cx: &App,
+    ) -> Option<(TerminalSessionId, Entity<TerminalPane>)> {
+        // The saved route already selected the node. Prefer a live consumer over an
+        // older exited shell, preserving session order among equivalent candidates.
+        self.workspace_runtime
+            .read(cx)
+            .ssh_terminal_session_ids_for_node(node_id)
+            .into_iter()
+            .filter_map(|id| {
+                self.terminal_pane_for_session(id, cx)
+                    .map(|pane| (id, pane))
+            })
+            .min_by_key(|(_, pane)| {
+                let pane = pane.read(cx);
+                if pane.ssh_reconnect_starting() {
+                    1
+                } else if pane.lifecycle().is_running() {
+                    0
+                } else {
+                    2
+                }
+            })
+    }
+
     pub(in crate::workspace) fn try_reuse_active_saved_connection_terminal(
         &mut self,
         saved_connection_id: &str,
@@ -1675,23 +1671,13 @@ impl WorkspaceApp {
                 connection,
                 saved_connection_id,
             );
-            // `then_some` evaluates its argument eagerly. Use `first()` so a
-            // ready node without attached terminals can be skipped instead of
-            // indexing an empty terminal list during startup/event handling.
-            let runtime_ready = self
-                .node_router
-                .node_state(node_id)
-                .is_ok_and(|snapshot| snapshot.state.readiness == NodeReadiness::Ready);
-            let session_id = self
-                .workspace_runtime
-                .read(cx)
-                .ssh_terminal_session_ids_for_node(node_id)
-                .first()
-                .copied();
-            (matching_saved_node && runtime_ready)
-                .then_some(session_id)
-                .flatten()
-                .map(|session| (node_id.clone(), session))
+            if !matching_saved_node || !self.node_is_ready_for_terminal(node_id) {
+                return None;
+            }
+            let (session, pane) = self.saved_terminal_for_node(node_id, cx)?;
+            let pane = pane.read(cx);
+            (pane.lifecycle().is_running() || pane.ssh_reconnect_starting())
+                .then(|| (node_id.clone(), session))
         }) else {
             return false;
         };
@@ -2493,6 +2479,7 @@ impl WorkspaceApp {
         &mut self,
         origin: TerminalLaunchOrigin,
         node_id: NodeId,
+        preflight: Option<&str>,
         post_connect_command: Option<String>,
         config: SshConfig,
         title: String,
@@ -2516,16 +2503,34 @@ impl WorkspaceApp {
             self.associate_existing_node_with_saved_connection(&node_id, saved_connection_id);
             self.sync_saved_ssh_tools(cx);
         }
+        // An explicit "new terminal" on a saved node still needs a fresh shell.
+        let existing = mark_used_connection_id
+            .as_ref()
+            .and_then(|_| self.saved_terminal_for_node(&node_id, cx))
+            .filter(|(session, _)| self.focus_terminal_session(*session, window, cx));
         if self.node_is_ready_for_terminal(&node_id) {
-            self.create_initial_ssh_terminal_tab_for_existing_node(
-                origin,
-                &node_id,
-                post_connect_command,
-                title,
-                open_sftp_on_connect,
-                window,
-                cx,
-            )?;
+            if let Some((session, _)) = existing {
+                if !self.ensure_ssh_terminal_session_running(&node_id, session, cx) {
+                    return Ok(());
+                }
+                self.maybe_open_sftp_after_terminal_open(
+                    &node_id,
+                    session,
+                    open_sftp_on_connect,
+                    window,
+                    cx,
+                );
+            } else {
+                self.create_initial_ssh_terminal_tab_for_existing_node(
+                    origin,
+                    &node_id,
+                    post_connect_command,
+                    title,
+                    open_sftp_on_connect,
+                    window,
+                    cx,
+                )?;
+            }
             if let Some(request) = save_after_open {
                 self.save_connection_after_terminal_open(request, cx);
             }
@@ -2544,6 +2549,7 @@ impl WorkspaceApp {
                 .clone()
                 .or_else(|| saved_connection_id.clone())
                 .map(|id| SshConnectionIntent::ConnectSaved {
+                    preflight_attempt_id: None,
                     origin,
                     id,
                     auth_save_target: None,
@@ -2556,6 +2562,7 @@ impl WorkspaceApp {
                         .map(|node| node.terminal_options.clone())
                         .unwrap_or_default();
                     SshConnectionIntent::Connect(SshTerminalConnectionOptions {
+                        preflight_attempt_id: None,
                         ssh_tools: self.node_ssh_tools(&node_id),
                         origin,
                         terminal: terminal_options,
@@ -2591,7 +2598,7 @@ impl WorkspaceApp {
             runtime.queue_ssh_terminal_open(
                 runtime_entity::PendingSshTerminalOpen {
                     origin,
-                    reconnect_session_id: None,
+                    reconnect_session_id: existing.as_ref().map(|(session, _)| *session),
                     node_id: node_id.clone(),
                     post_connect_command,
                     mark_used_connection_id,
@@ -2610,13 +2617,44 @@ impl WorkspaceApp {
             cx.notify();
             return Ok(());
         }
-        if !self.ensure_node_connection_started(&node_id, cx)
-            && let Some(node) = self.ssh_nodes.get_mut(&node_id)
+        if let Some((_, pane)) = &existing
+            && pane.read(cx).can_reconnect_ssh()
         {
-            node.pending_auth_save_target = None;
+            pane.update(cx, |pane, cx| pane.set_ssh_reconnect_pending(true, cx));
+        }
+        if !self
+            .workspace_runtime
+            .read(cx)
+            .node_has_in_flight_connection(&node_id)
+            && !self.ensure_node_connection_started_for_open(&node_id, preflight, cx)
+        {
+            if let Some((session, pane)) = existing {
+                self.workspace_runtime.update(cx, |runtime, _| {
+                    runtime.remove_pending_ssh_terminal_reconnect(&node_id, session);
+                });
+                pane.update(cx, |pane, cx| pane.clear_ssh_reconnect_waiting(cx));
+            }
+            if let Some(node) = self.ssh_nodes.get_mut(&node_id) {
+                node.pending_auth_save_target = None;
+            }
         }
         cx.notify();
         Ok(())
+    }
+
+    fn ensure_ssh_terminal_session_running(
+        &mut self,
+        node_id: &NodeId,
+        session: TerminalSessionId,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Automatic recovery can restore this exact pane before a queued open arrives.
+        let Some(pane) = self.terminal_pane_for_session(session, cx) else {
+            return false;
+        };
+        pane.read(cx).ssh_reconnect_starting()
+            || pane.read(cx).lifecycle().is_running()
+            || self.reconnect_ssh_terminal_session(session, node_id, false, cx)
     }
 
     pub(in crate::workspace) fn open_ready_ssh_terminal_requests(
@@ -2628,31 +2666,17 @@ impl WorkspaceApp {
         let mut opened = false;
         for request in requests {
             if let Some(session_id) = request.reconnect_session_id {
-                // An automatic node recovery can restore this same pane before the queued intent.
-                let already_running = self
-                    .tab_host
-                    .read(cx)
-                    .terminal_location(session_id)
-                    .and_then(|location| {
-                        self.tab_host
-                            .read(cx)
-                            .terminal_pane_for_target(location.pane_id, session_id)
-                    })
-                    .is_some_and(|pane| {
-                        pane.read(cx).lifecycle().is_running()
-                            || pane.read(cx).ssh_reconnect_starting()
-                    });
-                if !already_running {
-                    opened |= self.reconnect_ssh_terminal_session(
-                        session_id,
-                        &request.node_id,
-                        false,
-                        cx,
-                    );
+                if !self.ensure_ssh_terminal_session_running(&request.node_id, session_id, cx) {
+                    continue;
                 }
-                continue;
-            }
-            if let Err(error) = self.create_initial_ssh_terminal_tab_for_existing_node(
+                self.maybe_open_sftp_after_terminal_open(
+                    &request.node_id,
+                    session_id,
+                    request.open_sftp_on_connect,
+                    window,
+                    cx,
+                );
+            } else if let Err(error) = self.create_initial_ssh_terminal_tab_for_existing_node(
                 request.origin,
                 &request.node_id,
                 request.post_connect_command,
@@ -3148,6 +3172,127 @@ mod create_tests {
         );
     }
 
+    fn attach_failing_ssh_terminal(
+        ws: &mut WorkspaceApp,
+        node: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<WorkspaceApp>,
+    ) -> TerminalSessionId {
+        // The registry binding is ready, but the in-memory transport cannot open a
+        // shell channel. This leaves a real exited SSH pane without dialing a host.
+        let config = ws.node_router.node_runtime_snapshot(node).unwrap().config;
+        let handle = ws
+            .ssh_registry
+            .acquire(config, ConnectionConsumer::NodeRouter(node.0.clone()));
+        handle.set_physical(Arc::new(()));
+        ws.ssh_registry
+            .mark_state(handle.connection_id(), ConnectionState::Active);
+        ws.node_router
+            .bind_connection(node, handle.connection_id())
+            .unwrap();
+        ws.create_ssh_terminal_tab_for_existing_node_with_policy(
+            node,
+            None,
+            "Existing".into(),
+            false,
+            window,
+            cx,
+        )
+        .unwrap()
+    }
+
+    #[gpui::test]
+    async fn saved_open_restarts_an_exited_shell_once_and_retries_offline_in_place(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workspace::session_manager::tests::isolated_workspace_fixture;
+
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_SAVED_REOPEN_DIR") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let ws = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(ws, window, cx)
+        });
+        let ws = shell.read_with(cx, |shell, _| shell.session_entity());
+        let saved = saved_connection_metadata("reopen");
+        let config = SshConfig {
+            host: saved.host.clone(),
+            username: saved.username.clone(),
+            pre_connect_command: Some("exit 37".into()),
+            proxy_command: Some(oxideterm_ssh::ProxyCommandConfig::Unavailable),
+            ..Default::default()
+        };
+        let (node, session, pane, tab) = cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.connection_store
+                    .upsert_imported_connection(saved.clone())
+                    .unwrap();
+                let node = ws.materialize_ssh_root_node(
+                    config.clone(),
+                    saved.name.clone(),
+                    Some(saved.id.clone()),
+                );
+                let session = attach_failing_ssh_terminal(ws, &node, window, cx);
+                let pane = ws.terminal_pane_for_session(session, cx).unwrap();
+                (node, session, pane, ws.active_tab_id(cx).unwrap())
+            })
+        });
+        let reopen = |ws: &mut WorkspaceApp,
+                      attempt: &str,
+                      window: &mut Window,
+                      cx: &mut Context<WorkspaceApp>| {
+            ws.open_or_create_saved_ssh_terminal_tab(
+                saved.id.clone(),
+                TerminalLaunchOrigin::Manual,
+                config.clone(),
+                saved.name.clone(),
+                None,
+                false,
+                Some(attempt),
+                window,
+                cx,
+            )
+            .unwrap();
+        };
+        cx.condition(&pane, |pane, _| pane.can_reconnect_ssh())
+            .await;
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.open_settings_tab(window, cx);
+                assert!(!ws.try_reuse_active_saved_connection_terminal(
+                    &saved.id, &saved, false, window, cx,
+                ));
+                reopen(ws, "restart", window, cx);
+                reopen(ws, "duplicate", window, cx);
+                assert_eq!(ws.active_tab_id(cx), Some(tab));
+                assert_eq!(pane.read(cx).ssh_reconnect_generation(), 1);
+            })
+        });
+        cx.condition(&pane, |pane, _| pane.can_reconnect_ssh())
+            .await;
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.workspace_runtime
+                    .update(cx, |runtime, _| runtime.reset_node_connection(&node));
+                reopen(ws, "offline", window, cx);
+                reopen(ws, "duplicate", window, cx);
+                let runtime = ws.workspace_runtime.read(cx);
+                assert!(runtime.has_trace_attempt("offline"));
+                assert!(!runtime.has_trace_attempt("duplicate"));
+                assert!(!pane.read(cx).can_reconnect_ssh());
+            })
+        });
+        cx.condition(&pane, |pane, _| pane.can_reconnect_ssh())
+            .await;
+        ws.read_with(cx, |ws, cx| {
+            let runtime = ws.workspace_runtime.read(cx);
+            assert_eq!(runtime.ssh_terminal_session_ids_for_node(&node), [session]);
+            assert!(!runtime.node_has_in_flight_connection(&node));
+        });
+    }
+
     fn saved_proxy_destination() -> oxideterm_connections::SavedConnection {
         let mut target = saved_connection_metadata("destination");
         target.upstream_proxy = SavedUpstreamProxyPolicy::Direct;
@@ -3211,6 +3356,10 @@ mod create_tests {
                 requested.auth = AuthMethod::password("current-target");
                 requested.proxy_chain.as_mut().unwrap()[0].auth =
                     AuthMethod::password("current-hop");
+                attach_failing_ssh_terminal(ws, destination, window, cx);
+                ws.workspace_runtime.update(cx, |runtime, _| {
+                    runtime.reset_node_connection(destination);
+                });
                 // Stop at the existing route's lock, before any network preflight.
                 ws.workspace_runtime.update(cx, |runtime, _| {
                     assert!(runtime.try_lock_connecting_node(hop));
@@ -3227,6 +3376,14 @@ mod create_tests {
                 );
                 ws.workspace_runtime
                     .update(cx, |runtime, _| runtime.unlock_connecting_node(hop));
+                assert!(
+                    ws.connections
+                        .session_manager
+                        .read(cx)
+                        .status
+                        .as_deref()
+                        .is_some_and(|status| status.contains("NODE_LOCK_BUSY"))
+                );
                 assert_eq!(&ws.saved_ssh_nodes[&target.id], destination);
                 assert_eq!(ws.node_router.root_node_ids(), [hop.clone()]);
                 assert_eq!(ws.ssh_nodes[hop].title, "Production bastion");

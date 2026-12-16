@@ -234,24 +234,89 @@ fn form_close_releases_drafts_and_moves_proxy_run_to_cleanup(cx: &mut TestAppCon
 }
 
 #[gpui::test]
+fn superseded_preflight_cannot_change_a_retry_or_open_a_host_key_prompt(cx: &mut TestAppContext) {
+    use crate::views::ConnectionsWindowRequest as Request;
+
+    let flow = cx.new(ConnectionFlowEntity::new);
+    flow.update(cx, |flow, cx| {
+        flow.replace_form(NewConnectionForm::default(), cx);
+        let i18n = Default::default();
+        let mut start = || {
+            let mut intent = SshConnectionIntent::Connect(Default::default());
+            flow.begin_terminal_preflight(&mut intent, &SshConfig::default(), "draft", &i18n, None)
+                .unwrap();
+            intent
+        };
+        let old = start();
+        let retry = start();
+        flow.set_form_feedback(Some(true), Some("retry".into()), cx);
+        let result = |intent, status| SshConnectionWorkerResult::Preflight {
+            config: SshConfig::default(),
+            upstream_proxy: None,
+            title: "draft".into(),
+            intent,
+            host: "example.test".into(),
+            port: 22,
+            checked_hop: None,
+            status,
+        };
+        for status in [
+            HostKeyStatus::Verified,
+            unknown_host_key_challenge().status,
+            HostKeyStatus::Error { message: "late failure".into() },
+        ] {
+            assert!(matches!(
+                flow.apply_ssh_worker_result(result(old.clone(), status), &i18n, cx),
+                Some(Request::RetirePreflight(id)) if Some(id.as_str()) == old.preflight_attempt_id()
+            ));
+        }
+        assert!(!flow.has_host_key_challenge());
+        assert!(flow.form.form.as_ref().unwrap().pending);
+        assert!(matches!(
+            flow.apply_ssh_worker_result(result(retry.clone(), HostKeyStatus::Verified), &i18n, cx),
+            Some(Request::VerifiedSsh { intent, .. }) if intent == retry
+        ));
+    });
+}
+
+#[gpui::test]
 fn proxy_run_transitions_and_host_key_state_stay_inside_entity(cx: &mut TestAppContext) {
     let entity = cx.new(ConnectionFlowEntity::new);
     let target_node_id = NodeId::new("target");
 
     entity.update(cx, |entity, cx| {
-        assert!(
-            entity
-                .start_proxy_connect_run(proxy_connect_run(), cx)
-                .is_ok()
-        );
+        let mut run = proxy_connect_run();
+        run.intent = SshConnectionIntent::ConnectSaved {
+            preflight_attempt_id: None,
+            origin: Default::default(),
+            id: "saved-target".into(),
+            auth_save_target: None,
+            open_sftp_on_connect: false,
+        };
+        let initial = entity
+            .begin_terminal_preflight(
+                &mut run.intent,
+                &SshConfig::default(),
+                &run.title,
+                &Default::default(),
+                None,
+            )
+            .unwrap();
+        entity.claim_terminal_preflight(&mut run.intent).unwrap();
+        assert!(entity.start_proxy_connect_run(run, cx).is_ok());
         assert!(matches!(
             entity.proxy_connect_next_action(),
             Some(NativeSessionTreeConnectAction::Preflight { .. })
         ));
+        let (_, attempt) = entity.active_proxy_step().unwrap();
+        assert_eq!(attempt, initial.attempt_id);
 
         let context = entity
             .take_proxy_connect_preflight_context(cx)
             .expect("preflight context");
+        assert!(!entity.join_saved_proxy_open("other", &target_node_id, true));
+        assert!(!entity.join_saved_proxy_open("saved-target", &NodeId::new("other"), true));
+        assert!(entity.join_saved_proxy_open("saved-target", &target_node_id, true));
         assert_eq!(context.generation, 1);
         assert_eq!(context.step_index, 0);
         assert!(entity.restore_proxy_connect_preflight_context(context, cx));
@@ -271,6 +336,10 @@ fn proxy_run_transitions_and_host_key_state_stay_inside_entity(cx: &mut TestAppC
             },
             cx,
         ));
+        assert_eq!(
+            entity.host_key_preflight_attempt_id().as_ref(),
+            Some(&attempt)
+        );
         let challenge = entity
             .take_host_key_challenge(cx)
             .expect("proxy host-key challenge");
@@ -290,11 +359,31 @@ fn proxy_run_transitions_and_host_key_state_stay_inside_entity(cx: &mut TestAppC
                 if step.host_key_replacement == Some(replacement)
                     && step.expected_host_key_fingerprint.as_deref() == Some("SHA256:test")
         ));
+        assert_eq!(entity.active_proxy_step().unwrap().1, attempt);
         assert!(entity.advance_active_proxy_connect_after_node_connected(&target_node_id, cx));
         assert!(matches!(
             entity.proxy_connect_next_action(),
             Some(NativeSessionTreeConnectAction::Complete { .. })
         ));
+        assert!(entity.active_proxy_step().is_none());
+        assert!(matches!(
+            entity.take_active_proxy_connect_run(cx).unwrap().intent,
+            SshConnectionIntent::ConnectSaved {
+                open_sftp_on_connect: true,
+                ..
+            }
+        ));
+        assert!(
+            entity
+                .start_proxy_connect_run(proxy_connect_run(), cx)
+                .is_ok()
+        );
+        let (retry, retry_attempt) = entity.active_proxy_step().unwrap();
+        assert_eq!(retry.node_id, target_node_id);
+        assert_ne!(
+            retry_attempt, attempt,
+            "a dismissed hop must not hide a later retry"
+        );
     });
 }
 

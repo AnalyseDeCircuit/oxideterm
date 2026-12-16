@@ -192,7 +192,7 @@ impl WorkspaceApp {
         &mut self,
         mut config: SshConfig,
         title: String,
-        intent: SshConnectionIntent,
+        mut intent: SshConnectionIntent,
         save: Option<SaveConnectionWithSftpPolicy>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -202,27 +202,33 @@ impl WorkspaceApp {
         {
             let window_handle = window.window_handle();
             let i18n = self.i18n.clone();
+            let attempt = intent.preflight_attempt_id().map(str::to_owned);
             let (gate, window_close) = self.spawn_window_pre_connect(command, window, cx);
             cx.spawn(async move |workspace, cx| {
                 let _window_close = window_close;
-                let Ok(result) = gate.await else {
+                let result = gate.await;
+                // Retire ownership even when the window closed while the gate was running.
+                let Ok(true) =
+                    workspace.update(cx, |this, cx| this.claim_proxy_preflight(&mut intent, cx))
+                else {
+                    return;
+                };
+                let Ok(result) = result else {
+                    if let Some(id) = attempt {
+                        let _ = workspace
+                            .update(cx, |this, cx| this.finish_ssh_preflight_card(&id, None, cx));
+                    }
                     return;
                 };
                 let failure = result.err();
-                let _ = cx.update_window(window_handle, move |_, window, cx| {
+                let delivery = cx.update_window(window_handle, |_, window, cx| {
                     let _ = workspace.update(cx, |this, cx| {
                         if let Some(failure) = failure {
                             let message = oxideterm_terminal::pre_connect_failure_message(
                                 Some(&i18n),
                                 failure,
                             );
-                            let reported_to_form = this.connections.flow.update(cx, |flow, cx| {
-                                flow.set_form_feedback(None, Some(message.clone()), cx)
-                            });
-                            if !reported_to_form {
-                                this.set_connection_status(Some(message), cx);
-                            }
-                            cx.notify();
+                            this.fail_proxy_preflight(attempt.as_deref(), message, cx);
                             return;
                         }
                         config.pre_connect_completed = true;
@@ -231,11 +237,37 @@ impl WorkspaceApp {
                         );
                     });
                 });
+                if delivery.is_err()
+                    && let Some(id) = attempt
+                {
+                    let _ = workspace
+                        .update(cx, |this, cx| this.finish_ssh_preflight_card(&id, None, cx));
+                }
             })
             .detach();
             return;
         }
-        self.start_proxy_session_tree_connect_after_gate(config, title, intent, save, window, cx);
+        if self.claim_proxy_preflight(&mut intent, cx) {
+            self.start_proxy_session_tree_connect_after_gate(
+                config, title, intent, save, window, cx,
+            );
+        }
+    }
+
+    fn claim_proxy_preflight(
+        &mut self,
+        intent: &mut SshConnectionIntent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Err(id) = self
+            .connections
+            .flow
+            .update(cx, |flow, _| flow.claim_terminal_preflight(intent))
+        {
+            self.finish_ssh_preflight_card(&id, None, cx);
+            return false;
+        }
+        true
     }
 
     fn start_proxy_session_tree_connect_after_gate(
@@ -248,13 +280,14 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         use oxideterm_gpui_connections::proxy_launch::{CHAIN_LOCK_BUSY, ProxyExpansion};
+        let attempt = intent.preflight_attempt_id().map(str::to_owned);
         if self
             .connections
             .flow
             .read(cx)
             .has_active_proxy_connect_run()
         {
-            return self.report_proxy_session_tree_error(CHAIN_LOCK_BUSY.to_owned(), cx);
+            return self.fail_proxy_preflight(attempt.as_deref(), CHAIN_LOCK_BUSY.to_owned(), cx);
         }
         // Compare the complete route before prepare takes the upstream proxy.
         if let SshConnectionIntent::ConnectSaved {
@@ -262,6 +295,7 @@ impl WorkspaceApp {
             origin,
             auth_save_target,
             open_sftp_on_connect,
+            ..
         } = &mut intent
             && let Some((node_id, node_config)) = crate::workspace::tabs::prepare_saved_proxy_reuse(
                 &mut self.saved_ssh_nodes,
@@ -277,37 +311,26 @@ impl WorkspaceApp {
             self.sync_saved_ssh_tools(cx);
             self.arm_saved_auth_save(&node_id, auth_save_target.take());
             let open_sftp = self.resolve_open_sftp_on_connect(Some(id), *open_sftp_on_connect);
-            let session = self
-                .workspace_runtime
-                .read(cx)
-                .ssh_terminal_session_ids_for_node(&node_id)
-                .first()
-                .copied();
-            if let Some(session_id) = session
-                && self.focus_terminal_session(session_id, window, cx)
-            {
-                self.connections.finish_verified_saved_form(cx);
-                let _ = self.connection_store.mark_used(id);
-                self.maybe_open_sftp_after_terminal_open(
-                    &node_id, session_id, open_sftp, window, cx,
-                );
-                return;
-            }
             let (id, origin) = (id.clone(), *origin);
-            if self.start_existing_session_tree_connect(
-                node_id.clone(),
-                title.clone(),
-                intent,
-                &mut save,
-                window,
-                cx,
-            ) {
+            // An exited terminal still has a tab. Offline routes must pass the
+            // existing per-hop host-key checks before restoring its shell.
+            if !self.node_is_ready_for_terminal(&node_id)
+                && self.start_existing_session_tree_connect(
+                    node_id.clone(),
+                    title.clone(),
+                    intent,
+                    &mut save,
+                    window,
+                    cx,
+                )
+            {
                 return;
             }
             self.connections.finish_verified_saved_form(cx);
-            if let Err(error) = self.queue_ssh_terminal_tab_for_node_with_mark_used(
+            let result = self.queue_ssh_terminal_tab_for_node_with_mark_used(
                 origin,
                 node_id,
+                attempt.as_deref(),
                 config.post_connect_command.take(),
                 node_config,
                 title,
@@ -317,9 +340,8 @@ impl WorkspaceApp {
                 open_sftp,
                 window,
                 cx,
-            ) {
-                self.report_proxy_session_tree_error(error.to_string(), cx);
-            }
+            );
+            self.finish_verified_launch(attempt, result, false, cx);
             return;
         }
         let request = ProxyExpansion::prepare(&mut config, title, intent, save);
@@ -329,14 +351,16 @@ impl WorkspaceApp {
             request.title().to_owned(),
         ) {
             Ok(expansion) => expansion,
-            Err(error) => return self.report_proxy_session_tree_error(error.to_string(), cx),
+            Err(error) => {
+                return self.fail_proxy_preflight(attempt.as_deref(), error.to_string(), cx);
+            }
         };
         let result = self.connections.flow.update(cx, |flow, cx| {
             flow.stage_proxy_expansion(request, &expansion, cx)
         });
         match result {
             Ok(consent) => self.arm_saved_auth_save(&expansion.target_node_id, consent),
-            Err(error) => return self.report_proxy_session_tree_error(error, cx),
+            Err(error) => return self.fail_proxy_preflight(attempt.as_deref(), error, cx),
         }
         self.continue_active_proxy_session_tree_connect(window, cx);
     }
@@ -353,6 +377,7 @@ impl WorkspaceApp {
         let runtime = self.workspace_runtime.read(cx);
         let chain_locked = runtime.has_active_connection_chain();
         let node_locks = runtime.connecting_node_locks().clone();
+        let attempt = intent.preflight_attempt_id().map(str::to_owned);
         let result = self.connections.flow.update(cx, |flow, cx| {
             flow.stage_existing_proxy_chain(
                 &self.node_router,
@@ -381,7 +406,7 @@ impl WorkspaceApp {
                 true
             }
             Err(error) => {
-                self.report_proxy_session_tree_error(error, cx);
+                self.fail_proxy_preflight(attempt.as_deref(), error, cx);
                 true
             }
         }
@@ -392,9 +417,41 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let request = self.connections.flow.update(cx, |flow, cx| {
-            flow.next_proxy_chain_request(&self.node_router, &self.connection_store, &self.i18n, cx)
+        let (previous, request) = self.connections.flow.update(cx, |flow, cx| {
+            let previous = flow.active_proxy_step().map(|(_, id)| id);
+            let request = flow.next_proxy_chain_request(
+                &self.node_router,
+                &self.connection_store,
+                &self.i18n,
+                cx,
+            );
+            (previous, request)
         });
+        let flow = self.connections.flow.read(cx);
+        let step = flow.active_proxy_step();
+        // A hop can become ready independently while its host key is being checked.
+        let retired = previous.filter(|old| step.as_ref().is_none_or(|(_, id)| id != old));
+        if let Some((step, attempt_id)) = step
+            && (!step.can_connect_without_preflight() || step.has_accepted_host_key())
+            && let Some(node) = self.ssh_nodes.get(&step.node_id)
+        {
+            let event = oxideterm_gpui_connections::preflight::terminal_preflight_event(
+                flow.active_proxy_preflight_target()
+                    .unwrap_or_else(|| step.node_id.clone()),
+                attempt_id,
+                node.title.clone(),
+                format!("{}@{}:{}", node.endpoint.username, step.host, step.port),
+                self.i18n.t(if step.has_accepted_host_key() {
+                    "connections.trace.stage.preparing"
+                } else {
+                    "ssh.form.checking_host_key"
+                }),
+            );
+            self.apply_workspace_runtime_connection_trace_event(event, cx);
+        }
+        if let Some(id) = retired {
+            self.finish_ssh_preflight_card(&id, None, cx);
+        }
         if let Some(request) = request {
             self.dispatch_connections_request(request, Some(window), cx);
         }
@@ -436,6 +493,7 @@ impl WorkspaceApp {
         let _ = self.queue_ssh_terminal_tab_for_node_with_mark_used(
             terminal.origin,
             terminal.node_id,
+            None,
             terminal.config.post_connect_command.clone(),
             terminal.config,
             terminal.title,
@@ -550,6 +608,7 @@ impl WorkspaceApp {
         run: &NativeProxyConnectRun,
         cx: &mut Context<Self>,
     ) {
+        self.finish_ssh_preflight_card(&run.current_attempt_id(), None, cx);
         self.cleanup_proxy_session_tree_plan(&run.plan, cx);
     }
 
@@ -576,6 +635,18 @@ impl WorkspaceApp {
                 runtime.unlock_connecting_node(&step.node_id);
             }
         });
+    }
+
+    fn fail_proxy_preflight(
+        &mut self,
+        attempt: Option<&str>,
+        error: String,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(id) = attempt {
+            self.finish_ssh_preflight_card(id, Some(&error), cx);
+        }
+        self.report_proxy_session_tree_error(error, cx);
     }
 
     pub(in crate::workspace::new_connection) fn report_proxy_session_tree_error(
@@ -625,29 +696,42 @@ impl WorkspaceApp {
                     });
                 }
             }
-            SshConnectionIntent::Connect(connection_options) => {
+            SshConnectionIntent::Connect(mut connection_options) => {
                 if config.discovery_origin.is_some() {
                     self.set_connection_status(None, cx);
                 }
-                self.open_verified_manual_ssh(config, title, connection_options, window, cx);
+                let attempt = connection_options.preflight_attempt_id.take();
+                let discovery = config.discovery_origin.is_some();
+                let result = self.open_verified_manual_ssh(
+                    config,
+                    title,
+                    connection_options,
+                    attempt.as_deref(),
+                    window,
+                    cx,
+                );
+                self.finish_verified_launch(attempt, result, discovery, cx);
             }
             SshConnectionIntent::ConnectSaved {
+                preflight_attempt_id,
                 origin,
                 id,
                 auth_save_target,
                 open_sftp_on_connect,
             } => {
                 self.connections.finish_verified_saved_form(cx);
-                let _ = self.open_or_create_saved_ssh_terminal_tab(
+                let result = self.open_or_create_saved_ssh_terminal_tab(
                     id,
                     origin,
                     config,
                     title,
                     auth_save_target,
                     open_sftp_on_connect,
+                    preflight_attempt_id.as_deref(),
                     window,
                     cx,
                 );
+                self.finish_verified_launch(preflight_attempt_id, result, false, cx);
             }
             SshConnectionIntent::Mosh(options) => {
                 let Some(executable) = self.plugin_entity.read(cx).mosh_executable() else {
@@ -974,14 +1058,34 @@ impl WorkspaceApp {
         }
     }
 
+    fn finish_verified_launch(
+        &mut self,
+        attempt_id: Option<String>,
+        result: anyhow::Result<()>,
+        discovery: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let message = result.err().map(|error| error.to_string());
+        // Reusing an existing terminal or joining a pending transport produces no new node trace.
+        if let Some(id) = attempt_id
+            && !self.workspace_runtime.read(cx).has_trace_attempt(&id)
+        {
+            self.finish_ssh_preflight_card(&id, message.as_deref(), cx);
+        }
+        if let Some(message) = message {
+            self.report_ssh_preflight_error(message, discovery, cx);
+        }
+    }
+
     fn open_verified_manual_ssh(
         &mut self,
         config: SshConfig,
         title: String,
         options: SshTerminalConnectionOptions,
+        preflight: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> anyhow::Result<()> {
         use oxideterm_gpui_connections::preflight::VerifiedManualSshRoute;
         let route = self.connections.flow.update(cx, |flow, cx| {
             flow.prepare_verified_manual_terminal(&config, cx)
@@ -993,7 +1097,7 @@ impl WorkspaceApp {
         {
             let node = NodeId::new(node.clone());
             self.restore_discovery_transport(node, config, cx);
-            return;
+            return Ok(());
         }
         let (node_id, direct_config) = match route {
             VerifiedManualSshRoute::Direct => (
@@ -1001,10 +1105,8 @@ impl WorkspaceApp {
                 Some(config),
             ),
             VerifiedManualSshRoute::SessionTree => {
-                match self.expand_ssh_connection_tree(None, config, title.clone()) {
-                    Ok(expansion) => (expansion.target_node_id, None),
-                    Err(error) => return self.set_connection_status(Some(error.to_string()), cx),
-                }
+                let expansion = self.expand_ssh_connection_tree(None, config, title.clone())?;
+                (expansion.target_node_id, None)
             }
         };
         let open_sftp_on_connect = options.resolves_open_sftp_on_connect(
@@ -1020,13 +1122,15 @@ impl WorkspaceApp {
                 .node_runtime_snapshot(&node_id)
                 .map(|snapshot| snapshot.config)
         }) else {
-            return;
+            return Err(anyhow::anyhow!(
+                self.i18n.t("ssh.form.runtime_node_missing")
+            ));
         };
-        let discovery = config.discovery_origin.is_some();
         let post_connect_command = config.post_connect_command.clone();
-        if let Err(error) = self.queue_ssh_terminal_tab_for_node_with_mark_used(
+        self.queue_ssh_terminal_tab_for_node_with_mark_used(
             options.origin,
             node_id,
+            preflight,
             post_connect_command,
             config,
             title,
@@ -1036,10 +1140,7 @@ impl WorkspaceApp {
             open_sftp_on_connect,
             window,
             cx,
-        ) && discovery
-        {
-            self.report_discovery_open_error(error.to_string(), cx);
-        }
+        )
     }
 
     fn start_standalone_sftp_test(&mut self, config: SshConfig, cx: &mut Context<Self>) {

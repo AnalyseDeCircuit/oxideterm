@@ -12,6 +12,8 @@ use oxideterm_gpui_ui::select::{BrowserFocusOrigin, close_browser_trigger_select
 /// Owns the secret-bearing connection draft and its modal interaction metadata.
 pub struct ConnectionFormState {
     pub form: Option<NewConnectionForm>,
+    /// Retries from this draft share a display target even before an SSH node exists.
+    pub(crate) draft_generation: u64,
     /// Stable focus target for the BLE scan-result list so Enter can inspect
     /// the selected device after a click moves focus onto the list.
     pub ble_device_list_focus: gpui::FocusHandle,
@@ -39,6 +41,7 @@ impl ConnectionFormState {
     pub fn new(ble_device_list_focus: gpui::FocusHandle) -> Self {
         Self {
             form: None,
+            draft_generation: 0,
             ble_device_list_focus,
             presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             jump_server_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
@@ -72,6 +75,7 @@ impl ConnectionFormState {
 
     pub fn replace_with_new_form(&mut self, form: NewConnectionForm) {
         // Replacing the draft drops and scrubs the previous secret-bearing form.
+        self.draft_generation = self.draft_generation.wrapping_add(1);
         self.form = Some(form);
         self.drill_down_parent_node_id = None;
         self.editing_saved_connection_id = None;

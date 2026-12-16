@@ -374,17 +374,56 @@ impl WorkspaceApp {
         }
     }
 
+    fn join_saved_terminal_open(
+        &self,
+        profile: &oxideterm_connections::SavedConnection,
+        open_sftp: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.connections.flow.update(cx, |flow, _| {
+            flow.join_saved_preflight(profile, open_sftp)
+                || (flow.has_active_proxy_connect_run()
+                    && self
+                        .indexed_saved_ssh_node_for_connection(&profile.id, profile)
+                        .is_some_and(|node| {
+                            flow.join_saved_proxy_open(&profile.id, &node, open_sftp)
+                        }))
+        })
+    }
+
     fn start_connection_preflight_plan(
         &mut self,
         config: SshConfig,
         title: String,
-        intent: SshConnectionIntent,
+        mut intent: SshConnectionIntent,
         show_session_status: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         use oxideterm_gpui_connections::preflight::{RoutePreflight, SshPreflightPlan};
         let discovery = config.discovery_origin.is_some();
+        let saved = match &intent {
+            SshConnectionIntent::ConnectSaved { id, .. } => self.connection_store.get(id),
+            _ => None,
+        };
+        if let Some(profile) = saved
+            && let SshConnectionIntent::ConnectSaved {
+                open_sftp_on_connect,
+                auth_save_target: None,
+                ..
+            } = &intent
+            && self.join_saved_terminal_open(profile, *open_sftp_on_connect, cx)
+        {
+            return;
+        }
+        let event = self.connections.flow.update(cx, |flow, _| {
+            flow.begin_terminal_preflight(&mut intent, &config, &title, &self.i18n, saved)
+        });
+        let attempt = event.map(|event| {
+            let id = event.attempt_id.clone();
+            self.apply_workspace_runtime_connection_trace_event(event, cx);
+            id
+        });
         let plan = self.connections.flow.update(cx, |flow, cx| {
             flow.plan_preflight(config, title, intent, !show_session_status, &self.i18n, cx)
         });
@@ -395,8 +434,14 @@ impl WorkspaceApp {
             intent,
         } = match plan {
             Ok(plan) => plan,
-            Err(message) => {
-                if let Some(message) = message {
+            Err((message, inline)) => {
+                if let Some(id) = attempt {
+                    self.connections
+                        .flow
+                        .update(cx, |flow, _| flow.retire_terminal_preflight(&id));
+                    self.finish_ssh_preflight_card(&id, Some(&message), cx);
+                }
+                if !inline {
                     self.report_ssh_preflight_error(message, discovery, cx);
                 }
                 return;
@@ -469,13 +514,15 @@ impl WorkspaceApp {
                 );
             }
             SavedSshOpen::Authenticate(conn) => {
-                if self.try_reuse_active_saved_connection_terminal(
-                    id,
-                    &conn,
-                    open_sftp_on_connect,
-                    window,
-                    cx,
-                ) {
+                if self.join_saved_terminal_open(&conn, open_sftp_on_connect, cx)
+                    || self.try_reuse_active_saved_connection_terminal(
+                        id,
+                        &conn,
+                        open_sftp_on_connect,
+                        window,
+                        cx,
+                    )
+                {
                     return;
                 }
                 self.open_saved_connection_form(
@@ -790,6 +837,7 @@ impl WorkspaceApp {
             config,
             title,
             SshConnectionIntent::ConnectSaved {
+                preflight_attempt_id: None,
                 origin,
                 id,
                 auth_save_target,

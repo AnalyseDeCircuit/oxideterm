@@ -19,6 +19,7 @@ use crate::NewConnectionForm;
 
 #[derive(Clone, Debug, Eq, PartialEq, Default)]
 pub struct SshTerminalConnectionOptions {
+    pub preflight_attempt_id: Option<String>,
     pub origin: crate::form_state::TerminalLaunchOrigin,
     pub terminal: ConnectionTerminalOptions,
     pub dedicated_new_terminal_connection: bool,
@@ -32,6 +33,7 @@ impl SshTerminalConnectionOptions {
     pub fn from_form(form: &NewConnectionForm) -> Self {
         // Keep the SSH session ownership policy separate from terminal protocol overrides.
         Self {
+            preflight_attempt_id: None,
             origin: form.terminal_origin,
             terminal: form.terminal.clone(),
             dedicated_new_terminal_connection: form.dedicated_new_terminal_connection,
@@ -53,6 +55,7 @@ pub enum SshConnectionIntent {
     Connect(SshTerminalConnectionOptions),
     ConnectTemporary,
     ConnectSaved {
+        preflight_attempt_id: Option<String>,
         origin: crate::form_state::TerminalLaunchOrigin,
         id: String,
         auth_save_target: Option<super::saved_auth::SavedAuthSaveTarget>,

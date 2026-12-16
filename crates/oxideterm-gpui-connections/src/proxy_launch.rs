@@ -229,6 +229,7 @@ impl ConnectionFlowEntity {
                                     store
                                         .get(&id)
                                         .map(|connection| SshTerminalConnectionOptions {
+                                            preflight_attempt_id: None,
                                             ssh_tools: connection.options.ssh_tools,
                                             origin,
                                             terminal: connection.options.terminal.clone(),

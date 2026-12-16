@@ -87,7 +87,7 @@ fn history_scopes(workspace: &WorkspaceApp) -> HashSet<String> {
         .collect()
 }
 
-pub(super) fn saved_connection_fixture(auth: SavedAuth) -> SavedConnection {
+pub(in crate::workspace) fn saved_connection_fixture(auth: SavedAuth) -> SavedConnection {
     let now = Utc::now();
     SavedConnection {
         id: "conn-1".to_string(),
