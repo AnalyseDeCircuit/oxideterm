@@ -1108,9 +1108,6 @@ impl WorkspaceApp {
         }) else {
             return;
         };
-        if pane_count <= 1 {
-            return;
-        }
         tracing::debug!(
             tab_id = ?tab_id,
             pane_id = ?active_pane_id,
