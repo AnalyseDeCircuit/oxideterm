@@ -11,11 +11,12 @@ body:
       value: |
         **Use this template to request a new plugin host API.** Review [CONTRIBUTING.md](https://github.com/AnalyseDeCircuit/OxideTerm/blob/main/docs/CONTRIBUTING.md) before proposing related core changes.
 
-        **使用此模板请求新的插件宿主接口。** 如需同时修改核心功能，请先阅读 [CONTRIBUTING.md](https://github.com/AnalyseDeCircuit/OxideTerm/blob/main/docs/CONTRIBUTING.md)。
+        **One request per issue.** Multiple unrelated API requests will be closed — please open separate issues.
 
         ---
 
-        **One request per issue.** Multiple unrelated API requests will be closed — please open separate issues.
+        **使用此模板请求新的插件宿主接口。** 如需同时修改核心功能，请先阅读 [CONTRIBUTING.md](https://github.com/AnalyseDeCircuit/OxideTerm/blob/main/docs/CONTRIBUTING.md)。
+
         **每个 Issue 只提一个接口请求。** 多个不相关请求将被关闭，请分别提交。
 
   - type: textarea

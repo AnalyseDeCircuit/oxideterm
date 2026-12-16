@@ -290,22 +290,41 @@ function evaluateIssue({ title, body, labels, releasedVersions = [] }) {
   return { blockingFindings, reviewFindings };
 }
 
-function blockingFindingText(finding) {
+function blockingFindingTextEn(finding) {
   switch (finding.code) {
     case 'title_needs_detail':
-      return '- The title needs a clearer summary. / 标题需要更明确地概括问题。';
+      return '- The title needs a clearer summary.';
     case 'description_needs_detail':
-      return '- The description needs more concrete information. / 描述需要补充具体信息。';
+      return '- The description needs more concrete information.';
     case 'required_section_missing':
-      return `- Complete the required section: **${finding.heading}**. / 请完整填写必填部分：**${finding.heading}**。`;
+      return `- Complete the required section: **${finding.heading}**.`;
     case 'required_checkbox_unchecked':
-      return `- Confirm this required item / 请勾选此必填确认项 (**${finding.heading}**): ${finding.item}`;
+      return `- Confirm this required item (**${finding.heading}**): ${finding.item}`;
     case 'repeated_section_content':
-      return '- Different template sections need distinct answers. / 模板中的不同部分需要分别填写。';
+      return '- Different template sections need distinct answers.';
     case 'release_version_unverified':
-      return `- The reported version **${finding.version}** does not match any released version. Please fill in the exact version from Settings → Help & About. / 所填版本 **${finding.version}** 不存在于任何已发布版本中，请填写 设置 → 帮助与关于 中的准确版本号。`;
+      return `- The reported version **${finding.version}** does not match any released version. Please fill in the exact version from Settings → Help & About.`;
     default:
-      return '- Additional report details are required. / 需要补充报告信息。';
+      return '- Additional report details are required.';
+  }
+}
+
+function blockingFindingTextZh(finding) {
+  switch (finding.code) {
+    case 'title_needs_detail':
+      return '- 标题需要更明确地概括问题。';
+    case 'description_needs_detail':
+      return '- 描述需要补充具体信息。';
+    case 'required_section_missing':
+      return `- 请完整填写必填部分：**${finding.heading}**。`;
+    case 'required_checkbox_unchecked':
+      return `- 请勾选此必填确认项（**${finding.heading}**）：${finding.item}`;
+    case 'repeated_section_content':
+      return '- 模板中的不同部分需要分别填写。';
+    case 'release_version_unverified':
+      return `- 所填版本 **${finding.version}** 不存在于任何已发布版本中，请填写「设置 → 帮助与关于」中的准确版本号。`;
+    default:
+      return '- 需要补充报告信息。';
   }
 }
 
@@ -319,6 +338,19 @@ function buildTemplateSkeleton(templatePolicy) {
     lines.push(`- [x] ${item}`);
   }
   return lines.join('\n');
+}
+
+function buildTemplateDetails(summary, templatePolicy) {
+  return [
+    '<details>',
+    `<summary>${summary}</summary>`,
+    '',
+    '```markdown',
+    buildTemplateSkeleton(templatePolicy),
+    '```',
+    '',
+    '</details>',
+  ];
 }
 
 function buildCorrectionNotice(findings, issueContext = null) {
@@ -336,30 +368,38 @@ function buildCorrectionNotice(findings, issueContext = null) {
     );
   return [
     GATE_COMMENT_MARKER,
-    '## Report needs correction / 报告需要补充',
+    '## Report needs correction',
     '',
     'This issue was closed because required report information is missing.',
-    '此 Issue 因缺少必要信息而被暂时关闭。',
     '',
-    ...findings.map(blockingFindingText),
+    ...findings.map(blockingFindingTextEn),
     ...(hasTemplateMismatch
       ? [
         '',
         'If you submitted this issue via `gh`, the GitHub API, or an AI agent, keep the exact `###` headings (English before Chinese) and exact `- [x]` checklist wording below without reordering or paraphrasing.',
-        '如果你通过 `gh`、GitHub API 或 AI 代理提交此 Issue，请原样保留下方的 `###` 标题（英文在前、中文在后）和 `- [x]` 复选框原文，不要调换顺序或改写文字。',
         '',
-        '<details>',
-        '<summary>Required Markdown template / 必填 Markdown 模板骨架</summary>',
-        '',
-        '```markdown',
-        buildTemplateSkeleton(templatePolicy),
-        '```',
-        '',
-        '</details>',
+        ...buildTemplateDetails('Required Markdown template', templatePolicy),
       ]
       : []),
     '',
     'Edit the title or body in this issue. The quality check will run again automatically and reopen the issue when the blocking items are resolved.',
+    '',
+    '---',
+    '',
+    '## 报告需要补充',
+    '',
+    '此 Issue 因缺少必要信息而被暂时关闭。',
+    '',
+    ...findings.map(blockingFindingTextZh),
+    ...(hasTemplateMismatch
+      ? [
+        '',
+        '如果你通过 `gh`、GitHub API 或 AI 代理提交此 Issue，请原样保留下方的 `###` 标题（英文在前、中文在后）和 `- [x]` 复选框原文，不要调换顺序或改写文字。',
+        '',
+        ...buildTemplateDetails('必填 Markdown 模板骨架', templatePolicy),
+      ]
+      : []),
+    '',
     '请直接编辑当前 Issue 的标题或正文。修改完成后会自动重新检查；阻断项解决后，Issue 将自动重新打开。',
   ].join('\n');
 }
@@ -368,14 +408,24 @@ function buildRecoveryNotice(reviewFindings) {
   const reviewPending = reviewFindings.length > 0;
   return [
     GATE_COMMENT_MARKER,
-    '## Report accepted / 报告已通过检查',
+    '## Report accepted',
     '',
     'The blocking format issues were resolved, so this issue has been reopened automatically.',
-    '阻断性的格式问题已经解决，此 Issue 已自动重新打开。',
     ...(reviewPending
       ? [
         '',
         'A non-blocking review label remains for maintainer triage.',
+      ]
+      : []),
+    '',
+    '---',
+    '',
+    '## 报告已通过检查',
+    '',
+    '阻断性的格式问题已经解决，此 Issue 已自动重新打开。',
+    ...(reviewPending
+      ? [
+        '',
         '仍有非阻断性的人工复核标签，维护者会继续确认。',
       ]
       : []),
@@ -385,9 +435,14 @@ function buildRecoveryNotice(reviewFindings) {
 function buildBypassNotice() {
   return [
     GATE_COMMENT_MARKER,
-    '## Automated check bypassed / 已跳过自动检查',
+    '## Automated check bypassed',
     '',
     'A maintainer exempted this issue from automated quality enforcement.',
+    '',
+    '---',
+    '',
+    '## 已跳过自动检查',
+    '',
     '维护者已将此 Issue 设为不受自动质量门禁限制。',
   ].join('\n');
 }

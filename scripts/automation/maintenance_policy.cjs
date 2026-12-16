@@ -264,34 +264,41 @@ function analyzeIssue(issue) {
 
 function buildManagedComment(report) {
   const routeText = {
-    candidate_for_agent: [
-      'This report has enough bounded reproduction evidence for an automated investigation.',
-      '该报告具备较明确的复现证据，可以进入自动分析候选队列。',
-    ],
-    needs_human: [
-      'This report needs maintainer or platform-specific validation before implementation.',
-      '该报告需要维护者或对应平台完成验证后再进入实现。',
-    ],
-    blocked_by_quality_gate: [
-      'The existing issue quality gate still requires report corrections.',
-      '现有 Issue 质量门禁仍要求补充报告信息。',
-    ],
-    observe_only: [
-      'Automation did not find enough evidence to choose an implementation route.',
-      '自动化尚未获得足够证据，不能确定实现路径。',
-    ],
-  }[report.route] || [
-    'Automation left this report for maintainer review.',
-    '自动化已将该报告保留给维护者复核。',
-  ];
+    candidate_for_agent: {
+      en: 'This report has enough bounded reproduction evidence for an automated investigation.',
+      zh: '该报告具备较明确的复现证据，可以进入自动分析候选队列。',
+    },
+    needs_human: {
+      en: 'This report needs maintainer or platform-specific validation before implementation.',
+      zh: '该报告需要维护者或对应平台完成验证后再进入实现。',
+    },
+    blocked_by_quality_gate: {
+      en: 'The existing issue quality gate still requires report corrections.',
+      zh: '现有 Issue 质量门禁仍要求补充报告信息。',
+    },
+    observe_only: {
+      en: 'Automation did not find enough evidence to choose an implementation route.',
+      zh: '自动化尚未获得足够证据，不能确定实现路径。',
+    },
+  }[report.route] || {
+    en: 'Automation left this report for maintainer review.',
+    zh: '自动化已将该报告保留给维护者复核。',
+  };
 
   return [
     MANAGED_COMMENT_MARKER,
-    '## Maintenance automation / 维护自动化',
+    '## Maintenance automation',
     '',
-    ...routeText,
+    routeText.en,
     '',
     '_This comment reports routing state only; it does not claim reproduction, a fix, or a release._',
+    '',
+    '---',
+    '',
+    '## 维护自动化',
+    '',
+    routeText.zh,
+    '',
     '_此评论只报告流转状态，不代表已经复现、修复或发布。_',
   ].join('\n');
 }

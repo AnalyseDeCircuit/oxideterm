@@ -98,9 +98,13 @@ function buildVersionReminder({ reported, latest }) {
     : `**${latestLabel}**`;
   return [
     VERSION_REMINDER_MARKER,
-    '## Stable version reminder / 稳定版版本提醒',
+    '## Stable version reminder',
     '',
     `You reported **v${reported.value}**, while the latest stable release is ${latestReference}. Please update to the latest stable release and confirm whether the issue still occurs. If it does, reply here with the result.`,
+    '',
+    '---',
+    '',
+    '## 稳定版版本提醒',
     '',
     `你提交 Issue 时填写的是 **v${reported.value}**，当前最新稳定版为 ${latestReference}。请先更新到最新稳定版，再确认问题是否仍然存在；如果仍可复现，请在此 Issue 中补充结果。`,
   ].join('\n');
@@ -113,9 +117,13 @@ function buildObsoleteVersionNotice({ reported, latest }) {
     : `**${latestLabel}**`;
   return [
     OBSOLETE_VERSION_NOTICE_MARKER,
-    '## Obsolete version / 版本已过代',
+    '## Obsolete version',
     '',
     `You reported **v${reported.value}**, which is from the previous major release line. The latest stable release is ${latestReference}. Please update to the latest stable release and reopen this issue if the problem still occurs there.`,
+    '',
+    '---',
+    '',
+    '## 版本已过代',
     '',
     `你提交 Issue 时填写的是 **v${reported.value}**，这属于上一代大版本。当前最新稳定版为 ${latestReference}。请先更新到最新稳定版；若问题在新版中仍然存在，请重新打开此 Issue。`,
   ].join('\n');

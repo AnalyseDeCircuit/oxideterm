@@ -134,6 +134,10 @@ test('managed comments are created once and updated in place when routing change
   };
 
   assert.equal(body.includes(policy.MANAGED_COMMENT_MARKER), true);
+  const [english, chinese, ...extra] = body.split('\n\n---\n\n');
+  assert.equal(extra.length, 0);
+  assert.doesNotMatch(english, /\p{Script=Han}/u);
+  assert.match(chinese, /\p{Script=Han}/u);
   assert.equal(body.includes('已经修复'), false);
   assert.equal(body.includes('已经发布'), false);
   assert.deepEqual(policy.decideCommentMutation(null, body), {

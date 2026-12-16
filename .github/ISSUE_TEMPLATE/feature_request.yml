@@ -11,14 +11,16 @@ body:
       value: |
         Before starting a substantial code change, review [CONTRIBUTING.md](https://github.com/AnalyseDeCircuit/OxideTerm/blob/main/docs/CONTRIBUTING.md) and discuss the intended behavior here. Features that do not require core changes may be a better fit for a [plugin](https://github.com/AnalyseDeCircuit/OxideTerm/blob/main/docs/user-guide/en/plugin-development.md).
 
-        开始较大的代码改动前，请先阅读 [CONTRIBUTING.md](https://github.com/AnalyseDeCircuit/OxideTerm/blob/main/docs/CONTRIBUTING.md)，并在此讨论预期行为。不需要修改核心功能的扩展可能更适合通过[插件](https://github.com/AnalyseDeCircuit/OxideTerm/blob/main/docs/user-guide/zh-Hans/plugin-development.md)实现。
+        **Scope:** OxideTerm is an SSH-based terminal and DevOps platform (local shells, SSH, SFTP, remote IDE, port forwarding, AI, plugins). Requests for unrelated remote-access protocols are out of scope and will be closed.
+
+        **One request per issue.** Multiple unrelated suggestions in a single issue will be closed — please open separate issues.
 
         ---
 
-        **Scope:** OxideTerm is an SSH-based terminal and DevOps platform (local shells, SSH, SFTP, remote IDE, port forwarding, AI, plugins). Requests for unrelated remote-access protocols are out of scope and will be closed.
+        开始较大的代码改动前，请先阅读 [CONTRIBUTING.md](https://github.com/AnalyseDeCircuit/OxideTerm/blob/main/docs/CONTRIBUTING.md)，并在此讨论预期行为。不需要修改核心功能的扩展可能更适合通过[插件](https://github.com/AnalyseDeCircuit/OxideTerm/blob/main/docs/user-guide/zh-Hans/plugin-development.md)实现。
+
         **范围：** OxideTerm 是基于 SSH 的终端与 DevOps 平台（本地终端、SSH、SFTP、远程 IDE、端口转发、AI、插件）。与此无关的远程访问协议不在项目范围内，相关请求将被直接关闭。
 
-        **One request per issue.** Multiple unrelated suggestions in a single issue will be closed — please open separate issues.
         **每个 Issue 只提一个建议。** 在同一 Issue 中混合多条不相关建议将被直接关闭，请分别提交。
 
   - type: input

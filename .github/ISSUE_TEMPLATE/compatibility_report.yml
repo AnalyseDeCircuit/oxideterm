@@ -10,9 +10,13 @@ body:
     attributes:
       value: |
         Use this template when OxideTerm **fails to connect or authenticate** but another SSH client (e.g. `ssh`, PuTTY) succeeds with the same credentials.
-        当 OxideTerm **无法连接或认证**，但其他 SSH 客户端（如 `ssh`、PuTTY）使用相同凭据可以成功时，请使用此模板。
 
         **One issue per server config.** Do not combine multiple unrelated connection problems.
+
+        ---
+
+        当 OxideTerm **无法连接或认证**，但其他 SSH 客户端（如 `ssh`、PuTTY）使用相同凭据可以成功时，请使用此模板。
+
         **每个 Issue 只报一种服务端配置的问题。** 请勿合并多个不相关的连接故障。
 
   - type: input
@@ -113,8 +117,9 @@ body:
       label: OxideTerm logs / OxideTerm 日志
       description: |
         Paste relevant log output. Redact hostnames, IPs, and secrets.
-        请粘贴相关日志输出。请隐去主机名、IP、密钥。
         Tip: Settings → Help & About → Diagnostics → Open Log Directory
+
+        请粘贴相关日志输出。请隐去主机名、IP、密钥。
         提示：设置 → 帮助与关于 → 诊断 → 打开日志目录
     validations:
       required: false

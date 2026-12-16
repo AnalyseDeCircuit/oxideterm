@@ -197,10 +197,19 @@ test('evaluates template evidence without mixing blocking findings and review la
 test('uses a stable marker while replacing the correction notice content', () => {
   const first = gate.buildCorrectionNotice([{ code: 'title_needs_detail' }]);
   const second = gate.buildRecoveryNotice([]);
+  const bypass = gate.buildBypassNotice();
 
   assert.equal(first.includes(gate.GATE_COMMENT_MARKER), true);
   assert.equal(second.includes(gate.GATE_COMMENT_MARKER), true);
   assert.notEqual(first, second);
+
+  for (const notice of [first, second, bypass]) {
+    const [english, chinese, ...extra] = notice.split('\n\n---\n\n');
+    assert.equal(extra.length, 0);
+    assert.ok(english && chinese);
+    assert.doesNotMatch(english, /\p{Script=Han}/u);
+    assert.match(chinese, /\p{Script=Han}/u);
+  }
 });
 
 test('closes blocked issues and reopens only corrected closures owned by the gate', () => {
@@ -272,11 +281,15 @@ test('correction notice includes verbatim markdown skeleton when API/AI alters t
   const report = gate.evaluateIssue(issue);
 
   const notice = gate.buildCorrectionNotice(report.blockingFindings, issue);
-  assert.match(notice, /Required Markdown template \/ 必填 Markdown 模板骨架/);
+  const [englishSection, chineseSection, ...extra] = notice.split('\n\n---\n\n');
+  assert.equal(extra.length, 0);
+  assert.match(englishSection, /<summary>Required Markdown template<\/summary>/);
+  assert.match(chineseSection, /<summary>必填 Markdown 模板骨架<\/summary>/);
   assert.match(notice, /### OxideTerm version \/ 版本/);
   assert.match(notice, /### Problem or use case \/ 问题或使用场景/);
   assert.match(notice, /- \[x\] I am using the latest release, confirmed this feature does not already exist, and searched existing issues \/ 我正在使用最新正式版，已确认该功能尚不存在，并已搜索过已有 Issue/);
 
   const titleOnlyNotice = gate.buildCorrectionNotice([{ code: 'title_needs_detail' }], issue);
   assert.doesNotMatch(titleOnlyNotice, /Required Markdown template/);
+  assert.doesNotMatch(titleOnlyNotice, /必填 Markdown 模板骨架/);
 });

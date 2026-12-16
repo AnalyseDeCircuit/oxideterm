@@ -100,8 +100,11 @@ test('version notices carry their own marker and deduplicate only bot comments',
     assert.equal(message.includes(otherMarker), false, version);
     assert.ok(message.includes(`**v${version}**`), version);
     assert.ok(message.includes(`[v2.0.15](${latest.html_url})`), version);
-    assert.ok(message.includes('You reported'), version);
-    assert.ok(message.includes('你提交 Issue 时填写的是'), version);
+    const [english, chinese, ...extra] = message.split('\n\n---\n\n');
+    assert.equal(extra.length, 0, version);
+    assert.ok(english.includes('You reported'), version);
+    assert.doesNotMatch(english, /\p{Script=Han}/u, version);
+    assert.ok(chinese.includes('你提交 Issue 时填写的是'), version);
     assert.equal(hasNotice([{ user: { type: 'Bot' }, body: message }]), true, version);
     assert.equal(hasNotice([
       { user: { type: 'User' }, body: message },

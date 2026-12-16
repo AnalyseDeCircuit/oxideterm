@@ -356,6 +356,8 @@ jobs:
           close-issue-message: |
             This issue was automatically closed because it received no activity for 5 days after being marked stale.
 
+            ---
+
             此 Issue 在标记为 stale 后连续 5 天没有新的活动，现已自动关闭。
           operations-per-run: 100
 
