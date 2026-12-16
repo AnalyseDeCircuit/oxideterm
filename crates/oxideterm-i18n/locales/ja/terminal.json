@@ -706,7 +706,7 @@
       "copy": "スナップショットをコピー",
       "copied": "診断スナップショットをコピーしました",
       "section_render": "描画",
-      "section_input": "入力遅延",
+      "section_input": "入力 → 次のフレーム",
       "section_io": "I/O・ドレイン",
       "section_activity": "その他",
       "frame": "フレーム",

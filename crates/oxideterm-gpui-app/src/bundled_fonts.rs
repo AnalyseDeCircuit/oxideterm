@@ -5,7 +5,7 @@
 //!
 //! MapleMono faces are embedded as independent Zstd frames and decompressed
 //! only when registered. GPUI/font-kit still receives the original SFNT bytes.
-//! UI startup registers only borrowed faces; terminals also register their CJK fallback.
+//! UI startup registers only borrowed faces. Auto loads its CJK fallback at first use.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -148,14 +148,13 @@ pub(crate) fn load_terminal_font_open_critical(
     register_faces(text_system, &faces)
 }
 
-pub(crate) fn load_terminal_cjk_fallback_regular(
-    text_system: &TextSystem,
-    cjk_font_family: &str,
-) -> Result<()> {
-    if !should_load_terminal_cjk_fallback(cjk_font_family) {
-        return Ok(());
+pub(crate) fn load_terminal_cjk_fallback_regular(text_system: &TextSystem) {
+    if let Err(error) = register_faces(text_system, &[BundledTerminalFace::MapleRegular]) {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "failed to load bundled CJK terminal fallback; falling back to system fonts"
+        );
     }
-    register_faces(text_system, &[BundledTerminalFace::MapleRegular])
 }
 
 pub(crate) fn load_terminal_font_explicit_secondary_faces(
@@ -204,15 +203,10 @@ fn critical_faces_for_settings(settings: &PersistedSettings) -> Vec<BundledTermi
         && !faces.contains(&BundledTerminalFace::MapleRegular)
     {
         // Explicit CJK fallback selection should be ready with the terminal,
-        // while Auto keeps the existing delayed fallback warmup path.
+        // while Auto can wait until a terminal text run needs the fallback.
         faces.push(BundledTerminalFace::MapleRegular);
     }
     faces
-}
-
-fn should_load_terminal_cjk_fallback(cjk_font_family: &str) -> bool {
-    let cjk_font_family = cjk_font_family.trim();
-    cjk_font_family.is_empty() || cjk_font_family == oxideterm_settings::MAPLE_MONO_SUBSET_FAMILY
 }
 
 fn secondary_faces_for_explicit_settings(settings: &PersistedSettings) -> Vec<BundledTerminalFace> {
@@ -330,8 +324,17 @@ mod tests {
     }
 
     #[test]
-    fn maple_is_deferred_until_terminal_open_for_either_font_setting() {
-        use BundledTerminalFace::{JetBrainsRegular, MapleRegular, MesloBold, MesloRegular};
+    fn terminal_open_loads_maple_only_for_explicit_choices() {
+        use BundledTerminalFace::{
+            JetBrainsBold, JetBrainsRegular, MapleRegular, MesloBold, MesloRegular,
+        };
+        let mut auto = PersistedSettings::default();
+        auto.terminal.font_family = FontFamily::Jetbrains;
+        auto.terminal.cjk_font_family.clear();
+        assert_eq!(
+            critical_faces_for_settings(&auto),
+            [JetBrainsRegular, JetBrainsBold]
+        );
         for (family, cjk, startup) in [
             (FontFamily::Maple, "", vec![JetBrainsRegular]),
             (

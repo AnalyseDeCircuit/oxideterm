@@ -988,6 +988,49 @@ fn conservative_scheme_omits_noisy_classes_but_keeps_structured_values() {
 }
 
 #[test]
+fn shared_patterns_preserve_context_order_and_capture_targets() {
+    use crate::{
+        SemanticRuleContext::{Any, Command, Output},
+        SemanticRuleDefinition, SemanticSpan, built_in_scheme_document, compile_scheme_document,
+    };
+
+    let rule = |id: &str, pattern: &str, capture, class, context| SemanticRuleDefinition {
+        id: id.into(),
+        enabled: true,
+        pattern: pattern.into(),
+        capture,
+        class,
+        priority: 255,
+        context,
+    };
+    let pair = "(alpha) (beta)";
+    let mut document = built_in_scheme_document(SemanticScheme::Balanced);
+    // The first pattern ID belongs to the command rule, but in output the
+    // literal precedes the equally ranked capture from the same expression.
+    document.rules = vec![
+        rule("cmd", pair, 1, SemanticClass::Command, Command),
+        rule("out", "alpha", 0, SemanticClass::Warning, Output),
+        rule("first", pair, 1, SemanticClass::Info, Any),
+        rule("second", pair, 2, SemanticClass::Variable, Any),
+    ];
+    let scheme = compile_scheme_document(&document).unwrap();
+    for (role, first) in [
+        (SemanticLineRole::Command, SemanticClass::Command),
+        (SemanticLineRole::Output, SemanticClass::Warning),
+        (SemanticLineRole::Unknown, SemanticClass::Info),
+    ] {
+        assert_eq!(
+            classify_line_with_compiled_scheme("alpha beta", role, &scheme),
+            [
+                SemanticSpan::new(0..5, first),
+                SemanticSpan::new(6..10, SemanticClass::Variable)
+            ],
+            "{role:?}",
+        );
+    }
+}
+
+#[test]
 fn command_role_colors_only_the_leading_command_token() {
     let text = "user@host:~$ sudo apt update --assume-yes";
     let command = classify_line(text, SemanticLineRole::Command);

@@ -149,12 +149,11 @@ use oxideterm_gpui_terminal::{
     TerminalNotice, TerminalNoticeVariant, TerminalOutputProcessor, TerminalPane,
     TerminalPaneEvent, TerminalPasteLabels, TerminalPerformanceOverlayLabels,
     TerminalRecordingState, TerminalRecordingStatus, TerminalSearchStatus,
-    TerminalSerialControlLabels, TerminalSessionLogContext, TerminalSessionLogLabels,
-    TerminalSessionLogOptions, TerminalSessionLogState, TerminalSessionLogStatus,
-    TerminalTmuxLabels, TerminalToolbarActionSpec, TerminalTrzszLabels,
+    TerminalSemanticSchemeSource, TerminalSerialControlLabels, TerminalSessionLogContext,
+    TerminalSessionLogLabels, TerminalSessionLogOptions, TerminalSessionLogState,
+    TerminalSessionLogStatus, TerminalTmuxLabels, TerminalToolbarActionSpec, TerminalTrzszLabels,
     TerminalUiPreferenceOverrides, TerminalUiPreferences, TerminalUiTheme,
     TerminalWorkingDirectorySource, detect_custom_privilege_prompt, prune_terminal_session_logs,
-    resolved_terminal_semantic_scheme,
 };
 use oxideterm_gpui_ui::scroll::ScrollableElement;
 use oxideterm_gpui_ui::{

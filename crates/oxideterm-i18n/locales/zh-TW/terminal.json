@@ -706,7 +706,7 @@
       "copy": "複製診斷快照",
       "copied": "已複製效能診斷快照",
       "section_render": "渲染",
-      "section_input": "輸入延遲",
+      "section_input": "輸入 → 下一幀",
       "section_io": "吞吐與排空",
       "section_activity": "附加耗時",
       "frame": "影格耗時",

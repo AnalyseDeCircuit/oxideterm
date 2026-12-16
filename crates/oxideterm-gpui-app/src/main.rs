@@ -247,6 +247,9 @@ fn main() {
                 "failed to load selected bundled terminal font; falling back to system fonts"
             );
         }
+        cx.set_global(oxideterm_gpui_terminal::TerminalCjkLoader(
+            bundled_fonts::load_terminal_cjk_fallback_regular,
+        ));
         cx.activate(true);
         cx.on_action(quit);
         #[cfg(target_os = "macos")]

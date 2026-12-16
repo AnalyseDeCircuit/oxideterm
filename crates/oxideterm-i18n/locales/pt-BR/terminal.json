@@ -706,7 +706,7 @@
       "copy": "Copiar diagnóstico",
       "copied": "Diagnóstico copiado",
       "section_render": "Renderização",
-      "section_input": "Latência de entrada",
+      "section_input": "Entrada → Próximo quadro",
       "section_io": "E/S e dreno",
       "section_activity": "Atividade",
       "frame": "Quadro",

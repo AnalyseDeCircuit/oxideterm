@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    collections::{BTreeMap, HashMap, hash_map::DefaultHasher},
+    collections::{
+        BTreeMap, HashMap,
+        hash_map::{DefaultHasher, Entry},
+    },
     hash::{Hash, Hasher},
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
 };
 
 use regex::{Regex, RegexSet};
@@ -82,18 +85,18 @@ struct RuleTarget {
 
 #[derive(Clone)]
 struct PatternGroup {
-    matcher: Regex,
+    pattern_id: usize,
     targets: Vec<RuleTarget>,
 }
 
 impl PatternGroup {
-    fn emit_candidates(&self, text: &str, candidates: &mut Vec<Candidate>) {
+    fn emit_candidates(&self, matcher: &Regex, text: &str, candidates: &mut Vec<Candidate>) {
         if let [target] = self.targets.as_slice()
             && target.capture == 0
         {
             // Whole-token rules need only match ranges, not capture-group storage.
             candidates.extend(
-                self.matcher
+                matcher
                     .find_iter(text)
                     .filter(|matched| !matched.is_empty())
                     .map(|matched| Candidate {
@@ -103,7 +106,7 @@ impl PatternGroup {
             );
             return;
         }
-        for captures in self.matcher.captures_iter(text) {
+        for captures in matcher.captures_iter(text) {
             for target in &self.targets {
                 let Some(matched) = captures.get(target.capture) else {
                     continue;
@@ -120,61 +123,35 @@ impl PatternGroup {
     }
 }
 
-#[derive(Clone)]
-struct ContextMatcher {
-    prefilter: Option<RegexSet>,
-    groups: Vec<PatternGroup>,
-}
-
-impl ContextMatcher {
-    fn build(rules: &[&SemanticRuleDefinition], compiled_patterns: &HashMap<&str, Regex>) -> Self {
-        let mut groups: Vec<PatternGroup> = Vec::new();
-        let mut group_by_pattern: HashMap<&str, usize> = HashMap::new();
-        let mut patterns: Vec<&str> = Vec::new();
-
-        for rule in rules {
-            let target = RuleTarget {
-                capture: rule.capture,
-                class: rule.class,
-                priority: rule.priority,
-            };
-            if let Some(&index) = group_by_pattern.get(rule.pattern.as_str()) {
-                groups[index].targets.push(target);
-            } else {
-                let index = groups.len();
-                group_by_pattern.insert(rule.pattern.as_str(), index);
-                patterns.push(rule.pattern.as_str());
-                groups.push(PatternGroup {
-                    matcher: compiled_patterns[rule.pattern.as_str()].clone(),
-                    targets: vec![target],
-                });
-            }
+// Equal-priority overlaps are resolved in first applicable rule order, which
+// can differ from global pattern order when contexts share an expression.
+fn groups_for_context(
+    rules: &[&SemanticRuleDefinition],
+    pattern_ids: &HashMap<&str, usize>,
+    context: SemanticRuleContext,
+) -> Vec<PatternGroup> {
+    let mut groups = Vec::new();
+    let mut indices = vec![None; pattern_ids.len()];
+    for rule in rules {
+        if rule.context != SemanticRuleContext::Any && rule.context != context {
+            continue;
         }
-
-        // Fall back to linear group scan only if a large custom scheme exceeds RegexSet size limits.
-        let prefilter = if patterns.is_empty() {
-            None
-        } else {
-            RegexSet::new(&patterns).ok()
-        };
-
-        Self { prefilter, groups }
+        let pattern_id = pattern_ids[rule.pattern.as_str()];
+        let index = *indices[pattern_id].get_or_insert_with(|| {
+            let index = groups.len();
+            groups.push(PatternGroup {
+                pattern_id,
+                targets: Vec::new(),
+            });
+            index
+        });
+        groups[index].targets.push(RuleTarget {
+            capture: rule.capture,
+            class: rule.class,
+            priority: rule.priority,
+        });
     }
-
-    fn emit_candidates(&self, text: &str, candidates: &mut Vec<Candidate>) {
-        if self.groups.is_empty() || text.is_empty() {
-            return;
-        }
-        if let Some(prefilter) = &self.prefilter {
-            for index in prefilter.matches(text).iter() {
-                self.groups[index].emit_candidates(text, candidates);
-            }
-            return;
-        }
-        for group in &self.groups {
-            group.emit_candidates(text, candidates);
-        }
-    }
+    groups
 }
 
 #[derive(Clone)]
@@ -182,9 +159,11 @@ pub struct CompiledSemanticScheme {
     id: String,
     name: String,
     signature: u64,
-    command_matcher: ContextMatcher,
-    output_matcher: ContextMatcher,
-    unknown_matcher: ContextMatcher,
+    patterns: Vec<Regex>,
+    prefilter: Option<RegexSet>,
+    command_groups: Vec<PatternGroup>,
+    output_groups: Vec<PatternGroup>,
+    unknown_groups: Vec<PatternGroup>,
     rule_classes_mask: u32,
     colors: BTreeMap<SemanticClass, String>,
 }
@@ -510,13 +489,15 @@ const BUILT_IN_RULES: &[BuiltInRule] = &[
     ),
 ];
 
-static BALANCED_SCHEME: LazyLock<CompiledSemanticScheme> = LazyLock::new(|| {
+static BALANCED_SCHEME: LazyLock<Arc<CompiledSemanticScheme>> = LazyLock::new(|| {
     compile_scheme_document(&built_in_scheme_document(SemanticScheme::Balanced))
+        .map(Arc::new)
         .expect("balanced semantic scheme must compile")
 });
 
-static CONSERVATIVE_SCHEME: LazyLock<CompiledSemanticScheme> = LazyLock::new(|| {
+static CONSERVATIVE_SCHEME: LazyLock<Arc<CompiledSemanticScheme>> = LazyLock::new(|| {
     compile_scheme_document(&built_in_scheme_document(SemanticScheme::Conservative))
+        .map(Arc::new)
         .expect("conservative semantic scheme must compile")
 });
 
@@ -552,46 +533,26 @@ pub fn compile_scheme_document(
     validate_scheme_document(document)?;
     let enabled_rules: Vec<&SemanticRuleDefinition> =
         document.rules.iter().filter(|rule| rule.enabled).collect();
-    let mut compiled_patterns: HashMap<&str, Regex> = HashMap::new();
+    let mut pattern_ids = HashMap::new();
+    let mut patterns = Vec::new();
     let mut rule_classes_mask = 0u32;
     for rule in &enabled_rules {
         rule_classes_mask |= 1u32 << (rule.class as u8);
-        if !compiled_patterns.contains_key(rule.pattern.as_str()) {
+        if let Entry::Vacant(entry) = pattern_ids.entry(rule.pattern.as_str()) {
             let compiled = Regex::new(&rule.pattern)
                 .map_err(|error| format!("Invalid regex for rule '{}': {error}", rule.id))?;
-            compiled_patterns.insert(rule.pattern.as_str(), compiled);
+            entry.insert(patterns.len());
+            patterns.push(compiled);
         }
     }
 
-    let command_rules: Vec<&SemanticRuleDefinition> = enabled_rules
-        .iter()
-        .copied()
-        .filter(|rule| {
-            matches!(
-                rule.context,
-                SemanticRuleContext::Any | SemanticRuleContext::Command
-            )
-        })
-        .collect();
-    let output_rules: Vec<&SemanticRuleDefinition> = enabled_rules
-        .iter()
-        .copied()
-        .filter(|rule| {
-            matches!(
-                rule.context,
-                SemanticRuleContext::Any | SemanticRuleContext::Output
-            )
-        })
-        .collect();
-    let unknown_rules: Vec<&SemanticRuleDefinition> = enabled_rules
-        .iter()
-        .copied()
-        .filter(|rule| rule.context == SemanticRuleContext::Any)
-        .collect();
-
-    let command_matcher = ContextMatcher::build(&command_rules, &compiled_patterns);
-    let output_matcher = ContextMatcher::build(&output_rules, &compiled_patterns);
-    let unknown_matcher = ContextMatcher::build(&unknown_rules, &compiled_patterns);
+    // A set only rejects non-matches. If a custom scheme exceeds its size
+    // limit, the individually validated patterns still give exact results.
+    let prefilter = if patterns.len() > 1 {
+        RegexSet::new(patterns.iter().map(Regex::as_str)).ok()
+    } else {
+        None
+    };
 
     let mut hasher = DefaultHasher::new();
     serde_json::to_string(document)
@@ -601,19 +562,39 @@ pub fn compile_scheme_document(
         id: document.id.clone(),
         name: document.name.trim().to_string(),
         signature: hasher.finish(),
-        command_matcher,
-        output_matcher,
-        unknown_matcher,
+        patterns,
+        prefilter,
+        command_groups: groups_for_context(
+            &enabled_rules,
+            &pattern_ids,
+            SemanticRuleContext::Command,
+        ),
+        output_groups: groups_for_context(
+            &enabled_rules,
+            &pattern_ids,
+            SemanticRuleContext::Output,
+        ),
+        unknown_groups: groups_for_context(&enabled_rules, &pattern_ids, SemanticRuleContext::Any),
         rule_classes_mask,
         colors: document.colors.clone(),
     })
 }
 
-pub fn compiled_builtin_scheme(scheme: SemanticScheme) -> &'static CompiledSemanticScheme {
+fn builtin_scheme(scheme: SemanticScheme) -> &'static Arc<CompiledSemanticScheme> {
     match scheme {
         SemanticScheme::Balanced => &BALANCED_SCHEME,
         SemanticScheme::Conservative => &CONSERVATIVE_SCHEME,
     }
+}
+
+pub fn compiled_builtin_scheme(scheme: SemanticScheme) -> &'static CompiledSemanticScheme {
+    builtin_scheme(scheme).as_ref()
+}
+
+/// Share the matchers as well as their compiled programs. Cloning a Regex
+/// directly would give every pane its own pool of matching scratch buffers.
+pub fn shared_builtin_scheme(scheme: SemanticScheme) -> Arc<CompiledSemanticScheme> {
+    Arc::clone(builtin_scheme(scheme))
 }
 
 pub(crate) fn candidates(
@@ -630,13 +611,33 @@ pub(crate) fn candidates_for_compiled(
     semantic_scheme: &CompiledSemanticScheme,
 ) -> Vec<Candidate> {
     let mut candidates = Vec::new();
-    let matcher = if role == SemanticLineRole::Command {
-        &semantic_scheme.command_matcher
+    let groups = if role == SemanticLineRole::Command {
+        &semantic_scheme.command_groups
     } else if role.is_output() {
-        &semantic_scheme.output_matcher
+        &semantic_scheme.output_groups
     } else {
-        &semantic_scheme.unknown_matcher
+        &semantic_scheme.unknown_groups
     };
-    matcher.emit_candidates(text, &mut candidates);
+    if text.is_empty() || groups.is_empty() {
+        return candidates;
+    }
+    let patterns = &semantic_scheme.patterns;
+    if groups.len() > 1
+        && let Some(prefilter) = &semantic_scheme.prefilter
+    {
+        let matches = prefilter.matches(text);
+        if !matches.matched_any() {
+            return candidates;
+        }
+        for group in groups {
+            if matches.matched(group.pattern_id) {
+                group.emit_candidates(&patterns[group.pattern_id], text, &mut candidates);
+            }
+        }
+    } else {
+        for group in groups {
+            group.emit_candidates(&patterns[group.pattern_id], text, &mut candidates);
+        }
+    }
     candidates
 }

@@ -706,7 +706,7 @@
       "copy": "Momentaufnahme kopieren",
       "copied": "Diagnose-Momentaufnahme kopiert",
       "section_render": "Rendering",
-      "section_input": "Eingabelatenz",
+      "section_input": "Eingabe → Nächster Frame",
       "section_io": "I/O & Drain",
       "section_activity": "Aktivität",
       "frame": "Frame",

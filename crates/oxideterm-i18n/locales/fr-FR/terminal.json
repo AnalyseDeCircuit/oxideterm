@@ -706,7 +706,7 @@
       "copy": "Copier l'instantané",
       "copied": "Instantané de diagnostic copié",
       "section_render": "Rendu",
-      "section_input": "Latence d'entrée",
+      "section_input": "Saisie → Image suivante",
       "section_io": "E/S et vidage",
       "section_activity": "Activité",
       "frame": "Image",

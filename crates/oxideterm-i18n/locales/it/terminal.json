@@ -706,7 +706,7 @@
       "copy": "Copia istantanea",
       "copied": "Istantanea diagnostica copiata",
       "section_render": "Rendering",
-      "section_input": "Latenza input",
+      "section_input": "Input → Fotogramma successivo",
       "section_io": "I/O e drain",
       "section_activity": "Attività",
       "frame": "Frame",

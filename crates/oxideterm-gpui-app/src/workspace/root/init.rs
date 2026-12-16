@@ -1448,22 +1448,12 @@ impl WorkspaceApp {
         kind: &TabKind,
         cx: &mut Context<Self>,
     ) -> TerminalUiPreferences {
-        // The large CJK fallback is terminal-only, so keep an empty workspace
-        // lean and register it immediately before the first terminal is built.
+        // Explicit choices must be available before measuring the primary font.
         let settings = self.settings_store.settings();
         if let Err(error) =
             bundled_fonts::load_terminal_font_open_critical(settings, &cx.text_system())
         {
             tracing::warn!(%error, "failed to load selected bundled terminal font");
-        }
-        let cjk_font_family = &settings.terminal.cjk_font_family;
-        if let Err(error) =
-            bundled_fonts::load_terminal_cjk_fallback_regular(&cx.text_system(), cjk_font_family)
-        {
-            tracing::warn!(
-                error = %format!("{error:#}"),
-                "failed to load bundled CJK terminal fallback; falling back to system fonts"
-            );
         }
         self.terminal_preferences_for_background_key(tab_background_key(kind), cx)
     }
@@ -1738,7 +1728,7 @@ impl WorkspaceApp {
             timestamp_hover: terminal.timestamp_hover,
             semantic_coloring: terminal.semantic_coloring,
             selection_highlighting: terminal.selection_highlighting,
-            semantic_scheme: resolved_terminal_semantic_scheme(
+            semantic_scheme: TerminalSemanticSchemeSource::new(
                 terminal.semantic_scheme,
                 terminal.active_custom_semantic_scheme(),
             ),
@@ -2254,11 +2244,11 @@ pub(in crate::workspace) fn terminal_preference_overrides(
 ) -> TerminalUiPreferenceOverrides {
     let semantic_scheme_id = options.semantic_scheme.clone();
     let semantic_scheme = options.semantic_scheme.as_deref().and_then(|id| match id {
-        "balanced" => Some(resolved_terminal_semantic_scheme(
+        "balanced" => Some(TerminalSemanticSchemeSource::new(
             oxideterm_settings::TerminalSemanticScheme::Balanced,
             None,
         )),
-        "conservative" => Some(resolved_terminal_semantic_scheme(
+        "conservative" => Some(TerminalSemanticSchemeSource::new(
             oxideterm_settings::TerminalSemanticScheme::Conservative,
             None,
         )),
@@ -2267,7 +2257,7 @@ pub(in crate::workspace) fn terminal_preference_overrides(
             .iter()
             .find(|scheme| scheme.id == custom_id)
             .map(|scheme| {
-                resolved_terminal_semantic_scheme(
+                TerminalSemanticSchemeSource::new(
                     oxideterm_settings::TerminalSemanticScheme::Balanced,
                     Some(scheme),
                 )

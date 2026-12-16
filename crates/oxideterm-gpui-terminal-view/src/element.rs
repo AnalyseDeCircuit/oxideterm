@@ -918,6 +918,13 @@ impl<H: 'static> TerminalElement<H> {
     }
 
     fn refresh_semantic_style_signature(&mut self) {
+        // Theme transitions run before the pane supplies its effective scheme.
+        // Do not initialize Balanced for disabled panes or other schemes.
+        if !self.semantic_coloring {
+            self.semantic_classification_signature = 0;
+            self.semantic_style_signature = 0;
+            return;
+        }
         let semantic_scheme = self
             .semantic_scheme
             .as_deref()

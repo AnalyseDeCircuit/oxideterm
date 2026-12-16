@@ -43,7 +43,7 @@ pub use document::{
 pub use import::import_external_scheme_document;
 pub use scheme::{
     CompiledSemanticScheme, built_in_scheme_document, compile_scheme_document,
-    compiled_builtin_scheme,
+    compiled_builtin_scheme, shared_builtin_scheme,
 };
 pub use types::{
     SEMANTIC_CLASSES, SemanticClass, SemanticLineRole, SemanticScheme, SemanticShellDialect,

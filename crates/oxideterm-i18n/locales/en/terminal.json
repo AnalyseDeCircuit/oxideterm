@@ -706,7 +706,7 @@
       "copy": "Copy snapshot",
       "copied": "Diagnostics snapshot copied",
       "section_render": "Render",
-      "section_input": "Input Latency",
+      "section_input": "Input → Next Frame",
       "section_io": "I/O & Drain",
       "section_activity": "Activity",
       "frame": "Frame",

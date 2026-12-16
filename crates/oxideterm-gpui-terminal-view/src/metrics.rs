@@ -21,6 +21,38 @@ pub const TERMINAL_TIMESTAMP_LABEL_CELLS: usize = 14;
 pub const TERMINAL_TIMESTAMP_GUTTER_GAP_CELLS: f32 = 1.0;
 pub const TERMINAL_FONT_LIGATURES: bool = false;
 
+/// Optional desktop hook. Standalone and web views keep their own font sources.
+pub struct TerminalCjkLoader(pub fn(&TextSystem));
+impl gpui::Global for TerminalCjkLoader {}
+
+pub(crate) fn prepare_terminal_cjk(text: &str, font: &Font, cx: &mut gpui::App) {
+    // Run only on newly shaped text, never scan snapshots on a render tick.
+    if text.is_ascii() || !cx.has_global::<TerminalCjkLoader>() {
+        return;
+    }
+    if !font.fallbacks.as_ref().is_some_and(|stack| {
+        stack
+            .fallback_list()
+            .iter()
+            .any(|family| family == oxideterm_settings::MAPLE_MONO_SUBSET_FAMILY)
+    }) {
+        return;
+    }
+    // Shell prompts often contain powerline, braille or other non-CJK symbols.
+    if text.chars().any(|c| {
+        matches!(c,
+            '\u{1100}'..='\u{11ff}' | '\u{2e80}'..='\u{a4cf}' |
+            '\u{a960}'..='\u{a97f}' | '\u{ac00}'..='\u{d7ff}' |
+            '\u{f900}'..='\u{faff}' | '\u{fe10}'..='\u{fe4f}' |
+            '\u{ff01}'..='\u{ffef}' | '\u{1b000}'..='\u{1b2ff}' |
+            '\u{20000}'..='\u{323af}'
+        )
+    }) {
+        let TerminalCjkLoader(load) = cx.remove_global::<TerminalCjkLoader>();
+        load(cx.text_system());
+    }
+}
+
 pub fn terminal_scrollbar_x_for_viewport(viewport_width: Pixels) -> Pixels {
     // Overlay the viewport edge independently of rounded PTY columns.
     px((f32::from(viewport_width) - TERMINAL_CONTENT_PADDING - SCROLLBAR_WIDTH).max(0.0))

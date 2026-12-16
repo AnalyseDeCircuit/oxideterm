@@ -467,7 +467,11 @@ fn terminal_latency_percentiles(samples: &VecDeque<u64>) -> (u64, u64, u64) {
     if samples.is_empty() {
         return (0, 0, 0);
     }
-    let mut sorted = samples.iter().copied().collect::<Vec<_>>();
+    let mut storage = [0; TERMINAL_PERFORMANCE_SAMPLE_CAPACITY];
+    let sorted = &mut storage[..samples.len()];
+    let (front, back) = samples.as_slices();
+    sorted[..front.len()].copy_from_slice(front);
+    sorted[front.len()..].copy_from_slice(back);
     sorted.sort_unstable();
     let percentile = |numerator: usize| {
         let rank = (sorted.len() * numerator).div_ceil(100).max(1);
@@ -1461,6 +1465,7 @@ impl TerminalPane {
             None
         };
 
+        let initialized = Instant::now();
         let mut pane = Self {
             terminal,
             session_kind,
@@ -1618,7 +1623,7 @@ impl TerminalPane {
             cursor_visible: true,
             cursor_blink_terminal_enabled: false,
             last_cursor_blink: Instant::now(),
-            last_terminal_input: Instant::now(),
+            last_terminal_input: initialized,
             last_terminal_activity: Instant::now(),
             dropped_external_paths: Vec::new(),
             pending_clipboard_image: None,
@@ -1641,13 +1646,9 @@ impl TerminalPane {
             benchmark_snapshot_state_micros: 0,
             render_stats_window_start: Instant::now(),
             render_stats_window_writes: 0,
-            drain_duration_samples_micros: VecDeque::with_capacity(
-                TERMINAL_PERFORMANCE_SAMPLE_CAPACITY,
-            ),
-            input_latency_samples_micros: VecDeque::with_capacity(
-                TERMINAL_PERFORMANCE_SAMPLE_CAPACITY,
-            ),
-            last_latency_sampled_input: None,
+            drain_duration_samples_micros: VecDeque::new(),
+            input_latency_samples_micros: VecDeque::new(),
+            last_latency_sampled_input: Some(initialized),
             image_cache: {
                 let mut cache = ImageRenderCache::default();
                 cache.set_byte_limit(preferences.render_policy.image_cache_bytes);
@@ -2550,6 +2551,9 @@ impl TerminalPane {
             != preferences.render_policy.image_cache_bytes;
         let overlay_enabled_now =
             !self.preferences.show_performance_overlay && preferences.show_performance_overlay;
+        if overlay_enabled_now {
+            self.last_latency_sampled_input = Some(self.last_terminal_input);
+        }
         self.image_cache
             .set_byte_limit(preferences.render_policy.image_cache_bytes);
         self.background_image_cache
@@ -4493,21 +4497,6 @@ impl TerminalPane {
         } else {
             None
         };
-        if report.changed
-            && now.saturating_duration_since(self.last_terminal_input)
-                <= RECENT_TERMINAL_ACTIVITY_WINDOW
-            && self.last_latency_sampled_input != Some(self.last_terminal_input)
-        {
-            if self.input_latency_samples_micros.len() == TERMINAL_PERFORMANCE_SAMPLE_CAPACITY {
-                self.input_latency_samples_micros.pop_front();
-            }
-            self.input_latency_samples_micros.push_back(
-                now.saturating_duration_since(self.last_terminal_input)
-                    .as_micros()
-                    .min(u128::from(u64::MAX)) as u64,
-            );
-            self.last_latency_sampled_input = Some(self.last_terminal_input);
-        }
         let drain_p95_micros = if self.preferences.show_performance_overlay {
             terminal_latency_percentiles(&self.drain_duration_samples_micros).1
         } else {
@@ -4516,14 +4505,12 @@ impl TerminalPane {
         if report.changed || report.drained_bytes > 0 {
             self.memory_stats_dirty = true;
         }
-        let latency_percentiles = terminal_latency_percentiles(&self.input_latency_samples_micros);
         let sampled_memory_bytes = self.try_sample_memory_if_due(now, false);
         Self::apply_render_stats_sample(
             &mut self.render_stats,
             tier,
             report,
             drain_p95_micros,
-            latency_percentiles,
             published_writes_per_sec,
             sampled_memory_bytes,
         )
@@ -4615,7 +4602,6 @@ impl TerminalPane {
         tier: TerminalRenderTier,
         report: &TerminalDrainReport,
         drain_p95_micros: u64,
-        latency_percentiles: (u64, u64, u64),
         published_writes_per_sec: Option<u32>,
         sampled_memory_bytes: Option<usize>,
     ) -> bool {
@@ -4634,9 +4620,6 @@ impl TerminalPane {
             .terminal_lock_wait_duration
             .as_micros()
             .min(u128::from(u64::MAX)) as u64;
-        stats.input_latency_p50_micros = latency_percentiles.0;
-        stats.input_latency_p95_micros = latency_percentiles.1;
-        stats.input_latency_p99_micros = latency_percentiles.2;
         if let Some(writes_per_sec) = published_writes_per_sec {
             stats.writes_per_sec = writes_per_sec;
         }

@@ -317,6 +317,31 @@ impl Render for TerminalPane {
             }
         }
         if self.preferences.show_performance_overlay {
+            // Arbitrary background output is not an echo. Measure only the frame
+            // boundary here; the isolated PTY probe verifies actual reply tokens.
+            let input = self.last_terminal_input;
+            if self.last_latency_sampled_input != Some(input) {
+                self.last_latency_sampled_input = Some(input);
+                let pane = cx.entity().downgrade();
+                window.on_next_frame(move |_, cx| {
+                    let elapsed = input.elapsed().as_micros().min(u128::from(u64::MAX)) as u64;
+                    let _ = pane.update(cx, |pane, cx| {
+                        if !pane.preferences.show_performance_overlay {
+                            return;
+                        }
+                        let samples = &mut pane.input_latency_samples_micros;
+                        if samples.len() == super::TERMINAL_PERFORMANCE_SAMPLE_CAPACITY {
+                            samples.pop_front();
+                        }
+                        samples.push_back(elapsed);
+                        let (p50, p95, p99) = super::terminal_latency_percentiles(samples);
+                        pane.render_stats.input_latency_p50_micros = p50;
+                        pane.render_stats.input_latency_p95_micros = p95;
+                        pane.render_stats.input_latency_p99_micros = p99;
+                        cx.notify();
+                    });
+                });
+            }
             // Element timings are published after prepaint and paint, so the pane displays the
             // most recently completed frame without scheduling an extra diagnostic repaint.
             let performance = self.layout_cache.borrow().performance();
@@ -790,10 +815,15 @@ impl Render for TerminalPane {
                     highlight
                 }),
         )
-        .semantic_configuration(
+        .when(
             self.semantic_coloring_enabled() && !terminal_mode.contains(TermMode::ALT_SCREEN),
-            self.preferences.semantic_scheme.clone(),
-            self.preferences.semantic_shell,
+            |element| {
+                element.semantic_configuration(
+                    true,
+                    self.preferences.semantic_scheme.resolve(),
+                    self.preferences.semantic_shell,
+                )
+            },
         )
         .row_timestamps(row_timestamps)
         .transparent_background(background.is_some() || self.preferences.transparent_background)

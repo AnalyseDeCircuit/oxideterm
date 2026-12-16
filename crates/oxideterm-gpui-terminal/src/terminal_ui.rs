@@ -7,8 +7,13 @@ use oxideterm_settings::{
 use oxideterm_terminal::{
     TerminalCursorShape, TerminalEncoding, TrzszTransferPolicy, UnicodeWidthPolicy,
 };
-use oxideterm_terminal_semantic::{CompiledSemanticScheme, SemanticShellDialect};
-use std::{sync::Arc, time::Duration};
+use oxideterm_terminal_semantic::{
+    CompiledSemanticScheme, SemanticSchemeDocument, SemanticShellDialect,
+};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 pub use oxideterm_gpui_terminal_view::metrics::{
     ResolvedTerminalFont, TERMINAL_FONT, resolve_terminal_font, terminal_letter_spacing_for_font,
@@ -76,6 +81,39 @@ pub enum TerminalBellPolicy {
     HeaderStrip,
 }
 
+/// Keep the selection even when a session or an alternate screen temporarily
+/// disables coloring. Only visible, enabled panes need a compiled matcher.
+#[derive(Clone, Default)]
+pub struct TerminalSemanticSchemeSource {
+    built_in: TerminalSemanticScheme,
+    custom: Option<Arc<CustomSemanticScheme>>,
+}
+
+type CustomSchemeInit = Box<dyn FnOnce() -> Arc<CompiledSemanticScheme> + Send + Sync>;
+type CustomSemanticScheme = LazyLock<Arc<CompiledSemanticScheme>, CustomSchemeInit>;
+
+impl TerminalSemanticSchemeSource {
+    pub fn new(built_in: TerminalSemanticScheme, custom: Option<&SemanticSchemeDocument>) -> Self {
+        Self {
+            built_in,
+            custom: custom.cloned().map(|document| {
+                // Consume the source on first use instead of keeping both the
+                // rule document and compiled matchers alive in each pane.
+                Arc::new(CustomSemanticScheme::new(Box::new(move || {
+                    resolved_terminal_semantic_scheme(built_in, Some(&document))
+                })))
+            }),
+        }
+    }
+
+    pub(crate) fn resolve(&self) -> Arc<CompiledSemanticScheme> {
+        match &self.custom {
+            Some(custom) => Arc::clone(LazyLock::force(custom)),
+            None => resolved_terminal_semantic_scheme(self.built_in, None),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct TerminalUiPreferences {
     pub font_family: String,
@@ -108,7 +146,7 @@ pub struct TerminalUiPreferences {
     pub timestamp_hover: bool,
     pub semantic_coloring: bool,
     pub selection_highlighting: bool,
-    pub semantic_scheme: Arc<CompiledSemanticScheme>,
+    pub semantic_scheme: TerminalSemanticSchemeSource,
     pub semantic_shell: SemanticShellDialect,
     pub application_mouse_first: bool,
     pub selection_requires_shift: bool,
@@ -164,7 +202,7 @@ pub struct TerminalUiPreferenceOverrides {
     pub terminal_encoding: Option<TerminalEncoding>,
     pub backspace_sequence: Option<TerminalBackspaceSequence>,
     pub delete_sequence: Option<TerminalDeleteSequence>,
-    pub semantic_scheme: Option<Arc<CompiledSemanticScheme>>,
+    pub semantic_scheme: Option<TerminalSemanticSchemeSource>,
     pub semantic_scheme_id: Option<String>,
     pub highlight_rules: Option<Arc<[TerminalHighlightRule]>>,
     pub highlight_rule_set_id: Option<String>,
@@ -266,10 +304,7 @@ impl Default for TerminalUiPreferences {
             // Match persisted settings so standalone terminal views remain opt-in as well.
             semantic_coloring: false,
             selection_highlighting: false,
-            semantic_scheme: resolved_terminal_semantic_scheme(
-                TerminalSemanticScheme::default(),
-                None,
-            ),
+            semantic_scheme: TerminalSemanticSchemeSource::default(),
             semantic_shell: SemanticShellDialect::Auto,
             application_mouse_first: true,
             selection_requires_shift: TERMINAL_SELECTION_REQUIRES_SHIFT,
@@ -414,7 +449,8 @@ impl Default for TerminalPerformanceOverlayLabels {
             copy: "Copy snapshot".to_string(),
             copied: "Diagnostics snapshot copied".to_string(),
             section_render: "Render".to_string(),
-            section_input: "Input Latency".to_string(),
+            section_input: oxideterm_i18n::I18n::new(oxideterm_i18n::Locale::En)
+                .t("terminal.performance_overlay.section_input"),
             section_io: "I/O & Drain".to_string(),
             section_activity: "Activity".to_string(),
             frame: "Frame".to_string(),

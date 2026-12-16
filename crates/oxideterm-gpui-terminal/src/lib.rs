@@ -30,6 +30,7 @@ pub use command_facts::{
     TerminalAutosuggestInputState, TerminalCommandFact, TerminalCommandFactStatus,
     TerminalHistoryStore,
 };
+pub use oxideterm_gpui_terminal_view::metrics::TerminalCjkLoader;
 pub use oxideterm_gpui_terminal_view::{CommandMarkAnnotation, TransientCommandHighlight};
 pub use oxideterm_terminal::TerminalOutputProcessor;
 pub use oxideterm_terminal_recording::{TerminalRecordingState, TerminalRecordingStatus};
@@ -49,8 +50,8 @@ pub use terminal_ui::{
     TerminalDropFallbackLabels, TerminalHighlightMatchScope, TerminalHighlightRenderMode,
     TerminalHighlightRule, TerminalHighlightRuleSetOverride, TerminalKittyFileTransmissionLabels,
     TerminalModemLabels, TerminalNotice, TerminalNoticeVariant, TerminalPasteLabels,
-    TerminalPerformanceOverlayLabels, TerminalSerialControlLabels, TerminalSessionLogLabels,
-    TerminalTmuxLabels, TerminalToolbarActionSpec, TerminalTrzszLabels,
+    TerminalPerformanceOverlayLabels, TerminalSemanticSchemeSource, TerminalSerialControlLabels,
+    TerminalSessionLogLabels, TerminalTmuxLabels, TerminalToolbarActionSpec, TerminalTrzszLabels,
     TerminalUiPreferenceOverrides, TerminalUiPreferences, TerminalUiTheme,
     resolved_terminal_semantic_scheme, terminal_semantic_color, terminal_semantic_line_band,
     terminal_semantic_variant_color,

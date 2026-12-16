@@ -3,7 +3,7 @@ use oxideterm_settings::TerminalSemanticScheme;
 use oxideterm_terminal_emulator::{TerminalColor, TerminalPalette};
 use oxideterm_terminal_semantic::{
     CompiledSemanticScheme, SemanticClass, SemanticScheme, SemanticSchemeDocument,
-    compile_scheme_document, compiled_builtin_scheme,
+    compile_scheme_document, shared_builtin_scheme,
 };
 use oxideterm_theme::{ThemeTokens, default_tokens};
 use std::{
@@ -30,7 +30,7 @@ pub fn resolved_terminal_semantic_scheme(
         TerminalSemanticScheme::Balanced => SemanticScheme::Balanced,
         TerminalSemanticScheme::Conservative => SemanticScheme::Conservative,
     };
-    Arc::new(compiled_builtin_scheme(built_in).clone())
+    shared_builtin_scheme(built_in)
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

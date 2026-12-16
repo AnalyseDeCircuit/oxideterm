@@ -838,6 +838,7 @@ fn paint_text_run_parts(
         // Stable terminal rows retain only glyph layout; one explicit decoration avoids the
         // large inline decoration capacity carried by `ShapedLine` for every cached run.
         let layout = cache.layout.get_or_init(|| {
+            prepare_terminal_cjk(run.text, &run.style.font, cx);
             let advance = if cache.double_cell {
                 metrics.cell_width * 2.0
             } else {
@@ -906,6 +907,7 @@ fn paint_text_run_parts(
         return;
     }
 
+    prepare_terminal_cjk(run.text, &run.style.font, cx);
     let adjusted_style = (run.color != run.style.color).then(|| TextRun {
         color: run.color,
         ..run.style.clone()
@@ -1293,6 +1295,7 @@ pub(crate) fn paint_grid_text_run(
             run.row, run.col, run.cells, color, None, origin, metrics, window,
         );
     }
+    prepare_terminal_cjk(&run.text, &run.style.font, cx);
     for segment in ghost_text_grid_segments(&run.text) {
         let mut position = origin
             + point(

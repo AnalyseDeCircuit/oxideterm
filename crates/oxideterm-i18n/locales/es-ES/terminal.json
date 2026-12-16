@@ -706,7 +706,7 @@
       "copy": "Copiar instantánea",
       "copied": "Instantánea de diagnóstico copiada",
       "section_render": "Renderizado",
-      "section_input": "Latencia de entrada",
+      "section_input": "Entrada → Siguiente fotograma",
       "section_io": "E/S y vaciado",
       "section_activity": "Actividad",
       "frame": "Fotograma",
