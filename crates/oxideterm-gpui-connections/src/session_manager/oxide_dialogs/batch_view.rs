@@ -1357,11 +1357,10 @@ impl OxideDialogs {
             .px(px(10.0))
             .rounded(px(self.tokens.radii.sm))
             .text_size(px(self.tokens.metrics.ui_text_xs))
-            .bg(if selected {
-                rgb(theme.bg_card)
-            } else {
-                rgba(0x00000000)
-            })
+            .bg(oxideterm_gpui_ui::tabs::sunken_segment_fill(
+                &self.tokens,
+                selected,
+            ))
             .when(selected, |el| {
                 el.border_1().border_color(rgba((theme.border << 8) | 0xc0))
             })

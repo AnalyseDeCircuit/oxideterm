@@ -156,7 +156,7 @@ pub struct AppearanceSettings {
     #[serde(default)]
     pub in_app_frosted_glass: bool,
     #[serde(default)]
-    pub active_tab_refractive_glass: bool,
+    pub refractive_glass: bool,
     #[serde(default = "default_in_app_frosted_glass_opacity")]
     pub in_app_frosted_glass_opacity: f64,
     #[serde(default = "default_in_app_frosted_glass_blur_strength")]
@@ -190,7 +190,7 @@ impl Default for AppearanceSettings {
             animation_speed: AnimationSpeed::Normal,
             frosted_glass: FrostedGlassMode::Off,
             in_app_frosted_glass: false,
-            active_tab_refractive_glass: false,
+            refractive_glass: false,
             in_app_frosted_glass_opacity: DEFAULT_IN_APP_FROSTED_GLASS_OPACITY,
             in_app_frosted_glass_blur_strength: DEFAULT_IN_APP_FROSTED_GLASS_BLUR_STRENGTH,
             render_profile: RenderProfile::Auto,

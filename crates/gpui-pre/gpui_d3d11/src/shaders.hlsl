@@ -373,7 +373,7 @@ PreparedBackground prepare_background(Background background) {
     output.tag = background.tag;
     output.color1 = float4(0.0, 0.0, 0.0, 0.0);
 
-    if (background.tag == 1 || background.tag == 4) {
+    if (background.tag == 1 || background.tag == 4 || background.tag == 5) {
         output.color0 = hsla_to_rgba(background.colors[0].color);
         output.color1 = hsla_to_rgba(background.colors[1].color);
         // Interpolating in Oklab means converting the endpoints once rather
@@ -485,6 +485,33 @@ float4 background_color(PreparedBackground prepared, Background background, Boun
             float x_index = floor(relative_position.x / cell_size);
             float y_index = floor(relative_position.y / cell_size);
             color.a *= saturate((x_index + y_index) % 2.0);
+            break;
+        }
+        case 5: {
+            // The quad already clips the silhouette. Trace the local track rather than
+            // interrupting the render pass to read the framebuffer for every small lens.
+            float unit = max(0.5, 0.5 * min(bounds.size.x, bounds.size.y));
+            float2 extent = bounds.size * (0.5 / unit);
+            float2 p = (position - bounds.origin) / unit - extent;
+            float r = background.colors[0].percentage;
+            float band = background.colors[1].percentage;
+            float2 q = abs(p) - extent + float2(r, r);
+            float2 arc = max(q, float2(0.0, 0.0));
+            float depth = r - length(arc) - min(max(q.x, q.y), 0.0);
+            float2 slope = arc + max(abs(p) - extent + float2(0.36, 0.36), float2(0.0, 0.0));
+            float2 n = sign(p) * slope / max(length(slope), 0.001);
+            float rim = 1.0 - smoothstep(0.0, 0.36, depth);
+            float ray_y = p.y - n.y * (0.22 * rim);
+            float rail = saturate((band - abs(ray_y)) * unit + 0.5) * step(0.001, band);
+            float tint = 0.14 + 0.19 * rim + 0.24 * rail;
+            float4 pigment = lerp(prepared.color0, prepared.color1, tint);
+            float4 base = background.color_space == 1 ? oklab_to_srgb(pigment) : pigment;
+            float facing = dot(n, float2(-0.48, -0.877));
+            float ridge = 1.0 - smoothstep(0.0, max(0.12, 1.35 / unit), depth);
+            float sheen = 0.045 * (1.0 - ray_y) + ridge * (0.14 + 0.48 * max(facing, 0.0));
+            float shade = 1.0 - (0.16 + 0.12 * max(-facing, 0.0)) * rim * (1.0 - ridge);
+            float3 lit = lerp(base.rgb * shade, float3(1.0, 1.0, 1.0), saturate(sheen));
+            color = float4(lit, base.a);
             break;
         }
         case 4: {
@@ -1630,7 +1657,9 @@ cbuffer BlurParams: register(b1) {
     // very large radii without truncating the gaussian.
     float blur_tap_step;
     uint blur_corner_shape;
-    uint3 blur_corner_shape_padding;
+    float blur_panel_edge;
+    uint blur_panel_accent;
+    uint blur_corner_shape_padding;
     float blur_bloom_intensity;
     float blur_crt_curvature;
     float blur_crt_scanlines;
@@ -1817,8 +1846,38 @@ float4 blur_composite_fragment(BlurCompositeFragmentInput input): SV_Target {
     t_sprite.GetDimensions(hw, hh);
     // Clip-only groups retain full resolution; blurred groups use the fixed 2:1 grid.
     float source_scale = blur_downsample > 0.5 ? 2.0 : 1.0;
-    float2 uv = input.position.xy / (source_scale * float2(hw, hh));
+    // Refract the existing frosted sample only at the panel rim. No sharp scene read.
+    float2 sample_pos = input.position.xy;
+    float rim_weight = 0.0;
+    float reflection = 0.0;
+    float edge_width = blur_panel_edge;
+    if (edge_width > 0.0 && distance > -edge_width) {
+        float2 dims = blur_bounds.size;
+        float2 p = input.position.xy - blur_bounds.origin - dims * 0.5;
+        float2 gaps = dims * 0.5 - abs(p);
+        float reach = min(gaps.x, gaps.y) + edge_width;
+        float2 v = max(float2(0.0, 0.0), float2(reach, reach) - gaps);
+        float2 normal = sign(p) * v / max(length(v), 0.001);
+        float depth = saturate(-distance / edge_width);
+        rim_weight = 1.0 - smoothstep(0.0, 1.0, depth);
+        sample_pos -= normal * min(edge_width * 0.52, min(dims.x, dims.y) * 0.25) * rim_weight;
+        float light = dot(normal, float2(-0.48, -0.877));
+        float ridge = 1.0 - smoothstep(0.0, 0.36, depth);
+        reflection = ridge * (0.11 + 0.31 * max(light, 0.0) + 0.12 * max(-light, 0.0));
+    }
+    float2 uv = sample_pos / (source_scale * float2(hw, hh));
     float4 blurred = t_sprite.SampleLevel(s_sprite, uv, 0.0);
+    if (edge_width > 0.0) {
+        float4 panel = lerp(blurred, float4(blur_lens_tint.rgb, 1.0), blur_lens_tint.a * (1.0 - 0.36 * rim_weight));
+        if (rim_weight > 0.0) {
+            uint packed_rgb = blur_panel_accent;
+            float3 accent = float3(float((packed_rgb >> 16u) & 255u), float((packed_rgb >> 8u) & 255u), float(packed_rgb & 255u)) / 255.0;
+            float3 shaded = lerp(panel.rgb * 0.86, accent * panel.a, 0.30);
+            float3 lit = lerp(panel.rgb, shaded, rim_weight);
+            panel = float4(lerp(lit, float3(1.0, 1.0, 1.0) * panel.a, reflection), panel.a);
+        }
+        return panel * (coverage * blur_opacity);
+    }
     // The tint belongs to the parent, not a second layer over the refracted rim.
     if (blur_lens_rect.z > 0.0) {
         float4 frost = lerp(blurred, float4(blur_lens_tint.rgb, 1.0), blur_lens_tint.a);

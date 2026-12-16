@@ -106,6 +106,11 @@ impl SftpDialogView {
             &dialog,
             SftpDialog::Preview { .. } | SftpDialog::Editor { .. } | SftpDialog::Diff { .. }
         );
+        let chrome_background = if edge_owned_dialog {
+            rgb(theme.bg_panel)
+        } else {
+            oxideterm_gpui_ui::modal::dialog_chrome_background(theme.bg_panel)
+        };
 
         let outside_dialog = dialog.clone();
         dismissible_dialog_backdrop()
@@ -168,8 +173,7 @@ impl SftpDialogView {
                             // into the rounded shell. GPUI needs the edge child
                             // to own the top corners to avoid rectangular leaks.
                             .rounded_t(px(rounded_shell_child_radius(self.tokens.radii.md)))
-                            // Mirrors DialogHeader bg-theme-bg-panel, not the tab background alpha path.
-                            .bg(rgb(theme.bg_panel))
+                            .bg(chrome_background)
                             .child(
                                 div()
                                     .flex()
@@ -262,7 +266,7 @@ impl SftpDialogView {
                     .child(self.render_sftp_dialog_footer(
                         dialog.clone(),
                         primary,
-                        has_background,
+                        chrome_background,
                         cx,
                     )),
                 dialog_visible,
@@ -293,7 +297,7 @@ impl SftpDialogView {
         &self,
         dialog: SftpDialog,
         primary: Option<String>,
-        _has_background: bool,
+        chrome_background: gpui::Rgba,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ui = self.sftp_ui_metrics();
@@ -312,8 +316,7 @@ impl SftpDialogView {
             // Keep the footer background inside the dialog shell radius just
             // like Tauri's overflow-hidden DialogContent clipping.
             .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))
-            // Mirrors DialogFooter bg-theme-bg-panel, not the tab background alpha path.
-            .bg(rgb(theme.bg_panel))
+            .bg(chrome_background)
             .flex()
             .flex_row()
             .flex_wrap()

@@ -1739,12 +1739,36 @@ pub struct BackdropFilter {
     pub opacity: f32,
 }
 
+/// Composite parameters for mutually exclusive local lenses and frosted panel edges.
+#[derive(Clone, Copy, Default)]
+pub struct BackdropOptics {
+    /// Only a local lens needs a full-resolution crop.
+    pub lens: crate::BackdropLens,
+    /// Width of a panel's inner bevel in device pixels.
+    pub panel_edge: f32,
+    /// Packed RGB accent for a panel's bevel.
+    pub panel_accent: u32,
+}
+
 impl BackdropFilter {
-    /// Only the backdrop pass can borrow the horizontal blur target for a lens.
-    pub fn glass_lens(&self) -> crate::BackdropLens {
+    /// A panel shares the tint uniform but never borrows the sharp scratch texture.
+    pub fn optics(&self) -> BackdropOptics {
         match self.filters.last() {
-            Some(ScaledFilter::GlassLens(lens)) => *lens,
-            _ => crate::BackdropLens::default(),
+            Some(ScaledFilter::GlassLens(lens)) => BackdropOptics {
+                lens: *lens,
+                ..Default::default()
+            },
+            Some(ScaledFilter::RefractiveBlur {
+                edge, tint, accent, ..
+            }) => BackdropOptics {
+                lens: crate::BackdropLens {
+                    tint: tint.to_be_bytes(),
+                    ..Default::default()
+                },
+                panel_edge: edge.0,
+                panel_accent: *accent,
+            },
+            _ => BackdropOptics::default(),
         }
     }
 }

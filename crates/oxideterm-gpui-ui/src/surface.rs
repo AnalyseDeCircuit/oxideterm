@@ -147,6 +147,32 @@ const SEMANTIC_SURFACE_BORDER_ALPHA: u32 = 0x80;
 const SEMANTIC_SURFACE_STRONG_BORDER_ALPHA: u32 = 0x99;
 const SEMANTIC_SURFACE_ACTIVE_ALPHA: u32 = 0x33;
 
+/// Upgrade only an existing frosted panel. Moving its solid fill into the composite keeps
+/// the original center color without covering the bevel or stacking another blur pass.
+pub fn refractive_panel(tokens: &ThemeTokens, mut panel: Div) -> Div {
+    if !crate::modal::refractive_glass_enabled() {
+        return panel;
+    }
+    let style = panel.style();
+    if let Some(tint) = style
+        .background
+        .as_ref()
+        .and_then(|fill| fill.color())
+        .and_then(|bg| bg.as_solid())
+        && let Some([filter]) = style.backdrop_filter.as_deref_mut()
+        && let gpui::Filter::Blur(radius) = *filter
+    {
+        *filter = gpui::Filter::RefractiveBlur {
+            radius,
+            edge: px(5.0),
+            tint: u32::from(tint.to_rgb()),
+            accent: tokens.ui.accent,
+        };
+        style.background = None;
+    }
+    panel
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MaterialRole {
     StickyHeader,
@@ -164,12 +190,7 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
         let glass_opacity = crate::modal::in_app_frosted_glass_opacity();
         let (color, opacity, blur) = match role {
             MaterialRole::StickyHeader => (tokens.ui.bg, glass_opacity, 10.0),
-            MaterialRole::Popover => (
-                tokens.ui.bg_elevated,
-                (glass_opacity + 0.12).clamp(0.12, 1.0),
-                16.0,
-            ),
-            MaterialRole::Dialog => (
+            MaterialRole::Popover | MaterialRole::Dialog => (
                 tokens.ui.bg_elevated,
                 (glass_opacity + 0.12).clamp(0.12, 1.0),
                 16.0,
@@ -178,7 +199,10 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
         if let Some(radius) = crate::modal::in_app_frosted_glass_blur(blur) {
             return surface
                 .backdrop_blur(radius)
-                .bg(rgba((color << 8) | (opacity * 255.0).round() as u32));
+                .bg(rgba((color << 8) | (opacity * 255.0).round() as u32))
+                .when(role == MaterialRole::Dialog, |panel| {
+                    refractive_panel(tokens, panel)
+                });
         }
         if crate::modal::backdrop_blur_allowed() || role == MaterialRole::StickyHeader {
             return surface.bg(rgba((color << 8) | (opacity * 255.0).round() as u32));

@@ -255,11 +255,6 @@ impl WorkspaceApp {
             divider: self.workspace_chrome_divider(),
             active_background: self.workspace_tab_background(true),
             idle_background: self.workspace_tab_background(false),
-            active_tab_refractive_glass: self
-                .settings_store
-                .settings()
-                .appearance
-                .active_tab_refractive_glass,
             translucent,
             leading_margin: if zen { self.tabbar_left_x(window) } else { 0. },
             filler: Some(

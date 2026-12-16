@@ -194,6 +194,7 @@ impl WorkspaceApp {
             settings.appearance.in_app_frosted_glass,
             settings.appearance.in_app_frosted_glass_opacity as f32,
             settings.appearance.in_app_frosted_glass_blur_strength as f32,
+            settings.appearance.refractive_glass,
         );
         let ssh_registry = SshConnectionRegistry::new(ConnectionPoolConfig {
             idle_timeout: settings.connection_pool.idle_timeout(),

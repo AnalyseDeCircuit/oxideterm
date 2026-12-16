@@ -2350,11 +2350,10 @@ impl ConnectionFormView {
             .min_h_0()
             .py_0()
             .rounded(px(self.tokens.radii.sm))
-            .bg(if selected {
-                rgb(theme.bg_card)
-            } else {
-                rgba(0x00000000)
-            })
+            .bg(oxideterm_gpui_ui::tabs::sunken_segment_fill(
+                &self.tokens,
+                selected,
+            ))
             .when(selected, |el| {
                 el.border_1().border_color(rgba((theme.border << 8) | 0xc0))
             })

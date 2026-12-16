@@ -304,6 +304,7 @@ impl WorkspaceApp {
                 |row, radius| row.backdrop_blur(radius),
             )
             .bg(background)
+            .map(|row| oxideterm_gpui_ui::surface::refractive_panel(&self.tokens, row))
             .when(show_suggestions, |row| {
                 row.child(self.render_terminal_command_sender_suggestions(
                     &suggestions,

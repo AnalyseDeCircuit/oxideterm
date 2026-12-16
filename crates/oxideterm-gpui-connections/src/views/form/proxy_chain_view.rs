@@ -1832,8 +1832,7 @@ impl ConnectionFormView {
             .child(oxideterm_gpui_ui::motion::form_transition(
                 &self.tokens,
                 "jump-server-form-enter",
-                modal_container(&self.tokens)
-                    .bg(rgb(theme.bg_elevated))
+                opaque_dialog_content(&self.tokens, theme.bg_elevated)
                     .shadow(modal_shadows)
                     .overflow_hidden()
                     .w(px(modal_width))
@@ -1848,7 +1847,7 @@ impl ConnectionFormView {
                             .flex_none()
                             .w_full()
                             .rounded_t(px(top_radius))
-                            .bg(rgb(theme.bg_panel))
+                            .bg(dialog_chrome_background(theme.bg_panel))
                             .border_b_1()
                             .border_color(rgb(theme.border))
                             .px(px(20.0))
@@ -2194,7 +2193,7 @@ impl ConnectionFormView {
                     .child(
                         modal_footer(&self.tokens)
                             .flex_none()
-                            .bg(rgb(theme.bg_panel))
+                            .bg(dialog_chrome_background(theme.bg_panel))
                             .px(px(22.0))
                             .py(px(13.0))
                             .justify_between()

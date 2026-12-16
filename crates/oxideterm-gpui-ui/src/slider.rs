@@ -31,6 +31,23 @@ pub fn slider_pointer_percent(position: f32, width: f32, thumb_size: f32) -> f32
 pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
     let pct = view.percent();
     let thumb = tokens.metrics.ui_slider_thumb_size;
+    let surface = rgb(tokens.ui.bg_elevated);
+    let thumb_fill = if !view.disabled && crate::modal::refractive_glass_enabled() {
+        // A dark panel color would disappear where the rail crosses the lens.
+        let highlight = if tokens.ui.is_light() {
+            surface
+        } else {
+            rgb(tokens.ui.text)
+        };
+        gpui::refractive_glass(
+            highlight.alpha(0.90),
+            rgb(tokens.ui.accent).alpha(0.85),
+            1.0,
+            tokens.metrics.ui_slider_track_height / thumb,
+        )
+    } else {
+        surface.into()
+    };
     div()
         .relative()
         .w_full()
@@ -63,7 +80,7 @@ pub fn slider(tokens: &ThemeTokens, view: SliderView) -> Div {
                         .rounded_full()
                         .border_1()
                         .border_color(rgb(tokens.ui.border))
-                        .bg(rgb(tokens.ui.bg_elevated))
+                        .bg(thumb_fill)
                         .left(relative(pct))
                         .top(relative(0.5))
                         .ml(px(-thumb / 2.0))

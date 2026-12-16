@@ -99,7 +99,7 @@ const APPEARANCE_KEYS: &[&str] = &[
     "inAppFrostedGlass",
     "inAppFrostedGlassOpacity",
     "inAppFrostedGlassBlurStrength",
-    "activeTabRefractiveGlass",
+    "refractiveGlass",
     "renderProfile",
 ];
 const CONNECTION_DEFAULT_KEYS: &[&str] = &["username", "port"];

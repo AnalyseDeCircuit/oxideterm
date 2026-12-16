@@ -208,10 +208,10 @@ impl AppearancePage<'_> {
                 ));
             }
             rows.push(self.bool_row(
-                "settings_view.appearance.active_tab_refractive_glass",
-                "settings_view.appearance.active_tab_refractive_glass_hint",
-                settings.appearance.active_tab_refractive_glass,
-                |settings, enabled| settings.appearance.active_tab_refractive_glass = enabled,
+                "settings_view.appearance.refractive_glass",
+                "settings_view.appearance.refractive_glass_hint",
+                settings.appearance.refractive_glass,
+                |settings, enabled| settings.appearance.refractive_glass = enabled,
                 cx,
             ));
         }

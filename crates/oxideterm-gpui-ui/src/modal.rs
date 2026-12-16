@@ -17,6 +17,7 @@ static TAURI_BACKDROP_BLUR_ALLOWED: AtomicBool = AtomicBool::new(true);
 static IN_APP_FROSTED_GLASS_ENABLED: AtomicBool = AtomicBool::new(false);
 static IN_APP_FROSTED_GLASS_OPACITY_BITS: AtomicU32 = AtomicU32::new(0.78_f32.to_bits());
 static IN_APP_BLUR_SCALE_BITS: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+static REFRACTIVE_GLASS_ENABLED: AtomicBool = AtomicBool::new(false);
 
 // Tauri/Radix portals use z-50 for dialog/select/popover surfaces; GPUI uses
 // deferred priority instead of CSS stacking, so keep the source z-index value
@@ -77,7 +78,12 @@ pub fn set_tauri_backdrop_blur_allowed(allowed: bool) {
     TAURI_BACKDROP_BLUR_ALLOWED.store(allowed, Ordering::Relaxed);
 }
 
-pub fn set_in_app_frosted_glass_state(enabled: bool, opacity: f32, blur_strength: f32) {
+pub fn set_in_app_frosted_glass_state(
+    enabled: bool,
+    opacity: f32,
+    blur_strength: f32,
+    refractive: bool,
+) {
     let clamped = if opacity.is_finite() {
         opacity.clamp(0.0, 1.0)
     } else {
@@ -92,6 +98,14 @@ pub fn set_in_app_frosted_glass_state(enabled: bool, opacity: f32, blur_strength
         1.0
     };
     IN_APP_BLUR_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
+    REFRACTIVE_GLASS_ENABLED.store(
+        enabled && refractive && clamped < 0.999 && scale > 0.0,
+        Ordering::Relaxed,
+    );
+}
+
+pub fn refractive_glass_enabled() -> bool {
+    REFRACTIVE_GLASS_ENABLED.load(Ordering::Relaxed) && backdrop_blur_allowed()
 }
 
 pub fn in_app_frosted_glass_enabled() -> bool {
@@ -376,6 +390,28 @@ pub fn dialog_overlay(tokens: &ThemeTokens, dialog: impl IntoElement) -> AnyElem
 
 pub fn modal_container(tokens: &ThemeTokens) -> Div {
     dialog_content(tokens)
+}
+
+/// Keep dense forms and editors opaque without painting a second fill across the bevel.
+pub fn opaque_dialog_content(tokens: &ThemeTokens, color: u32) -> Div {
+    let mut dialog = dialog_content(tokens);
+    if let Some([gpui::Filter::RefractiveBlur { tint, .. }]) =
+        dialog.style().backdrop_filter.as_deref_mut()
+    {
+        *tint = (color << 8) | 0xff;
+        dialog
+    } else {
+        dialog.bg(rgb(color))
+    }
+}
+
+/// Flush header, rail and footer fills must let the shell's bevel show through.
+pub fn dialog_chrome_background(color: u32) -> Rgba {
+    if refractive_glass_enabled() {
+        rgba((color << 8) | 0x26)
+    } else {
+        rgb(color)
+    }
 }
 
 pub fn rounded_shell_child_radius(radius: f32) -> f32 {

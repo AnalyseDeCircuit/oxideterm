@@ -58,7 +58,6 @@ pub struct TabStripFrame {
     pub divider: Rgba,
     pub active_background: Rgba,
     pub idle_background: Rgba,
-    pub active_tab_refractive_glass: bool,
     pub translucent: bool,
     pub leading_margin: f32,
     pub filler: Option<AnyElement>,
@@ -463,7 +462,7 @@ impl Render for MeasuredTabStrip {
         let blur = oxideterm_gpui_ui::in_app_frosted_glass_blur(TAB_BLUR);
         let lens = blur
             .filter(|_| {
-                frame.active_tab_refractive_glass
+                oxideterm_gpui_ui::modal::refractive_glass_enabled()
                     && frame.active.is_some()
                     && !self.state.drag.as_ref().is_some_and(|drag| drag.active)
             })

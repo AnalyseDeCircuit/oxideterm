@@ -722,7 +722,7 @@ impl ConnectionFormView {
             .w(px(sidebar_width))
             .flex_none()
             .min_h_0()
-            .bg(rgb(theme.bg_panel))
+            .bg(dialog_chrome_background(theme.bg_panel))
             .border_r_1()
             .border_color(rgb(theme.border))
             .relative()
@@ -757,7 +757,7 @@ impl ConnectionFormView {
             .w_full()
             // GPUI's overflow_hidden masks to a rectangle; match the modal shell's inner top radius.
             .rounded_t(px(top_radius))
-            .bg(rgb(theme.bg_panel))
+            .bg(dialog_chrome_background(theme.bg_panel))
             .border_b_1()
             .border_color(rgb(theme.border))
             .px(px(20.0))

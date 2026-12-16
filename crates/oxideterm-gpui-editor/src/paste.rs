@@ -3,7 +3,7 @@ use gpui::{prelude::*, *};
 use oxideterm_gpui_ui::{
     button::{ButtonOptions, ButtonSize, ButtonVariant, button_with},
     modal::{
-        dialog_content, dialog_footer, dialog_header, dialog_overlay, dialog_title,
+        dialog_footer, dialog_header, dialog_overlay, dialog_title, opaque_dialog_content,
         overlay_content_boundary,
     },
     separator::{SeparatorOrientation, separator},
@@ -114,11 +114,10 @@ impl PasteDraft {
             variant: ButtonVariant::Ghost,
             ..options
         };
-        let content = dialog_content(&tokens)
+        let content = opaque_dialog_content(&tokens, tokens.ui.bg_panel)
             .debug_selector(|| "paste-dialog".into())
             .w(px(width))
             .h(px(height))
-            .bg(rgb(tokens.ui.bg_panel))
             .shadow(oxideterm_gpui_ui::theme_overlay_shadow(&tokens))
             .flex()
             .flex_col()

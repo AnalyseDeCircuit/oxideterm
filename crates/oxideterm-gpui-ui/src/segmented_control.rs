@@ -110,6 +110,9 @@ pub fn segmented_control(
         .w(relative(item_width))
         .rounded(px(tokens.radii.md));
     let indicator = match options.layout {
+        SegmentedControlLayout::Underline { .. } if crate::modal::refractive_glass_enabled() => {
+            indicator.border_b_2().border_color(rgb(tokens.ui.accent))
+        }
         SegmentedControlLayout::Underline { .. } => indicator
             .top(gpui::auto())
             .h(px(2.0))
@@ -174,6 +177,12 @@ pub fn selection_indicator(
     animate: bool,
 ) -> AnyElement {
     let id = id.into();
+    // Keep the lens inside the existing motion element so the highlight and
+    // its content never acquire independent clocks or out-of-sync positions.
+    let indicator = indicator.when_some(
+        crate::tabs::segment_glass(tokens, tokens.radii.sm),
+        |el, glass| el.bg(glass),
+    );
     let mut policy =
         crate::motion::spatial_spring(tokens, crate::motion::MotionDuration::Control, active_left);
     if !animate {

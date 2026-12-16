@@ -22,8 +22,32 @@ pub fn segmented_tab(tokens: &ThemeTokens, label: String, selected: bool) -> Div
     tabs_trigger(tokens, label, selected)
 }
 
+pub(crate) fn segment_glass(tokens: &ThemeTokens, radius: f32) -> Option<gpui::Background> {
+    crate::modal::refractive_glass_enabled().then(|| {
+        gpui::refractive_glass(
+            rgb(tokens.ui.bg_card).alpha(0.9),
+            rgb(tokens.ui.accent).alpha(0.78),
+            2.0 * radius / tokens.metrics.ui_tabs_list_height,
+            0.0,
+        )
+    })
+}
+
+pub fn sunken_segment_fill(tokens: &ThemeTokens, selected: bool) -> gpui::Background {
+    if selected {
+        segment_glass(tokens, tokens.radii.sm).unwrap_or_else(|| rgb(tokens.ui.bg_card).into())
+    } else {
+        gpui::rgba(0).into()
+    }
+}
+
 pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div {
     let theme = tokens.ui;
+    let fill = if selected {
+        segment_glass(tokens, tokens.radii.xs).unwrap_or_else(|| rgb(theme.bg).into())
+    } else {
+        rgb(theme.bg_panel).into()
+    };
     div()
         .flex_1()
         .flex()
@@ -34,11 +58,7 @@ pub fn tabs_trigger(tokens: &ThemeTokens, label: String, selected: bool) -> Div 
         .rounded(px(tokens.radii.xs))
         .px(px(tokens.metrics.ui_tabs_trigger_padding_x))
         .py(px(tokens.metrics.ui_tabs_trigger_padding_y))
-        .bg(if selected {
-            rgb(theme.bg)
-        } else {
-            rgb(theme.bg_panel)
-        })
+        .bg(fill)
         .text_size(px(tokens.metrics.ui_text_sm))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(if selected {

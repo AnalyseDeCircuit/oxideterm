@@ -145,6 +145,7 @@ impl WorkspaceApp {
                 |bar, radius| bar.backdrop_blur(radius),
             )
             .bg(command_bar_background)
+            .map(|bar| oxideterm_gpui_ui::surface::refractive_panel(&self.tokens, bar))
             .px(px(12.0))
             .py(px(4.0))
             .when(self.privilege_credential_picker_is_current(cx), |bar| {

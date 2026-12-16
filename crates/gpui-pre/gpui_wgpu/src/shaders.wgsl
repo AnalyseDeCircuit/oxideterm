@@ -461,7 +461,7 @@ fn prepare_background(background: Background) -> PreparedBackground {
     result.tag = background.tag;
     result.color1 = vec4<f32>(0.0);
 
-    if (background.tag == 1u || background.tag == 4u) {
+    if (background.tag == 1u || background.tag == 4u || background.tag == 5u) {
         // `hsla_to_rgba` returns linear sRGB. Converting the endpoints to the
         // interpolation space once avoids converting at every stop evaluation.
         result.color0 = hsla_to_rgba(background.colors[0].color);
@@ -575,6 +575,34 @@ fn background_color(prepared: PreparedBackground, background: Background, bounds
             let x_index = floor(relative_position.x / cell_size);
             let y_index = floor(relative_position.y / cell_size);
             color.a *= saturate((x_index + y_index) % 2.0);
+        }
+        case 5u: {
+            // The quad already clips the silhouette. Trace the local track rather than
+            // interrupting the render pass to read the framebuffer for every small lens.
+            let unit = max(0.5, 0.5 * min(bounds.size.x, bounds.size.y));
+            let extent = bounds.size * (0.5 / unit);
+            let p = (position - bounds.origin) / unit - extent;
+            let r = background.colors[0].percentage;
+            let band = background.colors[1].percentage;
+            let q = abs(p) - extent + vec2<f32>(r, r);
+            let arc = max(q, vec2<f32>(0.0, 0.0));
+            let depth = r - length(arc) - min(max(q.x, q.y), 0.0);
+            let slope = arc + max(abs(p) - extent + vec2<f32>(0.36, 0.36), vec2<f32>(0.0, 0.0));
+            let n = sign(p) * slope / max(length(slope), 0.001);
+            let rim = 1.0 - smoothstep(0.0, 0.36, depth);
+            let ray_y = p.y - n.y * (0.22 * rim);
+            let rail = saturate((band - abs(ray_y)) * unit + 0.5) * step(0.001, band);
+            let tint = 0.14 + 0.19 * rim + 0.24 * rail;
+            var base = mix(prepared.color0, prepared.color1, tint);
+            if (background.color_space == 1u) {
+                base = linear_to_srgba(oklab_to_linear_srgb(base));
+            }
+            let facing = dot(n, vec2<f32>(-0.48, -0.877));
+            let ridge = 1.0 - smoothstep(0.0, max(0.12, 1.35 / unit), depth);
+            let sheen = 0.045 * (1.0 - ray_y) + ridge * (0.14 + 0.48 * max(facing, 0.0));
+            let shade = 1.0 - (0.16 + 0.12 * max(-facing, 0.0)) * rim * (1.0 - ridge);
+            let lit = mix(base.rgb * shade, vec3<f32>(1.0, 1.0, 1.0), saturate(sheen));
+            color = srgba_to_linear(vec4<f32>(lit, base.a));
         }
         case 4u: {
             let local = position - bounds.origin;
@@ -1758,9 +1786,9 @@ struct BlurParams {
     // so a stationary element blurs identically at every window size); 0.0 = 1:1 copy (scene blit).
     downsample: f32,
     corner_shape: u32,
-    corner_shape_padding_0: u32,
-    corner_shape_padding_1: u32,
-    corner_shape_padding_2: u32,
+    panel_edge: f32,
+    panel_accent: u32,
+    corner_shape_padding: u32,
     bloom_intensity: f32,
     crt_curvature: f32,
     crt_scanlines: f32,
@@ -1945,8 +1973,38 @@ fn fs_blur_composite(input: BlurVarying) -> @location(0) vec4<f32> {
     // texel p/2 at every window size, so the composite stays put rather than wobbling on resize.
     // Clip-only groups retain full resolution; blurred groups use the fixed 2:1 grid.
     let blur_span = select(globals.viewport_size, 2.0 * floor(globals.viewport_size * 0.5), blur_locals.downsample > 0.5);
-    let uv = input.position.xy / blur_span;
+    // Refract the existing frosted sample only at the panel rim. No sharp scene read.
+    var sample_pos = input.position.xy;
+    var rim_weight = 0.0;
+    var reflection = 0.0;
+    let edge_width = blur_locals.panel_edge;
+    if (edge_width > 0.0 && distance > -edge_width) {
+        let dims = blur_locals.bounds.size;
+        let p = input.position.xy - blur_locals.bounds.origin - dims * 0.5;
+        let gaps = dims * 0.5 - abs(p);
+        let reach = min(gaps.x, gaps.y) + edge_width;
+        let v = max(vec2<f32>(0.0), vec2<f32>(reach) - gaps);
+        let normal = sign(p) * v / max(length(v), 0.001);
+        let depth = saturate(-distance / edge_width);
+        rim_weight = 1.0 - smoothstep(0.0, 1.0, depth);
+        sample_pos -= normal * min(edge_width * 0.52, min(dims.x, dims.y) * 0.25) * rim_weight;
+        let light = dot(normal, vec2<f32>(-0.48, -0.877));
+        let ridge = 1.0 - smoothstep(0.0, 0.36, depth);
+        reflection = ridge * (0.11 + 0.31 * max(light, 0.0) + 0.12 * max(-light, 0.0));
+    }
+    let uv = sample_pos / blur_span;
     var blurred = textureSampleLevel(t_blur, s_blur, uv, 0.0);
+    if (edge_width > 0.0) {
+        var panel = mix(blurred, vec4<f32>(blur_locals.lens_tint.rgb, 1.0), blur_locals.lens_tint.a * (1.0 - 0.36 * rim_weight));
+        if (rim_weight > 0.0) {
+            let packed_rgb = blur_locals.panel_accent;
+            let accent = vec3<f32>(vec3<u32>(packed_rgb >> 16u, packed_rgb >> 8u, packed_rgb) & vec3<u32>(255u)) / 255.0;
+            let shaded = mix(panel.rgb * 0.86, accent * panel.a, 0.30);
+            let lit = mix(panel.rgb, shaded, rim_weight);
+            panel = vec4<f32>(mix(lit, vec3<f32>(1.0, 1.0, 1.0) * panel.a, reflection), panel.a);
+        }
+        return panel * (coverage * blur_locals.opacity);
+    }
     // The tint belongs to the parent, not a second layer over the refracted rim.
     if (blur_locals.lens_rect.z > 0.0) {
         var frost = mix(blurred, vec4<f32>(blur_locals.lens_tint.rgb, 1.0), blur_locals.lens_tint.a);

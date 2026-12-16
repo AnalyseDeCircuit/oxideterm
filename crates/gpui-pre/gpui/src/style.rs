@@ -445,6 +445,17 @@ pub struct ScaledTerminalPostProcessFilter {
 pub enum Filter {
     /// A gaussian blur with the given radius, in logical pixels. Maps to CSS `blur(<px>)`.
     Blur(Pixels),
+    /// A tinted backdrop with refraction confined to the inside of its outline.
+    RefractiveBlur {
+        /// Gaussian blur radius in logical pixels.
+        radius: Pixels,
+        /// Width of the optical edge in logical pixels.
+        edge: Pixels,
+        /// Straight RGBA interior fill.
+        tint: u32,
+        /// RGB edge color.
+        accent: u32,
+    },
     /// Micro-optical terminal post-processing (OLED bloom/halation and CRT tube effects).
     TerminalPostProcess(TerminalPostProcessFilter),
 }
@@ -458,7 +469,7 @@ impl Filter {
     /// reaches the renderer.
     pub fn is_identity(&self) -> bool {
         match self {
-            Filter::Blur(radius) => *radius <= Pixels::ZERO,
+            Filter::Blur(radius) | Filter::RefractiveBlur { radius, .. } => *radius <= Pixels::ZERO,
             Filter::TerminalPostProcess(post) => {
                 post.bloom <= 0.0
                     && post.crt_curvature <= 0.0
@@ -473,6 +484,17 @@ impl Filter {
     pub fn scale(&self, factor: f32) -> ScaledFilter {
         match self {
             Filter::Blur(radius) => ScaledFilter::Blur(radius.scale(factor)),
+            Filter::RefractiveBlur {
+                radius,
+                edge,
+                tint,
+                accent,
+            } => ScaledFilter::RefractiveBlur {
+                radius: radius.scale(factor),
+                edge: edge.scale(factor),
+                tint: *tint,
+                accent: *accent,
+            },
             Filter::TerminalPostProcess(post) => {
                 ScaledFilter::TerminalPostProcess(ScaledTerminalPostProcessFilter {
                     bloom: post.bloom,
@@ -497,6 +519,17 @@ impl Filter {
 pub enum ScaledFilter {
     /// A gaussian blur with the given radius, in scaled (device) pixels.
     Blur(ScaledPixels),
+    /// Device-space panel material; it samples only the final blurred image.
+    RefractiveBlur {
+        /// Gaussian radius.
+        radius: ScaledPixels,
+        /// Optical edge width.
+        edge: ScaledPixels,
+        /// Straight RGBA interior fill.
+        tint: u32,
+        /// RGB edge color.
+        accent: u32,
+    },
     /// A single sharp inset within an existing blurred backdrop, never a content filter.
     GlassLens(BackdropLens),
     /// Micro-optical terminal post-processing in device pixels.
@@ -881,7 +914,9 @@ impl Style {
                             | BackgroundTag::PatternSlash
                             | BackgroundTag::Checkerboard => color.solid.into(),
 
-                            BackgroundTag::LinearGradient | BackgroundTag::ProceduralNoise => color
+                            BackgroundTag::LinearGradient
+                            | BackgroundTag::ProceduralNoise
+                            | BackgroundTag::RefractiveGlass => color
                                 .colors
                                 .first()
                                 .map(|stop| stop.color.into())

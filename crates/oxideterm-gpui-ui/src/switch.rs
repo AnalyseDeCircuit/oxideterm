@@ -78,13 +78,22 @@ pub fn switch_with(
         rgba((theme.border << 8) | SWITCH_UNCHECKED_DARK_BORDER_ALPHA)
     };
 
+    let white = rgb(SWITCH_THUMB_COLOR);
+    let thumb_fill = if !options.disabled && crate::modal::refractive_glass_enabled() {
+        // Let the track carry the checked state without losing the white thumb against it.
+        let tint = if checked { theme.accent } else { theme.border };
+        let reflection = rgb(tint).blend(white.alpha(0.46));
+        gpui::refractive_glass(white.alpha(0.96), reflection.alpha(0.90), 1.0, 1.0)
+    } else {
+        white.into()
+    };
     let thumb = crate::surface::opaque_control_surface(
         div()
             .relative()
             .flex_none()
             .size(px(SWITCH_THUMB_SIZE))
             .rounded_full()
-            .bg(rgb(SWITCH_THUMB_COLOR))
+            .bg(thumb_fill)
             .shadow(vec![
                 BoxShadow {
                     color: rgba(SWITCH_THUMB_RIM_SHADOW_ALPHA).into(),
