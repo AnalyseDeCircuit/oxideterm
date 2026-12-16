@@ -517,11 +517,8 @@ fn scan_windows_shells_fast() -> Vec<ShellInfo> {
         shells.push(ShellInfo::new("nu", "Nushell", path));
     }
 
-    for path in [
-        PathBuf::from(&program_files).join(r"Git\bin\bash.exe"),
-        PathBuf::from(&program_files_x86).join(r"Git\bin\bash.exe"),
-    ] {
-        if path.exists() {
+    for path in windows_git_bash_candidates() {
+        if path.is_file() {
             shells.push(
                 ShellInfo::new("git-bash", "Git Bash", path)
                     .with_args(default_args_for_shell("git-bash")),
@@ -532,6 +529,7 @@ fn scan_windows_shells_fast() -> Vec<ShellInfo> {
 
     if !shells.iter().any(|shell| shell.id == "git-bash")
         && let Some(path) = windows_command_path("bash.exe")
+        && !is_windows_system_bash(&path)
     {
         shells.push(
             ShellInfo::new("git-bash", "Git Bash", path)
@@ -540,6 +538,125 @@ fn scan_windows_shells_fast() -> Vec<ShellInfo> {
     }
 
     shells
+}
+
+/// Candidate locations for Git for Windows' `bash.exe`, most reliable first.
+///
+/// `ProgramFiles` scans miss portable, drive-letter, and per-user installs, so
+/// also consult the `GitForWindows` registry keys the installer writes, derive
+/// locations from `git.exe` on PATH, and check the per-user install directory.
+#[cfg(target_os = "windows")]
+fn windows_git_bash_candidates() -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+
+    // The installer records its install directory under both views; InstallPath
+    // points at the Git root (`bin\bash.exe` and `usr\bin\bash.exe` below it).
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    for key in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        if let Some(install_path) = windows_registry_string(key, r"SOFTWARE\GitForWindows", "InstallPath") {
+            let root = PathBuf::from(install_path);
+            candidates.push(root.join(r"bin\bash.exe"));
+            candidates.push(root.join(r"usr\bin\bash.exe"));
+        }
+    }
+
+    // `git.exe` is commonly on PATH (`Git\cmd`) while `bash.exe` is not; the
+    // bash executables live in sibling directories of `cmd`.
+    if let Some(git_exe) = find_executable_in_path("git.exe") {
+        candidates.extend(git_bash_candidates_from_git_exe(&git_exe));
+    }
+
+    let program_files = env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+    let program_files_x86 =
+        env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".to_string());
+    candidates.push(PathBuf::from(&program_files).join(r"Git\bin\bash.exe"));
+    candidates.push(PathBuf::from(&program_files_x86).join(r"Git\bin\bash.exe"));
+
+    if let Some(local_app_data) = env::var_os("LocalAppData") {
+        candidates.push(PathBuf::from(local_app_data).join(r"Programs\Git\bin\bash.exe"));
+    }
+
+    candidates
+}
+
+/// Derives `bash.exe` locations from a discovered `git.exe` path.
+#[cfg(any(target_os = "windows", test))]
+fn git_bash_candidates_from_git_exe(git_exe: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(parent) = git_exe.parent() {
+        // `Git\cmd\git.exe` and `Git\bin\git.exe` both live one level below
+        // the Git root, which holds `bin\bash.exe` and `usr\bin\bash.exe`.
+        if let Some(root) = parent.parent() {
+            candidates.push(root.join("bin").join("bash.exe"));
+            candidates.push(root.join("usr").join("bin").join("bash.exe"));
+        }
+        // Portable/minimal layouts may keep bash.exe beside git.exe.
+        candidates.push(parent.join("bash.exe"));
+    }
+    candidates
+}
+
+/// `C:\Windows\System32\bash.exe` is the WSL launcher, not Git Bash; labeling
+/// it "Git Bash" starts a Linux shell whose profile and drives differ from
+/// what the entry name promises.
+#[cfg(any(target_os = "windows", test))]
+fn is_windows_system_bash(path: &Path) -> bool {
+    if !path
+        .file_name()
+        .is_some_and(|name| name.eq_ignore_ascii_case("bash.exe"))
+    {
+        return false;
+    }
+    let system_root = env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let system32 = PathBuf::from(&system_root).join("System32");
+    path.parent().is_some_and(|dir| {
+        dir.to_string_lossy().eq_ignore_ascii_case(&system32.to_string_lossy())
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn windows_registry_string(
+    key: windows::Win32::System::Registry::HKEY,
+    subkey: &str,
+    value: &str,
+) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+    use windows::core::PCWSTR;
+
+    let subkey: Vec<u16> = std::ffi::OsStr::new(subkey)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let value: Vec<u16> = std::ffi::OsStr::new(value)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut buf = [0u16; 512];
+    let mut byte_count = (buf.len() * std::mem::size_of::<u16>()) as u32;
+    let result = unsafe {
+        RegGetValueW(
+            key,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut byte_count),
+        )
+    };
+    if result != ERROR_SUCCESS {
+        return None;
+    }
+    let len = (byte_count as usize / std::mem::size_of::<u16>()).saturating_sub(1);
+    let text = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -728,5 +845,35 @@ mod tests {
             started.elapsed() < Duration::from_secs(2),
             "hanging subprocess should be killed promptly rather than blocking until exit"
         );
+    }
+
+    #[test]
+    fn git_bash_candidates_cover_all_installer_layouts() {
+        // `Git\cmd\git.exe` (the PATH-exposed copy) must also surface
+        // `Git\bin\bash.exe` and `Git\usr\bin\bash.exe`.
+        let from_cmd = git_bash_candidates_from_git_exe(Path::new(
+            r"D:\Program Files\Git\cmd\git.exe",
+        ));
+        assert!(from_cmd.contains(&PathBuf::from(r"D:\Program Files\Git\bin\bash.exe")));
+        assert!(from_cmd.contains(&PathBuf::from(r"D:\Program Files\Git\usr\bin\bash.exe")));
+
+        // A `Git\bin\git.exe` layout must not produce a bogus
+        // `Git\bin\bin\bash.exe` candidate from its own parent.
+        let from_bin = git_bash_candidates_from_git_exe(Path::new(
+            r"D:\Program Files\Git\bin\git.exe",
+        ));
+        assert!(from_bin.contains(&PathBuf::from(r"D:\Program Files\Git\bin\bash.exe")));
+        assert!(from_bin.contains(&PathBuf::from(r"D:\Program Files\Git\usr\bin\bash.exe")));
+        assert!(!from_bin.contains(&PathBuf::from(r"D:\Program Files\Git\bin\bin\bash.exe")));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_system_bash_is_not_git_bash() {
+        assert!(is_windows_system_bash(Path::new(r"C:\Windows\System32\bash.exe")));
+        assert!(!is_windows_system_bash(Path::new(
+            r"D:\Program Files\Git\bin\bash.exe"
+        )));
+        assert!(!is_windows_system_bash(Path::new(r"C:\Git\usr\bin\bash.exe")));
     }
 }
