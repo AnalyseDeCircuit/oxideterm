@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use gpui::Context;
-use oxideterm_connections::ConnectionStore;
+use oxideterm_connections::{ConnectionStore, SavedConnection};
 use oxideterm_i18n::I18n;
 use oxideterm_session_adapter::managed_key_resolver_from_store;
 use oxideterm_settings::PersistedSettings;
@@ -18,7 +18,26 @@ use crate::{
     entity::{ConnectionFlowEntity, ProxyConnectPreflightContext},
     launch::SshConnectionIntent,
     prompts::HostKeyChallenge,
+    saved_auth::SavedAuthSaveTarget,
 };
+
+/// Only correlation metadata lives here. The worker owns the SSH configuration.
+pub(crate) struct PendingTerminalPreflight {
+    target: NodeId,
+    draft: Option<u64>,
+    saved: Option<SavedAuthSaveTarget>,
+    open_sftp: bool,
+}
+
+impl PendingTerminalPreflight {
+    fn owns_draft(&self, form: &crate::ConnectionFormState) -> bool {
+        self.draft.is_none_or(|generation| {
+            form.form.is_some()
+                && form.draft_generation == generation
+                && form.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible
+        })
+    }
+}
 
 pub enum RoutePreflight {
     Test,
@@ -35,6 +54,13 @@ pub struct SshPreflightPlan {
 }
 
 impl SshConnectionIntent {
+    pub fn saved_preflight_target(&self) -> Option<NodeId> {
+        match self {
+            Self::ConnectSaved { id, .. } => Some(NodeId::new(format!("ssh-preflight-saved-{id}"))),
+            _ => None,
+        }
+    }
+
     pub fn preflight_attempt_id(&self) -> Option<&str> {
         match self {
             Self::Connect(options) => options.preflight_attempt_id.as_deref(),
@@ -48,38 +74,99 @@ impl SshConnectionIntent {
 }
 
 impl ConnectionFlowEntity {
+    pub fn join_saved_preflight(&mut self, saved: &SavedConnection, open_sftp: bool) -> bool {
+        let Some(pending) = self.terminal_preflights.values_mut().find(|pending| {
+            pending.owns_draft(&self.form)
+                && pending
+                    .saved
+                    .as_ref()
+                    .is_some_and(|revision| revision.is_current(saved))
+        }) else {
+            return false;
+        };
+        pending.open_sftp |= open_sftp;
+        true
+    }
+
+    /// Claim a direct worker result or the local gate before it can affect a
+    /// prompt, a form, or a transport. Dismissing a card does not cancel work.
+    pub fn claim_terminal_preflight(
+        &mut self,
+        intent: &mut SshConnectionIntent,
+    ) -> Result<(), String> {
+        let Some(id) = intent.preflight_attempt_id() else {
+            return Ok(());
+        };
+        let Some(pending) = self.terminal_preflights.remove(id) else {
+            return Err(id.to_owned());
+        };
+        if !pending.owns_draft(&self.form) {
+            return Err(id.to_owned());
+        }
+        if let SshConnectionIntent::ConnectSaved {
+            open_sftp_on_connect,
+            ..
+        } = intent
+        {
+            *open_sftp_on_connect |= pending.open_sftp;
+        }
+        Ok(())
+    }
+
+    pub fn retire_terminal_preflight(&mut self, id: &str) {
+        self.terminal_preflights.remove(id);
+    }
+
     /// Discovery and the other transports have their own prompt and error owners.
     pub fn begin_terminal_preflight(
-        &self,
+        &mut self,
         intent: &mut SshConnectionIntent,
         config: &SshConfig,
         title: &str,
         i18n: &I18n,
+        saved: Option<&SavedConnection>,
     ) -> Option<ConnectionTraceEvent> {
         if config.discovery_origin.is_some() {
             return None;
         }
-        let (slot, target) = match intent {
+        let saved_target = intent.saved_preflight_target();
+        let draft = self.form.form.as_ref().map(|_| self.form.draft_generation);
+        let (slot, target, draft) = match intent {
             SshConnectionIntent::Connect(options) => (
                 &mut options.preflight_attempt_id,
-                self.form
-                    .form
-                    .as_ref()
-                    .map(|_| format!("draft-{}", self.form.draft_generation)),
+                draft.map(|generation| NodeId::new(format!("ssh-preflight-draft-{generation}"))),
+                draft,
             ),
             SshConnectionIntent::ConnectSaved {
                 preflight_attempt_id,
                 id,
                 ..
-            } => (preflight_attempt_id, Some(format!("saved-{id}"))),
+            } => (
+                preflight_attempt_id,
+                saved_target,
+                draft.filter(|_| {
+                    self.form.editing_saved_connection_id.as_deref() == Some(id.as_str())
+                }),
+            ),
             _ => return None,
         };
         let attempt_id = uuid::Uuid::new_v4().to_string();
         *slot = Some(attempt_id.clone());
-        let target = target.as_deref().unwrap_or(&attempt_id);
+        let target = target.unwrap_or_else(|| NodeId::new(format!("ssh-preflight-{attempt_id}")));
+        self.terminal_preflights
+            .retain(|_, previous| previous.target != target);
+        self.terminal_preflights.insert(
+            attempt_id.clone(),
+            PendingTerminalPreflight {
+                target: target.clone(),
+                draft,
+                saved: saved.map(SavedAuthSaveTarget::new),
+                open_sftp: false,
+            },
+        );
         // The placeholder is only a display identity. No node is registered until trust is resolved.
         Some(terminal_preflight_event(
-            NodeId::new(format!("ssh-preflight-{target}")),
+            target,
             attempt_id,
             ssh_connection_display_title(title),
             format!("{}@{}:{}", config.username, config.host, config.port),

@@ -304,6 +304,10 @@ impl WorkspaceApp {
                 self.clear_workspace_tooltip(&id, cx);
                 return;
             }
+            ConnectionsWindowRequest::RetirePreflight(id) => {
+                self.finish_ssh_preflight_card(&id, None, cx);
+                return;
+            }
             ConnectionsWindowRequest::PreflightFailed {
                 intent,
                 message,

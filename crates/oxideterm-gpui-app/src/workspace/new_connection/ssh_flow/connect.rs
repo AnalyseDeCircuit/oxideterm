@@ -192,7 +192,7 @@ impl WorkspaceApp {
         &mut self,
         mut config: SshConfig,
         title: String,
-        intent: SshConnectionIntent,
+        mut intent: SshConnectionIntent,
         save: Option<SaveConnectionWithSftpPolicy>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -206,11 +206,17 @@ impl WorkspaceApp {
             let (gate, window_close) = self.spawn_window_pre_connect(command, window, cx);
             cx.spawn(async move |workspace, cx| {
                 let _window_close = window_close;
-                let Ok(result) = gate.await else {
+                let result = gate.await;
+                // Retire ownership even when the window closed while the gate was running.
+                let Ok(true) =
+                    workspace.update(cx, |this, cx| this.claim_proxy_preflight(&mut intent, cx))
+                else {
+                    return;
+                };
+                let Ok(result) = result else {
                     if let Some(id) = attempt {
-                        let _ = workspace.update(cx, |this, cx| {
-                            this.finish_ssh_preflight_card(&id, None, cx);
-                        });
+                        let _ = workspace
+                            .update(cx, |this, cx| this.finish_ssh_preflight_card(&id, None, cx));
                     }
                     return;
                 };
@@ -241,7 +247,27 @@ impl WorkspaceApp {
             .detach();
             return;
         }
-        self.start_proxy_session_tree_connect_after_gate(config, title, intent, save, window, cx);
+        if self.claim_proxy_preflight(&mut intent, cx) {
+            self.start_proxy_session_tree_connect_after_gate(
+                config, title, intent, save, window, cx,
+            );
+        }
+    }
+
+    fn claim_proxy_preflight(
+        &mut self,
+        intent: &mut SshConnectionIntent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if let Err(id) = self
+            .connections
+            .flow
+            .update(cx, |flow, _| flow.claim_terminal_preflight(intent))
+        {
+            self.finish_ssh_preflight_card(&id, None, cx);
+            return false;
+        }
+        true
     }
 
     fn start_proxy_session_tree_connect_after_gate(
@@ -401,19 +427,25 @@ impl WorkspaceApp {
             );
             (previous, request)
         });
-        let step = self.connections.flow.read(cx).active_proxy_step();
+        let flow = self.connections.flow.read(cx);
+        let step = flow.active_proxy_step();
         // A hop can become ready independently while its host key is being checked.
         let retired = previous.filter(|old| step.as_ref().is_none_or(|(_, id)| id != old));
         if let Some((step, attempt_id)) = step
-            && !step.can_connect_without_preflight()
+            && (!step.can_connect_without_preflight() || step.has_accepted_host_key())
             && let Some(node) = self.ssh_nodes.get(&step.node_id)
         {
             let event = oxideterm_gpui_connections::preflight::terminal_preflight_event(
-                step.node_id.clone(),
+                flow.active_proxy_preflight_target()
+                    .unwrap_or_else(|| step.node_id.clone()),
                 attempt_id,
                 node.title.clone(),
                 format!("{}@{}:{}", node.endpoint.username, step.host, step.port),
-                self.i18n.t("ssh.form.checking_host_key"),
+                self.i18n.t(if step.has_accepted_host_key() {
+                    "connections.trace.stage.preparing"
+                } else {
+                    "ssh.form.checking_host_key"
+                }),
             );
             self.apply_workspace_runtime_connection_trace_event(event, cx);
         }

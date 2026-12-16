@@ -362,6 +362,9 @@ struct ZenHint {
 #[derive(Clone, Debug)]
 struct ActiveConnectionCard {
     visible: bool,
+    // The physical node may be discarded after authentication fails. Keep the
+    // original preflight identity independent of the bounded stage history.
+    preflight_target: Option<NodeId>,
     latest: ConnectionTraceEvent,
     displayed: Option<ConnectionTraceEvent>,
     history: VecDeque<ConnectionTraceEvent>,
@@ -830,7 +833,11 @@ impl WorkspaceOverlayEntity {
                 let superseded_attempt_ids = self
                     .connection_trace_cards
                     .iter()
-                    .filter(|(_, trace)| trace.latest.node_id == event.node_id)
+                    .filter(|(id, trace)| {
+                        *id != &attempt_id
+                            && (trace.latest.node_id == event.node_id
+                                || trace.preflight_target.as_ref() == Some(&event.node_id))
+                    })
                     .map(|(attempt_id, _)| attempt_id.clone())
                     .collect::<Vec<_>>();
                 for superseded_attempt_id in superseded_attempt_ids {
@@ -844,6 +851,9 @@ impl WorkspaceOverlayEntity {
                 .entry(attempt_id.clone())
                 .or_insert_with(|| ActiveConnectionCard {
                     visible: false,
+                    preflight_target: (event.step_index.is_none()
+                        && event.stage == ConnectionTraceStage::Preparing)
+                        .then(|| event.node_id.clone()),
                     latest: event.clone(),
                     displayed: None,
                     history: VecDeque::from([event.clone()]),
@@ -2578,6 +2588,7 @@ mod tests {
                 missing.id = "missing-key".into();
                 missing.name = "Palette missing key".into();
                 missing.host = "missing.invalid".into();
+                let direct_id = profile.id.clone();
                 for saved in [profile, routed, missing] {
                     workspace
                         .connection_store
@@ -2605,6 +2616,22 @@ mod tests {
                         cx,
                     );
                     assert!(!workspace.command_palette.read(cx).is_open(), "{query}");
+                }
+                // Neither asynchronous gate can deliver until this window update returns.
+                for id in [direct_id.as_str(), "routed"] {
+                    let before = workspace
+                        .overlay
+                        .read(cx)
+                        .connection_trace_cards
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    workspace.open_saved_connection(id, window, cx);
+                    let cards = &workspace.overlay.read(cx).connection_trace_cards;
+                    assert!(
+                        before.iter().all(|attempt| cards.contains_key(attempt)),
+                        "duplicate open restarted preflight for {id}"
+                    );
                 }
                 assert!(
                     workspace
@@ -2857,12 +2884,19 @@ mod tests {
                     ..Default::default()
                 };
                 let mut intent = SshConnectionIntent::Connect(Default::default());
-                let event = workspace
-                    .connections
-                    .flow
-                    .read(cx)
-                    .begin_terminal_preflight(&mut intent, &config, "Handoff", &workspace.i18n)
-                    .unwrap();
+                let event = workspace.connections.flow.update(cx, |flow, _| {
+                    let event = flow
+                        .begin_terminal_preflight(
+                            &mut intent,
+                            &config,
+                            "Handoff",
+                            &workspace.i18n,
+                            None,
+                        )
+                        .unwrap();
+                    flow.claim_terminal_preflight(&mut intent).unwrap();
+                    event
+                });
                 let attempt = event.attempt_id.clone();
                 workspace.apply_workspace_runtime_connection_trace_event(event, cx);
                 workspace.continue_verified_ssh_flow(config, "Handoff".into(), intent, window, cx);
@@ -3148,6 +3182,45 @@ mod tests {
                 !overlay
                     .connection_trace_cards
                     .contains_key("retry-attempt-1")
+            );
+            assert!(
+                overlay
+                    .connection_trace_cards
+                    .contains_key("retry-attempt-2")
+            );
+
+            // Retrying a saved profile after its failed temporary node was removed
+            // must replace that error without removing an unrelated reconnect.
+            let preflight = |id: &str| {
+                oxideterm_gpui_connections::preflight::terminal_preflight_event(
+                    NodeId::new("saved-profile"),
+                    id.into(),
+                    "Saved".into(),
+                    "endpoint".into(),
+                    "Checking".into(),
+                )
+            };
+            overlay.apply_connection_trace_events(vec![preflight("first")], now);
+            overlay.apply_connection_trace_events(
+                vec![event(
+                    "first",
+                    "removed-node",
+                    ConnectionTraceMode::Connect,
+                    ConnectionTraceStage::Authentication,
+                    ConnectionTraceStatus::Failed,
+                    100.0,
+                )],
+                now,
+            );
+            assert_eq!(
+                overlay.connection_trace_cards["first"].latest.node_id,
+                NodeId::new("removed-node")
+            );
+            overlay.apply_connection_trace_events(vec![preflight("next")], now);
+            assert!(!overlay.connection_trace_cards.contains_key("first"));
+            assert_eq!(
+                overlay.connection_trace_cards["next"].latest.status,
+                ConnectionTraceStatus::Running
             );
             assert!(
                 overlay

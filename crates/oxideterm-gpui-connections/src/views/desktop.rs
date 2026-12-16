@@ -41,6 +41,7 @@ pub enum ConnectionsWindowRequest {
         title: String,
         intent: SshConnectionIntent,
     },
+    RetirePreflight(String),
     PreflightFailed {
         discovery: bool,
         intent: SshConnectionIntent,
