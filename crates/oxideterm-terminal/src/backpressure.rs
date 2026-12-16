@@ -11,6 +11,8 @@ use tokio::sync::Notify;
 
 pub(crate) const LOCAL_PTY_READ_BUFFER_BYTES: usize = 8 * 1024;
 pub(crate) const LOCAL_MAX_LOCKED_PARSE_BYTES: usize = 64 * 1024;
+/// A soft turn budget; yield only between complete parser slices.
+pub(crate) const PARSER_TURN_BUDGET: Duration = Duration::from_millis(2);
 pub(crate) const UTF8_RESIDUAL_MAX_BYTES: usize = 4;
 
 // Keep enough transport output for several normal drains while placing a

@@ -16,12 +16,19 @@ use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, select};
 use polling::{Event, Events, PollMode, Poller};
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::backpressure::LOCAL_PTY_READ_BUFFER_BYTES;
+
 const BUFFER_BYTES: usize = 64 * 1024;
 const BUFFER_COUNT: usize = 4;
 const SATURATED_READ_BYTES: usize = 1024;
 const REFILL_RETRIES: usize = 16;
 const GATHER_BUDGET: Duration = Duration::from_millis(3);
-type Buffer = Box<Zeroizing<[u8; BUFFER_BYTES]>>;
+type Buffer = Zeroizing<Box<[u8]>>;
+
+fn read_buffer(size: usize) -> Buffer {
+    Zeroizing::new(vec![0; size].into_boxed_slice())
+}
+
 pub(super) struct Batch {
     buffer: Buffer,
     len: usize,
@@ -54,7 +61,7 @@ impl PtyReadAhead {
         let (spare, spare_rx) = bounded(BUFFER_COUNT);
         for _ in 0..BUFFER_COUNT {
             spare
-                .send(Box::new(Zeroizing::new([0; BUFFER_BYTES])))
+                .send(read_buffer(LOCAL_PTY_READ_BUFFER_BYTES))
                 .unwrap();
         }
         let (stop, stopped) = bounded(1);
@@ -85,7 +92,15 @@ impl PtyReadAhead {
                                 len += n;
                                 batch_started.get_or_insert_with(Instant::now);
                                 refill_retries = 0;
-                                if len == BUFFER_BYTES { break; }
+                                if len == buffer.len() {
+                                    if len == BUFFER_BYTES { break; }
+                                    // Promote each slot at most once, without splitting a burst.
+                                    // Replace rather than reallocating live PTY bytes so the
+                                    // old allocation is wiped before it is freed.
+                                    let mut full = read_buffer(BUFFER_BYTES);
+                                    full[..len].copy_from_slice(&buffer);
+                                    buffer = full;
+                                }
                             },
                             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                             Err(error) if error.kind() == ErrorKind::WouldBlock => {
@@ -213,14 +228,24 @@ mod tests {
         read.set_nonblocking(true).unwrap();
         let fd: OwnedFd = read.into();
         let mut reader = PtyReadAhead::new(fd.into(), Arc::new(Poller::new().unwrap())).unwrap();
+        // An interactive prompt should not reserve a full burst buffer.
+        write.write_all(b"$").unwrap();
+        assert!(reader.wait_pending().unwrap());
+        let prompt = reader.take_ready().unwrap().unwrap();
+        assert_eq!(prompt.prefix(BUFFER_BYTES), b"$");
+        assert_eq!(prompt.buffer.len(), LOCAL_PTY_READ_BUFFER_BYTES);
+        reader.consume(prompt, 1);
+
         let expected: Vec<_> = (0..BUFFER_BYTES * (BUFFER_COUNT + 2) + 7)
             .map(|i| (i % 251) as u8)
             .collect();
         let bytes = expected.clone();
         let writer = std::thread::spawn(move || write.write_all(&bytes).unwrap());
         let mut actual = Vec::new();
+        let mut largest_buffer = 0;
         while reader.wait_pending().unwrap() {
             let batch = reader.take_ready().unwrap().unwrap();
+            largest_buffer = largest_buffer.max(batch.buffer.len());
             let prefix = batch.prefix(777);
             let n = prefix.len();
             actual.extend_from_slice(prefix);
@@ -229,6 +254,7 @@ mod tests {
         assert!(reader.take_ready().unwrap().is_none());
         writer.join().unwrap();
         assert_eq!(actual, expected);
+        assert_eq!(largest_buffer, BUFFER_BYTES);
     }
 
     #[test]

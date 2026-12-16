@@ -9,9 +9,19 @@ const CONTROL_BYTES: usize = 1024 * 1024;
 const CONTROL_COUNT: usize = 256;
 const EVENT_BYTES: usize = 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Order {
+    // Changes to parser state must follow previously published output.
+    Output,
+    // Paste and protocol encoding can depend on modes set by preceding bytes.
+    ModeDependent,
+    // Direct keystrokes act on the displayed screen, without draining the backlog.
+    Key,
+}
+
 struct Control {
     boundary: u64,
-    wait_for_output: bool,
+    order: Order,
     bytes: usize,
     apply: Box<dyn FnOnce(&mut SshPtyCore) -> Result<()> + Send>,
 }
@@ -253,12 +263,13 @@ impl SshPtySession {
         bytes: usize,
         apply: impl FnOnce(&mut SshPtyCore) -> Result<()> + Send + 'static,
     ) -> Result<()> {
-        self.enqueue_request(bytes, true, apply)
+        self.enqueue_request(bytes, Order::Output, apply)
     }
 
     fn enqueue_input(
         &self,
         bytes: usize,
+        order: Order,
         apply: impl FnOnce(&mut SshPtyCore) -> Result<()> + Send + 'static,
     ) -> Result<()> {
         if self
@@ -272,13 +283,13 @@ impl SshPtySession {
         {
             anyhow::bail!("Terminal channel is owned by an IDE");
         }
-        self.enqueue_request(bytes, false, apply)
+        self.enqueue_request(bytes, order, apply)
     }
 
     fn enqueue_request(
         &self,
         bytes: usize,
-        wait_for_output: bool,
+        order: Order,
         apply: impl FnOnce(&mut SshPtyCore) -> Result<()> + Send + 'static,
     ) -> Result<()> {
         if self.shared.cancelled.load(Ordering::Acquire) {
@@ -309,7 +320,7 @@ impl SshPtySession {
             .map_or(0, |boundary| boundary.capture());
         controls.queue.push_back(Control {
             boundary,
-            wait_for_output,
+            order,
             bytes,
             apply: Box::new(apply),
         });
@@ -354,6 +365,7 @@ impl Drop for SshPtySession {
 
 fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio::runtime::Handle) {
     let mut control: Option<(Control, u64)> = None;
+    let mut slow_parser = false;
     let mut writable_task: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         if shared.cancelled.load(Ordering::Acquire) || shared.failed.load(Ordering::Acquire) {
@@ -442,12 +454,15 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                 // still allow Ctrl-C while persistence or UI consumption pauses.
                 let input = if control
                     .as_ref()
-                    .is_some_and(|(next, _)| !next.wait_for_output)
+                    .is_some_and(|(next, _)| next.order != Order::Output)
                 {
                     control.take().map(|(next, _)| next)
                 } else {
                     let mut queue = shared.controls.lock().expect("SSH parser controls");
-                    let index = queue.queue.iter().position(|next| !next.wait_for_output);
+                    let index = queue
+                        .queue
+                        .iter()
+                        .position(|next| next.order != Order::Output);
                     index
                         .and_then(|index| queue.queue.remove(index))
                         .inspect(|next| {
@@ -468,8 +483,10 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                     .clone()
                     .zip(core.runtime.clone());
             } else if !events_full && recording_ready && !core.parser_state.transfer_input_full() {
-                if control.as_ref().is_some_and(|(_, boundary)| {
-                    core.consumed_sequence >= *boundary || !core.lifecycle.is_running()
+                if control.as_ref().is_some_and(|(next, boundary)| {
+                    core.consumed_sequence >= *boundary
+                        || !core.lifecycle.is_running()
+                        || (next.order == Order::Key && core.parser_state.can_parse_bulk_output())
                 }) {
                     let (command, _) = control.take().unwrap();
                     if (command.apply)(&mut core).is_err() {
@@ -478,7 +495,7 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                     progress = true;
                 } else {
                     // A pending control still drains to its captured boundary in short turns.
-                    let max_bytes = if control.is_some() {
+                    let max_bytes = if control.is_some() || slow_parser {
                         SSH_OUTPUT_PARSE_SLICE_BYTES
                     } else {
                         SSH_OUTPUT_BULK_SLICE_BYTES
@@ -486,6 +503,14 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                     let report = core.read_pending_with_budget(
                         TerminalDrainBudget::new(max_bytes, 1).with_performance_metrics(true),
                     );
+                    // Recover bulk reads only when the observed rate can handle a
+                    // whole bulk slice. Tiny packets are not a throughput sample.
+                    if report.drained_bytes >= SSH_OUTPUT_PARSE_SLICE_BYTES {
+                        slow_parser = report.output_processing_duration.as_nanos()
+                            * SSH_OUTPUT_BULK_SLICE_BYTES as u128
+                            > crate::backpressure::PARSER_TURN_BUDGET.as_nanos()
+                                * report.drained_bytes as u128;
+                    }
                     progress |= report.changed || report.drained_bytes > 0;
                     shared
                         .report
@@ -892,13 +917,18 @@ impl TerminalSessionBackend for SshPtySession {
     fn write_input(&mut self, bytes: &[u8]) -> Result<()> {
         let bytes = Zeroizing::new(bytes.to_vec());
         let cost = bytes.len();
-        self.enqueue_input(cost, move |core| core.write_input(&bytes))
+        self.enqueue_input(cost, Order::Key, move |core| core.write_input(&bytes))
     }
 
     fn write_protocol_bytes(&mut self, bytes: &[u8]) -> Result<()> {
         let bytes = Zeroizing::new(bytes.to_vec());
         let cost = bytes.len();
-        self.enqueue_input(cost, move |core| core.write_protocol_bytes(&bytes))
+        let order = if bytes.as_slice() == b"\x03" {
+            Order::Key
+        } else {
+            Order::ModeDependent
+        };
+        self.enqueue_input(cost, order, move |core| core.write_protocol_bytes(&bytes))
     }
 
     fn write_observed_input(
@@ -970,19 +1000,23 @@ impl TerminalSessionBackend for SshPtySession {
     fn write_text(&mut self, text: &str) -> Result<()> {
         let text = Zeroizing::new(text.to_string());
         let cost = text.len();
-        self.enqueue_input(cost, move |core| core.write_text(&text))
+        self.enqueue_input(cost, Order::Key, move |core| core.write_text(&text))
     }
 
     fn paste_text(&mut self, text: &str) -> Result<()> {
         let text = Zeroizing::new(text.to_string());
         let cost = text.len();
-        self.enqueue_input(cost, move |core| core.paste_text(&text))
+        self.enqueue_input(cost, Order::ModeDependent, move |core| {
+            core.paste_text(&text)
+        })
     }
 
     fn paste_line(&mut self, text: &str) -> Result<()> {
         // Admit the body and Enter together so queue pressure cannot reject just the Enter.
         let text = Zeroizing::new(text.to_owned());
-        self.enqueue_input(text.len(), move |core| core.paste_line(&text))
+        self.enqueue_input(text.len(), Order::ModeDependent, move |core| {
+            core.paste_line(&text)
+        })
     }
 
     fn set_encoding(&mut self, encoding: TerminalEncoding) {
@@ -1303,11 +1337,11 @@ impl TerminalSessionBackend for SshPtySession {
     }
 
     fn terminate_active_task(&mut self) -> Result<()> {
-        self.enqueue_input(0, move |core| core.terminate_active_task())
+        self.enqueue_input(0, Order::Key, move |core| core.terminate_active_task())
     }
 
     fn kill_active_task(&mut self) -> Result<()> {
-        self.enqueue_input(0, move |core| core.kill_active_task())
+        self.enqueue_input(0, Order::Key, move |core| core.kill_active_task())
     }
 
     fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {

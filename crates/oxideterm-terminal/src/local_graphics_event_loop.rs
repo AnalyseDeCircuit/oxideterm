@@ -49,7 +49,7 @@ use crate::{
     LocalProtocolReplies, TerminalEvent, TerminalOutputProcessor, TerminalPalette, TerminalSize,
     backpressure::{
         LOCAL_MAX_LOCKED_PARSE_BYTES, LOCAL_PTY_READ_BUFFER_BYTES, MagicScanWindow,
-        TerminalMagicKind, Utf8ResidualGuard,
+        PARSER_TURN_BUDGET, TerminalMagicKind, Utf8ResidualGuard,
     },
     graphics_cursor_from_term,
     privilege_prompt::TerminalPrivilegePromptStream,
@@ -738,7 +738,8 @@ where
                 {
                     remaining.min(LOCAL_PTY_READ_BUFFER_BYTES)
                 } else {
-                    remaining
+                    // Give keyboard traffic an admission point inside a large read-ahead batch.
+                    remaining.min(2 * LOCAL_PTY_READ_BUFFER_BYTES)
                 };
                 batch.prefix(budget)
             };
@@ -778,6 +779,8 @@ where
             };
             if !state.flush_recording()
                 || budget_used >= LOCAL_MAX_LOCKED_PARSE_BYTES
+                || output_processing_duration + terminal_lock_wait_duration >= PARSER_TURN_BUDGET
+                || self.rx.peek().is_some()
                 || (cfg!(target_os = "macos")
                     && (raw_bytes >= LOCAL_MAX_LOCKED_PARSE_BYTES || state.needs_write()))
             {
