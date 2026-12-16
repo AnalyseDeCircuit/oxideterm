@@ -5,6 +5,7 @@ use super::GridCell;
 use crate::term::cell::Flags;
 
 pub trait CellView<T>: Copy + PartialEq {
+    fn is_graphics_placeholder(&self) -> bool { false }
     fn flags(&self) -> &Flags;
     fn is_empty(&self) -> bool;
     fn into_owned(self) -> T;

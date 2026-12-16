@@ -96,21 +96,18 @@ fn index_lines(grid: &Grid<Cell>, wanted: &HashSet<usize>) -> LogicalLines {
     if wanted.is_empty() {
         return lines;
     }
-    let mut head = 0;
-    let mut continuation = false;
-    for line in 0..grid.total_lines() {
-        let row = Line(line as i32 - grid.history_size() as i32);
-        if !continuation {
-            head = grid[row].identity();
+    let mut ids = wanted.iter().copied().collect::<Vec<_>>();
+    grid.visit_logical_heads(&mut ids, |head, mut row| {
+        let spans = lines.entry(head).or_insert_with(Vec::new);
+        loop {
+            let line = (row.0 + grid.history_size() as i32) as usize;
+            spans.push((line, row_width(grid, row)));
+            if row == grid.bottommost_line() || !wraps(grid, row) {
+                break;
+            }
+            row += 1;
         }
-        if wanted.contains(&head) {
-            lines
-                .entry(head)
-                .or_insert_with(Vec::new)
-                .push((line, row_width(grid, row)));
-        }
-        continuation = wraps(grid, row);
-    }
+    });
     lines
 }
 

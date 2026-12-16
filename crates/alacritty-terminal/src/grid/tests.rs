@@ -243,6 +243,51 @@ fn shrink_reflow_preserves_history_until_widened() {
 }
 
 #[test]
+fn paged_reflow_keeps_pinned_heads_wide_pairs_and_partial_evictions() {
+    let mut grid = Grid::<Cell>::new(2, 8, 1024);
+    let region = Line(0)..Line(2);
+    for i in 0..1024 {
+        for (col, c) in format!("{i:04}界 xy").chars().enumerate() {
+            *grid[Line(0)].cell_mut(Column(col)) = cell(c);
+        }
+        grid[Line(0)].cell_mut(Column(4)).flags.insert(Flags::WIDE_CHAR);
+        grid[Line(0)].cell_mut(Column(5)).flags.insert(Flags::WIDE_CHAR_SPACER);
+        grid.scroll_up(&region, 1);
+    }
+    grid.scroll_display(Scroll::Top);
+    let oldest = grid[Line(-1024)].identity();
+    let text = |grid: &Grid<Cell>, i| grid[Line(i)].iter().map(|c| c.c).collect::<String>();
+    grid.resize(true, 2, 5);
+    assert_eq!(grid.history_size(), 2048);
+    assert_eq!(grid.display_offset(), 2048);
+    assert_eq!(grid[Line(-2048)].identity(), oldest);
+    assert!(grid[Line(-2048)].cell(Column(4)).flags.contains(Flags::LEADING_WIDE_CHAR_SPACER));
+    assert_eq!(text(&grid, -2047), "界 xy ");
+
+    // An unread page must survive multiple widths without stale row coordinates.
+    grid.resize(true, 2, 8);
+    assert_eq!(text(&grid, -513), "0511界 xy");
+    grid.resize(true, 2, 4);
+    grid.scroll_up(&region, 1);
+    assert_eq!(grid.scrolled_out_lines(), 1025);
+    grid.resize(true, 2, 8);
+    assert_eq!(grid.history_size(), 513);
+    assert_eq!(text(&grid, -513), "界 xy    ");
+    assert_eq!(text(&grid, -512), "0513界 xy");
+    grid.resize(true, 302, 8);
+    assert_eq!(text(&grid, 0), "0725界 xy");
+    grid[Line(0)].cell_mut(Column(0)).c = 'X';
+    assert_eq!(text(&grid, 0), "X725界 xy");
+    grid.clear_history();
+    assert_eq!(grid.history_size(), 0);
+    assert_eq!(text(&grid, 0), "X725界 xy");
+    // Temporary blank rows during a large height increase must not become history.
+    grid.resize(true, 900, 8);
+    assert_eq!(grid.total_lines(), 900);
+    assert_eq!(text(&grid, 0), "X725界 xy");
+}
+
+#[test]
 fn scrolling_after_reflow_shrink_restores_history_limit() {
     let mut grid = Grid::<Cell>::new(1, 4, 2);
     grid.increase_scroll_limit(2);

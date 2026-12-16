@@ -457,6 +457,10 @@ fn attribute_run_len<const FLAGS_MASK: u16>(source: &[impl SourceCell]) -> usize
 
 impl CellView<Cell> for CellRef<'_> {
     #[inline]
+    fn is_graphics_placeholder(&self) -> bool {
+        self.c == '\u{10eeee}'
+    }
+    #[inline]
     fn flags(&self) -> &Flags {
         &self.flags
     }

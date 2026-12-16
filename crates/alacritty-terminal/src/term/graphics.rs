@@ -1,8 +1,8 @@
 //! Ordered grid changes and sparse anchors for terminal graphics consumers.
 
 use crate::grid::{Dimensions, Grid};
-use crate::index::{Column, Line, Point};
-use crate::term::cell::{Cell, Flags};
+use crate::index::{Line, Point};
+use crate::term::cell::Cell;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -429,19 +429,16 @@ impl GraphicsGridEvents {
         &self,
         alternate: bool,
         grid: &Grid<Cell>,
-        old: &[(u64, Option<(i32, usize)>)],
-        cursor_group: i32,
+        old: &[(u64, Option<(usize, usize)>)],
     ) {
-        let new_cursor = logical_positions(grid, &[grid.cursor.point])[0].map_or(0, |p| p.0);
-        let shifted = old
-            .iter()
-            .map(|(_, point)| {
-                point.map(|(group, offset)| (group + new_cursor - cursor_group, offset))
-            })
-            .collect::<Vec<_>>();
-        let mapped = physical_positions(grid, &shifted);
+        let mut ids = old.iter().filter_map(|(_, p)| p.map(|(id, _)| id)).collect::<Vec<_>>();
+        let mut heads = HashMap::with_capacity(ids.len());
+        grid.visit_logical_heads(&mut ids, |id, line| { heads.insert(id, line); });
         let mut anchors = Vec::new();
-        for ((id, _), point) in old.iter().zip(mapped) {
+        for (id, logical) in old {
+            let point = logical.and_then(|(head, offset)| {
+                grid.physical_position(*heads.get(&head)?, offset)
+            });
             self.set_anchor(alternate, *id, point);
             if let Some(point) = point {
                 anchors.push((*id, point));
@@ -454,9 +451,9 @@ impl GraphicsGridEvents {
         });
         if self.has_placeholders() {
             let mut state = self.0.state.lock();
-            for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+            grid.visit_placeholder_rows(|line| {
                 state.dirty_rows.insert((alternate, line));
-            }
+            });
         }
     }
 
@@ -494,9 +491,9 @@ impl<T> super::Term<T> {
         let active = self.mode.contains(super::TermMode::ALT_SCREEN);
         if events.0.rescan.swap(false, Ordering::Relaxed) {
             for (screen, grid) in [(active, &self.grid), (!active, &self.inactive_grid)] {
-                for line in grid.topmost_line().0..=grid.bottommost_line().0 {
+                grid.visit_placeholder_rows(|line| {
                     dirty.insert((screen, line));
-                }
+                });
             }
         }
         for (alternate, line) in dirty {
@@ -516,73 +513,4 @@ impl<T> super::Term<T> {
             });
         }
     }
-}
-
-/// Resolve only registered anchors; no per-cell metadata or text copies are needed.
-pub(super) fn logical_positions(grid: &Grid<Cell>, points: &[Point]) -> Vec<Option<(i32, usize)>> {
-    let mut ordered = points.iter().copied().enumerate().collect::<Vec<_>>();
-    ordered.sort_unstable_by_key(|(_, p)| (p.line, p.column));
-    let mut result = vec![None; points.len()];
-    let mut pending = ordered.into_iter().peekable();
-    let (mut group, mut offset) = (0, 0);
-    for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-        let last = grid[Line(line)].cell(Column(grid.columns() - 1));
-        let width =
-            grid.columns() - usize::from(last.flags().contains(Flags::LEADING_WIDE_CHAR_SPACER));
-        while pending.peek().is_some_and(|(_, p)| p.line.0 <= line) {
-            let (index, point) = pending.next().unwrap();
-            if point.line.0 == line {
-                result[index] = Some((group, offset + point.column.0.min(width.saturating_sub(1))));
-            }
-        }
-        if last.flags().contains(Flags::WRAPLINE) {
-            offset += width;
-        } else {
-            group += 1;
-            offset = 0;
-        }
-        if pending.peek().is_none() {
-            break;
-        }
-    }
-    result
-}
-
-fn physical_positions(grid: &Grid<Cell>, points: &[Option<(i32, usize)>]) -> Vec<Option<Point>> {
-    let mut ordered = points
-        .iter()
-        .enumerate()
-        .filter_map(|(i, point)| point.map(|point| (i, point)))
-        .collect::<Vec<_>>();
-    ordered.sort_unstable_by_key(|(_, point)| *point);
-    let mut pending = ordered.into_iter().peekable();
-    let mut result = vec![None; points.len()];
-    let (mut group, mut offset) = (0, 0);
-    for line in grid.topmost_line().0..=grid.bottommost_line().0 {
-        let last = grid[Line(line)].cell(Column(grid.columns() - 1));
-        let width =
-            grid.columns() - usize::from(last.flags().contains(Flags::LEADING_WIDE_CHAR_SPACER));
-        let wrapped = last.flags().contains(Flags::WRAPLINE);
-        while pending.peek().is_some_and(|(_, (g, column))| {
-            *g < group || (*g == group && (*column < offset + width || !wrapped))
-        }) {
-            let (index, (g, column)) = pending.next().unwrap();
-            if g == group {
-                result[index] = Some(Point::new(
-                    Line(line),
-                    Column(column.saturating_sub(offset).min(width.saturating_sub(1))),
-                ));
-            }
-        }
-        if wrapped {
-            offset += width;
-        } else {
-            group += 1;
-            offset = 0;
-        }
-        if pending.peek().is_none() {
-            break;
-        }
-    }
-    result
 }

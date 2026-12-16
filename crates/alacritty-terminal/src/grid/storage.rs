@@ -248,6 +248,22 @@ impl<T: GridCell> Storage<T> {
         self.zero = 0;
     }
 
+    /// Only the small writable ring is normalized, never the archived prefix.
+    pub(super) fn detach_oldest(&mut self, count: usize) -> Vec<Row<T>> {
+        self.rezero();
+        let end = self.len;
+        self.len -= count;
+        self.sample.take();
+        self.inner.drain(self.len..end).collect()
+    }
+
+    pub(super) fn restore_oldest(&mut self, rows: Vec<Row<T>>) {
+        self.truncate();
+        self.sample.take();
+        self.len += rows.len();
+        self.inner.extend(rows);
+    }
+
     /// Remove all rows from storage.
     #[inline]
     pub fn take_all(&mut self) -> Vec<Row<T>> {

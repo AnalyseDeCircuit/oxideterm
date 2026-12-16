@@ -237,6 +237,7 @@ impl Cell {
 }
 
 impl GridCell for Cell {
+    const REFLOW_HISTORY: bool = true;
     type View<'a> = CellRef<'a>;
     type History = PackedHistory;
     #[inline]

@@ -9,7 +9,7 @@ use alacritty_terminal::grid::{CellView, Dimensions, HistoryStorage};
 use alacritty_terminal::index::{Column, Direction, Line, Point, Side};
 use alacritty_terminal::term::cell::PackedHistory;
 use alacritty_terminal::term::search::RegexSearch;
-use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::term::{Config, Term, UnicodeWidthPolicy};
 use alacritty_terminal::vte::ansi::Processor;
 
 struct TrackedAllocator;
@@ -62,7 +62,51 @@ impl Dimensions for Size {
     }
 }
 
+const UNICODE_LINE: &str = "OxideTerm Unicode workload: 中文 日本語 한국어 Δοκιμή 🚀 café naïve\r\n";
+
+// Compare width policies on identical PTY text, including single-line reads
+// where the parser cannot dispatch a batch. Exclude the fixture from heap totals.
+fn unicode_modes() {
+    use UnicodeWidthPolicy::{Codepoint, Grapheme};
+
+    let mixed = format!("e\u{301} 👩‍💻 🇯🇵\r\n{}", UNICODE_LINE.repeat(31));
+    for (name, line, policy, chunk) in [
+        ("unicode", UNICODE_LINE, Codepoint, 16384),
+        ("unicode", UNICODE_LINE, Grapheme, 16384),
+        ("unicode", UNICODE_LINE, Grapheme, UNICODE_LINE.len()),
+        ("cjk", "終端の表示 中国語 한국어 ログ出力 日本語の文字列\r\n", Grapheme, 16384),
+        ("multilingual", "Ошибка σύνδεσης: العربية שפה 🌐 status=204\r\n", Grapheme, 16384),
+        ("mixed", mixed.as_str(), Grapheme, 16384),
+    ] {
+        let input = line.as_bytes().repeat(16 * 1024 * 1024 / line.len());
+        for sample in 0..6 {
+            let before = LIVE.load(Relaxed);
+            PEAK.store(before, Relaxed);
+            let config = Config {
+                scrolling_history: 100_000,
+                unicode_width_policy: policy,
+                ..Config::default()
+            };
+            let mut term = Term::new(config, &Size(120), VoidListener);
+            let mut parser: Processor = Processor::new();
+            let start = Instant::now();
+            for bytes in input.chunks(chunk) {
+                parser.advance(&mut term, black_box(bytes));
+            }
+            let rate = input.len() as f64 / 1048576. / start.elapsed().as_secs_f64();
+            let retained = LIVE.load(Relaxed) - before;
+            let peak = PEAK.load(Relaxed) - before;
+            assert_eq!(term.grid().history_size(), 100_000);
+            println!("{name} {policy:?} {chunk} {sample}: {rate:.2} MiB/s retained={retained} peak={peak}");
+            black_box(term);
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().any(|arg| arg == "--unicode-modes") {
+        return unicode_modes();
+    }
     if std::env::args().any(|arg| arg == "--plain") {
         let line = b"OxideTerm benchmark plain text 0123456789 abcdefghijklmnopqrstuvwxyz\r\n";
         let input = line.repeat((16 * 1024 * 1024) / line.len());
@@ -86,7 +130,7 @@ fn main() {
         return;
     }
     if std::env::args().any(|arg| arg == "--unicode") {
-        let line = "OxideTerm Unicode workload: 中文 日本語 한국어 Δοκιμή 🚀 café naïve\r\n".as_bytes();
+        let line = UNICODE_LINE.as_bytes();
         let input = line.repeat((16 * 1024 * 1024) / line.len());
         for sample in 0..6 {
             let before = LIVE.load(Relaxed);

@@ -10,7 +10,7 @@
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-use unicode_segmentation::UnicodeSegmentation;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use unicode_width::UnicodeWidthStr;
 
 use crate::index::{Column, Line};
@@ -115,6 +115,33 @@ pub(crate) fn is_grapheme_fast_path_safe(c: char) -> bool {
         || ('\u{3041}'..='\u{3096}').contains(&c)
         || ('\u{30a1}'..='\u{30fa}').contains(&c)
         || ('\u{ac00}'..='\u{d7a3}').contains(&c)
+}
+
+/// Check boundaries only where the cheap scalar classification is inconclusive.
+/// Adjacent probes reuse the boundary and Unicode category cached by the cursor.
+pub(super) struct SpanBoundaries<'a> {
+    text: &'a str,
+    cursor: GraphemeCursor,
+}
+
+impl<'a> SpanBoundaries<'a> {
+    pub(super) fn new(text: &'a str) -> Self {
+        Self { text, cursor: GraphemeCursor::new(0, text.len(), true) }
+    }
+
+    /// The caller must resolve any anchor from a previous input span first.
+    pub(super) fn independent(&mut self, c: char, end: usize) -> bool {
+        self.cursor.set_cursor(end - c.len_utf8());
+        if self.cursor.is_boundary(self.text, 0) != Ok(true) {
+            return false;
+        }
+        // A packet boundary is not proof that a Prepend character can be emitted.
+        if end == self.text.len() {
+            return !is_prepend(c);
+        }
+        self.cursor.set_cursor(end);
+        self.cursor.is_boundary(self.text, 0) == Ok(true)
+    }
 }
 
 #[inline]

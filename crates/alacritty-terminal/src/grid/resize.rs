@@ -3,7 +3,7 @@
 use std::cmp::{Ordering, max, min};
 use std::mem;
 
-use crate::index::{Boundary, Column, Line};
+use crate::index::{Boundary, Column, Line, Point};
 use crate::term::cell::{Flags, ResetDiscriminant};
 
 use crate::grid::row::Row;
@@ -27,19 +27,34 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             Ordering::Equal => (),
         }
 
+        let pinned = if self.display_offset != 0 && reflow && self.columns != columns {
+            self.logical_position(Point::new(Line(-(self.display_offset as i32)), Column(0)))
+        } else {
+            None
+        };
+        // A wrapped line crossing the viewport belongs to the ring. If widening
+        // can consume the whole ring, pull back just enough complete lines first.
+        if self.archive.is_some() && self.columns != columns {
+            self.prepare_archived_resize(columns, reflow);
+        }
         match self.columns.cmp(&columns) {
             Ordering::Less => self.grow_columns(reflow, columns),
             Ordering::Greater => self.shrink_columns(reflow, columns),
             Ordering::Equal => (),
         }
 
-        // Height changes can move history back into the writable screen. Reflow may also
-        // temporarily expand rows; finish with dense screen rows and compact retained history.
-        for line in self.topmost_line().0..0 {
-            drop(self.raw[Line(line)].compact());
-        }
+        // Vertical scrolling already packs rows crossing the screen boundary.
+        // Width changes compact the edited rows before installing the new ring.
         for line in 0..self.lines as i32 {
             self.raw[Line(line)].prepare_screen();
+        }
+        self.archive_history();
+        if let Some((id, column)) = pinned {
+            let mut point = None;
+            self.visit_logical_heads(&mut [id], |_, line| point = self.physical_position(line, column));
+            if let Some(point) = point {
+                self.display_offset = (-point.line.0).max(0) as usize;
+            }
         }
 
         // Restore template cell.
@@ -57,6 +72,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         D: PartialEq,
     {
         let lines_added = target - self.lines;
+        self.restore_history(lines_added);
 
         // Need to resize before updating buffer.
         self.raw.grow_visible_lines(target);
@@ -76,7 +92,9 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
         self.cursor.point.line += from_history;
 
         self.display_offset = self.display_offset.saturating_sub(lines_added);
-        self.decrease_scroll_limit(lines_added);
+        // Newly visible rows came from the ring, not from the oldest page.
+        self.raw.shrink_lines(lines_added.min(self.history_size()));
+        self.display_offset = min(self.display_offset, self.history_size());
     }
 
     /// Remove lines from the visible area.
@@ -113,7 +131,7 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
     }
 
     /// Grow number of columns in each row, reflowing if necessary.
-    fn grow_columns(&mut self, reflow: bool, columns: usize) {
+    pub(super) fn grow_columns(&mut self, reflow: bool, columns: usize) {
         // Check if a row needs to be wrapped.
         let should_reflow = |row: &Row<T>| -> bool {
             let len = Column(row.len());
@@ -241,27 +259,26 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             self.cursor.point.line = max(self.cursor.point.line - overflow, Line(0));
         }
 
-        // Reverse iterator and fill all rows that are still too short.
-        let mut new_raw = Vec::with_capacity(reversed.len());
-        let history = reversed.len().saturating_sub(self.lines);
-        for (index, mut row) in reversed.drain(..).rev().enumerate() {
+        // Storage is bottom first. Reuse the result buffer instead of allocating
+        // another full set of row headers for the reversal.
+        reversed.reverse();
+        for (index, row) in reversed.iter_mut().enumerate() {
             if row.len() < columns {
                 row.grow(columns);
             }
-            if index < history {
+            if index >= self.lines {
                 drop(row.compact());
             }
-            new_raw.push(row);
         }
 
-        self.raw.replace_inner(new_raw);
+        self.raw.replace_inner(reversed);
 
         // Clamp display offset in case lines above it got merged.
         self.display_offset = min(self.display_offset, self.history_size());
     }
 
     /// Shrink number of columns in each row, reflowing if necessary.
-    fn shrink_columns(&mut self, reflow: bool, columns: usize) {
+    pub(super) fn shrink_columns(&mut self, reflow: bool, columns: usize) {
         self.columns = columns;
 
         // Remove the linewrap special case, by moving the cursor outside of the grid.
@@ -304,7 +321,6 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                             Vec::new()
                         } else {
                             // Since it fits, just push the existing line without any reflow.
-                            if new_raw.len() >= self.lines { drop(row.compact()); }
                             new_raw.push(row);
                             break;
                         }
@@ -327,7 +343,6 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                 if len > 0 && wrapped[len - 1].flags().contains(Flags::LEADING_WIDE_CHAR_SPACER) {
                     if len == 1 {
                         row.cell_mut(Column(columns - 1)).flags_mut().insert(Flags::WRAPLINE);
-                        if new_raw.len() >= self.lines { drop(row.compact()); }
                         new_raw.push(row);
                         break;
                     } else {
@@ -337,12 +352,12 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
                     }
                 }
 
-                new_raw.push(row);
-
                 // Set line as wrapped if cells got removed.
-                if let Some(cell) = new_raw.last_mut().and_then(|r| r.last_mut()) {
+                if let Some(cell) = row.last_mut() {
                     cell.flags_mut().insert(Flags::WRAPLINE);
                 }
+                drop(row.compact());
+                new_raw.push(row);
 
                 if wrapped
                     .last()
@@ -389,13 +404,15 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             }
         }
 
-        // Reverse iterator and use it as the new grid storage.
-        let reversed: Vec<Row<T>> = new_raw.drain(..).rev().collect();
+        new_raw.reverse();
+        for row in new_raw.iter_mut().skip(self.lines) {
+            drop(row.compact());
+        }
         // Reflow can turn one history row into several when narrowing. Truncating to the
         // row-based limit here would permanently discard content that widening would merge
         // back, so retain every reflowed row. The next history-producing scroll restores
         // `max_scroll_limit`; see `Grid::scroll_up`.
-        self.raw.replace_inner(reversed);
+        self.raw.replace_inner(new_raw);
 
         // Clamp display offset in case some lines went off.
         self.display_offset = min(self.display_offset, self.history_size());

@@ -84,6 +84,7 @@ fn measure_utf8_single_row(
     grapheme_cluster: bool,
 ) -> Option<(usize, usize)> {
     let bytes = line.as_bytes();
+    let mut boundaries = grapheme_cluster.then(|| grapheme::SpanBoundaries::new(line));
     let mut i = 0;
     let mut cols = 0;
     let mut wide_count = 0;
@@ -106,15 +107,16 @@ fn measure_utf8_single_row(
             i += 3;
         } else {
             let c = line[i..].chars().next().unwrap();
-            if c == '\u{10eeee}'
-                || (grapheme_cluster && !grapheme::is_grapheme_fast_path_safe(c))
+            let width = match char_width_fast(c) {
+                Some(w @ (1 | 2)) if c != '\u{10eeee}' => w,
+                _ => return None,
+            };
+            if let Some(boundaries) = &mut boundaries
+                && !grapheme::is_grapheme_fast_path_safe(c)
+                && !boundaries.independent(c, i + c.len_utf8())
             {
                 return None;
             }
-            let width = match char_width_fast(c) {
-                Some(w @ (1 | 2)) => w,
-                _ => return None,
-            };
             cols += width;
             wide_count += usize::from(width == 2);
             i += c.len_utf8();
@@ -202,11 +204,9 @@ fn write_mixed_prefix<const GRAPHEME: bool>(
     ) -> usize {
         let wide = Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
         let mut used = 0;
-        for c in chars.by_ref() {
-            if GRAPHEME && !grapheme::is_grapheme_fast_path_safe(c) {
-                *slow = Some(c);
-                break;
-            }
+        let text = chars.as_str();
+        let mut boundaries = GRAPHEME.then(|| grapheme::SpanBoundaries::new(text));
+        while let Some(c) = chars.next() {
             let width = match char_width_fast(c) {
                 Some(w @ (1 | 2)) if c != '\u{10eeee}' => w,
                 _ => {
@@ -214,6 +214,15 @@ fn write_mixed_prefix<const GRAPHEME: bool>(
                     break;
                 },
             };
+            // At the start of a fragment the previous base may be in the grid,
+            // outside the string available to the boundary cursor.
+            if let Some(boundaries) = &mut boundaries
+                && !grapheme::is_grapheme_fast_path_safe(c)
+                && (used == 0 || !boundaries.independent(c, text.len() - chars.as_str().len()))
+            {
+                *slow = Some(c);
+                break;
+            }
             if used + width > cells.len()
                 || cells[used].flags().intersects(wide)
                 || (width == 2 && cells[used + 1].flags().intersects(wide))
@@ -1101,21 +1110,19 @@ impl<T> Term<T> {
         let old_graphics = self.graphics_events.as_ref().map(|events| {
             [(&self.grid, is_alt), (&self.inactive_grid, !is_alt)].map(|(grid, screen)| {
                 let anchors = events.anchors(screen);
-                if anchors.is_empty() { return (screen, Vec::new(), 0); }
-                let mut points = anchors.iter().map(|(_, point)| *point).collect::<Vec<_>>();
-                points.push(grid.cursor.point);
-                let mut logical = graphics::logical_positions(grid, &points);
-                let cursor_group = logical.pop().flatten().map_or(0, |p| p.0);
-                (screen, anchors.into_iter().zip(logical).map(|((id, _), logical)| (id, logical)).collect::<Vec<_>>(), cursor_group)
+                let points = anchors.into_iter().map(|(id, point)| {
+                    (id, grid.logical_position(point))
+                }).collect::<Vec<_>>();
+                (screen, points)
             })
         });
         self.grid.resize(!is_alt, num_lines, num_cols);
         self.inactive_grid.resize(is_alt, num_lines, num_cols);
         if let (Some(events), Some(old)) = (&self.graphics_events, old_graphics) {
-            for (screen, points, cursor_group) in old {
+            for (screen, points) in old {
                 if points.is_empty() { continue; }
                 let grid = if screen == is_alt { &self.grid } else { &self.inactive_grid };
-                events.reflow(screen, grid, &points, cursor_group);
+                events.reflow(screen, grid, &points);
             }
         }
 
@@ -1222,14 +1229,14 @@ impl<T> Term<T> {
 
         let region = origin..self.scroll_region.end;
 
-        // Scroll selection.
-        self.selection = self.selection.take().and_then(|s| s.rotate(self, &region, lines as i32));
-
         self.grid.scroll_up(&region, lines);
         self.finish_scroll_up(region, lines);
     }
 
     fn finish_scroll_up(&mut self, region: Range<Line>, lines: usize) {
+        // Both normal scrolling and direct history writes move the same rows.
+        // Rotation depends on the screen dimensions, not on the old history size.
+        self.selection = self.selection.take().and_then(|s| s.rotate(self, &region, lines as i32));
         self.record_graphics_change(graphics::GraphicsGridChange::Scroll { alternate: self.mode.contains(TermMode::ALT_SCREEN), start: region.start.0, end: region.end.0, delta: -(lines as i32), topmost: self.grid.topmost_line().0, history: region.start.0 == 0 && region.end.0 == self.screen_lines() as i32 && !self.mode.contains(TermMode::ALT_SCREEN) });
 
         // Scroll vi mode cursor.
@@ -1474,10 +1481,10 @@ impl<T> Term<T> {
         source_line
     }
 
-    /// Write `c` to the cell at the cursor position.
+    /// Write an already charset-mapped glyph. Mapping or correcting it again
+    /// through `cell_mut` would expand an otherwise compact screen row.
     #[inline(always)]
     fn write_at_cursor(&mut self, c: char) {
-        let c = self.grid.cursor.charsets[self.active_charset].map(c);
         let fg = self.grid.cursor.template.fg;
         let bg = self.grid.cursor.template.bg;
         let flags = self.grid.cursor.template.flags;
@@ -1636,8 +1643,6 @@ impl<T: EventListener> Term<T> {
         let mut written_col = self.grid.cursor.point.column;
         if width == 1 {
             self.write_at_cursor(base_char);
-            let line = self.grid.cursor.point.line;
-            self.grid[line].cell_mut(written_col).c = base_char;
         } else if columns < 2 {
             self.grid.cursor.input_needs_wrap = true;
             return;
@@ -1682,8 +1687,6 @@ impl<T: EventListener> Term<T> {
             // Write full width glyph to current cursor cell.
             self.grid.cursor.template.flags.insert(Flags::WIDE_CHAR);
             self.write_at_cursor(base_char);
-            let line = self.grid.cursor.point.line;
-            self.grid[line].cell_mut(written_col).c = base_char;
             self.grid.cursor.template.flags.remove(Flags::WIDE_CHAR);
 
             // Write spacer to cell following the wide glyph.
@@ -1842,8 +1845,6 @@ impl<T: EventListener> Term<T> {
                     },
                 );
                 self.write_at_cursor(moved_c);
-                // Preserve the already-mapped glyph so active DEC charsets do not remap it twice.
-                self.grid[new_line].cell_mut(Column(0)).c = moved_c;
 
                 self.grid.cursor.point.column = Column(1);
                 self.grid.cursor.template = Cell {
@@ -2272,8 +2273,6 @@ impl<T: EventListener> Handler for Term<T> {
             && self.mode.contains(TermMode::LINE_WRAP)
             && !self.mode.contains(TermMode::INSERT)
             && self.scroll_region == full_scroll_region
-            && self.grid.display_offset() == 0
-            && self.selection.is_none()
             && self.screen_lines() > 1
             && line_count >= 2
             && max_line_length <= self.columns()
@@ -2375,8 +2374,6 @@ impl<T: EventListener> Handler for Term<T> {
             && self.mode.contains(TermMode::LINE_WRAP)
             && !self.mode.contains(TermMode::INSERT)
             && self.scroll_region == full_scroll_region
-            && self.grid.display_offset() == 0
-            && self.selection.is_none()
             && self.screen_lines() > 1
             && line_count >= 2
             && !self.grid.cursor.template.flags.intersects(
@@ -2414,24 +2411,26 @@ impl<T: EventListener> Handler for Term<T> {
 
         let columns = self.columns();
         let grapheme_cluster = self.mode.contains(TermMode::GRAPHEME_CLUSTER);
-        let tail_lines_total = line_count - leading_lines;
-        let mut fast_lines = Vec::with_capacity(tail_lines_total);
-        let mut scan_offset = text_offset;
-        for _ in 0..tail_lines_total {
-            let candidate_start = scan_offset;
-            let line = next_ascii_line(text, &mut scan_offset);
-            if let Some((cols, wide_count)) =
-                measure_utf8_single_row(line, columns, grapheme_cluster)
-            {
-                fast_lines.push((line, cols, wide_count));
-            } else {
-                scan_offset = candidate_start;
-                break;
+        let mut fast_lines = Vec::with_capacity(line_count - leading_lines);
+        while text_offset < text.len() {
+            // A wrap or multi-scalar cluster affects only its own line. CRLF
+            // restores the left margin and clears any pending grapheme anchor.
+            fast_lines.clear();
+            let mut exception = None;
+            while text_offset < text.len() {
+                let line = next_ascii_line(text, &mut text_offset);
+                if self.damage.graphics.is_none()
+                    && let Some((cols, wide_count)) =
+                        measure_utf8_single_row(line, columns, grapheme_cluster)
+                {
+                    fast_lines.push((line, cols, wide_count));
+                } else {
+                    exception = Some(line);
+                    break;
+                }
             }
-        }
 
-        let mut remaining_lines = fast_lines.len();
-        if remaining_lines >= 2 {
+            let mut remaining_lines = fast_lines.len();
             let batch_capacity = self.screen_lines() - 1;
             let bottom_line = self.bottommost_line();
             let template = self.grid.cursor.template.clone();
@@ -2485,14 +2484,12 @@ impl<T: EventListener> Handler for Term<T> {
 
             debug_assert_eq!(pending_start, pending_end);
             debug_assert_eq!(cursor_idx, fast_lines.len());
-            text_offset = scan_offset;
-        }
 
-        while text_offset < text.len() {
-            let line = next_ascii_line(text, &mut text_offset);
-            self.input_text(line);
-            self.carriage_return();
-            self.linefeed();
+            if let Some(line) = exception {
+                self.input_text(line);
+                self.carriage_return();
+                self.linefeed();
+            }
         }
         debug_assert_eq!(text_offset, text.len());
         self.clear_grapheme_state();
@@ -4247,12 +4244,23 @@ mod tests {
     #[test]
     fn batch_utf8_lines_match_scalar_scrolling_history_and_style() {
         use crate::grid::CellView;
+        use UnicodeWidthPolicy::{Codepoint, Grapheme};
         let size = TermSize::new(16, 3);
-        let text = "中文1\r\n日本語 🚀 \r\n한국어Δοκιμή\r\ncafé naïve\r\n汉字满格测试八字\r\ne\u{301} combining\r\n超长一行超过十六列宽度测试汉字\r\nend中文\r\n";
+        let text = concat!(
+            "中文1\r\n日本語 🚀 \r\n한국어Δοκιμή\r\ncafé naïve\r\n汉字满格测试八字\r\n",
+            "e\u{301} combining\r\n超长一行超过十六列宽度测试汉字\r\nend中文\r\n",
+            "🇫🇷 👩\u{200d}💻\r\n\u{0605}x\r\nक\u{093e} \u{1100}가\r\n",
+            "ЖΩ 🌿中\r\nעברית\r\nالعربية\r\nΔ🌐\r\n終わり\r\n",
+        );
+        // Independent glyphs outside the cheap ranges must remain batchable.
+        assert_eq!(measure_utf8_single_row("ЖΩ 🌿中", 7, true), Some((7, 2)));
         for history in [0, 1, 5, 30] {
-            for styled in [false, true] {
+            for (styled, unicode_width_policy) in [
+                (false, Codepoint), (true, Codepoint), (false, Grapheme), (true, Grapheme),
+            ] {
                 let config = Config {
                     scrolling_history: history,
+                    unicode_width_policy,
                     ..Config::default()
                 };
                 let mut batch = Term::new(config.clone(), &size, VoidListener);
@@ -4285,9 +4293,37 @@ mod tests {
                 for line in -(batch.grid.history_size() as i32)..batch.screen_lines() as i32 {
                     let b: Vec<Cell> = batch.grid[Line(line)].iter().map(|c| c.into_owned()).collect();
                     let s: Vec<Cell> = scalar.grid[Line(line)].iter().map(|c| c.into_owned()).collect();
-                    assert_eq!(b, s, "mismatch at line {line} (history={history}, styled={styled})");
+                    assert_eq!(b, s, "line={line} history={history} styled={styled} mode={unicode_width_policy:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn batch_lines_keep_the_scrolled_view_and_selection_on_retained_text() {
+        for line in ["ascii", "界面"] {
+            let mut term = Term::new(
+                Config { scrolling_history: 16, ..Config::default() },
+                &TermSize::new(8, 3),
+                VoidListener,
+            );
+            term.input_text_lines("A\r\nkeep\r\nC\r\nD\r\n", 4, 4);
+            term.scroll_display(Scroll::Top);
+            let mut selection = Selection::new(
+                SelectionType::Simple, Point::new(Line(-1), Column(0)), Side::Left,
+            );
+            selection.update(Point::new(Line(-1), Column(3)), Side::Right);
+            term.selection = Some(selection);
+            let output = format!("{line}\r\n").repeat(12);
+            if line.is_ascii() {
+                term.input_text_lines(&output, 12, line.len());
+            } else {
+                term.input_utf8_lines(&output, 12);
+            }
+            assert_eq!(term.selection_to_string().as_deref(), Some("keep"));
+            assert_eq!(term.grid.display_offset(), 14);
+            assert_eq!(term.grid[Line(-14)].cell(Column(0)).c, 'A');
+            assert_eq!(term.grid[Line(-10)].cell(Column(0)).c, line.chars().next().unwrap());
         }
     }
 
