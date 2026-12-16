@@ -1572,7 +1572,7 @@ impl Workspace {
                 rgb(t.ui.shell_bg())
             },
             translucent: self.window_wallpaper().is_some(),
-            active_tab_liquid_glass: false,
+            active_tab_refractive_glass: false,
             leading_margin: 0.,
             filler: None,
             quick_actions,

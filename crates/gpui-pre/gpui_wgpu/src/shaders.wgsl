@@ -1954,28 +1954,29 @@ fn fs_blur_composite(input: BlurVarying) -> @location(0) vec4<f32> {
         if (all(pos >= vec2<f32>(0.0, 0.0)) && all(pos < blur_locals.lens_rect.zw)) {
             let centered = pos - blur_locals.lens_rect.zw * 0.5;
             let span = min(blur_locals.lens_rect.z, blur_locals.lens_rect.w);
-            let radius = span * 0.39;
-            let arc = max(abs(centered) - blur_locals.lens_rect.zw * 0.5 + vec2<f32>(radius, radius), vec2<f32>(0.0, 0.0));
-            let arc_len = length(arc);
-            let depth = radius - arc_len;
-            let n = sign(centered) * arc / max(arc_len, 0.001);
-            let rim = 1.0 - smoothstep(0.0, 0.23 * span, depth);
+            // Bend each axis independently so the bevels meet without rounding the silhouette.
+            let edge = min(pos, blur_locals.lens_rect.zw - pos);
+            let depth = min(edge.x, edge.y);
+            let slope = smoothstep(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), edge / (0.18 * span));
+            let bevel = vec2<f32>(1.0, 1.0) - slope;
+            let rim = max(bevel.x, bevel.y);
+            let bend = sign(centered) * bevel;
 
             // Bend inward and constrain both bilinear taps to this crop: the rest of pong is stale.
             let guard = vec2<f32>(0.5, 0.5);
-            let ray = clamp(pos - n * (span * 0.095 * rim), guard, blur_locals.lens_rect.zw - guard);
+            let ray = clamp(pos - bend * (span * 0.075), guard, blur_locals.lens_rect.zw - guard);
             let clear_sample = textureSampleLevel(t_bloom, s_blur, ray / vec2<f32>(textureDimensions(t_bloom)), 0.0);
             let body = mix(blurred, clear_sample, 0.08 + 0.82 * rim);
             let glass = mix(body, vec4<f32>(blur_locals.lens_tint.rgb, 1.0), blur_locals.lens_tint.a * (0.86 - 0.66 * rim));
 
             // A narrow key light and weaker opposite reflection sit above a dark inner bevel.
-            let facing = dot(n, vec2<f32>(-0.53, -0.848));
+            let facing = clamp(dot(bend, vec2<f32>(-0.53, -0.848)), -1.0, 1.0);
             let ridge = 1.0 - smoothstep(0.0, max(1.4, span * 0.065), depth);
             let glint = ridge * (0.12 + 0.44 * max(facing, 0.0) + 0.20 * max(-facing, 0.0));
             let sheen = 0.055 - 0.065 * centered.y / span;
             let shade = 1.0 - 0.18 * rim * (1.0 - ridge);
             let lit = mix(glass.rgb * shade, vec3<f32>(1.0, 1.0, 1.0) * glass.a, sheen + glint);
-            frost = mix(frost, vec4<f32>(lit, glass.a), saturate(depth + 0.5));
+            frost = vec4<f32>(lit, glass.a);
         }
         blurred = frost;
     }

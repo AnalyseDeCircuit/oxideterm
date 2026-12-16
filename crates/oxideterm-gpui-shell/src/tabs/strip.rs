@@ -58,7 +58,7 @@ pub struct TabStripFrame {
     pub divider: Rgba,
     pub active_background: Rgba,
     pub idle_background: Rgba,
-    pub active_tab_liquid_glass: bool,
+    pub active_tab_refractive_glass: bool,
     pub translucent: bool,
     pub leading_margin: f32,
     pub filler: Option<AnyElement>,
@@ -407,8 +407,8 @@ fn glass_strip(lens: TabLens, tint: Rgba, radius: Pixels) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            if let Some(inset) = lens.get()
-                && window.paint_glass_backdrop(bounds, radius, inset, tint)
+            if let Some(tab) = lens.get()
+                && window.paint_glass_backdrop(bounds, radius, tab, tint)
             {
                 return;
             }
@@ -421,20 +421,28 @@ fn glass_strip(lens: TabLens, tint: Rgba, radius: Pixels) -> impl IntoElement {
     .inset_0()
 }
 
-fn active_lens(lens: TabLens, fallback: Rgba) -> impl IntoElement {
+fn active_lens(lens: TabLens, accent: Rgba, fallback: Rgba) -> impl IntoElement {
     let measured = lens.clone();
     gpui::canvas(
         move |bounds, window, _| {
-            let inset = bounds.inset(px(3.0));
-            // A clipped tab should not acquire an artificial rounded end at the scroll edge.
-            if inset.is_contained_within(&window.content_mask().bounds) {
-                measured.set(Some(inset));
+            // Flush edges are inside the viewport. A scroll clip must not create a false bevel.
+            let mask = window.content_mask().bounds;
+            if bounds.left() >= mask.left()
+                && bounds.top() >= mask.top()
+                && bounds.right() <= mask.right()
+                && bounds.bottom() <= mask.bottom()
+            {
+                measured.set(Some(bounds));
             }
         },
         move |bounds, _, window, _| {
-            if lens.get().is_none() {
-                window.paint_quad(gpui::fill(bounds, fallback));
-            }
+            // The fill precedes the full-strength selection line, status and title.
+            let fill = if lens.get().is_some() {
+                accent
+            } else {
+                fallback
+            };
+            window.paint_quad(gpui::fill(bounds, fill));
         },
     )
     .absolute()
@@ -455,7 +463,7 @@ impl Render for MeasuredTabStrip {
         let blur = oxideterm_gpui_ui::in_app_frosted_glass_blur(TAB_BLUR);
         let lens = blur
             .filter(|_| {
-                frame.active_tab_liquid_glass
+                frame.active_tab_refractive_glass
                     && frame.active.is_some()
                     && !self.state.drag.as_ref().is_some_and(|drag| drag.active)
             })
@@ -618,7 +626,9 @@ impl Render for MeasuredTabStrip {
                 })
                 .map(|tab| {
                     if active && let Some((lens, _)) = &lens {
-                        tab.child(active_lens(lens.clone(), frame.active_background))
+                        let tint =
+                            rgb(theme.accent).alpha(if theme.is_light() { 0.14 } else { 0.19 });
+                        tab.child(active_lens(lens.clone(), tint, frame.active_background))
                     } else {
                         tab.bg(if active {
                             frame.active_background

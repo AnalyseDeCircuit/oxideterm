@@ -1826,28 +1826,29 @@ float4 blur_composite_fragment(BlurCompositeFragmentInput input): SV_Target {
         if (all(pos >= float2(0.0, 0.0)) && all(pos < blur_lens_rect.zw)) {
             float2 centered = pos - blur_lens_rect.zw * 0.5;
             float span = min(blur_lens_rect.z, blur_lens_rect.w);
-            float radius = span * 0.39;
-            float2 arc = max(abs(centered) - blur_lens_rect.zw * 0.5 + float2(radius, radius), float2(0.0, 0.0));
-            float arc_len = length(arc);
-            float depth = radius - arc_len;
-            float2 n = sign(centered) * arc / max(arc_len, 0.001);
-            float rim = 1.0 - smoothstep(0.0, 0.23 * span, depth);
+            // Bend each axis independently so the bevels meet without rounding the silhouette.
+            float2 edge = min(pos, blur_lens_rect.zw - pos);
+            float depth = min(edge.x, edge.y);
+            float2 slope = smoothstep(float2(0.0, 0.0), float2(1.0, 1.0), edge / (0.18 * span));
+            float2 bevel = float2(1.0, 1.0) - slope;
+            float rim = max(bevel.x, bevel.y);
+            float2 bend = sign(centered) * bevel;
 
             // Bend inward and constrain both bilinear taps to this crop: the rest of pong is stale.
             float2 guard = float2(0.5, 0.5);
-            float2 ray = clamp(pos - n * (span * 0.095 * rim), guard, blur_lens_rect.zw - guard);
+            float2 ray = clamp(pos - bend * (span * 0.075), guard, blur_lens_rect.zw - guard);
             float4 clear_sample = t_blur_bloom.SampleLevel(s_sprite, ray / float2(hw, hh), 0.0);
             float4 body = lerp(blurred, clear_sample, 0.08 + 0.82 * rim);
             float4 glass = lerp(body, float4(blur_lens_tint.rgb, 1.0), blur_lens_tint.a * (0.86 - 0.66 * rim));
 
             // A narrow key light and weaker opposite reflection sit above a dark inner bevel.
-            float facing = dot(n, float2(-0.53, -0.848));
+            float facing = clamp(dot(bend, float2(-0.53, -0.848)), -1.0, 1.0);
             float ridge = 1.0 - smoothstep(0.0, max(1.4, span * 0.065), depth);
             float glint = ridge * (0.12 + 0.44 * max(facing, 0.0) + 0.20 * max(-facing, 0.0));
             float sheen = 0.055 - 0.065 * centered.y / span;
             float shade = 1.0 - 0.18 * rim * (1.0 - ridge);
             float3 lit = lerp(glass.rgb * shade, float3(1.0, 1.0, 1.0) * glass.a, sheen + glint);
-            frost = lerp(frost, float4(lit, glass.a), saturate(depth + 0.5));
+            frost = float4(lit, glass.a);
         }
         blurred = frost;
     }

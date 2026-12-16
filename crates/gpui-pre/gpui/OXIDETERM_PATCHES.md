@@ -278,11 +278,13 @@ requested fonts; it must not reconstruct a face for already-shaped glyphs.
 The `windows_text_` regression checks retained face identity using
 DirectWrite alone, without requiring a GPU or optional language font packs.
 
-### Local refractive inset in an existing frosted backdrop
+### Rectangular refraction in an existing frosted backdrop
 
 `Window::paint_glass_backdrop` emits a blur plus a device-snapped `ScaledFilter::GlassLens`
-for the desktop workspace's selected tab only. The bar supplies the tint once, before tab
-icons and text. Clipped or oversized tabs keep the normal selection fill. The setting is
+for the desktop workspace's selected tab only. Use the full tab rectangle, with independent
+horizontal and vertical bevels that meet at square corners. The bar supplies the base tint;
+the tab paints a translucent theme accent below its original top rule, icons and text.
+Clipped or oversized tabs keep the normal selection fill. The setting is
 opt-in and cannot turn on the window's blur path by itself.
 
 Metal, D3D11 and WGPU reuse the downsample pipeline for a 1:1 crop from the current
