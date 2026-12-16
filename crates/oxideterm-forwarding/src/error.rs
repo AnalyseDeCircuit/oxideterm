@@ -70,9 +70,7 @@ fn tauri_bind_error(
             )
         }
         Some(BackendErrorClass::PermissionDenied) => {
-            format!(
-                "Permission denied binding to {local_addr}. Ports below 1024 require elevated privileges."
-            )
+            permission_denied_bind_message(&local_addr, bind_port)
         }
         _ if error.kind() == io::ErrorKind::AddrNotAvailable => {
             format!(
@@ -85,4 +83,73 @@ fn tauri_bind_error(
         _ => format!("Failed to bind to {local_addr}: {error}"),
     };
     ForwardingError::ConnectionFailed(message)
+}
+
+fn permission_denied_bind_message(local_addr: &str, bind_port: u16) -> String {
+    // Only privileged ports (< 1024) need elevated rights on Unix-like systems.
+    // PermissionDenied on a high port is usually sandbox, firewall, or OS policy,
+    // so do not blame the privileged-port rule for those failures.
+    if bind_port < 1024 {
+        format!(
+            "Permission denied binding to {local_addr}. Ports below 1024 require elevated privileges."
+        )
+    } else {
+        format!(
+            "Permission denied binding to {local_addr}. The operating system rejected the listen request."
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForwardingError, tauri_local_bind_error};
+    use std::io;
+
+    #[test]
+    fn permission_denied_on_privileged_port_mentions_elevated_privileges() {
+        let error = tauri_local_bind_error(
+            "127.0.0.1",
+            80,
+            io::Error::from(io::ErrorKind::PermissionDenied),
+        );
+        let message = error.to_string();
+        assert!(
+            matches!(error, ForwardingError::ConnectionFailed(_)),
+            "bind failures stay in the ConnectionFailed display class"
+        );
+        assert!(
+            message.contains("Permission denied binding to 127.0.0.1:80"),
+            "message={message}"
+        );
+        assert!(
+            message.contains("Ports below 1024 require elevated privileges"),
+            "message={message}"
+        );
+    }
+
+    #[test]
+    fn permission_denied_on_unprivileged_port_does_not_blame_privileged_ports() {
+        let error = tauri_local_bind_error(
+            "localhost",
+            3307,
+            io::Error::from(io::ErrorKind::PermissionDenied),
+        );
+        let message = error.to_string();
+        assert!(
+            matches!(error, ForwardingError::ConnectionFailed(_)),
+            "bind failures stay in the ConnectionFailed display class"
+        );
+        assert!(
+            message.contains("Permission denied binding to localhost:3307"),
+            "message={message}"
+        );
+        assert!(
+            message.contains("The operating system rejected the listen request"),
+            "message={message}"
+        );
+        assert!(
+            !message.contains("Ports below 1024"),
+            "high ports must not cite the privileged-port rule; message={message}"
+        );
+    }
 }
