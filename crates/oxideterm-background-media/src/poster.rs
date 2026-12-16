@@ -1,6 +1,7 @@
 use crate::{
     MediaError, MediaFrame, MediaInfo, MemoryBudget, OutputParams, decoder::Decoder, pixels,
 };
+use image::ImageDecoder;
 use std::io::Read;
 use std::path::Path;
 
@@ -19,14 +20,49 @@ fn sized_still(
     ) {
         return Ok(None);
     }
-    let source = reader.into_dimensions()?;
+    let mut decoder = reader.into_decoder()?;
+    let source = decoder.dimensions();
     let desired = crate::output_dimensions(source, output)?;
     let ratio = (desired.0 as f64 / source.0 as f64)
         .max(desired.1 as f64 / source.1 as f64)
         .min(1.0);
     if ratio >= 1.0 {
-        return Ok(None);
+        if decoder.color_type() != image::ColorType::Rgb8 || output.blur > 0.01 {
+            return Ok(None);
+        }
+        // Decode RGB directly into the beginning of the final allocation. Expanding
+        // backward keeps unread triples intact and avoids a second full-size canvas.
+        let bytes = pixels::pixel_bytes(source.0, source.1)?;
+        let work = bytes.checked_mul(3).ok_or(MediaError::ResourceExhausted)?;
+        let _scratch = budget.reserve(work)?;
+        let lease = budget.reserve(bytes)?;
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(work as u64);
+        decoder.set_limits(limits)?;
+        let mut rgba = vec![0; bytes];
+        let count = bytes / 4;
+        decoder.read_image(&mut rgba[..count * 3])?;
+        for pixel in (0..count).rev() {
+            let start = pixel * 3;
+            let color = [rgba[start], rgba[start + 1], rgba[start + 2], 255];
+            rgba[pixel * 4..pixel * 4 + 4].copy_from_slice(&color);
+        }
+        let image = image::RgbaImage::from_raw(source.0, source.1, rgba)
+            .ok_or(MediaError::InvalidOutput)?;
+        return Ok(Some((
+            MediaInfo {
+                width: source.0,
+                height: source.1,
+                animated: false,
+                frame_count: Some(1),
+                loops: crate::LoopCount::Finite(1),
+            },
+            image::DynamicImage::ImageRgba8(image),
+            lease,
+        )));
     }
+    // Some codecs keep the compressed input until their decoder is dropped.
+    drop(decoder);
     // Fill may change the aspect ratio. Decode enough pixels for both axes, then
     // let the existing processor apply fit, blur and output limits once more.
     let target = (
@@ -214,6 +250,22 @@ mod tests {
             assert_eq!(&frame.pixels[..4], &[80, 50, 20, 128]);
             assert_eq!(&frame.pixels[frame.pixels.len() - 4..], &[80, 50, 20, 128]);
         }
+        // Native RGB decoding expands in place. Distinct adjacent triples
+        // expose a forward overwrite or a missing blue/red conversion.
+        let rgb = image::RgbImage::from_raw(3, 1, vec![1, 2, 3, 4, 5, 6, 7, 8, 9]).unwrap();
+        rgb.save(&path).unwrap();
+        let (_, frame) = decode_poster(
+            &path,
+            OutputParams {
+                width: 3,
+                height: 1,
+                fit: crate::BackgroundFit::Cover,
+                blur: 0.0,
+                limits: Default::default(),
+            },
+        )
+        .unwrap();
+        assert_eq!(frame.pixels, [3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255]);
     }
 
     #[test]

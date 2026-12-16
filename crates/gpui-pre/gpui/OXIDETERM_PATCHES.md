@@ -58,6 +58,24 @@ The inventory below describes the required semantics, not a claim that a source
 merge has already passed platform validation. Review the final diff for each
 category and record any upstream-equivalent replacement explicitly.
 
+### Reloadable still backgrounds and late font registration
+
+- `gpui/src/assets.rs` and `gpui/src/window.rs`: `RenderImage::from_upload`
+  accepts one validated BGRA canvas with its storage owner. Keep that owner
+  through the atlas insertion, including failed insertions, and release it
+  after success. Size and image ID remain usable; `as_bytes` is unavailable
+  for this opt-in variant. A later atlas miss sets `needs_reload` and requests
+  one refresh. The window-local background cache schedules a replacement
+  through its normal bounded decoder, never on the paint thread. Ordinary
+  images, animation frames, protocol images and dynamic textures keep their
+  previous storage and replay contracts.
+- `gpui_apple/src/text_system.rs`: owned single-face SFNT buffers use an
+  Arc-backed Core Graphics provider rather than a second CFData allocation.
+  Keep collection and legacy unpacking on the font-kit path. Both Apple and
+  `gpui_windows/src/direct_write.rs` invalidate cached fallback selections
+  after installing new faces; existing font IDs remain valid for old layouts.
+  Linux already clears its family lookup cache on font registration.
+
 ### Window prompt ownership
 
 `Window::has_pending_prompt` includes platform-native prompts until the platform

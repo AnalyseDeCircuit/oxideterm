@@ -108,6 +108,11 @@ pub struct RenderImage {
 }
 
 enum ImageFrameData {
+    Upload {
+        size: Size<DevicePixels>,
+        source: parking_lot::Mutex<Option<Arc<dyn AsRef<[u8]> + Send + Sync>>>,
+        missing: std::sync::atomic::AtomicBool,
+    },
     Rgba {
         pixels: Arc<[u8]>,
         width: u32,
@@ -129,6 +134,7 @@ enum ImageFrameData {
 pub(crate) enum ImageFrameBytes<'a> {
     Borrowed(&'a [u8]),
     Owned(Vec<u8>),
+    Shared(Arc<dyn AsRef<[u8]> + Send + Sync>),
 }
 
 impl std::ops::Deref for ImageFrameBytes<'_> {
@@ -138,6 +144,7 @@ impl std::ops::Deref for ImageFrameBytes<'_> {
         match self {
             Self::Borrowed(bytes) => bytes,
             Self::Owned(bytes) => bytes,
+            Self::Shared(source) => source.as_ref().as_ref(),
         }
     }
 }
@@ -157,6 +164,49 @@ impl PartialEq for RenderImage {
 impl Eq for RenderImage {}
 
 impl RenderImage {
+    /// A single, reloadable BGRA frame for a window-local cache. Its owner must
+    /// replace the image on `needs_reload`. Unlike ordinary images it cannot
+    /// expose a permanent byte slice or be shared between independent atlases.
+    pub fn from_upload(
+        width: u32,
+        height: u32,
+        source: impl AsRef<[u8]> + Send + Sync + 'static,
+    ) -> Option<Self> {
+        let len = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?;
+        if len == 0 || source.as_ref().len() != len {
+            return None;
+        }
+        let mut image = Self::new(SmallVec::<[Frame; 1]>::new());
+        image.data.push(ImageFrameData::Upload {
+            size: size(
+                i32::try_from(width).ok()?.into(),
+                i32::try_from(height).ok()?.into(),
+            ),
+            source: parking_lot::Mutex::new(Some(Arc::new(source))),
+            missing: Default::default(),
+        });
+        Some(image)
+    }
+
+    /// True after an atlas miss for a frame whose upload storage has been released.
+    pub fn needs_reload(&self) -> bool {
+        matches!(self.data.first(), Some(ImageFrameData::Upload { missing, .. })
+            if missing.load(std::sync::atomic::Ordering::Acquire))
+    }
+
+    pub(crate) fn finish_upload(&self, index: usize) {
+        if let Some(ImageFrameData::Upload { source, .. }) = self.data.get(index) {
+            source.lock().take();
+        }
+    }
+
+    pub(crate) fn request_reload(&self, index: usize) -> bool {
+        matches!(self.data.get(index), Some(ImageFrameData::Upload { missing, .. })
+            if !missing.swap(true, std::sync::atomic::Ordering::AcqRel))
+    }
+
     /// Shares static protocol RGBA canvases and prepares complete BGRA animation frames.
     pub fn from_rgba_frames(
         frames: impl IntoIterator<Item = (Arc<[u8]>, Delay)>,
@@ -310,6 +360,10 @@ impl RenderImage {
                     pixels, decoded, ..
                 } => pixels.len() + decoded.get().map_or(0, |pixels| pixels.capacity()),
                 ImageFrameData::Pixels(frame) => frame.buffer().as_raw().capacity(),
+                ImageFrameData::Upload { source, .. } => source
+                    .lock()
+                    .as_ref()
+                    .map_or(0, |pixels| pixels.as_ref().as_ref().len()),
                 ImageFrameData::Compact { bytes, decoded, .. } => {
                     bytes.capacity() + decoded.get().map_or(0, Vec::capacity)
                 }
@@ -319,6 +373,9 @@ impl RenderImage {
 
     pub(crate) fn frame_bytes(&self, index: usize) -> Result<Option<ImageFrameBytes<'_>>> {
         match self.data.get(index) {
+            Some(ImageFrameData::Upload { source, .. }) => {
+                Ok(source.lock().clone().map(ImageFrameBytes::Shared))
+            }
             Some(ImageFrameData::Rgba {
                 pixels,
                 width,
@@ -356,7 +413,8 @@ impl RenderImage {
 
     /// Convert this image into a byte slice.
     pub fn as_bytes(&self, frame_index: usize) -> Option<&[u8]> {
-        self.data.get(frame_index).map(|frame| match frame {
+        Some(match self.data.get(frame_index)? {
+            ImageFrameData::Upload { .. } => return None,
             ImageFrameData::Rgba {
                 pixels,
                 width,
@@ -390,7 +448,7 @@ impl RenderImage {
                     let (width, height) = frame.buffer().dimensions();
                     size(width.into(), height.into())
                 }
-                ImageFrameData::Compact { size, .. } => *size,
+                ImageFrameData::Compact { size, .. } | ImageFrameData::Upload { size, .. } => *size,
             })
             .unwrap_or_default()
     }
@@ -418,6 +476,7 @@ impl RenderImage {
             .map(|frame| match frame {
                 ImageFrameData::Rgba { delay, .. } => *delay,
                 ImageFrameData::Pixels(frame) => frame.delay(),
+                ImageFrameData::Upload { .. } => Delay::from_numer_denom_ms(0, 1),
                 ImageFrameData::Compact { delay, .. } => *delay,
             })
             .unwrap_or(Delay::from_numer_denom_ms(100, 1))

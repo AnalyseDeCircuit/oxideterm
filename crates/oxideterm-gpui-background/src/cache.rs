@@ -86,11 +86,12 @@ enum BackgroundImageLoadResult {
 }
 
 #[derive(Clone, Hash, Eq, PartialEq)]
-struct BackgroundImageRequestKey {
+pub(crate) struct BackgroundImageRequestKey {
     path: PathBuf,
     blur_millis: u32,
     target: BackgroundImageTargetSize,
     fit: TerminalBackgroundFit,
+    limits: crate::PlaybackLimits,
 }
 
 #[derive(Clone, Hash, Eq, PartialEq)]
@@ -99,6 +100,7 @@ struct BackgroundImageCacheKey {
     blur_millis: u32,
     target: BackgroundImageTargetSize,
     fit: TerminalBackgroundFit,
+    limits: crate::PlaybackLimits,
     modified_millis: Option<u128>,
     len: Option<u64>,
 }
@@ -158,6 +160,17 @@ impl BackgroundImageRenderCache {
 
         let target = fit_target_to_byte_limit(target, self.byte_limit);
         let key = self.cached_key_for_background(background, target);
+        if self
+            .entries
+            .get(&key)
+            .is_some_and(|entry| entry.image.needs_reload())
+        {
+            self.order.retain(|cached| cached != &key);
+            if let Some(entry) = self.entries.remove(&key) {
+                self.bytes = self.bytes.saturating_sub(entry.bytes);
+                self.retired_images.push(entry.image);
+            }
+        }
         if self.entries.contains_key(&key) {
             self.touch(&key);
             return self.entries.get(&key).map(|entry| entry.image.clone());
@@ -195,8 +208,14 @@ impl BackgroundImageRenderCache {
         self.order.iter().rev().find_map(|cached| {
             (cached.path == background.path
                 && cached.blur_millis == key.blur_millis
-                && cached.fit == background.fit)
-                .then(|| self.entries.get(cached).map(|entry| entry.image.clone()))
+                && cached.fit == background.fit
+                && cached.limits == background.limits)
+                .then(|| {
+                    self.entries
+                        .get(cached)
+                        .filter(|entry| !entry.image.needs_reload())
+                        .map(|entry| entry.image.clone())
+                })
                 .flatten()
         })
     }
@@ -332,12 +351,16 @@ impl Default for BackgroundImageRenderCache {
 }
 
 impl BackgroundImageRequestKey {
-    fn new(background: &TerminalBackgroundPreferences, target: BackgroundImageTargetSize) -> Self {
+    pub(crate) fn new(
+        background: &TerminalBackgroundPreferences,
+        target: BackgroundImageTargetSize,
+    ) -> Self {
         Self {
             path: background.path.clone(),
             blur_millis: (background.blur.max(0.0) * 1000.0).round() as u32,
             target,
             fit: background.fit,
+            limits: background.limits,
         }
     }
 }
@@ -356,6 +379,7 @@ impl BackgroundImageCacheKey {
             blur_millis: (background.blur.max(0.0) * 1000.0).round() as u32,
             target,
             fit: background.fit,
+            limits: background.limits,
             modified_millis,
             len: metadata.map(|metadata| metadata.len()),
         }
@@ -421,6 +445,15 @@ fn clamp_output_limits_to_byte_limit(
     );
 }
 
+// Keep the original admission with the pixels until the atlas accepts them.
+struct PosterUpload(oxideterm_background_media::MediaFrame);
+
+impl AsRef<[u8]> for PosterUpload {
+    fn as_ref(&self) -> &[u8] {
+        &self.0.pixels
+    }
+}
+
 fn load_background_image(
     key: BackgroundImageCacheKey,
     background: &TerminalBackgroundPreferences,
@@ -441,6 +474,12 @@ fn load_background_image(
     let (_, mut frame) =
         oxideterm_background_media::decode_poster(&background.path, params).ok()?;
     let bytes = frame.pixels.len();
+    // Admission continues to count the texture even after releasing CPU storage.
+    // Streaming media and native-size tiles have separate playback/asset owners.
+    if !crate::is_streaming_source(&background.path) {
+        let image = RenderImage::from_upload(frame.width, frame.height, PosterUpload(frame))?;
+        return Some((Arc::new(image), bytes));
+    }
     let pixels =
         image::RgbaImage::from_raw(frame.width, frame.height, std::mem::take(&mut frame.pixels))?;
     let image = RenderImage::new(vec![Frame::new(pixels)]).retaining(frame);
@@ -465,8 +504,15 @@ mod performance_probe {
         );
     }
 
-    #[test]
-    fn changing_fit_loads_new_pixels_instead_of_reusing_previous_texture() {
+    #[gpui::test]
+    fn static_background_reloads_on_fit_change_or_atlas_loss(cx: &mut gpui::TestAppContext) {
+        use gpui::{Styled, point, px, size};
+        let cx = cx.add_empty_window();
+        let paint = |cx: &mut gpui::VisualTestContext, image: Arc<RenderImage>| {
+            cx.draw(point(px(0.), px(0.)), size(px(192.), px(64.)), |_, _| {
+                gpui::img(image).size_full()
+            });
+        };
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("background.png");
         RgbaImage::from_pixel(600, 400, image::Rgba([20, 40, 60, 255]))
@@ -520,7 +566,34 @@ mod performance_probe {
                 BackgroundImageLoadResult::Failed { .. } => panic!("background decode failed"),
             }
             cache.sender.send(result).unwrap();
-            assert!(cache.render_background_image(&background, target).is_some());
+            let image = cache.render_background_image(&background, target).unwrap();
+            assert_eq!(image.retained_bytes(), bytes);
+            paint(cx, image.clone());
+            assert_eq!(image.retained_bytes(), 0, "CPU pixels survived the upload");
+            paint(cx, image.clone());
+            assert!(cx.update(|window, _| window.has_image_atlas_entry(&image)));
+            assert!(!image.needs_reload());
+
+            // Evict an inactive tile, then bring the same background back.
+            cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.drop_image(image.clone()).unwrap();
+                window.draw(cx).clear(cx);
+            });
+            assert!(!cx.update(|window, _| window.has_image_atlas_entry(&image)));
+            paint(cx, image.clone());
+            assert!(image.needs_reload());
+            assert!(cache.render_background_image(&background, target).is_none());
+            let restored = cache
+                .receiver
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap();
+            cache.sender.send(restored).unwrap();
+            let replacement = cache.render_background_image(&background, target).unwrap();
+            assert_ne!(image.id, replacement.id);
+            assert_eq!(replacement.size(0), image.size(0));
+            paint(cx, replacement.clone());
+            assert!(cx.update(|window, _| window.has_image_atlas_entry(&replacement)));
         }
     }
 

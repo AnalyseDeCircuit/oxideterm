@@ -320,6 +320,7 @@ impl Player {
     }
 
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_active = self.active;
         let visible = self
             .consumers
             .iter()
@@ -342,7 +343,10 @@ impl Player {
             self.active && self.current.is_some() && !self.ended,
             Instant::now(),
         );
-        if let Some(stream) = &self.stream
+        // A shared window background and its previews can sync several times
+        // per frame. Only a playback transition should wake the decoder.
+        if was_active != self.active
+            && let Some(stream) = &self.stream
             && self.current.is_some()
         {
             if self.active {

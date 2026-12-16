@@ -313,20 +313,34 @@ impl AppleTextSystemState {
     fn add_fonts(&mut self, fonts: Vec<Cow<'static, [u8]>>) -> Result<()> {
         let fonts = fonts
             .into_iter()
-            .map(|bytes| match bytes {
-                Cow::Borrowed(embedded_font) => {
-                    let data_provider = unsafe {
-                        core_graphics::data_provider::CGDataProvider::from_slice(embedded_font)
-                    };
-                    let font = core_graphics::font::CGFont::from_data_provider(data_provider)
-                        .map_err(|()| anyhow!("Could not load an embedded font."))?;
-                    let font = font_kit::loaders::core_text::Font::from_core_graphics_font(font);
-                    Ok(Handle::from_native(&font))
-                }
-                Cow::Owned(bytes) => Ok(Handle::from_memory(Arc::new(bytes), 0)),
+            .map(|bytes| {
+                use core_graphics::data_provider::CGDataProvider;
+                let provider = match bytes {
+                    // SAFETY: embedded slices outlive every Core Graphics consumer.
+                    Cow::Borrowed(data) => unsafe { CGDataProvider::from_slice(data) },
+                    // Keep the allocation alive via the provider's release callback.
+                    // font-kit's memory loader would create an additional CFData copy.
+                    Cow::Owned(data)
+                        if data.starts_with(b"\0\x01\0\0") || data.starts_with(b"OTTO") =>
+                    {
+                        CGDataProvider::from_buffer(Arc::new(data))
+                    }
+                    // Collections and legacy resources require font-kit's unpacking.
+                    Cow::Owned(data) => return Ok(Handle::from_memory(Arc::new(data), 0)),
+                };
+                let font = CGFont::from_data_provider(provider)
+                    .map_err(|()| anyhow!("Could not load an embedded font."))?;
+                let font = font_kit::loaders::core_text::Font::from_core_graphics_font(font);
+                Ok(Handle::from_native(&font))
             })
             .collect::<Result<Vec<_>>>()?;
         self.memory_source.add_fonts(fonts.into_iter())?;
+        // Keep old font IDs valid for in-flight lines, but resolve fallback
+        // cascades again after a lazily registered face becomes available.
+        self.font_selections
+            .retain(|font, _| font.fallbacks.is_none());
+        self.font_ids_by_font_key
+            .retain(|key, _| key.font_fallbacks.is_none());
         Ok(())
     }
 

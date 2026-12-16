@@ -6642,17 +6642,32 @@ impl Window {
             .sprite_atlas
             .get_or_insert_with(params.into(), &mut || {
                 if frame_bytes.get().is_none() {
-                    let bytes = data
-                        .frame_bytes(frame_index)?
-                        .expect("It's the caller's job to pass a valid frame index");
+                    let Some(bytes) = data.frame_bytes(frame_index)? else {
+                        anyhow::ensure!(
+                            frame_index < data.frame_count(),
+                            "invalid image frame index"
+                        );
+                        return Ok(None);
+                    };
                     let _ = frame_bytes.set(bytes);
                 }
                 Ok(Some((
                     data.size(frame_index),
                     Cow::Borrowed(frame_bytes.get().unwrap().as_ref()),
                 )))
-            })?
-            .expect("Callback above only returns Some");
+            })?;
+        let Some(tile) = tile else {
+            // The cache that supplied this image owns asynchronous recovery.
+            // Never perform I/O under the atlas lock or poll a missing tile.
+            if data.request_reload(frame_index) {
+                self.on_next_frame(|window, _| window.refresh());
+            }
+            return Ok(());
+        };
+        if frame_bytes.get().is_some() {
+            data.finish_upload(frame_index);
+        }
+        drop(frame_bytes);
 
         let frame_bytes = if frame_size.width.0 > 512 || frame_size.height.0 > 512 {
             self.sprite_atlas

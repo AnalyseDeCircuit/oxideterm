@@ -351,6 +351,10 @@ impl DirectWriteState {
         let set = unsafe { components.builder.CreateFontSet()? };
         let collection = unsafe { components.factory.CreateFontCollectionFromFontSet(&set)? };
         self.custom_font_collection = collection;
+        // Existing layouts still reference the old IDs. New runs must rebuild
+        // fallback selections that predate a lazily registered family.
+        self.font_to_font_id
+            .retain(|font, _| font.fallbacks.is_none());
 
         Ok(())
     }
