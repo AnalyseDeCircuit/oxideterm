@@ -112,6 +112,14 @@ impl SettingsWorkspaceEntity {
                     }))
                 })
             }
+            AppearanceFrostedGlassBlurStrength => {
+                let value = f64::from(scale(0.0, 100.0)) / SETTINGS_PERCENT_SCALE;
+                (settings.appearance.in_app_frosted_glass_blur_strength != value).then(|| {
+                    SliderEdit::Settings(Box::new(move |settings| {
+                        settings.appearance.in_app_frosted_glass_blur_strength = value
+                    }))
+                })
+            }
             AppearanceBackgroundOpacity => {
                 let min = (MIN_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32;
                 let max = (MAX_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32;

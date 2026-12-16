@@ -73,7 +73,7 @@ pub use entity_row::{EntityListRowDensity, EntityListRowOptions, entity_list_row
 pub use form_field::form_field;
 pub use menu::{estimate_menu_width, estimate_menu_width_with_shortcuts, estimate_text_width};
 pub use modal::{
-    in_app_frosted_glass_blur_active, in_app_frosted_glass_enabled, in_app_frosted_glass_opacity,
+    in_app_frosted_glass_blur, in_app_frosted_glass_enabled, in_app_frosted_glass_opacity,
     modal_body, modal_container, modal_footer, modal_header, modal_overlay,
     set_in_app_frosted_glass_state,
 };

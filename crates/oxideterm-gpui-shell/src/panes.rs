@@ -279,9 +279,9 @@ impl PaneTree<'_> {
             .flex()
             .items_center()
             .gap(px(4.))
-            .when(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
-                |header| header.backdrop_blur(px(14.0)),
+            .when_some(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
+                |header, radius| header.backdrop_blur(radius),
             )
             .bg(self.header_background)
             .border_b_1()

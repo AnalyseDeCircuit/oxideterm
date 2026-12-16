@@ -11,9 +11,9 @@ use oxideterm_gpui_ui::{
         ToolbarButtonIconPosition, ToolbarButtonOptions, icon_button, toolbar_button,
     },
     modal::{
-        TauriBackdropRole, backdrop_effect, dialog_content, dialog_footer, dialog_header,
-        dialog_title, dismissible_dialog_backdrop, in_app_frosted_glass_blur_active,
-        in_app_frosted_glass_enabled, in_app_frosted_glass_opacity, overlay_content_boundary,
+        backdrop_blur_allowed, dialog_content, dialog_footer, dialog_header, dialog_title,
+        dismissible_dialog_backdrop, in_app_frosted_glass_blur, in_app_frosted_glass_enabled,
+        in_app_frosted_glass_opacity, overlay_content_boundary,
     },
     motion::{self, ExitPhase, ExitPresence, MotionDuration},
 };
@@ -205,9 +205,7 @@ fn mix_rgb(base: u32, toward: u32, amount: f32) -> u32 {
 }
 
 fn update_card_surface(tokens: &ThemeTokens, tone: UpdateTone) -> Div {
-    let blur_allowed = backdrop_effect(TauriBackdropRole::CommandPalette)
-        .blur_px
-        .is_some();
+    let blur_allowed = backdrop_blur_allowed();
     let surface_rgb = match tone {
         UpdateTone::Accent => tokens.ui.bg_elevated,
         UpdateTone::Success | UpdateTone::Warning | UpdateTone::Error => mix_rgb(
@@ -219,9 +217,9 @@ fn update_card_surface(tokens: &ThemeTokens, tone: UpdateTone) -> Div {
     if in_app_frosted_glass_enabled() {
         let alpha =
             ((in_app_frosted_glass_opacity() + 0.14).clamp(0.14, 1.0) * 255.0).round() as u32;
-        if in_app_frosted_glass_blur_active() {
+        if let Some(radius) = in_app_frosted_glass_blur(UPDATE_CARD_BACKDROP_BLUR_PX) {
             div()
-                .backdrop_blur(px(UPDATE_CARD_BACKDROP_BLUR_PX))
+                .backdrop_blur(radius)
                 .bg(rgba((surface_rgb << 8) | alpha))
         } else if blur_allowed {
             div().bg(rgba((surface_rgb << 8) | alpha))

@@ -1045,7 +1045,7 @@
       "frosted_glass_status_unsupported": "O vidro nativo não está disponível; usando fallback de cor sólida.",
       "frosted_glass_status_profile_disabled": "O efeito de vidro fosco está desativado pelo perfil de renderização ativo.",
       "frosted_glass_status_off": "O efeito de vidro fosco está desligado.",
-      "frosted_glass_dialog_blur_enabled": "O vidro de fundo dos diálogos está ativado pelo perfil de renderização.",
+      "frosted_glass_dialog_blur_enabled": "O perfil de renderização atual permite desfocar o fundo dos diálogos.",
       "frosted_glass_dialog_blur_disabled": "O vidro de fundo dos diálogos está desativado pelo perfil de renderização.",
       "render_profile": "Perfil de renderização",
       "render_profile_hint": "Ajusta efeitos nativos pesados para GPUs fracas ou baixo consumo",
@@ -1066,8 +1066,12 @@
       "display_protocol_x11": "X11",
       "in_app_frosted_glass": "Vidro fosco na interface",
       "in_app_frosted_glass_hint": "Aplica efeito de vidro fosco às barras laterais, barra de título, configurações, diálogos e menus flutuantes quando permitido pelo perfil de renderização.",
+      "active_tab_liquid_glass": "Vidro líquido na aba ativa (experimental)",
+      "active_tab_liquid_glass_hint": "Refrata o fundo da janela apenas na aba ativa. Requer desfoque acima de 0% e opacidade abaixo de 100%.",
       "in_app_frosted_glass_opacity": "Opacidade do vidro fosco",
-      "in_app_frosted_glass_opacity_hint": "Ajusta a opacidade de fundo de painéis e diálogos foscos (0%–100%). Em 100%, o desfoque de GPU é ignorado automaticamente."
+      "in_app_frosted_glass_opacity_hint": "Ajusta a opacidade dos painéis e diálogos. Em 100%, o fundo fica oculto.",
+      "in_app_frosted_glass_blur_strength": "Intensidade do desfoque",
+      "in_app_frosted_glass_blur_strength_hint": "0% desativa o desfoque, 50% é o padrão e 100% é a intensidade máxima."
     },
     "custom_theme": {
       "create": "Novo tema",

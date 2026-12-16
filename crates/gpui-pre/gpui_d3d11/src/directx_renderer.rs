@@ -86,7 +86,7 @@ mod tests;
 fn max_blur_radius(filters: &[ScaledFilter]) -> f32 {
     filters.iter().fold(0.0, |acc, filter| match filter {
         ScaledFilter::Blur(radius) => acc.max(radius.0),
-        ScaledFilter::TerminalPostProcess(_) => acc,
+        ScaledFilter::TerminalPostProcess(_) | ScaledFilter::GlassLens(_) => acc,
     })
 }
 
@@ -95,7 +95,7 @@ fn terminal_post_process_filter(
 ) -> Option<ScaledTerminalPostProcessFilter> {
     filters.iter().rev().find_map(|filter| match filter {
         ScaledFilter::TerminalPostProcess(post) => Some(*post),
-        ScaledFilter::Blur(_) => None,
+        ScaledFilter::Blur(_) | ScaledFilter::GlassLens(_) => None,
     })
 }
 
@@ -689,6 +689,7 @@ impl D3D11Renderer {
                                 filter.content_mask.bounds,
                                 corner_radii_array(filter.corner_radii),
                                 max_blur_radius(&filter.filters),
+                                filter.glass_lens(),
                                 None,
                                 filter.opacity,
                                 true,
@@ -735,6 +736,7 @@ impl D3D11Renderer {
                                 boundary.content_mask.bounds,
                                 corner_radii_array(boundary.corner_radii),
                                 max_blur_radius(&boundary.filters),
+                                gpui::BackdropLens::default(),
                                 terminal_post_process_filter(&boundary.filters),
                                 boundary.opacity,
                                 boundary.clip_rounded,
@@ -1292,6 +1294,7 @@ impl D3D11Renderer {
         content_mask: Bounds<ScaledPixels>,
         corner_radii: [f32; 4],
         blur_radius: f32,
+        lens: gpui::BackdropLens,
         post_process: Option<ScaledTerminalPostProcessFilter>,
         opacity: f32,
         // Backdrop clips to the rounded rect; content (`filter`) bleeds past its bounds.
@@ -1493,6 +1496,30 @@ impl D3D11Renderer {
                 true,
             )?;
         }
+        // Vertical blur has consumed pong. Only overwrite the inset, never clear the whole target.
+        let refract = sigma > 0.0 && lens.fits(half_w, half_h);
+        if refract {
+            self.dx_blur_pass(
+                &self.pipelines.blur_downsample_vertex,
+                &self.pipelines.blur_downsample_fragment,
+                &self.pipelines.blur_blend_replace,
+                &pong_rtv,
+                source_srv,
+                None,
+                BlurParams {
+                    lens_rect: lens.rect,
+                    ..Default::default()
+                },
+                &D3D11_VIEWPORT {
+                    Width: lens.rect[2],
+                    Height: lens.rect[3],
+                    ..half_vp
+                },
+                D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+                3,
+                false,
+            )?;
+        }
         // Composite the result into the target (preserving its contents).
         self.dx_blur_pass(
             &self.pipelines.blur_composite_vertex,
@@ -1500,8 +1527,10 @@ impl D3D11Renderer {
             &self.pipelines.blur_blend_composite,
             target_rtv,
             if sigma > 0.0 { &ping_srv } else { source_srv },
-            None,
+            refract.then_some(&pong_srv),
             BlurParams {
+                lens_rect: if refract { lens.rect } else { [0.0; 4] },
+                lens_tint: lens.tint.map(|c| f32::from(c) / 255.0),
                 bounds: composite_bounds,
                 content_mask,
                 corner_radii,
@@ -1849,7 +1878,7 @@ struct GlobalParams {
     _pad: [u32; 2],
 }
 
-/// Mirrors the `BlurParams` cbuffer (register b1) in `shaders.hlsl`. 96 bytes (a multiple of 16,
+/// Mirrors the `BlurParams` cbuffer (register b1) in `shaders.hlsl`. 144 bytes (a multiple of 16,
 /// as constant buffers require). Updated per blur pass via `update_buffer`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1877,6 +1906,8 @@ struct BlurParams {
     crt_curvature: f32,
     crt_scanlines: f32,
     crt_collapse: f32,
+    lens_rect: [f32; 4],
+    lens_tint: [f32; 4],
 }
 
 impl Default for BlurParams {
@@ -1898,6 +1929,8 @@ impl Default for BlurParams {
             crt_curvature: 0.0,
             crt_scanlines: 0.0,
             crt_collapse: 0.0,
+            lens_rect: [0.0; 4],
+            lens_tint: [0.0; 4],
         }
     }
 }

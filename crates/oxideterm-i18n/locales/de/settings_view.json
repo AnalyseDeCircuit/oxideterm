@@ -1045,7 +1045,7 @@
       "frosted_glass_status_unsupported": "Nativer Glaseffekt ist nicht verfügbar; ein Vollfarben-Fallback wird verwendet.",
       "frosted_glass_status_profile_disabled": "Der Milchglas-Effekt ist durch das aktive Renderprofil deaktiviert.",
       "frosted_glass_status_off": "Der Milchglas-Effekt ist ausgeschaltet.",
-      "frosted_glass_dialog_blur_enabled": "Dialog-Hintergrundglas ist durch das Renderprofil aktiviert.",
+      "frosted_glass_dialog_blur_enabled": "Das aktuelle Renderprofil unterstützt die Weichzeichnung des Dialoghintergrunds.",
       "frosted_glass_dialog_blur_disabled": "Dialog-Hintergrundglas ist durch das Renderprofil deaktiviert.",
       "render_profile": "Renderprofil",
       "render_profile_hint": "Passt aufwendige native Effekte für schwache GPUs oder Energiesparen an",
@@ -1066,8 +1066,12 @@
       "display_protocol_x11": "X11",
       "in_app_frosted_glass": "Milchglas in der Oberfläche",
       "in_app_frosted_glass_hint": "Wendet Milchglas-Weichzeichnung auf Seitenleisten, Titelleiste, Einstellungsfläche, Dialoge und Popovers an, sofern das Renderprofil dies erlaubt.",
-      "in_app_frosted_glass_opacity": "Milchglas-Deckkraft",
-      "in_app_frosted_glass_opacity_hint": "Passt die Hintergrund-Deckkraft von Milchglas-Flächen und Dialogen an (0%–100%). Bei 100% wird der GPU-Blur automatisch übersprungen."
+      "active_tab_liquid_glass": "Flüssigglas für den aktiven Tab (experimentell)",
+      "active_tab_liquid_glass_hint": "Bricht den Fensterhintergrund nur im aktiven Tab. Erfordert eine Weichzeichnung über 0 % und eine Deckkraft unter 100 %.",
+      "in_app_frosted_glass_opacity": "Deckkraft des Milchglases",
+      "in_app_frosted_glass_opacity_hint": "Legt die Deckkraft von Flächen und Dialogen fest. Bei 100 % ist der Hintergrund verdeckt.",
+      "in_app_frosted_glass_blur_strength": "Milchglas-Weichzeichnung",
+      "in_app_frosted_glass_blur_strength_hint": "0 % deaktiviert die Weichzeichnung, 50 % ist der Standard und 100 % die maximale Stärke."
     },
     "custom_theme": {
       "create": "Neues Design",

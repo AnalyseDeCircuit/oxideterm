@@ -1045,7 +1045,7 @@
       "frosted_glass_status_unsupported": "Il vetro nativo non è disponibile; viene usato un fallback a colore pieno.",
       "frosted_glass_status_profile_disabled": "L’effetto vetro smerigliato è disattivato dal profilo di rendering attivo.",
       "frosted_glass_status_off": "L’effetto vetro smerigliato è disattivato.",
-      "frosted_glass_dialog_blur_enabled": "Il vetro dello sfondo dei dialoghi è attivato dal profilo di rendering.",
+      "frosted_glass_dialog_blur_enabled": "Il profilo di rendering attuale supporta la sfocatura dello sfondo delle finestre di dialogo.",
       "frosted_glass_dialog_blur_disabled": "Il vetro dello sfondo dei dialoghi è disattivato dal profilo di rendering.",
       "render_profile": "Profilo di rendering",
       "render_profile_hint": "Regola gli effetti nativi costosi per GPU deboli o basso consumo",
@@ -1066,8 +1066,12 @@
       "display_protocol_x11": "X11",
       "in_app_frosted_glass": "Vetro smerigliato nell’interfaccia",
       "in_app_frosted_glass_hint": "Applica la sfocatura vetro smerigliato a barre laterali, barra del titolo, impostazioni, finestre di dialogo e popover quando consentito dal profilo di rendering.",
-      "in_app_frosted_glass_opacity": "Opacità vetro smerigliato",
-      "in_app_frosted_glass_opacity_hint": "Regola l’opacità di sfondo di pannelli e dialoghi smerigliati (0%–100%). Al 100%, la sfocatura GPU viene saltata automaticamente."
+      "active_tab_liquid_glass": "Vetro liquido per la scheda attiva (sperimentale)",
+      "active_tab_liquid_glass_hint": "Rifrange lo sfondo della finestra solo nella scheda attiva. Richiede sfocatura superiore allo 0% e opacità inferiore al 100%.",
+      "in_app_frosted_glass_opacity": "Opacità del vetro smerigliato",
+      "in_app_frosted_glass_opacity_hint": "Regola l’opacità di pannelli e finestre di dialogo. Al 100% lo sfondo è nascosto.",
+      "in_app_frosted_glass_blur_strength": "Intensità della sfocatura",
+      "in_app_frosted_glass_blur_strength_hint": "0% disattiva la sfocatura, 50% è il valore predefinito e 100% è il massimo."
     },
     "custom_theme": {
       "create": "Nuovo tema",

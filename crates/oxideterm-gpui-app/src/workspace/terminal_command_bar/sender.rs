@@ -299,9 +299,9 @@ impl WorkspaceApp {
                 ((if focused { theme.accent } else { theme.border }) << 8)
                     | TERMINAL_SENDER_COMPACT_BORDER_ALPHA,
             ))
-            .when(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
-                |row| row.backdrop_blur(px(14.0)),
+            .when_some(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
+                |row, radius| row.backdrop_blur(radius),
             )
             .bg(background)
             .when(show_suggestions, |row| {

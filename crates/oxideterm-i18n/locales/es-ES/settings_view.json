@@ -1045,7 +1045,7 @@
       "frosted_glass_status_unsupported": "El vidrio nativo no está disponible; se usa un respaldo de color sólido.",
       "frosted_glass_status_profile_disabled": "El efecto de vidrio esmerilado está desactivado por el perfil de renderizado activo.",
       "frosted_glass_status_off": "El efecto de vidrio esmerilado está desactivado.",
-      "frosted_glass_dialog_blur_enabled": "El vidrio del fondo de los diálogos está activado por el perfil de renderizado.",
+      "frosted_glass_dialog_blur_enabled": "El perfil de renderizado actual admite el desenfoque del fondo de los diálogos.",
       "frosted_glass_dialog_blur_disabled": "El vidrio del fondo de los diálogos está desactivado por el perfil de renderizado.",
       "render_profile": "Perfil de renderizado",
       "render_profile_hint": "Ajusta efectos nativos costosos para GPU débiles o bajo consumo",
@@ -1066,8 +1066,12 @@
       "display_protocol_x11": "X11",
       "in_app_frosted_glass": "Vidrio esmerilado en la interfaz",
       "in_app_frosted_glass_hint": "Aplica efecto de vidrio esmerilado a barras laterales, barra de título, ajustes, diálogos y menús flotantes cuando el perfil de renderizado lo permite.",
+      "active_tab_liquid_glass": "Cristal líquido en la pestaña activa (experimental)",
+      "active_tab_liquid_glass_hint": "Refracta el fondo de la ventana solo en la pestaña activa. Requiere un desenfoque superior al 0 % y una opacidad inferior al 100 %.",
       "in_app_frosted_glass_opacity": "Opacidad del vidrio esmerilado",
-      "in_app_frosted_glass_opacity_hint": "Ajusta la opacidad de fondo de paneles y diálogos esmerilados (0%–100%). Al 100%, el desenfoque de GPU se omite automáticamente."
+      "in_app_frosted_glass_opacity_hint": "Ajusta la opacidad de paneles y diálogos. Al 100 %, se oculta el fondo.",
+      "in_app_frosted_glass_blur_strength": "Intensidad del desenfoque",
+      "in_app_frosted_glass_blur_strength_hint": "0 % desactiva el desenfoque, 50 % es el valor predeterminado y 100 % es el máximo."
     },
     "custom_theme": {
       "create": "Nuevo tema",

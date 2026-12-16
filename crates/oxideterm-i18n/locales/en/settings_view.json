@@ -1045,7 +1045,7 @@
       "frosted_glass_status_unsupported": "Native glass is unavailable; using a solid fallback.",
       "frosted_glass_status_profile_disabled": "Frosted glass is disabled by the active render profile.",
       "frosted_glass_status_off": "Frosted glass is off.",
-      "frosted_glass_dialog_blur_enabled": "Dialog background glass is enabled by the render profile.",
+      "frosted_glass_dialog_blur_enabled": "The current render profile supports dialog background blur.",
       "frosted_glass_dialog_blur_disabled": "Dialog background glass is disabled by the render profile.",
       "render_profile": "Render Profile",
       "render_profile_hint": "Adjust expensive native visuals for weak GPUs or low-power use",
@@ -1066,8 +1066,12 @@
       "display_protocol_x11": "X11",
       "in_app_frosted_glass": "In-App Frosted Glass",
       "in_app_frosted_glass_hint": "Apply frosted glass blur to sidebars, titlebar, settings canvas, dialogs, and floating overlays when supported by the render profile.",
+      "active_tab_liquid_glass": "Liquid glass for the active tab (experimental)",
+      "active_tab_liquid_glass_hint": "Refract the window background only in the active tab. Requires blur above 0% and opacity below 100%.",
       "in_app_frosted_glass_opacity": "Frosted Glass Opacity",
-      "in_app_frosted_glass_opacity_hint": "Adjust fill opacity of frosted panels and dialogs (0%–100%). At 100%, GPU blur is skipped automatically."
+      "in_app_frosted_glass_opacity_hint": "Adjust the tint of panels and dialogs. At 100%, the background is hidden.",
+      "in_app_frosted_glass_blur_strength": "Frosted Glass Blur Strength",
+      "in_app_frosted_glass_blur_strength_hint": "0% turns blur off, 50% is the default, and 100% gives the strongest blur."
     },
     "custom_theme": {
       "create": "New Theme",

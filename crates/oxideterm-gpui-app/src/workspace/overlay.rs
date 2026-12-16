@@ -147,6 +147,7 @@ pub(in crate::workspace) fn select_anchor_tracks_while_closed(anchor_id: SelectA
             | SelectAnchorId::OnboardingBorderRadiusSlider
             | SelectAnchorId::SettingsAppearanceWindowOpacitySlider
             | SelectAnchorId::SettingsAppearanceFrostedGlassOpacitySlider
+            | SelectAnchorId::SettingsAppearanceFrostedGlassBlurStrengthSlider
             | SelectAnchorId::VersionMigrationBorderRadiusSlider
             | SelectAnchorId::SettingsAppearanceBackgroundOpacitySlider
             | SelectAnchorId::SettingsAppearanceBackgroundBlurSlider

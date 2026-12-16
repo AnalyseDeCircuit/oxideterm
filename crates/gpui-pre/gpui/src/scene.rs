@@ -1739,6 +1739,16 @@ pub struct BackdropFilter {
     pub opacity: f32,
 }
 
+impl BackdropFilter {
+    /// Only the backdrop pass can borrow the horizontal blur target for a lens.
+    pub fn glass_lens(&self) -> crate::BackdropLens {
+        match self.filters.last() {
+            Some(ScaledFilter::GlassLens(lens)) => *lens,
+            _ => crate::BackdropLens::default(),
+        }
+    }
+}
+
 impl From<BackdropFilter> for Primitive {
     fn from(filter: BackdropFilter) -> Self {
         Primitive::BackdropFilter(filter)

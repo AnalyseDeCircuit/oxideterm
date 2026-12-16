@@ -605,9 +605,9 @@ pub fn activity_rail<H: ShellHost>(
         .flex()
         .flex_col()
         .items_center()
-        .when(
-            oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
-            |bar| bar.backdrop_blur(px(16.0)),
+        .when_some(
+            oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0),
+            |bar, radius| bar.backdrop_blur(radius),
         );
     if left {
         bar.child(header).child(body).into_any_element()

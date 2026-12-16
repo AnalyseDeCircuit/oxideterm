@@ -9,7 +9,7 @@ use oxideterm_gpui_ui::{
 };
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 pub enum ShellTabRequest {
     Select(TabId),
@@ -58,6 +58,7 @@ pub struct TabStripFrame {
     pub divider: Rgba,
     pub active_background: Rgba,
     pub idle_background: Rgba,
+    pub active_tab_liquid_glass: bool,
     pub translucent: bool,
     pub leading_margin: f32,
     pub filler: Option<AnyElement>,
@@ -396,6 +397,50 @@ fn icon(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
         .into_any_element()
 }
 
+const TAB_BLUR: f32 = 16.0;
+
+// The active child reports its actual scrolled, animated bounds in prepaint. The first
+// child of the bar then paints the lens before any tab foreground reaches the scene.
+type TabLens = Rc<Cell<Option<gpui::Bounds<Pixels>>>>;
+
+fn glass_strip(lens: TabLens, tint: Rgba, radius: Pixels) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            if let Some(inset) = lens.get()
+                && window.paint_glass_backdrop(bounds, radius, inset, tint)
+            {
+                return;
+            }
+            lens.set(None);
+            window.paint_backdrop_filter(bounds, Default::default(), &[gpui::Filter::Blur(radius)]);
+            window.paint_quad(gpui::fill(bounds, tint));
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+fn active_lens(lens: TabLens, fallback: Rgba) -> impl IntoElement {
+    let measured = lens.clone();
+    gpui::canvas(
+        move |bounds, window, _| {
+            let inset = bounds.inset(px(3.0));
+            // A clipped tab should not acquire an artificial rounded end at the scroll edge.
+            if inset.is_contained_within(&window.content_mask().bounds) {
+                measured.set(Some(inset));
+            }
+        },
+        move |bounds, _, window, _| {
+            if lens.get().is_none() {
+                window.paint_quad(gpui::fill(bounds, fallback));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 impl Render for MeasuredTabStrip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(frame) = (self.frame)(&self.state, window, cx) else {
@@ -407,6 +452,14 @@ impl Render for MeasuredTabStrip {
         self.state.advance_edge_scroll(&layout, window, cx);
         let tokens = frame.tokens;
         let theme = tokens.ui;
+        let blur = oxideterm_gpui_ui::in_app_frosted_glass_blur(TAB_BLUR);
+        let lens = blur
+            .filter(|_| {
+                frame.active_tab_liquid_glass
+                    && frame.active.is_some()
+                    && !self.state.drag.as_ref().is_some_and(|drag| drag.active)
+            })
+            .map(|radius| (TabLens::default(), radius));
         let bar = div()
             .ml(px(frame.leading_margin))
             .h(px(tokens.metrics.tabbar_height))
@@ -417,11 +470,14 @@ impl Render for MeasuredTabStrip {
             .overflow_hidden()
             .border_b_1()
             .border_color(frame.divider)
-            .when(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
-                |bar| bar.backdrop_blur(px(16.0)),
-            )
-            .bg(frame.background);
+            .map(|bar| match &lens {
+                Some((lens, radius)) => {
+                    bar.child(glass_strip(lens.clone(), frame.background, *radius))
+                }
+                None => bar
+                    .when_some(blur, |bar, radius| bar.backdrop_blur(radius))
+                    .bg(frame.background),
+            });
         // Tauri's scroll container measures the full inline-flex tab row as
         // scrollWidth. GPUI's ScrollHandle computes max_offset from direct
         // child bounds, so tab items must stay direct children of this viewport.
@@ -560,10 +616,16 @@ impl Render for MeasuredTabStrip {
                 } else {
                     frame.divider
                 })
-                .bg(if active {
-                    frame.active_background
-                } else {
-                    frame.idle_background
+                .map(|tab| {
+                    if active && let Some((lens, _)) = &lens {
+                        tab.child(active_lens(lens.clone(), frame.active_background))
+                    } else {
+                        tab.bg(if active {
+                            frame.active_background
+                        } else {
+                            frame.idle_background
+                        })
+                    }
                 })
                 .when(!active, |tab| {
                     tab.hover(|style| style.bg(rgb(theme.bg_hover)))

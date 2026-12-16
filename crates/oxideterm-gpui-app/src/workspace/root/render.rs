@@ -355,6 +355,7 @@ impl WorkspaceApp {
         set_in_app_frosted_glass_state(
             appearance.in_app_frosted_glass,
             appearance.in_app_frosted_glass_opacity as f32,
+            appearance.in_app_frosted_glass_blur_strength as f32,
         );
         oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
         if self.needs_active_pane_focus

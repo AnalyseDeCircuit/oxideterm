@@ -16,6 +16,7 @@ const GPUI_EDGE_CHILD_OVERDRAW_PX: f32 = 1.0; // Covers GPUI's rectangular overf
 static TAURI_BACKDROP_BLUR_ALLOWED: AtomicBool = AtomicBool::new(true);
 static IN_APP_FROSTED_GLASS_ENABLED: AtomicBool = AtomicBool::new(false);
 static IN_APP_FROSTED_GLASS_OPACITY_BITS: AtomicU32 = AtomicU32::new(0.78_f32.to_bits());
+static IN_APP_BLUR_SCALE_BITS: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
 
 // Tauri/Radix portals use z-50 for dialog/select/popover surfaces; GPUI uses
 // deferred priority instead of CSS stacking, so keep the source z-index value
@@ -76,7 +77,7 @@ pub fn set_tauri_backdrop_blur_allowed(allowed: bool) {
     TAURI_BACKDROP_BLUR_ALLOWED.store(allowed, Ordering::Relaxed);
 }
 
-pub fn set_in_app_frosted_glass_state(enabled: bool, opacity: f32) {
+pub fn set_in_app_frosted_glass_state(enabled: bool, opacity: f32, blur_strength: f32) {
     let clamped = if opacity.is_finite() {
         opacity.clamp(0.0, 1.0)
     } else {
@@ -84,6 +85,13 @@ pub fn set_in_app_frosted_glass_state(enabled: bool, opacity: f32) {
     };
     IN_APP_FROSTED_GLASS_ENABLED.store(enabled, Ordering::Relaxed);
     IN_APP_FROSTED_GLASS_OPACITY_BITS.store(clamped.to_bits(), Ordering::Relaxed);
+    // At the midpoint every surface keeps its original logical-pixel radius.
+    let scale = if blur_strength.is_finite() {
+        2.0 * blur_strength.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    IN_APP_BLUR_SCALE_BITS.store(scale.to_bits(), Ordering::Relaxed);
 }
 
 pub fn in_app_frosted_glass_enabled() -> bool {
@@ -94,15 +102,23 @@ pub fn in_app_frosted_glass_opacity() -> f32 {
     f32::from_bits(IN_APP_FROSTED_GLASS_OPACITY_BITS.load(Ordering::Relaxed)).clamp(0.0, 1.0)
 }
 
-/// True when GPU backdrop blur should actually sample behind outer chrome and overlays.
-/// At 100% fill opacity, blur is skipped to save GPU passes with zero visual difference.
-pub fn in_app_frosted_glass_blur_active() -> bool {
-    backdrop_blur_allowed()
-        && in_app_frosted_glass_enabled()
-        && in_app_frosted_glass_opacity() < 0.999
+fn scaled_glass_blur(base_px: f32) -> Option<f32> {
+    let radius = base_px * f32::from_bits(IN_APP_BLUR_SCALE_BITS.load(Ordering::Relaxed));
+    (radius > 0.0).then_some(radius)
 }
 
-pub(crate) fn backdrop_blur_allowed() -> bool {
+/// An opaque fill hides its backdrop. Zero strength keeps the tint but skips the GPU filter.
+pub fn in_app_frosted_glass_blur(base_px: f32) -> Option<gpui::Pixels> {
+    if !backdrop_blur_allowed()
+        || !in_app_frosted_glass_enabled()
+        || in_app_frosted_glass_opacity() >= 0.999
+    {
+        return None;
+    }
+    scaled_glass_blur(base_px).map(px)
+}
+
+pub fn backdrop_blur_allowed() -> bool {
     TAURI_BACKDROP_BLUR_ALLOWED.load(Ordering::Relaxed)
 }
 
@@ -127,11 +143,16 @@ pub fn backdrop_effect_with_blur_allowed(
     blur_allowed: bool,
 ) -> TauriBackdropEffect {
     let mut effect = backdrop_source_effect(role);
-    if !blur_allowed || (role == TauriBackdropRole::Dialog && in_app_frosted_glass_blur_active()) {
-        // Tauri disables these backdrop-blur classes on unsafe Linux webview
-        // profiles. When in-app frosted glass is active, the Dialog surface itself
-        // owns the blur pass so we avoid paying a second full-window scrim blur.
+    if !blur_allowed {
         effect.blur_px = None;
+    } else if in_app_frosted_glass_enabled() {
+        // A translucent dialog owns the blur pass. Never restore a fixed scrim blur at 0%.
+        effect.blur_px =
+            if role == TauriBackdropRole::Dialog && in_app_frosted_glass_opacity() < 0.999 {
+                None
+            } else {
+                effect.blur_px.and_then(scaled_glass_blur)
+            };
     }
     effect
 }

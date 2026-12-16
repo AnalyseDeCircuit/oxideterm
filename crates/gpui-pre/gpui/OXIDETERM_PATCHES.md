@@ -278,6 +278,21 @@ requested fonts; it must not reconstruct a face for already-shaped glyphs.
 The `windows_text_` regression checks retained face identity using
 DirectWrite alone, without requiring a GPU or optional language font packs.
 
+### Local refractive inset in an existing frosted backdrop
+
+`Window::paint_glass_backdrop` emits a blur plus a device-snapped `ScaledFilter::GlassLens`
+for the desktop workspace's selected tab only. The bar supplies the tint once, before tab
+icons and text. Clipped or oversized tabs keep the normal selection fill. The setting is
+opt-in and cannot turn on the window's blur path by itself.
+
+Metal, D3D11 and WGPU reuse the downsample pipeline for a 1:1 crop from the current
+scene **after** vertical blur consumes pong and **before** compositing back into the scene.
+Limit the draw to the crop, preserve the rest of pong and clamp the refracted sample to
+texel centers inside the crop. Ping retains the frosted image. The second texture binding
+is shared with terminal bloom, which runs only in the separate content-filter path.
+Keep the two trailing float4 uniforms aligned across Rust, MSL, HLSL and WGSL.
+No additional render target, blur chain or animation clock is needed.
+
 ### Windows DirectX blur state restoration
 
 `crates/gpui-pre/gpui_d3d11/src/directx_renderer.rs` restores the scene batch constant buffer

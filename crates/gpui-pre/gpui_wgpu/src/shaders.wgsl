@@ -1765,6 +1765,8 @@ struct BlurParams {
     crt_curvature: f32,
     crt_scanlines: f32,
     crt_collapse: f32,
+    lens_rect: vec4<f32>,
+    lens_tint: vec4<f32>,
 }
 
 @group(1) @binding(0) var<uniform> blur_locals: BlurParams;
@@ -1791,6 +1793,9 @@ fn vs_blur_fullscreen(@builtin(vertex_index) vertex_id: u32) -> BlurVarying {
 
 @fragment
 fn fs_blur_downsample(input: BlurVarying) -> @location(0) vec4<f32> {
+    if (blur_locals.lens_rect.z > 0.0) {
+        return textureLoad(t_blur, vec2<i32>(blur_locals.lens_rect.xy + input.position.xy), 0);
+    }
     if (blur_locals.downsample > 0.5) {
         // Snapped 2:1 box downsample. Half-res texel `px` samples source at full-res coordinate
         // 2*px + 1 (the boundary between source texels 2*px and 2*px+1), so one bilinear tap
@@ -1941,7 +1946,39 @@ fn fs_blur_composite(input: BlurVarying) -> @location(0) vec4<f32> {
     // Clip-only groups retain full resolution; blurred groups use the fixed 2:1 grid.
     let blur_span = select(globals.viewport_size, 2.0 * floor(globals.viewport_size * 0.5), blur_locals.downsample > 0.5);
     let uv = input.position.xy / blur_span;
-    let blurred = textureSampleLevel(t_blur, s_blur, uv, 0.0);
+    var blurred = textureSampleLevel(t_blur, s_blur, uv, 0.0);
+    // The tint belongs to the parent, not a second layer over the refracted rim.
+    if (blur_locals.lens_rect.z > 0.0) {
+        var frost = mix(blurred, vec4<f32>(blur_locals.lens_tint.rgb, 1.0), blur_locals.lens_tint.a);
+        let pos = input.position.xy - blur_locals.lens_rect.xy;
+        if (all(pos >= vec2<f32>(0.0, 0.0)) && all(pos < blur_locals.lens_rect.zw)) {
+            let centered = pos - blur_locals.lens_rect.zw * 0.5;
+            let span = min(blur_locals.lens_rect.z, blur_locals.lens_rect.w);
+            let radius = span * 0.39;
+            let arc = max(abs(centered) - blur_locals.lens_rect.zw * 0.5 + vec2<f32>(radius, radius), vec2<f32>(0.0, 0.0));
+            let arc_len = length(arc);
+            let depth = radius - arc_len;
+            let n = sign(centered) * arc / max(arc_len, 0.001);
+            let rim = 1.0 - smoothstep(0.0, 0.23 * span, depth);
+
+            // Bend inward and constrain both bilinear taps to this crop: the rest of pong is stale.
+            let guard = vec2<f32>(0.5, 0.5);
+            let ray = clamp(pos - n * (span * 0.095 * rim), guard, blur_locals.lens_rect.zw - guard);
+            let clear_sample = textureSampleLevel(t_bloom, s_blur, ray / vec2<f32>(textureDimensions(t_bloom)), 0.0);
+            let body = mix(blurred, clear_sample, 0.08 + 0.82 * rim);
+            let glass = mix(body, vec4<f32>(blur_locals.lens_tint.rgb, 1.0), blur_locals.lens_tint.a * (0.86 - 0.66 * rim));
+
+            // A narrow key light and weaker opposite reflection sit above a dark inner bevel.
+            let facing = dot(n, vec2<f32>(-0.53, -0.848));
+            let ridge = 1.0 - smoothstep(0.0, max(1.4, span * 0.065), depth);
+            let glint = ridge * (0.12 + 0.44 * max(facing, 0.0) + 0.20 * max(-facing, 0.0));
+            let sheen = 0.055 - 0.065 * centered.y / span;
+            let shade = 1.0 - 0.18 * rim * (1.0 - ridge);
+            let lit = mix(glass.rgb * shade, vec3<f32>(1.0, 1.0, 1.0) * glass.a, sheen + glint);
+            frost = mix(frost, vec4<f32>(lit, glass.a), saturate(depth + 0.5));
+        }
+        blurred = frost;
+    }
 
     // The blurred sample is premultiplied (blurring against the transparent, rgb=0 surround scales
     // rgb with the fading alpha), so output premultiplied and let the pipeline blend premultiplied.

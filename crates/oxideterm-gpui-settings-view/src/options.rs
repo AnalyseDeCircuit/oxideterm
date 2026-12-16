@@ -585,6 +585,9 @@ pub fn settings_slider_anchor_id(slider: SettingsSlider) -> SelectAnchorId {
         SettingsSlider::AppearanceFrostedGlassOpacity => {
             SelectAnchorId::SettingsAppearanceFrostedGlassOpacitySlider
         }
+        SettingsSlider::AppearanceFrostedGlassBlurStrength => {
+            SelectAnchorId::SettingsAppearanceFrostedGlassBlurStrengthSlider
+        }
         SettingsSlider::AppearanceBackgroundOpacity => {
             SelectAnchorId::SettingsAppearanceBackgroundOpacitySlider
         }

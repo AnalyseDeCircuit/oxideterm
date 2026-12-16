@@ -407,6 +407,7 @@ pub enum SettingsSlider {
     VersionMigrationBorderRadius,
     AppearanceWindowOpacity,
     AppearanceFrostedGlassOpacity,
+    AppearanceFrostedGlassBlurStrength,
     AppearanceBackgroundOpacity,
     AppearanceBackgroundBlur,
     BackgroundSurfaceOpacity,

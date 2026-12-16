@@ -1576,6 +1576,8 @@ struct BlurParams {
   float crt_curvature;
   float crt_scanlines;
   float crt_collapse;
+  float4 lens_rect;
+  float4 lens_tint;
 };
 
 struct BlurVertexOutput {
@@ -1598,6 +1600,9 @@ fragment float4 blur_downsample_fragment(
     texture2d<float> source [[texture(0)]],
     constant BlurParams &params [[buffer(1)]]) {
   constexpr sampler s(mag_filter::linear, min_filter::linear);
+  if (params.lens_rect.z > 0.0) {
+    return source.read(uint2(params.lens_rect.xy + input.position.xy));
+  }
   if (params.downsample > 0.5) {
     // Snapped 2:1 box downsample. Half-res texel `px` samples source at full-res coordinate
     // 2*px + 1 (the boundary between source texels 2*px and 2*px+1), so one bilinear tap averages
@@ -1766,6 +1771,38 @@ fragment float4 blur_composite_fragment(
   float source_scale = params.downsample > 0.5 ? 2.0 : 1.0;
   float2 uv = input.position.xy / (source_scale * half_size);
   float4 blurred = source.sample(s, uv);
+  // The tint belongs to the parent, not a second layer over the refracted rim.
+  if (params.lens_rect.z > 0.0) {
+    float4 frost = mix(blurred, float4(params.lens_tint.rgb, 1.0), params.lens_tint.a);
+    float2 pos = input.position.xy - params.lens_rect.xy;
+    if (all(pos >= float2(0.0, 0.0)) && all(pos < params.lens_rect.zw)) {
+      float2 centered = pos - params.lens_rect.zw * 0.5;
+      float span = min(params.lens_rect.z, params.lens_rect.w);
+      float radius = span * 0.39;
+      float2 arc = max(abs(centered) - params.lens_rect.zw * 0.5 + float2(radius, radius), float2(0.0, 0.0));
+      float arc_len = length(arc);
+      float depth = radius - arc_len;
+      float2 n = sign(centered) * arc / max(arc_len, 0.001);
+      float rim = 1.0 - smoothstep(0.0, 0.23 * span, depth);
+
+      // Bend inward and constrain both bilinear taps to this crop: the rest of pong is stale.
+      float2 guard = float2(0.5, 0.5);
+      float2 ray = clamp(pos - n * (span * 0.095 * rim), guard, params.lens_rect.zw - guard);
+      float4 clear_sample = bloom_source.sample(s, ray / half_size, level(0.0));
+      float4 body = mix(blurred, clear_sample, 0.08 + 0.82 * rim);
+      float4 glass = mix(body, float4(params.lens_tint.rgb, 1.0), params.lens_tint.a * (0.86 - 0.66 * rim));
+
+      // A narrow key light and weaker opposite reflection sit above a dark inner bevel.
+      float facing = dot(n, float2(-0.53, -0.848));
+      float ridge = 1.0 - smoothstep(0.0, max(1.4, span * 0.065), depth);
+      float glint = ridge * (0.12 + 0.44 * max(facing, 0.0) + 0.20 * max(-facing, 0.0));
+      float sheen = 0.055 - 0.065 * centered.y / span;
+      float shade = 1.0 - 0.18 * rim * (1.0 - ridge);
+      float3 lit = mix(glass.rgb * shade, float3(1.0, 1.0, 1.0) * glass.a, sheen + glint);
+      frost = mix(frost, float4(lit, glass.a), saturate(depth + 0.5));
+    }
+    blurred = frost;
+  }
   // The blurred sample is premultiplied (blurring against the transparent surround scales rgb with
   // the fading alpha), so output premultiplied and use a premultiplied-blend pipeline. A backdrop's
   // scene is opaque (so this replaces); a content-filter group is transparent outside its subtree

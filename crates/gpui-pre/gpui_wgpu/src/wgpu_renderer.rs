@@ -26,7 +26,7 @@ use retained_scene::{RetainedScene, simple_path};
 fn max_blur_radius(filters: &[ScaledFilter]) -> f32 {
     filters.iter().fold(0.0, |acc, filter| match filter {
         ScaledFilter::Blur(radius) => acc.max(radius.0),
-        ScaledFilter::TerminalPostProcess(_) => acc,
+        ScaledFilter::TerminalPostProcess(_) | ScaledFilter::GlassLens(_) => acc,
     })
 }
 
@@ -35,7 +35,7 @@ fn terminal_post_process_filter(
 ) -> Option<ScaledTerminalPostProcessFilter> {
     filters.iter().rev().find_map(|filter| match filter {
         ScaledFilter::TerminalPostProcess(post) => Some(*post),
-        ScaledFilter::Blur(_) => None,
+        ScaledFilter::Blur(_) | ScaledFilter::GlassLens(_) => None,
     })
 }
 #[cfg(not(target_family = "wasm"))]
@@ -175,6 +175,8 @@ struct BlurParams {
     crt_curvature: f32,
     crt_scanlines: f32,
     crt_collapse: f32,
+    lens_rect: [f32; 4],
+    lens_tint: [f32; 4],
 }
 
 #[repr(C)]
@@ -2685,6 +2687,7 @@ impl WgpuRendererCore {
                                         boundary.corner_radii.bottom_left.0,
                                     ],
                                     max_blur_radius(&boundary.filters),
+                                    gpui::BackdropLens::default(),
                                     terminal_post_process_filter(&boundary.filters),
                                     boundary.opacity,
                                     boundary.clip_rounded,
@@ -2943,7 +2946,11 @@ impl WgpuRendererCore {
                 view: target,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    load: if params.lens_rect[2] > 0.0 {
+                        wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                    },
                     store: wgpu::StoreOp::Store,
                 },
                 depth_slice: None,
@@ -2967,6 +2974,7 @@ impl WgpuRendererCore {
         content_mask: Bounds<ScaledPixels>,
         corner_radii: [f32; 4],
         blur_radius: f32,
+        lens: gpui::BackdropLens,
         post_process: Option<ScaledTerminalPostProcessFilter>,
         opacity: f32,
         // Backdrop clips to the rounded rect; content (`filter`) bleeds past its bounds.
@@ -3175,6 +3183,22 @@ impl WgpuRendererCore {
                 scissor,
             );
         }
+        // Pong is no longer a Gaussian input. Scissor the sharp copy to the lens footprint.
+        let refract = sigma > 0.0 && lens.fits(hw, hh);
+        if refract {
+            self.run_blur_pass(
+                encoder,
+                "backdrop_lens_crop",
+                &self.resources().pipelines.blur_downsample,
+                &pong,
+                source,
+                BlurParams {
+                    lens_rect: lens.rect,
+                    ..Default::default()
+                },
+                [0, 0, lens.rect[2] as u32, lens.rect[3] as u32],
+            );
+        }
         // Composite the result into the target (loads existing content). For content blur
         // the quad covers the dilated region so the blur can fade out past the element box (no
         // sharp clip); for backdrop the quad is the element bounds and the shader clips to the
@@ -3185,6 +3209,8 @@ impl WgpuRendererCore {
             bounds.dilate(ScaledPixels(dilation))
         };
         let params = BlurParams {
+            lens_rect: if refract { lens.rect } else { [0.0; 4] },
+            lens_tint: lens.tint.map(|c| f32::from(c) / 255.0),
             bounds: composite_bounds.into(),
             content_mask: content_mask.into(),
             corner_radii,
@@ -3194,8 +3220,11 @@ impl WgpuRendererCore {
             downsample: if sigma > 0.0 { 1.0 } else { 0.0 },
             ..Default::default()
         };
-        let bind_group =
-            self.make_blur_bind_group(params, if sigma > 0.0 { &ping } else { source }, None);
+        let bind_group = self.make_blur_bind_group(
+            params,
+            if sigma > 0.0 { &ping } else { source },
+            refract.then_some(&pong),
+        );
         let resources = self.resources();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("blur_composite"),
@@ -3236,6 +3265,7 @@ impl WgpuRendererCore {
                 filter.corner_radii.bottom_left.0,
             ],
             max_blur_radius(&filter.filters),
+            filter.glass_lens(),
             None,
             filter.opacity,
             true,

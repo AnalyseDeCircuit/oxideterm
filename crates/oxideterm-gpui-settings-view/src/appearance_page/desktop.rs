@@ -178,22 +178,41 @@ impl AppearancePage<'_> {
             cx,
         ));
         if settings.appearance.in_app_frosted_glass {
-            let glass_opacity = settings
-                .appearance
-                .in_app_frosted_glass_opacity
-                .clamp(0.0, 1.0);
-            rows.push(self.appearance_row(
-                "settings_view.appearance.in_app_frosted_glass_opacity",
-                "settings_view.appearance.in_app_frosted_glass_opacity_hint",
-                self.appearance_slider_labeled_control(
+            for (slider, label, hint, value) in [
+                (
                     SettingsSlider::AppearanceFrostedGlassOpacity,
-                    SelectAnchorId::SettingsAppearanceFrostedGlassOpacitySlider,
-                    0.0,
-                    1.0,
-                    glass_opacity as f32,
-                    format!("{}%", (glass_opacity * 100.0).round() as i64),
-                    cx,
+                    "settings_view.appearance.in_app_frosted_glass_opacity",
+                    "settings_view.appearance.in_app_frosted_glass_opacity_hint",
+                    settings.appearance.in_app_frosted_glass_opacity,
                 ),
+                (
+                    SettingsSlider::AppearanceFrostedGlassBlurStrength,
+                    "settings_view.appearance.in_app_frosted_glass_blur_strength",
+                    "settings_view.appearance.in_app_frosted_glass_blur_strength_hint",
+                    settings.appearance.in_app_frosted_glass_blur_strength,
+                ),
+            ] {
+                let value = value.clamp(0.0, 1.0);
+                rows.push(self.appearance_row(
+                    label,
+                    hint,
+                    self.appearance_slider_labeled_control(
+                        slider,
+                        settings_slider_anchor_id(slider),
+                        0.0,
+                        1.0,
+                        value as f32,
+                        format!("{:.0}%", value * 100.0),
+                        cx,
+                    ),
+                ));
+            }
+            rows.push(self.bool_row(
+                "settings_view.appearance.active_tab_liquid_glass",
+                "settings_view.appearance.active_tab_liquid_glass_hint",
+                settings.appearance.active_tab_liquid_glass,
+                |settings, enabled| settings.appearance.active_tab_liquid_glass = enabled,
+                cx,
             ));
         }
         let mut rows = self.separated_settings_rows(rows);

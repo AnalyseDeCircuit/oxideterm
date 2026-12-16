@@ -1045,7 +1045,7 @@
       "frosted_glass_status_unsupported": "原生毛玻璃不可用，正在使用純色降級。",
       "frosted_glass_status_profile_disabled": "目前渲染配置已停用毛玻璃效果。",
       "frosted_glass_status_off": "毛玻璃效果已關閉。",
-      "frosted_glass_dialog_blur_enabled": "彈窗背景毛玻璃已由渲染配置啟用。",
+      "frosted_glass_dialog_blur_enabled": "目前的算繪設定支援彈窗背景模糊。",
       "frosted_glass_dialog_blur_disabled": "彈窗背景毛玻璃已由渲染配置停用。",
       "render_profile": "渲染配置",
       "render_profile_hint": "為弱 GPU 或低功耗場景調整高成本原生視覺效果",
@@ -1066,8 +1066,12 @@
       "display_protocol_x11": "X11",
       "in_app_frosted_glass": "介面毛玻璃",
       "in_app_frosted_glass_hint": "在目前算繪設定允許時，為頂欄、左右側邊欄、設定頁底板、對話框與浮層啟用磨砂玻璃效果。",
-      "in_app_frosted_glass_opacity": "毛玻璃透明度",
-      "in_app_frosted_glass_opacity_hint": "調整毛玻璃面板與對話框的底色不透明度（0%–100%）。設為 100% 時自動略過 GPU 模糊。"
+      "active_tab_liquid_glass": "作用中分頁液態玻璃（實驗性）",
+      "active_tab_liquid_glass_hint": "僅在作用中的分頁折射視窗背景。模糊強度須高於 0%，不透明度須低於 100%。",
+      "in_app_frosted_glass_opacity": "毛玻璃不透明度",
+      "in_app_frosted_glass_opacity_hint": "調整面板與對話框的底色。100% 時完全遮住背景。",
+      "in_app_frosted_glass_blur_strength": "毛玻璃模糊強度",
+      "in_app_frosted_glass_blur_strength_hint": "0% 不模糊，50% 為預設強度，100% 時模糊最強。"
     },
     "custom_theme": {
       "create": "新增主題",

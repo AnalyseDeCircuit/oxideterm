@@ -140,9 +140,9 @@ impl WorkspaceApp {
             .flex_none()
             .border_t_1()
             .border_color(self.workspace_divider_color(theme.border, COMMAND_BAR_BORDER_ALPHA))
-            .when(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
-                |bar| bar.backdrop_blur(px(14.0)),
+            .when_some(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
+                |bar, radius| bar.backdrop_blur(radius),
             )
             .bg(command_bar_background)
             .px(px(12.0))
@@ -1465,9 +1465,9 @@ impl WorkspaceApp {
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .when(
-                    oxideterm_gpui_ui::in_app_frosted_glass_blur_active(),
-                    |bar| bar.backdrop_blur(px(14.0)),
+                .when_some(
+                    oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
+                    |bar, radius| bar.backdrop_blur(radius),
                 )
                 .bg(self.workspace_chrome_background(theme.bg))
                 .border_b_1()

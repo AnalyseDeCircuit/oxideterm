@@ -16,7 +16,7 @@ use gpui::{
 fn max_blur_radius(filters: &[ScaledFilter]) -> f32 {
     filters.iter().fold(0.0, |acc, filter| match filter {
         ScaledFilter::Blur(radius) => acc.max(radius.0),
-        ScaledFilter::TerminalPostProcess(_) => acc,
+        ScaledFilter::TerminalPostProcess(_) | ScaledFilter::GlassLens(_) => acc,
     })
 }
 
@@ -25,7 +25,7 @@ fn terminal_post_process_filter(
 ) -> Option<ScaledTerminalPostProcessFilter> {
     filters.iter().rev().find_map(|filter| match filter {
         ScaledFilter::TerminalPostProcess(post) => Some(*post),
-        ScaledFilter::Blur(_) => None,
+        ScaledFilter::Blur(_) | ScaledFilter::GlassLens(_) => None,
     })
 }
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
@@ -271,6 +271,8 @@ struct BlurUniform {
     crt_curvature: f32,
     crt_scanlines: f32,
     crt_collapse: f32,
+    lens_rect: [f32; 4],
+    lens_tint: [f32; 4],
 }
 
 impl Default for BlurUniform {
@@ -292,6 +294,8 @@ impl Default for BlurUniform {
             crt_curvature: 0.0,
             crt_scanlines: 0.0,
             crt_collapse: 0.0,
+            lens_rect: [0.0; 4],
+            lens_tint: [0.0; 4],
         }
     }
 }
@@ -1173,6 +1177,7 @@ impl MetalRenderer {
                                 filter.content_mask.bounds,
                                 filter.corner_radii,
                                 max_blur_radius(&filter.filters),
+                                filter.glass_lens(),
                                 None,
                                 filter.opacity,
                                 true,
@@ -1235,6 +1240,7 @@ impl MetalRenderer {
                                     boundary.content_mask.bounds,
                                     boundary.corner_radii,
                                     max_blur_radius(&boundary.filters),
+                                    gpui::BackdropLens::default(),
                                     terminal_post_process_filter(&boundary.filters),
                                     boundary.opacity,
                                     boundary.clip_rounded,
@@ -1357,6 +1363,7 @@ impl MetalRenderer {
         content_mask: Bounds<ScaledPixels>,
         corner_radii: Corners<ScaledPixels>,
         blur_radius: f32,
+        lens: gpui::BackdropLens,
         post_process: Option<ScaledTerminalPostProcessFilter>,
         opacity: f32,
         // Backdrop clips to the rounded rect; content (`filter`) bleeds past its bounds.
@@ -1515,15 +1522,37 @@ impl MetalRenderer {
                 false,
             )?;
         }
+        // Keep the sharp patch at device resolution inside the now idle horizontal target.
+        let refract = sigma > 0.0 && lens.fits(half_w as u32, half_h as u32);
+        if refract {
+            self.run_metal_blur_pass(
+                command_buffer,
+                &self.blur_downsample_pipeline_state,
+                pong,
+                source,
+                None,
+                size(
+                    DevicePixels(lens.rect[2] as i32),
+                    DevicePixels(lens.rect[3] as i32),
+                ),
+                BlurUniform {
+                    lens_rect: lens.rect,
+                    ..Default::default()
+                },
+                true,
+            )?;
+        }
         // Composite the result into the target (preserving its contents).
         self.run_metal_blur_pass(
             command_buffer,
             &self.blur_composite_pipeline_state,
             target,
             if sigma > 0.0 { ping } else { source },
-            None,
+            refract.then_some(pong),
             viewport_size,
             BlurUniform {
+                lens_rect: if refract { lens.rect } else { [0.0; 4] },
+                lens_tint: lens.tint.map(|c| f32::from(c) / 255.0),
                 bounds: composite_bounds,
                 content_mask,
                 corner_radii,

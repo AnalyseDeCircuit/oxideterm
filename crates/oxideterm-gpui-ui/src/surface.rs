@@ -19,11 +19,14 @@ pub fn tab_base_background(tokens: &ThemeTokens) -> Rgba {
 pub fn tab_canvas_surface(tokens: &ThemeTokens, content: AnyElement) -> AnyElement {
     let canvas = div()
         .size_full()
-        .when(crate::modal::in_app_frosted_glass_blur_active(), |canvas| {
-            // Single outer pass blurs the wallpaper behind settings/manager tabs
-            // without incurring per-card GPU blur passes.
-            canvas.backdrop_blur(px(12.0))
-        })
+        .when_some(
+            crate::modal::in_app_frosted_glass_blur(12.0),
+            |canvas, radius| {
+                // Single outer pass blurs the wallpaper behind settings/manager tabs
+                // without incurring per-card GPU blur passes.
+                canvas.backdrop_blur(radius)
+            },
+        )
         .bg(tab_base_background(tokens))
         .child(content)
         .into_any_element();
@@ -159,7 +162,6 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
     const FLOATING_OVERLAY_MIN_ALPHA: f32 = 0.72;
     if crate::modal::in_app_frosted_glass_enabled() {
         let glass_opacity = crate::modal::in_app_frosted_glass_opacity();
-        let blur_active = crate::modal::in_app_frosted_glass_blur_active();
         let (color, opacity, blur) = match role {
             MaterialRole::StickyHeader => (tokens.ui.bg, glass_opacity, 10.0),
             MaterialRole::Popover => (
@@ -173,9 +175,9 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
                 16.0,
             ),
         };
-        if blur_active {
+        if let Some(radius) = crate::modal::in_app_frosted_glass_blur(blur) {
             return surface
-                .backdrop_blur(px(blur))
+                .backdrop_blur(radius)
                 .bg(rgba((color << 8) | (opacity * 255.0).round() as u32));
         }
         if crate::modal::backdrop_blur_allowed() || role == MaterialRole::StickyHeader {

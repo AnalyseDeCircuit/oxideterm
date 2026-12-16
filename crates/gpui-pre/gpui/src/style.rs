@@ -497,8 +497,27 @@ impl Filter {
 pub enum ScaledFilter {
     /// A gaussian blur with the given radius, in scaled (device) pixels.
     Blur(ScaledPixels),
+    /// A single sharp inset within an existing blurred backdrop, never a content filter.
+    GlassLens(BackdropLens),
     /// Micro-optical terminal post-processing in device pixels.
     TerminalPostProcess(ScaledTerminalPostProcessFilter),
+}
+
+/// Device-aligned crop. Packed tint keeps the inline filter chain the same size.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BackdropLens {
+    /// Source x, y, width and height in device pixels.
+    pub rect: [f32; 4],
+    /// Straight RGBA tint of the surrounding frosted surface.
+    pub tint: [u8; 4],
+}
+
+impl BackdropLens {
+    /// Never grow the scratch targets for an oversized inset.
+    pub fn fits(self, width: u32, height: u32) -> bool {
+        let [_, _, w, h] = self.rect;
+        w > 0.0 && h > 0.0 && w <= width as f32 && h <= height as f32
+    }
 }
 
 /// How to handle whitespace in text

@@ -92,9 +92,9 @@ pub fn toast(tokens: &ThemeTokens, view: ToastView) -> AnyElement {
     let toast = if crate::modal::in_app_frosted_glass_enabled() {
         let alpha = ((crate::modal::in_app_frosted_glass_opacity() + 0.12).clamp(0.12, 1.0) * 255.0)
             .round() as u32;
-        if crate::modal::in_app_frosted_glass_blur_active() {
+        if let Some(radius) = crate::modal::in_app_frosted_glass_blur(14.0) {
             div()
-                .backdrop_blur(px(14.0))
+                .backdrop_blur(radius)
                 .bg(rgba((surface_rgb << 8) | alpha))
         } else if crate::modal::backdrop_blur_allowed() {
             div().bg(rgba((surface_rgb << 8) | alpha))

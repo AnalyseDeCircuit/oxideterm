@@ -1045,7 +1045,7 @@
       "frosted_glass_status_unsupported": "ネイティブガラスを利用できないため、単色フォールバックを使用しています。",
       "frosted_glass_status_profile_disabled": "現在のレンダリング構成により、すりガラス効果は無効です。",
       "frosted_glass_status_off": "すりガラス効果はオフです。",
-      "frosted_glass_dialog_blur_enabled": "ダイアログ背景のガラス効果はレンダリング構成により有効です。",
+      "frosted_glass_dialog_blur_enabled": "現在の描画プロファイルはダイアログの背景ぼかしに対応しています。",
       "frosted_glass_dialog_blur_disabled": "ダイアログ背景のガラス効果はレンダリング構成により無効です。",
       "render_profile": "レンダリング構成",
       "render_profile_hint": "弱い GPU や低電力向けに高コストのネイティブ効果を調整",
@@ -1066,8 +1066,12 @@
       "display_protocol_x11": "X11",
       "in_app_frosted_glass": "アプリ内すりガラス",
       "in_app_frosted_glass_hint": "描画プロファイルが許可する場合、サイドバー、タイトルバー、設定画面、ダイアログ、ポップオーバーにすりガラス効果を適用します。",
+      "active_tab_liquid_glass": "アクティブなタブの液体ガラス（実験的機能）",
+      "active_tab_liquid_glass_hint": "アクティブなタブだけでウィンドウの背景を屈折させます。ぼかしを 0% より大きく、不透明度を 100% 未満にしてください。",
       "in_app_frosted_glass_opacity": "すりガラスの不透明度",
-      "in_app_frosted_glass_opacity_hint": "すりガラスパネルとダイアログの背景不透明度を調整します（0%–100%）。100% では GPU ブラーを自動的に省略します。"
+      "in_app_frosted_glass_opacity_hint": "パネルとダイアログの地色の不透明度を調整します。100% では背景が隠れます。",
+      "in_app_frosted_glass_blur_strength": "すりガラスのぼかしの強さ",
+      "in_app_frosted_glass_blur_strength_hint": "0% でぼかしなし、50% が標準、100% で最も強くなります。"
     },
     "custom_theme": {
       "create": "新規テーマ",
