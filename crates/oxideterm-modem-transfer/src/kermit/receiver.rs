@@ -515,6 +515,13 @@ mod tests {
                             self.tx.send(self.data[2].clone()).unwrap();
                             return Ok(());
                         }
+                        5 => {
+                            // Once the window spans the hole, expire only the receiver's
+                            // next read. Negotiation gives both peers the same timeout.
+                            self.tx.send(bytes.to_vec()).unwrap();
+                            self.tx.send(vec![]).unwrap();
+                            return Ok(());
+                        }
                         _ => {}
                     }
                 }
@@ -557,11 +564,7 @@ mod tests {
         let mut sender = Link::new(a, d);
         let mut receiver = Link::new(c, b);
         sender.faults = faults;
-        let mut local = config.clone();
-        if faults {
-            // Let the receiver request the missing sequence before sender timeout.
-            local.timeout = Duration::from_secs(1);
-        }
+        let local = config.clone();
         let worker = std::thread::spawn(move || {
             let report =
                 send_kermit_stream_with_report(&mut sender, &mut entries, &config).unwrap();
