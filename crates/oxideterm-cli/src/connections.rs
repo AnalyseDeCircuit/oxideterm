@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use oxideterm_connections::{
-    ConnectionInfo, ConnectionStore, SavedConnectionsConflictStrategy,
-    SavedConnectionsSyncSnapshot, SshConfigExportSummary, export_connections_to_ssh_config,
-    validate_group_name, write_connections_to_ssh_config_file,
+    ConnectionInfo, ConnectionStore, SavedAuth, SavedConnectionsConflictStrategy,
+    SavedConnectionsSyncSnapshot, SavedProxyHop, SshConfigExportSummary,
+    export_connections_to_ssh_config, validate_group_name, write_connections_to_ssh_config_file,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -139,7 +139,7 @@ fn open_connection(args: ConnectionOpenArgs) -> CliResult<i32> {
         ));
     }
     let store = load_connection_store(args.json)?;
-    let connection = find_connection_for_open(&store.connection_infos(), &args.query, args.json)?;
+    let connection = find_connection(&store.connection_infos(), &args.query, args.json)?;
 
     // The native app resolves the stable id again so the handoff never copies
     // connection options, credential references, or runtime node identities.
@@ -184,51 +184,45 @@ fn create_connection(args: ConnectionCreateArgs) -> CliResult<i32> {
 fn edit_connection(args: ConnectionEditArgs) -> CliResult<i32> {
     let spec = read_connection_input(args.spec_path, args.direct, args.write.json)?;
     let store = load_connection_store(args.write.json)?;
-    let Some(connection) = find_connection(&store.connection_infos(), &args.query) else {
-        return Err(CliError::new(
-            "connection_not_found",
-            format!("connection '{}' was not found", args.query),
-            args.write.json,
-        ));
-    };
-    let existing = store.get(&connection.id).cloned().ok_or_else(|| {
+    let connection = find_connection(&store.connection_infos(), &args.query, args.write.json)?;
+    let existing = store.get(&connection.id).ok_or_else(|| {
         CliError::new(
             "connection_not_found",
             format!("connection '{}' was not found", args.query),
             args.write.json,
         )
     })?;
-    let request = connection_request_from_spec(spec, Some(&existing), &store, args.write.json)?;
+    let request = connection_request_from_spec(spec, Some(existing), &store, args.write.json)?;
     let mut changes = Vec::new();
-    if existing.options.totp_credential_id != request.totp_credential_id {
-        changes.push(ConnectionsChange {
-            action: "editTotpCredential",
-            target: connection.id.clone(),
-            before: existing.options.totp_credential_id.clone(),
-            after: request.totp_credential_id.clone(),
-        });
+    for (action, before, after) in [
+        (
+            "editTotpCredential",
+            existing.options.totp_credential_id.as_deref(),
+            request.totp_credential_id.as_deref(),
+        ),
+        (
+            "name",
+            Some(existing.name.as_str()),
+            Some(request.name.as_str()),
+        ),
+        (
+            "host",
+            Some(existing.host.as_str()),
+            Some(request.host.as_str()),
+        ),
+        (
+            "username",
+            Some(existing.username.as_str()),
+            Some(request.username.as_str()),
+        ),
+        (
+            "editGroup",
+            existing.group.as_deref(),
+            request.group.as_deref(),
+        ),
+    ] {
+        push_connection_field_change(&mut changes, &connection.id, action, before, after);
     }
-    push_connection_field_change(
-        &mut changes,
-        &connection.id,
-        "name",
-        &existing.name,
-        &request.name,
-    );
-    push_connection_field_change(
-        &mut changes,
-        &connection.id,
-        "host",
-        &existing.host,
-        &request.host,
-    );
-    push_connection_field_change(
-        &mut changes,
-        &connection.id,
-        "username",
-        &existing.username,
-        &request.username,
-    );
     if existing.port != request.port {
         changes.push(ConnectionsChange {
             action: "editPort",
@@ -237,22 +231,12 @@ fn edit_connection(args: ConnectionEditArgs) -> CliResult<i32> {
             after: Some(request.port.to_string()),
         });
     }
-    if existing.group != request.group {
-        changes.push(ConnectionsChange {
-            action: "editGroup",
-            target: connection.id.clone(),
-            before: existing.group.clone(),
-            after: request.group.clone(),
-        });
-    }
-    if existing.auth.auth_type() != request.auth.auth_type() {
-        changes.push(ConnectionsChange {
-            action: "editAuth",
-            target: connection.id.clone(),
-            before: Some(existing.auth.auth_type().as_str().to_string()),
-            after: Some(request.auth.auth_type().as_str().to_string()),
-        });
-    }
+    push_auth_changes(
+        &mut changes,
+        &connection.id,
+        Some(&existing.auth),
+        Some(&request.auth),
+    );
     if existing.proxy_chain.len() != request.proxy_chain.len() {
         changes.push(ConnectionsChange {
             action: "editProxyChain",
@@ -260,6 +244,57 @@ fn edit_connection(args: ConnectionEditArgs) -> CliResult<i32> {
             before: Some(existing.proxy_chain.len().to_string()),
             after: Some(request.proxy_chain.len().to_string()),
         });
+    }
+    let endpoint = |hop: &SavedProxyHop| format!("{}@{}:{}", hop.username, hop.host, hop.port);
+    for index in 0..existing.proxy_chain.len().max(request.proxy_chain.len()) {
+        let old = existing.proxy_chain.get(index);
+        let new = request.proxy_chain.get(index);
+        let target = format!("{}.proxyChain[{index}]", connection.id);
+        if old
+            .zip(new)
+            .is_none_or(|(a, b)| (&a.host, a.port, &a.username) != (&b.host, b.port, &b.username))
+        {
+            changes.push(ConnectionsChange {
+                action: "editProxyEndpoint",
+                target: target.clone(),
+                before: old.map(endpoint),
+                after: new.map(endpoint),
+            });
+        }
+        push_auth_changes(
+            &mut changes,
+            &target,
+            old.map(|h| &h.auth),
+            new.map(|h| &h.auth),
+        );
+        push_connection_field_change(
+            &mut changes,
+            &target,
+            "editTotpCredential",
+            old.and_then(|h| h.totp_credential_id.as_deref()),
+            new.and_then(|h| h.totp_credential_id.as_deref()),
+        );
+        for (action, before, after) in [
+            (
+                "editAgentForwarding",
+                old.is_some_and(|h| h.agent_forwarding),
+                new.is_some_and(|h| h.agent_forwarding),
+            ),
+            (
+                "editLegacySshCompatibility",
+                old.is_some_and(|h| h.legacy_ssh_compatibility),
+                new.is_some_and(|h| h.legacy_ssh_compatibility),
+            ),
+        ] {
+            if before != after {
+                changes.push(ConnectionsChange {
+                    action,
+                    target: target.clone(),
+                    before: old.map(|_| before.to_string()),
+                    after: new.map(|_| after.to_string()),
+                });
+            }
+        }
     }
     finish_connections_write(args.write, changes, |store| {
         store.upsert(request).map(|_| ())
@@ -293,13 +328,7 @@ fn read_connection_input(
 
 fn delete_connection(query: String, write: WriteArgs) -> CliResult<i32> {
     let store = load_connection_store(write.json)?;
-    let Some(connection) = find_connection(&store.connection_infos(), &query) else {
-        return Err(CliError::new(
-            "connection_not_found",
-            format!("connection '{}' was not found", query),
-            write.json,
-        ));
-    };
+    let connection = find_connection(&store.connection_infos(), &query, write.json)?;
     let change = ConnectionsChange {
         action: "delete",
         target: connection.id.clone(),
@@ -313,13 +342,7 @@ fn delete_connection(query: String, write: WriteArgs) -> CliResult<i32> {
 
 fn rename_connection(query: String, name: String, write: WriteArgs) -> CliResult<i32> {
     let store = load_connection_store(write.json)?;
-    let Some(connection) = find_connection(&store.connection_infos(), &query) else {
-        return Err(CliError::new(
-            "connection_not_found",
-            format!("connection '{}' was not found", query),
-            write.json,
-        ));
-    };
+    let connection = find_connection(&store.connection_infos(), &query, write.json)?;
     let changes = if connection.name == name {
         Vec::new()
     } else {
@@ -421,19 +444,98 @@ fn group_rename(old_name: String, new_name: String, write: WriteArgs) -> CliResu
     })
 }
 
+fn push_auth_changes(
+    changes: &mut Vec<ConnectionsChange>,
+    target: &str,
+    old: Option<&SavedAuth>,
+    new: Option<&SavedAuth>,
+) {
+    if old == new {
+        return;
+    }
+    let mode = |auth: &SavedAuth| {
+        if auth.uses_empty_password() {
+            "empty-password"
+        } else {
+            auth.auth_type().as_str()
+        }
+    };
+    let before_policy = old.and_then(SavedAuth::gssapi_options);
+    let after_policy = new.and_then(SavedAuth::gssapi_options);
+    let method = if before_policy.is_some() && after_policy.is_some() {
+        "editKerberosFallback"
+    } else {
+        "editAuth"
+    };
+    for (action, before, after) in [
+        (method, old.map(mode), new.map(mode)),
+        (
+            "editLoginCredential",
+            old.and_then(SavedAuth::shared_credential_id),
+            new.and_then(SavedAuth::shared_credential_id),
+        ),
+        (
+            "editKeyPath",
+            old.and_then(SavedAuth::key_path),
+            new.and_then(SavedAuth::key_path),
+        ),
+        (
+            "editCertPath",
+            old.and_then(SavedAuth::cert_path),
+            new.and_then(SavedAuth::cert_path),
+        ),
+    ] {
+        push_connection_field_change(changes, target, action, before, after);
+    }
+    if before_policy != after_policy {
+        let policy = |(identity, delegate): (Option<&str>, bool)| {
+            format!("{} (delegate={delegate})", identity.unwrap_or_default())
+        };
+        changes.push(ConnectionsChange {
+            action: "editKerberos",
+            target: target.to_owned(),
+            before: before_policy.map(policy),
+            after: after_policy.map(policy),
+        });
+    }
+    // Secret replacements must trigger a write without exposing either value or the store reference.
+    if matches!(
+        new.map(SavedAuth::conventional_fallback),
+        Some(
+            SavedAuth::Password {
+                plaintext_password: Some(_),
+                ..
+            } | SavedAuth::Key {
+                plaintext_passphrase: Some(_),
+                ..
+            } | SavedAuth::Certificate {
+                plaintext_passphrase: Some(_),
+                ..
+            }
+        )
+    ) {
+        changes.push(ConnectionsChange {
+            action: "editAuthSecret",
+            target: target.to_owned(),
+            before: None,
+            after: None,
+        });
+    }
+}
+
 fn push_connection_field_change(
     changes: &mut Vec<ConnectionsChange>,
     target: &str,
     action: &'static str,
-    before: &str,
-    after: &str,
+    before: Option<&str>,
+    after: Option<&str>,
 ) {
     if before != after {
         changes.push(ConnectionsChange {
             action,
-            target: target.to_string(),
-            before: Some(before.to_string()),
-            after: Some(after.to_string()),
+            target: target.to_owned(),
+            before: before.map(str::to_owned),
+            after: after.map(str::to_owned),
         });
     }
 }
@@ -611,14 +713,7 @@ fn search_connections(args: ConnectionSearchArgs) -> CliResult<()> {
 
 fn show_connection(args: ConnectionShowArgs) -> CliResult<()> {
     let store = load_connection_store(args.json)?;
-    let connections = store.connection_infos();
-    let Some(connection) = find_connection(&connections, &args.query) else {
-        return Err(CliError::new(
-            "connection_not_found",
-            format!("connection '{}' was not found", args.query),
-            args.json,
-        ));
-    };
+    let connection = find_connection(&store.connection_infos(), &args.query, args.json)?;
     match output::format_from_flag(args.json) {
         OutputFormat::Json => output::write_json(&ConnectionShowResponse {
             path: store.path().display().to_string(),
@@ -920,46 +1015,50 @@ fn filter_connections(connections: &[ConnectionInfo], query: &str) -> Vec<Connec
         .collect()
 }
 
-fn find_connection(connections: &[ConnectionInfo], query: &str) -> Option<ConnectionInfo> {
-    connections
-        .iter()
-        .find(|connection| connection.id == query || connection.name == query)
-        .cloned()
-        .or_else(|| {
-            let lower = query.to_ascii_lowercase();
-            connections
-                .iter()
-                .find(|connection| connection.name.to_ascii_lowercase() == lower)
-                .cloned()
-        })
+enum LookupError {
+    Missing,
+    Ambiguous,
 }
 
-fn find_connection_for_open(
+fn match_by_id_or_name<'a, T>(
+    items: &'a [T],
+    query: &str,
+    fields: impl Fn(&T) -> (&str, &str),
+) -> Result<&'a T, LookupError> {
+    if let Some(item) = items.iter().find(|item| fields(item).0 == query) {
+        return Ok(item);
+    }
+    let mut matches = items
+        .iter()
+        .filter(|item| fields(item).1.eq_ignore_ascii_case(query));
+    match (matches.next(), matches.next()) {
+        (Some(item), None) => Ok(item),
+        (None, _) => Err(LookupError::Missing),
+        _ => Err(LookupError::Ambiguous),
+    }
+}
+
+fn find_connection(
     connections: &[ConnectionInfo],
     query: &str,
     json: bool,
 ) -> CliResult<ConnectionInfo> {
-    if let Some(connection) = connections.iter().find(|connection| connection.id == query) {
-        return Ok(connection.clone());
-    }
-
-    let matching_names = connections
-        .iter()
-        .filter(|connection| connection.name.eq_ignore_ascii_case(query))
-        .collect::<Vec<_>>();
-    match matching_names.as_slice() {
-        [connection] => Ok((*connection).clone()),
-        [] => Err(CliError::new(
-            "connection_not_found",
-            format!("connection '{query}' was not found"),
-            json,
-        )),
-        _ => Err(CliError::new(
-            "connection_name_ambiguous",
-            format!("multiple saved connections are named '{query}'; use an exact connection id"),
-            json,
-        )),
-    }
+    match_by_id_or_name(connections, query, |c| (&c.id, &c.name))
+        .cloned()
+        .map_err(|error| match error {
+            LookupError::Missing => CliError::new(
+                "connection_not_found",
+                format!("connection '{query}' was not found"),
+                json,
+            ),
+            LookupError::Ambiguous => CliError::new(
+                "connection_name_ambiguous",
+                format!(
+                    "multiple saved connections are named '{query}'. Use an exact connection ID"
+                ),
+                json,
+            ),
+        })
 }
 
 fn format_connection_row(connection: &ConnectionInfo) -> String {
@@ -977,8 +1076,20 @@ fn format_connection_details(connection: &ConnectionInfo) -> String {
     } else {
         connection.tags.join(",")
     };
+    let auth = if let Some(id) = &connection.shared_credential_id {
+        format!("login-credential ({id})")
+    } else if connection.empty_password {
+        "empty-password".to_owned()
+    } else {
+        format!("{:?}", connection.auth_type)
+    };
+    let auth = if connection.gssapi_authentication {
+        format!("kerberos-preferred (fallback: {auth})")
+    } else {
+        auth
+    };
     format!(
-        "id: {}\nname: {}\ngroup: {}\nnotes: {}\nhost: {}\nport: {}\nusername: {}\nauth: {:?}\ntags: {}",
+        "id: {}\nname: {}\ngroup: {}\nnotes: {}\nhost: {}\nport: {}\nusername: {}\nauth: {}\ntags: {}",
         connection.id,
         connection.name,
         group,
@@ -986,7 +1097,7 @@ fn format_connection_details(connection: &ConnectionInfo) -> String {
         connection.host,
         connection.port,
         connection.username,
-        connection.auth_type,
+        auth,
         tags
     )
 }

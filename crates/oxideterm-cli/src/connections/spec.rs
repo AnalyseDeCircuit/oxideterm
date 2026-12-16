@@ -10,6 +10,7 @@ use oxideterm_connections::{
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
+use super::{LookupError, match_by_id_or_name};
 use crate::{
     args::{ConnectionAuthArg, ConnectionDirectArgs},
     error::{CliError, CliResult},
@@ -28,6 +29,8 @@ pub(super) struct ConnectionSpec {
     #[serde(default)]
     tags: Option<Vec<String>>,
     auth: Option<ConnectionAuthSpec>,
+    #[serde(default)]
+    clear_kerberos: bool,
     totp_credential: Option<String>,
     #[serde(default)]
     clear_totp_credential: bool,
@@ -41,6 +44,40 @@ pub(super) struct ConnectionSpec {
     pre_connect_command: Option<Option<String>>,
 }
 
+// Additional metadata is allowed, but options owned by another method must not be ignored.
+#[derive(Deserialize)]
+#[serde(try_from = "std::collections::BTreeMap<String, serde::de::IgnoredAny>")]
+struct AuthExtensions;
+
+impl TryFrom<std::collections::BTreeMap<String, serde::de::IgnoredAny>> for AuthExtensions {
+    type Error = &'static str;
+
+    fn try_from(
+        fields: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+    ) -> Result<Self, Self::Error> {
+        if fields.keys().any(|key| {
+            matches!(
+                key.as_str(),
+                "password"
+                    | "password_env"
+                    | "save_password"
+                    | "key_path"
+                    | "cert_path"
+                    | "passphrase"
+                    | "passphrase_env"
+                    | "credential"
+                    | "server_identity"
+                    | "delegate_credentials"
+                    | "fallback"
+                    | "empty_password"
+            )
+        }) {
+            return Err("authentication options must match the selected type");
+        }
+        Ok(Self)
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ConnectionAuthSpec {
@@ -48,24 +85,44 @@ enum ConnectionAuthSpec {
         password: Option<SecretString>,
         password_env: Option<String>,
         save_password: Option<bool>,
+        #[serde(flatten)]
+        _extensions: AuthExtensions,
     },
     Key {
         key_path: String,
         passphrase: Option<SecretString>,
         passphrase_env: Option<String>,
+        #[serde(flatten)]
+        _extensions: AuthExtensions,
     },
     Certificate {
         key_path: String,
         cert_path: String,
         passphrase: Option<SecretString>,
         passphrase_env: Option<String>,
+        #[serde(flatten)]
+        _extensions: AuthExtensions,
     },
-    Agent,
+    Agent {
+        #[serde(flatten)]
+        _extensions: AuthExtensions,
+    },
+    EmptyPassword {
+        #[serde(flatten)]
+        _extensions: AuthExtensions,
+    },
+    LoginCredential {
+        credential: String,
+        #[serde(flatten)]
+        _extensions: AuthExtensions,
+    },
     KerberosPreferred {
         server_identity: Option<String>,
         #[serde(default)]
         delegate_credentials: bool,
         fallback: Box<ConnectionAuthSpec>,
+        #[serde(flatten)]
+        _extensions: AuthExtensions,
     },
 }
 
@@ -73,25 +130,28 @@ enum ConnectionAuthSpec {
 #[serde(rename_all = "camelCase")]
 struct ConnectionProxyHopSpec {
     host: String,
-    #[serde(default = "default_connection_port")]
-    port: u16,
+    port: Option<u16>,
     username: String,
-    auth: ConnectionAuthSpec,
+    auth: Option<ConnectionAuthSpec>,
+    #[serde(default)]
+    clear_kerberos: bool,
     totp_credential: Option<String>,
     #[serde(default)]
-    agent_forwarding: bool,
-    #[serde(default)]
-    legacy_ssh_compatibility: bool,
+    clear_totp_credential: bool,
+    agent_forwarding: Option<bool>,
+    legacy_ssh_compatibility: Option<bool>,
 }
 
 pub(super) fn read_connection_spec(path: &str, json: bool) -> CliResult<ConnectionSpec> {
-    let contents = fs::read_to_string(path).map_err(|error| {
-        CliError::new(
-            "connection_spec_read_failed",
-            format!("failed to read connection spec {path}: {error}"),
-            json,
-        )
-    })?;
+    let contents = fs::read_to_string(path)
+        .map(Zeroizing::new)
+        .map_err(|error| {
+            CliError::new(
+                "connection_spec_read_failed",
+                format!("failed to read connection spec {path}: {error}"),
+                json,
+            )
+        })?;
     serde_json::from_str::<ConnectionSpec>(&contents).map_err(|error| {
         CliError::new(
             "connection_spec_parse_failed",
@@ -119,6 +179,7 @@ pub(super) fn connection_spec_from_direct_args(
         color: args.color.map(Some),
         tags: (!args.tags.is_empty()).then_some(args.tags),
         auth,
+        clear_kerberos: args.clear_kerberos,
         totp_credential: args.totp_credential,
         clear_totp_credential: args.clear_totp_credential,
         proxy_chain: None,
@@ -137,10 +198,15 @@ pub(super) fn connection_request_from_spec(
     store: &ConnectionStore,
     json: bool,
 ) -> CliResult<SaveConnectionRequest<oxideterm_connections::SshToolPreferences<bool>>> {
-    if spec.clear_totp_credential && spec.totp_credential.is_some() {
+    if spec.port == Some(0)
+        || spec
+            .proxy_chain
+            .as_ref()
+            .is_some_and(|hops| hops.iter().any(|hop| hop.port == Some(0)))
+    {
         return Err(CliError::new(
             "connection_spec_invalid",
-            "cannot select and clear a TOTP credential together",
+            "SSH target and proxy ports must be in the range 1..=65535",
             json,
         ));
     }
@@ -162,39 +228,42 @@ pub(super) fn connection_request_from_spec(
         "username",
         json,
     )?;
-    let auth = match spec.auth {
-        Some(auth) => saved_auth_from_connection_spec(
-            auth,
-            existing.map(|connection| &connection.auth),
-            json,
-        )?,
-        None => existing
-            .map(|connection| connection.auth.clone())
-            .unwrap_or(SavedAuth::Agent),
-    };
+    let auth = resolve_auth(
+        spec.auth,
+        spec.clear_kerberos,
+        existing.map(|connection| &connection.auth),
+        store,
+        json,
+    )?;
     let proxy_chain = match spec.proxy_chain {
         Some(proxy_chain) => proxy_chain
             .into_iter()
-            .map(|hop| saved_proxy_hop_from_spec(hop, store, json))
+            .enumerate()
+            .map(|(index, hop)| {
+                let previous = existing.and_then(|connection| connection.proxy_chain.get(index));
+                saved_proxy_hop_from_spec(hop, previous, store, json)
+            })
             .collect::<CliResult<Vec<_>>>()?,
         None => existing
             .map(|connection| connection.proxy_chain.clone())
             .unwrap_or_default(),
     };
+    store
+        .validate_ssh_login_route(&auth, &proxy_chain)
+        .map_err(|error| crate::error::runtime_error(error, json))?;
+    let same_endpoint = existing.filter(|connection| {
+        connection.host == host
+            && connection.username == username
+            && spec.port.is_none_or(|port| port == connection.port)
+    });
     Ok(SaveConnectionRequest {
-        totp_credential_id: if spec.clear_totp_credential {
-            None
-        } else if let Some(query) = spec.totp_credential {
-            Some(resolve_totp_credential(store, &query, json)?)
-        } else {
-            existing
-                .filter(|connection| {
-                    connection.host == host
-                        && connection.username == username
-                        && spec.port.is_none_or(|port| port == connection.port)
-                })
-                .and_then(|connection| connection.options.totp_credential_id.clone())
-        },
+        totp_credential_id: resolve_totp_credential(
+            store,
+            spec.totp_credential.as_deref(),
+            spec.clear_totp_credential,
+            same_endpoint.and_then(|connection| connection.options.totp_credential_id.as_deref()),
+            json,
+        )?,
         id: existing.map(|connection| connection.id.clone()),
         name,
         group: spec
@@ -303,46 +372,80 @@ fn required_or_existing(
     Ok(value)
 }
 
+fn resolve_auth(
+    spec: Option<ConnectionAuthSpec>,
+    clear_kerberos: bool,
+    previous: Option<&SavedAuth>,
+    store: &ConnectionStore,
+    json: bool,
+) -> CliResult<SavedAuth> {
+    let previous = if clear_kerberos {
+        if matches!(spec, Some(ConnectionAuthSpec::KerberosPreferred { .. })) {
+            return Err(CliError::new(
+                "connection_spec_invalid",
+                "cannot enable and clear Kerberos together",
+                json,
+            ));
+        }
+        previous.map(SavedAuth::conventional_fallback)
+    } else {
+        previous
+    };
+    match spec {
+        Some(auth) => saved_auth_from_connection_spec(auth, previous, store, json),
+        None => Ok(previous.cloned().unwrap_or(SavedAuth::Agent)),
+    }
+}
+
 fn saved_auth_from_connection_spec(
     spec: ConnectionAuthSpec,
     existing_auth: Option<&SavedAuth>,
+    store: &ConnectionStore,
     json: bool,
 ) -> CliResult<SavedAuth> {
-    Ok(match spec {
+    let existing = existing_auth.map(SavedAuth::conventional_fallback);
+    let auth = match spec {
         ConnectionAuthSpec::Password {
             password,
             password_env,
             save_password,
+            ..
         } => {
             let secret = secret_from_value_or_env(password, password_env, "password", json)?;
-            if secret.is_none() {
-                if let Some(existing @ SavedAuth::Password { .. }) = existing_auth {
-                    return Ok(existing.clone());
-                }
-            }
-            SavedAuth::Password {
-                empty_password: false,
-
-                keychain_id: None,
-                // Inline CLI secrets are wrapped immediately, then moved into the
-                // connection store/keychain path instead of being formatted for output.
-                plaintext_password: save_password
-                    .unwrap_or(secret.is_some())
-                    .then_some(secret)
-                    .flatten(),
+            match existing {
+                Some(
+                    old @ SavedAuth::Password {
+                        empty_password: false,
+                        ..
+                    },
+                ) if secret.is_none() => old.clone(),
+                _ => SavedAuth::Password {
+                    empty_password: false,
+                    keychain_id: None,
+                    plaintext_password: secret.filter(|_| save_password.unwrap_or(true)),
+                },
             }
         }
         ConnectionAuthSpec::Key {
             key_path,
             passphrase,
             passphrase_env,
+            ..
         } => {
+            let key_path = required_or_existing(Some(key_path), None, "key_path", json)?;
             let secret = secret_from_value_or_env(passphrase, passphrase_env, "passphrase", json)?;
-            SavedAuth::Key {
-                key_path,
-                has_passphrase: secret.is_some(),
-                passphrase_keychain_id: None,
-                plaintext_passphrase: secret,
+            match existing {
+                Some(old @ SavedAuth::Key { key_path: path, .. })
+                    if secret.is_none() && path == &key_path =>
+                {
+                    old.clone()
+                }
+                _ => SavedAuth::Key {
+                    key_path,
+                    has_passphrase: secret.is_some(),
+                    passphrase_keychain_id: None,
+                    plaintext_passphrase: secret,
+                },
             }
         }
         ConnectionAuthSpec::Certificate {
@@ -350,73 +453,170 @@ fn saved_auth_from_connection_spec(
             cert_path,
             passphrase,
             passphrase_env,
+            ..
         } => {
+            let key_path = required_or_existing(Some(key_path), None, "key_path", json)?;
+            let cert_path = required_or_existing(Some(cert_path), None, "cert_path", json)?;
             let secret = secret_from_value_or_env(passphrase, passphrase_env, "passphrase", json)?;
-            SavedAuth::Certificate {
-                key_path,
-                cert_path,
-                has_passphrase: secret.is_some(),
-                passphrase_keychain_id: None,
-                plaintext_passphrase: secret,
+            match existing {
+                Some(
+                    old @ SavedAuth::Certificate {
+                        key_path: key,
+                        cert_path: cert,
+                        ..
+                    },
+                ) if secret.is_none() && key == &key_path && cert == &cert_path => old.clone(),
+                _ => SavedAuth::Certificate {
+                    key_path,
+                    cert_path,
+                    has_passphrase: secret.is_some(),
+                    passphrase_keychain_id: None,
+                    plaintext_passphrase: secret,
+                },
             }
         }
-        ConnectionAuthSpec::Agent => SavedAuth::Agent,
+        ConnectionAuthSpec::Agent { .. } => SavedAuth::Agent,
+        ConnectionAuthSpec::EmptyPassword { .. } => SavedAuth::Password {
+            empty_password: true,
+            keychain_id: None,
+            plaintext_password: None,
+        },
+        ConnectionAuthSpec::LoginCredential { credential, .. } => SavedAuth::Shared {
+            credential_id: resolve_login_credential(store, &credential, json)?,
+        },
         ConnectionAuthSpec::KerberosPreferred {
             server_identity,
             delegate_credentials,
             fallback,
-        } => SavedAuth::with_kerberos_preferred(
-            saved_auth_from_connection_spec(*fallback, existing_auth, json)?,
-            server_identity.filter(|identity| !identity.trim().is_empty()),
-            delegate_credentials,
-        ),
+            ..
+        } => {
+            return Ok(SavedAuth::with_kerberos_preferred(
+                saved_auth_from_connection_spec(*fallback, existing, store, json)?,
+                server_identity.filter(|identity| !identity.trim().is_empty()),
+                delegate_credentials,
+            ));
+        }
+    };
+    // A direct method change replaces only the fallback of an existing Kerberos policy.
+    Ok(match existing_auth.and_then(SavedAuth::gssapi_options) {
+        Some((identity, delegate)) => {
+            SavedAuth::with_kerberos_preferred(auth, identity.map(str::to_owned), delegate)
+        }
+        None => auth,
     })
 }
 
-fn resolve_totp_credential(store: &ConnectionStore, query: &str, json: bool) -> CliResult<String> {
-    let credentials = store.totp_credentials();
-    if let Some(credential) = credentials.iter().find(|credential| credential.id == query) {
-        return Ok(credential.id.clone());
-    }
-    let mut matches = credentials
-        .iter()
-        .filter(|credential| credential.name.eq_ignore_ascii_case(query));
-    match (matches.next(), matches.next()) {
-        (Some(credential), None) => Ok(credential.id.clone()),
-        (Some(_), Some(_)) => Err(CliError::new(
-            "totp_credential_ambiguous",
-            "multiple TOTP credentials match this name; use a credential id",
+fn resolve_login_credential(store: &ConnectionStore, query: &str, json: bool) -> CliResult<String> {
+    match_by_id_or_name(store.ssh_login_credentials(), query, |c| (&c.id, &c.name))
+        .map(|credential| credential.id.clone())
+        .map_err(|error| match error {
+            LookupError::Ambiguous => CliError::new(
+                "login_credential_ambiguous",
+                "multiple SSH login credentials match this name. Use a credential ID",
+                json,
+            ),
+            LookupError::Missing => CliError::new(
+                "login_credential_not_found",
+                "SSH login credential was not found",
+                json,
+            ),
+        })
+}
+
+fn resolve_totp_credential(
+    store: &ConnectionStore,
+    query: Option<&str>,
+    clear: bool,
+    previous: Option<&str>,
+    json: bool,
+) -> CliResult<Option<String>> {
+    let Some(query) = query else {
+        return Ok(if clear {
+            None
+        } else {
+            previous.map(str::to_owned)
+        });
+    };
+    if clear {
+        return Err(CliError::new(
+            "connection_spec_invalid",
+            "cannot select and clear a TOTP credential together",
             json,
-        )),
-        _ => Err(CliError::new(
-            "totp_credential_not_found",
-            "TOTP credential was not found",
-            json,
-        )),
+        ));
     }
+    match_by_id_or_name(store.totp_credentials(), query, |c| (&c.id, &c.name))
+        .map(|credential| Some(credential.id.clone()))
+        .map_err(|error| match error {
+            LookupError::Ambiguous => CliError::new(
+                "totp_credential_ambiguous",
+                "multiple TOTP credentials match this name. Use a credential ID",
+                json,
+            ),
+            LookupError::Missing => CliError::new(
+                "totp_credential_not_found",
+                "TOTP credential was not found",
+                json,
+            ),
+        })
 }
 
 fn saved_proxy_hop_from_spec(
     spec: ConnectionProxyHopSpec,
+    previous: Option<&SavedProxyHop>,
     store: &ConnectionStore,
     json: bool,
 ) -> CliResult<SavedProxyHop> {
+    let host = required_or_existing(Some(spec.host), None, "proxy host", json)?;
+    let username = required_or_existing(Some(spec.username), None, "proxy username", json)?;
+    // Route position alone cannot authorize carrying credentials to another endpoint.
+    let previous = previous.filter(|hop| {
+        hop.host == host
+            && hop.username == username
+            && spec.port.is_none_or(|port| port == hop.port)
+    });
+    if spec.auth.is_none() && previous.is_none() {
+        return Err(CliError::new(
+            "connection_spec_invalid",
+            "a new or changed proxy endpoint requires auth",
+            json,
+        ));
+    }
+    let auth = resolve_auth(
+        spec.auth,
+        spec.clear_kerberos,
+        previous.map(|hop| &hop.auth),
+        store,
+        json,
+    )?;
     Ok(SavedProxyHop {
-        saved_connection_id: None,
-        totp_credential_id: spec
-            .totp_credential
-            .as_deref()
-            .map(|query| resolve_totp_credential(store, query, json))
-            .transpose()?,
-        host: spec.host,
-        port: spec.port,
-        username: spec.username,
-        auth: saved_auth_from_connection_spec(spec.auth, None, json)?,
-        agent_forwarding: spec.agent_forwarding,
-        identity_agent: None,
-        agent_forwarding_socket: None,
-        legacy_ssh_compatibility: spec.legacy_ssh_compatibility,
-        ssh_algorithms: oxideterm_connections::SshAlgorithmPreferences::default(),
+        saved_connection_id: previous
+            .filter(|hop| hop.auth == auth)
+            .and_then(|hop| hop.saved_connection_id.clone()),
+        totp_credential_id: resolve_totp_credential(
+            store,
+            spec.totp_credential.as_deref(),
+            spec.clear_totp_credential,
+            previous.and_then(|hop| hop.totp_credential_id.as_deref()),
+            json,
+        )?,
+        host,
+        port: spec
+            .port
+            .or_else(|| previous.map(|hop| hop.port))
+            .unwrap_or_else(default_connection_port),
+        username,
+        auth,
+        agent_forwarding: spec
+            .agent_forwarding
+            .unwrap_or_else(|| previous.is_some_and(|hop| hop.agent_forwarding)),
+        identity_agent: previous.and_then(|hop| hop.identity_agent.clone()),
+        agent_forwarding_socket: previous.and_then(|hop| hop.agent_forwarding_socket.clone()),
+        legacy_ssh_compatibility: spec
+            .legacy_ssh_compatibility
+            .unwrap_or_else(|| previous.is_some_and(|hop| hop.legacy_ssh_compatibility)),
+        ssh_algorithms: previous
+            .map(|hop| hop.ssh_algorithms.clone())
+            .unwrap_or_default(),
     })
 }
 
@@ -424,9 +624,49 @@ fn direct_auth_spec(
     args: &ConnectionDirectArgs,
     json: bool,
 ) -> CliResult<Option<ConnectionAuthSpec>> {
+    // Reject mismatched options before consuming stdin or reading a secret from the environment.
+    let conflict = if args.login_credential.is_some()
+        && args.auth != Some(ConnectionAuthArg::LoginCredential)
+    {
+        Some("--login-credential requires --auth login-credential")
+    } else if args.has_password_options() && args.auth != Some(ConnectionAuthArg::Password) {
+        Some("password options require --auth password")
+    } else if args.cert_path.is_some() && args.auth != Some(ConnectionAuthArg::Certificate) {
+        Some("--cert-path requires --auth certificate")
+    } else if args.has_key_options()
+        && !matches!(
+            args.auth,
+            Some(ConnectionAuthArg::Key | ConnectionAuthArg::Certificate)
+        )
+    {
+        Some("key and passphrase options require --auth key or --auth certificate")
+    } else {
+        None
+    };
+    if let Some(message) = conflict {
+        return Err(CliError::new(
+            "connection_direct_args_invalid",
+            message,
+            json,
+        ));
+    }
     Ok(match args.auth {
-        Some(ConnectionAuthArg::Agent) => Some(ConnectionAuthSpec::Agent),
+        Some(ConnectionAuthArg::Agent) => Some(ConnectionAuthSpec::Agent {
+            _extensions: AuthExtensions,
+        }),
+        Some(ConnectionAuthArg::EmptyPassword) => Some(ConnectionAuthSpec::EmptyPassword {
+            _extensions: AuthExtensions,
+        }),
+        Some(ConnectionAuthArg::LoginCredential) => Some(ConnectionAuthSpec::LoginCredential {
+            _extensions: AuthExtensions,
+            credential: required_direct_value(
+                args.login_credential.as_ref(),
+                "login-credential",
+                json,
+            )?,
+        }),
         Some(ConnectionAuthArg::Password) => Some(ConnectionAuthSpec::Password {
+            _extensions: AuthExtensions,
             password: read_direct_secret(
                 args.password_stdin,
                 args.password_env.as_deref(),
@@ -437,6 +677,7 @@ fn direct_auth_spec(
             save_password: args.save_password,
         }),
         Some(ConnectionAuthArg::Key) => Some(ConnectionAuthSpec::Key {
+            _extensions: AuthExtensions,
             key_path: required_direct_value(args.key_path.as_ref(), "key-path", json)?,
             passphrase: read_direct_secret(
                 args.passphrase_stdin,
@@ -447,6 +688,7 @@ fn direct_auth_spec(
             passphrase_env: None,
         }),
         Some(ConnectionAuthArg::Certificate) => Some(ConnectionAuthSpec::Certificate {
+            _extensions: AuthExtensions,
             key_path: required_direct_value(args.key_path.as_ref(), "key-path", json)?,
             cert_path: required_direct_value(args.cert_path.as_ref(), "cert-path", json)?,
             passphrase: read_direct_secret(
@@ -550,6 +792,14 @@ fn default_connection_port() -> u16 {
 }
 
 impl ConnectionDirectArgs {
+    fn has_password_options(&self) -> bool {
+        self.password_stdin || self.password_env.is_some() || self.save_password.is_some()
+    }
+
+    fn has_key_options(&self) -> bool {
+        self.key_path.is_some() || self.passphrase_stdin || self.passphrase_env.is_some()
+    }
+
     fn has_values(&self) -> bool {
         self.name.is_some()
             || self.host.is_some()
@@ -560,15 +810,13 @@ impl ConnectionDirectArgs {
             || self.color.is_some()
             || !self.tags.is_empty()
             || self.auth.is_some()
+            || self.clear_kerberos
+            || self.login_credential.is_some()
             || self.totp_credential.is_some()
             || self.clear_totp_credential
-            || self.password_stdin
-            || self.password_env.is_some()
-            || self.save_password.is_some()
-            || self.key_path.is_some()
+            || self.has_password_options()
+            || self.has_key_options()
             || self.cert_path.is_some()
-            || self.passphrase_stdin
-            || self.passphrase_env.is_some()
             || self.agent_forwarding.is_some()
             || self.legacy_ssh_compatibility.is_some()
             || self.post_connect_command.is_some()

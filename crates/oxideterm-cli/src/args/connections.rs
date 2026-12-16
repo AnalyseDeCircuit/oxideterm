@@ -21,7 +21,7 @@ pub struct ConnectionsCommand {
 pub enum ConnectionsAction {
     #[command(about = "List saved connections")]
     List(JsonArgs),
-    #[command(about = "Show one saved connection by id, name, host, or group")]
+    #[command(about = "Show one saved connection by ID or unique name")]
     Show(ConnectionShowArgs),
     #[command(about = "Open a saved SSH connection in the native application")]
     Open(ConnectionOpenArgs),
@@ -56,7 +56,7 @@ pub enum ConnectionsAction {
 
 #[derive(Debug, Args)]
 pub struct ConnectionShowArgs {
-    #[arg(help = "Connection query: id, name, host, or group")]
+    #[arg(help = "Saved connection ID or unique name")]
     pub query: String,
     #[arg(long, help = "Print machine-readable JSON output")]
     pub json: bool,
@@ -94,7 +94,7 @@ pub struct ConnectionCreateArgs {
 
 #[derive(Debug, Args)]
 pub struct ConnectionEditArgs {
-    #[arg(help = "Connection query: id, name, host, or group")]
+    #[arg(help = "Saved connection ID or unique name")]
     pub query: String,
     #[arg(
         long = "spec",
@@ -129,8 +129,23 @@ pub struct ConnectionDirectArgs {
     pub color: Option<String>,
     #[arg(long = "tag", help = "Connection tag; repeat to set multiple tags")]
     pub tags: Vec<String>,
-    #[arg(long, value_enum, help = "Authentication type")]
+    #[arg(
+        long,
+        value_enum,
+        help = "Choose authentication (default: agent on create, unchanged on edit). With Kerberos, changes the fallback unless --clear-kerberos is set"
+    )]
     pub auth: Option<ConnectionAuthArg>,
+    #[arg(
+        long,
+        help = "Stop preferring Kerberos and use the selected or existing fallback directly"
+    )]
+    pub clear_kerberos: bool,
+    #[arg(
+        long,
+        value_name = "ID_OR_NAME",
+        help = "Shared SSH login credential ID or name for --auth login-credential"
+    )]
+    pub login_credential: Option<String>,
     #[arg(
         long,
         value_name = "ID_OR_NAME",
@@ -192,6 +207,8 @@ pub enum ConnectionAuthArg {
     Password,
     Key,
     Certificate,
+    EmptyPassword,
+    LoginCredential,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
@@ -265,7 +282,7 @@ pub struct ConnectionBatchCreateArgs {
 
 #[derive(Debug, Args)]
 pub struct ConnectionDeleteArgs {
-    #[arg(help = "Connection query: id, name, host, or group")]
+    #[arg(help = "Saved connection ID or unique name")]
     pub query: String,
     #[command(flatten)]
     pub write: WriteArgs,
@@ -273,7 +290,7 @@ pub struct ConnectionDeleteArgs {
 
 #[derive(Debug, Args)]
 pub struct ConnectionRenameArgs {
-    #[arg(help = "Connection query: id, name, host, or group")]
+    #[arg(help = "Saved connection ID or unique name")]
     pub query: String,
     #[arg(help = "New connection name")]
     pub name: String,

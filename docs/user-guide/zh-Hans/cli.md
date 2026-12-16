@@ -82,6 +82,7 @@ oxideterm connections list
 oxideterm connections search prod --json
 oxideterm connections open prod
 oxideterm connections create --name prod --host example.internal --user deploy --port 22 --dry-run
+oxideterm connections edit prod --auth login-credential --login-credential "Team SSH" --dry-run
 oxideterm connections edit prod --totp-credential "Shared MFA" --dry-run
 oxideterm connections edit prod --clear-totp-credential --dry-run
 oxideterm connections rename prod production --yes
@@ -89,9 +90,15 @@ oxideterm connections validate --strict
 oxideterm connections export --format raw-safe --json
 ```
 
-`connections open` 接受已保存 SSH 连接的完整名称（不区分大小写）或准确 ID。重名时使用 ID。桌面应用会按配置中保存的凭据和连接选项打开连接。
+连接和凭据优先按准确 ID 匹配，再按完整名称匹配（忽略 ASCII 大小写）。重名时用 ID。`connections open` 在桌面应用中按已保存的配置打开连接。
 
-`connections create` 和 `connections edit` 支持通过 `--totp-credential` 指定已有验证码凭据的名称或 ID。名称匹配不区分大小写；遇到重名时使用 ID。JSON 规格使用 `totpCredential`，`proxyChain` 中的跳板也可指定；使用 `clearTotpCredential: true` 可移除目标连接的关联。验证码密钥仍保存在受保护的存储中。
+省略 `--auth` 时，`create` 默认使用 `agent`，`edit` 保留原认证，即使更改主机、端口或用户名也会保留共享凭据绑定。切换到 `--auth agent` 等其他方式即可解绑。空密码登录用 `--auth empty-password`。
+
+已启用 Kerberos 优先认证时，`--auth` 只更换备用方式。单独使用 `--clear-kerberos` 可直接使用原备用方式，配合 `--auth agent` 则改为只用 Agent。JSON 中可为主机或单个跳板设置 `"clearKerberos": true`。主机和跳板端口均须为 1–65535。
+
+JSON 中的主机和跳板可用 `"auth": {"type": "login_credential", "credential": "Team SSH"}` 绑定共享凭据，或用 `"auth": {"type": "empty_password"}` 指定空密码。修改 `proxyChain` 时列出全部跳板，新增或更换端点时须指定 `auth`。
+
+`--totp-credential` 可独立指定已有验证码凭据。JSON 中的主机和跳板用 `totpCredential` 绑定，用 `clearTotpCredential: true` 解绑。验证码密钥仍保存在受保护的存储中。
 
 密码或密钥口令输入优先使用 `--password-stdin`、`--password-env`、`--passphrase-stdin` 或 `--passphrase-env`。不要把凭据值直接写进 shell 参数。
 
