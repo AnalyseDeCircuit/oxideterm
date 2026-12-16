@@ -49,7 +49,7 @@ pub(crate) fn menu_surface_chrome(tokens: &ThemeTokens) -> Div {
         .border_color(elevation.border)
         .font_family(crate::tauri_ui_font_family(tokens.metrics.font_family))
         .text_color(rgb(tokens.ui.text));
-    theme_overlay_surface_shadow(crate::surface::refractive_panel(tokens, surface), tokens)
+    theme_overlay_surface_shadow(surface, tokens)
 }
 
 pub(crate) fn menu_item_hover_bg(tokens: &ThemeTokens, danger: bool) -> Rgba {

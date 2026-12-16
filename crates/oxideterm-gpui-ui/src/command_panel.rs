@@ -76,7 +76,6 @@ pub fn command_panel(tokens: &ThemeTokens, options: CommandPanelOptions) -> Div 
             .padding(options.padding)
             .has_background_image(options.has_background_image),
     )
-    .map(|panel| crate::surface::refractive_panel(tokens, panel))
     .overflow_hidden()
     .flex()
     .flex_col()

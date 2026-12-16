@@ -792,7 +792,6 @@ pub(crate) enum BackgroundTag {
     PatternSlash = 2,
     Checkerboard = 3,
     ProceduralNoise = 4,
-    RefractiveGlass = 5,
 }
 
 /// A color space for color interpolation.
@@ -852,7 +851,6 @@ impl std::fmt::Debug for Background {
                 self.solid, self.gradient_angle_or_pattern_height
             ),
             BackgroundTag::ProceduralNoise => write!(f, "ProceduralNoise({:?})", self.kind()),
-            BackgroundTag::RefractiveGlass => write!(f, "RefractiveGlass({:?})", self.kind()),
         }
     }
 }
@@ -925,24 +923,6 @@ pub fn procedural_noise(
     }
 }
 
-/// A small lens over a local color field. Both shape parameters are relative to the
-/// shorter side, so DPI changes do not require a new texture or a separate blur pass.
-pub fn refractive_glass(
-    surface: impl Into<Hsla>,
-    tint: impl Into<Hsla>,
-    roundness: f32,
-    band_height: f32,
-) -> Background {
-    Background {
-        tag: BackgroundTag::RefractiveGlass,
-        colors: [
-            linear_color_stop(surface, roundness.clamp(0.0, 1.0)),
-            linear_color_stop(tint, band_height.clamp(0.0, 1.0)),
-        ],
-        ..Default::default()
-    }
-}
-
 /// Creates a solid background color.
 pub fn solid_background(color: impl Into<Hsla>) -> Background {
     let color: Hsla = color.into();
@@ -1009,15 +989,6 @@ impl LinearColorStop {
 /// What a [`Background`] paints, decoded from its packed representation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BackgroundKind {
-    /// A tinted lens with a locally refracted horizontal band.
-    RefractiveGlass {
-        /// Surface and band colors.
-        colors: [Hsla; 2],
-        /// Corner radius relative to half the shorter side.
-        roundness: f32,
-        /// Band height relative to the shorter side; zero disables the band.
-        band_height: f32,
-    },
     /// A two-color grain field with a moving highlight.
     ProceduralNoise {
         /// The two field colors.
@@ -1068,7 +1039,6 @@ impl Background {
             BackgroundTag::PatternSlash => 2,
             BackgroundTag::Checkerboard => 3,
             BackgroundTag::ProceduralNoise => 4,
-            BackgroundTag::RefractiveGlass => 5,
         };
         let color_space = match self.color_space {
             ColorSpace::Srgb => 0,
@@ -1115,11 +1085,6 @@ impl Background {
                 color: self.solid.into(),
                 size: self.gradient_angle_or_pattern_height,
             },
-            BackgroundTag::RefractiveGlass => BackgroundKind::RefractiveGlass {
-                colors: [self.colors[0].color.into(), self.colors[1].color.into()],
-                roundness: self.colors[0].percentage,
-                band_height: self.colors[1].percentage,
-            },
             BackgroundTag::ProceduralNoise => BackgroundKind::ProceduralNoise {
                 colors: [self.colors[0].color.into(), self.colors[1].color.into()],
                 grain_size: self.gradient_angle_or_pattern_height,
@@ -1159,9 +1124,9 @@ impl Background {
     pub fn is_transparent(&self) -> bool {
         match self.tag {
             BackgroundTag::Solid => self.solid.a == 0.,
-            BackgroundTag::LinearGradient
-            | BackgroundTag::ProceduralNoise
-            | BackgroundTag::RefractiveGlass => self.colors.iter().all(|c| c.color.a == 0.),
+            BackgroundTag::LinearGradient | BackgroundTag::ProceduralNoise => {
+                self.colors.iter().all(|c| c.color.a == 0.)
+            }
             BackgroundTag::PatternSlash => self.solid.a == 0.,
             BackgroundTag::Checkerboard => self.solid.a == 0.,
         }

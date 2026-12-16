@@ -266,17 +266,13 @@ pub fn settings_appearance_theme_preview(
     let tab = |id: &'static str, label: String, target: ThemePreviewPage| {
         let on_select = on_select.clone();
         oxideterm_gpui_ui::tabs::tabs_trigger(tokens, label, page == target)
-            .when(
-                window_background
-                    && (page != target || !oxideterm_gpui_ui::modal::refractive_glass_enabled()),
-                |tab| {
-                    tab.bg(if page == target {
-                        rgba((ui.bg << 8) | SETTINGS_BG_ACTIVE_SURFACE_ALPHA)
-                    } else {
-                        rgba(0x00000000)
-                    })
-                },
-            )
+            .when(window_background, |tab| {
+                tab.bg(if page == target {
+                    rgba((ui.bg << 8) | SETTINGS_BG_ACTIVE_SURFACE_ALPHA)
+                } else {
+                    rgba(0x00000000)
+                })
+            })
             .id(id)
             .debug_selector(move || id.into())
             .min_w_0()

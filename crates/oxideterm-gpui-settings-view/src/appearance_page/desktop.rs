@@ -207,13 +207,6 @@ impl AppearancePage<'_> {
                     ),
                 ));
             }
-            rows.push(self.bool_row(
-                "settings_view.appearance.refractive_glass",
-                "settings_view.appearance.refractive_glass_hint",
-                settings.appearance.refractive_glass,
-                |settings, enabled| settings.appearance.refractive_glass = enabled,
-                cx,
-            ));
         }
         let mut rows = self.separated_settings_rows(rows);
         rows.push(self.appearance_vibrancy_status());

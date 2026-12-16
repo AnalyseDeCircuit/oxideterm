@@ -1066,8 +1066,6 @@
       "display_protocol_x11": "X11",
       "in_app_frosted_glass": "Kính mờ trong giao diện",
       "in_app_frosted_glass_hint": "Áp dụng hiệu ứng kính mờ cho thanh bên, thanh tiêu đề, nền cài đặt, hộp thoại và lớp nổi khi cấu hình hiển thị cho phép.",
-      "refractive_glass": "Kính khúc xạ (thử nghiệm)",
-      "refractive_glass_hint": "Thêm hiệu ứng khúc xạ cho thẻ đang hoạt động, các nút điều khiển, thanh lệnh, menu và viền hộp thoại. Cường độ làm mờ phải trên 0% và độ mờ đục phải dưới 100%.",
       "in_app_frosted_glass_opacity": "Độ mờ đục của kính mờ",
       "in_app_frosted_glass_opacity_hint": "Điều chỉnh độ mờ đục của bảng và hộp thoại. Ở mức 100%, nền bị che hoàn toàn.",
       "in_app_frosted_glass_blur_strength": "Cường độ làm mờ",

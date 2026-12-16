@@ -1066,8 +1066,6 @@
       "display_protocol_x11": "X11",
       "in_app_frosted_glass": "Milchglas in der Oberfläche",
       "in_app_frosted_glass_hint": "Wendet Milchglas-Weichzeichnung auf Seitenleisten, Titelleiste, Einstellungsfläche, Dialoge und Popovers an, sofern das Renderprofil dies erlaubt.",
-      "refractive_glass": "Lichtbrechendes Glas (experimentell)",
-      "refractive_glass_hint": "Lichtbrechung für den aktiven Tab, Bedienelemente, Befehlsleisten, Menüs und Dialogränder. Erfordert eine Weichzeichnung über 0 % und eine Deckkraft unter 100 %.",
       "in_app_frosted_glass_opacity": "Deckkraft des Milchglases",
       "in_app_frosted_glass_opacity_hint": "Legt die Deckkraft von Flächen und Dialogen fest. Bei 100 % ist der Hintergrund verdeckt.",
       "in_app_frosted_glass_blur_strength": "Milchglas-Weichzeichnung",

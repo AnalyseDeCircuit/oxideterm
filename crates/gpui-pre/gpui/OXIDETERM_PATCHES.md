@@ -278,45 +278,6 @@ requested fonts; it must not reconstruct a face for already-shaped glyphs.
 The `windows_text_` regression checks retained face identity using
 DirectWrite alone, without requiring a GPU or optional language font packs.
 
-### Rectangular refraction in an existing frosted backdrop
-
-`Window::paint_glass_backdrop` emits a blur plus a device-snapped `ScaledFilter::GlassLens`
-for the desktop workspace's selected tab only. Use the full tab rectangle, with independent
-horizontal and vertical bevels that meet at square corners. The bar supplies the base tint;
-the tab paints a translucent theme accent below its original top rule, icons and text.
-Clipped or oversized tabs keep the normal selection fill. The setting is
-opt-in and cannot turn on the window's blur path by itself.
-
-Metal, D3D11 and WGPU reuse the downsample pipeline for a 1:1 crop from the current
-scene **after** vertical blur consumes pong and **before** compositing back into the scene.
-Limit the draw to the crop, preserve the rest of pong and clamp the refracted sample to
-texel centers inside the crop. Ping retains the frosted image. The second texture binding
-is shared with terminal bloom, which runs only in the separate content-filter path.
-Keep the two trailing float4 uniforms aligned across Rust, MSL, HLSL and WGSL.
-No additional render target, blur chain or animation clock is needed.
-
-### Refractive Glass on small controls
-
-`gpui::refractive_glass` is a quad fill for segmented selections and slider/switch thumbs.
-Unlike the tab backdrop, it refracts a local color field and optional track band, not a
-framebuffer snapshot. Keep `BackgroundTag::RefractiveGlass` (5) in sync with Metal, HLSL
-and WGSL. The two existing color-stop percentages encode the normalized corner radius
-and band height. The quad still owns clipping, borders, opacity and motion. Do not add
-a backdrop filter per control: settings pages may show many of them simultaneously.
-
-### Refractive edges on frosted panels
-
-`Filter::RefractiveBlur` replaces a single backdrop blur and its solid foreground tint on
-opted-in command surfaces, floating menus and dialogs. Metal, D3D11 and WGPU bend the existing
-half-resolution sample inward along the clipped outline. The composite owns the tint;
-never draw a second fill over it or sample sharp terminal text through the edge.
-Dialogs own this effect at the outer shell, not in the scrim or individually on the
-header, body and footer. Opaque editors and forms set the composite tint to full alpha
-instead of covering the rim with a second background.
-The panel has no lens crop. Edge width and RGB accent occupy two former padding words
-after `corner_shape` in the 144-byte blur uniform. Keep the Rust and shader field order
-and the WGPU layout audit aligned.
-
 ### Windows DirectX blur state restoration
 
 `crates/gpui-pre/gpui_d3d11/src/directx_renderer.rs` restores the scene batch constant buffer

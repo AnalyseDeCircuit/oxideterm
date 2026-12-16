@@ -356,7 +356,6 @@ impl WorkspaceApp {
             appearance.in_app_frosted_glass,
             appearance.in_app_frosted_glass_opacity as f32,
             appearance.in_app_frosted_glass_blur_strength as f32,
-            appearance.refractive_glass,
         );
         oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
         if self.needs_active_pane_focus

@@ -5875,64 +5875,13 @@ impl Window {
         if filters.is_empty() {
             return;
         }
-        self.paint_scaled_backdrop_filter(bounds, corner_radii, filters);
-    }
 
-    /// Paint one frosted surface with a refractive inset. The composite owns the tint so
-    /// the inset sees the original scene, not a previously tinted or blurred parent.
-    /// Returns false without painting if the inset cannot use the existing scratch area.
-    pub fn paint_glass_backdrop(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        radius: Pixels,
-        inset: Bounds<Pixels>,
-        tint: crate::Rgba,
-    ) -> bool {
-        self.invalidator.debug_assert_paint();
-        let scale = self.scale_factor();
-        let viewport = self.viewport_size().scale(scale);
-        let crop = self.snap_bounds(
-            inset
-                .intersect(&bounds)
-                .intersect(&self.content_mask().bounds),
-        );
-        let lens = crate::BackdropLens {
-            rect: [
-                crop.left().0,
-                crop.top().0,
-                crop.size.width.0,
-                crop.size.height.0,
-            ],
-            tint: u32::from(tint).to_be_bytes(),
-        };
-        if radius <= Pixels::ZERO
-            || !lens.fits(viewport.width.0 as u32 / 2, viewport.height.0 as u32 / 2)
-        {
-            return false;
-        }
-        self.paint_scaled_backdrop_filter(
-            bounds,
-            Corners::default(),
-            smallvec::smallvec![
-                ScaledFilter::Blur(radius.scale(scale)),
-                ScaledFilter::GlassLens(lens)
-            ],
-        );
-        true
-    }
-
-    fn paint_scaled_backdrop_filter(
-        &mut self,
-        bounds: Bounds<Pixels>,
-        corner_radii: Corners<Pixels>,
-        filters: SmallVec<[ScaledFilter; 4]>,
-    ) {
         self.next_frame.scene.insert_primitive(BackdropFilter {
             order: 0,
             corner_shape: self.corner_shape.for_bounds(bounds, corner_radii),
             bounds: self.snap_bounds(bounds),
             content_mask: self.snapped_content_mask(),
-            corner_radii: corner_radii.scale(self.scale_factor()),
+            corner_radii: corner_radii.scale(scale_factor),
             filters,
             opacity: self.element_opacity(),
         });

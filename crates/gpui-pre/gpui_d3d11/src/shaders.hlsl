@@ -373,7 +373,7 @@ PreparedBackground prepare_background(Background background) {
     output.tag = background.tag;
     output.color1 = float4(0.0, 0.0, 0.0, 0.0);
 
-    if (background.tag == 1 || background.tag == 4 || background.tag == 5) {
+    if (background.tag == 1 || background.tag == 4) {
         output.color0 = hsla_to_rgba(background.colors[0].color);
         output.color1 = hsla_to_rgba(background.colors[1].color);
         // Interpolating in Oklab means converting the endpoints once rather
@@ -485,33 +485,6 @@ float4 background_color(PreparedBackground prepared, Background background, Boun
             float x_index = floor(relative_position.x / cell_size);
             float y_index = floor(relative_position.y / cell_size);
             color.a *= saturate((x_index + y_index) % 2.0);
-            break;
-        }
-        case 5: {
-            // The quad already clips the silhouette. Trace the local track rather than
-            // interrupting the render pass to read the framebuffer for every small lens.
-            float unit = max(0.5, 0.5 * min(bounds.size.x, bounds.size.y));
-            float2 extent = bounds.size * (0.5 / unit);
-            float2 p = (position - bounds.origin) / unit - extent;
-            float r = background.colors[0].percentage;
-            float band = background.colors[1].percentage;
-            float2 q = abs(p) - extent + float2(r, r);
-            float2 arc = max(q, float2(0.0, 0.0));
-            float depth = r - length(arc) - min(max(q.x, q.y), 0.0);
-            float2 slope = arc + max(abs(p) - extent + float2(0.36, 0.36), float2(0.0, 0.0));
-            float2 n = sign(p) * slope / max(length(slope), 0.001);
-            float rim = 1.0 - smoothstep(0.0, 0.36, depth);
-            float ray_y = p.y - n.y * (0.22 * rim);
-            float rail = saturate((band - abs(ray_y)) * unit + 0.5) * step(0.001, band);
-            float tint = 0.14 + 0.19 * rim + 0.24 * rail;
-            float4 pigment = lerp(prepared.color0, prepared.color1, tint);
-            float4 base = background.color_space == 1 ? oklab_to_srgb(pigment) : pigment;
-            float facing = dot(n, float2(-0.48, -0.877));
-            float ridge = 1.0 - smoothstep(0.0, max(0.12, 1.35 / unit), depth);
-            float sheen = 0.045 * (1.0 - ray_y) + ridge * (0.14 + 0.48 * max(facing, 0.0));
-            float shade = 1.0 - (0.16 + 0.12 * max(-facing, 0.0)) * rim * (1.0 - ridge);
-            float3 lit = lerp(base.rgb * shade, float3(1.0, 1.0, 1.0), saturate(sheen));
-            color = float4(lit, base.a);
             break;
         }
         case 4: {
@@ -1657,15 +1630,11 @@ cbuffer BlurParams: register(b1) {
     // very large radii without truncating the gaussian.
     float blur_tap_step;
     uint blur_corner_shape;
-    float blur_panel_edge;
-    uint blur_panel_accent;
-    uint blur_corner_shape_padding;
+    uint3 blur_corner_shape_padding;
     float blur_bloom_intensity;
     float blur_crt_curvature;
     float blur_crt_scanlines;
     float blur_crt_collapse;
-    float4 blur_lens_rect;
-    float4 blur_lens_tint;
 };
 
 Texture2D t_blur_bloom : register(t1);
@@ -1688,9 +1657,6 @@ BlurVertexOutput blur_downsample_vertex(uint vertex_id: SV_VertexID) {
 }
 
 float4 blur_downsample_fragment(BlurVertexOutput input): SV_Target {
-    if (blur_lens_rect.z > 0.0) {
-        return t_sprite.Load(int3(int2(blur_lens_rect.xy + input.position.xy), 0));
-    }
     if (blur_downsample > 0.5) {
         // Snapped 2:1 box downsample. Half-res texel `px` samples source at full-res coordinate
         // 2*px + 1 (the boundary between source texels 2*px and 2*px+1), so one bilinear tap
@@ -1846,71 +1812,8 @@ float4 blur_composite_fragment(BlurCompositeFragmentInput input): SV_Target {
     t_sprite.GetDimensions(hw, hh);
     // Clip-only groups retain full resolution; blurred groups use the fixed 2:1 grid.
     float source_scale = blur_downsample > 0.5 ? 2.0 : 1.0;
-    // Refract the existing frosted sample only at the panel rim. No sharp scene read.
-    float2 sample_pos = input.position.xy;
-    float rim_weight = 0.0;
-    float reflection = 0.0;
-    float edge_width = blur_panel_edge;
-    if (edge_width > 0.0 && distance > -edge_width) {
-        float2 dims = blur_bounds.size;
-        float2 p = input.position.xy - blur_bounds.origin - dims * 0.5;
-        float2 gaps = dims * 0.5 - abs(p);
-        float reach = min(gaps.x, gaps.y) + edge_width;
-        float2 v = max(float2(0.0, 0.0), float2(reach, reach) - gaps);
-        float2 normal = sign(p) * v / max(length(v), 0.001);
-        float depth = saturate(-distance / edge_width);
-        rim_weight = 1.0 - smoothstep(0.0, 1.0, depth);
-        sample_pos -= normal * min(edge_width * 0.52, min(dims.x, dims.y) * 0.25) * rim_weight;
-        float light = dot(normal, float2(-0.48, -0.877));
-        float ridge = 1.0 - smoothstep(0.0, 0.36, depth);
-        reflection = ridge * (0.11 + 0.31 * max(light, 0.0) + 0.12 * max(-light, 0.0));
-    }
-    float2 uv = sample_pos / (source_scale * float2(hw, hh));
+    float2 uv = input.position.xy / (source_scale * float2(hw, hh));
     float4 blurred = t_sprite.SampleLevel(s_sprite, uv, 0.0);
-    if (edge_width > 0.0) {
-        float4 panel = lerp(blurred, float4(blur_lens_tint.rgb, 1.0), blur_lens_tint.a * (1.0 - 0.36 * rim_weight));
-        if (rim_weight > 0.0) {
-            uint packed_rgb = blur_panel_accent;
-            float3 accent = float3(float((packed_rgb >> 16u) & 255u), float((packed_rgb >> 8u) & 255u), float(packed_rgb & 255u)) / 255.0;
-            float3 shaded = lerp(panel.rgb * 0.86, accent * panel.a, 0.30);
-            float3 lit = lerp(panel.rgb, shaded, rim_weight);
-            panel = float4(lerp(lit, float3(1.0, 1.0, 1.0) * panel.a, reflection), panel.a);
-        }
-        return panel * (coverage * blur_opacity);
-    }
-    // The tint belongs to the parent, not a second layer over the refracted rim.
-    if (blur_lens_rect.z > 0.0) {
-        float4 frost = lerp(blurred, float4(blur_lens_tint.rgb, 1.0), blur_lens_tint.a);
-        float2 pos = input.position.xy - blur_lens_rect.xy;
-        if (all(pos >= float2(0.0, 0.0)) && all(pos < blur_lens_rect.zw)) {
-            float2 centered = pos - blur_lens_rect.zw * 0.5;
-            float span = min(blur_lens_rect.z, blur_lens_rect.w);
-            // Bend each axis independently so the bevels meet without rounding the silhouette.
-            float2 edge = min(pos, blur_lens_rect.zw - pos);
-            float depth = min(edge.x, edge.y);
-            float2 slope = smoothstep(float2(0.0, 0.0), float2(1.0, 1.0), edge / (0.18 * span));
-            float2 bevel = float2(1.0, 1.0) - slope;
-            float rim = max(bevel.x, bevel.y);
-            float2 bend = sign(centered) * bevel;
-
-            // Bend inward and constrain both bilinear taps to this crop: the rest of pong is stale.
-            float2 guard = float2(0.5, 0.5);
-            float2 ray = clamp(pos - bend * (span * 0.075), guard, blur_lens_rect.zw - guard);
-            float4 clear_sample = t_blur_bloom.SampleLevel(s_sprite, ray / float2(hw, hh), 0.0);
-            float4 body = lerp(blurred, clear_sample, 0.08 + 0.82 * rim);
-            float4 glass = lerp(body, float4(blur_lens_tint.rgb, 1.0), blur_lens_tint.a * (0.86 - 0.66 * rim));
-
-            // A narrow key light and weaker opposite reflection sit above a dark inner bevel.
-            float facing = clamp(dot(bend, float2(-0.53, -0.848)), -1.0, 1.0);
-            float ridge = 1.0 - smoothstep(0.0, max(1.4, span * 0.065), depth);
-            float glint = ridge * (0.12 + 0.44 * max(facing, 0.0) + 0.20 * max(-facing, 0.0));
-            float sheen = 0.055 - 0.065 * centered.y / span;
-            float shade = 1.0 - 0.18 * rim * (1.0 - ridge);
-            float3 lit = lerp(glass.rgb * shade, float3(1.0, 1.0, 1.0) * glass.a, sheen + glint);
-            frost = float4(lit, glass.a);
-        }
-        blurred = frost;
-    }
     // The blurred sample is premultiplied (blurring against the transparent surround scales rgb
     // with the fading alpha), so output premultiplied and use a premultiplied-blend state. A
     // backdrop's scene is opaque (so this replaces); a content-filter group is transparent outside

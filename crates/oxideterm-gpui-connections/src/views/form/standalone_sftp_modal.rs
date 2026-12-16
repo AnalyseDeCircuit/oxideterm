@@ -368,9 +368,10 @@ impl ConnectionFormView {
                 &self.tokens,
                 "new-connection-form-enter",
                 oxideterm_gpui_ui::theme_overlay_surface_shadow(
-                    opaque_dialog_content(&self.tokens, theme.bg_elevated),
+                    modal_container(&self.tokens),
                     &self.tokens,
                 )
+                .bg(rgb(theme.bg_elevated))
                 .overflow_hidden()
                 .w(px(modal_width))
                 .h(px(studio_height))
@@ -494,7 +495,7 @@ impl ConnectionFormView {
                         .h_auto()
                         .min_h(px(self.tokens.metrics.modal_footer_height))
                         .flex_wrap()
-                        .bg(dialog_chrome_background(theme.bg_panel))
+                        .bg(rgb(theme.bg_panel))
                         .px(px(studio_layout.content_padding_x))
                         .py(px(13.0))
                         .when(show_test, |footer| footer.justify_between())

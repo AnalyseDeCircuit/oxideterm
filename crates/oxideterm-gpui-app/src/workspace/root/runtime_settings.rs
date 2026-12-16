@@ -153,7 +153,6 @@ impl WorkspaceApp {
             settings.appearance.in_app_frosted_glass,
             settings.appearance.in_app_frosted_glass_opacity as f32,
             settings.appearance.in_app_frosted_glass_blur_strength as f32,
-            settings.appearance.refractive_glass,
         );
         self.sftp_transfer_manager
             .apply_settings(sftp_runtime_settings_from_settings(&settings));

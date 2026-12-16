@@ -8,7 +8,7 @@ use oxideterm_gpui_ui::{
     TextInputView,
     button::ButtonVariant,
     form_field,
-    modal::{dialog_chrome_background, opaque_dialog_content, rounded_shell_child_radius},
+    modal::{modal_container, rounded_shell_child_radius},
 };
 use zeroize::Zeroizing;
 
@@ -414,7 +414,8 @@ impl DialogRenderer<'_, KeyboardAction> {
             .child(oxideterm_gpui_ui::motion::form_transition(
                 self.tokens,
                 "keyboard-interactive-dialog-transition",
-                opaque_dialog_content(self.tokens, theme.bg_elevated)
+                modal_container(self.tokens)
+                    .bg(rgb(theme.bg_elevated))
                     .w(px(self.tokens.metrics.modal_width))
                     .rounded(px(self.tokens.radii.md))
                     .overflow_hidden()
@@ -427,7 +428,7 @@ impl DialogRenderer<'_, KeyboardAction> {
                         div()
                             .px(px(self.tokens.metrics.modal_header_padding_x))
                             .py(px(self.tokens.metrics.modal_header_padding_y))
-                            .bg(dialog_chrome_background(theme.bg_panel))
+                            .bg(rgb(theme.bg_panel))
                             // Browser DialogContent clips the painted header
                             // into the shell radius; keep native KBI prompts
                             // from exposing square top-corner pixels.
@@ -503,7 +504,7 @@ impl DialogRenderer<'_, KeyboardAction> {
                             .gap_2()
                             .border_t_1()
                             .border_color(rgb(theme.border))
-                            .bg(dialog_chrome_background(theme.bg_panel))
+                            .bg(rgb(theme.bg_panel))
                             // Footer chrome is flush with the dialog bottom,
                             // so it owns the inner bottom corners too.
                             .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.md)))

@@ -60,11 +60,8 @@ use oxideterm_gpui_ui::{
         ToolbarButtonOptions,
     },
     checkbox, form_field,
-    modal::{
-        dialog_chrome_background, dismissible_dialog_backdrop, opaque_dialog_content,
-        popover_backdrop,
-    },
-    modal_footer, segmented_tab,
+    modal::{dismissible_dialog_backdrop, popover_backdrop},
+    modal_container, modal_footer, segmented_tab,
     select::{
         SelectAnchorId, select_option, select_option_action, select_overlay_popup_with_max_height,
     },
