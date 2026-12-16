@@ -517,22 +517,7 @@ fn scan_windows_shells_fast() -> Vec<ShellInfo> {
         shells.push(ShellInfo::new("nu", "Nushell", path));
     }
 
-    for path in [
-        PathBuf::from(&program_files).join(r"Git\bin\bash.exe"),
-        PathBuf::from(&program_files_x86).join(r"Git\bin\bash.exe"),
-    ] {
-        if path.exists() {
-            shells.push(
-                ShellInfo::new("git-bash", "Git Bash", path)
-                    .with_args(default_args_for_shell("git-bash")),
-            );
-            break;
-        }
-    }
-
-    if !shells.iter().any(|shell| shell.id == "git-bash")
-        && let Some(path) = windows_command_path("bash.exe")
-    {
+    if let Some(path) = windows_git_bash(&program_files, &program_files_x86) {
         shells.push(
             ShellInfo::new("git-bash", "Git Bash", path)
                 .with_args(default_args_for_shell("git-bash")),
@@ -540,6 +525,119 @@ fn scan_windows_shells_fast() -> Vec<ShellInfo> {
     }
 
     shells
+}
+
+#[cfg(target_os = "windows")]
+fn windows_git_bash(program_files: &str, program_files_x86: &str) -> Option<PathBuf> {
+    use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    // Installer records also cover custom drives and per-user installations.
+    for key in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
+        if let Some(root) = windows_registry_string(key, r"SOFTWARE\GitForWindows", "InstallPath")
+            && let Some(bash) = git_bash_in(Path::new(&root))
+        {
+            return Some(bash);
+        }
+    }
+
+    if let Some(path) = env::var_os("PATH")
+        && let Some(bash) = git_bash_from_path(&path)
+    {
+        return Some(bash);
+    }
+
+    [program_files, program_files_x86]
+        .into_iter()
+        .find_map(|dir| git_bash_in(&Path::new(dir).join("Git")))
+        .or_else(|| {
+            let local = PathBuf::from(env::var_os("LocalAppData")?);
+            git_bash_in(&local.join("Programs/Git"))
+        })
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn git_bash_in(root: &Path) -> Option<PathBuf> {
+    if !root.is_absolute() {
+        return None;
+    }
+    // Prefer Git's launcher, which prepares the environment for the MSYS runtime.
+    [root.join("bin/bash.exe"), root.join("usr/bin/bash.exe")]
+        .into_iter()
+        .find(|path| path.is_file())
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn git_bash_from_path(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| {
+            let name = dir.file_name()?;
+            if !name.eq_ignore_ascii_case("cmd") && !name.eq_ignore_ascii_case("bin") {
+                return None;
+            }
+            let parent = dir.parent()?;
+            let root = if name.eq_ignore_ascii_case("bin")
+                && parent.file_name().is_some_and(|n| {
+                    ["usr", "mingw32", "mingw64", "clangarm64"]
+                        .iter()
+                        .any(|prefix| n.eq_ignore_ascii_case(prefix))
+                }) {
+                parent.parent()?
+            } else {
+                parent
+            };
+            // WSL ships bash.exe, and Cygwin/MSYS2 can ship both bash.exe and git.exe.
+            // Only associate a PATH entry with a Git for Windows installation.
+            if !root.join("cmd/git.exe").is_file() && !root.join("git-bash.exe").is_file() {
+                return None;
+            }
+            git_bash_in(root)
+        })
+}
+
+#[cfg(target_os = "windows")]
+fn windows_registry_string(
+    key: windows::Win32::System::Registry::HKEY,
+    subkey: &str,
+    value: &str,
+) -> Option<String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
+    use windows::core::PCWSTR;
+
+    let subkey: Vec<u16> = std::ffi::OsStr::new(subkey)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let value: Vec<u16> = std::ffi::OsStr::new(value)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut buf = [0u16; 512];
+    let mut byte_count = (buf.len() * std::mem::size_of::<u16>()) as u32;
+    let result = unsafe {
+        RegGetValueW(
+            key,
+            PCWSTR(subkey.as_ptr()),
+            PCWSTR(value.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut byte_count),
+        )
+    };
+    if result != ERROR_SUCCESS {
+        return None;
+    }
+    let len = (byte_count as usize / std::mem::size_of::<u16>()).saturating_sub(1);
+    let text = String::from_utf16_lossy(&buf[..len.min(buf.len())]);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -728,5 +826,65 @@ mod tests {
             started.elapsed() < Duration::from_secs(2),
             "hanging subprocess should be killed promptly rather than blocking until exit"
         );
+    }
+
+    #[test]
+    fn git_bash_discovery_prefers_launcher_and_accepts_portable_layouts() {
+        let install = tempfile::tempdir().unwrap();
+        let root = install.path().join("Custom Drive").join("PortableGit");
+        let cmd = root.join("cmd");
+        let bin = root.join("bin");
+        let usr_bin = root.join("usr/bin");
+        let mingw_bin = root.join("mingw64/bin");
+        let entries = [&cmd, &bin, &usr_bin, &mingw_bin];
+        for directory in entries {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        std::fs::write(cmd.join("git.exe"), []).unwrap();
+        std::fs::write(bin.join("git.exe"), []).unwrap();
+        std::fs::write(mingw_bin.join("git.exe"), []).unwrap();
+        let fallback = usr_bin.join("bash.exe");
+        std::fs::write(&fallback, []).unwrap();
+        for dir in entries {
+            assert_eq!(
+                git_bash_from_path(dir.as_os_str()).as_ref(),
+                Some(&fallback)
+            );
+        }
+
+        let launcher = bin.join("bash.exe");
+        std::fs::write(&launcher, []).unwrap();
+        for dir in entries {
+            assert_eq!(
+                git_bash_from_path(dir.as_os_str()).as_ref(),
+                Some(&launcher)
+            );
+        }
+    }
+
+    #[test]
+    fn git_bash_discovery_skips_wsl_and_unrelated_git_and_bash_on_path() {
+        let install = tempfile::tempdir().unwrap();
+        let system = install.path().join("Windows/System32");
+        let cygwin = install.path().join("cygwin64/bin");
+        let msys = install.path().join("msys64/usr/bin");
+        for dir in [&system, &cygwin, &msys] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("bash.exe"), []).unwrap();
+        }
+        for dir in [&cygwin, &msys] {
+            std::fs::write(dir.join("git.exe"), []).unwrap();
+        }
+        let unrelated = env::join_paths([&system, &cygwin, &msys]).unwrap();
+        assert_eq!(git_bash_from_path(&unrelated), None);
+
+        let git = install.path().join("Git");
+        let bin = git.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(git.join("git-bash.exe"), []).unwrap();
+        std::fs::write(bin.join("git.exe"), []).unwrap();
+        std::fs::write(bin.join("bash.exe"), []).unwrap();
+        let path = env::join_paths([&system, &cygwin, &msys, &bin]).unwrap();
+        assert_eq!(git_bash_from_path(&path), Some(bin.join("bash.exe")));
     }
 }
