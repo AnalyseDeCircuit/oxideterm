@@ -6,6 +6,73 @@ Stable releases are listed newest first. The release workflow combines each vers
 section with `stable-changelog.zh.md` as the bilingual changelog attached to the
 corresponding GitHub Release.
 
+## 2.5.4
+
+OxideTerm 2.5.4 lets you keep two independent tab groups side by side. Watch production logs on the left while switching between test hosts on the right. Resizing terminals with long scrollback now takes less work, and multiple sessions share more resources.
+
+#### 🗂️ Workspace and sessions
+
+- **Independent tab groups**: Choose **Move to Other Tab Group** from a tab’s context menu. Each side has its own tab strip and active tab, and each tab still supports split panes. Moving a tab keeps its session connected. OxideTerm remembers the divider position. (PR [#955](https://github.com/AnalyseDeCircuit/oxideterm/pull/955))
+- **Swappable sidebars**: Choose **Swap Sidebar Positions** from the sidebar context menu to move Sessions and Host Tools to opposite sides. The selected host, panel state and active monitoring stay in place, and the layout persists across launches. (PR [#953](https://github.com/AnalyseDeCircuit/oxideterm/pull/953))
+- **Closing the last pane**: The Close Pane shortcut now closes the tab when only one pane remains, with the same close checks as the pane header button. (PR [#967](https://github.com/AnalyseDeCircuit/oxideterm/pull/967))
+- **Pinyin search**: Search Chinese host names in Session Manager and the command palette using full pinyin or initials. For example, both `shanghai` and `sh` match 上海.
+- **Sidebar scrolling**: Fixed a conflict between the left sidebar’s vertical scrollbar and the resize handle.
+
+#### ⌨️ Reading and copying terminal output
+
+- **Long-Line View**: Turn on **Long-Line View** from the terminal menu or command palette to scroll wide tables and log lines horizontally without changing the remote terminal width. The view pauses on the alternate screen or while an application tracks the mouse.
+- **Select All and Copy All**: Both actions cover the visible screen and retained scrollback. Use the context menu or assign shortcuts. Copy All preserves the selection and scroll position, with a 32 MiB limit per clipboard extraction. (PR [#954](https://github.com/AnalyseDeCircuit/oxideterm/pull/954))
+- **Copy a command with its output**: The copy button on a command block still copies just the output. Open its menu to copy the command alone or include it with its output in a bug report.
+- **Mouse selection priority**: The default **Application first** mode uses `Shift`+drag for selection. With **Terminal first**, drag to select and hold `Alt` (`Option` on macOS) to interact with the application. **Require Shift to Select Text** takes precedence. (PR [#956](https://github.com/AnalyseDeCircuit/oxideterm/pull/956))
+
+#### ⚡ Terminal performance and memory
+
+- **Resizing with long scrollback**: When you resize a split, change the window width or adjust the font size, the terminal calculates wrapping changes by page. Unread pages can skip intermediate widths instead of rebuilding the entire history at each step.
+- **Unicode output**: Reduced repeated checks for character boundaries and expanded batch processing for CJK and other Unicode text. The terminal can keep processing output in batches while you scroll back or select text.
+- **Input under heavy output**: Local and SSH terminals now make room for keystrokes and `Ctrl+C` between batches of output. Mode-dependent operations such as paste still respect the order of preceding terminal updates.
+- **Opening the first terminal**: With automatic CJK font selection, the bundled Maple Mono fallback loads only when needed. On macOS, registering a font also avoids an extra copy of its data.
+- **Memory across sessions**: Panes share compiled rules for built-in semantic highlighting. Each local terminal read-ahead buffer starts at 8 KiB and grows to 64 KiB only when full, reducing allocations for idle sessions.
+- **High-resolution backgrounds**: Static backgrounds can release their CPU pixel buffers after a successful GPU upload. Settings previews load images only when visible, and repeated updates within a frame no longer keep waking the animation decoder.
+- **Performance overlay**: Renamed the input metric to **Input → Next Frame**. It measures the time to the next frame rather than treating unrelated background output as a command echo.
+
+#### 📁 File transfers and serial sessions
+
+- **Native Kermit**: Added Kermit upload and receive actions to the terminal menu. Choose binary, UTF-8 or Latin-1 text, include subfolders, and rename, skip or replace conflicting files.
+- **Resuming and streaming**: Kermit negotiates long packets and sliding windows with compatible peers. SSH sessions can also use streaming. Binary transfers can request a resume, with file identity and offset checks on receipt.
+- **U-Boot `loadb`**: When OxideTerm detects the receive prompt, choose a single file to send. Packet length follows the peer’s capabilities, serial timeouts account for the baud rate, and `Ctrl+C` cancels the transfer.
+- **ZMODEM and trzsz**: Fixed `sz` stalls after Unicode output, missed handshakes split across reads and cancellation during negotiation. Transfers now preserve the following shell prompt and avoid competing with trzsz for the same stream.
+- **SFTP directory pairs**: Edit both paths and the synchronized browsing option on a bookmark. Hover to preview the paths, update an existing pair instead of adding a duplicate, and repair missing local directories.
+
+#### 🔗 SSH reconnects, forwarding and CLI
+
+- **SSH connection progress**: Progress and errors now appear as soon as key loading or a pre-connect command starts. Fixed a case where Sessions kept showing a spinner after SSH had reconnected. (PR [#964](https://github.com/AnalyseDeCircuit/oxideterm/pull/964))
+- **Reopening a saved connection**: The command palette returns to a working terminal or restarts an exited shell in its original pane. Repeated requests for the same offline connection are queued only once. (PR [#964](https://github.com/AnalyseDeCircuit/oxideterm/pull/964))
+- **Port forwarding errors**: Local and dynamic forwarding now suggest elevated privileges only when binding to an explicit port from 1 to 1023 fails for lack of permission. (PR [#965](https://github.com/AnalyseDeCircuit/oxideterm/pull/965))
+- **Shared logins and empty passwords**: `connections create` and `connections edit` now accept `--auth login-credential --login-credential "Team SSH"` to bind an existing login or `--auth empty-password` for an explicit empty password. JSON specs support both on the target and on individual hops. (PR [#969](https://github.com/AnalyseDeCircuit/oxideterm/pull/969))
+- **CLI edits and previews**: Exact IDs take precedence, and ambiguous names require an ID. `--dry-run` shows added and removed hops and login binding changes without printing passwords. With Kerberos preferred, `--auth` changes the fallback; `--clear-kerberos` turns off that preference. Targets and hops now reject port `0`. (PR [#969](https://github.com/AnalyseDeCircuit/oxideterm/pull/969))
+
+#### 🖥️ Host Tools and AI assistant
+
+- **Independent refresh intervals**: Set separate intervals for system metrics, processes, GPU/NPU metrics and containers, or click the interval on a panel to cycle through presets. Services, logs, listening ports and filesystems default to manual refresh, with optional polling while visible.
+- **Host names and container monitoring**: Host Tools shows saved connection names to distinguish similar hosts. Turning off container monitoring stops refreshes and prevents late results from repopulating the list.
+- **Background AI approvals**: Pending tool and agent requests appear without taking keyboard focus. Deny a request or allow it once when available. If the preview is incomplete, review the full action in the AI panel before approving.
+
+#### 🛠️ Input, updates and platform fixes
+
+- **Password fields**: Fixed missing or duplicate pastes. Password fields on Windows, macOS, X11 and Wayland now skip IME composition while preserving direct typing and Unicode paste.
+- **Editing shortcuts**: Select All, Copy, Cut, Paste and Undo now follow focus between the command sender, workspace fields such as SFTP paths, and the expanded editor. Switching fields preserves drafts and clears stale selections and IME composition.
+- **App updates**: The update notice and Help & About page now show download speed and estimated time remaining. You can copy error details if an update fails.
+- **Linux / X11**: Fixed a startup crash on some X11 desktops where a RandR display identifier was mistaken for an X11 screen index.
+
+#### 👥 Contributors
+
+Thank you to the contributors to this release:
+
+- @ulventrek: Sidebar swapping, terminal Select All and Copy All, independent tab groups and mouse selection priority (PR [#953](https://github.com/AnalyseDeCircuit/oxideterm/pull/953), PR [#954](https://github.com/AnalyseDeCircuit/oxideterm/pull/954), PR [#955](https://github.com/AnalyseDeCircuit/oxideterm/pull/955), PR [#956](https://github.com/AnalyseDeCircuit/oxideterm/pull/956)).
+- @BilityLeu: SSH connection progress and recovery, shared logins and empty passwords in the CLI (PR [#964](https://github.com/AnalyseDeCircuit/oxideterm/pull/964), PR [#969](https://github.com/AnalyseDeCircuit/oxideterm/pull/969)).
+- @samchaolau: More accurate permission hints for port forwarding (PR [#965](https://github.com/AnalyseDeCircuit/oxideterm/pull/965)).
+- @hehe77xiao: Consistent behavior when closing the last pane in a tab (PR [#967](https://github.com/AnalyseDeCircuit/oxideterm/pull/967)).
+
 ## 2.5.3
 
 OxideTerm 2.5.3 introduces privacy-preserving AI Smart Import with a dual-mode external AI workflow, SSH key generation and one-click public key deployment, 4-layer AI model context window discovery, Host List Privacy Mode, compact terminal storage, and Longbridge GPUI 0.3.16, alongside targeted fixes for ProxyJump deduplication, legacy encrypted PEM keys, updater proxy defaults, and error readability.
