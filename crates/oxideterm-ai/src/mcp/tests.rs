@@ -217,6 +217,33 @@ mod tests {
     }
 
     #[test]
+    fn plain_json_rpc_method_not_found_triggers_legacy_http_fallback() {
+        // A legacy server answers the modern probe with HTTP 200 and a
+        // JSON-RPC "method not found" error body. That must be treated as a
+        // legacy probe error so the handshake falls back, not as a fatal
+        // protocol error.
+        let error = McpError::Rpc {
+            code: JSON_RPC_METHOD_NOT_FOUND,
+            message: "Method not supported: server/discover".to_string(),
+            data: None,
+            status: None,
+        };
+        assert!(!is_recognized_modern_http_error(&error));
+        assert!(is_legacy_http_probe_error(&error));
+    }
+
+    #[test]
+    fn known_protocol_versions_are_adoptable() {
+        assert!(protocol_version_is_known(MODERN_PROTOCOL_VERSION));
+        assert!(protocol_version_is_known(
+            LEGACY_STREAMABLE_HTTP_PROTOCOL_VERSION
+        ));
+        assert!(protocol_version_is_known(LEGACY_SSE_PROTOCOL_VERSION));
+        assert!(!protocol_version_is_known("1999-01-01"));
+        assert!(!protocol_version_is_known(""));
+    }
+
+    #[test]
     fn subscription_notifications_are_correlated_by_request_id() {
         let expected_id = serde_json::json!(7);
         let matching = serde_json::json!({

@@ -452,8 +452,25 @@ fn is_legacy_http_probe_error(error: &McpError) -> bool {
             *status,
             StatusCode::BAD_REQUEST | StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
         ),
+        // A legacy server may answer the modern probe with a plain JSON-RPC
+        // error over HTTP 200. That still means "this is not a modern
+        // server": fall back to the legacy handshake instead of failing.
+        McpError::Rpc {
+            code: JSON_RPC_METHOD_NOT_FOUND,
+            status: None,
+            ..
+        } => true,
         _ => false,
     }
+}
+
+fn protocol_version_is_known(version: &str) -> bool {
+    matches!(
+        version,
+        MODERN_PROTOCOL_VERSION
+            | LEGACY_STREAMABLE_HTTP_PROTOCOL_VERSION
+            | LEGACY_SSE_PROTOCOL_VERSION
+    )
 }
 
 fn subscription_filters(server: &McpServerState) -> Option<Value> {
