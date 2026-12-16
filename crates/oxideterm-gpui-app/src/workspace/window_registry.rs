@@ -390,7 +390,7 @@ pub(in crate::workspace) enum WorkspaceWindowEffect {
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(in crate::workspace) enum WorkspaceWindowEffectKey {
-    Runtime,
+    Runtime(runtime_entity::WorkspaceRuntimeEvent),
     ConnectionFlow,
     CloudSyncDeliveries,
     Ai(AiWindowEffectKey),
@@ -417,7 +417,8 @@ impl WorkspaceWindowEffect {
     fn coalescing_key(&self) -> Option<WorkspaceWindowEffectKey> {
         match self {
             Self::WindowIntent(_) => None,
-            Self::Runtime(_) => Some(WorkspaceWindowEffectKey::Runtime),
+            // A latency repaint cannot drain the runtime queue or rearm its wake.
+            Self::Runtime(event) => Some(WorkspaceWindowEffectKey::Runtime(*event)),
             Self::ConnectionFlow => Some(WorkspaceWindowEffectKey::ConnectionFlow),
             Self::CloudSync(cloud_sync::CloudSyncWorkspaceEvent::DeliveriesReady) => {
                 Some(WorkspaceWindowEffectKey::CloudSyncDeliveries)
@@ -789,13 +790,12 @@ mod tests {
             second_detached_handle.window_id(),
             second_detached_handle,
         );
-        let runtime_effect =
-            WorkspaceWindowEffect::Runtime(runtime_entity::WorkspaceRuntimeEvent::EffectsReady);
-        registry.enqueue(
-            runtime_effect,
-            Some(WorkspaceWindowEffectKey::Runtime),
-            WindowTargetHint::MainOrAny,
-        );
+        use runtime_entity::WorkspaceRuntimeEvent::{EffectsReady, LatencyUpdated};
+        for event in [LatencyUpdated, EffectsReady, LatencyUpdated, EffectsReady] {
+            let effect = WorkspaceWindowEffect::Runtime(event);
+            let key = effect.coalescing_key();
+            registry.enqueue(effect, key, WindowTargetHint::MainOrAny);
+        }
         registry.enqueue(
             WorkspaceWindowEffect::Ai(AiWindowEffect::ChatStreamDeliveryReady),
             Some(WorkspaceWindowEffectKey::Ai(AiWindowEffectKey::ChatStream)),
@@ -814,6 +814,10 @@ mod tests {
         assert!(registry.release(first_detached, first_detached_handle.window_id()));
         assert_eq!(registry.take_event(), None);
 
+        assert!(matches!(
+            registry.next_delivery().map(|delivery| delivery.effect),
+            Some(WorkspaceWindowEffect::Runtime(LatencyUpdated))
+        ));
         let delivery = registry
             .next_delivery()
             .expect("the surviving detached window should receive runtime readiness");

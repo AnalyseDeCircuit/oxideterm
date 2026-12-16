@@ -14,7 +14,7 @@ const IMMEDIATE_ACTIVE_PROBE_COOLDOWN: Duration = Duration::from_secs(2);
 const RECONNECT_DEBOUNCE_DELAY: Duration = Duration::from_millis(500);
 const RECONNECT_MAX_REQUEUE: u32 = 120;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(in crate::workspace) enum WorkspaceRuntimeEvent {
     EffectsReady,
     LatencyUpdated,
