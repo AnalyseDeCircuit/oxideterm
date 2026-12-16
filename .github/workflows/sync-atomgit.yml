@@ -1,10 +1,10 @@
 # Mirrors GitHub Release notes and binary installers to AtomGit Releases
-# (https://atomgit.com/AnalyseDeCircuit/oxideterm). Git commits and tags are already
-# mirrored by AtomGit's built-in sync, so this workflow only runs on release
-# publication or manual dispatch.
+# (https://atomgit.com/AnalyseDeCircuit/oxideterm). Before creating the release,
+# this workflow pushes the target tag (and fast-forwards main when possible) so
+# release mirroring does not fail waiting for AtomGit's scheduled Git mirror.
 #
 # Required repository secret:
-#   ATOMGIT_TOKEN  AtomGit personal access token with Release write access
+#   ATOMGIT_TOKEN  AtomGit personal access token with repo & release write access
 name: Sync AtomGit Release
 
 on:
@@ -32,10 +32,60 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Check out mirror script
+      - name: Check out mirror script and Git history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           sparse-checkout: .github/scripts
+
+      - name: Push target tag to AtomGit
+        env:
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+          ATOMGIT_OWNER: AnalyseDeCircuit
+          ATOMGIT_REPO: oxideterm
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ATOMGIT_TOKEN}" ]]; then
+            echo "::error::ATOMGIT_TOKEN secret is not configured in GitHub repository secrets."
+            exit 1
+          fi
+          if [[ -z "${RELEASE_TAG}" ]]; then
+            echo "::error::RELEASE_TAG is empty."
+            exit 1
+          fi
+
+          atomgit_url="https://atomgit.com/${ATOMGIT_OWNER}/${ATOMGIT_REPO}.git"
+          git fetch --no-tags origin "+refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          target_commit="$(git rev-parse "${RELEASE_TAG}^{commit}")"
+          echo "Resolved ${RELEASE_TAG} -> ${target_commit}"
+
+          remote_commit="$(git ls-remote "${atomgit_url}" "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}" | tail -n 1 | awk '{print $1}')"
+          if [[ "${remote_commit}" == "${target_commit}" ]]; then
+            echo "AtomGit already has ${RELEASE_TAG} at ${target_commit}; skipping Git push."
+            exit 0
+          fi
+
+          askpass="$(mktemp)"
+          trap 'rm -f "${askpass}"' EXIT
+          cat <<'EOF' > "${askpass}"
+          #!/usr/bin/env bash
+          case "$1" in
+            *Username*|*username*) printf '%s\n' "${ATOMGIT_OWNER}" ;;
+            *) printf '%s\n' "${ATOMGIT_TOKEN}" ;;
+          esac
+          EOF
+          chmod 700 "${askpass}"
+
+          echo "Pushing ${RELEASE_TAG} to AtomGit..."
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${askpass}" \
+            git push "${atomgit_url}" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+
+          if git fetch --no-tags origin "refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1; then
+            GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${askpass}" \
+              git push "${atomgit_url}" "refs/remotes/origin/main:refs/heads/main" || \
+              echo "::warning::Could not fast-forward AtomGit main; continuing with pushed tag ${RELEASE_TAG}."
+          fi
 
       - name: Mirror release and assets to AtomGit
         env:
