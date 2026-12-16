@@ -100,6 +100,8 @@
       "suspended_title": "轉發已暫停",
       "suspended_desc": "SSH 連線已中斷。重新連線後將自動恢復。",
       "error_title": "轉發錯誤",
+      "bind_denied": "系統拒絕了在 {address} 上監聽的要求。",
+      "bind_denied_low_port": "沒有權限繫結 {address}。低於 1024 的連接埠可能需要較高權限。",
       "session_suspended_title": "工作階段已中斷",
       "session_suspended_desc": "{{count}} 個轉發已暫停。重新連線後將自動恢復。"
     },

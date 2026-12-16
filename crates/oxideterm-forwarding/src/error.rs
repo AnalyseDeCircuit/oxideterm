@@ -5,6 +5,14 @@ use std::io;
 
 use oxideterm_backend_classification::{BackendErrorClass, classify_io_error_kind};
 
+const BIND_DENIED: &str = "Permission denied binding to ";
+const LOW_PORT_HINT: &str = " Ports below 1024 may require elevated privileges.";
+
+fn may_require_elevation(port: u16) -> bool {
+    // Port zero asks the OS to choose a port; it is not a privileged port.
+    (1..1024).contains(&port)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ForwardingError {
     #[error("forward rule not found: {0}")]
@@ -58,10 +66,7 @@ fn tauri_bind_error(
     bind_port: u16,
     error: io::Error,
 ) -> ForwardingError {
-    // Tauri surfaces listener setup failures through SshError::ConnectionFailed
-    // from the forwarding runner, and the Forwards UI displays that string
-    // directly. Keep native bind errors in the same user-visible class instead
-    // of leaking raw std::io wording through the forwarding abstraction.
+    // Keep the ConnectionFailed class used by the native forwarding API.
     let local_addr = format!("{bind_address}:{bind_port}");
     let message = match classify_io_error_kind(error.kind()) {
         Some(BackendErrorClass::PortInUse) => {
@@ -70,9 +75,12 @@ fn tauri_bind_error(
             )
         }
         Some(BackendErrorClass::PermissionDenied) => {
-            format!(
-                "Permission denied binding to {local_addr}. Ports below 1024 require elevated privileges."
-            )
+            let hint = if may_require_elevation(bind_port) {
+                LOW_PORT_HINT
+            } else {
+                ""
+            };
+            format!("{BIND_DENIED}{local_addr}.{hint}")
         }
         _ if error.kind() == io::ErrorKind::AddrNotAvailable => {
             format!(
@@ -85,4 +93,57 @@ fn tauri_bind_error(
         _ => format!("Failed to bind to {local_addr}: {error}"),
     };
     ForwardingError::ConnectionFailed(message)
+}
+
+impl ForwardingError {
+    /// The forwarding host delivers display strings. Recognize only this
+    /// backend's exact diagnostic so unrelated failures keep their details.
+    pub fn bind_permission_details(display: &str) -> Option<(&str, bool)> {
+        let message = display
+            .strip_prefix("Connection failed: ")?
+            .strip_prefix(BIND_DENIED)?;
+        let (endpoint, low_port) = match message.strip_suffix(LOW_PORT_HINT) {
+            Some(endpoint) => (endpoint, true),
+            None => (message, false),
+        };
+        let endpoint = endpoint.strip_suffix('.')?;
+        let (_, port) = endpoint.rsplit_once(':')?;
+        (low_port == may_require_elevation(port.parse().ok()?)).then_some((endpoint, low_port))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_denied_on_bind_hints_only_for_explicit_low_ports() {
+        for (port, low) in [
+            (0, false),
+            (80, true),
+            (1023, true),
+            (1024, false),
+            (3307, false),
+        ] {
+            let address = format!("localhost:{port}");
+            let hint = if low {
+                " Ports below 1024 may require elevated privileges."
+            } else {
+                ""
+            };
+            for bind_error in [tauri_local_bind_error, tauri_dynamic_bind_error] {
+                let error = bind_error("localhost", port, io::ErrorKind::PermissionDenied.into());
+                let message = error.to_string();
+                assert!(matches!(error, ForwardingError::ConnectionFailed(_)));
+                assert_eq!(
+                    message,
+                    format!("Connection failed: Permission denied binding to {address}.{hint}")
+                );
+                assert_eq!(
+                    ForwardingError::bind_permission_details(&message),
+                    Some((address.as_str(), low))
+                );
+            }
+        }
+    }
 }

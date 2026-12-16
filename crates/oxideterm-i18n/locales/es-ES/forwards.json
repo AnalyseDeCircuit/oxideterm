@@ -100,6 +100,8 @@
       "suspended_title": "Reenvío suspendido",
       "suspended_desc": "Conexión SSH perdida. Se recuperará automáticamente al reconectar.",
       "error_title": "Error de reenvío",
+      "bind_denied": "El sistema operativo ha denegado el permiso para escuchar en {address}.",
+      "bind_denied_low_port": "Permiso denegado al vincular la dirección {address}. Los puertos inferiores a 1024 pueden requerir privilegios elevados.",
       "session_suspended_title": "Sesión desconectada",
       "session_suspended_desc": "{{count}} reenvíos suspendidos. Se recuperarán automáticamente al reconectar."
     },

@@ -100,6 +100,8 @@
       "suspended_title": "Forward Suspended",
       "suspended_desc": "SSH connection lost. Forward will auto-recover on reconnect.",
       "error_title": "Forward Error",
+      "bind_denied": "The operating system denied permission to listen on {address}.",
+      "bind_denied_low_port": "Permission denied binding to {address}. Ports below 1024 may require elevated privileges.",
       "session_suspended_title": "Session Disconnected",
       "session_suspended_desc": "{{count}} forwards suspended. Will auto-recover on reconnect."
     },

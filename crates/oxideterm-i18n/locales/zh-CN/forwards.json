@@ -100,6 +100,8 @@
       "suspended_title": "转发已挂起",
       "suspended_desc": "SSH 连接断开。重连后将自动恢复。",
       "error_title": "转发错误",
+      "bind_denied": "系统拒绝了在 {address} 上监听的请求。",
+      "bind_denied_low_port": "没有权限绑定 {address}。低于 1024 的端口可能需要更高权限。",
       "session_suspended_title": "会话断开",
       "session_suspended_desc": "{{count}} 个转发已挂起，重连后将自动恢复。"
     },
