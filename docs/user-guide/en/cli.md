@@ -82,6 +82,7 @@ oxideterm connections list
 oxideterm connections search prod --json
 oxideterm connections open prod
 oxideterm connections create --name prod --host example.internal --user deploy --port 22 --dry-run
+oxideterm connections edit prod --auth login-credential --login-credential "Team SSH" --dry-run
 oxideterm connections edit prod --totp-credential "Shared MFA" --dry-run
 oxideterm connections edit prod --clear-totp-credential --dry-run
 oxideterm connections rename prod production --yes
@@ -89,9 +90,13 @@ oxideterm connections validate --strict
 oxideterm connections export --format raw-safe --json
 ```
 
-`connections open` takes a saved SSH connection’s full name (case-insensitive) or exact ID. Use the ID when several connections share a name. The desktop app opens the profile with its saved credentials and connection options.
+Connections and credentials match by exact ID first, then by full name ignoring ASCII case. Use an ID for duplicate names. `connections open` opens the saved profile in the desktop app.
 
-`connections create` and `connections edit` accept `--totp-credential` with an existing credential's name or ID. Names are matched without case sensitivity; use an ID if several credentials share a name. JSON specs use `totpCredential`, including within `proxyChain` entries, or `clearTotpCredential: true` to remove the target connection's binding. Credential seeds stay in protected storage.
+Without `--auth`, `create` defaults to `agent` and `edit` keeps the current method. A shared login stays bound even if you change the host, port, or username. Switch methods (for example, `--auth agent`) to unbind it. Use `--auth empty-password` for an empty password.
+
+In JSON, targets and hops accept `"auth": {"type": "login_credential", "credential": "Team SSH"}` or `"auth": {"type": "empty_password"}`. When editing `proxyChain`, list all hops and specify `auth` for new or changed endpoints.
+
+Use `--totp-credential` to select an existing TOTP credential independently. In JSON, use `totpCredential` to bind it or `clearTotpCredential: true` to unbind it on a target or hop. Seeds stay in protected storage.
 
 For password or passphrase input, prefer `--password-stdin`, `--password-env`, `--passphrase-stdin`, or `--passphrase-env`. Do not pass secret values directly as shell arguments.
 

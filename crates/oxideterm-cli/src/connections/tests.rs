@@ -6,6 +6,112 @@ use oxideterm_connections::{AuthType, SavedUpstreamProxyPolicy};
 use super::*;
 
 #[test]
+fn login_credential_lookup_rejects_ambiguous_names_and_prioritizes_exact_ids() {
+    use serde_json::json;
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut store = ConnectionStore::load(directory.path().join("connections.json")).unwrap();
+    let first = store
+        .save_ssh_login_credential(None, "Ops", SavedAuth::Agent, None)
+        .unwrap();
+    let second = store
+        .save_ssh_login_credential(None, "OPS", SavedAuth::Agent, None)
+        .unwrap();
+    let spec = |query: &str| {
+        serde_json::from_value(json!({
+            "name": "Target", "host": "server.test", "username": "user",
+            "auth": {"type": "login_credential", "credential": query, "label": "external metadata"}
+        }))
+        .unwrap()
+    };
+    for (query, expected) in [
+        ("ops", "login_credential_ambiguous"),
+        ("missing", "login_credential_not_found"),
+    ] {
+        let error = connection_request_from_spec(spec(query), None, &store, true).unwrap_err();
+        assert_eq!(error.code, expected, "{query}");
+    }
+    store
+        .save_ssh_login_credential(Some(&first), &second.id, SavedAuth::Agent, None)
+        .unwrap();
+    let request = connection_request_from_spec(spec(&second.id), None, &store, true).unwrap();
+    assert_eq!(
+        request.auth.shared_credential_id(),
+        Some(second.id.as_str())
+    );
+}
+
+#[test]
+fn connection_auth_rejects_missing_or_mixed_method_options() {
+    use clap::Parser;
+    use serde_json::json;
+
+    for options in [
+        &["--auth", "login-credential"][..],
+        &["--login-credential", "ops"],
+        &["--login-credential", "ops", "--auth", "agent"],
+        &[
+            "--auth",
+            "login-credential",
+            "--login-credential",
+            "ops",
+            "--key-path",
+            "key",
+        ],
+        &[
+            "--auth",
+            "empty-password",
+            "--password-env",
+            "UNUSED_AUTH_INPUT",
+        ],
+        &["--auth", "key", "--key-path", "key", "--cert-path", "cert"],
+        &["--auth", "password", "--passphrase-stdin"],
+    ] {
+        let args = ["oxideterm", "connections", "edit", "Target"];
+        let cli = crate::args::Cli::parse_from(args.into_iter().chain(options.iter().copied()));
+        let crate::args::Command::Connections(ConnectionsCommand {
+            action: ConnectionsAction::Edit(edit),
+        }) = cli.command
+        else {
+            panic!("expected edit")
+        };
+        let error = read_connection_input(edit.spec_path, edit.direct, true)
+            .err()
+            .expect("invalid authentication options accepted");
+        assert_eq!(error.code, "connection_direct_args_invalid", "{options:?}");
+    }
+    for auth in [
+        json!({"type": "login_credential"}),
+        json!({"type": "login_credential", "credential": "ops", "password_env": "UNUSED_AUTH_INPUT"}),
+        json!({"type": "empty_password", "key_path": "key"}),
+        json!({"type": "agent", "credential": "ops"}),
+    ] {
+        assert!(
+            serde_json::from_value::<spec::ConnectionSpec>(json!({"auth": auth})).is_err(),
+            "{auth}"
+        );
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let store = ConnectionStore::load(directory.path().join("connections.json")).unwrap();
+    for auth in [
+        json!({"type": "key", "key_path": " "}),
+        json!({"type": "certificate", "key_path": "key", "cert_path": ""}),
+    ] {
+        let spec = serde_json::from_value(json!({
+            "name": "Target", "host": "server.test", "username": "user", "auth": auth
+        }))
+        .unwrap();
+        assert_eq!(
+            connection_request_from_spec(spec, None, &store, true)
+                .unwrap_err()
+                .code,
+            "connection_spec_invalid",
+            "{auth}"
+        );
+    }
+}
+
+#[test]
 fn connection_specs_resolve_and_persist_totp_bindings() {
     use oxideterm_connections::totp::{DEFAULT_TOTP_PROMPT, TotpParameters};
     let directory = tempfile::tempdir().unwrap();
@@ -31,6 +137,7 @@ fn connection_specs_resolve_and_persist_totp_bindings() {
     let owner = store.upsert(request).unwrap().id;
     let saved = ConnectionStore::load(&path).unwrap();
     let existing = saved.get(&owner).unwrap();
+    assert_eq!(existing.auth, SavedAuth::Agent);
     assert_eq!(
         existing.options.totp_credential_id.as_deref(),
         Some(credential_id.as_str())
@@ -39,6 +146,21 @@ fn connection_specs_resolve_and_persist_totp_bindings() {
         existing.proxy_chain[0].totp_credential_id.as_deref(),
         Some(credential_id.as_str())
     );
+    for (host, username, port) in [
+        ("new.test", "jump", 22),
+        ("jump.test", "other", 22),
+        ("jump.test", "jump", 2222),
+    ] {
+        let patch = serde_json::from_value(serde_json::json!({
+            "proxyChain": [{"host":host, "username":username, "port":port}]
+        }))
+        .unwrap();
+        let error = connection_request_from_spec(patch, Some(existing), &saved, true).unwrap_err();
+        assert_eq!(
+            error.code, "connection_spec_invalid",
+            "{username}@{host}:{port}"
+        );
+    }
     for (spec, expected) in [
         (
             serde_json::json!({"totpCredential": credential_id}),
@@ -155,11 +277,17 @@ pub(crate) fn sample_connection(id: &str, name: &str) -> ConnectionInfo {
 
 #[test]
 fn finds_connection_by_id_or_case_insensitive_name() {
-    let connections = vec![sample_connection("id-1", "Prod")];
-
-    assert_eq!(find_connection(&connections, "id-1").unwrap().name, "Prod");
-    assert_eq!(find_connection(&connections, "prod").unwrap().id, "id-1");
-    assert!(find_connection(&connections, "missing").is_none());
+    let connections = [
+        sample_connection("id-1", "id-2"),
+        sample_connection("id-2", "Prod"),
+        sample_connection("id-3", "PROD"),
+        sample_connection("id-4", "Stage"),
+    ];
+    let find = |query| find_connection(&connections, query, true);
+    assert_eq!(find("id-2").unwrap().name, "Prod");
+    assert_eq!(find("stage").unwrap().id, "id-4");
+    assert_eq!(find("Prod").unwrap_err().code, "connection_name_ambiguous");
+    assert_eq!(find("missing").unwrap_err().code, "connection_not_found");
 }
 
 #[test]

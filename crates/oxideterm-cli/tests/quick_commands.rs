@@ -1,28 +1,15 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
+mod common;
 
-use oxideterm_portable_runtime::PORTABLE_MARKER_FILENAME;
 use serde_json::{Value, json};
+use std::process::Output;
 
 fn isolated_cli() -> impl Fn(&[&str]) -> Output {
-    let binary = Path::new(env!("CARGO_BIN_EXE_oxideterm"));
-    let config = tempfile::tempdir_in(binary.parent().unwrap()).unwrap();
-    let isolated_binary = config.path().join(binary.file_name().unwrap());
-    // Use portable mode so CLI startup does not provision a system keychain entry.
-    fs::hard_link(binary, &isolated_binary).unwrap();
-    fs::write(config.path().join(PORTABLE_MARKER_FILENAME), b"").unwrap();
+    let cli = common::IsolatedCli::new();
     move |args: &[&str]| {
-        Command::new(&isolated_binary)
-            .env_remove("APPIMAGE")
-            .env_remove("OXIDETERM_VAULT_PASSWORD")
-            .arg("--config-dir")
-            .arg(config.path())
+        cli.command()
             .arg("quick-commands")
             .args(args)
             .arg("--json")
