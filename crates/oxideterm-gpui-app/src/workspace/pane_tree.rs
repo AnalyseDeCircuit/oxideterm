@@ -1108,13 +1108,6 @@ impl WorkspaceApp {
         }) else {
             return;
         };
-        if pane_count <= 1 {
-            // Single-pane fallback: "close pane" closes the whole tab through
-            // the normal close-tab path, matching the pane header close button
-            // and Warp's close-current-session behavior.
-            self.request_close_active_tab(window, cx);
-            return;
-        }
         tracing::debug!(
             tab_id = ?tab_id,
             pane_id = ?active_pane_id,
