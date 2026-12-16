@@ -154,12 +154,43 @@ fn connections_edit_only_the_selected_proxy_endpoint_and_preserve_its_options() 
     fs::write(cli.path(), data.to_string()).unwrap();
     cli.create_target();
     let login = |credential: &str| json!({"type":"login_credential", "credential":credential});
-    cli.edit_spec(json!({
+    let added = cli.edit_spec(json!({
         "auth":login("team"),
         "proxyChain":[{"host":"jump.test","port":2222,"username":"jump","auth": login("ops"),
             "totpCredential":"OTP","agentForwarding":true,"legacySshCompatibility":true}]
     }));
     let before = cli.saved();
+    let target = format!("{}.proxyChain[0]", before.id);
+    let additions = added["changes"].as_array().unwrap();
+    let spec = cli.config.path().join("remove.json");
+    fs::write(&spec, r#"{"proxyChain":[]}"#).unwrap();
+    let removal = cli.write(&[
+        "edit",
+        "Target",
+        "--spec",
+        spec.to_str().unwrap(),
+        "--dry-run",
+    ]);
+    let removals = removal["changes"].as_array().unwrap();
+    for (action, value) in [
+        ("editProxyEndpoint", "jump@jump.test:2222"),
+        ("editAuth", "shared"),
+        ("editLoginCredential", "ops"),
+        ("editTotpCredential", "mfa"),
+    ] {
+        assert!(
+            additions.contains(&json!({
+                "action": action, "target":target, "before": null, "after":value
+            })),
+            "{action}"
+        );
+        assert!(
+            removals.contains(&json!({
+                "action": action, "target":target, "before": value, "after":null
+            })),
+            "{action}"
+        );
+    }
     assert_eq!(before.auth.shared_credential_id(), Some("team"));
     assert_eq!(
         before.proxy_chain[0].auth.shared_credential_id(),
@@ -197,6 +228,20 @@ fn connections_edit_only_the_selected_proxy_endpoint_and_preserve_its_options() 
     assert!(!replaced.legacy_ssh_compatibility);
     cli.edit_spec(json!({"proxyChain":[{"host":"other.test","username":"jump","auth":{"type":"empty_password"}}]}));
     assert_eq!(cli.saved().proxy_chain[0].host, "other.test");
+    cli.edit_spec(json!({"proxyChain":[{
+        "host":"other.test","username":"jump",
+        "auth":{"type":"kerberos_preferred","fallback":login("ops")}
+    }]}));
+    assert_eq!(
+        cli.saved().proxy_chain[0].auth.gssapi_options(),
+        Some((None, false))
+    );
+    cli.edit_spec(json!({"proxyChain":[{
+        "host":"other.test","username":"jump","clearKerberos":true,"auth":{"type":"agent"}
+    }]}));
+    let updated = cli.saved();
+    assert_eq!(updated.proxy_chain[0].auth, SavedAuth::Agent);
+    assert_eq!(updated.auth.shared_credential_id(), Some("team"));
 }
 
 #[test]
@@ -280,8 +325,20 @@ fn connections_switch_shared_logins_on_the_target() {
         rebound.auth.gssapi_options(),
         Some((Some("host@test"), true))
     );
-    cli.write(&["edit", "Target", "--auth", "agent", "--yes"]);
+    let fallback = cli.write(&["edit", "Target", "--auth", "agent", "--yes"]);
+    assert_eq!(fallback["changes"][0]["action"], "editKerberosFallback");
     assert_eq!(cli.saved().auth.conventional_fallback(), &SavedAuth::Agent);
+    assert!(cli.show().contains("kerberos-preferred (fallback: Agent)"));
+    let clear = cli.write(&["edit", "Target", "--clear-kerberos", "--dry-run"]);
+    assert_eq!(
+        clear["changes"],
+        json!([{
+            "action": "editKerberos", "target": created.id,
+            "before": "host@test (delegate=true)", "after": null
+        }])
+    );
+    cli.write(&["edit", "Target", "--clear-kerberos", "--yes"]);
+    assert_eq!(cli.saved().auth, SavedAuth::Agent);
     let store = ConnectionStore::load_read_only(&path).unwrap();
     for credential in [first, second] {
         assert_eq!(

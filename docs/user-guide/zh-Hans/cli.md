@@ -94,6 +94,8 @@ oxideterm connections export --format raw-safe --json
 
 省略 `--auth` 时，`create` 默认使用 `agent`，`edit` 保留原认证，即使更改主机、端口或用户名也会保留共享凭据绑定。切换到 `--auth agent` 等其他方式即可解绑。空密码登录用 `--auth empty-password`。
 
+已启用 Kerberos 优先认证时，`--auth` 只更换备用方式。单独使用 `--clear-kerberos` 可直接使用原备用方式，配合 `--auth agent` 则改为只用 Agent。JSON 中可为主机或单个跳板设置 `"clearKerberos": true`。主机和跳板端口均须为 1–65535。
+
 JSON 中的主机和跳板可用 `"auth": {"type": "login_credential", "credential": "Team SSH"}` 绑定共享凭据，或用 `"auth": {"type": "empty_password"}` 指定空密码。修改 `proxyChain` 时列出全部跳板，新增或更换端点时须指定 `auth`。
 
 `--totp-credential` 可独立指定已有验证码凭据。JSON 中的主机和跳板用 `totpCredential` 绑定，用 `clearTotpCredential: true` 解绑。验证码密钥仍保存在受保护的存储中。

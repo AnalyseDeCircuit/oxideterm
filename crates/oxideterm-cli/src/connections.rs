@@ -3,8 +3,8 @@
 
 use oxideterm_connections::{
     ConnectionInfo, ConnectionStore, SavedAuth, SavedConnectionsConflictStrategy,
-    SavedConnectionsSyncSnapshot, SshConfigExportSummary, export_connections_to_ssh_config,
-    validate_group_name, write_connections_to_ssh_config_file,
+    SavedConnectionsSyncSnapshot, SavedProxyHop, SshConfigExportSummary,
+    export_connections_to_ssh_config, validate_group_name, write_connections_to_ssh_config_file,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -231,7 +231,12 @@ fn edit_connection(args: ConnectionEditArgs) -> CliResult<i32> {
             after: Some(request.port.to_string()),
         });
     }
-    push_auth_changes(&mut changes, &connection.id, &existing.auth, &request.auth);
+    push_auth_changes(
+        &mut changes,
+        &connection.id,
+        Some(&existing.auth),
+        Some(&request.auth),
+    );
     if existing.proxy_chain.len() != request.proxy_chain.len() {
         changes.push(ConnectionsChange {
             action: "editProxyChain",
@@ -240,47 +245,53 @@ fn edit_connection(args: ConnectionEditArgs) -> CliResult<i32> {
             after: Some(request.proxy_chain.len().to_string()),
         });
     }
-    for (index, (old, new)) in existing
-        .proxy_chain
-        .iter()
-        .zip(&request.proxy_chain)
-        .enumerate()
-    {
+    let endpoint = |hop: &SavedProxyHop| format!("{}@{}:{}", hop.username, hop.host, hop.port);
+    for index in 0..existing.proxy_chain.len().max(request.proxy_chain.len()) {
+        let old = existing.proxy_chain.get(index);
+        let new = request.proxy_chain.get(index);
         let target = format!("{}.proxyChain[{index}]", connection.id);
-        if (&old.host, old.port, &old.username) != (&new.host, new.port, &new.username) {
+        if old
+            .zip(new)
+            .is_none_or(|(a, b)| (&a.host, a.port, &a.username) != (&b.host, b.port, &b.username))
+        {
             changes.push(ConnectionsChange {
                 action: "editProxyEndpoint",
                 target: target.clone(),
-                before: Some(format!("{}@{}:{}", old.username, old.host, old.port)),
-                after: Some(format!("{}@{}:{}", new.username, new.host, new.port)),
+                before: old.map(endpoint),
+                after: new.map(endpoint),
             });
         }
-        push_auth_changes(&mut changes, &target, &old.auth, &new.auth);
+        push_auth_changes(
+            &mut changes,
+            &target,
+            old.map(|h| &h.auth),
+            new.map(|h| &h.auth),
+        );
         push_connection_field_change(
             &mut changes,
             &target,
             "editTotpCredential",
-            old.totp_credential_id.as_deref(),
-            new.totp_credential_id.as_deref(),
+            old.and_then(|h| h.totp_credential_id.as_deref()),
+            new.and_then(|h| h.totp_credential_id.as_deref()),
         );
         for (action, before, after) in [
             (
                 "editAgentForwarding",
-                old.agent_forwarding,
-                new.agent_forwarding,
+                old.is_some_and(|h| h.agent_forwarding),
+                new.is_some_and(|h| h.agent_forwarding),
             ),
             (
                 "editLegacySshCompatibility",
-                old.legacy_ssh_compatibility,
-                new.legacy_ssh_compatibility,
+                old.is_some_and(|h| h.legacy_ssh_compatibility),
+                new.is_some_and(|h| h.legacy_ssh_compatibility),
             ),
         ] {
             if before != after {
                 changes.push(ConnectionsChange {
                     action,
                     target: target.clone(),
-                    before: Some(before.to_string()),
-                    after: Some(after.to_string()),
+                    before: old.map(|_| before.to_string()),
+                    after: new.map(|_| after.to_string()),
                 });
             }
         }
@@ -436,8 +447,8 @@ fn group_rename(old_name: String, new_name: String, write: WriteArgs) -> CliResu
 fn push_auth_changes(
     changes: &mut Vec<ConnectionsChange>,
     target: &str,
-    old: &SavedAuth,
-    new: &SavedAuth,
+    old: Option<&SavedAuth>,
+    new: Option<&SavedAuth>,
 ) {
     if old == new {
         return;
@@ -449,44 +460,59 @@ fn push_auth_changes(
             auth.auth_type().as_str()
         }
     };
+    let before_policy = old.and_then(SavedAuth::gssapi_options);
+    let after_policy = new.and_then(SavedAuth::gssapi_options);
+    let method = if before_policy.is_some() && after_policy.is_some() {
+        "editKerberosFallback"
+    } else {
+        "editAuth"
+    };
     for (action, before, after) in [
-        ("editAuth", Some(mode(old)), Some(mode(new))),
+        (method, old.map(mode), new.map(mode)),
         (
             "editLoginCredential",
-            old.shared_credential_id(),
-            new.shared_credential_id(),
+            old.and_then(SavedAuth::shared_credential_id),
+            new.and_then(SavedAuth::shared_credential_id),
         ),
-        ("editKeyPath", old.key_path(), new.key_path()),
-        ("editCertPath", old.cert_path(), new.cert_path()),
+        (
+            "editKeyPath",
+            old.and_then(SavedAuth::key_path),
+            new.and_then(SavedAuth::key_path),
+        ),
+        (
+            "editCertPath",
+            old.and_then(SavedAuth::cert_path),
+            new.and_then(SavedAuth::cert_path),
+        ),
     ] {
         push_connection_field_change(changes, target, action, before, after);
     }
-    if old.gssapi_options() != new.gssapi_options() {
-        let policy = |auth: &SavedAuth| {
-            auth.gssapi_options().map(|(identity, delegate)| {
-                format!("{} (delegate={delegate})", identity.unwrap_or_default())
-            })
+    if before_policy != after_policy {
+        let policy = |(identity, delegate): (Option<&str>, bool)| {
+            format!("{} (delegate={delegate})", identity.unwrap_or_default())
         };
         changes.push(ConnectionsChange {
             action: "editKerberos",
             target: target.to_owned(),
-            before: policy(old),
-            after: policy(new),
+            before: before_policy.map(policy),
+            after: after_policy.map(policy),
         });
     }
     // Secret replacements must trigger a write without exposing either value or the store reference.
     if matches!(
-        new.conventional_fallback(),
-        SavedAuth::Password {
-            plaintext_password: Some(_),
-            ..
-        } | SavedAuth::Key {
-            plaintext_passphrase: Some(_),
-            ..
-        } | SavedAuth::Certificate {
-            plaintext_passphrase: Some(_),
-            ..
-        }
+        new.map(SavedAuth::conventional_fallback),
+        Some(
+            SavedAuth::Password {
+                plaintext_password: Some(_),
+                ..
+            } | SavedAuth::Key {
+                plaintext_passphrase: Some(_),
+                ..
+            } | SavedAuth::Certificate {
+                plaintext_passphrase: Some(_),
+                ..
+            }
+        )
     ) {
         changes.push(ConnectionsChange {
             action: "editAuthSecret",
@@ -1056,6 +1082,11 @@ fn format_connection_details(connection: &ConnectionInfo) -> String {
         "empty-password".to_owned()
     } else {
         format!("{:?}", connection.auth_type)
+    };
+    let auth = if connection.gssapi_authentication {
+        format!("kerberos-preferred (fallback: {auth})")
+    } else {
+        auth
     };
     format!(
         "id: {}\nname: {}\ngroup: {}\nnotes: {}\nhost: {}\nport: {}\nusername: {}\nauth: {}\ntags: {}",

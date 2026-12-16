@@ -29,6 +29,8 @@ pub(super) struct ConnectionSpec {
     #[serde(default)]
     tags: Option<Vec<String>>,
     auth: Option<ConnectionAuthSpec>,
+    #[serde(default)]
+    clear_kerberos: bool,
     totp_credential: Option<String>,
     #[serde(default)]
     clear_totp_credential: bool,
@@ -131,6 +133,8 @@ struct ConnectionProxyHopSpec {
     port: Option<u16>,
     username: String,
     auth: Option<ConnectionAuthSpec>,
+    #[serde(default)]
+    clear_kerberos: bool,
     totp_credential: Option<String>,
     #[serde(default)]
     clear_totp_credential: bool,
@@ -175,6 +179,7 @@ pub(super) fn connection_spec_from_direct_args(
         color: args.color.map(Some),
         tags: (!args.tags.is_empty()).then_some(args.tags),
         auth,
+        clear_kerberos: args.clear_kerberos,
         totp_credential: args.totp_credential,
         clear_totp_credential: args.clear_totp_credential,
         proxy_chain: None,
@@ -193,6 +198,18 @@ pub(super) fn connection_request_from_spec(
     store: &ConnectionStore,
     json: bool,
 ) -> CliResult<SaveConnectionRequest<oxideterm_connections::SshToolPreferences<bool>>> {
+    if spec.port == Some(0)
+        || spec
+            .proxy_chain
+            .as_ref()
+            .is_some_and(|hops| hops.iter().any(|hop| hop.port == Some(0)))
+    {
+        return Err(CliError::new(
+            "connection_spec_invalid",
+            "SSH target and proxy ports must be in the range 1..=65535",
+            json,
+        ));
+    }
     let name = required_or_existing(
         spec.name,
         existing.map(|connection| &connection.name),
@@ -211,17 +228,13 @@ pub(super) fn connection_request_from_spec(
         "username",
         json,
     )?;
-    let auth = match spec.auth {
-        Some(auth) => saved_auth_from_connection_spec(
-            auth,
-            existing.map(|connection| &connection.auth),
-            store,
-            json,
-        )?,
-        None => existing
-            .map(|connection| connection.auth.clone())
-            .unwrap_or(SavedAuth::Agent),
-    };
+    let auth = resolve_auth(
+        spec.auth,
+        spec.clear_kerberos,
+        existing.map(|connection| &connection.auth),
+        store,
+        json,
+    )?;
     let proxy_chain = match spec.proxy_chain {
         Some(proxy_chain) => proxy_chain
             .into_iter()
@@ -357,6 +370,31 @@ fn required_or_existing(
         ));
     }
     Ok(value)
+}
+
+fn resolve_auth(
+    spec: Option<ConnectionAuthSpec>,
+    clear_kerberos: bool,
+    previous: Option<&SavedAuth>,
+    store: &ConnectionStore,
+    json: bool,
+) -> CliResult<SavedAuth> {
+    let previous = if clear_kerberos {
+        if matches!(spec, Some(ConnectionAuthSpec::KerberosPreferred { .. })) {
+            return Err(CliError::new(
+                "connection_spec_invalid",
+                "cannot enable and clear Kerberos together",
+                json,
+            ));
+        }
+        previous.map(SavedAuth::conventional_fallback)
+    } else {
+        previous
+    };
+    match spec {
+        Some(auth) => saved_auth_from_connection_spec(auth, previous, store, json),
+        None => Ok(previous.cloned().unwrap_or(SavedAuth::Agent)),
+    }
 }
 
 fn saved_auth_from_connection_spec(
@@ -536,19 +574,20 @@ fn saved_proxy_hop_from_spec(
             && hop.username == username
             && spec.port.is_none_or(|port| port == hop.port)
     });
-    let auth = match (spec.auth, previous) {
-        (Some(auth), _) => {
-            saved_auth_from_connection_spec(auth, previous.map(|hop| &hop.auth), store, json)?
-        }
-        (None, Some(hop)) => hop.auth.clone(),
-        (None, None) => {
-            return Err(CliError::new(
-                "connection_spec_invalid",
-                "a new or changed proxy endpoint requires auth",
-                json,
-            ));
-        }
-    };
+    if spec.auth.is_none() && previous.is_none() {
+        return Err(CliError::new(
+            "connection_spec_invalid",
+            "a new or changed proxy endpoint requires auth",
+            json,
+        ));
+    }
+    let auth = resolve_auth(
+        spec.auth,
+        spec.clear_kerberos,
+        previous.map(|hop| &hop.auth),
+        store,
+        json,
+    )?;
     Ok(SavedProxyHop {
         saved_connection_id: previous
             .filter(|hop| hop.auth == auth)
@@ -771,6 +810,7 @@ impl ConnectionDirectArgs {
             || self.color.is_some()
             || !self.tags.is_empty()
             || self.auth.is_some()
+            || self.clear_kerberos
             || self.login_credential.is_some()
             || self.totp_credential.is_some()
             || self.clear_totp_credential

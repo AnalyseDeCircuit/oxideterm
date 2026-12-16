@@ -112,7 +112,7 @@ fn connection_auth_rejects_missing_or_mixed_method_options() {
 }
 
 #[test]
-fn connection_specs_resolve_and_persist_totp_bindings() {
+fn connection_specs_validate_endpoints_and_persist_totp_bindings() {
     use oxideterm_connections::totp::{DEFAULT_TOTP_PROMPT, TotpParameters};
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("connections.json");
@@ -138,6 +138,14 @@ fn connection_specs_resolve_and_persist_totp_bindings() {
     let saved = ConnectionStore::load(&path).unwrap();
     let existing = saved.get(&owner).unwrap();
     assert_eq!(existing.auth, SavedAuth::Agent);
+    for invalid in [
+        serde_json::json!({"port":0}),
+        serde_json::json!({"proxyChain":[{"host":"jump.test","username":"jump","port":0,"auth":{"type":"agent"}}]}),
+    ] {
+        let patch = serde_json::from_value(invalid).unwrap();
+        let error = connection_request_from_spec(patch, Some(existing), &saved, true).unwrap_err();
+        assert_eq!(error.code, "connection_spec_invalid");
+    }
     assert_eq!(
         existing.options.totp_credential_id.as_deref(),
         Some(credential_id.as_str())

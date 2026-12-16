@@ -132,9 +132,14 @@ pub struct ConnectionDirectArgs {
     #[arg(
         long,
         value_enum,
-        help = "Choose one authentication method (default: agent on create, unchanged on edit)"
+        help = "Choose authentication (default: agent on create, unchanged on edit). With Kerberos, changes the fallback unless --clear-kerberos is set"
     )]
     pub auth: Option<ConnectionAuthArg>,
+    #[arg(
+        long,
+        help = "Stop preferring Kerberos and use the selected or existing fallback directly"
+    )]
+    pub clear_kerberos: bool,
     #[arg(
         long,
         value_name = "ID_OR_NAME",

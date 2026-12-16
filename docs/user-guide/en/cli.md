@@ -94,6 +94,8 @@ Connections and credentials match by exact ID first, then by full name ignoring 
 
 Without `--auth`, `create` defaults to `agent` and `edit` keeps the current method. A shared login stays bound even if you change the host, port, or username. Switch methods (for example, `--auth agent`) to unbind it. Use `--auth empty-password` for an empty password.
 
+If Kerberos is preferred, `--auth` changes only the fallback. Use `--clear-kerberos` to use the existing fallback directly, or combine it with `--auth agent` to use only the agent. In JSON, set `"clearKerberos": true` on the target or an individual hop. Target and hop ports must be 1–65535.
+
 In JSON, targets and hops accept `"auth": {"type": "login_credential", "credential": "Team SSH"}` or `"auth": {"type": "empty_password"}`. When editing `proxyChain`, list all hops and specify `auth` for new or changed endpoints.
 
 Use `--totp-credential` to select an existing TOTP credential independently. In JSON, use `totpCredential` to bind it or `clearTotpCredential: true` to unbind it on a target or hop. Seeds stay in protected storage.
