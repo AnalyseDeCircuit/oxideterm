@@ -464,15 +464,6 @@ fn is_legacy_http_probe_error(error: &McpError) -> bool {
     }
 }
 
-fn protocol_version_is_known(version: &str) -> bool {
-    matches!(
-        version,
-        MODERN_PROTOCOL_VERSION
-            | LEGACY_STREAMABLE_HTTP_PROTOCOL_VERSION
-            | LEGACY_SSE_PROTOCOL_VERSION
-    )
-}
-
 fn subscription_filters(server: &McpServerState) -> Option<Value> {
     let capabilities = server.capabilities.as_ref()?;
     let tools_changed = capabilities

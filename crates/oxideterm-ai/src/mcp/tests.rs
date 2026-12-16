@@ -217,33 +217,6 @@ mod tests {
     }
 
     #[test]
-    fn plain_json_rpc_method_not_found_triggers_legacy_http_fallback() {
-        // A legacy server answers the modern probe with HTTP 200 and a
-        // JSON-RPC "method not found" error body. That must be treated as a
-        // legacy probe error so the handshake falls back, not as a fatal
-        // protocol error.
-        let error = McpError::Rpc {
-            code: JSON_RPC_METHOD_NOT_FOUND,
-            message: "Method not supported: server/discover".to_string(),
-            data: None,
-            status: None,
-        };
-        assert!(!is_recognized_modern_http_error(&error));
-        assert!(is_legacy_http_probe_error(&error));
-    }
-
-    #[test]
-    fn known_protocol_versions_are_adoptable() {
-        assert!(protocol_version_is_known(MODERN_PROTOCOL_VERSION));
-        assert!(protocol_version_is_known(
-            LEGACY_STREAMABLE_HTTP_PROTOCOL_VERSION
-        ));
-        assert!(protocol_version_is_known(LEGACY_SSE_PROTOCOL_VERSION));
-        assert!(!protocol_version_is_known("1999-01-01"));
-        assert!(!protocol_version_is_known(""));
-    }
-
-    #[test]
     fn subscription_notifications_are_correlated_by_request_id() {
         let expected_id = serde_json::json!(7);
         let matching = serde_json::json!({
@@ -430,7 +403,7 @@ mod tests {
 
     #[tokio::test]
     async fn modern_http_discovers_without_initialize_and_sends_routing_headers() {
-        let (url, requests, task) = spawn_modern_http_mcp_server().await;
+        let (url, requests, task) = spawn_http_probe_server(None).await;
         let registry = McpRegistry::new(AiProviderKeyStore::new());
         registry
             .connect_config(http_test_config(
@@ -602,6 +575,86 @@ mod tests {
                 .any(|tool| tool.name == "mcp::http::ping")
         );
         stop_streamable_http_mcp_server(task).await;
+    }
+
+    #[tokio::test]
+    async fn http_method_not_found_negotiates_legacy_version_without_switching_to_sse() {
+        let (url, requests, task) = spawn_http_probe_server(Some("2024-11-05")).await;
+        let registry = McpRegistry::new(AiProviderKeyStore::new());
+        registry
+            .connect_config(http_test_config(
+                "gateway",
+                McpTransport::StreamableHttp,
+                &url,
+            ))
+            .await;
+        let snapshot = registry.snapshots().pop().unwrap();
+        assert_eq!(snapshot.status, "connected");
+        assert_eq!(snapshot.protocol_era.as_deref(), Some("legacy"));
+        assert_eq!(snapshot.protocol_version.as_deref(), Some("2024-11-05"));
+        assert_eq!(
+            snapshot.resolved_transport.as_deref(),
+            Some("streamable-http")
+        );
+        assert_eq!(snapshot.tools[0].name, "ping");
+        let reply = registry
+            .call_prefixed_tool("mcp::gateway::ping", serde_json::json!({}))
+            .await
+            .unwrap();
+        stop_streamable_http_mcp_server(task).await;
+        assert_eq!(reply.content[0].text.as_deref(), Some("pong"));
+
+        let requests = requests.lock().await;
+        let methods: Vec<_> = requests
+            .iter()
+            .map(|(_, r)| r["method"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            methods,
+            [
+                "server/discover",
+                "initialize",
+                "notifications/initialized",
+                "tools/list",
+                "resources/list",
+                "tools/call"
+            ]
+        );
+        assert_eq!(requests[1].1["params"]["protocolVersion"], "2025-11-25");
+        for (headers, request) in &requests[2..] {
+            assert!(
+                headers
+                    .to_ascii_lowercase()
+                    .lines()
+                    .any(|line| line == "mcp-protocol-version: 2024-11-05")
+            );
+            assert!(
+                request
+                    .pointer("/params/_meta/io.modelcontextprotocol~1protocolVersion")
+                    .is_none()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn http_legacy_initialize_rejects_modern_and_unknown_revisions() {
+        for version in [MODERN_PROTOCOL_VERSION, "1999-01-01", ""] {
+            let (url, requests, task) = spawn_http_probe_server(Some(version)).await;
+            let registry = McpRegistry::new(AiProviderKeyStore::new());
+            let result = registry
+                .connect_http(
+                    http_test_config("gateway", McpTransport::StreamableHttp, &url),
+                    1,
+                )
+                .await;
+            stop_streamable_http_mcp_server(task).await;
+            assert!(matches!(result, Err(McpError::Message(message))
+                if message == format!("Legacy MCP server selected unsupported protocol version {version}")));
+            assert_eq!(
+                requests.lock().await.last().unwrap().1["method"],
+                "initialize"
+            );
+        }
     }
 
     #[tokio::test]
@@ -838,7 +891,12 @@ mod tests {
                         Some("resources/list") => "resources-session",
                         _ => "test-session",
                     };
-                    let response_body = mcp_http_response_body(&request, force_legacy);
+                    let version = if force_legacy {
+                        LEGACY_SSE_PROTOCOL_VERSION
+                    } else {
+                        LEGACY_STREAMABLE_HTTP_PROTOCOL_VERSION
+                    };
+                    let response_body = mcp_http_response_body(&request, version);
                     let response = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nMCP-Session-Id: {}\r\nContent-Length: {}\r\n\r\n{}",
                         session_id,
@@ -857,42 +915,48 @@ mod tests {
         let _ = task.await;
     }
 
-    fn mcp_http_response_body(request: &Value, legacy_sse: bool) -> String {
+    fn mcp_http_response_body(request: &Value, version: &str) -> String {
         let id = request.get("id").cloned().unwrap_or(Value::Null);
-        let result = match request
-            .get("method")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-        {
-            "initialize" => serde_json::json!({
-                "protocolVersion": if legacy_sse {
-                    LEGACY_SSE_PROTOCOL_VERSION
-                } else {
-                    LEGACY_STREAMABLE_HTTP_PROTOCOL_VERSION
-                },
-                "capabilities": { "tools": {}, "resources": {} }
-            }),
-            "tools/list" => serde_json::json!({
-                "tools": [{
-                    "name": "ping",
-                    "description": "Ping test tool",
-                    "inputSchema": { "type": "object", "properties": {} }
-                }]
-            }),
-            "resources/list" => serde_json::json!({
-                "resources": [{
-                    "uri": "test://resource",
-                    "name": "resource",
-                    "description": "Test resource",
-                    "mimeType": "text/plain"
-                }]
-            }),
-            _ => serde_json::json!({}),
-        };
+        let result =
+            match request
+                .get("method")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+            {
+                "server/discover" => return serde_json::json!({
+                    "jsonrpc":"2.0", "id":id, "error":{"code":-32601,"message":"Method not found"}
+                })
+                .to_string(),
+                "initialize" => serde_json::json!({
+                    "protocolVersion": version,
+                    "capabilities": { "tools": {}, "resources": {} }
+                }),
+                "tools/call" if request["params"]["name"] == "ping" => serde_json::json!({
+                    "content": [{"type":"text","text":"pong"}]
+                }),
+                "tools/list" => serde_json::json!({
+                    "tools": [{
+                        "name": "ping",
+                        "description": "Ping test tool",
+                        "inputSchema": { "type": "object", "properties": {} }
+                    }]
+                }),
+                "resources/list" => serde_json::json!({
+                    "resources": [{
+                        "uri": "test://resource",
+                        "name": "resource",
+                        "description": "Test resource",
+                        "mimeType": "text/plain"
+                    }]
+                }),
+                _ => serde_json::json!({}),
+            };
         serde_json::json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()
     }
 
-    async fn spawn_modern_http_mcp_server() -> (
+    async fn spawn_http_probe_server(
+        legacy_version: Option<&'static str>,
+    ) -> (
         String,
         Arc<Mutex<Vec<(String, Value)>>>,
         tokio::task::JoinHandle<()>,
@@ -948,6 +1012,16 @@ mod tests {
                         .lock()
                         .await
                         .push((headers.clone(), request.clone()));
+                    if let Some(version) = legacy_version {
+                        let body = mcp_http_response_body(&request, version);
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(response.as_bytes()).await;
+                        return;
+                    }
                     if request.get("method").and_then(Value::as_str) == Some("subscriptions/listen")
                     {
                         let subscription_id = request.get("id").cloned().unwrap_or(Value::Null);
