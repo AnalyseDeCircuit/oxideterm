@@ -100,6 +100,8 @@
       "suspended_title": "Encaminhamento suspenso",
       "suspended_desc": "Conexão SSH perdida. Será recuperado automaticamente ao reconectar.",
       "error_title": "Erro no encaminhamento",
+      "bind_denied": "O sistema operacional negou a permissão para escutar em {address}.",
+      "bind_denied_low_port": "Permissão negada ao vincular o endereço {address}. Portas abaixo de 1024 podem exigir privilégios elevados.",
       "session_suspended_title": "Sessão desconectada",
       "session_suspended_desc": "{{count}} encaminhamentos suspensos. Serão recuperados automaticamente ao reconectar."
     },

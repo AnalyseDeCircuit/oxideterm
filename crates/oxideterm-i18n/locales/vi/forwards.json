@@ -100,6 +100,8 @@
       "suspended_title": "Chuyển tiếp bị tạm dừng",
       "suspended_desc": "Mất kết nối SSH. Chuyển tiếp sẽ tự động khôi phục khi kết nối lại.",
       "error_title": "Lỗi chuyển tiếp",
+      "bind_denied": "Hệ điều hành từ chối cho phép lắng nghe trên {address}.",
+      "bind_denied_low_port": "Không có quyền liên kết với {address}. Các cổng dưới 1024 có thể yêu cầu đặc quyền cao hơn.",
       "session_suspended_title": "Phiên đã ngắt kết nối",
       "session_suspended_desc": "{{count}} chuyển tiếp bị tạm dừng. Sẽ tự động khôi phục khi kết nối lại."
     },

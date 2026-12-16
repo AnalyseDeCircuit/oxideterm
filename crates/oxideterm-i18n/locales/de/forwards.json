@@ -100,6 +100,8 @@
       "suspended_title": "Weiterleitung pausiert",
       "suspended_desc": "SSH-Verbindung verloren. Weiterleitung wird bei Wiederverbindung automatisch wiederhergestellt.",
       "error_title": "Weiterleitungsfehler",
+      "bind_denied": "Das Betriebssystem hat das Lauschen auf {address} nicht erlaubt.",
+      "bind_denied_low_port": "Keine Berechtigung zum Binden an {address}. Für Ports unter 1024 sind möglicherweise erhöhte Rechte erforderlich.",
       "session_suspended_title": "Sitzung getrennt",
       "session_suspended_desc": "{{count}} Weiterleitungen pausiert. Werden bei Wiederverbindung automatisch wiederhergestellt."
     },

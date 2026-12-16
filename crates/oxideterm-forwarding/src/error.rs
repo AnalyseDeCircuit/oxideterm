@@ -5,6 +5,14 @@ use std::io;
 
 use oxideterm_backend_classification::{BackendErrorClass, classify_io_error_kind};
 
+const BIND_DENIED: &str = "Permission denied binding to ";
+const LOW_PORT_HINT: &str = " Ports below 1024 may require elevated privileges.";
+
+fn may_require_elevation(port: u16) -> bool {
+    // Port zero asks the OS to choose a port; it is not a privileged port.
+    (1..1024).contains(&port)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ForwardingError {
     #[error("forward rule not found: {0}")]
@@ -58,10 +66,7 @@ fn tauri_bind_error(
     bind_port: u16,
     error: io::Error,
 ) -> ForwardingError {
-    // Tauri surfaces listener setup failures through SshError::ConnectionFailed
-    // from the forwarding runner, and the Forwards UI displays that string
-    // directly. Keep native bind errors in the same user-visible class instead
-    // of leaking raw std::io wording through the forwarding abstraction.
+    // Keep the ConnectionFailed class used by the native forwarding API.
     let local_addr = format!("{bind_address}:{bind_port}");
     let message = match classify_io_error_kind(error.kind()) {
         Some(BackendErrorClass::PortInUse) => {
@@ -70,7 +75,12 @@ fn tauri_bind_error(
             )
         }
         Some(BackendErrorClass::PermissionDenied) => {
-            permission_denied_bind_message(&local_addr, bind_port)
+            let hint = if may_require_elevation(bind_port) {
+                LOW_PORT_HINT
+            } else {
+                ""
+            };
+            format!("{BIND_DENIED}{local_addr}.{hint}")
         }
         _ if error.kind() == io::ErrorKind::AddrNotAvailable => {
             format!(
@@ -85,71 +95,55 @@ fn tauri_bind_error(
     ForwardingError::ConnectionFailed(message)
 }
 
-fn permission_denied_bind_message(local_addr: &str, bind_port: u16) -> String {
-    // Only privileged ports (< 1024) need elevated rights on Unix-like systems.
-    // PermissionDenied on a high port is usually sandbox, firewall, or OS policy,
-    // so do not blame the privileged-port rule for those failures.
-    if bind_port < 1024 {
-        format!(
-            "Permission denied binding to {local_addr}. Ports below 1024 require elevated privileges."
-        )
-    } else {
-        format!(
-            "Permission denied binding to {local_addr}. The operating system rejected the listen request."
-        )
+impl ForwardingError {
+    /// The forwarding host delivers display strings. Recognize only this
+    /// backend's exact diagnostic so unrelated failures keep their details.
+    pub fn bind_permission_details(display: &str) -> Option<(&str, bool)> {
+        let message = display
+            .strip_prefix("Connection failed: ")?
+            .strip_prefix(BIND_DENIED)?;
+        let (endpoint, low_port) = match message.strip_suffix(LOW_PORT_HINT) {
+            Some(endpoint) => (endpoint, true),
+            None => (message, false),
+        };
+        let endpoint = endpoint.strip_suffix('.')?;
+        let (_, port) = endpoint.rsplit_once(':')?;
+        (low_port == may_require_elevation(port.parse().ok()?)).then_some((endpoint, low_port))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ForwardingError, tauri_local_bind_error};
-    use std::io;
+    use super::*;
 
     #[test]
-    fn permission_denied_on_privileged_port_mentions_elevated_privileges() {
-        let error = tauri_local_bind_error(
-            "127.0.0.1",
-            80,
-            io::Error::from(io::ErrorKind::PermissionDenied),
-        );
-        let message = error.to_string();
-        assert!(
-            matches!(error, ForwardingError::ConnectionFailed(_)),
-            "bind failures stay in the ConnectionFailed display class"
-        );
-        assert!(
-            message.contains("Permission denied binding to 127.0.0.1:80"),
-            "message={message}"
-        );
-        assert!(
-            message.contains("Ports below 1024 require elevated privileges"),
-            "message={message}"
-        );
-    }
-
-    #[test]
-    fn permission_denied_on_unprivileged_port_does_not_blame_privileged_ports() {
-        let error = tauri_local_bind_error(
-            "localhost",
-            3307,
-            io::Error::from(io::ErrorKind::PermissionDenied),
-        );
-        let message = error.to_string();
-        assert!(
-            matches!(error, ForwardingError::ConnectionFailed(_)),
-            "bind failures stay in the ConnectionFailed display class"
-        );
-        assert!(
-            message.contains("Permission denied binding to localhost:3307"),
-            "message={message}"
-        );
-        assert!(
-            message.contains("The operating system rejected the listen request"),
-            "message={message}"
-        );
-        assert!(
-            !message.contains("Ports below 1024"),
-            "high ports must not cite the privileged-port rule; message={message}"
-        );
+    fn permission_denied_on_bind_hints_only_for_explicit_low_ports() {
+        for (port, low) in [
+            (0, false),
+            (80, true),
+            (1023, true),
+            (1024, false),
+            (3307, false),
+        ] {
+            let address = format!("localhost:{port}");
+            let hint = if low {
+                " Ports below 1024 may require elevated privileges."
+            } else {
+                ""
+            };
+            for bind_error in [tauri_local_bind_error, tauri_dynamic_bind_error] {
+                let error = bind_error("localhost", port, io::ErrorKind::PermissionDenied.into());
+                let message = error.to_string();
+                assert!(matches!(error, ForwardingError::ConnectionFailed(_)));
+                assert_eq!(
+                    message,
+                    format!("Connection failed: Permission denied binding to {address}.{hint}")
+                );
+                assert_eq!(
+                    ForwardingError::bind_permission_details(&message),
+                    Some((address.as_str(), low))
+                );
+            }
+        }
     }
 }

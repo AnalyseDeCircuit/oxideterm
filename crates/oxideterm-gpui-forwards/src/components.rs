@@ -209,6 +209,19 @@ impl ForwardsView {
     }
 
     pub(super) fn render_forwards_error(&self, error: &str) -> AnyElement {
+        #[cfg(not(target_family = "wasm"))]
+        let message = match oxideterm_forwarding::ForwardingError::bind_permission_details(error) {
+            Some((address, true)) => self.i18n.t_with(
+                "forwards.toast.bind_denied_low_port",
+                &[("address", address)],
+            ),
+            Some((address, false)) => self
+                .i18n
+                .t_with("forwards.toast.bind_denied", &[("address", address)]),
+            None => error.to_string(),
+        };
+        #[cfg(target_family = "wasm")]
+        let message = error.to_string();
         div()
             .rounded(px(self.tokens.radii.xs))
             .border_1()
@@ -223,14 +236,14 @@ impl ForwardsView {
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(forwards_palette_color(TW_RED_400))
-                    .child("⚠ Error"),
+                    .child(format!("⚠ {}", self.i18n.t("forwards.toast.error_title"))),
             )
             .child(
                 div()
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .font_family(self.forward_mono_font())
                     .text_color(rgb(self.tokens.ui.text))
-                    .child(error.to_string()),
+                    .child(message),
             )
             .into_any_element()
     }

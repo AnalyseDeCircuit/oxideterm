@@ -100,6 +100,8 @@
       "suspended_title": "転送が中断されました",
       "suspended_desc": "SSH接続が切断されました。再接続時に自動復旧します。",
       "error_title": "転送エラー",
+      "bind_denied": "OS により {address} での待ち受けが拒否されました。",
+      "bind_denied_low_port": "{address} にバインドする権限がありません。1024 未満のポートには管理者権限が必要な場合があります。",
       "session_suspended_title": "セッション切断",
       "session_suspended_desc": "{{count}}個の転送が中断されました。再接続時に自動復旧します。"
     },
