@@ -34,6 +34,19 @@ pub struct NativeProxyConnectRun {
     pub upstream_proxy: Option<UpstreamProxyConfig>,
 }
 
+impl NativeProxyConnectRun {
+    pub fn current_attempt_id(&self) -> String {
+        // The first hop continues the card that was visible during the local command.
+        if self.plan.current_index == 0
+            && let Some(attempt) = self.intent.preflight_attempt_id()
+        {
+            return attempt.to_owned();
+        }
+        // The same hop may be retried in another run while its old worker is still returning.
+        format!("ssh-hop-{}-{}", self.generation, self.plan.current_index)
+    }
+}
+
 /// Moves the one upstream-proxy value through a single preflight worker.
 pub struct ProxyConnectPreflightContext {
     pub(crate) parent_lease: Option<oxideterm_ssh::ConnectionConsumerLease>,
@@ -298,6 +311,16 @@ impl ConnectionFlowEntity {
 
     pub fn has_active_proxy_connect_run(&self) -> bool {
         self.active_proxy_connect_run.is_some()
+    }
+
+    pub fn active_proxy_step(
+        &self,
+    ) -> Option<(&oxideterm_ssh::NativeSessionTreeConnectStep, String)> {
+        let run = self.active_proxy_connect_run.as_ref()?;
+        Some((
+            run.plan.steps.get(run.plan.current_index)?,
+            run.current_attempt_id(),
+        ))
     }
 
     pub fn start_proxy_connect_run(
@@ -954,6 +977,15 @@ impl ConnectionFlowEntity {
         self.host_key_challenge
             .as_ref()
             .map(|challenge| challenge.intent.clone())
+    }
+
+    pub fn host_key_preflight_attempt_id(&self) -> Option<String> {
+        let challenge = self.host_key_challenge.as_ref()?;
+        if challenge.session_tree_challenge {
+            self.active_proxy_step().map(|(_, id)| id)
+        } else {
+            challenge.intent.preflight_attempt_id().map(str::to_owned)
+        }
     }
 
     pub fn host_key_dialog_snapshot(&self) -> Option<HostKeyDialogSnapshot> {

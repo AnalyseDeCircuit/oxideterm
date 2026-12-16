@@ -2243,6 +2243,19 @@ impl WorkspaceRuntimeEntity {
         mode: ConnectionTraceMode,
         node_ids: Vec<NodeId>,
     ) -> ConnectionTracePlan {
+        self.connection_trace_plan_for_open(mode, node_ids, None)
+    }
+
+    pub(in crate::workspace) fn has_trace_attempt(&self, attempt_id: &str) -> bool {
+        self.connection_trace_state.has_attempt(attempt_id)
+    }
+
+    pub(in crate::workspace) fn connection_trace_plan_for_open(
+        &mut self,
+        mode: ConnectionTraceMode,
+        node_ids: Vec<NodeId>,
+        preflight: Option<&str>,
+    ) -> ConnectionTracePlan {
         let reconnect_job_id = if mode == ConnectionTraceMode::Reconnect {
             node_ids.iter().find_map(|node_id| {
                 if let Some(job_id) = self.reconnect_orchestrator.active_job_id(&node_id.0) {
@@ -2261,6 +2274,11 @@ impl WorkspaceRuntimeEntity {
             // remains a presentation choice for the workflow, not a transport action.
             attempt_id: reconnect_job_id
                 .map(|job_id| format!("native-reconnect-{job_id}"))
+                .or_else(|| {
+                    preflight
+                        .filter(|_| mode == ConnectionTraceMode::Connect)
+                        .map(str::to_owned)
+                })
                 .unwrap_or_else(|| self.connection_trace_state.next_attempt_id()),
             mode,
             node_ids,
@@ -4441,8 +4459,11 @@ mod tests {
             assert!(entity.has_active_reconnect_job(&node_id));
             assert!(entity.reconnect_job_is_current(&node_id, &job.job_id));
             assert_eq!(entity.active_reconnect_node_ids(), vec![node_id.clone()]);
-            let first_trace = entity
-                .new_connection_trace_plan(ConnectionTraceMode::Reconnect, vec![node_id.clone()]);
+            let first_trace = entity.connection_trace_plan_for_open(
+                ConnectionTraceMode::Reconnect,
+                vec![node_id.clone()],
+                Some("concurrent-open"),
+            );
             let retry_trace = entity
                 .new_connection_trace_plan(ConnectionTraceMode::Reconnect, vec![node_id.clone()]);
             assert_eq!(first_trace.attempt_id, retry_trace.attempt_id);

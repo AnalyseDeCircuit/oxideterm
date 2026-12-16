@@ -7,7 +7,9 @@ use oxideterm_i18n::I18n;
 use oxideterm_session_adapter::managed_key_resolver_from_store;
 use oxideterm_settings::PersistedSettings;
 use oxideterm_ssh::{
-    HostKeyStatus, NativeSessionTreeConnectStep, NodeRouter, SshConfig, UpstreamProxyConfig,
+    ConnectionTraceEvent, ConnectionTraceMode, ConnectionTraceStage, ConnectionTraceStatus,
+    HostKeyStatus, NativeSessionTreeConnectStep, NodeId, NodeRouter, SshConfig,
+    UpstreamProxyConfig,
 };
 
 use crate::{
@@ -30,6 +32,87 @@ pub struct SshPreflightPlan {
     pub config: SshConfig,
     pub title: String,
     pub intent: SshConnectionIntent,
+}
+
+impl SshConnectionIntent {
+    pub fn preflight_attempt_id(&self) -> Option<&str> {
+        match self {
+            Self::Connect(options) => options.preflight_attempt_id.as_deref(),
+            Self::ConnectSaved {
+                preflight_attempt_id,
+                ..
+            } => preflight_attempt_id.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+impl ConnectionFlowEntity {
+    /// Discovery and the other transports have their own prompt and error owners.
+    pub fn begin_terminal_preflight(
+        &self,
+        intent: &mut SshConnectionIntent,
+        config: &SshConfig,
+        title: &str,
+        i18n: &I18n,
+    ) -> Option<ConnectionTraceEvent> {
+        if config.discovery_origin.is_some() {
+            return None;
+        }
+        let (slot, target) = match intent {
+            SshConnectionIntent::Connect(options) => (
+                &mut options.preflight_attempt_id,
+                self.form
+                    .form
+                    .as_ref()
+                    .map(|_| format!("draft-{}", self.form.draft_generation)),
+            ),
+            SshConnectionIntent::ConnectSaved {
+                preflight_attempt_id,
+                id,
+                ..
+            } => (preflight_attempt_id, Some(format!("saved-{id}"))),
+            _ => return None,
+        };
+        let attempt_id = uuid::Uuid::new_v4().to_string();
+        *slot = Some(attempt_id.clone());
+        let target = target.as_deref().unwrap_or(&attempt_id);
+        // The placeholder is only a display identity. No node is registered until trust is resolved.
+        Some(terminal_preflight_event(
+            NodeId::new(format!("ssh-preflight-{target}")),
+            attempt_id,
+            ssh_connection_display_title(title),
+            format!("{}@{}:{}", config.username, config.host, config.port),
+            if config.pre_connect_command.is_some() && !config.pre_connect_completed {
+                i18n.t("connections.trace.stage.preparing")
+            } else {
+                i18n.t("ssh.form.checking_host_key")
+            },
+        ))
+    }
+}
+
+pub fn terminal_preflight_event(
+    node_id: NodeId,
+    attempt_id: String,
+    title: String,
+    endpoint: String,
+    checking: String,
+) -> ConnectionTraceEvent {
+    ConnectionTraceEvent {
+        node_id,
+        attempt_id,
+        stage: ConnectionTraceStage::Preparing,
+        status: ConnectionTraceStatus::Running,
+        progress: 0.0,
+        elapsed_ms: 0,
+        detail: Some(checking),
+        label: Some(title),
+        endpoint: Some(endpoint),
+        step_index: None,
+        total_steps: None,
+        mode: ConnectionTraceMode::Connect,
+    }
 }
 
 pub enum PreflightOutcome {
@@ -300,7 +383,7 @@ impl ConnectionFlowEntity {
         form_feedback: bool,
         i18n: &I18n,
         cx: &mut Context<Self>,
-    ) -> Result<SshPreflightPlan, Option<String>> {
+    ) -> Result<SshPreflightPlan, (String, bool)> {
         let title = ssh_connection_display_title(&title);
         let route = if intent == SshConnectionIntent::Test {
             RoutePreflight::Test
@@ -316,7 +399,7 @@ impl ConnectionFlowEntity {
             if let Err(message) = prepared {
                 let reported = self.preflight_owns_form(config.discovery_origin.as_ref())
                     && self.set_form_feedback(None, Some(message.clone()), cx);
-                return Err((!reported).then_some(message));
+                return Err((message, reported));
             }
             if matches!(&intent, SshConnectionIntent::DrillDown { .. }) {
                 // Only the live parent may be able to reach the target.

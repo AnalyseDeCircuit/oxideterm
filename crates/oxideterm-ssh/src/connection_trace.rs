@@ -194,6 +194,13 @@ impl ConnectionTraceState {
         self.nodes.contains_key(node_id)
     }
 
+    /// A reused transport may already have a trace belonging to another open.
+    pub fn has_attempt(&self, attempt_id: &str) -> bool {
+        self.nodes
+            .values()
+            .any(|context| context.attempt_id == attempt_id)
+    }
+
     pub fn current_stage(&self, node_id: &NodeId) -> Option<ConnectionTraceStage> {
         self.nodes.get(node_id).map(|context| context.last_stage)
     }

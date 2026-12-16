@@ -239,15 +239,22 @@ fn proxy_run_transitions_and_host_key_state_stay_inside_entity(cx: &mut TestAppC
     let target_node_id = NodeId::new("target");
 
     entity.update(cx, |entity, cx| {
-        assert!(
-            entity
-                .start_proxy_connect_run(proxy_connect_run(), cx)
-                .is_ok()
-        );
+        let mut run = proxy_connect_run();
+        let initial = entity
+            .begin_terminal_preflight(
+                &mut run.intent,
+                &SshConfig::default(),
+                &run.title,
+                &Default::default(),
+            )
+            .unwrap();
+        assert!(entity.start_proxy_connect_run(run, cx).is_ok());
         assert!(matches!(
             entity.proxy_connect_next_action(),
             Some(NativeSessionTreeConnectAction::Preflight { .. })
         ));
+        let (_, attempt) = entity.active_proxy_step().unwrap();
+        assert_eq!(attempt, initial.attempt_id);
 
         let context = entity
             .take_proxy_connect_preflight_context(cx)
@@ -271,6 +278,10 @@ fn proxy_run_transitions_and_host_key_state_stay_inside_entity(cx: &mut TestAppC
             },
             cx,
         ));
+        assert_eq!(
+            entity.host_key_preflight_attempt_id().as_ref(),
+            Some(&attempt)
+        );
         let challenge = entity
             .take_host_key_challenge(cx)
             .expect("proxy host-key challenge");
@@ -290,11 +301,25 @@ fn proxy_run_transitions_and_host_key_state_stay_inside_entity(cx: &mut TestAppC
                 if step.host_key_replacement == Some(replacement)
                     && step.expected_host_key_fingerprint.as_deref() == Some("SHA256:test")
         ));
+        assert_eq!(entity.active_proxy_step().unwrap().1, attempt);
         assert!(entity.advance_active_proxy_connect_after_node_connected(&target_node_id, cx));
         assert!(matches!(
             entity.proxy_connect_next_action(),
             Some(NativeSessionTreeConnectAction::Complete { .. })
         ));
+        assert!(entity.active_proxy_step().is_none());
+        entity.take_active_proxy_connect_run(cx);
+        assert!(
+            entity
+                .start_proxy_connect_run(proxy_connect_run(), cx)
+                .is_ok()
+        );
+        let (retry, retry_attempt) = entity.active_proxy_step().unwrap();
+        assert_eq!(retry.node_id, target_node_id);
+        assert_ne!(
+            retry_attempt, attempt,
+            "a dismissed hop must not hide a later retry"
+        );
     });
 }
 

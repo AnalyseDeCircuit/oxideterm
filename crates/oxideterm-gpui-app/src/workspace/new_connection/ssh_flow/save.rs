@@ -378,13 +378,24 @@ impl WorkspaceApp {
         &mut self,
         config: SshConfig,
         title: String,
-        intent: SshConnectionIntent,
+        mut intent: SshConnectionIntent,
         show_session_status: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         use oxideterm_gpui_connections::preflight::{RoutePreflight, SshPreflightPlan};
         let discovery = config.discovery_origin.is_some();
+        let event = self.connections.flow.read(cx).begin_terminal_preflight(
+            &mut intent,
+            &config,
+            &title,
+            &self.i18n,
+        );
+        let attempt = event.map(|event| {
+            let id = event.attempt_id.clone();
+            self.apply_workspace_runtime_connection_trace_event(event, cx);
+            id
+        });
         let plan = self.connections.flow.update(cx, |flow, cx| {
             flow.plan_preflight(config, title, intent, !show_session_status, &self.i18n, cx)
         });
@@ -395,8 +406,11 @@ impl WorkspaceApp {
             intent,
         } = match plan {
             Ok(plan) => plan,
-            Err(message) => {
-                if let Some(message) = message {
+            Err((message, inline)) => {
+                if let Some(id) = attempt {
+                    self.finish_ssh_preflight_card(&id, Some(&message), cx);
+                }
+                if !inline {
                     self.report_ssh_preflight_error(message, discovery, cx);
                 }
                 return;
@@ -790,6 +804,7 @@ impl WorkspaceApp {
             config,
             title,
             SshConnectionIntent::ConnectSaved {
+                preflight_attempt_id: None,
                 origin,
                 id,
                 auth_save_target,

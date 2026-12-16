@@ -42,6 +42,17 @@ pub(super) use ssh_flow::{
 pub(super) use oxideterm_gpui_connections::preflight::ssh_connection_display_title;
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn finish_ssh_preflight_card(
+        &self,
+        attempt_id: &str,
+        error: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.overlay.update(cx, |overlay, cx| {
+            overlay.finish_ssh_preflight_card(attempt_id, error, cx);
+        });
+    }
+
     fn missing_terminal_transport_plugin(
         &self,
         intent: &SshConnectionIntent,
@@ -299,6 +310,9 @@ impl WorkspaceApp {
                 inline,
                 discovery,
             } => {
+                if let Some(attempt_id) = intent.preflight_attempt_id() {
+                    self.finish_ssh_preflight_card(attempt_id, Some(&message), cx);
+                }
                 if let Some((id, name)) = self.missing_terminal_transport_plugin(&intent, cx) {
                     self.show_required_plugin_notice(id, name, cx);
                 }
@@ -349,10 +363,22 @@ impl WorkspaceApp {
                 self.finish_proxy_session_tree_connect(plan, terminal, report, window, cx);
             }
             ConnectionsWindowRequest::AbortProxyChain(message) => {
+                if let Some((_, attempt_id)) = self.connections.flow.read(cx).active_proxy_step() {
+                    self.finish_ssh_preflight_card(&attempt_id, Some(&message), cx);
+                }
                 self.cancel_active_proxy_connect_run(cx);
                 self.report_proxy_session_tree_error(message, cx);
             }
             ConnectionsWindowRequest::FocusHostKey => {
+                // The trust prompt now owns feedback, including dismissal without a connection.
+                if let Some(attempt_id) = self
+                    .connections
+                    .flow
+                    .read(cx)
+                    .host_key_preflight_attempt_id()
+                {
+                    self.finish_ssh_preflight_card(&attempt_id, None, cx);
+                }
                 self.prepare_modal_interaction_boundary(cx);
                 self.needs_active_pane_focus = false;
                 cx.notify();

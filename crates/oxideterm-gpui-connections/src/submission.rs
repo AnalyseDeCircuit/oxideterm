@@ -419,6 +419,7 @@ impl ConnectionFlowEntity {
                 saved_prefix_count: prefix_count,
                 saved_connection_id: Some(connection.id.clone()),
                 terminal_options: SshTerminalConnectionOptions {
+                    preflight_attempt_id: None,
                     origin,
                     terminal: connection.options.terminal.clone(),
                     dedicated_new_terminal_connection: connection
@@ -431,6 +432,7 @@ impl ConnectionFlowEntity {
             }
         } else {
             SshConnectionIntent::ConnectSaved {
+                preflight_attempt_id: None,
                 origin,
                 id: connection.id.clone(),
                 auth_save_target: None,

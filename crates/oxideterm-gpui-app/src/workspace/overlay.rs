@@ -773,6 +773,32 @@ impl WorkspaceOverlayEntity {
         batch.outcome.backlog_remaining
     }
 
+    pub(in crate::workspace) fn finish_ssh_preflight_card(
+        &mut self,
+        attempt_id: &str,
+        error: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        // A late worker must not recreate a dismissed or superseded attempt.
+        let Some(card) = self.connection_trace_cards.get(attempt_id) else {
+            return;
+        };
+        if card.latest.status != ConnectionTraceStatus::Running {
+            return;
+        }
+        let mut event = card.latest.clone();
+        if let Some(message) = error {
+            event.status = ConnectionTraceStatus::Failed;
+            event.detail = Some(oxideterm_ai::sanitize_for_ai(message));
+        } else {
+            event.status = ConnectionTraceStatus::Cancelled;
+        }
+        self.apply_intent(
+            WorkspaceOverlayIntent::ConnectionTraceEvents(vec![event]),
+            cx,
+        );
+    }
+
     fn apply_connection_trace_events(
         &mut self,
         events: Vec<ConnectionTraceEvent>,
@@ -794,7 +820,11 @@ impl WorkspaceOverlayEntity {
                 }
                 continue;
             }
-            if !self.connection_trace_cards.contains_key(&attempt_id) {
+            if self
+                .connection_trace_cards
+                .get(&attempt_id)
+                .is_none_or(|card| card.latest.node_id != event.node_id)
+            {
                 // A node owns one visible connection trace. A retry replaces the
                 // failed physical attempt instead of accumulating another card.
                 let superseded_attempt_ids = self
@@ -2453,8 +2483,10 @@ mod tests {
     }
 
     #[gpui::test]
-    fn palette_open_failures_are_visible_without_session_manager(cx: &mut TestAppContext) {
-        use crate::workspace::session_manager::tests::isolated_workspace_fixture;
+    async fn palette_open_failures_are_visible_without_session_manager(cx: &mut TestAppContext) {
+        use crate::workspace::session_manager::tests::{
+            isolated_workspace_fixture, saved_connection_fixture,
+        };
         use oxideterm_gpui_connections::launch::SshConnectionWorkerResult;
 
         let Some(fixture_dir) =
@@ -2462,6 +2494,7 @@ mod tests {
         else {
             return;
         };
+        cx.executor().allow_parking();
         let settings_path = default_settings_path();
         let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
         settings.settings_mut().onboarding_completed = true;
@@ -2477,7 +2510,7 @@ mod tests {
         let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
         let directory = fixture_dir.join("saved-working-directory");
         fs::create_dir(&directory).unwrap();
-        cx.update(|window, cx| {
+        let attempts = cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
                 workspace
                     .tokens
@@ -2518,7 +2551,46 @@ mod tests {
                     .update(cx, |manager, cx| {
                         manager.update_discovery(vec![cached_target], vec![], cx);
                     });
-                for query in ["Unavailable palette profile", "Withdrawn discovery target"] {
+                // Fail inside the real worker before any network access.
+                use oxideterm_connections::SavedAuth;
+                let mut profile = saved_connection_fixture(SavedAuth::Agent);
+                profile.name = "Palette preflight".into();
+                profile.host = "fixture.invalid".into();
+                profile.options.pre_connect_command = Some("exit 37".into());
+                let mut routed = saved_connection_fixture(SavedAuth::Agent);
+                routed.id = "routed".into();
+                routed.name = "Palette jump gate".into();
+                routed.host = "routed.invalid".into();
+                routed.options.pre_connect_command = Some("exit 39".into());
+                routed.proxy_chain.push(
+                    serde_json::from_value(serde_json::json!({
+                        "host": "jump.invalid", "username": "ops", "auth": { "type": "agent" }
+                    }))
+                    .unwrap(),
+                );
+                // The isolated portable home has no default identity.
+                let mut missing = saved_connection_fixture(SavedAuth::Key {
+                    key_path: String::new(),
+                    has_passphrase: false,
+                    passphrase_keychain_id: None,
+                    plaintext_passphrase: None,
+                });
+                missing.id = "missing-key".into();
+                missing.name = "Palette missing key".into();
+                missing.host = "missing.invalid".into();
+                for saved in [profile, routed, missing] {
+                    workspace
+                        .connection_store
+                        .upsert_imported_connection(saved)
+                        .unwrap();
+                }
+                for query in [
+                    "Unavailable palette profile",
+                    "Withdrawn discovery target",
+                    "Palette missing key",
+                    "Palette jump gate",
+                    "Palette preflight",
+                ] {
                     workspace.open_command_palette(window, cx);
                     workspace.command_palette.update(cx, |palette, cx| {
                         palette.push_query_text(query, cx);
@@ -2585,7 +2657,26 @@ mod tests {
                         .as_deref(),
                     Some("Saved SSH handshake failed")
                 );
-            });
+                // Enter must publish the initial card before any worker result can reach the window.
+                let overlay = workspace.overlay.read(cx);
+                let card = |label: &str| {
+                    overlay
+                        .connection_trace_cards
+                        .values()
+                        .filter_map(|card| card.displayed.as_ref())
+                        .find(|event| event.label.as_deref() == Some(label))
+                        .unwrap_or_else(|| panic!("no visible card for {label}"))
+                };
+                let missing = card("Palette missing key");
+                assert_eq!(missing.status, ConnectionTraceStatus::Failed);
+                assert_eq!(missing.detail.as_deref(), Some("No default SSH key found"));
+                ["Palette preflight", "Palette jump gate"].map(|label| {
+                    let event = card(label);
+                    assert_eq!(event.status, ConnectionTraceStatus::Running);
+                    assert_eq!(event.detail.as_deref(), Some("Preparing connection"));
+                    event.attempt_id.clone()
+                })
+            })
         });
         cx.run_until_parked();
         let overlay = workspace.read_with(cx, |workspace, _| workspace.overlay.clone());
@@ -2636,6 +2727,167 @@ mod tests {
                 }),
                 "the error toast must be painted in the current window"
             );
+        });
+
+        cx.condition(&overlay, |overlay, _| {
+            attempts.iter().all(|attempt| {
+                overlay
+                    .connection_trace_cards
+                    .get(attempt)
+                    .and_then(|card| card.displayed.as_ref())
+                    .is_some_and(|event| event.status == ConnectionTraceStatus::Failed)
+            })
+        })
+        .await;
+        overlay.read_with(cx, |overlay, _| {
+            for (attempt, code) in attempts.iter().zip([37, 39]) {
+                let failed = overlay.connection_trace_cards[attempt]
+                    .displayed
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(
+                    failed.detail.as_deref(),
+                    Some(format!("Pre-connect command failed with exit code {code}").as_str())
+                );
+            }
+        });
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        });
+        assert!(cx.debug_bounds("connection-card").is_some());
+    }
+
+    #[gpui::test]
+    async fn ssh_form_retry_replaces_the_error_and_ignores_late_failure(cx: &mut TestAppContext) {
+        use crate::workspace::session_manager::tests::isolated_workspace_fixture;
+        use oxideterm_gpui_connections::{
+            NewConnectionForm, SshAuthTab, form_state::NewConnectionSubmitAction,
+        };
+
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_SSH_FORM_RETRY_DIR") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        let mut settings = SettingsStore::load_from_path(default_settings_path()).unwrap();
+        settings.settings_mut().general.language = oxideterm_settings::Language::En;
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.settings_mut().onboarding_completed = true;
+        settings.save().unwrap();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        let overlay = workspace.update(cx, |workspace, cx| {
+            let mut form = NewConnectionForm::default();
+            form.host = "retry.invalid".into();
+            form.auth_tab = SshAuthTab::Agent;
+            workspace
+                .connections
+                .flow
+                .update(cx, |flow, cx| flow.replace_form(form, cx));
+            workspace.overlay.clone()
+        });
+        let mut previous: Option<String> = None;
+        for code in [40, 41] {
+            let attempt = cx.update(|window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.connections.flow.update(cx, |flow, _| {
+                        flow.form.form.as_mut().unwrap().pre_connect_command =
+                            format!("exit {code}");
+                    });
+                    workspace.submit_new_connection_form_with_action(
+                        NewConnectionSubmitAction::Connect,
+                        window,
+                        cx,
+                    );
+                    if let Some(old) = previous.as_deref() {
+                        workspace.finish_ssh_preflight_card(old, Some("Late failure"), cx);
+                    }
+                    let mut cards = overlay.read(cx).connection_trace_cards.values();
+                    let current = cards.next().unwrap().displayed.as_ref().unwrap();
+                    assert!(cards.next().is_none(), "an earlier failure survived retry");
+                    assert_ne!(previous.as_ref(), Some(&current.attempt_id));
+                    assert_eq!(current.status, ConnectionTraceStatus::Running);
+                    current.attempt_id.clone()
+                })
+            });
+            cx.condition(&overlay, |overlay, _| {
+                overlay.connection_trace_cards[&attempt].latest.status
+                    == ConnectionTraceStatus::Failed
+            })
+            .await;
+            overlay.read_with(cx, |overlay, _| {
+                let failed = overlay.connection_trace_cards[&attempt]
+                    .displayed
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(
+                    failed.detail.as_deref(),
+                    Some(format!("Pre-connect command failed with exit code {code}").as_str())
+                );
+            });
+            previous = Some(attempt);
+        }
+    }
+
+    #[gpui::test]
+    async fn verified_ssh_launch_keeps_the_preflight_card_until_node_failure(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::workspace::session_manager::tests::isolated_workspace_fixture;
+
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_PREFLIGHT_HANDOFF_DIR") else {
+            return;
+        };
+        cx.executor().allow_parking();
+        let (shell, cx) = cx.add_window_view(|window, cx| {
+            let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
+            WorkspaceWindowShell::new(workspace, window, cx)
+        });
+        let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
+        let (overlay, attempt, node_id) = cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                // Enter at the verified boundary with a local gate that stops the actual node
+                // worker before dialing. Its terminal error must replace the preflight stage.
+                let config = SshConfig {
+                    host: "handoff.invalid".into(),
+                    username: "operator".into(),
+                    pre_connect_command: Some("exit 38".into()),
+                    ..Default::default()
+                };
+                let mut intent = SshConnectionIntent::Connect(Default::default());
+                let event = workspace
+                    .connections
+                    .flow
+                    .read(cx)
+                    .begin_terminal_preflight(&mut intent, &config, "Handoff", &workspace.i18n)
+                    .unwrap();
+                let attempt = event.attempt_id.clone();
+                workspace.apply_workspace_runtime_connection_trace_event(event, cx);
+                workspace.continue_verified_ssh_flow(config, "Handoff".into(), intent, window, cx);
+                let nodes = workspace.node_router.root_node_ids();
+                let [node_id] = nodes.as_slice() else {
+                    panic!("expected one SSH root")
+                };
+                (workspace.overlay.clone(), attempt, node_id.clone())
+            })
+        });
+        cx.condition(&overlay, |overlay, _| {
+            overlay
+                .connection_trace_cards
+                .values()
+                .any(|card| card.latest.status == ConnectionTraceStatus::Failed)
+        })
+        .await;
+        overlay.read_with(cx, |overlay, _| {
+            let cards = overlay
+                .connection_trace_cards
+                .values()
+                .filter_map(|card| card.displayed.as_ref())
+                .map(|event| (&event.attempt_id, &event.node_id, event.status))
+                .collect::<Vec<_>>();
+            assert_eq!(cards, [(&attempt, &node_id, ConnectionTraceStatus::Failed)]);
         });
     }
 
