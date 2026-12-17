@@ -209,7 +209,9 @@
     "cmd_open_vnc_preview": "開啟 VNC 預覽",
     "cmd_privacy_mode": "切換隱私模式",
     "cmd_deploy_public_key": "部署 SSH 公鑰至目前主機",
-    "cmd_toggle_long_line_view": "終端：切換長行檢視模式（關閉自動換行）"
+    "cmd_toggle_long_line_view": "終端：切換長行檢視模式（關閉自動換行）",
+    "cmd_kermit_upload": "終端：Kermit 上傳",
+    "cmd_kermit_receive": "終端：Kermit 接收"
   },
   "common": {
     "enabled": "已啟用",

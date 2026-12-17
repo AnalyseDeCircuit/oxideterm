@@ -333,6 +333,7 @@ impl<'a> SettingsPageFrame<'a> {
                     TerminalInputKeyboard => TerminalSettingsSection::Keyboard,
                     TerminalTransferInBand => TerminalSettingsSection::InBandTransfer,
                     TerminalTransferXmodem => TerminalSettingsSection::Xmodem,
+                    TerminalTransferKermit => TerminalSettingsSection::Kermit,
                     TerminalLoggingSession => TerminalSettingsSection::SessionLogging {
                         default_directory:
                             crate::terminal_page::terminal_session_log_root_directory(

@@ -209,7 +209,9 @@
     "cmd_open_vnc_preview": "Apri anteprima VNC",
     "cmd_privacy_mode": "Attiva/disattiva modalità privacy",
     "cmd_deploy_public_key": "Distribuisci chiave pubblica SSH sull'host attivo",
-    "cmd_toggle_long_line_view": "Terminale: Attiva/disattiva vista righe lunghe (senza a capo)"
+    "cmd_toggle_long_line_view": "Terminale: Attiva/disattiva vista righe lunghe (senza a capo)",
+    "cmd_kermit_upload": "Terminale: Carica Kermit",
+    "cmd_kermit_receive": "Terminale: Ricevi Kermit"
   },
   "common": {
     "enabled": "Attivato",

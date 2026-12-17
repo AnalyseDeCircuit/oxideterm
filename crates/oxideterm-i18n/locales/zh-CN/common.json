@@ -209,7 +209,9 @@
     "cmd_open_vnc_preview": "打开 VNC 预览",
     "cmd_privacy_mode": "切换隐私模式",
     "cmd_deploy_public_key": "部署 SSH 公钥到当前主机",
-    "cmd_toggle_long_line_view": "终端：切换长行查看模式（关闭自动换行）"
+    "cmd_toggle_long_line_view": "终端：切换长行查看模式（关闭自动换行）",
+    "cmd_kermit_upload": "终端：Kermit 上传",
+    "cmd_kermit_receive": "终端：Kermit 接收"
   },
   "shortcuts_modal": {
     "title": "键盘快捷键",

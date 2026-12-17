@@ -553,6 +553,25 @@
         "bytes_128": "128 octets (par défaut)",
         "bytes_1024": "1024 octets"
       },
+      "kermit": {
+        "title": "Kermit",
+        "mode": "Mode de transfert",
+        "mode_hint": "Utilisez le mode binaire pour les fichiers bruts ou le mode texte pour convertir les fins de ligne et l'encodage.",
+        "mode_binary": "Binaire (par défaut)",
+        "mode_utf8": "Texte (UTF-8)",
+        "mode_latin1": "Texte (Latin-1)",
+        "conflict": "En cas de conflit",
+        "conflict_hint": "Action à effectuer lorsqu'un fichier reçu existe déjà dans le dossier de destination.",
+        "conflict_rename": "Renommer",
+        "conflict_skip": "Ignorer",
+        "conflict_replace": "Remplacer",
+        "recursive": "Inclure les sous-dossiers",
+        "recursive_hint": "Envoyer et recevoir les sous-dossiers de manière récursive lorsque l'hôte distant le prend en charge.",
+        "resume": "Demander la reprise",
+        "resume_hint": "Demander au pair de reprendre les transferts binaires interrompus au lieu de repartir du début.",
+        "streaming": "Diffusion SSH en continu",
+        "streaming_hint": "Utiliser le mode continu de Kermit sur les canaux SSH pour réduire les attentes d'aller-retour. Ignoré sur les liaisons série."
+      },
       "in_band_transfer": {
         "title": "Transfert de fichiers in-band",
         "enabled": "Activer le transfert trzsz",

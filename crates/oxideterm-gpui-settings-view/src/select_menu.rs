@@ -966,6 +966,69 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                 }
                 Some(popup)
             }
+            (SettingsTab::Terminal, SettingsSelect::KermitMode) => {
+                let mut popup = select_overlay_popup(&self.tokens, width);
+                for mode in [
+                    oxideterm_settings::KermitTransferMode::Binary,
+                    oxideterm_settings::KermitTransferMode::TextUtf8,
+                    oxideterm_settings::KermitTransferMode::TextLatin1,
+                ] {
+                    popup = popup.child(select_option_action(
+                        select_option(
+                            &self.tokens,
+                            kermit_mode_label(mode, &self.i18n),
+                            mode == settings.terminal.kermit.mode,
+                        ),
+                        false,
+                        false,
+                        self.action(move |this, _event, _window, cx| {
+                            this.send(SelectMenuRequest::Close, _window, cx);
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    settings.terminal.kermit.mode = mode;
+                                    if mode != oxideterm_settings::KermitTransferMode::Binary {
+                                        settings.terminal.kermit.request_resume = false;
+                                    }
+                                })),
+                                _window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
+            (SettingsTab::Terminal, SettingsSelect::KermitConflict) => {
+                let mut popup = select_overlay_popup(&self.tokens, width);
+                for conflict in [
+                    oxideterm_settings::KermitConflictAction::Rename,
+                    oxideterm_settings::KermitConflictAction::Skip,
+                    oxideterm_settings::KermitConflictAction::Replace,
+                ] {
+                    popup = popup.child(select_option_action(
+                        select_option(
+                            &self.tokens,
+                            kermit_conflict_label(conflict, &self.i18n),
+                            conflict == settings.terminal.kermit.conflict,
+                        ),
+                        false,
+                        false,
+                        self.action(move |this, _event, _window, cx| {
+                            this.send(SelectMenuRequest::Close, _window, cx);
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    settings.terminal.kermit.conflict = conflict;
+                                })),
+                                _window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
             (SettingsTab::Terminal, SettingsSelect::RemoteShellIntegrationMode) => {
                 let mut popup = select_overlay_popup(&self.tokens, width);
                 for mode in [

@@ -47,6 +47,7 @@ pub enum SettingsSectionId {
     TerminalLocalPrivilegeCredentials,
     TerminalTransferInBand,
     TerminalTransferXmodem,
+    TerminalTransferKermit,
     TerminalCommandBarControls,
     TerminalCommandBarFocusHandoff,
     TerminalCommandBarQuickCommands,
@@ -346,6 +347,7 @@ pub fn terminal_settings_sections(page: TerminalSettingsPage) -> &'static [Setti
             SettingsSectionId::TerminalPageSwitcher,
             SettingsSectionId::TerminalTransferInBand,
             SettingsSectionId::TerminalTransferXmodem,
+            SettingsSectionId::TerminalTransferKermit,
             SettingsSectionId::TerminalLoggingSession,
         ],
     }

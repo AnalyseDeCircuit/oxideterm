@@ -9,6 +9,34 @@ impl TerminalPane {
         self.modem_prompt_active || self.modem_transfer.is_some()
     }
 
+    pub fn can_start_manual_kermit_transfer(&self) -> bool {
+        matches!(
+            self.session_kind,
+            TerminalSessionKind::SshPty | TerminalSessionKind::Serial
+        ) && !self.terminal_exited
+            && !self.modem_transfer_active()
+    }
+
+    pub fn start_manual_kermit_upload(&mut self, cx: &mut Context<Self>) {
+        if self.can_start_manual_kermit_transfer() {
+            self.start_manual_modem_transfer(
+                DetectedModemProtocol::Kermit,
+                ModemTransferDirection::Upload,
+                cx,
+            );
+        }
+    }
+
+    pub fn start_manual_kermit_receive(&mut self, cx: &mut Context<Self>) {
+        if self.can_start_manual_kermit_transfer() {
+            self.start_manual_modem_transfer(
+                DetectedModemProtocol::Kermit,
+                ModemTransferDirection::Download,
+                cx,
+            );
+        }
+    }
+
     fn start_manual_modem_transfer(
         &mut self,
         protocol: DetectedModemProtocol,
@@ -112,7 +140,8 @@ impl TerminalPane {
             .as_ref()
             .and_then(|operation| operation.id().map(str::to_owned));
 
-        let mut kermit = self.kermit_options.clone();
+        let mut kermit =
+            crate::modem_worker::KermitOptions::from_settings(&self.preferences.kermit);
         kermit.config.streaming &= self.session_kind == TerminalSessionKind::SshPty;
         if let Some(serial) = &self.serial_session_config {
             kermit.config.baud_rate = Some(serial.baud_rate);

@@ -300,6 +300,41 @@ pub enum XmodemBlockSize {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub enum KermitTransferMode {
+    #[default]
+    Binary,
+    TextUtf8,
+    TextLatin1,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KermitConflictAction {
+    #[default]
+    Rename,
+    Skip,
+    Replace,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KermitTransferSettings {
+    #[serde(default)]
+    pub mode: KermitTransferMode,
+    #[serde(default)]
+    pub conflict: KermitConflictAction,
+    #[serde(default)]
+    pub recursive: bool,
+    #[serde(default)]
+    pub request_resume: bool,
+    #[serde(default)]
+    pub streaming: bool,
+    #[serde(flatten)]
+    pub extra: ExtraFields,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum TerminalDropFallback {
     #[default]
     Off,
@@ -735,6 +770,8 @@ pub struct TerminalSettings {
     pub terminal_drop_fallback: TerminalDropFallback,
     #[serde(default)]
     pub xmodem_block_size: XmodemBlockSize,
+    #[serde(default)]
+    pub kermit: KermitTransferSettings,
     pub graphics: TerminalGraphicsSettings,
     pub unicode: TerminalUnicodeSettings,
     #[serde(flatten)]
@@ -925,6 +962,7 @@ impl Default for TerminalSettings {
             in_band_transfer: InBandTransferSettings::default(),
             terminal_drop_fallback: TerminalDropFallback::default(),
             xmodem_block_size: XmodemBlockSize::default(),
+            kermit: KermitTransferSettings::default(),
             graphics: TerminalGraphicsSettings::default(),
             unicode: TerminalUnicodeSettings::default(),
             extra: ExtraFields::new(),

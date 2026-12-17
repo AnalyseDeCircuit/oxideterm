@@ -209,7 +209,9 @@
     "cmd_open_vnc_preview": "Abrir prévia VNC",
     "cmd_privacy_mode": "Alternar modo de privacidade",
     "cmd_deploy_public_key": "Implantar chave pública SSH no host ativo",
-    "cmd_toggle_long_line_view": "Terminal: Alternar modo linha longa (sem quebra)"
+    "cmd_toggle_long_line_view": "Terminal: Alternar modo linha longa (sem quebra)",
+    "cmd_kermit_upload": "Terminal: Enviar via Kermit",
+    "cmd_kermit_receive": "Terminal: Receber via Kermit"
   },
   "common": {
     "enabled": "Ativado",

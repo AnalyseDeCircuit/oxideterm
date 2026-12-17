@@ -558,6 +558,25 @@
         "bytes_128": "128 字节（默认）",
         "bytes_1024": "1024 字节"
       },
+      "kermit": {
+        "title": "Kermit",
+        "mode": "传输模式",
+        "mode_hint": "传输原始文件请使用二进制模式；需要转换换行符与字符编码时可使用文本模式。",
+        "mode_binary": "二进制（默认）",
+        "mode_utf8": "文本（UTF-8）",
+        "mode_latin1": "文本（Latin-1）",
+        "conflict": "文件冲突处理",
+        "conflict_hint": "接收文件时若目标目录中已存在同名文件所采取的处理方式。",
+        "conflict_rename": "重命名",
+        "conflict_skip": "跳过",
+        "conflict_replace": "覆盖",
+        "recursive": "包含子文件夹",
+        "recursive_hint": "在对端支持时递归发送和接收嵌套子目录。",
+        "resume": "请求断点续传",
+        "resume_hint": "在二进制传输中向对端请求从中断处续传，而不是重新发送整个文件。",
+        "streaming": "SSH 流式传输",
+        "streaming_hint": "在 SSH 通道上启用 Kermit 流式传输以减少数据包往返等待；串口连接会自动忽略该选项。"
+      },
       "in_band_transfer": {
         "title": "带内文件传输",
         "enabled": "启用 trzsz 传输",

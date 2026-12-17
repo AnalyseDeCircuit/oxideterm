@@ -76,6 +76,8 @@ pub(super) enum PaletteAction {
     CursorStyle(SettingsCursorStyle),
     ToggleTerminalPerformance,
     ToggleTerminalLongLineView,
+    KermitUpload,
+    KermitReceive,
     ShowWelcome,
     ShowVersionMigration,
     RuntimePluginCommand {
@@ -647,6 +649,12 @@ impl WorkspaceApp {
             PaletteAction::ToggleTerminalLongLineView => {
                 self.toggle_active_terminal_long_line_view(cx);
             }
+            PaletteAction::KermitUpload => {
+                self.start_active_terminal_kermit_upload(cx);
+            }
+            PaletteAction::KermitReceive => {
+                self.start_active_terminal_kermit_receive(cx);
+            }
             PaletteAction::ShowWelcome => self.open_onboarding_from_palette(Some(window), cx),
             PaletteAction::ShowVersionMigration => self.open_version_migration_from_palette(cx),
             PaletteAction::RuntimePluginCommand { plugin_id, command } => {
@@ -1152,7 +1160,7 @@ impl WorkspaceApp {
             (palette.query().to_string(), palette.ssh_config_hosts())
         };
         let (mode, query) = parse_command_palette_query(&raw_query);
-        let command_items = self.command_palette_command_items();
+        let command_items = self.command_palette_command_items(cx);
         let quick_command_items = self.command_palette_quick_command_items(mode, cx);
         let session_items = self.command_palette_session_items(cx);
         let mut connection_items = Self::command_palette_connection_items(
@@ -1223,12 +1231,17 @@ impl WorkspaceApp {
         None
     }
 
-    fn command_palette_command_items(&self) -> Vec<PaletteItem> {
+    fn command_palette_command_items(&self, cx: &App) -> Vec<PaletteItem> {
         let sftp_console_enabled = self.settings_store.settings().sftp.console_enabled;
+        let kermit_available = self
+            .active_pane(cx)
+            .is_some_and(|pane| pane.read(cx).can_start_manual_kermit_transfer());
         command_palette_specs()
             .into_iter()
-            .filter(|spec| {
-                sftp_console_enabled || !matches!(spec.action, PaletteAction::OpenSftpConsole)
+            .filter(|spec| match spec.action {
+                PaletteAction::OpenSftpConsole => sftp_console_enabled,
+                PaletteAction::KermitUpload | PaletteAction::KermitReceive => kermit_available,
+                _ => true,
             })
             .map(|spec| self.command_palette_spec_item(spec, PaletteSection::Commands))
             .collect()
@@ -2715,6 +2728,20 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             icon: LucideIcon::ArrowLeftRight,
             shortcut_action: None,
             action: PaletteAction::ToggleTerminalLongLineView,
+        },
+        CommandSpec {
+            id: "cmd:kermit_upload",
+            label_key: "command_palette.cmd_kermit_upload".into(),
+            icon: LucideIcon::Upload,
+            shortcut_action: None,
+            action: PaletteAction::KermitUpload,
+        },
+        CommandSpec {
+            id: "cmd:kermit_receive",
+            label_key: "command_palette.cmd_kermit_receive".into(),
+            icon: LucideIcon::Download,
+            shortcut_action: None,
+            action: PaletteAction::KermitReceive,
         },
         keybinding_command(
             "cmd:toggle_free_type_mode",

@@ -161,16 +161,6 @@
       "zmodem_receive": "ZMODEM 수신",
       "kermit_upload": "Kermit 업로드",
       "kermit_receive": "Kermit 수신",
-      "kermit_options": "Kermit 옵션",
-      "kermit_binary": "모드: 바이너리",
-      "kermit_utf8": "텍스트: UTF-8",
-      "kermit_latin1": "텍스트: Latin-1",
-      "kermit_rename": "충돌 시: 이름 변경",
-      "kermit_skip": "충돌 시: 건너뛰기",
-      "kermit_replace": "충돌 시: 덮어쓰기",
-      "kermit_recursive": "하위 폴더 포함",
-      "kermit_resume": "이어받기 요청",
-      "kermit_streaming": "SSH 스트리밍",
       "remote_skipped": "원격 피어가 파일을 건너뛰었습니다(예: 파일이 이미 존재함)."
     },
     "serial_control": {

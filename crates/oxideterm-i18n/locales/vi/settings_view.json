@@ -553,6 +553,25 @@
         "bytes_128": "128 byte (mặc định)",
         "bytes_1024": "1024 byte"
       },
+      "kermit": {
+        "title": "Kermit",
+        "mode": "Chế độ truyền",
+        "mode_hint": "Dùng chế độ nhị phân cho tệp gốc hoặc chế độ văn bản để chuyển đổi ký tự xuống dòng và bảng mã.",
+        "mode_binary": "Nhị phân (mặc định)",
+        "mode_utf8": "Văn bản (UTF-8)",
+        "mode_latin1": "Văn bản (Latin-1)",
+        "conflict": "Khi trùng tên tệp",
+        "conflict_hint": "Hành động áp dụng khi tệp nhận về đã tồn tại trong thư mục đích.",
+        "conflict_rename": "Đổi tên",
+        "conflict_skip": "Bỏ qua",
+        "conflict_replace": "Ghi đè",
+        "recursive": "Bao gồm thư mục con",
+        "recursive_hint": "Gửi và nhận đệ quy các thư mục lồng nhau khi đầu xa hỗ trợ.",
+        "resume": "Yêu cầu truyền tiếp",
+        "resume_hint": "Yêu cầu đầu xa tiếp tục phiên truyền nhị phân bị gián đoạn thay vì gửi lại từ đầu.",
+        "streaming": "Truyền liên tục qua SSH",
+        "streaming_hint": "Bật chế độ truyền liên tục của Kermit trên kênh SSH để giảm thời gian chờ gói tin. Bỏ qua trên kết nối nối tiếp."
+      },
       "in_band_transfer": {
         "title": "Truyền tệp trong băng",
         "enabled": "Bật truyền trzsz",

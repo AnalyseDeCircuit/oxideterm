@@ -209,7 +209,9 @@
     "cmd_open_vnc_preview": "VNC プレビューを開く",
     "cmd_privacy_mode": "プライバシーモード切替",
     "cmd_deploy_public_key": "アクティブホストへ SSH 公開鍵を配備",
-    "cmd_toggle_long_line_view": "ターミナル: 長い行表示を切り替え（折り返し無効）"
+    "cmd_toggle_long_line_view": "ターミナル: 長い行表示を切り替え（折り返し無効）",
+    "cmd_kermit_upload": "ターミナル: Kermit アップロード",
+    "cmd_kermit_receive": "ターミナル: Kermit 受信"
   },
   "common": {
     "enabled": "有効",

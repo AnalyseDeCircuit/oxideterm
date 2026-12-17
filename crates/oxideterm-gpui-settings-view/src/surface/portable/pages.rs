@@ -1027,6 +1027,7 @@ pub(super) fn render_section(
                 TerminalInputKeyboard => TerminalSettingsSection::Keyboard,
                 TerminalTransferInBand => TerminalSettingsSection::InBandTransfer,
                 TerminalTransferXmodem => TerminalSettingsSection::Xmodem,
+                TerminalTransferKermit => TerminalSettingsSection::Kermit,
                 TerminalLoggingSession => TerminalSettingsSection::SessionLogging {
                     default_directory: "~/logs/terminal".into(),
                 },

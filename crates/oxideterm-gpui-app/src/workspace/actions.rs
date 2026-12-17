@@ -3712,6 +3712,20 @@ impl WorkspaceApp {
         cx.notify();
     }
 
+    pub(super) fn start_active_terminal_kermit_upload(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.active_pane(cx) {
+            let _ = pane.update(cx, |pane, cx| pane.start_manual_kermit_upload(cx));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn start_active_terminal_kermit_receive(&mut self, cx: &mut Context<Self>) {
+        if let Some(pane) = self.active_pane(cx) {
+            let _ = pane.update(cx, |pane, cx| pane.start_manual_kermit_receive(cx));
+        }
+        cx.notify();
+    }
+
     pub(super) fn start_active_terminal_recording(&mut self, cx: &mut Context<Self>) {
         self.dismiss_terminal_recording_menu();
         let title = self.active_tab(cx).map(|tab| tab.title.clone());

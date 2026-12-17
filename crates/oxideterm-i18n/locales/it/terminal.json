@@ -161,16 +161,6 @@
       "zmodem_receive": "Ricevi ZMODEM",
       "kermit_upload": "Carica Kermit",
       "kermit_receive": "Ricevi Kermit",
-      "kermit_options": "Opzioni Kermit",
-      "kermit_binary": "Modalità: binaria",
-      "kermit_utf8": "Testo: UTF-8",
-      "kermit_latin1": "Testo: Latin-1",
-      "kermit_rename": "Conflitto: rinomina",
-      "kermit_skip": "Conflitto: salta",
-      "kermit_replace": "Conflitto: sostituisci",
-      "kermit_recursive": "Includi sottocartelle",
-      "kermit_resume": "Richiedi ripresa",
-      "kermit_streaming": "Streaming su SSH",
       "remote_skipped": "Il peer remoto ha ignorato il file (ad esempio perché esiste già)."
     },
     "serial_control": {

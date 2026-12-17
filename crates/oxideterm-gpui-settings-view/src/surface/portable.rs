@@ -151,6 +151,7 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | TerminalLocalPrivilegeCredentials
                 | TerminalTransferInBand
                 | TerminalTransferXmodem
+                | TerminalTransferKermit
                 | TerminalCommandBarControls
                 | TerminalCommandBarFocusHandoff
                 | TerminalCommandBarQuickCommands
@@ -206,6 +207,7 @@ fn browser_section(tab: SettingsTab, section: SettingsSectionId) -> bool {
                 | TerminalLoggingSession
                 | TerminalTransferInBand
                 | TerminalTransferXmodem
+                | TerminalTransferKermit
                 | GeneralOfflineMode
                 | GeneralExternalConnectionUris
                 | ConnectionsKnownHosts

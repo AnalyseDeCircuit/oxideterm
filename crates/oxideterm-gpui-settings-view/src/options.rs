@@ -564,6 +564,19 @@ pub fn set_in_band_transfer_max_total_mb(settings: &mut PersistedSettings, value
     settings.terminal.in_band_transfer.max_total_bytes = value * 1024 * 1024;
 }
 
+pub fn set_kermit_recursive(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.kermit.recursive = value;
+}
+
+pub fn set_kermit_request_resume(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.kermit.request_resume =
+        value && settings.terminal.kermit.mode == oxideterm_settings::KermitTransferMode::Binary;
+}
+
+pub fn set_kermit_streaming(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.kermit.streaming = value;
+}
+
 pub fn set_terminal_background_enabled(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.background_enabled = value;
 }

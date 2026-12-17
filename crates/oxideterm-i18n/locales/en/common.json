@@ -209,7 +209,9 @@
     "cmd_open_vnc_preview": "Open VNC Preview",
     "cmd_privacy_mode": "Toggle Privacy Mode",
     "cmd_deploy_public_key": "Deploy SSH Public Key to Active Host",
-    "cmd_toggle_long_line_view": "Terminal: Toggle Long-Line View (No Wrap)"
+    "cmd_toggle_long_line_view": "Terminal: Toggle Long-Line View (No Wrap)",
+    "cmd_kermit_upload": "Terminal: Kermit Upload",
+    "cmd_kermit_receive": "Terminal: Kermit Receive"
   },
   "shortcuts_modal": {
     "title": "Keyboard Shortcuts",

@@ -161,16 +161,6 @@
       "zmodem_receive": "Nhận ZMODEM",
       "kermit_upload": "Tải lên Kermit",
       "kermit_receive": "Nhận Kermit",
-      "kermit_options": "Tùy chọn Kermit",
-      "kermit_binary": "Chế độ: nhị phân",
-      "kermit_utf8": "Văn bản: UTF-8",
-      "kermit_latin1": "Văn bản: Latin-1",
-      "kermit_rename": "Trùng tên: đổi tên",
-      "kermit_skip": "Trùng tên: bỏ qua",
-      "kermit_replace": "Trùng tên: ghi đè",
-      "kermit_recursive": "Bao gồm thư mục con",
-      "kermit_resume": "Yêu cầu truyền tiếp",
-      "kermit_streaming": "Truyền liên tục qua SSH",
       "remote_skipped": "Phía từ xa đã bỏ qua tệp (ví dụ tệp đã tồn tại)."
     },
     "serial_control": {

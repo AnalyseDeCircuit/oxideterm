@@ -72,6 +72,37 @@ pub fn xmodem_block_size_label(size: oxideterm_settings::XmodemBlockSize, i18n: 
     }
 }
 
+pub fn kermit_mode_label(mode: oxideterm_settings::KermitTransferMode, i18n: &I18n) -> String {
+    match mode {
+        oxideterm_settings::KermitTransferMode::Binary => {
+            i18n.t("settings_view.terminal.kermit.mode_binary")
+        }
+        oxideterm_settings::KermitTransferMode::TextUtf8 => {
+            i18n.t("settings_view.terminal.kermit.mode_utf8")
+        }
+        oxideterm_settings::KermitTransferMode::TextLatin1 => {
+            i18n.t("settings_view.terminal.kermit.mode_latin1")
+        }
+    }
+}
+
+pub fn kermit_conflict_label(
+    conflict: oxideterm_settings::KermitConflictAction,
+    i18n: &I18n,
+) -> String {
+    match conflict {
+        oxideterm_settings::KermitConflictAction::Rename => {
+            i18n.t("settings_view.terminal.kermit.conflict_rename")
+        }
+        oxideterm_settings::KermitConflictAction::Skip => {
+            i18n.t("settings_view.terminal.kermit.conflict_skip")
+        }
+        oxideterm_settings::KermitConflictAction::Replace => {
+            i18n.t("settings_view.terminal.kermit.conflict_replace")
+        }
+    }
+}
+
 pub fn ide_agent_label(mode: IdeAgentMode, i18n: &I18n) -> String {
     match mode {
         IdeAgentMode::Ask => i18n.t("settings_view.ide.agent_mode_ask"),

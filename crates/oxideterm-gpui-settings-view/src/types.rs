@@ -95,6 +95,8 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::RemoteShellIntegrationMode => SelectAnchorId::SettingsRemoteShellIntegrationMode,
             Self::TerminalDropFallback => SelectAnchorId::SettingsTerminalDropFallback,
             Self::XmodemBlockSize => SelectAnchorId::SettingsXmodemBlockSize,
+            Self::KermitMode => SelectAnchorId::SettingsKermitMode,
+            Self::KermitConflict => SelectAnchorId::SettingsKermitConflict,
             Self::TerminalTriggerMatchMode => SelectAnchorId::SettingsTerminalTriggerMatchMode,
             Self::TerminalTriggerAction => SelectAnchorId::SettingsTerminalTriggerAction,
             Self::TerminalTriggerClickAction => SelectAnchorId::SettingsTerminalTriggerClickAction,

@@ -123,6 +123,8 @@ pub enum SettingsSelect {
     RemoteShellIntegrationMode,
     TerminalDropFallback,
     XmodemBlockSize,
+    KermitMode,
+    KermitConflict,
     TerminalTriggerMatchMode,
     TerminalTriggerAction,
     TerminalTriggerClickAction,

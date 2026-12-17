@@ -252,16 +252,6 @@
       "zmodem_receive": "ZMODEM 接收",
       "kermit_upload": "Kermit 上传",
       "kermit_receive": "Kermit 接收",
-      "kermit_options": "Kermit 选项",
-      "kermit_binary": "模式：二进制",
-      "kermit_utf8": "文本：UTF-8",
-      "kermit_latin1": "文本：Latin-1",
-      "kermit_rename": "同名：重命名",
-      "kermit_skip": "同名：跳过",
-      "kermit_replace": "同名：覆盖",
-      "kermit_recursive": "包含子文件夹",
-      "kermit_resume": "请求断点续传",
-      "kermit_streaming": "SSH 流式传输",
       "remote_skipped": "远端跳过了该文件（例如目标文件已存在）。"
     },
     "serial_control": {

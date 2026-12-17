@@ -553,6 +553,25 @@
         "bytes_128": "128바이트 (기본값)",
         "bytes_1024": "1024바이트"
       },
+      "kermit": {
+        "title": "Kermit",
+        "mode": "전송 모드",
+        "mode_hint": "원본 파일은 바이너리 모드를, 줄바꿈과 문자 인코딩 변환이 필요하면 텍스트 모드를 사용합니다.",
+        "mode_binary": "바이너리(기본값)",
+        "mode_utf8": "텍스트(UTF-8)",
+        "mode_latin1": "텍스트(Latin-1)",
+        "conflict": "파일 충돌 시 동작",
+        "conflict_hint": "수신할 파일이 대상 폴더에 이미 존재할 때 수행할 동작입니다.",
+        "conflict_rename": "이름 변경",
+        "conflict_skip": "건너뛰기",
+        "conflict_replace": "덮어쓰기",
+        "recursive": "하위 폴더 포함",
+        "recursive_hint": "원격 피어가 지원하는 경우 중첩된 디렉터리를 재귀적으로 송수신합니다.",
+        "resume": "이어받기 요청",
+        "resume_hint": "중단된 바이너리 전송을 처음부터 다시 시작하지 않고 이어서 전송하도록 요청합니다.",
+        "streaming": "SSH 스트리밍",
+        "streaming_hint": "SSH 채널에서 Kermit 스트리밍 모드를 사용해 패킷 왕복 대기를 줄입니다. 시리얼 연결에서는 무시됩니다."
+      },
       "in_band_transfer": {
         "title": "인밴드 파일 전송",
         "enabled": "trzsz 전송 활성화",

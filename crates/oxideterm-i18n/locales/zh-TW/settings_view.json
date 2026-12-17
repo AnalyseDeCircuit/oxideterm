@@ -553,6 +553,25 @@
         "bytes_128": "128 位元組（預設）",
         "bytes_1024": "1024 位元組"
       },
+      "kermit": {
+        "title": "Kermit",
+        "mode": "傳輸模式",
+        "mode_hint": "傳輸原始檔案請使用二進位模式；需要轉換換行符號與字元編碼時可使用文字模式。",
+        "mode_binary": "二進位（預設）",
+        "mode_utf8": "文字（UTF-8）",
+        "mode_latin1": "文字（Latin-1）",
+        "conflict": "檔案衝突處理",
+        "conflict_hint": "接收檔案時若目標資料夾中已存在同名檔案所採取的處理方式。",
+        "conflict_rename": "重新命名",
+        "conflict_skip": "略過",
+        "conflict_replace": "覆寫",
+        "recursive": "包含子資料夾",
+        "recursive_hint": "在對端支援時遞迴傳送與接收巢狀子目錄。",
+        "resume": "請求續傳",
+        "resume_hint": "在二進位傳輸中向對端請求自中斷處續傳，而非重新傳送整個檔案。",
+        "streaming": "SSH 串流傳輸",
+        "streaming_hint": "在 SSH 通道上啟用 Kermit 串流傳輸以減少封包往返等待；序列埠連線會自動忽略此選項。"
+      },
       "in_band_transfer": {
         "title": "帶內檔案傳輸",
         "enabled": "啟用 trzsz 傳輸",

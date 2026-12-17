@@ -209,7 +209,9 @@
     "cmd_open_vnc_preview": "Ouvrir l’aperçu VNC",
     "cmd_privacy_mode": "Basculer le mode confidentialité",
     "cmd_deploy_public_key": "Déployer une clé publique SSH sur l'hôte actif",
-    "cmd_toggle_long_line_view": "Terminal : Basculer l'affichage lignes longues (sans retour)"
+    "cmd_toggle_long_line_view": "Terminal : Basculer l'affichage lignes longues (sans retour)",
+    "cmd_kermit_upload": "Terminal : Envoi Kermit",
+    "cmd_kermit_receive": "Terminal : Réception Kermit"
   },
   "common": {
     "enabled": "Activé",

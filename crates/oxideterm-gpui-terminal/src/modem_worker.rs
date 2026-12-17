@@ -41,6 +41,38 @@ pub(crate) struct KermitOptions {
     pub conflict: KermitConflict,
 }
 
+impl KermitOptions {
+    pub(crate) fn from_settings(settings: &oxideterm_settings::KermitTransferSettings) -> Self {
+        use oxideterm_modem_transfer::kermit::KermitCharset;
+
+        let mut config = KermitConfig::default();
+        match settings.mode {
+            oxideterm_settings::KermitTransferMode::Binary => {
+                config.charset = KermitCharset::Transparent;
+                config.mode = KermitTransferMode::Binary;
+            }
+            oxideterm_settings::KermitTransferMode::TextUtf8 => {
+                config.charset = KermitCharset::Utf8;
+                config.mode = KermitTransferMode::Text;
+            }
+            oxideterm_settings::KermitTransferMode::TextLatin1 => {
+                config.charset = KermitCharset::Latin1;
+                config.mode = KermitTransferMode::Text;
+            }
+        }
+        config.recursive = settings.recursive;
+        config.request_resume =
+            settings.request_resume && config.mode == KermitTransferMode::Binary;
+        config.streaming = settings.streaming;
+        let conflict = match settings.conflict {
+            oxideterm_settings::KermitConflictAction::Rename => KermitConflict::Rename,
+            oxideterm_settings::KermitConflictAction::Skip => KermitConflict::Skip,
+            oxideterm_settings::KermitConflictAction::Replace => KermitConflict::Replace,
+        };
+        Self { config, conflict }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum ModemPromptSelection {
     UploadFiles(Vec<PathBuf>),

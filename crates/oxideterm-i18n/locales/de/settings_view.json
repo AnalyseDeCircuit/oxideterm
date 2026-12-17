@@ -553,6 +553,25 @@
         "bytes_128": "128 Byte (Standard)",
         "bytes_1024": "1024 Byte"
       },
+      "kermit": {
+        "title": "Kermit",
+        "mode": "Übertragungsmodus",
+        "mode_hint": "Verwenden Sie den Binärmodus für unveränderte Dateien oder den Textmodus zum Konvertieren von Zeilenenden und Zeichenkodierung.",
+        "mode_binary": "Binär (Standard)",
+        "mode_utf8": "Text (UTF-8)",
+        "mode_latin1": "Text (Latin-1)",
+        "conflict": "Bei Dateikonflikt",
+        "conflict_hint": "Aktion, wenn eine empfangene Datei im Zielordner bereits vorhanden ist.",
+        "conflict_rename": "Umbenennen",
+        "conflict_skip": "Überspringen",
+        "conflict_replace": "Ersetzen",
+        "recursive": "Unterordner einschließen",
+        "recursive_hint": "Verschachtelte Verzeichnisse rekursiv senden und empfangen, sofern die Gegenseite dies unterstützt.",
+        "resume": "Fortsetzung anfordern",
+        "resume_hint": "Die Gegenseite bitten, unterbrochene Binärübertragungen fortzusetzen, statt von vorn zu beginnen.",
+        "streaming": "Streaming über SSH",
+        "streaming_hint": "Kermit-Streaming über SSH-Kanäle verwenden, um Paket-Wartezeiten zu verringern. Bei seriellen Verbindungen ignoriert."
+      },
       "in_band_transfer": {
         "title": "In-Band-Dateiübertragung",
         "enabled": "trzsz-Übertragung aktivieren",

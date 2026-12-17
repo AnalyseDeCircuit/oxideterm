@@ -58,6 +58,7 @@ pub enum TerminalSettingsSection {
     Keyboard,
     InBandTransfer,
     Xmodem,
+    Kermit,
     SessionLogging {
         default_directory: String,
     },
@@ -477,6 +478,70 @@ impl SettingsControls<'_> {
                     cx,
                 )],
             ),
+            TerminalSettingsSection::Kermit => {
+                let kermit = &settings.terminal.kermit;
+                let resume_enabled = kermit.mode == oxideterm_settings::KermitTransferMode::Binary;
+                let resume_row = if resume_enabled {
+                    self.bool_row(
+                        "settings_view.terminal.kermit.resume",
+                        "settings_view.terminal.kermit.resume_hint",
+                        kermit.request_resume,
+                        set_kermit_request_resume,
+                        cx,
+                    )
+                } else {
+                    self.setting_row(
+                        "settings_view.terminal.kermit.resume",
+                        "settings_view.terminal.kermit.resume_hint",
+                        oxideterm_gpui_ui::switch::switch_with(
+                            self.tokens,
+                            "settings_view.terminal.kermit.resume",
+                            String::new(),
+                            false,
+                            oxideterm_gpui_ui::switch::SwitchOptions::default().disabled(true),
+                        )
+                        .into_any_element(),
+                        cx,
+                    )
+                };
+                self.settings_card(
+                    "settings_view.terminal.kermit.title",
+                    "",
+                    self.separated_settings_rows(vec![
+                        self.select_setting_row(
+                            "settings_view.terminal.kermit.mode",
+                            "settings_view.terminal.kermit.mode_hint",
+                            SettingsSelect::KermitMode,
+                            kermit_mode_label(kermit.mode, &self.i18n),
+                            self.tokens.metrics.settings_select_width,
+                            cx,
+                        ),
+                        self.select_setting_row(
+                            "settings_view.terminal.kermit.conflict",
+                            "settings_view.terminal.kermit.conflict_hint",
+                            SettingsSelect::KermitConflict,
+                            kermit_conflict_label(kermit.conflict, &self.i18n),
+                            self.tokens.metrics.settings_select_width,
+                            cx,
+                        ),
+                        self.bool_row(
+                            "settings_view.terminal.kermit.recursive",
+                            "settings_view.terminal.kermit.recursive_hint",
+                            kermit.recursive,
+                            set_kermit_recursive,
+                            cx,
+                        ),
+                        resume_row,
+                        self.bool_row(
+                            "settings_view.terminal.kermit.streaming",
+                            "settings_view.terminal.kermit.streaming_hint",
+                            kermit.streaming,
+                            set_kermit_streaming,
+                            cx,
+                        ),
+                    ]),
+                )
+            }
             TerminalSettingsSection::SessionLogging { default_directory } => {
                 let configured_directory = settings
                     .terminal

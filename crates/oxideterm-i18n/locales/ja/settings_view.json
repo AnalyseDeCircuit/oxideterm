@@ -553,6 +553,25 @@
         "bytes_128": "128 バイト（既定）",
         "bytes_1024": "1024 バイト"
       },
+      "kermit": {
+        "title": "Kermit",
+        "mode": "転送モード",
+        "mode_hint": "そのまま転送する場合はバイナリ、改行コードや文字エンコーディングを変換する場合はテキストを使用します。",
+        "mode_binary": "バイナリ（既定）",
+        "mode_utf8": "テキスト（UTF-8）",
+        "mode_latin1": "テキスト（Latin-1）",
+        "conflict": "ファイル競合時の動作",
+        "conflict_hint": "受信したファイルが保存先フォルダーにすでに存在する場合の処理方法です。",
+        "conflict_rename": "名前を変更",
+        "conflict_skip": "スキップ",
+        "conflict_replace": "上書き",
+        "recursive": "サブフォルダーを含める",
+        "recursive_hint": "接続先が対応している場合、階層ディレクトリを再帰的に送受信します。",
+        "resume": "レジュームを要求",
+        "resume_hint": "中断されたバイナリ転送を最初からやり直さず、続きから再開するよう要求します。",
+        "streaming": "SSH ストリーミング",
+        "streaming_hint": "SSH チャネル上で Kermit ストリーミングを使い、パケット応答待ちを減らします。シリアル接続では無視されます。"
+      },
       "in_band_transfer": {
         "title": "インバンドファイル転送",
         "enabled": "trzsz 転送を有効化",

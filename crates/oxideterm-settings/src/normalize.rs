@@ -1225,6 +1225,20 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     );
     sanitize_enum(
         &mut settings,
+        &["terminal", "kermit", "mode"],
+        &["binary", "textUtf8", "textLatin1"],
+        "binary",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
+        &["terminal", "kermit", "conflict"],
+        &["rename", "skip", "replace"],
+        "rename",
+        &mut validation_warnings,
+    );
+    sanitize_enum(
+        &mut settings,
         &["terminal", "terminalDropFallback"],
         &["off", "zmodem", "trzsz"],
         "off",
@@ -1246,6 +1260,13 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
             .and_then(Value::as_object_mut)
     {
         in_band.insert("provider".to_string(), json!("trzsz"));
+    }
+    // Kermit resume applies only to binary transfers.
+    if let Some(terminal) = object_mut(&mut settings, "terminal")
+        && let Some(kermit) = terminal.get_mut("kermit").and_then(Value::as_object_mut)
+        && kermit.get("mode").and_then(Value::as_str) != Some("binary")
+    {
+        kermit.insert("requestResume".to_string(), json!(false));
     }
 
     if let Some(value) = get_path_mut(&mut settings, &["terminal", "highlightRules"]) {
