@@ -62,8 +62,10 @@ pub(crate) fn validate_native_plugin_manifest(
     }
     if let Some(definition) = helper {
         if definition.feature == "x11-server"
-            && (!cfg!(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))
-                || manifest.id != NativePluginRegistry::VCXSRV_ID)
+            && (!cfg!(all(
+                windows,
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            )) || manifest.id != NativePluginRegistry::VCXSRV_ID)
         {
             return Err("Unsupported X11 server provider or platform".into());
         }
