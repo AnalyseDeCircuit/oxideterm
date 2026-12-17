@@ -67,6 +67,8 @@ PORTABLE_UPDATE_MANIFEST_FILENAME = "portable-update.json"
 PORTABLE_UPDATE_MANIFEST_FORMAT = 1
 PACKAGE_VERSION_FILENAME = "VERSION"
 LINUX_PACKAGE_KIND_FILENAME = "PACKAGE_KIND"
+LINUX_HICOLOR_DIR = Path("usr/share/icons/hicolor")
+LINUX_LARGE_ICON_SIZE = "512x512"
 THIRD_PARTY_LICENSE_DIR = ROOT_DIR / "licenses" / "third-party"
 LINUX_DEB_GRAPHICS_RECOMMENDS = ("libegl1", "libvulkan1")
 LINUX_RPM_GRAPHICS_RECOMMENDS = ("libglvnd-egl", "vulkan-loader")
@@ -1814,10 +1816,10 @@ def copy_linux_icons(root: Path, identity: ReleaseIdentity) -> None:
         "64x64": "64x64.png",
         "128x128": "128x128.png",
         "256x256": "128x128@2x.png",
-        "512x512": "icon.png",
+        LINUX_LARGE_ICON_SIZE: "icon.png",
     }
     for size, source_name in icon_sources.items():
-        icon_dir = root / "usr" / "share" / "icons" / "hicolor" / size / "apps"
+        icon_dir = root / LINUX_HICOLOR_DIR / size / "apps"
         icon_dir.mkdir(parents=True, exist_ok=True)
         install_linux_app_icon(icon_dir, RESOURCE_DIR / "icons" / source_name, identity)
     doc_icon_sources = {
@@ -1829,7 +1831,7 @@ def copy_linux_icons(root: Path, identity: ReleaseIdentity) -> None:
     for size, source_name in doc_icon_sources.items():
         src = RESOURCE_DIR / "icons" / source_name
         if src.is_file():
-            mime_icon_dir = root / "usr" / "share" / "icons" / "hicolor" / size / "mimetypes"
+            mime_icon_dir = root / LINUX_HICOLOR_DIR / size / "mimetypes"
             mime_icon_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, mime_icon_dir / f"{OXIDE_BUNDLE_ICON_NAME}.png")
     mime_packages_dir = root / "usr" / "share" / "mime" / "packages"
@@ -2123,6 +2125,13 @@ def create_linux_deb(
         f"/opt/{identity.linux_install_dir}/{APP_BIN}",
     )
     copy_linux_icons(deb_root, identity)
+    # Qt may keep a stale hicolor index across installation. Its unthemed
+    # search runs after theme lookup, so user themes still take precedence.
+    pixmaps = deb_root / "usr/share/pixmaps"
+    pixmaps.mkdir(parents=True, exist_ok=True)
+    icon_dir = deb_root / LINUX_HICOLOR_DIR / LINUX_LARGE_ICON_SIZE / "apps"
+    icon = icon_dir / f"{identity.linux_desktop_id}.png"
+    (pixmaps / icon.name).symlink_to(os.path.relpath(icon, pixmaps))
 
     control_dir = deb_root / "DEBIAN"
     control_dir.mkdir(parents=True)

@@ -669,6 +669,38 @@ class ReleaseVersionTests(unittest.TestCase):
 
 
 class LinuxDesktopEntryTests(unittest.TestCase):
+    @unittest.skipUnless(
+        sys.platform == "linux" and shutil.which("dpkg-deb") and shutil.which("dpkg-shlibdeps"),
+        "Debian packaging tools are required",
+    )
+    def test_deb_launcher_keeps_theme_lookup_and_provides_a_pixmaps_fallback(self) -> None:
+        target = "x86_64-unknown-linux-gnu"
+        identity = package_native.release_identity("v2.5.4", "2.5.4")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with (
+                patch.object(package_native, "DIST_DIR", root),
+                patch.object(package_native, "host_triple", return_value=target),
+                patch.object(package_native, "copy_runtime_resources"),
+                patch.object(package_native, "RELEASE_DOCUMENTS", []),
+            ):
+                package_native.create_linux_deb(
+                    Path("/bin/true"), target, "2.5.4", "linux_x64", identity
+                )
+
+            installed = root / "installed"
+            subprocess.run(["dpkg-deb", "-x", next(root.glob("*.deb")), installed], check=True)
+            desktop = installed / "usr/share/applications/com.oxideterm.app.desktop"
+            main_entry = desktop.read_text(encoding="utf-8").split("\n\n", 1)[0]
+            self.assertIn("Icon=com.oxideterm.app", main_entry.splitlines())
+            fallback = installed / "usr/share/pixmaps/com.oxideterm.app.png"
+            themed = installed / "usr/share/icons/hicolor/512x512/apps/com.oxideterm.app.png"
+            self.assertEqual(fallback.resolve(strict=True), themed)
+            self.assertEqual(
+                fallback.read_bytes(),
+                (package_native.RESOURCE_DIR / "icons/icon.png").read_bytes(),
+            )
+
     def test_desktop_entry_registers_safe_render_action_and_window_class(self) -> None:
         identity = package_native.release_identity("v2.0.0", "2.0.0")
         with tempfile.TemporaryDirectory() as directory:
