@@ -114,21 +114,17 @@ pub enum Scroll {
 ///                        columns
 /// ```
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "serde", derive(Deserialize))]
 pub struct Grid<T: GridCell> {
     /// Current cursor for writing data.
-    #[cfg_attr(feature = "serde", serde(skip))]
     pub cursor: Cursor<T>,
 
     /// Last saved cursor.
-    #[cfg_attr(feature = "serde", serde(skip))]
     pub saved_cursor: Cursor<T>,
 
     /// Lines in the grid. Each row holds a list of cells corresponding to the
     /// columns in that row.
     raw: Storage<T>,
     /// Complete logical lines above the writable ring. Small grids need no directory.
-    #[cfg_attr(feature = "serde", serde(skip))]
     archive: Option<Box<archive::Archive<T>>>,
 
     /// Number of columns.
@@ -148,13 +144,41 @@ pub struct Grid<T: GridCell> {
     max_scroll_limit: usize,
 
     /// Rows evicted by scrolling, independent of the bounded history size.
-    #[cfg_attr(feature = "serde", serde(skip))]
     scrolled_out_lines: usize,
     // Independent of viewport damage: read-only history observers never consume this state.
-    #[cfg_attr(feature = "serde", serde(skip))]
     history_revision: u64,
-    #[cfg_attr(feature = "serde", serde(skip))]
     history_cleared: u64,
+}
+
+#[cfg(feature = "serde")]
+impl<'de, T: GridCell + Default + Deserialize<'de>> Deserialize<'de> for Grid<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Snapshot<T: GridCell> {
+            raw: Storage<T>,
+            columns: usize,
+            lines: usize,
+            display_offset: usize,
+            max_scroll_limit: usize,
+        }
+
+        let Snapshot { mut raw, columns, lines, display_offset, max_scroll_limit } =
+            Snapshot::<T>::deserialize(d)?;
+        // Older recordings stored the last visible index rather than the height.
+        // Normalize the ring origin before indexing either history or screen rows.
+        if lines > raw.len() || !raw.restore_visible_lines(lines) {
+            return Err(serde::de::Error::custom("inconsistent terminal grid height"));
+        }
+        Ok(Self {
+            raw, columns, lines, display_offset, max_scroll_limit,
+            cursor: Cursor::default(),
+            saved_cursor: Cursor::default(),
+            archive: None,
+            scrolled_out_lines: 0,
+            history_revision: 0,
+            history_cleared: 0,
+        })
+    }
 }
 
 impl<T: GridCell + Default> Grid<T> {

@@ -120,11 +120,15 @@ fn ref_test(dir: &Path) {
     term_grid.initialize_all();
     term_grid.truncate();
 
+    assert_eq!(grid.screen_lines(), term_grid.screen_lines());
+    assert_eq!(grid.total_lines(), term_grid.total_lines());
+    assert_eq!(grid.columns(), term_grid.columns());
+    assert_eq!(grid.display_offset(), term_grid.display_offset());
     if grid != term_grid {
-        for i in 0..grid.total_lines() {
+        for i in grid.topmost_line().0..=grid.bottommost_line().0 {
             for j in 0..grid.columns() {
-                let cell = term_grid[Line(i as i32)].cell(Column(j));
-                let original_cell = grid[Line(i as i32)].cell(Column(j));
+                let cell = term_grid[Line(i)].cell(Column(j));
+                let original_cell = grid[Line(i)].cell(Column(j));
                 if original_cell != cell {
                     println!("[{i}][{j}] {original_cell:?} => {cell:?}",);
                 }

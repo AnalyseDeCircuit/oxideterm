@@ -82,6 +82,15 @@ impl<T: GridCell> PartialEq for Storage<T> {
 }
 
 impl<T: GridCell> Storage<T> {
+    #[cfg(feature = "serde")]
+    pub(super) fn restore_visible_lines(&mut self, lines: usize) -> bool {
+        if self.visible_lines != lines && self.visible_lines.checked_add(1) != Some(lines) {
+            return false;
+        }
+        self.visible_lines = lines;
+        true
+    }
+
     #[inline]
     pub fn with_capacity(visible_lines: usize, columns: usize) -> Storage<T>
     where
