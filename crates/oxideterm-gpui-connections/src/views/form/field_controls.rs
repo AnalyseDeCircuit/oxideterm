@@ -1108,6 +1108,28 @@ impl ConnectionFormView {
         ))
     }
 
+    fn secret_visibility_button_size(&self) -> f32 {
+        (self.tokens.metrics.ui_control_height - 6.0).clamp(20.0, SECRET_VISIBILITY_BUTTON_SIZE)
+    }
+
+    fn mount_secret_visibility_button(&self, input: AnyElement, button: Div) -> AnyElement {
+        div()
+            .relative()
+            .child(input)
+            .child(
+                // Center vertically across compact/comfortable/spacious control heights.
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(SECRET_VISIBILITY_BUTTON_OFFSET))
+                    .flex()
+                    .items_center()
+                    .child(button),
+            )
+            .into_any_element()
+    }
+
     fn render_connection_secret_visibility(
         &self,
         input: AnyElement,
@@ -1121,39 +1143,31 @@ impl ConnectionFormView {
             } else {
                 LucideIcon::Eye
             };
-            div()
-                .relative()
-                .child(input)
-                .child(
-                    self.workspace_icon_action_button(
-                        icon,
-                        SECRET_VISIBILITY_ICON_SIZE,
-                        rgb(self.tokens.ui.text_muted),
-                        IconButtonOptions {
-                            hover_background: Some(rgba((self.tokens.ui.bg_hover << 8) | 0x99)),
-                            ..IconButtonOptions::opaque_toolbar(
-                                SECRET_VISIBILITY_BUTTON_SIZE,
-                                ButtonRadius::Sm,
-                            )
-                        },
-                        move |this, _event, _window, cx| {
-                            let toggled = this.update_connection_form_state(cx, |state| {
-                                state.form.as_mut().is_some_and(|form| {
-                                    toggle_connection_secret_field_visibility(form, field)
-                                })
-                            });
-                            if toggled {
-                                cx.notify();
-                            }
-                            cx.stop_propagation();
-                        },
-                        cx,
+            let button = self.workspace_icon_action_button(
+                icon,
+                SECRET_VISIBILITY_ICON_SIZE,
+                rgb(self.tokens.ui.text_muted),
+                IconButtonOptions {
+                    hover_background: Some(rgba((self.tokens.ui.bg_hover << 8) | 0x99)),
+                    ..IconButtonOptions::opaque_toolbar(
+                        self.secret_visibility_button_size(),
+                        ButtonRadius::Sm,
                     )
-                    .absolute()
-                    .right(px(SECRET_VISIBILITY_BUTTON_OFFSET))
-                    .top(px(SECRET_VISIBILITY_BUTTON_OFFSET)),
-                )
-                .into_any_element()
+                },
+                move |this, _event, _window, cx| {
+                    let toggled = this.update_connection_form_state(cx, |state| {
+                        state.form.as_mut().is_some_and(|form| {
+                            toggle_connection_secret_field_visibility(form, field)
+                        })
+                    });
+                    if toggled {
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                },
+                cx,
+            );
+            self.mount_secret_visibility_button(input, button)
         } else {
             input
         }
@@ -1176,6 +1190,7 @@ impl ConnectionFormView {
         }
         let loading = form.password_load_id.is_some();
         let error = form.password_load_error;
+        let button_size = self.secret_visibility_button_size();
         let button = if loading {
             oxideterm_gpui_ui::button::icon_button(
                 &self.tokens,
@@ -1186,10 +1201,7 @@ impl ConnectionFormView {
                 ),
                 IconButtonOptions {
                     loading: true,
-                    ..IconButtonOptions::opaque_toolbar(
-                        SECRET_VISIBILITY_BUTTON_SIZE,
-                        ButtonRadius::Sm,
-                    )
+                    ..IconButtonOptions::opaque_toolbar(button_size, ButtonRadius::Sm)
                 },
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1200,10 +1212,7 @@ impl ConnectionFormView {
                 rgb(self.tokens.ui.text_muted),
                 IconButtonOptions {
                     hover_background: Some(rgba((self.tokens.ui.bg_hover << 8) | 0x99)),
-                    ..IconButtonOptions::opaque_toolbar(
-                        SECRET_VISIBILITY_BUTTON_SIZE,
-                        ButtonRadius::Sm,
-                    )
+                    ..IconButtonOptions::opaque_toolbar(button_size, ButtonRadius::Sm)
                 },
                 |this, _, _, cx| {
                     this.reveal_edit_saved_password(cx);
@@ -1212,12 +1221,7 @@ impl ConnectionFormView {
                 cx,
             )
         };
-        let control = div().relative().child(input).child(
-            button
-                .absolute()
-                .right(px(SECRET_VISIBILITY_BUTTON_OFFSET))
-                .top(px(SECRET_VISIBILITY_BUTTON_OFFSET)),
-        );
+        let control = self.mount_secret_visibility_button(input, button);
         div()
             .flex()
             .flex_col()
