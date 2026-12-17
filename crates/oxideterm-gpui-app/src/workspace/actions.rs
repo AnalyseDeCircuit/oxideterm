@@ -1597,6 +1597,7 @@ impl WorkspaceApp {
             }
             "terminal.recording" => self.toggle_active_terminal_recording(cx),
             "terminal.toggleFreeTypeMode" => self.toggle_free_type_mode(cx),
+            "terminal.duplicate" => self.duplicate_active_terminal(window, cx),
             "terminal.closePanel" => self.close_terminal_panel(window, cx),
             "split.horizontal" => self.split_active_pane(SplitDirection::Horizontal, window, cx),
             "split.vertical" => self.split_active_pane(SplitDirection::Vertical, window, cx),

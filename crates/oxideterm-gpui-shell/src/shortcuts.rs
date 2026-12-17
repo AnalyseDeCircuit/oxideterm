@@ -171,6 +171,7 @@ gpui::actions!(
         TerminalClearScreen,
         TerminalRecording,
         TerminalFreeTypeMode,
+        DuplicateTerminal,
         PaletteEventLog,
         PaletteAiSidebar,
         PaletteBroadcast,

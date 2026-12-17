@@ -4,9 +4,9 @@ use oxideterm_i18n::I18n;
 use oxideterm_settings::PersistedSettings;
 
 use crate::{
-    CloseOtherTabs, ClosePane, CloseTab, CommandPalette, Copy, Cut, Find, FindNext, FindPrev,
-    FontDecrease, FontIncrease, FontReset, NewConnection, NewTerminal, NextTab, OpenSettings,
-    PaletteAiSidebar, PaletteBroadcast, PaletteCancelReconnect, PaletteCleanupDead,
+    CloseOtherTabs, ClosePane, CloseTab, CommandPalette, Copy, Cut, DuplicateTerminal, Find,
+    FindNext, FindPrev, FontDecrease, FontIncrease, FontReset, NewConnection, NewTerminal, NextTab,
+    OpenSettings, PaletteAiSidebar, PaletteBroadcast, PaletteCancelReconnect, PaletteCleanupDead,
     PaletteDetachTerminal, PaletteDisconnectAll, PaletteEventLog, PaletteHealthCheck,
     PaletteReconnectAll, PaletteResetPanes, Paste, PrevTab, Quit, ShellLauncher, ShowShortcuts,
     SplitHorizontal, SplitVertical, TerminalRecording, ToggleSidebar, ZenMode,
@@ -83,6 +83,10 @@ pub(crate) fn app_menus(settings: &PersistedSettings) -> Vec<Menu> {
             name: i18n.t("menu.terminal").into(),
             items: vec![
                 MenuItem::action(i18n.t("command_palette.cmd_new_terminal"), NewTerminal),
+                MenuItem::action(
+                    i18n.t("command_palette.cmd_duplicate_terminal"),
+                    DuplicateTerminal,
+                ),
                 MenuItem::action(i18n.t("command_palette.cmd_shell_launcher"), ShellLauncher),
                 MenuItem::action(i18n.t("command_palette.cmd_new_connection"), NewConnection),
                 MenuItem::separator(),

@@ -2116,6 +2116,10 @@ impl WorkspaceApp {
                         "settings_view.help.shortcut_recording",
                     ),
                     registry_row(
+                        "terminal.duplicate",
+                        "settings_view.help.shortcut_duplicate_terminal",
+                    ),
+                    registry_row(
                         "terminal.closePanel",
                         "settings_view.help.shortcut_close_panel",
                     ),
@@ -2386,6 +2390,12 @@ fn command_palette_specs() -> Vec<CommandSpec> {
             "command_palette.cmd_new_terminal",
             "app.newTerminal",
             LucideIcon::Terminal,
+        ),
+        keybinding_command(
+            "cmd:duplicate_terminal",
+            "command_palette.cmd_duplicate_terminal",
+            "terminal.duplicate",
+            LucideIcon::Copy,
         ),
         keybinding_command(
             "cmd:new_connection",

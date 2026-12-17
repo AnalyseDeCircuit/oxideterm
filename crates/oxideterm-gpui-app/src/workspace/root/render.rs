@@ -1242,6 +1242,12 @@ impl WorkspaceApp {
             .on_action(cx.listener(|this, _: &TerminalFreeTypeMode, _window, cx| {
                 this.toggle_free_type_mode(cx);
             }))
+            .on_action(cx.listener(|this, _: &DuplicateTerminal, window, cx| {
+                this.duplicate_active_terminal(window, cx);
+                // GPUI dispatches the action before raw key capture; stop here
+                // so one shortcut press does not open two duplicate terminals.
+                cx.stop_propagation();
+            }))
             .on_action(cx.listener(|this, _: &PaletteEventLog, window, cx| {
                 this.open_notification_center_tab(window, cx);
             }))

@@ -255,18 +255,18 @@ use self::tabs::{TabRemovalTransition, TerminalLocation};
 use self::terminal_entity::{WorkspaceTerminalEntity, WorkspaceTerminalEvent};
 use self::window_intent::WorkspaceWindowIntentEntity;
 use crate::{
-    CloseOtherTabs, ClosePane, CloseSearch, CloseTab, CommandPalette, Copy, Cut, Find, FindNext,
-    FindPrev, FontDecrease, FontIncrease, FontReset, GoToTab1, GoToTab2, GoToTab3, GoToTab4,
-    GoToTab5, GoToTab6, GoToTab7, GoToTab8, GoToTab9, NewConnection, NewTerminal, NextTab,
-    OpenSettings, PaletteAiSidebar, PaletteBroadcast, PaletteCancelReconnect, PaletteCleanupDead,
-    PaletteDetachTerminal, PaletteDisconnectAll, PaletteEventLog, PaletteHealthCheck,
-    PaletteReconnectAll, PaletteResetPanes, Paste, PrevTab, Quit, ShellLauncher, ShowShortcuts,
-    SplitHorizontal, SplitNavLeft, SplitNavRight, SplitVertical, SwitchLocaleChinese,
-    SwitchLocaleEnglish, SwitchLocaleFrench, SwitchLocaleGerman, SwitchLocaleItalian,
-    SwitchLocaleJapanese, SwitchLocaleKorean, SwitchLocalePortugueseBrazil, SwitchLocaleSpanish,
-    SwitchLocaleTraditionalChinese, SwitchLocaleVietnamese, TerminalAiPanel, TerminalClearScreen,
-    TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen, TogglePrivacyMode, ToggleSidebar,
-    ZenMode,
+    CloseOtherTabs, ClosePane, CloseSearch, CloseTab, CommandPalette, Copy, Cut, DuplicateTerminal,
+    Find, FindNext, FindPrev, FontDecrease, FontIncrease, FontReset, GoToTab1, GoToTab2, GoToTab3,
+    GoToTab4, GoToTab5, GoToTab6, GoToTab7, GoToTab8, GoToTab9, NewConnection, NewTerminal,
+    NextTab, OpenSettings, PaletteAiSidebar, PaletteBroadcast, PaletteCancelReconnect,
+    PaletteCleanupDead, PaletteDetachTerminal, PaletteDisconnectAll, PaletteEventLog,
+    PaletteHealthCheck, PaletteReconnectAll, PaletteResetPanes, Paste, PrevTab, Quit,
+    ShellLauncher, ShowShortcuts, SplitHorizontal, SplitNavLeft, SplitNavRight, SplitVertical,
+    SwitchLocaleChinese, SwitchLocaleEnglish, SwitchLocaleFrench, SwitchLocaleGerman,
+    SwitchLocaleItalian, SwitchLocaleJapanese, SwitchLocaleKorean, SwitchLocalePortugueseBrazil,
+    SwitchLocaleSpanish, SwitchLocaleTraditionalChinese, SwitchLocaleVietnamese, TerminalAiPanel,
+    TerminalClearScreen, TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen,
+    TogglePrivacyMode, ToggleSidebar, ZenMode,
 };
 use crate::{assets::LucideIcon, bundled_fonts};
 use oxideterm_gpui_connections::form_state::TerminalLaunchOrigin;

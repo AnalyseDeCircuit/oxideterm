@@ -191,6 +191,12 @@ pub fn workspace_definitions() -> Vec<ActionDefinition> {
             KeyCombo::cmd_shift("f"),
             KeyCombo::ctrl_alt("f"),
         ),
+        def(
+            "terminal.duplicate",
+            ActionScope::Terminal,
+            KeyCombo::cmd_shift("n"),
+            KeyCombo::ctrl_shift("n"),
+        ),
         def_with_terminal_behavior(
             "terminal.closePanel",
             ActionScope::Terminal,

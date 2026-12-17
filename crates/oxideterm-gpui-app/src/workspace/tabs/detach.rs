@@ -1478,6 +1478,9 @@ impl WorkspaceApp {
             Detach
         }];
         let host = self.tab_host.read(cx);
+        if self.can_duplicate_terminal_for_tab(id, cx) {
+            actions.push(DuplicateTerminal);
+        }
         if !host.is_outside_main_window(id) {
             actions.push(NewTerminalInGroup);
             if host.group_eligible(id) {
@@ -1542,6 +1545,9 @@ impl WorkspaceApp {
     ) {
         use TabCommand::*;
         match cmd {
+            DuplicateTerminal => {
+                self.duplicate_terminal_for_tab(id, w, cx);
+            }
             NewTerminalInGroup => {
                 let right = self.tab_host.read(cx).in_right_group(id);
                 self.new_terminal_in_group(right, w, cx);

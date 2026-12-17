@@ -10,6 +10,7 @@ use std::rc::Rc;
 pub enum Command {
     Rename,
     Edit,
+    DuplicateTerminal,
     NewTerminalInGroup,
     MoveGroup,
     Detach,
@@ -113,6 +114,11 @@ impl Options {
             );
         }
         for (cmd, key, icon) in [
+            (
+                DuplicateTerminal,
+                "tabbar.duplicate_terminal",
+                "lucide/copy.svg",
+            ),
             (
                 NewTerminalInGroup,
                 "tabbar.new_terminal_in_group",

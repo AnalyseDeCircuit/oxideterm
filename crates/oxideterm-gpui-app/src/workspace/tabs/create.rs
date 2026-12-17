@@ -58,6 +58,48 @@ fn should_use_dedicated_terminal_connection(
             || saved_policy.unwrap_or(manual_node_policy))
 }
 
+enum DuplicateTerminalTarget {
+    Local {
+        pane_id: PaneId,
+        session_id: TerminalSessionId,
+        group: Option<bool>,
+    },
+    Ssh {
+        pane_id: PaneId,
+        node_id: NodeId,
+        group: Option<bool>,
+    },
+}
+
+fn resolve_duplicated_local_cwd(
+    is_wsl: bool,
+    live_cwd: Option<(
+        std::path::PathBuf,
+        oxideterm_environment::CurrentDirectorySource,
+    )>,
+    fallback_cwd: Option<std::path::PathBuf>,
+    mut is_existing_dir: impl FnMut(&std::path::Path) -> bool,
+) -> Option<std::path::PathBuf> {
+    if is_wsl {
+        // ProcessFallback on Windows reflects the host wsl.exe wrapper process,
+        // not the Linux shell inside WSL; only trust shell-reported or user CWDs.
+        if let Some((path, source)) = live_cwd
+            && source != oxideterm_environment::CurrentDirectorySource::ProcessFallback
+            && !path.as_os_str().is_empty()
+        {
+            return Some(path);
+        }
+        return fallback_cwd.filter(|path| !path.as_os_str().is_empty());
+    }
+    if let Some((path, _)) = live_cwd
+        && !path.as_os_str().is_empty()
+        && is_existing_dir(&path)
+    {
+        return Some(path);
+    }
+    fallback_cwd.filter(|path| !path.as_os_str().is_empty() && is_existing_dir(path))
+}
+
 type SshRouteEndpoint<'a> = (&'a str, u16, &'a str);
 
 fn saved_node_route_matches_endpoints(
@@ -656,6 +698,203 @@ impl WorkspaceApp {
             Ok((id, _)) => self.mark_manual_terminal_created(id, cx),
             Err(_) => tracing::warn!("Could not start local terminal in tab group"),
         }
+    }
+
+    pub(in crate::workspace) fn can_duplicate_terminal_for_tab(
+        &self,
+        tab_id: TabId,
+        cx: &App,
+    ) -> bool {
+        self.duplicate_target_for_tab(tab_id, cx).is_some()
+    }
+
+    pub(in crate::workspace) fn duplicate_active_terminal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        let Some(tab_id) = self.active_tab_id(cx) else {
+            return;
+        };
+        self.duplicate_terminal_for_tab(tab_id, window, cx);
+    }
+
+    pub(in crate::workspace) fn duplicate_terminal_for_tab(
+        &mut self,
+        tab_id: TabId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding_disclaimer_locked() {
+            return;
+        }
+        let Some(target) = self.duplicate_target_for_tab(tab_id, cx) else {
+            return;
+        };
+        match target {
+            DuplicateTerminalTarget::Local {
+                pane_id,
+                session_id,
+                group,
+            } => {
+                let (local_config, instance) =
+                    self.duplicated_local_terminal_launch(pane_id, session_id, cx);
+                if let Some(profile_id) = instance.profile_id.as_deref() {
+                    let _ = self
+                        .connection_store
+                        .mark_local_terminal_profile_used(profile_id);
+                }
+                match self.create_terminal_tab_for_pty(local_config, instance, group, window, cx) {
+                    Ok((new_session_id, _)) => {
+                        self.mark_manual_terminal_created(new_session_id, cx);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "could not duplicate local terminal");
+                        self.connections.session_manager.update(cx, |manager, cx| {
+                            manager.set_status(Some(error.to_string()), cx)
+                        });
+                    }
+                }
+            }
+            DuplicateTerminalTarget::Ssh {
+                pane_id,
+                node_id,
+                group,
+            } => {
+                if !self.allow_discovery_channel_request(&node_id, window, cx) {
+                    return;
+                }
+                let Some(title) = self.ssh_nodes.get(&node_id).map(|node| node.title.clone())
+                else {
+                    return;
+                };
+                let post_connect_command = self.ssh_node_post_connect_command(&node_id);
+                let remote_cwd = self
+                    .tab_host
+                    .read(cx)
+                    .panes()
+                    .get(&pane_id)
+                    .and_then(|pane| {
+                        super::super::terminal_cwd::terminal_cwd_snapshot_from_pane(
+                            oxideterm_environment::CurrentDirectoryScope::ssh_node(
+                                node_id.0.clone(),
+                            ),
+                            pane.read(cx),
+                        )
+                    })
+                    .map(|snapshot| snapshot.path().to_string());
+                match self.create_ssh_terminal_tab_for_existing_node_in_group(
+                    &node_id,
+                    post_connect_command,
+                    remote_cwd,
+                    title,
+                    group,
+                    window,
+                    cx,
+                ) {
+                    Ok(new_session_id) => {
+                        self.mark_manual_terminal_created(new_session_id, cx);
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            node_id = %node_id.0,
+                            %error,
+                            "could not duplicate ssh terminal"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    fn duplicate_target_for_tab(&self, tab_id: TabId, cx: &App) -> Option<DuplicateTerminalTarget> {
+        let tab = self.tab_by_id(tab_id, cx)?;
+        let pane_id = tab.active_pane_id?;
+        let session_id = tab.root_pane.as_ref()?.session_id_for_pane(pane_id)?;
+        let kind = self.terminal_kind_for_pane(pane_id, cx)?;
+        let host = self.tab_host.read(cx);
+        let group = (!host.is_outside_main_window(tab_id)).then(|| host.in_right_group(tab_id));
+        match kind {
+            oxideterm_terminal::TerminalSessionKind::LocalPty => {
+                let pane = host.panes().get(&pane_id)?;
+                // Discovery PTYs require a fresh provider authorization per launch.
+                if self
+                    .plugin_entity
+                    .read(cx)
+                    .discovery_terminal(&pane.read(cx).shared_session())
+                {
+                    return None;
+                }
+                Some(DuplicateTerminalTarget::Local {
+                    pane_id,
+                    session_id,
+                    group,
+                })
+            }
+            oxideterm_terminal::TerminalSessionKind::SshPty => {
+                let node_id = self
+                    .workspace_runtime
+                    .read(cx)
+                    .ssh_terminal_node_id(session_id)?;
+                if !self.node_is_ready_for_terminal(&node_id) {
+                    return None;
+                }
+                Some(DuplicateTerminalTarget::Ssh {
+                    pane_id,
+                    node_id,
+                    group,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn duplicated_local_terminal_launch(
+        &self,
+        pane_id: PaneId,
+        session_id: TerminalSessionId,
+        cx: &App,
+    ) -> (
+        LocalPtyConfig,
+        super::super::local_sessions::LocalTerminalInstance,
+    ) {
+        let host = self.tab_host.read(cx);
+        let source_instance = host.local_sessions.get(&session_id).cloned();
+        let mut local_config = self.local_terminal_config();
+        if let Some(instance) = &source_instance {
+            local_config.shell = instance.shell.clone();
+            local_config.cwd = instance.cwd.clone();
+            local_config.remove_env = instance.remove_env.clone();
+        }
+        let is_wsl = local_config
+            .shell
+            .as_ref()
+            .is_some_and(|shell| shell.id.starts_with("wsl"));
+        let live_cwd = host.panes().get(&pane_id).and_then(|pane| {
+            super::super::terminal_cwd::terminal_cwd_snapshot_from_pane(
+                oxideterm_environment::CurrentDirectoryScope::Local,
+                pane.read(cx),
+            )
+            .map(|snapshot| (std::path::PathBuf::from(snapshot.path()), snapshot.source()))
+        });
+        local_config.cwd =
+            resolve_duplicated_local_cwd(is_wsl, live_cwd, local_config.cwd.take(), |path| {
+                path.is_dir()
+            });
+        let instance = match source_instance {
+            Some(mut instance) => {
+                instance.cwd = local_config.cwd.clone();
+                instance
+            }
+            None => super::super::local_sessions::LocalTerminalInstance::new(
+                &local_config,
+                self.local_terminal_tab_title(),
+            ),
+        };
+        (local_config, instance)
     }
 
     fn create_terminal_tab_for_pty(
@@ -2097,6 +2336,27 @@ impl WorkspaceApp {
         allow_dedicated_connection: bool,
         cx: &mut Context<Self>,
     ) -> Result<SshSessionConfig> {
+        self.ssh_terminal_session_config_with_directory(
+            node_id,
+            session_id,
+            reuse_connection_id,
+            post_connect_command,
+            None,
+            allow_dedicated_connection,
+            cx,
+        )
+    }
+
+    fn ssh_terminal_session_config_with_directory(
+        &mut self,
+        node_id: &NodeId,
+        session_id: TerminalSessionId,
+        reuse_connection_id: Option<String>,
+        post_connect_command: Option<String>,
+        working_directory_override: Option<String>,
+        allow_dedicated_connection: bool,
+        cx: &mut Context<Self>,
+    ) -> Result<SshSessionConfig> {
         let (
             host,
             port,
@@ -2203,7 +2463,11 @@ impl WorkspaceApp {
         }
         .with_terminal_route(connection_id, Some(admission))
         .with_post_connect_command(post_connect_command)
-        .with_default_project_directory(self.ssh_node_default_project_directory(node_id))
+        .with_default_project_directory(
+            working_directory_override
+                .filter(|dir| !dir.trim().is_empty())
+                .or_else(|| self.ssh_node_default_project_directory(node_id)),
+        )
         // Both policies keep remounted tabs on the deferred PTY boundary
         // so authentication cannot briefly start at a fallback size.
         .with_deferred_pty(true)
@@ -2220,17 +2484,37 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(PaneId, TerminalSessionId)> {
+        self.create_ssh_terminal_pane_for_existing_node_with_directory(
+            node_id,
+            post_connect_command,
+            None,
+            allow_dedicated_connection,
+            window,
+            cx,
+        )
+    }
+
+    fn create_ssh_terminal_pane_for_existing_node_with_directory(
+        &mut self,
+        node_id: &NodeId,
+        post_connect_command: Option<String>,
+        working_directory_override: Option<String>,
+        allow_dedicated_connection: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(PaneId, TerminalSessionId)> {
         if allow_dedicated_connection && !self.allow_discovery_channel_request(node_id, window, cx)
         {
             anyhow::bail!(self.i18n.t("settings_view.discovery.reopen"));
         }
         let pane_id = self.alloc_pane_id(cx);
         let session_id = self.alloc_session_id(cx);
-        let session_config = self.ssh_terminal_session_config(
+        let session_config = self.ssh_terminal_session_config_with_directory(
             node_id,
             session_id,
             None,
             post_connect_command,
+            working_directory_override,
             allow_dedicated_connection,
             cx,
         )?;
@@ -2373,6 +2657,28 @@ impl WorkspaceApp {
         }
     }
 
+    fn create_ssh_terminal_tab_for_existing_node_in_group(
+        &mut self,
+        node_id: &NodeId,
+        post_connect_command: Option<String>,
+        working_directory_override: Option<String>,
+        title: String,
+        group: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<TerminalSessionId> {
+        self.create_ssh_terminal_tab_for_existing_node_with_options(
+            node_id,
+            post_connect_command,
+            working_directory_override,
+            title,
+            group,
+            true,
+            window,
+            cx,
+        )
+    }
+
     fn create_ssh_terminal_tab_for_existing_node_with_policy(
         &mut self,
         node_id: &NodeId,
@@ -2382,15 +2688,41 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<TerminalSessionId> {
-        let tab_id = self.alloc_tab_id(cx);
-        let (pane_id, session_id) = self.create_ssh_terminal_pane_for_existing_node(
+        self.create_ssh_terminal_tab_for_existing_node_with_options(
             node_id,
             post_connect_command,
+            None,
+            title,
+            None,
             allow_dedicated_connection,
             window,
             cx,
-        )?;
-        self.insert_tab(
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_ssh_terminal_tab_for_existing_node_with_options(
+        &mut self,
+        node_id: &NodeId,
+        post_connect_command: Option<String>,
+        working_directory_override: Option<String>,
+        title: String,
+        group: Option<bool>,
+        allow_dedicated_connection: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<TerminalSessionId> {
+        let tab_id = self.alloc_tab_id(cx);
+        let (pane_id, session_id) = self
+            .create_ssh_terminal_pane_for_existing_node_with_directory(
+                node_id,
+                post_connect_command,
+                working_directory_override,
+                allow_dedicated_connection,
+                window,
+                cx,
+            )?;
+        self.insert_tab_in_group(
             Tab {
                 id: tab_id,
                 kind: TabKind::SshTerminal,
@@ -2399,6 +2731,7 @@ impl WorkspaceApp {
                 root_pane: Some(PaneNode::leaf(pane_id, session_id)),
                 active_pane_id: Some(pane_id),
             },
+            group,
             cx,
         );
         self.bind_terminal_location(tab_id, pane_id, session_id, cx);
@@ -3839,5 +4172,84 @@ mod create_tests {
                 foreign_owner_allowed.then_some(node_id),
             );
         }
+    }
+
+    #[test]
+    fn duplicated_local_cwd_preserves_wsl_shell_cwd_skips_host_process_fallback_and_falls_back_on_missing_local_dir()
+     {
+        use oxideterm_environment::CurrentDirectorySource;
+        use std::path::PathBuf;
+
+        // WSL keeps shell-reported Linux paths without running host Path::is_dir().
+        assert_eq!(
+            resolve_duplicated_local_cwd(
+                true,
+                Some((
+                    PathBuf::from("/home/alice/project"),
+                    CurrentDirectorySource::ShellIntegration,
+                )),
+                Some(PathBuf::from("/srv/fallback")),
+                |_| false,
+            ),
+            Some(PathBuf::from("/home/alice/project")),
+        );
+
+        // WSL ignores host wsl.exe ProcessFallback and preserves the profile fallback or None (--cd ~).
+        assert_eq!(
+            resolve_duplicated_local_cwd(
+                true,
+                Some((
+                    PathBuf::from(r"C:\Windows\System32"),
+                    CurrentDirectorySource::ProcessFallback,
+                )),
+                Some(PathBuf::from("/srv/fallback")),
+                |_| true,
+            ),
+            Some(PathBuf::from("/srv/fallback")),
+        );
+        assert_eq!(
+            resolve_duplicated_local_cwd(
+                true,
+                Some((
+                    PathBuf::from(r"C:\Windows\System32"),
+                    CurrentDirectorySource::ProcessFallback,
+                )),
+                None,
+                |_| true,
+            ),
+            None,
+        );
+
+        // Non-WSL local shells keep an existing live directory and fall back when deleted.
+        let existing = PathBuf::from("/tmp/existing");
+        let fallback = PathBuf::from("/tmp/fallback");
+        let deleted = PathBuf::from("/tmp/deleted");
+        assert_eq!(
+            resolve_duplicated_local_cwd(
+                false,
+                Some((existing.clone(), CurrentDirectorySource::ProcessFallback)),
+                Some(fallback.clone()),
+                |path| path == existing.as_path() || path == fallback.as_path(),
+            ),
+            Some(existing.clone()),
+        );
+        assert_eq!(
+            resolve_duplicated_local_cwd(
+                false,
+                Some((deleted.clone(), CurrentDirectorySource::ShellIntegration)),
+                Some(fallback.clone()),
+                |path| path == fallback.as_path(),
+            ),
+            Some(fallback.clone()),
+        );
+        assert_eq!(
+            resolve_duplicated_local_cwd(
+                false,
+                Some((deleted, CurrentDirectorySource::ShellIntegration)),
+                Some(PathBuf::from("/tmp/also-missing")),
+                |_| false,
+            ),
+            None,
+        );
     }
 }

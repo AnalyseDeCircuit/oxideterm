@@ -3,9 +3,9 @@ use serde_json::{Map, Value};
 use std::sync::LazyLock;
 
 use crate::{
-    CloseOtherTabs, CloseTab, CommandPalette, Copy, Cut, Find, FontDecrease, FontIncrease,
-    FontReset, GoToTab1, GoToTab2, GoToTab3, GoToTab4, GoToTab5, GoToTab6, GoToTab7, GoToTab8,
-    GoToTab9, NewConnection, NewTerminal, NextTab, OpenSettings, PaletteAiSidebar,
+    CloseOtherTabs, CloseTab, CommandPalette, Copy, Cut, DuplicateTerminal, Find, FontDecrease,
+    FontIncrease, FontReset, GoToTab1, GoToTab2, GoToTab3, GoToTab4, GoToTab5, GoToTab6, GoToTab7,
+    GoToTab8, GoToTab9, NewConnection, NewTerminal, NextTab, OpenSettings, PaletteAiSidebar,
     PaletteBroadcast, PaletteEventLog, Paste, PrevTab, Quit, ShellLauncher, ShowShortcuts,
     SplitHorizontal, SplitNavLeft, SplitNavRight, SplitVertical, TerminalAiPanel,
     TerminalClearScreen, TerminalFreeTypeMode, TerminalRecording, ToggleFullscreen,
@@ -438,6 +438,7 @@ fn push_action_binding(bindings: &mut Vec<KeyBinding>, action_id: &str, combo: &
         "terminal.aiPanel" => push_binding!(TerminalAiPanel),
         "terminal.recording" => push_binding!(TerminalRecording),
         "terminal.toggleFreeTypeMode" => push_binding!(TerminalFreeTypeMode),
+        "terminal.duplicate" => push_binding!(DuplicateTerminal),
         "terminal.closePanel" => {}
         "split.horizontal" => push_binding!(SplitHorizontal),
         "split.vertical" => push_binding!(SplitVertical),
@@ -1176,6 +1177,69 @@ mod tests {
             "app.newTerminal",
             &overrides
         ));
+    }
+
+    #[test]
+    fn duplicate_terminal_keybinding_has_no_default_conflict_and_supports_override_and_unbind() {
+        let mut overrides = Map::new();
+        let definition =
+            action_definition("terminal.duplicate").expect("terminal.duplicate is registered");
+        assert_eq!(definition.scope, ActionScope::Terminal);
+
+        // Default chords must not collide with any other built-in action on either platform.
+        for side in [KeybindingSide::Mac, KeybindingSide::Other] {
+            let conflicts = ACTION_DEFINITIONS
+                .iter()
+                .filter(|other| other.id != definition.id)
+                .filter(|other| {
+                    effective_combos(other, &overrides, side)
+                        .contains(definition.default_combo(side))
+                })
+                .map(|other| other.id.as_ref())
+                .collect::<Vec<_>>();
+            assert_eq!(conflicts, Vec::<&str>::new(), "{side:?}");
+        }
+
+        let default_chord = if cfg!(target_os = "macos") {
+            "cmd-shift-n"
+        } else {
+            "ctrl-shift-n"
+        };
+        assert_eq!(
+            matched_action_for_keystroke(&Keystroke::parse(default_chord).unwrap(), &overrides)
+                .map(|(def, _)| def.id.as_ref()),
+            Some("terminal.duplicate")
+        );
+
+        let side = KeybindingSide::current();
+        set_override(
+            &mut overrides,
+            "terminal.duplicate",
+            side,
+            KeyCombo::ctrl_alt("d"),
+        );
+        assert_eq!(
+            matched_action_for_keystroke(&Keystroke::parse(default_chord).unwrap(), &overrides)
+                .map(|(def, _)| def.id.as_ref()),
+            None
+        );
+        assert_eq!(
+            matched_action_for_keystroke(&Keystroke::parse("ctrl-alt-d").unwrap(), &overrides)
+                .map(|(def, _)| def.id.as_ref()),
+            Some("terminal.duplicate")
+        );
+
+        set_unbound_override(&mut overrides, "terminal.duplicate", side);
+        assert_eq!(
+            matched_action_for_keystroke(&Keystroke::parse("ctrl-alt-d").unwrap(), &overrides)
+                .map(|(def, _)| def.id.as_ref()),
+            None
+        );
+        assert_eq!(
+            matched_action_for_keystroke(&Keystroke::parse(default_chord).unwrap(), &overrides)
+                .map(|(def, _)| def.id.as_ref()),
+            None
+        );
     }
 }
 
