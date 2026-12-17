@@ -90,13 +90,17 @@ fn window_titlebar_visibility(
     is_fullscreen: bool,
     decorations: gpui::Decorations,
     show_window_titlebar: bool,
+    use_system_titlebar: bool,
 ) -> bool {
     // On Linux, server-decorated windows (e.g. DDE/UOS, XFCE, or Wayland SSD
     // compositors) already provide a native titlebar; hide client chrome to
-    // avoid stacked double titlebars and duplicate caption buttons.
+    // avoid stacked double titlebars and duplicate caption buttons. When the
+    // user requests a system titlebar on a compositor that falls back to Client
+    // (such as GNOME Wayland), keep the built-in titlebar visible as fallback.
     !is_fullscreen
         && (!is_linux
-            || (show_window_titlebar && matches!(decorations, gpui::Decorations::Client { .. })))
+            || ((show_window_titlebar || use_system_titlebar)
+                && matches!(decorations, gpui::Decorations::Client { .. })))
 }
 
 #[derive(Clone, Copy)]
@@ -168,14 +172,13 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn window_titlebar_controls_visible(&self, window: &Window) -> bool {
+        let appearance = &self.settings_store.settings().appearance;
         window_titlebar_visibility(
             cfg!(target_os = "linux"),
             window.is_fullscreen(),
             window.window_decorations(),
-            self.settings_store
-                .settings()
-                .appearance
-                .show_window_titlebar,
+            appearance.show_window_titlebar,
+            appearance.use_system_titlebar,
         )
     }
 
@@ -817,18 +820,26 @@ mod tests {
             tiling: gpui::Tiling::default(),
         };
         let server = gpui::Decorations::Server;
-        for (is_linux, is_fullscreen, decorations, show_setting, expected) in [
-            (true, false, client, true, true),
-            (true, false, server, true, false),
-            (true, false, client, false, false),
-            (true, true, client, true, false),
-            (false, false, server, false, true),
-            (false, true, server, true, false),
+        for (is_linux, is_fullscreen, decorations, show_setting, system_titlebar, expected) in [
+            (true, false, client, true, false, true),
+            (true, false, server, true, false, false),
+            (true, false, server, true, true, false),
+            (true, false, client, false, false, false),
+            (true, false, client, false, true, true),
+            (true, true, client, true, false, false),
+            (false, false, server, false, false, true),
+            (false, true, server, true, false, false),
         ] {
             assert_eq!(
-                window_titlebar_visibility(is_linux, is_fullscreen, decorations, show_setting),
+                window_titlebar_visibility(
+                    is_linux,
+                    is_fullscreen,
+                    decorations,
+                    show_setting,
+                    system_titlebar,
+                ),
                 expected,
-                "is_linux={is_linux} fullscreen={is_fullscreen} decorations={decorations:?} show={show_setting}"
+                "is_linux={is_linux} fullscreen={is_fullscreen} decorations={decorations:?} show={show_setting} system={system_titlebar}"
             );
         }
     }

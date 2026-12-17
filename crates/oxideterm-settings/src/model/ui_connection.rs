@@ -148,6 +148,8 @@ pub struct AppearanceSettings {
     #[serde(default = "default_show_window_titlebar")]
     pub show_window_titlebar: bool,
     #[serde(default)]
+    pub use_system_titlebar: bool,
+    #[serde(default)]
     pub zen_mode_keep_tabbar: bool,
     #[serde(default = "default_window_opacity")]
     pub window_opacity: f64,
@@ -183,6 +185,7 @@ impl Default for AppearanceSettings {
             ui_font_size: default_ui_font_size(),
             ui_font_family: String::new(),
             show_window_titlebar: true,
+            use_system_titlebar: false,
             zen_mode_keep_tabbar: false,
             window_opacity: DEFAULT_WINDOW_OPACITY,
             animation_speed: AnimationSpeed::Normal,

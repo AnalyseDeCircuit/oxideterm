@@ -1024,6 +1024,8 @@
       "ui_font_size": "Cỡ chữ giao diện",
       "ui_font_size_hint": "Điều chỉnh cỡ chữ trên toàn bộ giao diện ứng dụng",
       "zen_mode_keep_tabbar": "Giữ thanh tab trong chế độ Zen",
+      "use_system_titlebar": "Dùng thanh tiêu đề hệ thống",
+      "use_system_titlebar_hint": "Chỉ trên Linux. Để môi trường desktop vẽ thanh tiêu đề và các nút cửa sổ gốc; tự động quay lại thanh tiêu đề tích hợp nếu trình tổng hợp không hỗ trợ trang trí phía máy chủ.",
       "show_window_titlebar": "Hiện thanh tiêu đề cửa sổ",
       "show_window_titlebar_hint": "Chỉ dành cho Linux. Tắt khi dùng trình tổng hợp xếp ô; dùng phím tắt của trình tổng hợp để di chuyển, đổi kích thước hoặc đóng cửa sổ.",
       "window_opacity": "Độ mờ cửa sổ",

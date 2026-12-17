@@ -921,6 +921,7 @@ mod misc_tests {
             UpdateProxyMode::Application
         );
         assert!(defaulted.appearance.show_window_titlebar);
+        assert!(!defaulted.appearance.use_system_titlebar);
         assert_eq!(defaulted.appearance.window_opacity, DEFAULT_WINDOW_OPACITY);
         assert!(defaulted.ssh_config.auto_load_hosts);
         assert!(!defaulted.ssh_config.auto_sync_hosts);

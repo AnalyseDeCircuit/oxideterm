@@ -91,6 +91,14 @@ impl WorkspaceApp {
                 self.edit_settings(|settings| settings.appearance.app_icon = variant, cx);
                 cx.stop_propagation();
             }
+            AppearanceAction::SystemTitlebar(checked) => {
+                self.edit_settings(
+                    |settings| settings.appearance.use_system_titlebar = !checked,
+                    cx,
+                );
+                // Re-apply native decorations across the main and detached windows.
+                cx.refresh_windows();
+            }
             AppearanceAction::Titlebar(checked) => {
                 self.edit_settings(
                     |settings| settings.appearance.show_window_titlebar = !checked,

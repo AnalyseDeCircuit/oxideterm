@@ -747,8 +747,16 @@ impl WorkspaceApp {
         let entry_handoff_origin = entry_handoff_origin.filter(|_| self.tokens.motion.enabled);
         // Mount ownership is provisional until GPUI finishes creating the window.
         let background_cache_byte_limit = self.render_policy.image_cache_bytes;
+        let use_system_titlebar = self
+            .settings_store
+            .settings()
+            .appearance
+            .use_system_titlebar;
         let open_result = cx.open_window(
-            oxideterm_gpui_platform::workspace_window_options(bounds),
+            oxideterm_gpui_platform::workspace_window_options_with_system_titlebar(
+                bounds,
+                use_system_titlebar,
+            ),
             move |detached_window, cx| {
                 cx.new(|cx| {
                     super::detached_tab_window::DetachedTabWindow::new(

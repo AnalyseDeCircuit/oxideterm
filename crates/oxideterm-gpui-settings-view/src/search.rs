@@ -1109,7 +1109,11 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         SettingsTab::Appearance,
         SettingsSectionId::AppearanceLayout,
         "settings_view.appearance.layout",
-        &["settings_view.appearance.show_window_titlebar"],
+        &[
+            "settings_view.appearance.use_system_titlebar",
+            "settings_view.appearance.use_system_titlebar_hint",
+            "settings_view.appearance.show_window_titlebar",
+        ],
     ));
     if cfg!(target_os = "linux") && desktop_operations {
         specs.extend([

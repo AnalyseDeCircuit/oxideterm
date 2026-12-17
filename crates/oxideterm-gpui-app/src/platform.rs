@@ -1,5 +1,7 @@
 use gpui::{KeyBinding, Menu, MenuItem, SystemMenuType};
-pub use oxideterm_gpui_platform::{window_options, workspace_window_options_with_bounds};
+pub use oxideterm_gpui_platform::{
+    window_options, workspace_window_options_with_bounds_and_system_titlebar,
+};
 use oxideterm_i18n::I18n;
 use oxideterm_settings::PersistedSettings;
 

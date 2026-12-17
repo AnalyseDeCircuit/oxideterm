@@ -1024,6 +1024,8 @@
       "ui_font_size": "Taille de police de l'interface",
       "ui_font_size_hint": "Ajuster la taille du texte dans toute l'interface de l'application",
       "zen_mode_keep_tabbar": "Conserver la barre d’onglets en mode Zen",
+      "use_system_titlebar": "Utiliser la barre de titre système",
+      "use_system_titlebar_hint": "Linux uniquement. Laisse l'environnement de bureau dessiner la barre de titre et les boutons natifs ; revient à la barre intégrée si le compositeur ne prend pas en charge les décorations côté serveur.",
       "show_window_titlebar": "Afficher la barre de titre de la fenêtre",
       "show_window_titlebar_hint": "Linux uniquement. Désactivez-la avec un compositeur en mosaïque et utilisez ses raccourcis pour déplacer, redimensionner ou fermer la fenêtre.",
       "window_opacity": "Opacité de la fenêtre",

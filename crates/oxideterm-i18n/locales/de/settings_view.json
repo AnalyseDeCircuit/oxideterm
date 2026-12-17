@@ -1024,6 +1024,8 @@
       "ui_font_size": "UI-Schriftgröße",
       "ui_font_size_hint": "Textgröße in der gesamten Anwendungsoberfläche anpassen",
       "zen_mode_keep_tabbar": "Tableiste im Zen-Modus beibehalten",
+      "use_system_titlebar": "System-Titelleiste verwenden",
+      "use_system_titlebar_hint": "Nur unter Linux. Überlässt der Desktop-Umgebung die native Titelleiste und Fensterknöpfe; fällt auf die integrierte Titelleiste zurück, wenn der Compositor keine serverseitigen Dekorationen unterstützt.",
       "show_window_titlebar": "Fenstertitelleiste anzeigen",
       "show_window_titlebar_hint": "Nur Linux. Für Kachel-Kompositoren deaktivieren; zum Verschieben, Ändern der Größe oder Schließen die Kompositor-Kürzel verwenden.",
       "window_opacity": "Fensterdeckkraft",

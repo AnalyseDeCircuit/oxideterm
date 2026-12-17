@@ -34,6 +34,7 @@ pub enum AppearanceAction {
     New(ThemeTarget),
     Corner(CornerStyle),
     Icon(AppIconVariant),
+    SystemTitlebar(bool),
     Titlebar(bool),
     ZenModeKeepTabbar(bool),
 }
@@ -428,13 +429,35 @@ impl CoreAppearancePage<'_> {
         ]
         .into_iter()
         .chain((self.desktop && cfg!(target_os = "linux")).then(|| {
-            self.appearance_window_titlebar_row(settings.appearance.show_window_titlebar, cx)
+            self.appearance_system_titlebar_row(settings.appearance.use_system_titlebar, cx)
         }))
+        .chain(
+            (self.desktop && cfg!(target_os = "linux") && !settings.appearance.use_system_titlebar)
+                .then(|| {
+                    self.appearance_window_titlebar_row(
+                        settings.appearance.show_window_titlebar,
+                        cx,
+                    )
+                }),
+        )
         .collect();
         self.appearance_card(
             self.i18n.t("settings_view.appearance.layout"),
             None,
             self.separated_settings_rows(rows),
+        )
+    }
+
+    fn appearance_system_titlebar_row(&self, checked: bool, _cx: &App) -> AnyElement {
+        self.appearance_row(
+            "settings_view.appearance.use_system_titlebar",
+            "settings_view.appearance.use_system_titlebar_hint",
+            switch(&self.tokens, "system-titlebar", String::new(), checked)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    self.press(AppearanceAction::SystemTitlebar(checked)),
+                )
+                .into_any_element(),
         )
     }
 

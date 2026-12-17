@@ -1024,6 +1024,8 @@
       "ui_font_size": "Tamaño de fuente de la interfaz",
       "ui_font_size_hint": "Ajusta el tamaño del texto en toda la interfaz de la aplicación",
       "zen_mode_keep_tabbar": "Mantener la barra de pestañas en modo Zen",
+      "use_system_titlebar": "Usar barra de título del sistema",
+      "use_system_titlebar_hint": "Solo en Linux. Permite que el entorno de escritorio dibuje la barra de título y los botones nativos; vuelve a la barra integrada si el compositor no admite decoraciones del lado del servidor.",
       "show_window_titlebar": "Mostrar barra de título de la ventana",
       "show_window_titlebar_hint": "Solo Linux. Desactívala en compositores en mosaico; usa sus atajos para mover, redimensionar o cerrar la ventana.",
       "window_opacity": "Opacidad de la ventana",

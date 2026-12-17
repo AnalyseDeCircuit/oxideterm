@@ -41,13 +41,40 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     window_options_with_bounds(WindowBounds::Windowed(bounds))
 }
 
+pub fn linux_window_decorations(use_system_titlebar: bool) -> WindowDecorations {
+    if cfg!(target_os = "linux") && use_system_titlebar {
+        WindowDecorations::Server
+    } else {
+        WindowDecorations::Client
+    }
+}
+
 pub fn workspace_window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     workspace_window_options_with_bounds(WindowBounds::Windowed(bounds))
 }
 
+pub fn workspace_window_options_with_system_titlebar(
+    bounds: Bounds<Pixels>,
+    use_system_titlebar: bool,
+) -> WindowOptions {
+    workspace_window_options_with_bounds_and_system_titlebar(
+        WindowBounds::Windowed(bounds),
+        use_system_titlebar,
+    )
+}
+
 /// Builds options for windows whose custom chrome owns titlebar interactions.
 pub fn workspace_window_options_with_bounds(window_bounds: WindowBounds) -> WindowOptions {
+    workspace_window_options_with_bounds_and_system_titlebar(window_bounds, false)
+}
+
+/// Builds workspace window options honoring the Linux system-titlebar preference.
+pub fn workspace_window_options_with_bounds_and_system_titlebar(
+    window_bounds: WindowBounds,
+    use_system_titlebar: bool,
+) -> WindowOptions {
     let mut options = window_options_with_bounds(window_bounds);
+    options.window_decorations = Some(linux_window_decorations(use_system_titlebar));
     // AppKit otherwise reserves the fullscreen top edge for native window movement
     // and can intercept clicks before they reach tabs rendered in that region.
     options.app_owns_titlebar_drag = true;

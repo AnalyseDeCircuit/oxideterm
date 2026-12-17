@@ -363,6 +363,33 @@ pub(in crate::workspace) struct WorkspaceWindowNativeStyle {
     appearance_subscription: Option<Subscription>,
     applied_vibrancy_mode: Option<NativeVibrancyMode>,
     applied_window_opacity: Option<f32>,
+    applied_window_decorations: Option<gpui::WindowDecorations>,
+}
+
+fn next_linux_window_decoration_request(
+    is_linux: bool,
+    applied: Option<gpui::WindowDecorations>,
+    desired: gpui::WindowDecorations,
+    actual: Decorations,
+) -> Option<gpui::WindowDecorations> {
+    if !is_linux {
+        return None;
+    }
+    match applied {
+        None => {
+            // Startup WindowOptions already requested the initial mode. Avoid
+            // re-requesting Client on frame 1 so compositors that enforce SSD
+            // (e.g. DDE/UOS or non-composited X11) are never fought after setup.
+            if desired == gpui::WindowDecorations::Server && !matches!(actual, Decorations::Server)
+            {
+                Some(gpui::WindowDecorations::Server)
+            } else {
+                None
+            }
+        }
+        Some(previous) if previous != desired => Some(desired),
+        Some(_) => None,
+    }
 }
 
 impl WorkspaceWindowNativeStyle {
@@ -371,6 +398,7 @@ impl WorkspaceWindowNativeStyle {
             appearance_subscription: None,
             applied_vibrancy_mode: None,
             applied_window_opacity: None,
+            applied_window_decorations: None,
         }
     }
 
@@ -393,19 +421,27 @@ impl WorkspaceWindowNativeStyle {
                     window.refresh();
                 }));
         }
-        let (vibrancy_mode, window_opacity, corner_style) =
+        let (vibrancy_mode, window_opacity, corner_style, use_system_titlebar) =
             session.read_with(cx, |session, _cx| {
+                let settings = session.settings_store.settings();
                 (
-                    effective_vibrancy_mode(
-                        session.settings_store.settings(),
-                        &session.render_policy,
-                    ),
-                    normalized_window_opacity(
-                        session.settings_store.settings().appearance.window_opacity,
-                    ),
-                    session.settings_store.settings().appearance.corner_style,
+                    effective_vibrancy_mode(settings, &session.render_policy),
+                    normalized_window_opacity(settings.appearance.window_opacity),
+                    settings.appearance.corner_style,
+                    settings.appearance.use_system_titlebar,
                 )
             });
+        let desired_decorations =
+            oxideterm_gpui_platform::linux_window_decorations(use_system_titlebar);
+        if let Some(requested) = next_linux_window_decoration_request(
+            cfg!(target_os = "linux"),
+            self.applied_window_decorations,
+            desired_decorations,
+            window.window_decorations(),
+        ) {
+            window.request_decorations(requested);
+        }
+        self.applied_window_decorations = Some(desired_decorations);
         window.set_corner_shape(match corner_style {
             oxideterm_settings::CornerStyle::Circular => gpui::CornerShape::Circular,
             oxideterm_settings::CornerStyle::Continuous => gpui::CornerShape::Continuous,
@@ -568,5 +604,84 @@ mod tests {
         cx.run_until_parked();
 
         assert!(release_sender.send(()).is_err());
+    }
+
+    #[test]
+    fn linux_window_decoration_request_preserves_startup_negotiation_and_hot_switches() {
+        let client_actual = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        let server_actual = Decorations::Server;
+
+        // Default startup must not re-request Client even when the compositor enforced Server
+        // (e.g. DDE/UOS or non-composited X11).
+        assert_eq!(
+            next_linux_window_decoration_request(
+                true,
+                None,
+                gpui::WindowDecorations::Client,
+                server_actual,
+            ),
+            None,
+        );
+        // Startup with Server already granted avoids duplicate decoration requests.
+        assert_eq!(
+            next_linux_window_decoration_request(
+                true,
+                None,
+                gpui::WindowDecorations::Server,
+                server_actual,
+            ),
+            None,
+        );
+        // Startup wanting Server when the window opened with Client (e.g. bootstrap handoff)
+        // upgrades to Server.
+        assert_eq!(
+            next_linux_window_decoration_request(
+                true,
+                None,
+                gpui::WindowDecorations::Server,
+                client_actual,
+            ),
+            Some(gpui::WindowDecorations::Server),
+        );
+        // Runtime toggles hot-switch in both directions and stay idempotent when unchanged.
+        assert_eq!(
+            next_linux_window_decoration_request(
+                true,
+                Some(gpui::WindowDecorations::Client),
+                gpui::WindowDecorations::Server,
+                client_actual,
+            ),
+            Some(gpui::WindowDecorations::Server),
+        );
+        assert_eq!(
+            next_linux_window_decoration_request(
+                true,
+                Some(gpui::WindowDecorations::Server),
+                gpui::WindowDecorations::Server,
+                client_actual,
+            ),
+            None,
+        );
+        assert_eq!(
+            next_linux_window_decoration_request(
+                true,
+                Some(gpui::WindowDecorations::Server),
+                gpui::WindowDecorations::Client,
+                server_actual,
+            ),
+            Some(gpui::WindowDecorations::Client),
+        );
+        // Non-Linux platforms never issue Linux decoration requests.
+        assert_eq!(
+            next_linux_window_decoration_request(
+                false,
+                Some(gpui::WindowDecorations::Client),
+                gpui::WindowDecorations::Server,
+                client_actual,
+            ),
+            None,
+        );
     }
 }
