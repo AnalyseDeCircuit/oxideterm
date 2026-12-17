@@ -16,6 +16,7 @@ OxideTerm 2.5.5 新增 Windows 原生 X11 转发与 VcXsrv 运行时插件、Lin
 - **Linux DEB 桌面图标**：统一打包图标与桌面 ID，安装时刷新图标缓存，并在 `/usr/share/pixmaps` 补充主题回退链接，修复部分 Qt 与 Dock 启动器不显示图标的问题。（[#978](https://github.com/AnalyseDeCircuit/oxideterm/issues/978)）
 - **在文件管理器中打开 WSL 终端目录**：正确解析当前活跃的 WSL 发行版、将标准盘符挂载映射为 Windows 路径，并在面包屑与返回上级导航中保留 UNC 共享根目录。（[#980](https://github.com/AnalyseDeCircuit/oxideterm/issues/980)）
 - **Windows 自定义 Git Bash 探测**：按注册表、`PATH` 和常见安装路径准确识别自定义安装的 Git for Windows，不再将其他 Bash 误判为 Git Bash。（PR [#971](https://github.com/AnalyseDeCircuit/oxideterm/pull/971)）
+- **Windows CLI `--cwd` 路径规范化**：改用 `dunce` 规范化工作目录，修复 `oxideterm terminal --cwd` 将 `\\?\` 扩展路径前缀带入 `cmd.exe`、PowerShell 与默认 Shell 提示符的问题。（[#985](https://github.com/AnalyseDeCircuit/oxideterm/issues/985)）
 
 #### ⌨️ 终端与工作区
 
@@ -36,6 +37,7 @@ OxideTerm 2.5.5 新增 Windows 原生 X11 转发与 VcXsrv 运行时插件、Lin
 - **FTP 根目录读取修复**：兼容 Unix FTP 服务器的 RFC 3659 `OS.unix=symlink` / `slink:` 字段、5 位 `UNIX.mode`、POSIX ACL 标记（`+`/`.`/`@`），并在根目录列举受限时自动回退 `CWD` + 无参 `MLSD`/`LIST`。
 - **Linux 本地目录异步加载**：容量查询前跳过自动挂载路径，并将磁盘探测与本地目录读取移出 UI 线程，避免失效挂载点拖卡文件管理器和 SFTP 面板。（[#981](https://github.com/AnalyseDeCircuit/oxideterm/issues/981)）
 - **云同步本地导出核对**：导出前列出未勾选但关联了端口转发规则的 SSH 连接，需明确确认后才在本次导出中跳过孤立规则。
+- **主机工具容器探测与状态清理**：在没有容器引擎的主机上，自动探测失败改为静默且不再随生命周期轮询反复重试（手动刷新仍可重试并提示一次）；关闭、重连、切换主机或关闭容器监控时统一清空容器状态并丢弃迟到的在途采集结果。（PR [#984](https://github.com/AnalyseDeCircuit/oxideterm/pull/984)）
 - **插件授权与录屏回放修复**：插件设备授权进度仅回报给发起进程；回放旧版录屏时规范化网格高度以兼容历史记录格式。
 
 #### 👥 贡献者
@@ -44,6 +46,7 @@ OxideTerm 2.5.5 新增 Windows 原生 X11 转发与 VcXsrv 运行时插件、Lin
 
 - @samchaolau：远端端口首次采样即时展示与单跳 SSH 主机密钥预检（PR [#974](https://github.com/AnalyseDeCircuit/oxideterm/pull/974)、PR [#976](https://github.com/AnalyseDeCircuit/oxideterm/pull/976)）。
 - @sichunqin：旧版 MCP HTTP 网关协议协商与 Windows 自定义 Git Bash 探测（PR [#970](https://github.com/AnalyseDeCircuit/oxideterm/pull/970)、PR [#971](https://github.com/AnalyseDeCircuit/oxideterm/pull/971)）。
+- @moro-s：主机工具容器探测静默单次失败与随会话重置容器状态（PR [#984](https://github.com/AnalyseDeCircuit/oxideterm/pull/984)）。
 
 ## 2.5.4
 

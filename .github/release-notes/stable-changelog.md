@@ -17,6 +17,7 @@ OxideTerm 2.5.5 brings native Windows X11 forwarding with a managed VcXsrv runti
 - **Linux DEB launcher icons**: Aligned packaged icons with the desktop ID, refreshed the icon cache on install, and added a theme-aware `/usr/share/pixmaps` fallback for Qt and dock launchers. ([#978](https://github.com/AnalyseDeCircuit/oxideterm/issues/978))
 - **WSL terminal directories in File Manager**: Opening a WSL terminal directory in the file manager now resolves the active distribution, maps standard drive mounts to Windows paths, and preserves UNC share roots in breadcrumbs and parent navigation. ([#980](https://github.com/AnalyseDeCircuit/oxideterm/issues/980))
 - **Custom Git Bash discovery on Windows**: Detects custom Git for Windows installs via registry, `PATH`, and standard install roots without mistaking unrelated Bash shells for Git Bash. (PR [#971](https://github.com/AnalyseDeCircuit/oxideterm/pull/971))
+- **Windows CLI `--cwd` paths**: Simplified canonicalized working directories with `dunce` so `oxideterm terminal --cwd` no longer passes verbatim `\\?\` prefixes into `cmd.exe`, PowerShell, or default shell prompts. ([#985](https://github.com/AnalyseDeCircuit/oxideterm/issues/985))
 
 #### ⌨️ Terminal & workspace
 
@@ -37,6 +38,7 @@ OxideTerm 2.5.5 brings native Windows X11 forwarding with a managed VcXsrv runti
 - **FTP root directory listing**: Fixed empty root listings on Unix FTP servers by supporting RFC 3659 `OS.unix=symlink` / `slink:` facts, 5-digit `UNIX.mode`, POSIX ACL markers (`+`/`.`/`@`), and `CWD` + bare `MLSD`/`LIST` fallback.
 - **Non-blocking local file loading on Linux**: Avoided probing Linux automount paths during capacity checks and moved drive discovery and local directory reads off the UI thread so unresponsive mounts no longer stall the file manager or SFTP pane. ([#981](https://github.com/AnalyseDeCircuit/oxideterm/issues/981))
 - **Cloud Sync export review**: Lists unselected SSH connections that own forwarding rules and asks for explicit confirmation before omitting orphaned rules during local export.
+- **Host Tools container probing**: Failed automatic container probes on hosts without a container engine now stay silent and stop retrying on every lifecycle tick until manually refreshed or the session reconnects; closing, reconnecting, switching hosts, or disabling container monitoring resets container state and discards stale in-flight captures. (PR [#984](https://github.com/AnalyseDeCircuit/oxideterm/pull/984))
 - **Plugin authorization & recording compatibility**: Scoped plugin device-authorization progress reports to the requesting process and normalized legacy recorded grid heights during replay.
 
 #### 👥 Contributors
@@ -45,6 +47,7 @@ Thank you to the contributors to this release:
 
 - @samchaolau: Immediate remote port detection baseline and single-hop SSH host key preflight (PR [#974](https://github.com/AnalyseDeCircuit/oxideterm/pull/974), PR [#976](https://github.com/AnalyseDeCircuit/oxideterm/pull/976)).
 - @sichunqin: Legacy MCP HTTP gateway negotiation and custom Git Bash discovery on Windows (PR [#970](https://github.com/AnalyseDeCircuit/oxideterm/pull/970), PR [#971](https://github.com/AnalyseDeCircuit/oxideterm/pull/971)).
+- @moro-s: Quiet one-shot container discovery failures and session-scoped container state resets in Host Tools (PR [#984](https://github.com/AnalyseDeCircuit/oxideterm/pull/984)).
 
 ## 2.5.4
 
