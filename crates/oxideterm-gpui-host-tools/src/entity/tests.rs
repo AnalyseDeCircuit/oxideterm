@@ -1438,15 +1438,22 @@ fn disabling_containers_cancels_discovery_and_rejects_late_inventory(cx: &mut Te
         let id = LOCAL_HOST_CONNECTION_ID.to_owned();
         entity.lifecycle_runtime = Some(runtime.handle().clone());
         entity.selected_connection_id = Some(id.clone());
+        entity.active_tool = tool;
         assert!(tool.monitoring_enabled(&entity.monitoring));
         entity.request_container_discovery_if_needed(cx);
         let probe = entity.host_container.discovery_task.as_ref().unwrap().abort_handle();
         assert!(entity.host_container.discovery_running);
+        let issued_epoch = entity.host_container.capture_epoch;
+        let issued_generation = entity.host_container.discovery_generation;
         entity.host_container.snapshot_running = true;
         entity.host_container.registries_running = true;
         entity.host_container.stats_running = true;
         entity.host_container.stats = Some(vec![]);
         entity.host_container.stats_error = Some("previous failure".into());
+
+        let output = "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===";
+        let discovery = oxideterm_connection_monitor::container::parse_discovery(output);
+        let instance = discovery.instances[0].clone();
 
         entity.monitoring_toggled(tool, false, cx);
         assert!(!entity.monitoring.docker_enabled);
@@ -1458,13 +1465,17 @@ fn disabling_containers_cancels_discovery_and_rejects_late_inventory(cx: &mut Te
         assert!(!state.discovery_running && !state.snapshot_running);
         assert!(!state.registries_running && !state.stats_running);
         assert!(state.stats.is_none() && state.stats_error.is_none());
+        assert_eq!(state.capture_epoch, issued_epoch.wrapping_add(1));
 
-        let output = "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===";
+        // The completion still matches the disabled state's legacy stale path.
         entity.finish_host_container_capture(HostContainerCaptureDelivery {
             request: HostContainerCaptureRequest {
                 connection_id: id.clone(),
                 kind: HostContainerCaptureKind::Discovery,
                 instance_id: None,
+                feedback: HostSnapshotFeedback::Silent,
+                capture_epoch: entity.host_container.capture_epoch,
+                discovery_generation: entity.host_container.discovery_generation,
                 failure_fallback: "failed".into(),
             },
             result: Ok(SshCommandOutput {
@@ -1477,15 +1488,413 @@ fn disabling_containers_cancels_discovery_and_rejects_late_inventory(cx: &mut Te
         entity.refresh_host_container(id.clone(), cx);
         assert!(entity.host_container.discovery_task.is_none());
 
-        let discovery = oxideterm_connection_monitor::container::parse_discovery(output);
-        let instance = discovery.instances[0].clone();
         entity.host_container.discovery = Some(discovery);
-        entity.request_container_snapshot(id.clone(), instance, cx);
+        entity.request_container_snapshot(id.clone(), instance.clone(), cx);
         entity.request_container_stats(id.clone(), cx);
-        entity.request_container_registries(id, cx);
+        entity.request_container_registries(id.clone(), cx);
         assert!(!entity.host_container.snapshot_running);
         assert!(!entity.host_container.stats_running && !entity.host_container.registries_running);
+        entity.host_container.discovery = None;
+
+        // Re-enabling the same connection starts a fresh cycle. A capture
+        // issued before disabling still carries the retired epoch and must not
+        // land, clear the fresh probe, or trigger follow-up reads.
+        entity.monitoring_toggled(tool, true, cx);
+        assert!(entity.monitoring.docker_enabled);
+        assert!(entity.host_container.discovery_running);
+        let fresh_generation = entity.host_container.discovery_generation;
+        entity.finish_host_container_capture(HostContainerCaptureDelivery {
+            request: HostContainerCaptureRequest {
+                connection_id: id.clone(),
+                kind: HostContainerCaptureKind::Snapshot(instance.clone()),
+                instance_id: Some(instance.id()),
+                feedback: HostSnapshotFeedback::Silent,
+                capture_epoch: issued_epoch,
+                discovery_generation: issued_generation,
+                failure_fallback: "snapshot failed".into(),
+            },
+            result: Ok(SshCommandOutput {
+                stdout: "===CONTAINER===\nCTR\t{\"ID\":\"stale\",\"Names\":\"stale\",\"Image\":\"alpine\",\"State\":\"running\",\"Status\":\"Up\"}\n===CONTAINER_END===".into(),
+                stderr: String::new(),
+                exit_code: Some(0),
+                truncated: false,
+            }),
+        }, cx);
+        let state = &entity.host_container;
+        assert!(state.snapshot.is_none() && state.snapshot_connection_id.is_none());
+        assert!(state.selected_instance_id.is_none());
+        assert!(!state.stats_running);
+        assert!(
+            state.discovery_running && state.discovery_connection_id.as_deref() == Some(id.as_str()),
+            "a retired snapshot must not disturb the fresh discovery cycle"
+        );
+        assert_eq!(state.discovery_generation, fresh_generation);
+        entity.cancel_container_discovery();
+        runtime.block_on(tokio::task::yield_now());
     });
+}
+
+#[gpui::test]
+fn disabling_containers_retires_a_running_text_capture_dialog(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    entity.update(cx, |entity, cx| {
+        let tool = ContextSidebarTool::Container;
+        let id = LOCAL_HOST_CONNECTION_ID.to_owned();
+        entity.lifecycle_runtime = Some(runtime.handle().clone());
+        entity.selected_connection_id = Some(id.clone());
+        entity.host_container.discovery_connection_id = Some(id);
+        let discovery = oxideterm_connection_monitor::container::parse_discovery(
+            "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===",
+        );
+        let instance = discovery.instances[0].clone();
+        entity.host_container.selected_instance_id = Some(instance.id());
+        entity.host_container.discovery = Some(discovery);
+
+        entity.open_container_text_capture(
+            oxideterm_connection_monitor::container::ContainerCapture::SystemDf,
+            "Disk usage".into(),
+            cx,
+        );
+        assert!(
+            entity
+                .host_container
+                .text_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.loading),
+            "the text capture must be in flight before disabling"
+        );
+        assert!(entity.host_container.text_dialog_running.is_some());
+        let stale_request = entity.host_container.text_dialog_running.clone().unwrap();
+        let capture = entity
+            .host_container
+            .text_dialog_task
+            .as_ref()
+            .unwrap()
+            .abort_handle();
+
+        entity.monitoring_toggled(tool, false, cx);
+        let state = &entity.host_container;
+        assert!(state.text_dialog.is_none());
+        assert!(state.text_dialog_running.is_none());
+        assert!(state.text_dialog_running_generation.is_none());
+        assert!(state.text_dialog_task.is_none());
+        runtime.block_on(tokio::task::yield_now());
+        assert!(capture.is_finished());
+
+        // The retired delivery arrives after the same connection reopens a
+        // dialog; it must leave the new loading capture untouched.
+        entity.monitoring_toggled(tool, true, cx);
+        entity.open_container_text_capture(
+            oxideterm_connection_monitor::container::ContainerCapture::SystemDf,
+            "Disk usage".into(),
+            cx,
+        );
+        entity.finish_host_container_capture(
+            HostContainerCaptureDelivery {
+                request: stale_request,
+                result: Ok(SshCommandOutput {
+                    stdout: "stale dialog output".into(),
+                    stderr: String::new(),
+                    exit_code: Some(0),
+                    truncated: false,
+                }),
+            },
+            cx,
+        );
+        let dialog = entity.host_container.text_dialog.as_ref().unwrap();
+        assert!(dialog.loading);
+        assert!(dialog.output.is_none());
+        assert!(entity.host_container.text_dialog_running.is_some());
+        assert!(entity.host_container.text_dialog_running_generation.is_some());
+        entity.dismiss_container_text_dialog(cx);
+    });
+}
+
+#[gpui::test]
+fn failed_container_discovery_is_silent_and_one_shot_until_refreshed(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, SshConnectionRegistry::default(), cx));
+    let mut events = cx.events(&entity);
+    let id = LOCAL_HOST_CONNECTION_ID.to_owned();
+    entity.update(cx, |entity, cx| {
+        entity.lifecycle_runtime = Some(runtime.handle().clone());
+        entity.selected_connection_id = Some(id.clone());
+        entity.request_container_discovery_if_needed(cx);
+        assert!(entity.host_container.discovery_running);
+        entity.cancel_container_discovery();
+
+        entity.finish_host_container_capture(
+            HostContainerCaptureDelivery {
+                request: HostContainerCaptureRequest {
+                    connection_id: id.clone(),
+                    kind: HostContainerCaptureKind::Discovery,
+                    instance_id: None,
+                    feedback: HostSnapshotFeedback::Silent,
+                    capture_epoch: entity.host_container.capture_epoch,
+                    discovery_generation: entity.host_container.discovery_generation,
+                    failure_fallback: "detection failed".into(),
+                },
+                result: Err(()),
+            },
+            cx,
+        );
+        assert!(entity.host_container.discovery.is_none());
+        assert_eq!(
+            entity.host_container.discovery_connection_id.as_deref(),
+            Some(id.as_str())
+        );
+        assert!(!entity.host_container.discovery_running);
+        assert_eq!(
+            entity
+                .host_container
+                .discovery_failed_connection_id
+                .as_deref(),
+            Some(id.as_str())
+        );
+        entity.request_container_discovery_if_needed(cx);
+        assert!(
+            entity.host_container.discovery_task.is_none()
+                && !entity.host_container.discovery_running,
+            "lifecycle must not retry a failed automatic probe"
+        );
+    });
+    cx.run_until_parked();
+    assert!(
+        events.try_recv().is_err(),
+        "automatic discovery failure must not show a notice"
+    );
+
+    entity.update(cx, |entity, cx| {
+        entity.refresh_host_container(id.clone(), cx);
+        assert!(entity.host_container.discovery_running);
+        assert!(
+            entity
+                .host_container
+                .discovery_failed_connection_id
+                .is_none()
+        );
+        entity.cancel_container_discovery();
+        entity.finish_host_container_capture(
+            HostContainerCaptureDelivery {
+                request: HostContainerCaptureRequest {
+                    connection_id: id.clone(),
+                    kind: HostContainerCaptureKind::Discovery,
+                    instance_id: None,
+                    feedback: HostSnapshotFeedback::Toast,
+                    capture_epoch: entity.host_container.capture_epoch,
+                    discovery_generation: entity.host_container.discovery_generation,
+                    failure_fallback: "detection failed".into(),
+                },
+                result: Ok(SshCommandOutput {
+                    stdout: String::new(),
+                    stderr: "docker: command not found".into(),
+                    exit_code: Some(127),
+                    truncated: false,
+                }),
+            },
+            cx,
+        );
+        assert!(entity.host_container.discovery.is_none());
+        assert!(!entity.host_container.discovery_running);
+        assert_eq!(
+            entity
+                .host_container
+                .discovery_failed_connection_id
+                .as_deref(),
+            Some(id.as_str())
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        events
+            .try_recv()
+            .expect("manual refresh reports its failure"),
+        HostToolsEvent::ShowNotice(HostToolsNotice::ContainerCaptureFailed)
+    );
+    assert!(events.try_recv().is_err());
+
+    entity.update(cx, |entity, cx| {
+        assert_eq!(
+            entity
+                .host_container
+                .discovery_failed_connection_id
+                .as_deref(),
+            Some(id.as_str())
+        );
+        entity.request_container_discovery_if_needed(cx);
+        assert!(entity.host_container.discovery_task.is_none());
+
+        let tool = ContextSidebarTool::Container;
+        entity.active_tool = tool;
+        entity.monitoring_toggled(tool, false, cx);
+        assert!(
+            entity
+                .host_container
+                .discovery_failed_connection_id
+                .is_none()
+        );
+        entity.monitoring_toggled(tool, true, cx);
+        assert!(
+            entity.host_container.discovery_running,
+            "re-enabling containers must allow a fresh automatic probe"
+        );
+        let automatic_probe = entity
+            .host_container
+            .discovery_task
+            .as_ref()
+            .unwrap()
+            .abort_handle();
+        entity.refresh_host_container(id.clone(), cx);
+        runtime.block_on(tokio::task::yield_now());
+        assert!(
+            automatic_probe.is_finished(),
+            "manual refresh must supersede an automatic probe"
+        );
+        assert!(entity.host_container.discovery_running);
+        entity.cancel_container_discovery();
+        entity.finish_host_container_capture(
+            HostContainerCaptureDelivery {
+                request: HostContainerCaptureRequest {
+                    connection_id: id,
+                    kind: HostContainerCaptureKind::Discovery,
+                    instance_id: None,
+                    feedback: HostSnapshotFeedback::Toast,
+                    capture_epoch: entity.host_container.capture_epoch,
+                    discovery_generation: entity.host_container.discovery_generation,
+                    failure_fallback: "detection failed".into(),
+                },
+                result: Err(()),
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        events.try_recv().unwrap(),
+        HostToolsEvent::ShowNotice(HostToolsNotice::ContainerCaptureFailed)
+    );
+    assert!(events.try_recv().is_err());
+}
+
+#[gpui::test]
+fn closing_container_connection_resets_discovery_and_rejects_old_deliveries(
+    cx: &mut TestAppContext,
+) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let registry = SshConnectionRegistry::default();
+    let handle = registry.acquire(
+        SshConfig {
+            host: "container.example".to_string(),
+            username: "alice".to_string(),
+            auth: AuthMethod::Agent,
+            ..SshConfig::default()
+        },
+        ConnectionConsumer::NodeRouter("container-test".to_string()),
+    );
+    let connection_id = handle.connection_id().to_string();
+    handle.set_physical(Arc::new(()));
+    registry.mark_state(&connection_id, oxideterm_ssh::ConnectionState::Active);
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let entity = cx.new(|cx| HostToolsEntity::new(tx, rx, registry.clone(), cx));
+    let mut events = cx.events(&entity);
+
+    entity.update(cx, |entity, cx| {
+        entity.lifecycle_runtime = Some(runtime.handle().clone());
+        entity.active_tool = ContextSidebarTool::Container;
+        entity.selected_connection_id = Some(connection_id.clone());
+        entity.request_container_discovery_if_needed(cx);
+        assert!(entity.host_container.discovery_running);
+        entity.cancel_container_discovery();
+        let closed_epoch = entity.host_container.capture_epoch;
+        entity.host_container.discovery = Some(Default::default());
+        entity.host_container.discovery_failed_connection_id = Some(connection_id.clone());
+        entity.host_container.snapshot = Some(Default::default());
+        entity.host_container.snapshot_connection_id = Some(connection_id.clone());
+        entity.host_container.snapshot_running = true;
+        entity.host_container.stats = Some(Vec::new());
+        entity.host_container.stats_error = Some("stale stats".into());
+        entity.host_container.stats_running = true;
+        entity.host_container.registries = Some(Vec::new());
+        entity.host_container.registries_error = Some("stale registries".into());
+        entity.host_container.registries_running = true;
+
+        runtime.block_on(handle.clear_physical());
+        registry.mark_state(&connection_id, oxideterm_ssh::ConnectionState::Disconnected);
+        entity.refresh_pool_snapshot(cx);
+        let state = &entity.host_container;
+        assert_eq!(state.capture_epoch, closed_epoch.wrapping_add(1));
+        assert!(state.discovery.is_none() && state.discovery_connection_id.is_none());
+        assert!(state.discovery_failed_connection_id.is_none());
+        assert!(!state.discovery_running && !state.snapshot_running);
+        assert!(!state.stats_running && !state.registries_running);
+        assert!(state.snapshot.is_none() && state.stats.is_none() && state.registries.is_none());
+
+        // Match the current attempt generation but keep the closed session's
+        // epoch, so only the epoch guard can reject this late successful read.
+        entity.finish_host_container_capture(
+            HostContainerCaptureDelivery {
+                request: HostContainerCaptureRequest {
+                    connection_id: connection_id.clone(),
+                    kind: HostContainerCaptureKind::Discovery,
+                    instance_id: None,
+                    feedback: HostSnapshotFeedback::Silent,
+                    capture_epoch: closed_epoch,
+                    discovery_generation: entity.host_container.discovery_generation,
+                    failure_fallback: "detection failed".into(),
+                },
+                result: Ok(SshCommandOutput {
+                    stdout: "===CONTAINER_DISCOVER===\nINST\tDOCKER\tCLI\t\t28.0.1\t0\n===CONTAINER_DISCOVER_END===".into(),
+                    stderr: String::new(),
+                    exit_code: Some(0),
+                    truncated: false,
+                }),
+            },
+            cx,
+        );
+        assert!(entity.host_container.discovery.is_none());
+        assert!(entity.host_container.discovery_failed_connection_id.is_none());
+
+        handle.set_physical(Arc::new(()));
+        registry.mark_state(&connection_id, oxideterm_ssh::ConnectionState::Active);
+        entity.request_container_discovery_if_needed(cx);
+        assert!(entity.host_container.discovery_running);
+        assert_eq!(
+            entity.host_container.discovery_connection_id.as_deref(),
+            Some(connection_id.as_str())
+        );
+        assert_eq!(entity.host_container.capture_epoch, closed_epoch.wrapping_add(1));
+        entity.cancel_container_discovery();
+
+        // Replacing the transport under the same logical ID is a new session.
+        handle.set_physical(Arc::new(()));
+        entity.refresh_pool_snapshot(cx);
+        assert_eq!(
+            entity.host_container.capture_epoch,
+            closed_epoch.wrapping_add(2)
+        );
+        assert!(entity.host_container.discovery.is_none());
+        assert!(entity.host_container.discovery_connection_id.is_none());
+        entity.request_container_discovery_if_needed(cx);
+        assert!(entity.host_container.discovery_running);
+        entity.cancel_container_discovery();
+    });
+    cx.run_until_parked();
+    assert!(
+        events.try_recv().is_err(),
+        "retiring an old session must not report an automatic discovery failure"
+    );
 }
 
 #[gpui::test]

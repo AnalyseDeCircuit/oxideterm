@@ -1011,6 +1011,13 @@ pub struct HostContainerCaptureRequest {
     /// Engine the capture was built for; a delivery for another engine than
     /// the selected one must not replace the panel's copy.
     pub instance_id: Option<String>,
+    pub feedback: HostSnapshotFeedback,
+    /// Session generation that issued this capture. Closing or switching the
+    /// connection retires every delivery created under an earlier generation.
+    pub capture_epoch: u64,
+    /// Discovery attempt generation. Cancelling or superseding a probe makes
+    /// deliveries from that probe inert even if its task already completed.
+    pub discovery_generation: u64,
     pub failure_fallback: String,
 }
 
@@ -1037,6 +1044,9 @@ pub struct HostToolsDialogResizeDrag {
 pub struct HostContainerState {
     pub discovery: Option<oxideterm_connection_monitor::container::ContainerDiscovery>,
     pub discovery_connection_id: Option<String>,
+    /// Connection whose automatic discovery failed, suppressing lifecycle
+    /// retries until a manual refresh or a state reset starts another probe.
+    pub discovery_failed_connection_id: Option<String>,
     pub discovery_running: bool,
     /// Handle of the running discovery probe. Aborting it cancels the capture,
     /// so a superseding connection does not wait out the old host's 40s probe.
@@ -1085,6 +1095,8 @@ pub struct HostContainerState {
     /// One virtual list serves every inventory tab.
     pub list_state: ListState,
     pub list_cache: std::cell::RefCell<VirtualListSignatureCache>,
+    pub(crate) capture_epoch: u64,
+    pub(crate) discovery_generation: u64,
 }
 
 impl HostContainerState {
@@ -1092,6 +1104,7 @@ impl HostContainerState {
         Self {
             discovery: None,
             discovery_connection_id: None,
+            discovery_failed_connection_id: None,
             discovery_running: false,
             discovery_task: None,
             selected_instance_id: None,
@@ -1127,6 +1140,8 @@ impl HostContainerState {
                 TauriVirtualListSpec::new(px(88.0), 6),
             ),
             list_cache: std::cell::RefCell::new(VirtualListSignatureCache::default()),
+            capture_epoch: 0,
+            discovery_generation: 0,
         }
     }
 

@@ -5,6 +5,8 @@ pub(super) struct DesktopHost {
     pub(super) registry: SshConnectionRegistry,
     pub(super) profiler_transports:
         std::collections::HashMap<String, oxideterm_ssh::SshTransportIdentity>,
+    /// Physical transport that should still own the container discovery marker.
+    pub(super) container_discovery_transport: Option<(String, oxideterm_ssh::SshTransportIdentity)>,
     ssh_consumer_context: Option<HostToolsSshConsumerContext>,
 }
 #[derive(Clone)]
@@ -23,6 +25,7 @@ impl DesktopHost {
             profiler_update_tx,
             registry,
             profiler_transports: Default::default(),
+            container_discovery_transport: None,
             ssh_consumer_context: None,
         }
     }
