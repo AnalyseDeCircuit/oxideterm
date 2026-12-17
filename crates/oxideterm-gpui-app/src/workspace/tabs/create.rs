@@ -1419,7 +1419,7 @@ impl WorkspaceApp {
                 self.queue_ssh_terminal_tab_for_node_with_mark_used(
                     origin,
                     node_id,
-                    preflight,
+                    SshOpenPreflight::Verified(preflight),
                     post_connect_command,
                     node_config,
                     title,
@@ -1465,7 +1465,7 @@ impl WorkspaceApp {
             self.queue_ssh_terminal_tab_for_node_with_mark_used(
                 origin,
                 target_node_id,
-                preflight,
+                SshOpenPreflight::Verified(preflight),
                 post_connect_command,
                 target_config,
                 title,
@@ -1516,7 +1516,7 @@ impl WorkspaceApp {
                     self.queue_ssh_terminal_tab_for_node_with_mark_used(
                         origin,
                         existing_node_id,
-                        preflight,
+                        SshOpenPreflight::Verified(preflight),
                         post_connect_command,
                         node_config,
                         node_title,
@@ -1546,7 +1546,7 @@ impl WorkspaceApp {
             let result = self.queue_ssh_terminal_tab_for_node_with_mark_used(
                 origin,
                 node_id,
-                preflight,
+                SshOpenPreflight::Verified(preflight),
                 post_connect_command,
                 config,
                 title,
@@ -2479,7 +2479,7 @@ impl WorkspaceApp {
         &mut self,
         origin: TerminalLaunchOrigin,
         node_id: NodeId,
-        preflight: Option<&str>,
+        preflight: SshOpenPreflight<'_>,
         post_connect_command: Option<String>,
         config: SshConfig,
         title: String,
@@ -2544,10 +2544,26 @@ impl WorkspaceApp {
             .node_metadata(&node_id)
             .and_then(|snapshot| snapshot.parent_id)
             .is_some();
-        if target_has_parent && self.node_router.connection_id_for_node(&node_id).is_none() {
+        let (needs_tree_check, preflight) = match preflight {
+            SshOpenPreflight::SessionTree => (
+                !self
+                    .workspace_runtime
+                    .read(cx)
+                    .node_has_in_flight_connection(&node_id)
+                    && !self.node_connection_is_active_or_connecting(&node_id),
+                None,
+            ),
+            SshOpenPreflight::Verified(attempt) => (
+                target_has_parent && self.node_router.connection_id_for_node(&node_id).is_none(),
+                attempt,
+            ),
+        };
+        if needs_tree_check {
+            // A manual root open requests a new shell, not a focus/reopen of
+            // an existing saved terminal when the preflight completes.
             let intent = mark_used_connection_id
                 .clone()
-                .or_else(|| saved_connection_id.clone())
+                .or_else(|| saved_connection_id.filter(|_| target_has_parent))
                 .map(|id| SshConnectionIntent::ConnectSaved {
                     preflight_attempt_id: None,
                     origin,
@@ -3290,6 +3306,24 @@ mod create_tests {
             let runtime = ws.workspace_runtime.read(cx);
             assert_eq!(runtime.ssh_terminal_session_ids_for_node(&node), [session]);
             assert!(!runtime.node_has_in_flight_connection(&node));
+        });
+        // Unlike the verified saved-open path above, a sidebar click must
+        // stage the root before any transport starts. The failed gate keeps
+        // this fixture local even if the worker runs before the assertion.
+        cx.update(|window, cx| {
+            ws.update(cx, |ws, cx| {
+                ws.queue_ssh_terminal_tab_for_sidebar_node(node.clone(), window, cx)
+                    .unwrap();
+                let flow = ws.connections.flow.read(cx);
+                let (step, _) = flow.active_proxy_step().expect("direct preflight");
+                assert_eq!(step.node_id, node);
+                assert!(!step.can_connect_without_preflight());
+                assert!(
+                    !ws.workspace_runtime
+                        .read(cx)
+                        .node_has_in_flight_connection(&node)
+                );
+            })
         });
     }
 

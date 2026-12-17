@@ -644,6 +644,14 @@ pub fn apply_tree_step_preflight(
         return false;
     };
     let mut config = snapshot.config;
+    // The root worker completed this gate before checking the key. Mark it
+    // only after confirmation so cancelling a prompt cannot skip the next gate.
+    if snapshot.parent_id.is_none()
+        && config.pre_connect_command.is_some()
+        && step.can_connect_without_preflight()
+    {
+        config.pre_connect_completed = true;
+    }
     if let Some(proxy) = proxy {
         config.upstream_proxy = Some(proxy);
     }

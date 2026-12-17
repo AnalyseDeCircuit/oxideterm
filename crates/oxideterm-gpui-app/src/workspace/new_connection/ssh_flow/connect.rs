@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 
 use super::*;
 use crate::workspace::new_connection::BleConnectionWorkerResult;
+use crate::workspace::tabs::SshOpenPreflight;
 use gpui::AppContext;
 
 impl WorkspaceApp {
@@ -330,7 +331,7 @@ impl WorkspaceApp {
             let result = self.queue_ssh_terminal_tab_for_node_with_mark_used(
                 origin,
                 node_id,
-                attempt.as_deref(),
+                SshOpenPreflight::Verified(attempt.as_deref()),
                 config.post_connect_command.take(),
                 node_config,
                 title,
@@ -490,11 +491,16 @@ impl WorkspaceApp {
         if terminal.saved_id.is_some() {
             self.set_connection_status(None, cx);
         }
+        let post_connect_command = if plan.cleanup_root_node_id().is_none() {
+            self.ssh_node_post_connect_command(&terminal.node_id)
+        } else {
+            terminal.config.post_connect_command.clone()
+        };
         let _ = self.queue_ssh_terminal_tab_for_node_with_mark_used(
             terminal.origin,
             terminal.node_id,
-            None,
-            terminal.config.post_connect_command.clone(),
+            SshOpenPreflight::Verified(None),
+            post_connect_command,
             terminal.config,
             terminal.title,
             terminal.saved_id.clone(),
@@ -1130,7 +1136,7 @@ impl WorkspaceApp {
         self.queue_ssh_terminal_tab_for_node_with_mark_used(
             options.origin,
             node_id,
-            preflight,
+            SshOpenPreflight::Verified(preflight),
             post_connect_command,
             config,
             title,

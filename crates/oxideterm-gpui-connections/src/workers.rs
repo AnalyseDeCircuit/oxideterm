@@ -1,10 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
-use oxideterm_connections::DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS;
 use oxideterm_ssh::{
     ConnectionConsumer, HostKeyStatus, ManagedKeyResolver, NativeSessionTreeConnectStep,
     NodeRouter, SshConfig, SshConnectionRegistry, SshTransportClient, check_host_key_with_route,
-    check_host_key_with_upstream_proxy,
 };
 use oxideterm_terminal::{
     PRE_CONNECT_COMMAND_TIMEOUT, pre_connect_failure_message, run_pre_connect_command_cancellable,
@@ -158,35 +156,54 @@ pub fn preflight_tree_step(
     step: NativeSessionTreeConnectStep,
     mut preflight_context: ProxyConnectPreflightContext,
     tx: ActiveDeliverySender<SshConnectionWorkerResult>,
+    i18n: oxideterm_i18n::I18n,
 ) {
-    let (parent_id, connect_timeout_seconds, legacy_compatibility, algorithms) = router
-        .node_runtime_snapshot(&step.node_id)
-        .map(|snapshot| {
-            (
-                snapshot.parent_id,
-                snapshot.config.timeout_secs,
-                snapshot.config.legacy_ssh_compatibility,
-                snapshot.config.ssh_algorithms,
-            )
-        })
-        .unwrap_or((
-            None,
-            DEFAULT_SSH_CONNECT_TIMEOUT_SECONDS,
-            false,
-            Default::default(),
-        ));
+    let Some(snapshot) = router.node_runtime_snapshot(&step.node_id) else {
+        let _ = tx.send(SshConnectionWorkerResult::SessionTreePreflight {
+            context: preflight_context,
+            status: HostKeyStatus::Error {
+                message: i18n.t("sessions.saved_next_hop.not_found"),
+            },
+        });
+        return;
+    };
+    let parent_id = snapshot.parent_id;
+    let connect_timeout_seconds = snapshot.config.timeout_secs;
+    let legacy_compatibility = snapshot.config.legacy_ssh_compatibility;
+    let algorithms = snapshot.config.ssh_algorithms;
+    let proxy_command = snapshot.config.proxy_command;
+    let gate = snapshot
+        .config
+        .pre_connect_command
+        .filter(|_| parent_id.is_none() && !snapshot.config.pre_connect_completed)
+        .map(zeroize::Zeroizing::new);
     // The worker may start after the UI has finished handing off the preceding hop.
     let parent_handoff = parent_id
-        .and_then(|parent| router.connection_id_for_node(&parent))
+        .as_ref()
+        .and_then(|parent| router.connection_id_for_node(parent))
         .and_then(|id| router.lease_connection_handoff(&id));
     std::thread::spawn(move || {
         let _parent_handoff = parent_handoff;
+        // A restored root may depend on a local command to establish its route.
+        if let Some(command) = gate {
+            let wake = tx.wake();
+            if let Err(failure) = run_pre_connect_command_cancellable(
+                command.as_str(),
+                PRE_CONNECT_COMMAND_TIMEOUT,
+                || wake.is_stopped(),
+            ) {
+                let _ = tx.send(SshConnectionWorkerResult::SessionTreePreflight {
+                    context: preflight_context,
+                    status: HostKeyStatus::Error {
+                        message: pre_connect_failure_message(Some(&i18n), failure),
+                    },
+                });
+                return;
+            }
+        }
         let status = match tokio::runtime::Runtime::new() {
             Ok(runtime) => runtime.block_on(async {
-                match router
-                    .node_metadata(&step.node_id)
-                    .and_then(|snapshot| snapshot.parent_id)
-                {
+                match parent_id {
                     Some(parent_id) => {
                         let consumer = ConnectionConsumer::NodeRouter(format!(
                             "preflight:{}:{}",
@@ -221,14 +238,13 @@ pub fn preflight_tree_step(
                         }
                     }
                     None => {
-                        // The root ProxyJump step uses the same initial TCP outlet
-                        // as the eventual SSH connection; child steps keep using
-                        // parent direct-tcpip streams.
-                        check_host_key_with_upstream_proxy(
+                        // Inspect the same route that the transport will use.
+                        check_host_key_with_route(
                             &step.host,
                             step.port,
                             connect_timeout_seconds,
                             preflight_context.upstream_proxy.as_ref(),
+                            proxy_command.as_ref(),
                             legacy_compatibility,
                             &algorithms,
                         )

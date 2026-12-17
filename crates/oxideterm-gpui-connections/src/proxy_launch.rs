@@ -187,6 +187,7 @@ impl ConnectionFlowEntity {
                             step,
                             context,
                             self.ssh_worker_sender(),
+                            i18n.clone(),
                         );
                     }
                     return (!inline).then_some(Request::ConnectionStatus(Some(message)));

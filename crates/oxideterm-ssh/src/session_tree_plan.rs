@@ -241,7 +241,10 @@ mod tests {
         };
         let mut plan = NativeSessionTreeConnectPlan::from_expansion(
             &expansion,
-            vec![NativeSessionTreeConnectEndpoint::new("direct.example", 59622)],
+            vec![NativeSessionTreeConnectEndpoint::new(
+                "direct.example",
+                59622,
+            )],
             None,
         )
         .expect("single-hop plan");
