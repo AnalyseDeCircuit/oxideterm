@@ -5,6 +5,46 @@
 稳定版按从新到旧排列。发布工作流会将每个版本小节与 `stable-changelog.md` 合并，
 作为对应 GitHub Release 的双语更新说明。
 
+## 2.5.5
+
+OxideTerm 2.5.5 新增 Windows 原生 X11 转发与 VcXsrv 运行时插件、Linux 系统原生标题栏热切换、复制当前终端，以及统一承载 AI 助手与外部 MCP 请求的悬浮审批条；同时修复了 Windows 终端右键菜单卡死、WSL 目录在文件管理器打开异常、Linux 自动挂载卡顿、FTP 根目录无法读取与 SSH 转发首次扫描延迟等问题。
+
+#### 🖥️ Windows、Linux 与平台体验
+
+- **Windows 原生 X11 转发**：通过本机回环与 X11 SECURITY 协商支持 Windows 原生 X11 转发（无需本地 `xauth`），并提供可选的受管 VcXsrv 运行时插件（支持 x64 / ARM64），在多个 SSH 会话间共享复用。
+- **Linux 系统原生标题栏**：外观设置新增「使用系统标题栏」开关，支持在不重启应用的前提下热切换自定义标题栏与桌面环境原生窗口边框。（[#977](https://github.com/AnalyseDeCircuit/oxideterm/issues/977)）
+- **Linux DEB 桌面图标**：统一打包图标与桌面 ID，安装时刷新图标缓存，并在 `/usr/share/pixmaps` 补充主题回退链接，修复部分 Qt 与 Dock 启动器不显示图标的问题。（[#978](https://github.com/AnalyseDeCircuit/oxideterm/issues/978)）
+- **在文件管理器中打开 WSL 终端目录**：正确解析当前活跃的 WSL 发行版、将标准盘符挂载映射为 Windows 路径，并在面包屑与返回上级导航中保留 UNC 共享根目录。（[#980](https://github.com/AnalyseDeCircuit/oxideterm/issues/980)）
+- **Windows 自定义 Git Bash 探测**：按注册表、`PATH` 和常见安装路径准确识别自定义安装的 Git for Windows，不再将其他 Bash 误判为 Git Bash。（PR [#971](https://github.com/AnalyseDeCircuit/oxideterm/pull/971)）
+
+#### ⌨️ 终端与工作区
+
+- **复制当前终端**：新增可自定义快捷键（`Cmd+Shift+N` / `Ctrl+Shift+N`）与标签页右键菜单「复制终端」，一键复制当前 SSH、本地或 WSL 终端并继承当前工作目录。（[#972](https://github.com/AnalyseDeCircuit/oxideterm/issues/972)）
+- **右键菜单流畅度与 Windows 剪贴板**：修复存在大选区或跨折叠命令选区时打开终端右键菜单导致主线程卡死的问题（渲染前先过滤 Free-Type 条件，不再每帧提取历史）；优化 Windows 剪贴板写入为单遍流式 UTF-16/CRLF 编码，减少大文本复制时的峰值内存拷贝。
+- **毛玻璃独立控制与背景流式加载**：将毛玻璃模糊强度与背景透明度解耦（强度为 0 时跳过模糊），并改为有界缓冲流式解码 PNG / JPEG 背景封面图。
+- **密码框眼睛按钮居中**：修复新建/编辑连接表单与已保存密码框中的明文切换眼睛图标偏下的问题，在紧凑、舒适、宽松三种界面密度下均保持垂直居中。
+
+#### 🤖 AI 助手与 MCP
+
+- **统一可滚动悬浮审批条**：AI 实时工具审批不再因为命令较长或多行而隐藏「拒绝 / 允许一次」按钮，改为在浮窗内直接提供可滚动完整预览并就地审批；外部 Public MCP 待审批操作也接入同一个右下角悬浮条，支持直接点「批准 / 拒绝」或一键跳至 MCP 设置页（已打开 MCP 设置页时自动隐藏）。
+- **旧版 MCP HTTP 网关兼容**：初始化遇到 method-not-found 时自动协商受支持的旧版 MCP 协议版本。（PR [#970](https://github.com/AnalyseDeCircuit/oxideterm/pull/970)）
+
+#### 🔗 SSH、端口转发、文件与云同步
+
+- **单跳 SSH 主机密钥预检**：从会话树直接发起的单跳 SSH 连接现在同样会预检未知主机密钥并弹出信任确认，不再在传输层直接报错失败。（PR [#976](https://github.com/AnalyseDeCircuit/oxideterm/pull/976)）
+- **远端监听端口归属区分与即时扫描**：远端监听端口列表现区分「我的远端转发 / 其他 SSH 隧道 / 普通服务」并提供筛选标签（[#975](https://github.com/AnalyseDeCircuit/oxideterm/issues/975)）；首次采样即展示检测结果，不再等待延迟轮询。（PR [#974](https://github.com/AnalyseDeCircuit/oxideterm/pull/974)）
+- **FTP 根目录读取修复**：兼容 Unix FTP 服务器的 RFC 3659 `OS.unix=symlink` / `slink:` 字段、5 位 `UNIX.mode`、POSIX ACL 标记（`+`/`.`/`@`），并在根目录列举受限时自动回退 `CWD` + 无参 `MLSD`/`LIST`。
+- **Linux 本地目录异步加载**：容量查询前跳过自动挂载路径，并将磁盘探测与本地目录读取移出 UI 线程，避免失效挂载点拖卡文件管理器和 SFTP 面板。（[#981](https://github.com/AnalyseDeCircuit/oxideterm/issues/981)）
+- **云同步本地导出核对**：导出前列出未勾选但关联了端口转发规则的 SSH 连接，需明确确认后才在本次导出中跳过孤立规则。
+- **插件授权与录屏回放修复**：插件设备授权进度仅回报给发起进程；回放旧版录屏时规范化网格高度以兼容历史记录格式。
+
+#### 👥 贡献者
+
+感谢以下贡献者参与本次更新：
+
+- @samchaolau：远端端口首次采样即时展示与单跳 SSH 主机密钥预检（PR [#974](https://github.com/AnalyseDeCircuit/oxideterm/pull/974)、PR [#976](https://github.com/AnalyseDeCircuit/oxideterm/pull/976)）。
+- @sichunqin：旧版 MCP HTTP 网关协议协商与 Windows 自定义 Git Bash 探测（PR [#970](https://github.com/AnalyseDeCircuit/oxideterm/pull/970)、PR [#971](https://github.com/AnalyseDeCircuit/oxideterm/pull/971)）。
+
 ## 2.5.4
 
 OxideTerm 2.5.4 支持在同一窗口并排使用两组标签。左边盯着生产日志，右边切换测试环境，两边互不打断。这一版还优化了大量历史记录下的窗口缩放，减少了同时打开多个终端时的内存开销。

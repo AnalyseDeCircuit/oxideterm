@@ -6,6 +6,46 @@ Stable releases are listed newest first. The release workflow combines each vers
 section with `stable-changelog.zh.md` as the bilingual changelog attached to the
 corresponding GitHub Release.
 
+## 2.5.5
+
+OxideTerm 2.5.5 brings native Windows X11 forwarding with a managed VcXsrv runtime plugin, live-switchable Linux system titlebars, one-step terminal duplication, and a unified floating approval bar for both AI assistant and external MCP requests—alongside fixes for Windows context-menu stalls, WSL file navigation, Linux automount freezes, FTP root listings, and SSH forwarding discovery.
+
+#### 🖥️ Windows, Linux & platform experience
+
+- **Native Windows X11 forwarding**: Added native X11 forwarding on Windows over loopback with X11 SECURITY negotiation (no local `xauth` required) and an optional managed VcXsrv runtime plugin shared across SSH sessions on x64 and ARM64.
+- **Linux system titlebar**: Added a **Use system titlebar** option under Appearance on Linux with live switching between OxideTerm's custom titlebar and native desktop window decorations without restarting. ([#977](https://github.com/AnalyseDeCircuit/oxideterm/issues/977))
+- **Linux DEB launcher icons**: Aligned packaged icons with the desktop ID, refreshed the icon cache on install, and added a theme-aware `/usr/share/pixmaps` fallback for Qt and dock launchers. ([#978](https://github.com/AnalyseDeCircuit/oxideterm/issues/978))
+- **WSL terminal directories in File Manager**: Opening a WSL terminal directory in the file manager now resolves the active distribution, maps standard drive mounts to Windows paths, and preserves UNC share roots in breadcrumbs and parent navigation. ([#980](https://github.com/AnalyseDeCircuit/oxideterm/issues/980))
+- **Custom Git Bash discovery on Windows**: Detects custom Git for Windows installs via registry, `PATH`, and standard install roots without mistaking unrelated Bash shells for Git Bash. (PR [#971](https://github.com/AnalyseDeCircuit/oxideterm/pull/971))
+
+#### ⌨️ Terminal & workspace
+
+- **Duplicate active terminal**: Added a configurable shortcut (`Cmd+Shift+N` / `Ctrl+Shift+N`) and tab context menu action to duplicate the current SSH, Local, or WSL terminal while preserving its working directory. ([#972](https://github.com/AnalyseDeCircuit/oxideterm/issues/972))
+- **Context menu responsiveness & Windows clipboard**: Fixed a UI freeze when opening the terminal context menu with large or folded selections by checking Free-Type guards before extracting scrollback, and streamlined Windows clipboard UTF-16/CRLF encoding to avoid multiple full-buffer copies.
+- **Frosted glass controls & background loading**: Separated frosted glass blur strength from background opacity (skipping blur at zero strength) and streamed PNG and JPEG background posters with bounded memory buffers.
+- **Password visibility buttons**: Centered the password reveal eye icon across connection forms and saved-password fields across compact, comfortable, and spacious UI densities.
+
+#### 🤖 AI assistant & MCP
+
+- **Unified floating approval bar**: Live AI tool approvals now stay directly actionable (**Deny / Allow once**) with a scrollable preview instead of requiring a switch back to the AI panel for long or multiline commands. External Public MCP pending actions now appear in the same bottom-right floating bar with direct **Approve / Reject** buttons and quick navigation to MCP settings, hiding automatically when the MCP settings page is already open.
+- **Older MCP HTTP gateways**: Negotiates supported legacy MCP protocol versions when older HTTP gateways return method-not-found during initialization. (PR [#970](https://github.com/AnalyseDeCircuit/oxideterm/pull/970))
+
+#### 🔗 SSH, forwarding, files & cloud sync
+
+- **Single-hop SSH host key preflight**: Direct (non-jump) connections opened from the session tree now preflight unknown host keys and show the trust dialog instead of failing immediately at transport start. (PR [#976](https://github.com/AnalyseDeCircuit/oxideterm/pull/976))
+- **Remote listening port ownership & instant baseline**: Distinguished OxideTerm's own remote forwards, other SSH tunnels, and remote services with dedicated filter chips ([#975](https://github.com/AnalyseDeCircuit/oxideterm/issues/975)), and surfaced remote port detection on the first sample without waiting for a later poll. (PR [#974](https://github.com/AnalyseDeCircuit/oxideterm/pull/974))
+- **FTP root directory listing**: Fixed empty root listings on Unix FTP servers by supporting RFC 3659 `OS.unix=symlink` / `slink:` facts, 5-digit `UNIX.mode`, POSIX ACL markers (`+`/`.`/`@`), and `CWD` + bare `MLSD`/`LIST` fallback.
+- **Non-blocking local file loading on Linux**: Avoided probing Linux automount paths during capacity checks and moved drive discovery and local directory reads off the UI thread so unresponsive mounts no longer stall the file manager or SFTP pane. ([#981](https://github.com/AnalyseDeCircuit/oxideterm/issues/981))
+- **Cloud Sync export review**: Lists unselected SSH connections that own forwarding rules and asks for explicit confirmation before omitting orphaned rules during local export.
+- **Plugin authorization & recording compatibility**: Scoped plugin device-authorization progress reports to the requesting process and normalized legacy recorded grid heights during replay.
+
+#### 👥 Contributors
+
+Thank you to the contributors to this release:
+
+- @samchaolau: Immediate remote port detection baseline and single-hop SSH host key preflight (PR [#974](https://github.com/AnalyseDeCircuit/oxideterm/pull/974), PR [#976](https://github.com/AnalyseDeCircuit/oxideterm/pull/976)).
+- @sichunqin: Legacy MCP HTTP gateway negotiation and custom Git Bash discovery on Windows (PR [#970](https://github.com/AnalyseDeCircuit/oxideterm/pull/970), PR [#971](https://github.com/AnalyseDeCircuit/oxideterm/pull/971)).
+
 ## 2.5.4
 
 OxideTerm 2.5.4 lets you keep two independent tab groups side by side. Watch production logs on the left while switching between test hosts on the right. Resizing terminals with long scrollback now takes less work, and multiple sessions share more resources.
