@@ -175,7 +175,7 @@ function registerPanel() {
 }
 
 // Returnable host calls are matched by requestId.
-function callHost(namespace, method, args = {}) {
+function callHost(namespace, method, args = {}, onAuthorization) {
   const requestId = `host-${nextHostRequest++}`;
   writeFrame({
     type: "callHostApi",
@@ -185,14 +185,18 @@ function callHost(namespace, method, args = {}) {
     args
   });
   return new Promise((resolve, reject) => {
-    pendingHostCalls.set(requestId, { resolve, reject });
+    pendingHostCalls.set(requestId, { resolve, reject, onAuthorization });
   });
 }
 
 // Host-call responses arrive on stdin like normal host requests.
 function handleHostResponse(payload) {
   const pending = pendingHostCalls.get(payload.requestId);
-  if (!pending) {
+  if (payload.type === "hostCallProgress") {
+    pending?.onAuthorization?.(payload.phase);
+    return true;
+  }
+  if (!pending || !payload.result) {
     return false;
   }
   pendingHostCalls.delete(payload.requestId);
@@ -2117,8 +2121,8 @@ SCP is a POSIX compatibility transport, not a browsing API. Use `sftp.listDir`, 
 | `storage.get` | `{ key: string }` | JSON value or `null` |
 | `storage.set` | `{ key: string, value: unknown }` | One-way write |
 | `storage.remove` | `{ key: string }` | One-way delete |
-| `secrets.get` | `{ key: string }` | Secret string or `null`; requires `credentials.raw.read` |
-| `secrets.getMany` | `{ keys: string[] }` | Map of key to secret/null; requires `credentials.raw.read` |
+| `secrets.get` | `{ key: string, notifyAuthorization?: boolean }` | Secret string or `null`; requires `credentials.raw.read` |
+| `secrets.getMany` | `{ keys: string[], notifyAuthorization?: boolean }` | Map of key to secret/null; requires `credentials.raw.read` |
 | `secrets.set` | `{ key: string, value: string }` | Empty value deletes; requires `credentials.manage` |
 | `secrets.has` | `{ key: string }` | `boolean`; requires `credentials.manage` |
 | `secrets.delete` | `{ key: string }` | Delete result; requires `credentials.manage` |
@@ -2132,6 +2136,24 @@ SCP is a POSIX compatibility transport, not a browsing API. Use `sftp.listDir`, 
 | `sync.validateOxide` | `{ fileData: number[] }` | `.oxide` metadata |
 | `sync.previewImport` | `{ fileData: number[], password: string, conflictStrategy?: string, progressRegistrationId?: string }` | Import preview |
 | `sync.importOxide` | `{ fileData: number[], password: string, conflictStrategy?: string, progressRegistrationId?: string, selectedNames?: string[], selectedForwardIds?: string[], importForwards?: boolean, importPortableSecrets?: boolean, importAppSettings?: boolean, selectedAppSettingsSections?: string[], importPluginSettings?: boolean, selectedPluginIds?: string[], importQuickCommands?: boolean }` | Import result |
+
+#### Show an authorization hint during a credential read
+
+Process plugins can set `notifyAuthorization: true` on an individual read. With the `callHost` helper above:
+
+```js
+await callHost("secrets", "get", { key: "token", notifyAuthorization: true },
+  phase => showAuthorizationHint(phase === "waitingForAuthorization"))
+  .finally(() => showAuthorizationHint(false));
+```
+
+When macOS starts device-owner authentication for this request, the calling process receives this intermediate frame on stdin. When verification ends, including cancellation or failure, the phase changes to `authorizationFinished`. This only ends the wait. Use the final `result` for the same `requestId` to determine whether the read succeeded.
+
+```json
+{"protocolVersion":1,"requestId":"host-1","payload":{"type":"hostCallProgress","requestId":"host-1","phase":"waitingForAuthorization"}}
+```
+
+Use a distinct `requestId` for each outstanding call. Progress is never broadcast and carries no key name, value or authentication method. Cache hits, permission denials, coalesced waiters and reads without system authentication receive only the final response. Older hosts may also return only a final response. Clear the hint on timeout or disconnect.
 
 ### IDE, AI, Profiler
 

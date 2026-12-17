@@ -59,6 +59,14 @@ impl AiProviderKeyStore {
     }
 
     pub fn get_provider_key(&self, provider_id: &str) -> Result<Option<Zeroizing<String>>> {
+        self.get_provider_key_with_progress(provider_id, &|_| {})
+    }
+
+    pub fn get_provider_key_with_progress(
+        &self,
+        provider_id: &str,
+        on_waiting: &dyn Fn(bool),
+    ) -> Result<Option<Zeroizing<String>>> {
         Self::validate_sync_account(provider_id)?;
         if let Some(cached) = self.cached_key(provider_id) {
             return cached;
@@ -66,7 +74,8 @@ impl AiProviderKeyStore {
 
         match self.begin_provider_key_read(provider_id) {
             ProviderKeyReadTicket::Owner { provider_id, slot } => {
-                let result = self.load_provider_key_from_os(&provider_id);
+                // A coalesced waiter must not observe another request's authentication.
+                let result = self.load_provider_key_from_os(&provider_id, on_waiting);
                 if let Ok(Some(secret)) = result.as_ref() {
                     self.remember_key(&provider_id, || secret.clone());
                 }
@@ -85,6 +94,14 @@ impl AiProviderKeyStore {
     pub fn get_provider_keys(
         &self,
         provider_ids: &[String],
+    ) -> Result<Vec<(String, Zeroizing<String>)>> {
+        self.get_provider_keys_with_progress(provider_ids, &|_| {})
+    }
+
+    pub fn get_provider_keys_with_progress(
+        &self,
+        provider_ids: &[String],
+        on_waiting: &dyn Fn(bool),
     ) -> Result<Vec<(String, Zeroizing<String>)>> {
         for provider_id in provider_ids {
             Self::validate_sync_account(provider_id)?;
@@ -107,7 +124,9 @@ impl AiProviderKeyStore {
 
         if portable_keychain_enabled()? {
             for provider_id in missing {
-                if let Some(secret) = self.get_provider_key(&provider_id)? {
+                if let Some(secret) =
+                    self.get_provider_key_with_progress(&provider_id, on_waiting)?
+                {
                     secrets.push((provider_id, secret));
                 }
             }
@@ -118,8 +137,9 @@ impl AiProviderKeyStore {
         {
             // OS auto-unlock still needs an explicit prompt; password-only unlock does not.
             if !oxideterm_secret_store::vault::is_password_only_unlocked() {
-                oxideterm_secret_store::authenticate_device_owner(
+                oxideterm_secret_store::authenticate_device_owner_with_progress(
                     AI_KEYCHAIN_AUTHENTICATION_REASON,
+                    on_waiting,
                 )
                 .context("failed to authenticate AI provider key export")?;
             }
@@ -135,7 +155,9 @@ impl AiProviderKeyStore {
         #[cfg(not(target_os = "macos"))]
         {
             for provider_id in missing {
-                if let Some(secret) = self.get_provider_key(&provider_id)? {
+                if let Some(secret) =
+                    self.get_provider_key_with_progress(&provider_id, on_waiting)?
+                {
                     secrets.push((provider_id, secret));
                 }
             }
@@ -204,17 +226,24 @@ impl AiProviderKeyStore {
         self.record_sync_account(provider_id, true)
     }
 
-    fn load_provider_key_from_os(&self, provider_id: &str) -> Result<Option<Zeroizing<String>>> {
+    fn load_provider_key_from_os(
+        &self,
+        provider_id: &str,
+        _on_waiting: &dyn Fn(bool),
+    ) -> Result<Option<Zeroizing<String>>> {
         if portable_keychain_enabled()? {
             return self.load_provider_key_from_portable(provider_id);
         }
 
         #[cfg(target_os = "macos")]
         if !oxideterm_secret_store::vault::is_password_only_unlocked() {
-            oxideterm_secret_store::authenticate_device_owner(AI_KEYCHAIN_AUTHENTICATION_REASON)
-                .with_context(|| {
-                    format!("failed to authenticate AI provider key access for {provider_id}")
-                })?;
+            oxideterm_secret_store::authenticate_device_owner_with_progress(
+                AI_KEYCHAIN_AUTHENTICATION_REASON,
+                _on_waiting,
+            )
+            .with_context(|| {
+                format!("failed to authenticate AI provider key access for {provider_id}")
+            })?;
         }
 
         self.load_provider_key_from_native(provider_id)

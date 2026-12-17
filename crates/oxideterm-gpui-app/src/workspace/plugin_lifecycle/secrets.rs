@@ -25,12 +25,13 @@ pub(super) fn native_plugin_secret_response(
     plugin_id: &str,
     call: plugin_runtime::PluginHostCall,
     key_store: &oxideterm_ai::AiProviderKeyStore,
+    on_waiting: &dyn Fn(bool),
 ) -> plugin_runtime::PluginResponse {
     let mut call = SecretHostCallOwner(call);
     let request_id = std::mem::take(&mut call.0.request_id);
     let method = std::mem::take(&mut call.0.method);
     let returns_secret = matches!(method.as_str(), "get" | "getMany");
-    match native_plugin_secret_result(plugin_id, &method, &mut call.0.args, key_store) {
+    match native_plugin_secret_result(plugin_id, &method, &mut call.0.args, key_store, on_waiting) {
         Ok(value) if returns_secret => {
             plugin_runtime::PluginResponse::sensitive_ok(request_id, value)
         }
@@ -47,6 +48,7 @@ fn native_plugin_secret_result(
     method: &str,
     args: &mut Value,
     key_store: &oxideterm_ai::AiProviderKeyStore,
+    on_waiting: &dyn Fn(bool),
 ) -> Result<Value, String> {
     match method {
         "get" => {
@@ -54,7 +56,7 @@ fn native_plugin_secret_result(
             let account_id =
                 oxideterm_plugin_host_api::secrets::plugin_secret_account_id(plugin_id, key)?;
             let secret = key_store
-                .get_provider_key(&account_id)
+                .get_provider_key_with_progress(&account_id, on_waiting)
                 .map_err(|error| format!("Failed to read plugin secret: {error}"))?;
             if secret.is_some() {
                 key_store
@@ -74,7 +76,7 @@ fn native_plugin_secret_result(
                 );
             }
             let secrets = key_store
-                .get_provider_keys(&account_ids)
+                .get_provider_keys_with_progress(&account_ids, on_waiting)
                 .map_err(|error| format!("Failed to read plugin secrets: {error}"))?;
             let secret_by_account = secrets.into_iter().collect::<HashMap<_, _>>();
             for account in secret_by_account.keys() {

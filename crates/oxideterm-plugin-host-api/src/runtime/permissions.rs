@@ -13,7 +13,7 @@ pub(super) fn install_process_host_call_handler(
     permissions: PluginPermissionSet,
     resolver: NativeHostApiResolver,
 ) {
-    runtime.set_host_call_handler(Box::new(move |mut call| {
+    runtime.set_host_call_handler(Arc::new(move |mut call, on_waiting| {
         if !host_api_allowed(&permissions, &call.namespace, &call.method) {
             let request_id = std::mem::take(&mut call.request_id);
             if call.sensitivity().is_sensitive() {
@@ -32,7 +32,7 @@ pub(super) fn install_process_host_call_handler(
                 ),
             ));
         }
-        resolver(plugin_id.clone(), permissions.clone(), call)
+        resolver(plugin_id.clone(), permissions.clone(), call, on_waiting)
     }));
 }
 

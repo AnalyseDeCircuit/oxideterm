@@ -10,15 +10,23 @@ unsafe extern "C" {}
 
 /// Requests Touch ID with the system password fallback used by Preview 15.
 pub fn authenticate_device_owner(reason: &str) -> Result<()> {
-    authenticate(reason, false)
+    authenticate(reason, false, &|_| {})
+}
+
+/// Only the caller that submitted a policy evaluation observes its lifetime.
+pub fn authenticate_device_owner_with_progress(
+    reason: &str,
+    on_waiting: &dyn Fn(bool),
+) -> Result<()> {
+    authenticate(reason, false, on_waiting)
 }
 
 /// Migration must stop if LocalAuthentication cannot verify the device owner.
 pub fn require_device_owner(reason: &str) -> Result<()> {
-    authenticate(reason, true)
+    authenticate(reason, true, &|_| {})
 }
 
-fn authenticate(reason: &str, required: bool) -> Result<()> {
+fn authenticate(reason: &str, required: bool, on_waiting: &dyn Fn(bool)) -> Result<()> {
     let (sender, receiver) = mpsc::channel::<Result<()>>();
 
     unsafe {
@@ -68,8 +76,10 @@ fn authenticate(reason: &str, required: bool) -> Result<()> {
             localizedReason: &*reason,
             reply: &*reply
         ];
-        receiver
-            .recv()
-            .context("macOS authentication response channel closed")?
+        // Do not infer a prompt from a cache miss or a failed availability check.
+        on_waiting(true);
+        let result = receiver.recv();
+        on_waiting(false);
+        result.context("macOS authentication response channel closed")?
     }
 }

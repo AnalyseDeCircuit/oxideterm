@@ -373,9 +373,10 @@ impl NativeProcessPluginRuntime {
         })
     }
 
-    async fn write_process_host_call_response(
+    async fn write_process_host_frame(
         &mut self,
-        response: PluginResponse,
+        request_id: &str,
+        payload: &(impl serde::Serialize + Sync),
     ) -> Result<(), PluginError> {
         let stdin = self.stdin.as_mut().ok_or_else(|| {
             PluginError::runtime(
@@ -383,9 +384,7 @@ impl NativeProcessPluginRuntime {
                 "Native plugin process stdin is not available",
             )
         })?;
-        let response = PluginHostResponseOwner(response);
-        let envelope =
-            PluginProtocolEnvelope::new(Some(response.0.request_id.clone()), &response.0);
+        let envelope = PluginProtocolEnvelope::new(Some(request_id.to_owned()), payload);
         let mut line = Zeroizing::new(serde_json::to_vec(&envelope).map_err(|error| {
             PluginError::protocol(
                 "process_host_response_encode_failed",
@@ -519,10 +518,7 @@ impl NativeProcessPluginRuntime {
         }
         if message.host_call_sensitivity().is_sensitive() {
             // Credentials never enter the public message/effect queues, even while idle.
-            if let Some(response) = self.returnable_sensitive_host_call_response(message) {
-                self.write_process_host_call_response(response).await?;
-            }
-            return Ok(());
+            return self.handle_sensitive_host_call(message).await;
         }
         let supervisor_message = message.clone_public().ok_or_else(|| {
             PluginError::protocol(
@@ -543,7 +539,9 @@ impl NativeProcessPluginRuntime {
         self.outbound_messages.push_back(message);
         self.outbound_effects.push_back(effect);
         if let Some(response) = response {
-            self.write_process_host_call_response(response).await?;
+            let response = PluginHostResponseOwner(response);
+            self.write_process_host_frame(&response.0.request_id, &response.0)
+                .await?;
         }
         Ok(())
     }
@@ -562,18 +560,21 @@ impl NativeProcessPluginRuntime {
             return None;
         };
         let handler = self.host_call_handler.as_ref()?;
-        handler(PluginHostCall {
-            request_id: request_id.clone(),
-            namespace: namespace.clone(),
-            method: method.clone(),
-            args: args.clone(),
-        })
+        handler(
+            PluginHostCall {
+                request_id: request_id.clone(),
+                namespace: namespace.clone(),
+                method: method.clone(),
+                args: args.clone(),
+            },
+            &|_| {},
+        )
     }
 
-    fn returnable_sensitive_host_call_response(
-        &self,
+    async fn handle_sensitive_host_call(
+        &mut self,
         message: PluginOutboundMessage,
-    ) -> Option<PluginResponse> {
+    ) -> Result<(), PluginError> {
         let PluginOutboundMessage::CallHostApi {
             request_id,
             namespace,
@@ -581,26 +582,64 @@ impl NativeProcessPluginRuntime {
             args,
         } = message
         else {
-            return None;
+            return Ok(());
         };
-        let Some(handler) = self.host_call_handler.as_ref() else {
-            // No consumer may inherit sensitive arguments when the optional host-call
-            // resolver is absent.
-            let mut call = PluginHostCall {
-                request_id,
-                namespace,
-                method,
-                args,
-            };
-            call.zeroize_args();
-            return None;
-        };
-        handler(PluginHostCall {
+        let mut call = PluginHostCall {
             request_id,
             namespace,
             method,
             args,
-        })
+        };
+        let Some(handler) = self.host_call_handler.as_ref() else {
+            call.zeroize_args();
+            return Ok(());
+        };
+        let response = if call.namespace == "secrets"
+            && matches!(call.method.as_str(), "get" | "getMany")
+            && call.args.get("notifyAuthorization") == Some(&Value::Bool(true))
+        {
+            let handler = handler.clone();
+            let request_id = call.request_id.clone();
+            let context = oxideterm_audit::AuditContext::current_request();
+            // The callback has no routing parameters. Only this runtime's stdin can
+            // consume the two transitions, even if another process reuses the ID.
+            let (tx, mut rx) = mpsc::channel(2);
+            let mut pending = PendingSecretRead(Some(call));
+            let task = tokio::task::spawn_blocking(move || {
+                if tx.is_closed() {
+                    return None;
+                }
+                oxideterm_audit::AuditContext::with_sync_request(context.as_ref(), || {
+                    let call = pending.take();
+                    handler(call, &|waiting| {
+                        let _ = tx.try_send(waiting);
+                    })
+                    .map(PluginHostResponseOwner)
+                })
+            });
+            while let Some(waiting) = rx.recv().await {
+                let progress = serde_json::json!({
+                    "type": "hostCallProgress",
+                    "requestId": request_id,
+                    "phase": if waiting { "waitingForAuthorization" } else { "authorizationFinished" },
+                });
+                self.write_process_host_frame(&request_id, &progress)
+                    .await?;
+            }
+            task.await.map_err(|_| {
+                PluginError::runtime(
+                    "process_secret_read_failed",
+                    "The plugin credential request could not complete",
+                )
+            })?
+        } else {
+            handler(call, &|_| {}).map(PluginHostResponseOwner)
+        };
+        if let Some(response) = response {
+            self.write_process_host_frame(&response.0.request_id, &response.0)
+                .await?;
+        }
+        Ok(())
     }
 
     fn record_runtime_error(&mut self, error: PluginError) -> PluginError {
@@ -702,6 +741,23 @@ impl PluginRuntimeBridge for NativeProcessPluginRuntime {
 
     fn health<'a>(&'a mut self) -> PluginRuntimeFuture<'a, PluginRuntimeHealth> {
         Box::pin(async move { Ok(self.supervisor.health()) })
+    }
+}
+
+// A queued blocking task may be discarded before the resolver owns the arguments.
+struct PendingSecretRead(Option<PluginHostCall>);
+
+impl PendingSecretRead {
+    fn take(&mut self) -> PluginHostCall {
+        self.0.take().expect("one resolver per secret read")
+    }
+}
+
+impl Drop for PendingSecretRead {
+    fn drop(&mut self) {
+        if let Some(call) = &mut self.0 {
+            call.zeroize_args();
+        }
     }
 }
 

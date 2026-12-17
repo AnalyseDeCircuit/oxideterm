@@ -43,9 +43,12 @@ pub use oxideterm_plugin_protocol::{
 
 pub type PluginRuntimeFuture<'a, T> =
     Pin<Box<dyn Future<Output = Result<T, PluginError>> + Send + 'a>>;
-type PluginHostCallHandler = Box<dyn Fn(PluginHostCall) -> Option<PluginResponse> + Send + Sync>;
+type PluginHostCallHandler =
+    Arc<dyn Fn(PluginHostCall, &dyn Fn(bool)) -> Option<PluginResponse> + Send + Sync>;
 pub type NativeHostApiResolver = Arc<
-    dyn Fn(String, PluginPermissionSet, PluginHostCall) -> Option<PluginResponse> + Send + Sync,
+    dyn Fn(String, PluginPermissionSet, PluginHostCall, &dyn Fn(bool)) -> Option<PluginResponse>
+        + Send
+        + Sync,
 >;
 
 #[allow(dead_code)]

@@ -36,7 +36,9 @@ fn read_keyring_password(entry: keyring::Entry) -> keyring::Result<Zeroizing<Str
 }
 
 #[cfg(target_os = "macos")]
-pub use macos_auth::{authenticate_device_owner, require_device_owner};
+pub use macos_auth::{
+    authenticate_device_owner, authenticate_device_owner_with_progress, require_device_owner,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LegacyReadMode {

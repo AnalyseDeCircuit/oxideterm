@@ -1147,7 +1147,7 @@ printf '%s\n' "{\"protocolVersion\":1,\"requestId\":\"command:demo.secret\",\"pa
         "bin/plugin",
         process_runtime_test_timeout(),
     );
-    runtime.set_host_call_handler(Box::new(|call| {
+    runtime.set_host_call_handler(Arc::new(|call, _| {
         assert_eq!(call.namespace, "secrets");
         assert_eq!(call.method, "set");
         assert_eq!(call.args["value"], "plugin-sensitive-value");
@@ -1215,7 +1215,7 @@ printf '%s\n' '{"protocolVersion":1,"requestId":"command:demo.sync","payload":{"
         "bin/plugin",
         process_runtime_test_timeout(),
     );
-    runtime.set_host_call_handler(Box::new(|mut call| {
+    runtime.set_host_call_handler(Arc::new(|mut call, _| {
         assert_eq!(call.namespace, "sync");
         assert_eq!(call.method, "importOxide");
         assert_eq!(call.args["password"], "plugin-sensitive-value");
@@ -1273,7 +1273,7 @@ printf '%s\n' "{\"protocolVersion\":1,\"requestId\":\"command:com.example.runtim
     );
 
     let mut host = NativePluginRuntimeHost::default();
-    host.set_host_api_resolver(Arc::new(|plugin_id, _permissions, call| {
+    host.set_host_api_resolver(Arc::new(|plugin_id, _permissions, call, _| {
         assert_eq!(plugin_id, "com.example.runtime");
         assert_eq!(call.namespace, "storage");
         assert_eq!(call.method, "get");
@@ -1396,6 +1396,93 @@ printf '%s\n' '{"protocolVersion":1,"requestId":"command:com.example.runtime:dem
 
 #[cfg(unix)]
 #[tokio::test]
+async fn secret_host_call_progress_is_live_opt_in_and_private_to_the_process() {
+    let root = unique_temp_dir("plugin-auth-progress");
+    let run = |id: &'static str| {
+        let dir = root.join(id);
+        let receipt = root.join("owner/waiting");
+        async move {
+            write_process_plugin(
+                &dir,
+                r#"#!/bin/sh
+set -e
+read -r activate
+printf '%s\n' '{"protocolVersion":1,"payload":{"type":"callHostApi","requestId":"same","namespace":"secrets","method":"getMany","args":{"keys":["private-field"],"notifyAuthorization":true,"pluginId":"other"}}}'
+if [ "${PWD##*/}" = owner ]; then
+  for phase in waitingForAuthorization authorizationFinished; do
+    read -r progress
+    case "$progress" in *private-field*|*'"result"'*|*'"pluginId"'*) exit 1;; esac
+    case "$progress" in *'"requestId":"same"'*) ;; *) exit 2;; esac
+    case "$progress" in *'"type":"hostCallProgress"'*) ;; *) exit 3;; esac
+    case "$progress" in *"\"phase\":\"$phase\""*) ;; *) exit 4;; esac
+    if [ "$phase" = waitingForAuthorization ]; then : > waiting; fi
+  done
+fi
+read -r result
+case "$result" in *'"requestId":"same"'*'"result"'*) ;; *) exit 5;; esac
+printf '%s\n' '{"protocolVersion":1,"payload":{"type":"callHostApi","requestId":"legacy","namespace":"secrets","method":"get","args":{"key":"private-field"}}}'
+read -r result
+case "$result" in *'"requestId":"legacy"'*'"result"'*) ;; *) exit 6;; esac
+printf '%s\n' '{"protocolVersion":1,"requestId":"activate","payload":{"requestId":"activate","result":{"status":"ok","value":"isolated"}}}'
+"#,
+            );
+            let mut runtime = NativeProcessPluginRuntime::new(
+                id,
+                dir,
+                "bin/plugin",
+                process_runtime_test_timeout(),
+            );
+            let permissions = PluginPermissionSet {
+                capabilities: vec!["credentials.raw.read".into()],
+                allowed_host_apis: vec!["secrets.get".into(), "secrets.getMany".into()],
+            };
+            install_process_host_call_handler(
+                &mut runtime,
+                id.into(),
+                permissions.clone(),
+                Arc::new(move |sender, _, mut call, waiting| {
+                    assert_eq!(sender, id);
+                    call.zeroize_args();
+                    if id == "owner" {
+                        waiting(true);
+                    }
+                    // The process must see the first frame before authentication returns.
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while !receipt.exists() {
+                        assert!(Instant::now() < deadline, "missing live progress frame");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    if id == "owner" {
+                        waiting(false);
+                    }
+                    Some(PluginResponse::sensitive_ok(call.request_id, Value::Null))
+                }),
+            );
+            let response = runtime
+                .activate(PluginActivateRequest {
+                    request_id: "activate".into(),
+                    manifest: sample_manifest(),
+                    permissions,
+                    timeout_ms: PROCESS_RUNTIME_TEST_TIMEOUT_MS,
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                response.result,
+                PluginResponseResult::Ok {
+                    value: Value::String("isolated".into())
+                }
+            );
+            assert!(runtime.drain_outbound_messages().is_empty());
+            assert!(runtime.drain_outbound_effects().is_empty());
+            runtime.kill().await.unwrap();
+        }
+    };
+    tokio::join!(run("owner"), run("other"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn runtime_host_returns_permission_error_without_retaining_sensitive_call() {
     let temp_dir = unique_temp_dir("plugin-runtime-host-denied-host-call");
     let plugin_dir = temp_dir.join("plugin");
@@ -1404,7 +1491,7 @@ async fn runtime_host_returns_permission_error_without_retaining_sensitive_call(
         &plugin_dir,
         r#"#!/bin/sh
 read request
-printf '%s\n' '{"protocolVersion":1,"payload":{"type":"callHostApi","requestId":"host-1","namespace":"secrets","method":"get","args":{"key":"token"}}}'
+printf '%s\n' '{"protocolVersion":1,"payload":{"type":"callHostApi","requestId":"host-1","namespace":"secrets","method":"get","args":{"key":"token","notifyAuthorization":true}}}'
 read host_response
 case "$host_response" in
   *'"host_api_not_allowed"'*) result='{"status":"ok","value":{"denied":true}}' ;;
@@ -1415,7 +1502,7 @@ printf '%s\n' "{\"protocolVersion\":1,\"requestId\":\"activate:com.example.runti
     );
 
     let mut host = NativePluginRuntimeHost::default();
-    host.set_host_api_resolver(Arc::new(|_, _, _| {
+    host.set_host_api_resolver(Arc::new(|_, _, _, _| {
         panic!("permission denial must not reach the host API resolver")
     }));
     let activation = host

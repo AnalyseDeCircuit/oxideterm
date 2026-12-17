@@ -1656,7 +1656,7 @@ impl WorkspaceApp {
         let ble_handles = self.ble_gatt_handles.clone();
         let ble_runtime = self.forwarding_runtime.clone();
         let ble_bridge = self.ble_notification_router.bridge();
-        Arc::new(move |plugin_id, permissions, call| {
+        Arc::new(move |plugin_id, permissions, call, on_waiting| {
             let audit_context = if matches!(
                 call.namespace.as_str(),
                 "api"
@@ -1753,6 +1753,7 @@ impl WorkspaceApp {
                                 &plugin_id,
                                 call,
                                 &plugin_secret_store,
+                                on_waiting,
                             ));
                         }
                         if call.namespace == "sftp" {

@@ -175,7 +175,7 @@ function registerPanel() {
 }
 
 // Returnable host calls are matched by requestId.
-function callHost(namespace, method, args = {}) {
+function callHost(namespace, method, args = {}, onAuthorization) {
   const requestId = `host-${nextHostRequest++}`;
   writeFrame({
     type: "callHostApi",
@@ -185,14 +185,18 @@ function callHost(namespace, method, args = {}) {
     args
   });
   return new Promise((resolve, reject) => {
-    pendingHostCalls.set(requestId, { resolve, reject });
+    pendingHostCalls.set(requestId, { resolve, reject, onAuthorization });
   });
 }
 
 // Host-call responses arrive on stdin like normal host requests.
 function handleHostResponse(payload) {
   const pending = pendingHostCalls.get(payload.requestId);
-  if (!pending) {
+  if (payload.type === "hostCallProgress") {
+    pending?.onAuthorization?.(payload.phase);
+    return true;
+  }
+  if (!pending || !payload.result) {
     return false;
   }
   pendingHostCalls.delete(payload.requestId);
@@ -2056,8 +2060,8 @@ SCP 是面向 POSIX 主机的兼容传输，不是浏览接口。SFTP 可用时�
 | `storage.get` | `{ key: string }` | JSON 值或 `null` |
 | `storage.set` | `{ key: string, value: unknown }` | 单向写入 |
 | `storage.remove` | `{ key: string }` | 单向删除 |
-| `secrets.get` | `{ key: string }` | 凭据字符串或 `null`；需要 `credentials.raw.read` |
-| `secrets.getMany` | `{ keys: string[] }` | key 到凭据/null 的映射；需要 `credentials.raw.read` |
+| `secrets.get` | `{ key: string, notifyAuthorization?: boolean }` | 凭据字符串或 `null`；需要 `credentials.raw.read` |
+| `secrets.getMany` | `{ keys: string[], notifyAuthorization?: boolean }` | key 到凭据/null 的映射；需要 `credentials.raw.read` |
 | `secrets.set` | `{ key: string, value: string }` | 空值表示删除；需要 `credentials.manage` |
 | `secrets.has` | `{ key: string }` | `boolean`；需要 `credentials.manage` |
 | `secrets.delete` | `{ key: string }` | 删除结果；需要 `credentials.manage` |
@@ -2071,6 +2075,24 @@ SCP 是面向 POSIX 主机的兼容传输，不是浏览接口。SFTP 可用时�
 | `sync.validateOxide` | `{ fileData: number[] }` | `.oxide` 元数据 |
 | `sync.previewImport` | `{ fileData: number[], password: string, conflictStrategy?: string, progressRegistrationId?: string }` | 导入预览 |
 | `sync.importOxide` | `{ fileData: number[], password: string, conflictStrategy?: string, progressRegistrationId?: string, selectedNames?: string[], selectedForwardIds?: string[], importForwards?: boolean, importPortableSecrets?: boolean, importAppSettings?: boolean, selectedAppSettingsSections?: string[], importPluginSettings?: boolean, selectedPluginIds?: string[], importQuickCommands?: boolean }` | 导入结果 |
+
+#### 在读取凭据时显示授权提示
+
+进程插件可以为单次读取设置 `notifyAuthorization: true`。使用上面的 `callHost` 示例：
+
+```js
+await callHost("secrets", "get", { key: "token", notifyAuthorization: true },
+  phase => showAuthorizationHint(phase === "waitingForAuthorization"))
+  .finally(() => showAuthorizationHint(false));
+```
+
+macOS 为这次请求发起设备所有者验证时，原进程的 stdin 会收到下面的中间帧。验证结束（包括取消或失败）后，`phase` 变为 `authorizationFinished`。这只表示等待结束；仍需等同一 `requestId` 的最终 `result` 才能判断读取是否成功。
+
+```json
+{"protocolVersion":1,"requestId":"host-1","payload":{"type":"hostCallProgress","requestId":"host-1","phase":"waitingForAuthorization"}}
+```
+
+每个未完成的调用使用独立的 `requestId`。进度帧不会广播，不含密钥名、值或验证方式。缓存命中、权限拒绝、复用其他读取结果或未发起系统验证时，只有最终响应。旧版宿主也可能只返回最终响应。插件超时或断开时，请清除对应提示。
 
 ### IDE、AI、Profiler
 
