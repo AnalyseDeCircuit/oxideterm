@@ -412,10 +412,7 @@ fn clamp_output_limits_to_byte_limit(
     if byte_limit == 0 {
         return;
     }
-    let Ok(reader) = image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) else {
-        return;
-    };
-    let Ok(source) = reader.into_dimensions() else {
+    let Ok(source) = oxideterm_background_media::poster_dimensions(path) else {
         return;
     };
     let Ok((width, height)) = oxideterm_background_media::output_dimensions(source, *params) else {

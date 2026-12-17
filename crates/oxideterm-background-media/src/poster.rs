@@ -1,91 +1,183 @@
 use crate::{
     MediaError, MediaFrame, MediaInfo, MemoryBudget, OutputParams, decoder::Decoder, pixels,
 };
-use image::ImageDecoder;
-use std::io::Read;
+use image::{ImageDecoder, ImageFormat};
+use std::io::{BufRead, BufReader, Seek};
 use std::path::Path;
+use zune_jpeg::{
+    JpegDecoder,
+    zune_core::{colorspace::ColorSpace, options::DecoderOptions},
+};
+
+const POSTER_INPUT_BYTES: usize = 128 * 1024;
+
+// The image crate's JPEG adapter reads the entire file even for dimensions.
+// Use its underlying codec directly so a cache probe only needs the header.
+fn jpeg_header<R: BufRead + Seek>(input: R) -> Result<(JpegDecoder<R>, (u32, u32)), MediaError> {
+    let options = DecoderOptions::default()
+        .set_strict_mode(false)
+        .set_max_width(usize::MAX)
+        .set_max_height(usize::MAX)
+        .jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut decoder = JpegDecoder::new_with_options(input, options);
+    decoder
+        .decode_headers()
+        .map_err(|error| MediaError::Decode(error.to_string()))?;
+    let (width, height) = decoder.dimensions().ok_or(MediaError::InvalidOutput)?;
+    Ok((decoder, (width as u32, height as u32)))
+}
+
+/// Inspect the raw canvas used for poster admission without decoding pixels.
+pub fn poster_dimensions(path: &Path) -> Result<(u32, u32), MediaError> {
+    let reader = image::ImageReader::open(path)?.with_guessed_format()?;
+    if reader.format() == Some(ImageFormat::Jpeg) {
+        return Ok(jpeg_header(reader.into_inner())?.1);
+    }
+    Ok(reader.into_dimensions()?)
+}
+
+fn still_info((width, height): (u32, u32)) -> MediaInfo {
+    MediaInfo {
+        width,
+        height,
+        animated: false,
+        frame_count: Some(1),
+        loops: crate::LoopCount::Finite(1),
+    }
+}
+
+type Still = (MediaInfo, image::DynamicImage, crate::PixelLease);
+
+fn thumbnail_target(
+    source: (u32, u32),
+    output: OutputParams,
+) -> Result<Option<(u32, u32)>, MediaError> {
+    if output.fit == crate::BackgroundFit::Tile {
+        return Ok(None);
+    }
+    // Fill can change the aspect ratio. Decode enough pixels for both axes.
+    let desired = crate::output_dimensions(source, output)?;
+    let ratio = (desired.0 as f64 / source.0 as f64).max(desired.1 as f64 / source.1 as f64);
+    Ok((ratio < 1.0).then(|| {
+        (
+            (source.0 as f64 * ratio).ceil() as u32,
+            (source.1 as f64 * ratio).ceil() as u32,
+        )
+    }))
+}
+
+fn native_rgb(
+    source: (u32, u32),
+    budget: &MemoryBudget,
+    decode: impl FnOnce(&mut [u8], usize) -> Result<(), MediaError>,
+) -> Result<Option<Still>, MediaError> {
+    let bytes = pixels::pixel_bytes(source.0, source.1)?;
+    let work = bytes.checked_mul(3).ok_or(MediaError::ResourceExhausted)?;
+    let _scratch = budget.reserve(work)?;
+    let lease = budget.reserve(bytes)?;
+    let mut rgba = vec![0; bytes];
+    let count = bytes / 4;
+    decode(&mut rgba[..count * 3], work)?;
+    // Expanding backward keeps unread triples intact without a second canvas.
+    for pixel in (0..count).rev() {
+        let start = pixel * 3;
+        let color = [rgba[start], rgba[start + 1], rgba[start + 2], 255];
+        rgba[pixel * 4..pixel * 4 + 4].copy_from_slice(&color);
+    }
+    let image =
+        image::RgbaImage::from_raw(source.0, source.1, rgba).ok_or(MediaError::InvalidOutput)?;
+    Ok(Some((
+        still_info(source),
+        image::DynamicImage::ImageRgba8(image),
+        lease,
+    )))
+}
+
+fn native_jpeg(
+    mut decoder: JpegDecoder<impl BufRead + Seek>,
+    source: (u32, u32),
+    output: OutputParams,
+    budget: &MemoryBudget,
+) -> Result<Option<Still>, MediaError> {
+    let grayscale = match decoder.input_colorspace() {
+        Some(ColorSpace::Luma) => true,
+        Some(ColorSpace::LumaA | ColorSpace::RGBA) | None => return Ok(None),
+        _ => false,
+    };
+    if !grayscale && output.blur <= 0.01 {
+        return native_rgb(source, budget, |rgb, _| {
+            decoder
+                .decode_into(rgb)
+                .map_err(|error| MediaError::Decode(error.to_string()))
+        });
+    }
+    // Keep the original channels for the blur kernel, just like the image adapter.
+    let bytes = pixels::pixel_bytes(source.0, source.1)?;
+    let _scratch = budget.reserve(bytes.checked_mul(3).ok_or(MediaError::ResourceExhausted)?)?;
+    let lease = budget.reserve(bytes)?;
+    if grayscale {
+        decoder.set_options(decoder.options().jpeg_set_out_colorspace(ColorSpace::Luma));
+    }
+    let pixels = decoder
+        .decode()
+        .map_err(|error| MediaError::Decode(error.to_string()))?;
+    let image = if grayscale {
+        image::GrayImage::from_raw(source.0, source.1, pixels).map(image::DynamicImage::ImageLuma8)
+    } else {
+        image::RgbImage::from_raw(source.0, source.1, pixels).map(image::DynamicImage::ImageRgb8)
+    }
+    .ok_or(MediaError::InvalidOutput)?;
+    Ok(Some((still_info(source), image, lease)))
+}
 
 fn sized_still(
     path: &Path,
     output: OutputParams,
     budget: &MemoryBudget,
-) -> Result<Option<(MediaInfo, image::DynamicImage, crate::PixelLease)>, MediaError> {
-    if output.fit == crate::BackgroundFit::Tile {
-        return Ok(None);
-    }
+) -> Result<Option<Still>, MediaError> {
     let reader = image::ImageReader::open(path)?.with_guessed_format()?;
-    if !matches!(
-        reader.format(),
-        Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)
-    ) {
-        return Ok(None);
-    }
-    let mut decoder = reader.into_decoder()?;
-    let source = decoder.dimensions();
-    let desired = crate::output_dimensions(source, output)?;
-    let ratio = (desired.0 as f64 / source.0 as f64)
-        .max(desired.1 as f64 / source.1 as f64)
-        .min(1.0);
-    if ratio >= 1.0 {
-        if decoder.color_type() != image::ColorType::Rgb8 || output.blur > 0.01 {
-            return Ok(None);
-        }
-        // Decode RGB directly into the beginning of the final allocation. Expanding
-        // backward keeps unread triples intact and avoids a second full-size canvas.
-        let bytes = pixels::pixel_bytes(source.0, source.1)?;
-        let work = bytes.checked_mul(3).ok_or(MediaError::ResourceExhausted)?;
-        let _scratch = budget.reserve(work)?;
-        let lease = budget.reserve(bytes)?;
-        let mut limits = image::Limits::default();
-        limits.max_alloc = Some(work as u64);
-        decoder.set_limits(limits)?;
-        let mut rgba = vec![0; bytes];
-        let count = bytes / 4;
-        decoder.read_image(&mut rgba[..count * 3])?;
-        for pixel in (0..count).rev() {
-            let start = pixel * 3;
-            let color = [rgba[start], rgba[start + 1], rgba[start + 2], 255];
-            rgba[pixel * 4..pixel * 4 + 4].copy_from_slice(&color);
-        }
-        let image = image::RgbaImage::from_raw(source.0, source.1, rgba)
-            .ok_or(MediaError::InvalidOutput)?;
-        return Ok(Some((
-            MediaInfo {
-                width: source.0,
-                height: source.1,
-                animated: false,
-                frame_count: Some(1),
-                loops: crate::LoopCount::Finite(1),
-            },
-            image::DynamicImage::ImageRgba8(image),
-            lease,
-        )));
-    }
-    // Some codecs keep the compressed input until their decoder is dropped.
-    drop(decoder);
-    // Fill may change the aspect ratio. Decode enough pixels for both axes, then
-    // let the existing processor apply fit, blur and output limits once more.
-    let target = (
-        (source.0 as f64 * ratio).ceil() as u32,
-        (source.1 as f64 * ratio).ceil() as u32,
-    );
-    let file = std::fs::File::open(path)?;
-    let length =
-        usize::try_from(file.metadata()?.len()).map_err(|_| MediaError::ResourceExhausted)?;
-    let capacity = length.checked_add(1).ok_or(MediaError::ResourceExhausted)?;
-    let _input = budget.reserve(capacity)?;
-    let mut bytes = Vec::with_capacity(capacity);
-    file.take(length as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.len() > length {
-        return Err(MediaError::ResourceExhausted);
-    }
-    let Some(info) = oxideterm_image_decoder::ImageInfo::read(&bytes, None)
-        .map_err(|error| MediaError::Decode(error.to_string()))?
-    else {
+    let Some(format @ (ImageFormat::Png | ImageFormat::Jpeg)) = reader.format() else {
         return Ok(None);
     };
-    let info = info.without_orientation();
-    let scratch = if info.format == image::ImageFormat::Jpeg {
+    if format == ImageFormat::Png && output.fit == crate::BackgroundFit::Tile {
+        return Ok(None);
+    }
+    let file = reader.into_inner().into_inner();
+    let length = file.metadata()?.len();
+    let capacity = length.min(POSTER_INPUT_BYTES as u64) as usize;
+    let _input = budget.reserve(capacity)?;
+    let mut input = BufReader::with_capacity(capacity, &file);
+    let (source, target) = if format == ImageFormat::Jpeg {
+        let (decoder, source) = jpeg_header(&mut input)?;
+        let Some(target) = thumbnail_target(source, output)? else {
+            return native_jpeg(decoder, source, output, budget);
+        };
+        (source, target)
+    } else {
+        let mut decoder =
+            image::codecs::png::PngDecoder::with_limits(&mut input, image::Limits::default())?;
+        let source = decoder.dimensions();
+        let Some(target) = thumbnail_target(source, output)? else {
+            if output.blur > 0.01 || decoder.color_type() != image::ColorType::Rgb8 {
+                return Ok(None);
+            }
+            return native_rgb(source, budget, |rgb, work| {
+                let mut limits = image::Limits::default();
+                limits.max_alloc = Some(work as u64);
+                decoder.set_limits(limits)?;
+                Ok(decoder.read_image(rgb)?)
+            });
+        };
+        (source, target)
+    };
+    // Keep the existing encoded-size admission limit even though the input is streamed.
+    let remaining = usize::try_from(length)
+        .ok()
+        .and_then(|n| n.checked_add(1))
+        .ok_or(MediaError::ResourceExhausted)?
+        - capacity;
+    let _encoded = budget.reserve(remaining)?;
+    let scratch = if format == ImageFormat::Jpeg {
         // Account for native JPEG coefficient storage, even when IDCT output is reduced.
         pixels::pixel_bytes(source.0, source.1)?
             .checked_mul(3)
@@ -97,7 +189,7 @@ fn sized_still(
     }
     .ok_or(MediaError::ResourceExhausted)?;
     let target_bytes = pixels::pixel_bytes(target.0, target.1)?;
-    let scratch_lease = budget.reserve(
+    let _scratch = budget.reserve(
         scratch
             .checked_add(
                 target_bytes
@@ -107,25 +199,22 @@ fn sized_still(
             .ok_or(MediaError::ResourceExhausted)?,
     )?;
     let output_lease = budget.reserve(target_bytes)?;
-    let Some(pixels) = info
-        .decode(&bytes, target)
-        .map_err(|error| MediaError::Decode(error.to_string()))?
-    else {
+    // Reuse the buffered header when possible instead of reopening the file.
+    let header =
+        i64::try_from(input.stream_position()?).map_err(|_| MediaError::ResourceExhausted)?;
+    input.seek_relative(-header)?;
+    let pixels = oxideterm_image_decoder::ImageInfo::decode_unoriented_thumbnail(
+        input, format, source, target,
+    )
+    .map_err(|error| MediaError::Decode(error.to_string()))?;
+    if file.metadata()?.len() != length {
+        return Err(MediaError::ResourceExhausted);
+    }
+    let Some(pixels) = pixels else {
         return Ok(None);
     };
-    // Release codec working buffers and file bytes now that only the downscaled
-    // RGBA frame remains, so post-processing blur does not stack on top of them.
-    drop(scratch_lease);
-    drop(bytes);
-    drop(_input);
     Ok(Some((
-        MediaInfo {
-            width: source.0,
-            height: source.1,
-            animated: false,
-            frame_count: Some(1),
-            loops: crate::LoopCount::Finite(1),
-        },
+        still_info(source),
         image::DynamicImage::ImageRgba8(pixels),
         output_lease,
     )))
@@ -221,6 +310,57 @@ fn finish_poster(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jpeg_poster_keeps_raw_orientation_and_bgra_at_both_sizes() {
+        use image::ImageEncoder;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("poster.jpg");
+        let rgb = image::RgbImage::from_fn(128, 64, |x, _| {
+            image::Rgb(if x < 64 { [255, 0, 0] } else { [0, 0, 255] })
+        });
+        let mut encoder =
+            image::codecs::jpeg::JpegEncoder::new(std::fs::File::create(&path).unwrap());
+        // Orientation 6 rotates a viewer image but must not rotate a background.
+        encoder
+            .set_exif_metadata(vec![
+                73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+            ])
+            .unwrap();
+        encoder
+            .write_image(&rgb, 128, 64, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        assert_eq!(poster_dimensions(&path).unwrap(), (128, 64));
+        for (width, height) in [(128, 64), (32, 16)] {
+            let (_, frame) = decode_poster(
+                &path,
+                OutputParams {
+                    width,
+                    height,
+                    fit: crate::BackgroundFit::Contain,
+                    blur: 0.0,
+                    limits: Default::default(),
+                },
+            )
+            .unwrap();
+            assert_eq!((frame.width, frame.height), (width, height));
+            let mut row = frame.pixels[..width as usize * 4].chunks_exact(4);
+            for (pixel, expected) in [
+                (row.next().unwrap(), [0, 0, 255]),
+                (row.next_back().unwrap(), [255, 0, 0]),
+            ] {
+                assert_eq!(pixel[3], 255);
+                assert!(
+                    pixel[..3]
+                        .iter()
+                        .zip(expected)
+                        .all(|(&a, b)| a.abs_diff(b) <= 3),
+                    "unexpected {width}px poster color: {pixel:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn large_png_poster_keeps_fit_pixels_and_native_tile_size() {

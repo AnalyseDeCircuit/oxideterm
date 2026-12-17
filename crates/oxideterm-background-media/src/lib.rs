@@ -11,7 +11,7 @@ mod worker;
 
 pub use budget::{MemoryBudget, PixelLease, release_image_bytes, try_reserve_image_bytes};
 pub use pixels::output_dimensions;
-pub use poster::{decode_poster, is_animated_media};
+pub use poster::{decode_poster, is_animated_media, poster_dimensions};
 pub use types::{
     BackgroundFit, LoopCount, MediaError, MediaFrame, MediaInfo, OutputParams, PlaybackLimits,
 };

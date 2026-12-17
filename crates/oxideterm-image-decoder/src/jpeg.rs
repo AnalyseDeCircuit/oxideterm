@@ -1,17 +1,27 @@
 use anyhow::Result;
 use image::{DynamicImage, RgbaImage};
-use std::io::Cursor;
-pub(crate) fn thumbnail(bytes: &[u8], target: (u32, u32)) -> Result<Option<RgbaImage>> {
-    let mut decoder = jpeg_decoder::Decoder::new(Cursor::new(bytes));
+use std::io::Read;
+
+pub(crate) fn thumbnail(
+    input: impl Read,
+    source: (u32, u32),
+    target: (u32, u32),
+) -> Result<Option<RgbaImage>> {
+    let mut decoder = jpeg_decoder::Decoder::new(input);
     if let Some(limit) = image::Limits::default().max_alloc {
         decoder.set_max_decoding_buffer_size(limit.try_into().unwrap_or(usize::MAX));
     }
     decoder.read_info()?;
     let info = decoder.info().expect("JPEG header was read");
+    anyhow::ensure!(
+        (u32::from(info.width), u32::from(info.height)) == source,
+        "JPEG dimensions changed"
+    );
     if !matches!(
         info.pixel_format,
         jpeg_decoder::PixelFormat::L8 | jpeg_decoder::PixelFormat::RGB24
-    ) {
+    ) || info.coding_process == jpeg_decoder::CodingProcess::Lossless
+    {
         return Ok(None);
     }
     let (width, height) = decoder.scale(

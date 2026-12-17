@@ -1,8 +1,13 @@
 use anyhow::Result;
 use image::RgbaImage;
-use std::io::Cursor;
-pub(crate) fn thumbnail(bytes: &[u8], target: (u32, u32)) -> Result<Option<RgbaImage>> {
-    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+use std::io::{BufRead, Seek};
+
+pub(crate) fn thumbnail(
+    input: impl BufRead + Seek,
+    source: (u32, u32),
+    target: (u32, u32),
+) -> Result<Option<RgbaImage>> {
+    let mut decoder = png::Decoder::new(input);
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info()?;
     let info = reader.info();
@@ -14,6 +19,7 @@ pub(crate) fn thumbnail(bytes: &[u8], target: (u32, u32)) -> Result<Option<RgbaI
         return Ok(None);
     }
     let (width, height) = (info.width, info.height);
+    anyhow::ensure!((width, height) == source, "PNG dimensions changed");
     let (color, depth) = reader.output_color_type();
     anyhow::ensure!(
         depth == png::BitDepth::Eight,

@@ -11,6 +11,7 @@ oxideterm-image-decoder = { path = "../oxideterm-image-decoder" }
 async-channel.workspace = true
 image.workspace = true
 image-webp = "0.2.4"
+zune-jpeg = "0.5.15"
 fast_image_resize = { version = "6.0", features = ["image", "only_u8x4"] }
 thiserror.workspace = true
 log.workspace = true

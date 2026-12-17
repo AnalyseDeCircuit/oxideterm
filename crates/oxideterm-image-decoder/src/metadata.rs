@@ -3,7 +3,7 @@ use crate::{
 };
 use anyhow::Result;
 use image::{DynamicImage, ImageDecoder, ImageFormat, RgbaImage, metadata::Orientation};
-use std::io::Cursor;
+use std::io::{BufRead, Cursor, Seek};
 
 #[derive(Clone, Copy)]
 pub struct ImageInfo {
@@ -97,6 +97,30 @@ impl ImageInfo {
         )
     }
 
+    /// Backgrounds use raw pixel coordinates. Check the dimensions used for
+    /// admission again before decoding from a potentially changing file.
+    pub fn decode_unoriented_thumbnail(
+        reader: impl BufRead + Seek,
+        format: ImageFormat,
+        source: (u32, u32),
+        bounds: (u32, u32),
+    ) -> Result<Option<RgbaImage>> {
+        let info = Self {
+            size: source,
+            orientation: Orientation::NoTransforms,
+            format,
+        };
+        let target = info.target(bounds);
+        if target == source {
+            return Ok(None);
+        }
+        match format {
+            ImageFormat::Png => png_thumbnail(reader, source, target),
+            ImageFormat::Jpeg => jpeg_thumbnail(reader, source, target),
+            _ => Ok(None),
+        }
+    }
+
     /// None means this format/variant needs the original full-resolution decoder.
     pub fn decode(&self, bytes: &[u8], bounds: (u32, u32)) -> Result<Option<RgbaImage>> {
         let mut target = self.target(bounds);
@@ -106,9 +130,10 @@ impl ImageInfo {
         if swaps_axes(self.orientation) {
             target = (target.1, target.0);
         }
+        let source = self.without_orientation().size;
         let pixels = match self.format {
-            ImageFormat::Png => png_thumbnail(bytes, target)?,
-            ImageFormat::Jpeg => jpeg_thumbnail(bytes, target)?,
+            ImageFormat::Png => png_thumbnail(Cursor::new(bytes), source, target)?,
+            ImageFormat::Jpeg => jpeg_thumbnail(Cursor::new(bytes), source, target)?,
             ImageFormat::WebP => Some(resize_frame(
                 image::load_from_memory_with_format(bytes, ImageFormat::WebP)?.into_rgba8(),
                 target,
