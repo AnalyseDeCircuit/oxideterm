@@ -422,7 +422,7 @@ impl ForwardingWorkspaceEntity {
     pub(in crate::workspace) fn mark_port_scan_started(&mut self, node_id: NodeId) {
         let state = self.port_detection_by_node.entry(node_id).or_default();
         state.port_scan_pending = true;
-        state.port_scan_error = None;
+        state.port_scan_failed = false;
         state.last_port_scan_started = Some(Instant::now());
     }
 

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    collections::HashSet,
     sync::{
         Arc, Mutex,
         atomic::{AtomicU8, Ordering},
@@ -16,6 +15,7 @@ use tokio::{sync::oneshot, task::JoinHandle};
 
 use crate::{
     DetectedPort, ForwardEvent, ForwardEventDeliverySender, PortDetectionSnapshot,
+    PortDetectionTracker,
     detection::{
         PORT_SCAN_MAX_OUTPUT_SIZE, PORT_SCAN_TIMEOUT_SECS, REMOTE_OS_PROBE_TIMEOUT_SECS,
         REMOTE_OS_PROBE_UNIX, REMOTE_OS_PROBE_WINDOWS, RemotePortScanPlatform,
@@ -34,8 +34,7 @@ const PROFILER_INIT_WINDOWS: &str = "set PROMPT=\r\n";
 #[derive(Debug)]
 pub struct PortDetectionProfiler {
     connection_id: String,
-    detected_ports: Arc<Mutex<Vec<DetectedPort>>>,
-    ignored_ports: Arc<Mutex<HashSet<u16>>>,
+    tracker: Arc<Mutex<PortDetectionTracker>>,
     lifecycle: Arc<AtomicU8>,
     stop_tx: Mutex<Option<oneshot::Sender<()>>>,
     task: Mutex<Option<JoinHandle<()>>>,
@@ -93,12 +92,10 @@ impl PortDetectionProfiler {
         event_tx: ForwardEventDeliverySender,
         lease: Option<oxideterm_ssh::ConnectionConsumerLease>,
     ) -> Self {
-        let detected_ports = Arc::new(Mutex::new(Vec::new()));
-        let ignored_ports = Arc::new(Mutex::new(HashSet::new()));
+        let tracker = Arc::new(Mutex::new(PortDetectionTracker::default()));
         let lifecycle = Arc::new(AtomicU8::new(ProfilerLifecycle::Running.as_u8()));
         let (stop_tx, stop_rx) = oneshot::channel();
-        let task_detected_ports = detected_ports.clone();
-        let task_ignored_ports = ignored_ports.clone();
+        let task_tracker = tracker.clone();
         let task_lifecycle = lifecycle.clone();
         let task_connection_id = connection_id.clone();
         let task = tokio::spawn(async move {
@@ -107,8 +104,7 @@ impl PortDetectionProfiler {
                 task_connection_id,
                 ssh_connection,
                 event_tx,
-                task_detected_ports,
-                task_ignored_ports,
+                task_tracker,
                 task_lifecycle,
                 stop_rx,
             )
@@ -117,8 +113,7 @@ impl PortDetectionProfiler {
 
         Self {
             connection_id,
-            detected_ports,
-            ignored_ports,
+            tracker,
             lifecycle,
             stop_tx: Mutex::new(Some(stop_tx)),
             task: Mutex::new(Some(task)),
@@ -146,29 +141,21 @@ impl PortDetectionProfiler {
     }
 
     pub fn detected_ports(&self) -> Vec<DetectedPort> {
-        self.detected_ports
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.snapshot().all_ports
     }
 
     pub fn snapshot(&self) -> PortDetectionSnapshot {
-        PortDetectionSnapshot {
-            new_ports: Vec::new(),
-            closed_ports: Vec::new(),
-            all_ports: self.detected_ports(),
-            // Tauri's hook treats any successful getDetectedPorts call as a
-            // completed poll, even before the first silent profiler baseline.
-            // Keep the internal baseline flag separate from this UI-facing bit.
-            has_scanned: true,
-        }
+        self.tracker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .snapshot()
     }
 
     pub fn ignore_port(&self, port: u16) {
-        self.ignored_ports
+        self.tracker
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(port);
+            .ignore_port(port);
     }
 
     pub fn stop(&self) {
@@ -203,8 +190,7 @@ async fn profiler_loop(
     connection_id: String,
     ssh_connection: SshConnectionHandle,
     event_tx: ForwardEventDeliverySender,
-    detected_ports: Arc<Mutex<Vec<DetectedPort>>>,
-    ignored_ports: Arc<Mutex<HashSet<u16>>>,
+    tracker: Arc<Mutex<PortDetectionTracker>>,
     lifecycle: Arc<AtomicU8>,
     mut stop_rx: oneshot::Receiver<()>,
 ) {
@@ -223,11 +209,11 @@ async fn profiler_loop(
     };
     let mut transport = open_profiler_transport(&ssh_connection, platform, init_command).await;
 
-    let mut previous_ports = HashSet::new();
-    let mut initial_scan = true;
     let mut consecutive_failures = 0;
+    // Keep the first tick immediate so opening Forwards does not wait a full
+    // PROFILER_INTERVAL before the baseline remote sample.
     let mut interval = tokio::time::interval(PROFILER_INTERVAL);
-    interval.tick().await;
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
@@ -235,11 +221,6 @@ async fn profiler_loop(
                 if !connection_is_profileable(&ssh_connection).await {
                     tracing::debug!("port detection profiler stopped for {connection_id}: SSH connection is no longer active");
                     break;
-                }
-                if consecutive_failures >= PROFILER_MAX_CONSECUTIVE_FAILURES {
-                    lifecycle.store(ProfilerLifecycle::Degraded.as_u8(), Ordering::Release);
-                    tracing::warn!("port detection profiler degraded for {connection_id} after {consecutive_failures} consecutive failures");
-                    continue;
                 }
                 let sample_result = match &mut transport {
                     ProfilerTransport::Exec => ssh_connection
@@ -287,76 +268,33 @@ async fn profiler_loop(
                     }
                 };
                 let output = match sample_result {
-                    Ok(output) => {
-                        consecutive_failures = 0;
-                        lifecycle.store(ProfilerLifecycle::Running.as_u8(), Ordering::Release);
-                        output
-                    }
-                    Err(error) => {
+                    Ok(output) if output.contains(PROFILER_END_MARKER) => output,
+                    failed => {
                         consecutive_failures += 1;
-                        tracing::warn!(
-                            "port detection profiler sample failed for {connection_id} ({consecutive_failures}/{PROFILER_MAX_CONSECUTIVE_FAILURES}): {error}"
-                        );
-                        if matches!(transport, ProfilerTransport::Shell(_)) {
-                            transport =
-                                open_profiler_transport(&ssh_connection, platform, init_command)
-                                    .await;
-                            tracing::debug!("port detection profiler reopened sampling transport for {connection_id}");
+                        match &failed {
+                            Ok(_) => tracing::warn!("port detection profiler sample for {connection_id} was truncated; skipping diff"),
+                            Err(error) => tracing::warn!("port detection profiler sample failed for {connection_id} ({consecutive_failures}/{PROFILER_MAX_CONSECUTIVE_FAILURES}): {error}"),
+                        }
+                        if consecutive_failures >= PROFILER_MAX_CONSECUTIVE_FAILURES {
+                            lifecycle.store(ProfilerLifecycle::Degraded.as_u8(), Ordering::Release);
+                            break;
+                        }
+                        if failed.is_err() && matches!(transport, ProfilerTransport::Shell(_)) {
+                            transport = open_profiler_transport(&ssh_connection, platform, init_command).await;
                         }
                         continue;
                     }
                 };
-                if !output.contains(PROFILER_END_MARKER) {
-                    tracing::warn!("port detection profiler sample for {connection_id} was truncated; skipping diff");
-                    continue;
-                }
-                let current_ports = crate::detection::parse_listening_ports(&output, platform);
-                let current_port_numbers = current_ports.iter().map(|port| port.port).collect::<HashSet<_>>();
-                if initial_scan {
-                    previous_ports = current_port_numbers;
-                    *detected_ports.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = current_ports;
-                    initial_scan = false;
-                    continue;
-                }
-
-                let new_port_numbers = current_port_numbers
-                    .difference(&previous_ports)
-                    .copied()
-                    .collect::<HashSet<_>>();
-                let closed_port_numbers = previous_ports
-                    .difference(&current_port_numbers)
-                    .copied()
-                    .collect::<HashSet<_>>();
-                let ignored = ignored_ports
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .clone();
-                let new_ports = current_ports
-                    .iter()
-                    .filter(|port| {
-                        new_port_numbers.contains(&port.port)
-                            && port.port != 22
-                            && !ignored.contains(&port.port)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>();
-                let closed_ports = closed_port_numbers
-                    .iter()
-                    .map(|port| DetectedPort {
-                        port: *port,
-                        bind_addr: String::new(),
-                        process_name: None,
-                        pid: None,
-                    })
-                    .collect::<Vec<_>>();
-                *detected_ports.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = current_ports.clone();
-                previous_ports = current_port_numbers;
-                if !new_ports.is_empty() || !closed_ports.is_empty() {
+                consecutive_failures = 0;
+                let ports = crate::detection::parse_listening_ports(&output, platform);
+                let update = tracker.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .apply_scan_event(ports);
+                if let Some(snapshot) = update {
                     let _ = event_tx.send(ForwardEvent::PortDetected {
                         connection_id: connection_id.clone(),
-                        new_ports,
-                        closed_ports,
-                        all_ports: current_ports,
+                        new_ports: snapshot.new_ports,
+                        closed_ports: snapshot.closed_ports,
+                        all_ports: snapshot.all_ports,
                     });
                 }
             }
@@ -366,9 +304,15 @@ async fn profiler_loop(
         }
     }
     if let ProfilerTransport::Shell(mut shell) = transport {
-        let _ = shell.close().await;
+        let _ = tokio::time::timeout(PROFILER_SAMPLE_TIMEOUT, shell.close()).await;
     }
-    lifecycle.store(ProfilerLifecycle::Stopped.as_u8(), Ordering::Release);
+    // Degraded profilers stay observable until an explicit retry replaces them.
+    let _ = lifecycle.compare_exchange(
+        ProfilerLifecycle::Running.as_u8(),
+        ProfilerLifecycle::Stopped.as_u8(),
+        Ordering::Release,
+        Ordering::Relaxed,
+    );
 }
 
 enum ProfilerTransport {

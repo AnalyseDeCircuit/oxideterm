@@ -118,6 +118,7 @@
       "action": "Aktion",
       "scanning": "Listening-Ports werden erkannt...",
       "noPorts": "Noch keine Listening-Ports erkannt",
+      "retryScan": "Portsuche fehlgeschlagen. Erneut versuchen",
       "alreadyForwarded": "Weitergeleitet"
     },
     "messages": {

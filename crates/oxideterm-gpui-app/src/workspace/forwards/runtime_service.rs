@@ -1689,18 +1689,18 @@ impl ForwardingRuntimeService {
         };
         let connection_id = lease.connection_id().to_owned();
         let handle = lease.handle().clone();
-        if restart_degraded_profiler {
+        let profiler = if restart_degraded_profiler {
             self.registry
-                .restart_degraded_port_profiler(connection_id.clone(), handle);
+                .restart_degraded_port_profiler(connection_id.clone(), handle)
         } else {
             self.registry
-                .start_port_profiler(connection_id.clone(), handle);
-        }
-        let result = self
-            .registry
-            .detected_ports(&connection_id)
-            .unwrap_or_default();
-        (Some(connection_id), Ok(result))
+                .start_port_profiler(connection_id.clone(), handle)
+        };
+        let result = profiler
+            .filter(|profiler| profiler.is_running())
+            .map(|profiler| profiler.snapshot())
+            .ok_or_else(|| "Port detection unavailable".to_owned());
+        (Some(connection_id), result)
     }
 
     fn connection_handoff(&self, node: &NodeId) -> Option<ConnectionConsumerLease> {

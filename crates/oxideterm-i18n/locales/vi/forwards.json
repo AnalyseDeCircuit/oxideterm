@@ -118,6 +118,7 @@
       "action": "Thao tác",
       "scanning": "Đang phát hiện cổng lắng nghe...",
       "noPorts": "Chưa phát hiện cổng lắng nghe nào",
+      "retryScan": "Không thể dò cổng. Thử lại",
       "alreadyForwarded": "Đã chuyển tiếp"
     },
     "messages": {

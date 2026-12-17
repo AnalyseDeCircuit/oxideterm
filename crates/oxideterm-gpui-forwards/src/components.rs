@@ -450,27 +450,43 @@ impl ForwardsView {
                             ),
                     ),
                 )
-                .when(visible_ports.is_empty(), |table| {
-                    table.child(
-                        div()
-                            .h(px(72.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(theme.text_muted))
-                            .child(if forwarding_view.port_scan_pending {
-                                self.i18n.t("forwards.detection.scanning")
-                            } else if let Some(error) = forwarding_view.port_scan_error.as_ref() {
-                                error.clone()
-                            } else if forwarding_view.has_scanned_ports {
-                                self.i18n.t("forwards.detection.noPorts")
-                            } else {
-                                self.i18n.t("forwards.detection.scanning")
+                .when(forwarding_view.port_scan_failed, |table| {
+                    table.child(div().flex().justify_center().py_2().child(
+                        self.render_forward_button(
+                            self.i18n.t("forwards.detection.retryScan"),
+                            Some(LucideIcon::RefreshCcw),
+                            ForwardButtonVariant::Ghost,
+                            true,
+                            has_background,
+                            cx.listener(|this, _, _, cx| {
+                                this.request(crate::ForwardsRequest::ScanPorts, None, cx);
+                                cx.stop_propagation();
                             }),
-                    )
+                        ),
+                    ))
                 })
+                .when(
+                    visible_ports.is_empty() && !forwarding_view.port_scan_failed,
+                    |table| {
+                        table.child(
+                            div()
+                                .h(px(72.0))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_b(px(rounded_shell_child_radius(self.tokens.radii.lg)))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_color(rgb(theme.text_muted))
+                                .child(if forwarding_view.port_scan_pending {
+                                    self.i18n.t("forwards.detection.scanning")
+                                } else if forwarding_view.has_scanned_ports {
+                                    self.i18n.t("forwards.detection.noPorts")
+                                } else {
+                                    self.i18n.t("forwards.detection.scanning")
+                                }),
+                        )
+                    },
+                )
                 .children(visible_ports.into_iter().enumerate().map(|(index, port)| {
                     let already_forwarded = forwarded_ports.contains(&port.port);
                     self.render_detected_port_row(

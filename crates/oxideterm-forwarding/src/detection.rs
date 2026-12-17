@@ -101,6 +101,17 @@ impl PortDetectionTracker {
         self.ignored_ports.insert(port);
     }
 
+    /// The view needs the first complete sample even when there are no listeners.
+    pub(crate) fn apply_scan_event(
+        &mut self,
+        ports: Vec<DetectedPort>,
+    ) -> Option<PortDetectionSnapshot> {
+        let first = !self.has_scanned;
+        let snapshot = self.apply_scan(ports);
+        (first || !snapshot.new_ports.is_empty() || !snapshot.closed_ports.is_empty())
+            .then_some(snapshot)
+    }
+
     pub fn apply_scan(&mut self, ports: Vec<DetectedPort>) -> PortDetectionSnapshot {
         let current_ports: HashSet<u16> = ports.iter().map(|port| port.port).collect();
 
@@ -505,31 +516,39 @@ abc\tweb\t0.0.0.0:3000->3000/tcp, :::3000->3000/tcp
     }
 
     #[test]
-    fn first_scan_is_silent_and_later_scans_report_visible_changes() {
+    fn first_scan_publishes_a_baseline_and_later_scans_report_only_changes() {
         let mut tracker = PortDetectionTracker::default();
-        let baseline = tracker.apply_scan(vec![DetectedPort {
-            port: 22,
-            bind_addr: "0.0.0.0".to_string(),
-            process_name: Some("sshd".to_string()),
-            pid: Some(1),
-        }]);
+        assert!(!tracker.snapshot().has_scanned);
+        let baseline = tracker
+            .apply_scan_event(vec![DetectedPort {
+                port: 80,
+                bind_addr: "0.0.0.0".to_string(),
+                process_name: Some("httpd".to_string()),
+                pid: Some(1),
+            }])
+            .unwrap();
         assert!(baseline.has_scanned);
         assert!(baseline.new_ports.is_empty());
+        assert_eq!(baseline.all_ports[0].port, 80);
+        assert_eq!(tracker.snapshot(), baseline);
+        assert!(tracker.apply_scan_event(baseline.all_ports).is_none());
 
-        let next = tracker.apply_scan(vec![
-            DetectedPort {
-                port: 22,
-                bind_addr: "0.0.0.0".to_string(),
-                process_name: Some("sshd".to_string()),
-                pid: Some(1),
-            },
-            DetectedPort {
-                port: 8888,
-                bind_addr: "127.0.0.1".to_string(),
-                process_name: Some("python".to_string()),
-                pid: Some(42),
-            },
-        ]);
+        let next = tracker
+            .apply_scan_event(vec![
+                DetectedPort {
+                    port: 22,
+                    bind_addr: "0.0.0.0".to_string(),
+                    process_name: Some("sshd".to_string()),
+                    pid: Some(1),
+                },
+                DetectedPort {
+                    port: 8888,
+                    bind_addr: "127.0.0.1".to_string(),
+                    process_name: Some("python".to_string()),
+                    pid: Some(42),
+                },
+            ])
+            .unwrap();
         assert_eq!(next.new_ports.len(), 1);
         assert_eq!(next.new_ports[0].port, 8888);
 
@@ -551,6 +570,10 @@ abc\tweb\t0.0.0.0:3000->3000/tcp, :::3000->3000/tcp
         assert!(ignored.new_ports.is_empty());
         assert_eq!(ignored.closed_ports.len(), 1);
         assert_eq!(ignored.closed_ports[0].port, 22);
+
+        let mut empty = PortDetectionTracker::default();
+        assert!(empty.apply_scan_event(vec![]).unwrap().has_scanned);
+        assert!(empty.apply_scan_event(vec![]).is_none());
     }
 
     #[test]

@@ -118,6 +118,7 @@
       "action": "Ação",
       "scanning": "Detectando portas em escuta...",
       "noPorts": "Nenhuma porta em escuta detectada ainda",
+      "retryScan": "Falha ao detectar portas. Tentar novamente",
       "alreadyForwarded": "Encaminhada"
     },
     "messages": {

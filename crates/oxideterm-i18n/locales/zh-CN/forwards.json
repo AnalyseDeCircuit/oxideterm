@@ -118,6 +118,7 @@
       "action": "操作",
       "scanning": "正在检测监听端口...",
       "noPorts": "暂未检测到监听端口",
+      "retryScan": "端口检测失败，点击重试",
       "alreadyForwarded": "已转发"
     },
     "messages": {

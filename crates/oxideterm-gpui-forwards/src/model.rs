@@ -65,12 +65,29 @@ mod tests {
             [3000]
         );
         state.apply(
+            Some("connection-a".to_owned()),
+            Ok(PortDetectionSnapshot::default()),
+        );
+        assert!(state.has_scanned_ports);
+        assert_eq!(state.detected_ports[0].port, 3000);
+        state.apply(
             Some("connection-b".to_owned()),
             Ok(PortDetectionSnapshot::default()),
         );
         assert_eq!(state.connection_id.as_deref(), Some("connection-b"));
         assert!(state.new_ports.is_empty());
         assert!(state.detected_ports.is_empty());
+        assert!(!state.has_scanned_ports);
+        state.apply(Some("connection-b".to_owned()), Err("unavailable".into()));
+        assert!(state.port_scan_failed);
+        state.apply(
+            Some("connection-b".to_owned()),
+            Ok(PortDetectionSnapshot {
+                has_scanned: true,
+                ..Default::default()
+            }),
+        );
+        assert!(state.has_scanned_ports && !state.port_scan_failed);
     }
 }
 
@@ -445,7 +462,7 @@ pub struct PortDetectionViewState {
     pub new_ports: Vec<DetectedPort>,
     pub has_scanned_ports: bool,
     pub port_scan_pending: bool,
-    pub port_scan_error: Option<String>,
+    pub port_scan_failed: bool,
     pub last_port_scan_started: Option<Instant>,
 }
 
@@ -457,8 +474,21 @@ impl PortDetectionViewState {
     ) {
         self.port_scan_pending = false;
         match result {
-            Ok(snapshot) => self.apply_snapshot(connection_id, snapshot),
-            Err(_) => self.port_scan_error = None,
+            Ok(snapshot) => {
+                // A startup poll can arrive after the first event for the same connection.
+                if snapshot.has_scanned
+                    || !self.has_scanned_ports
+                    || self.connection_id != connection_id
+                {
+                    self.apply_snapshot(connection_id, snapshot);
+                }
+            }
+            Err(_) => {
+                if self.connection_id != connection_id {
+                    self.apply_snapshot(connection_id, PortDetectionSnapshot::default());
+                }
+                self.port_scan_failed = true;
+            }
         }
     }
 
@@ -468,14 +498,13 @@ impl PortDetectionViewState {
         snapshot: PortDetectionSnapshot,
     ) {
         let state = self;
-        if connection_id.is_some() && state.connection_id != connection_id {
+        if state.connection_id != connection_id {
             // Detection is connection-scoped. Reconnect must discard samples
             // and dismissals associated with the previous transport.
             state.connection_id = connection_id;
             state.detected_ports.clear();
             state.new_ports.clear();
             state.has_scanned_ports = false;
-            state.port_scan_error = None;
         }
         state.has_scanned_ports = snapshot.has_scanned;
         state.detected_ports = snapshot.all_ports;
@@ -500,6 +529,6 @@ impl PortDetectionViewState {
                 .collect::<std::collections::HashSet<_>>();
             state.new_ports.retain(|port| !closed.contains(&port.port));
         }
-        state.port_scan_error = None;
+        state.port_scan_failed = false;
     }
 }

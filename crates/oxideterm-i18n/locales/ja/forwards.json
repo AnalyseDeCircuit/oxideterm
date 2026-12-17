@@ -118,6 +118,7 @@
       "action": "操作",
       "scanning": "リスニングポートを検出中...",
       "noPorts": "リスニングポートはまだ検出されていません",
+      "retryScan": "ポートの検出に失敗しました。再試行",
       "alreadyForwarded": "転送済み"
     },
     "messages": {
