@@ -5,7 +5,7 @@ use std::{
     collections::HashSet,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
         mpsc::Sender,
     },
     time::Duration,
@@ -36,6 +36,7 @@ pub struct PortDetectionProfiler {
     connection_id: String,
     detected_ports: Arc<Mutex<Vec<DetectedPort>>>,
     ignored_ports: Arc<Mutex<HashSet<u16>>>,
+    has_scanned: Arc<AtomicBool>,
     lifecycle: Arc<AtomicU8>,
     stop_tx: Mutex<Option<oneshot::Sender<()>>>,
     task: Mutex<Option<JoinHandle<()>>>,
@@ -95,10 +96,12 @@ impl PortDetectionProfiler {
     ) -> Self {
         let detected_ports = Arc::new(Mutex::new(Vec::new()));
         let ignored_ports = Arc::new(Mutex::new(HashSet::new()));
+        let has_scanned = Arc::new(AtomicBool::new(false));
         let lifecycle = Arc::new(AtomicU8::new(ProfilerLifecycle::Running.as_u8()));
         let (stop_tx, stop_rx) = oneshot::channel();
         let task_detected_ports = detected_ports.clone();
         let task_ignored_ports = ignored_ports.clone();
+        let task_has_scanned = has_scanned.clone();
         let task_lifecycle = lifecycle.clone();
         let task_connection_id = connection_id.clone();
         let task = tokio::spawn(async move {
@@ -109,6 +112,7 @@ impl PortDetectionProfiler {
                 event_tx,
                 task_detected_ports,
                 task_ignored_ports,
+                task_has_scanned,
                 task_lifecycle,
                 stop_rx,
             )
@@ -119,6 +123,7 @@ impl PortDetectionProfiler {
             connection_id,
             detected_ports,
             ignored_ports,
+            has_scanned,
             lifecycle,
             stop_tx: Mutex::new(Some(stop_tx)),
             task: Mutex::new(Some(task)),
@@ -157,10 +162,9 @@ impl PortDetectionProfiler {
             new_ports: Vec::new(),
             closed_ports: Vec::new(),
             all_ports: self.detected_ports(),
-            // Tauri's hook treats any successful getDetectedPorts call as a
-            // completed poll, even before the first silent profiler baseline.
-            // Keep the internal baseline flag separate from this UI-facing bit.
-            has_scanned: true,
+            // Stay false until the first remote sample finishes so the Forwards
+            // UI keeps showing "scanning" instead of an empty completed list.
+            has_scanned: self.has_scanned.load(Ordering::Acquire),
         }
     }
 
@@ -205,6 +209,7 @@ async fn profiler_loop(
     event_tx: ForwardEventDeliverySender,
     detected_ports: Arc<Mutex<Vec<DetectedPort>>>,
     ignored_ports: Arc<Mutex<HashSet<u16>>>,
+    has_scanned: Arc<AtomicBool>,
     lifecycle: Arc<AtomicU8>,
     mut stop_rx: oneshot::Receiver<()>,
 ) {
@@ -226,8 +231,10 @@ async fn profiler_loop(
     let mut previous_ports = HashSet::new();
     let mut initial_scan = true;
     let mut consecutive_failures = 0;
+    // Keep the first tick immediate so opening Forwards does not wait a full
+    // PROFILER_INTERVAL before the baseline remote sample.
     let mut interval = tokio::time::interval(PROFILER_INTERVAL);
-    interval.tick().await;
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
@@ -314,8 +321,18 @@ async fn profiler_loop(
                 let current_port_numbers = current_ports.iter().map(|port| port.port).collect::<HashSet<_>>();
                 if initial_scan {
                     previous_ports = current_port_numbers;
-                    *detected_ports.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = current_ports;
+                    *detected_ports.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                        current_ports.clone();
+                    has_scanned.store(true, Ordering::Release);
                     initial_scan = false;
+                    // Publish the baseline without marking every listener as "new"
+                    // so the Forwards page can render immediately.
+                    let _ = event_tx.send(ForwardEvent::PortDetected {
+                        connection_id: connection_id.clone(),
+                        new_ports: Vec::new(),
+                        closed_ports: Vec::new(),
+                        all_ports: current_ports,
+                    });
                     continue;
                 }
 
