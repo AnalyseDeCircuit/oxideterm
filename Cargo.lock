@@ -8789,6 +8789,7 @@ dependencies = [
  "oxideterm-terminal",
  "oxideterm-terminal-recording",
  "oxideterm-workspace",
+ "oxideterm-x11-forwarding",
  "parking_lot",
  "rand 0.10.2",
  "russh",
