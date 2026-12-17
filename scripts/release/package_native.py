@@ -165,6 +165,7 @@ class ReleaseIdentity:
     linux_package_name: str
     linux_install_dir: str
     linux_desktop_id: str
+    # Older launchers and pinned shortcuts still request the short icon name.
     linux_icon_name: str
 
 
@@ -1770,7 +1771,7 @@ def write_linux_desktop_file(path: Path, identity: ReleaseIdentity, exec_value: 
                 "Type=Application",
                 f"Name={identity.app_name}",
                 f"Exec={exec_value} %u",
-                f"Icon={identity.linux_icon_name}",
+                f"Icon={identity.linux_desktop_id}",
                 f"StartupWMClass={identity.linux_desktop_id}",
                 "Terminal=false",
                 "Categories=Development;TerminalEmulator;Network;",
@@ -1797,20 +1798,28 @@ def write_linux_desktop_file(path: Path, identity: ReleaseIdentity, exec_value: 
     )
 
 
+def install_linux_app_icon(directory: Path, source: Path, identity: ReleaseIdentity) -> None:
+    # Both Wayland app-ID lookups and existing launchers must resolve in the same theme.
+    icon = directory / f"{identity.linux_desktop_id}.png"
+    shutil.copyfile(source, icon)
+    alias = directory / f"{identity.linux_icon_name}.png"
+    if alias != icon:
+        alias.unlink(missing_ok=True)
+        alias.symlink_to(icon.name)
+
+
 def copy_linux_icons(root: Path, identity: ReleaseIdentity) -> None:
     icon_sources = {
         "32x32": "32x32.png",
         "64x64": "64x64.png",
         "128x128": "128x128.png",
         "256x256": "128x128@2x.png",
+        "512x512": "icon.png",
     }
     for size, source_name in icon_sources.items():
         icon_dir = root / "usr" / "share" / "icons" / "hicolor" / size / "apps"
         icon_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(
-            RESOURCE_DIR / "icons" / source_name,
-            icon_dir / f"{identity.linux_icon_name}.png",
-        )
+        install_linux_app_icon(icon_dir, RESOURCE_DIR / "icons" / source_name, identity)
     doc_icon_sources = {
         "32x32": "oxide-document-32.png",
         "64x64": "oxide-document-64.png",
@@ -1843,6 +1852,38 @@ def copy_linux_icons(root: Path, identity: ReleaseIdentity) -> None:
         ),
         encoding="utf-8",
     )
+
+
+def finalize_linux_permissions(root: Path) -> None:
+    # A private build umask must not make root-owned launchers or assets unreadable.
+    for directory, _, files in os.walk(root):
+        parent = Path(directory)
+        if stat.S_IMODE(parent.stat().st_mode) != 0o755:
+            parent.chmod(0o755)
+        for name in files:
+            path = parent / name
+            mode = path.lstat().st_mode
+            if stat.S_ISREG(mode):
+                permissions = 0o755 if mode & 0o111 else 0o644
+                if stat.S_IMODE(mode) != permissions:
+                    path.chmod(permissions)
+
+
+def write_deb_postinst(control_dir: Path) -> None:
+    # Minimal desktops may not have the hicolor trigger or the GTK cache utility.
+    script = control_dir / "postinst"
+    script.write_text(
+        """#!/bin/sh
+set -e
+if [ "$1" = configure ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+    if ! gtk-update-icon-cache -q -f -t /usr/share/icons/hicolor; then
+        echo "OxideTerm: could not refresh the hicolor icon cache" >&2
+    fi
+fi
+""",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
 
 
 def linux_dynamic_libraries(binary: Path) -> dict[str, Path]:
@@ -2016,10 +2057,7 @@ def create_linux_appimage(
     write_linux_desktop_file(applications_dir / desktop_name, identity, APP_BIN)
     shutil.copy2(applications_dir / desktop_name, appdir / desktop_name)
 
-    shutil.copy2(
-        RESOURCE_DIR / "icons" / "128x128.png",
-        appdir / f"{identity.linux_icon_name}.png",
-    )
+    install_linux_app_icon(appdir, RESOURCE_DIR / "icons" / "icon.png", identity)
     copy_linux_icons(appdir, identity)
 
     apprun = appdir / "AppRun"
@@ -2044,6 +2082,7 @@ def create_linux_appimage(
         encoding="utf-8",
     )
     make_executable(apprun)
+    finalize_linux_permissions(appdir)
 
     output = DIST_DIR / f"OxideTerm_{version}_{label}.AppImage"
     env = os.environ.copy()
@@ -2106,6 +2145,8 @@ Description: OxideTerm native SSH workspace
  Local-first SSH workspace with terminal, SFTP, port forwarding, and AI context.
 """
     (control_dir / "control").write_text(control, encoding="utf-8")
+    write_deb_postinst(control_dir)
+    finalize_linux_permissions(deb_root)
 
     output = DIST_DIR / f"OxideTerm_{version}_{label}.deb"
     run(["dpkg-deb", "--build", "--root-owner-group", str(deb_root), str(output)])
@@ -2144,6 +2185,7 @@ def create_linux_rpm(
         f"/opt/{identity.linux_install_dir}/{APP_BIN}",
     )
     copy_linux_icons(payload_root, identity)
+    finalize_linux_permissions(payload_root)
 
     rpm_version, rpm_release = linux_rpm_version_release(version)
     payload_path = str(payload_root.resolve()).replace("%", "%%")
@@ -2179,6 +2221,7 @@ cp -a \"{payload_path}/.\" %{{buildroot}}/
 %files
 /opt/{identity.linux_install_dir}
 /usr/share/applications/{identity.linux_desktop_id}.desktop
+/usr/share/icons/hicolor/*/apps/{identity.linux_desktop_id}.png
 /usr/share/icons/hicolor/*/apps/{identity.linux_icon_name}.png
 {mime_icon_files_line}/usr/share/mime/packages/{identity.linux_package_name}-oxide.xml
 /usr/share/doc/{identity.linux_package_name}

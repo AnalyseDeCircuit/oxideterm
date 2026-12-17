@@ -683,6 +683,7 @@ class LinuxDesktopEntryTests(unittest.TestCase):
             for scheme in package_native.CONNECTION_URI_SCHEMES:
                 self.assertIn(f"x-scheme-handler/{scheme}", desktop_entry)
             main_entry, safe_render_action = desktop_entry.split("\n\n")
+            self.assertIn("Icon=com.oxideterm.app", main_entry.splitlines())
             self.assertIn("Actions=safe-render;", main_entry.splitlines())
             self.assertEqual(
                 safe_render_action.splitlines(),
@@ -694,6 +695,34 @@ class LinuxDesktopEntryTests(unittest.TestCase):
                     "Exec=/opt/oxideterm/oxideterm-native --safe-render %u",
                 ],
             )
+
+    @unittest.skipUnless(os.name == "posix", "Linux package permissions require POSIX")
+    def test_linux_icon_lookup_by_app_id_and_legacy_name_under_private_umask(self) -> None:
+        identity = package_native.release_identity("v2.5.4", "2.5.4")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "package"
+            desktop = root / "usr/share/applications/com.oxideterm.app.desktop"
+            previous = os.umask(0o077)
+            try:
+                desktop.parent.mkdir(parents=True)
+                package_native.write_linux_desktop_file(desktop, identity, "oxideterm-native")
+                package_native.copy_linux_icons(root, identity)
+                package_native.finalize_linux_permissions(root)
+            finally:
+                os.umask(previous)
+
+            self.assertEqual(desktop.stat().st_mode & 0o777, 0o644)
+            for folder in root.rglob("*"):
+                if folder.is_dir():
+                    self.assertEqual(folder.stat().st_mode & 0o777, 0o755, folder)
+            for size in (32, 64, 128, 256, 512):
+                apps = root / f"usr/share/icons/hicolor/{size}x{size}/apps"
+                icon = apps / "com.oxideterm.app.png"
+                self.assertEqual(icon.stat().st_mode & 0o777, 0o644)
+                png = icon.read_bytes()
+                # PNG's IHDR contains the actual width and height, not the filename.
+                self.assertEqual(png[16:24], size.to_bytes(4, "big") * 2)
+                self.assertEqual((apps / "oxideterm.png").read_bytes(), png)
 
 
 class PlatformSigningTests(unittest.TestCase):
@@ -946,6 +975,7 @@ class LinuxPackagingTests(unittest.TestCase):
                 "64x64.png",
                 "128x128.png",
                 "128x128@2x.png",
+                "icon.png",
                 "oxide-document-32.png",
                 "oxide-document-64.png",
                 "oxide-document-128.png",
@@ -1018,6 +1048,8 @@ class LinuxPackagingTests(unittest.TestCase):
             )
             self.assertIn("/opt/oxideterm/PACKAGE_KIND", package_listing)
             self.assertIn("/opt/oxideterm/oxideterm-native", package_listing)
+            self.assertIn("/usr/share/icons/hicolor/512x512/apps/com.oxideterm.app.png", package_listing)
+            self.assertIn("/usr/share/icons/hicolor/512x512/apps/oxideterm.png", package_listing)
             self.assertIn(
                 "/usr/share/mime/packages/oxideterm-oxide.xml",
                 package_listing,
