@@ -118,6 +118,7 @@
       "action": "Action",
       "scanning": "Détection des ports d'écoute...",
       "noPorts": "Aucun port d'écoute détecté",
+      "retryScan": "Échec de la détection des ports. Réessayer",
       "alreadyForwarded": "Transféré"
     },
     "messages": {

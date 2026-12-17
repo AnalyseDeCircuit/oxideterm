@@ -118,6 +118,7 @@
       "action": "작업",
       "scanning": "수신 포트를 감지하는 중...",
       "noPorts": "아직 감지된 수신 포트가 없습니다",
+      "retryScan": "포트 검색 실패 · 다시 시도",
       "alreadyForwarded": "포워딩됨"
     },
     "messages": {

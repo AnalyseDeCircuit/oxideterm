@@ -118,6 +118,7 @@
       "action": "Azione",
       "scanning": "Rilevamento delle porte in ascolto...",
       "noPorts": "Nessuna porta in ascolto rilevata",
+      "retryScan": "Ricerca porte non riuscita. Riprova",
       "alreadyForwarded": "Inoltrata"
     },
     "messages": {

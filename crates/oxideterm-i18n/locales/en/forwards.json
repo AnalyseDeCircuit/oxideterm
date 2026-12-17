@@ -118,6 +118,7 @@
       "action": "Action",
       "scanning": "Detecting listening ports...",
       "noPorts": "No listening ports detected yet",
+      "retryScan": "Port scan failed. Retry",
       "alreadyForwarded": "Forwarded"
     },
     "messages": {
