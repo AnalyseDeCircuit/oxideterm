@@ -24,6 +24,14 @@ impl HostToolsEntity {
             match tool {
                 Container => {
                     self.cancel_container_discovery();
+                    self.host_container.capture_epoch =
+                        self.host_container.capture_epoch.wrapping_add(1);
+                    // The bump retires the dialog's queued delivery as well, so
+                    // close an in-flight dialog instead of leaving it loading.
+                    if self.host_container.text_dialog_running.is_some() {
+                        self.dismiss_container_text_dialog(cx);
+                    }
+                    self.host_container.discovery_failed_connection_id = None;
                     self.host_container.snapshot_running = false;
                     self.host_container.stats_running = false;
                     self.host_container.registries_running = false;
@@ -59,6 +67,38 @@ impl HostToolsEntity {
         !enabled && tool == Redis
     }
 
+    fn clear_container_discovery_state(&mut self, cx: &mut Context<Self>) {
+        // The marker must outlive a failed probe so an automatic caller does
+        // not retry it on every lifecycle tick. Clearing it here starts a new
+        // discovery cycle only after the old host or transport is gone.
+        self.cancel_container_discovery();
+        self.clear_container_discovery_transport();
+        self.host_container.discovery_connection_id = None;
+        self.host_container.discovery_failed_connection_id = None;
+        self.host_container.discovery = None;
+        self.host_container.selected_instance_id = None;
+        self.host_container.selected_row = None;
+        self.host_container.tab = HostContainerTab::Containers;
+        self.dismiss_container_confirm(cx);
+        self.dismiss_container_text_dialog(cx);
+        self.dismiss_container_input_dialog(cx);
+    }
+
+    pub(crate) fn reset_container_connection_state(&mut self, cx: &mut Context<Self>) {
+        self.host_container.capture_epoch = self.host_container.capture_epoch.wrapping_add(1);
+        self.clear_container_discovery_state(cx);
+        self.host_container.snapshot = None;
+        self.host_container.snapshot_connection_id = None;
+        self.host_container.snapshot_running = false;
+        self.host_container.stats = None;
+        self.host_container.stats_error = None;
+        self.host_container.stats_running = false;
+        self.host_container.registries = None;
+        self.host_container.registries_error = None;
+        self.host_container.registries_running = false;
+        cx.notify();
+    }
+
     /// Container discovery is host-scoped state. Retire the previous host's
     /// engines as soon as the selection moves, so neither a panel render nor a
     /// command builder can resolve an instance that belongs to another host,
@@ -75,28 +115,23 @@ impl HostToolsEntity {
         if !discovery_foreign && !snapshot_foreign {
             return;
         }
+        self.host_container.capture_epoch = self.host_container.capture_epoch.wrapping_add(1);
         if discovery_foreign {
             // The probe belongs to another host: aborting it releases the SSH
             // route immediately, and the reset marker lets the current host
             // start from scratch.
-            self.cancel_container_discovery();
-            self.host_container.discovery_connection_id = None;
-            self.host_container.discovery = None;
-            self.host_container.selected_instance_id = None;
-            self.host_container.selected_row = None;
-            // Inventory tabs describe the retired engine; Containers is the
-            // only tab every engine supports.
-            self.host_container.tab = HostContainerTab::Containers;
-            // A confirm or capture dialog was composed for the retired host.
-            self.dismiss_container_confirm(cx);
-            self.dismiss_container_text_dialog(cx);
-            self.dismiss_container_input_dialog(cx);
+            self.clear_container_discovery_state(cx);
         }
         if discovery_foreign || snapshot_foreign {
             self.host_container.snapshot = None;
             self.host_container.snapshot_connection_id = None;
+            self.host_container.snapshot_running = false;
             self.host_container.stats = None;
+            self.host_container.stats_error = None;
+            self.host_container.stats_running = false;
             self.host_container.registries = None;
+            self.host_container.registries_error = None;
+            self.host_container.registries_running = false;
         }
         cx.notify();
     }
@@ -275,6 +310,21 @@ impl HostToolsEntity {
             .iter()
             .map(|connection| connection.connection_id.as_str())
             .collect::<HashSet<_>>();
+        let container_owner_gone = self
+            .host_container
+            .discovery_connection_id
+            .as_deref()
+            .is_some_and(|id| !live_connection_ids.contains(id))
+            || self
+                .host_container
+                .snapshot_connection_id
+                .as_deref()
+                .is_some_and(|id| !live_connection_ids.contains(id));
+        if container_owner_gone {
+            // Disconnected monitor entries no longer have a live route. A
+            // fresh session with the same ID must start with no old inventory.
+            self.reset_container_connection_state(cx);
+        }
         for connection_id in self.profiler_connection_ids() {
             if !live_connection_ids.contains(connection_id.as_str()) {
                 self.remove_profiler_connection(&connection_id);

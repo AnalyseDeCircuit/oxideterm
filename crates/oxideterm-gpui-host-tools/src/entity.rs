@@ -501,6 +501,7 @@ impl HostToolsEntity {
     }
 
     pub fn refresh_pool_snapshot(&mut self, cx: &mut Context<Self>) {
+        let mut reset_container = false;
         match &mut self.backend {
             HostBackend::Bridge(bridge) => {
                 let pool = bridge.pool_snapshot();
@@ -529,8 +530,27 @@ impl HostToolsEntity {
                     }
                     live
                 });
+                if let Some((id, expected)) = host.container_discovery_transport.as_ref() {
+                    use oxideterm_ssh::ConnectionState;
+                    let live = host.registry.get(id).is_some_and(|handle| {
+                        matches!(
+                            handle.state(),
+                            ConnectionState::Active
+                                | ConnectionState::Idle
+                                | ConnectionState::Connecting
+                        ) && handle.has_open_transport()
+                            && handle.transport_identity().as_ref() == Some(expected)
+                    });
+                    if !live {
+                        host.container_discovery_transport = None;
+                        reset_container = true;
+                    }
+                }
                 self.topology_snapshot = Some(host.registry.connection_topology_snapshot());
             }
+        }
+        if reset_container {
+            self.reset_container_connection_state(cx);
         }
         self.retire_stale_docker_action();
         self.last_pool_refresh = Some(Instant::now());
@@ -980,6 +1000,26 @@ impl HostToolsEntity {
             task.abort();
         }
         self.host_container.discovery_running = false;
+        self.host_container.discovery_generation =
+            self.host_container.discovery_generation.wrapping_add(1);
+    }
+
+    pub(crate) fn clear_container_discovery_transport(&mut self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let HostBackend::Desktop(host) = &mut self.backend {
+            host.container_discovery_transport = None;
+        }
+    }
+
+    pub(crate) fn track_container_discovery_transport(&mut self, connection_id: &str) {
+        #[cfg(not(target_family = "wasm"))]
+        if let HostBackend::Desktop(host) = &mut self.backend {
+            host.container_discovery_transport = host
+                .registry
+                .get(connection_id)
+                .and_then(|handle| handle.transport_identity())
+                .map(|identity| (connection_id.to_owned(), identity));
+        }
     }
 
     /// Audits the action class only; the composed command never reaches the record.

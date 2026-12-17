@@ -3070,6 +3070,14 @@ impl HostToolsEntity {
             }
             return;
         }
+        if self
+            .host_container
+            .discovery_failed_connection_id
+            .as_deref()
+            == Some(connection_id.as_str())
+        {
+            return;
+        }
         self.request_container_discovery(connection_id, HostSnapshotFeedback::Silent, cx);
     }
 
@@ -3098,29 +3106,37 @@ impl HostToolsEntity {
         let Some(os_type) = self.connection_os_type(&connection_id) else {
             return;
         };
-        if feedback == HostSnapshotFeedback::Toast {
-            self.host_container.discovery = None;
-        }
         if self.host_container.discovery_running
             && self.host_container.discovery_connection_id.as_deref()
                 == Some(connection_id.as_str())
+            && feedback == HostSnapshotFeedback::Silent
         {
             return;
         }
+        // A manual refresh supersedes an automatic probe so the live request
+        // carries the feedback choice that reports its result.
+        if feedback == HostSnapshotFeedback::Toast {
+            self.host_container.discovery = None;
+        }
+        let command = oxideterm_connection_monitor::container::discovery_command(&os_type);
+        // A superseding probe aborts the previous host's capture instead of
+        // letting it hold an SSH route for the rest of its 40s timeout.
+        self.cancel_container_discovery();
+        self.host_container.discovery_generation =
+            self.host_container.discovery_generation.wrapping_add(1);
         let request = HostContainerCaptureRequest {
             connection_id: connection_id.clone(),
             kind: HostContainerCaptureKind::Discovery,
             instance_id: None,
+            feedback,
+            capture_epoch: self.host_container.capture_epoch,
+            discovery_generation: self.host_container.discovery_generation,
             failure_fallback: self
                 .messages
                 .as_ref()
                 .map(|messages| messages.container_capture_failed.clone())
                 .unwrap_or_else(|| "Container detection failed.".to_string()),
         };
-        let command = oxideterm_connection_monitor::container::discovery_command(&os_type);
-        // A superseding probe aborts the previous host's capture instead of
-        // letting it hold an SSH route for the rest of its 40s timeout.
-        self.cancel_container_discovery();
         self.host_container.discovery_task = self.spawn_container_capture_handle(
             command,
             request,
@@ -3129,8 +3145,10 @@ impl HostToolsEntity {
             runtime,
         );
         if self.host_container.discovery_task.is_some() {
+            self.track_container_discovery_transport(&connection_id);
             self.host_container.discovery_running = true;
             self.host_container.discovery_connection_id = Some(connection_id);
+            self.host_container.discovery_failed_connection_id = None;
             cx.notify();
         }
     }
@@ -3154,6 +3172,9 @@ impl HostToolsEntity {
             connection_id: connection_id,
             kind: HostContainerCaptureKind::Snapshot(instance.clone()),
             instance_id: Some(instance.id()),
+            feedback: HostSnapshotFeedback::Silent,
+            capture_epoch: self.host_container.capture_epoch,
+            discovery_generation: self.host_container.discovery_generation,
             failure_fallback: self
                 .messages
                 .as_ref()
@@ -3220,6 +3241,9 @@ impl HostToolsEntity {
                 title,
             },
             instance_id: Some(instance.id()),
+            feedback: HostSnapshotFeedback::Silent,
+            capture_epoch: self.host_container.capture_epoch,
+            discovery_generation: self.host_container.discovery_generation,
             failure_fallback: self
                 .messages
                 .as_ref()
@@ -3291,6 +3315,17 @@ impl HostToolsEntity {
         delivery: HostContainerCaptureDelivery,
         cx: &mut Context<Self>,
     ) {
+        if delivery.request.capture_epoch != self.host_container.capture_epoch {
+            return;
+        }
+        if matches!(delivery.request.kind, HostContainerCaptureKind::Discovery) {
+            if delivery.request.discovery_generation != self.host_container.discovery_generation {
+                return;
+            }
+            // Finishing an attempt also retires any duplicate delivery for it.
+            self.host_container.discovery_generation =
+                self.host_container.discovery_generation.wrapping_add(1);
+        }
         let succeeded = delivery
             .result
             .as_ref()
@@ -3325,18 +3360,28 @@ impl HostToolsEntity {
                 self.host_container.discovery_task = None;
                 self.host_container.discovery_running = false;
                 let Ok(mut output) = delivery.result else {
-                    cx.emit(HostToolsEvent::ShowNotice(
-                        HostToolsNotice::ContainerCaptureFailed,
-                    ));
+                    // Failed automatic probes stay quiet; the failure marker
+                    // keeps lifecycle ticks from retrying them.
+                    self.host_container.discovery_failed_connection_id =
+                        Some(delivery.request.connection_id.clone());
+                    if delivery.request.feedback.should_toast() {
+                        cx.emit(HostToolsEvent::ShowNotice(
+                            HostToolsNotice::ContainerCaptureFailed,
+                        ));
+                    }
                     cx.notify();
                     return;
                 };
                 let text = std::mem::take(&mut output.stdout);
                 zeroize::Zeroize::zeroize(&mut output.stderr);
                 if !succeeded {
-                    cx.emit(HostToolsEvent::ShowNotice(
-                        HostToolsNotice::ContainerCaptureFailed,
-                    ));
+                    self.host_container.discovery_failed_connection_id =
+                        Some(delivery.request.connection_id.clone());
+                    if delivery.request.feedback.should_toast() {
+                        cx.emit(HostToolsEvent::ShowNotice(
+                            HostToolsNotice::ContainerCaptureFailed,
+                        ));
+                    }
                     cx.notify();
                     return;
                 }
@@ -3836,6 +3881,9 @@ impl HostToolsEntity {
             connection_id,
             kind: HostContainerCaptureKind::Registries,
             instance_id: Some(instance.id()),
+            feedback: HostSnapshotFeedback::Toast,
+            capture_epoch: self.host_container.capture_epoch,
+            discovery_generation: self.host_container.discovery_generation,
             failure_fallback: self
                 .messages
                 .as_ref()
@@ -3882,6 +3930,9 @@ impl HostToolsEntity {
             connection_id,
             kind: HostContainerCaptureKind::Stats,
             instance_id: Some(instance.id()),
+            feedback: HostSnapshotFeedback::Toast,
+            capture_epoch: self.host_container.capture_epoch,
+            discovery_generation: self.host_container.discovery_generation,
             failure_fallback: self
                 .messages
                 .as_ref()
