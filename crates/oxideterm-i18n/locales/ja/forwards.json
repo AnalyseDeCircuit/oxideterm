@@ -119,7 +119,12 @@
       "scanning": "リスニングポートを検出中...",
       "noPorts": "リスニングポートはまだ検出されていません",
       "retryScan": "ポートの検出に失敗しました。再試行",
-      "alreadyForwarded": "転送済み"
+      "alreadyForwarded": "転送済み",
+      "myTunnel": "自分のトンネル",
+      "otherSsh": "他の SSH",
+      "filterAll": "すべて",
+      "filterMine": "自分",
+      "filterServices": "サービス"
     },
     "messages": {
       "node_not_ready": "SSH 接続を開始できません。このサーバーに接続してから再試行してください。",

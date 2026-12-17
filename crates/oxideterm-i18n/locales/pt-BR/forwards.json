@@ -119,7 +119,12 @@
       "scanning": "Detectando portas em escuta...",
       "noPorts": "Nenhuma porta em escuta detectada ainda",
       "retryScan": "Falha ao detectar portas. Tentar novamente",
-      "alreadyForwarded": "Encaminhada"
+      "alreadyForwarded": "Encaminhada",
+      "myTunnel": "Meu túnel",
+      "otherSsh": "Outro SSH",
+      "filterAll": "Todos",
+      "filterMine": "Meus",
+      "filterServices": "Serviços"
     },
     "messages": {
       "node_not_ready": "Não foi possível iniciar a conexão SSH. Conecte-se a este servidor e tente novamente.",

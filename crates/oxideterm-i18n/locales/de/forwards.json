@@ -119,7 +119,12 @@
       "scanning": "Listening-Ports werden erkannt...",
       "noPorts": "Noch keine Listening-Ports erkannt",
       "retryScan": "Portsuche fehlgeschlagen. Erneut versuchen",
-      "alreadyForwarded": "Weitergeleitet"
+      "alreadyForwarded": "Weitergeleitet",
+      "myTunnel": "Mein Tunnel",
+      "otherSsh": "Anderes SSH",
+      "filterAll": "Alle",
+      "filterMine": "Meine",
+      "filterServices": "Dienste"
     },
     "messages": {
       "node_not_ready": "Die SSH-Verbindung konnte nicht gestartet werden. Verbinden Sie diesen Server und versuchen Sie es erneut.",

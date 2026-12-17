@@ -119,7 +119,12 @@
       "scanning": "Đang phát hiện cổng lắng nghe...",
       "noPorts": "Chưa phát hiện cổng lắng nghe nào",
       "retryScan": "Không thể dò cổng. Thử lại",
-      "alreadyForwarded": "Đã chuyển tiếp"
+      "alreadyForwarded": "Đã chuyển tiếp",
+      "myTunnel": "Đường hầm của tôi",
+      "otherSsh": "SSH khác",
+      "filterAll": "Tất cả",
+      "filterMine": "Của tôi",
+      "filterServices": "Dịch vụ"
     },
     "messages": {
       "node_not_ready": "Không thể bắt đầu kết nối SSH. Hãy kết nối với máy chủ này rồi thử lại.",

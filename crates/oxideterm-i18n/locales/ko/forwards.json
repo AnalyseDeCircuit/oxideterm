@@ -119,7 +119,12 @@
       "scanning": "수신 포트를 감지하는 중...",
       "noPorts": "아직 감지된 수신 포트가 없습니다",
       "retryScan": "포트 검색 실패 · 다시 시도",
-      "alreadyForwarded": "포워딩됨"
+      "alreadyForwarded": "포워딩됨",
+      "myTunnel": "내 터널",
+      "otherSsh": "다른 SSH",
+      "filterAll": "전체",
+      "filterMine": "내 항목",
+      "filterServices": "서비스"
     },
     "messages": {
       "node_not_ready": "SSH 연결을 시작할 수 없습니다. 이 서버에 연결한 후 다시 시도하세요.",

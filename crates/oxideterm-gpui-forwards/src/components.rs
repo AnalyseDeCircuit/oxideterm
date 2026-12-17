@@ -1,7 +1,8 @@
 use gpui::prelude::*;
 
 use super::helpers::{
-    ForwardButtonVariant, ForwardRowCorners, format_bytes, forward_status_key, forward_type_key,
+    ClassifiedRemotePort, ForwardButtonVariant, ForwardRowCorners, RemotePortFilter,
+    RemotePortOwnership, classify_remote_ports, format_bytes, forward_status_key, forward_type_key,
     forwards_palette_alpha, forwards_palette_color, forwards_text_has_cjk, forwards_theme_border,
     forwards_theme_border_half, forwards_theme_card_bg, forwards_theme_card_surface,
     forwards_theme_hover_bg, forwards_theme_panel_bg, forwards_theme_sunken_bg,
@@ -374,21 +375,38 @@ impl ForwardsView {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let forwarding_view = &self.frame().ports;
-        let visible_ports: Vec<DetectedPort> = forwarding_view
-            .detected_ports
+        let classified_ports = classify_remote_ports(&forwarding_view.detected_ports, forwards);
+        let total_count = classified_ports.len();
+        let mine_count = classified_ports
             .iter()
-            .filter(|port| port.port != 22)
-            .cloned()
+            .filter(|item| item.is_mine())
+            .count();
+        let other_ssh_count = classified_ports
+            .iter()
+            .filter(|item| item.ownership == RemotePortOwnership::OtherSshTunnel)
+            .count();
+        let service_count = classified_ports
+            .iter()
+            .filter(|item| item.ownership == RemotePortOwnership::Service)
+            .count();
+        // Only show ownership filter chips when there is something beyond plain services
+        // to distinguish, keeping ordinary hosts uncluttered.
+        let show_filters = mine_count > 0 || other_ssh_count > 0;
+        let active_filter = match self.remote_ports_filter {
+            RemotePortFilter::Mine if mine_count == 0 => RemotePortFilter::All,
+            RemotePortFilter::OtherSsh if other_ssh_count == 0 => RemotePortFilter::All,
+            RemotePortFilter::Services if service_count == 0 => RemotePortFilter::All,
+            filter if !show_filters => {
+                let _ = filter;
+                RemotePortFilter::All
+            }
+            filter => filter,
+        };
+        let visible_ports: Vec<ClassifiedRemotePort> = classified_ports
+            .into_iter()
+            .filter(|item| item.matches_filter(active_filter))
             .collect();
         let visible_port_count = visible_ports.len();
-        let forwarded_ports: std::collections::HashSet<u16> = forwards
-            .iter()
-            .filter(|rule| {
-                rule.forward_type == ForwardType::Local
-                    && matches!(rule.status, ForwardStatus::Active | ForwardStatus::Starting)
-            })
-            .map(|rule| rule.target_port)
-            .collect();
         div()
             .flex()
             .flex_col()
@@ -397,21 +415,78 @@ impl ForwardsView {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.0))
-                    .child(Self::render_lucide_icon(
-                        LucideIcon::Radio,
-                        16.0,
-                        forwards_palette_color(TW_EMERALD_400),
-                    ))
-                    .child(self.render_forwards_section_title(
-                        self.i18n.t("forwards.detection.remotePorts"),
-                    ))
-                    .when(!forwarding_view.detected_ports.is_empty(), |header| {
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(Self::render_lucide_icon(
+                                LucideIcon::Radio,
+                                16.0,
+                                forwards_palette_color(TW_EMERALD_400),
+                            ))
+                            .child(self.render_forwards_section_title(
+                                self.i18n.t("forwards.detection.remotePorts"),
+                            ))
+                            .when(!forwarding_view.detected_ports.is_empty(), |header| {
+                                header.child(
+                                    div()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .text_color(rgb(theme.text_muted))
+                                        .child(format!("({visible_port_count})")),
+                                )
+                            }),
+                    )
+                    .when(show_filters, |header| {
                         header.child(
                             div()
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .text_color(rgb(theme.text_muted))
-                                .child(format!("({})", visible_ports.len())),
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(self.render_remote_port_filter_chip(
+                                    RemotePortFilter::All,
+                                    active_filter,
+                                    self.i18n.t("forwards.detection.filterAll"),
+                                    total_count,
+                                    None,
+                                    has_background,
+                                    cx,
+                                ))
+                                .when(mine_count > 0, |row| {
+                                    row.child(self.render_remote_port_filter_chip(
+                                        RemotePortFilter::Mine,
+                                        active_filter,
+                                        self.i18n.t("forwards.detection.filterMine"),
+                                        mine_count,
+                                        Some((TW_PURPLE_900, TW_PURPLE_400)),
+                                        has_background,
+                                        cx,
+                                    ))
+                                })
+                                .when(other_ssh_count > 0, |row| {
+                                    row.child(self.render_remote_port_filter_chip(
+                                        RemotePortFilter::OtherSsh,
+                                        active_filter,
+                                        self.i18n.t("forwards.detection.otherSsh"),
+                                        other_ssh_count,
+                                        Some((TW_YELLOW_900, TW_ORANGE_400)),
+                                        has_background,
+                                        cx,
+                                    ))
+                                })
+                                .when(service_count > 0, |row| {
+                                    row.child(self.render_remote_port_filter_chip(
+                                        RemotePortFilter::Services,
+                                        active_filter,
+                                        self.i18n.t("forwards.detection.filterServices"),
+                                        service_count,
+                                        None,
+                                        has_background,
+                                        cx,
+                                    ))
+                                }),
                         )
                     }),
             )
@@ -487,13 +562,11 @@ impl ForwardsView {
                         )
                     },
                 )
-                .children(visible_ports.into_iter().enumerate().map(|(index, port)| {
-                    let already_forwarded = forwarded_ports.contains(&port.port);
+                .children(visible_ports.into_iter().enumerate().map(|(index, item)| {
                     self.render_detected_port_row(
                         node_id.clone(),
                         tab_id,
-                        port,
-                        already_forwarded,
+                        item,
                         index + 1 == visible_port_count,
                         has_background,
                         cx,
@@ -503,21 +576,108 @@ impl ForwardsView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn render_remote_port_filter_chip(
+        &self,
+        filter: RemotePortFilter,
+        active_filter: RemotePortFilter,
+        label: String,
+        count: usize,
+        accent: Option<(u32, u32)>,
+        has_background: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let selected = filter == active_filter;
+        let (bg, border, text_color) = if selected {
+            match accent {
+                Some((accent_bg, accent_fg)) => (
+                    forwards_palette_alpha(accent_bg, FORWARDS_TW_ALPHA_40),
+                    forwards_palette_alpha(accent_fg, FORWARDS_TW_ALPHA_50),
+                    forwards_palette_color(accent_fg),
+                ),
+                None => (
+                    forwards_theme_panel_bg(theme.bg_panel, has_background),
+                    forwards_theme_border(theme.border, has_background),
+                    rgb(theme.text),
+                ),
+            }
+        } else {
+            let fg = match accent {
+                Some((_, accent_fg)) if filter == RemotePortFilter::OtherSsh => {
+                    forwards_palette_color(accent_fg)
+                }
+                _ => rgb(theme.text_muted),
+            };
+            (
+                forwards_transparent(),
+                forwards_theme_border_half(theme.border, has_background),
+                fg,
+            )
+        };
+        div()
+            .h(px(22.0))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .rounded(px(self.tokens.radii.sm))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .cursor_pointer()
+            .text_size(px(self.tokens.metrics.ui_text_xs))
+            .font_weight(if selected {
+                gpui::FontWeight::MEDIUM
+            } else {
+                gpui::FontWeight::NORMAL
+            })
+            .text_color(text_color)
+            .hover(move |chip| chip.bg(forwards_theme_hover_bg(theme.bg_hover, has_background)))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    this.remote_ports_filter = filter;
+                    cx.notify();
+                    cx.stop_propagation();
+                }),
+            )
+            .child(self.render_forward_ui_text(label))
+            .child(
+                div()
+                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
+                    .child(count.to_string()),
+            )
+            .into_any_element()
+    }
+
     fn render_detected_port_row(
         &self,
         node_id: NodeId,
         tab_id: TabId,
-        port: DetectedPort,
-        already_forwarded: bool,
+        item: ClassifiedRemotePort,
         rounded_bottom: bool,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let port = item.port;
+        let ownership = item.ownership;
+        let already_forwarded = item.locally_forwarded;
         let forward_port = port.clone();
+        let row_bg = if ownership == RemotePortOwnership::OtherSshTunnel {
+            forwards_palette_alpha(TW_YELLOW_900, FORWARDS_TW_ALPHA_05)
+        } else {
+            forwards_theme_sunken_bg(theme.bg_sunken, has_background)
+        };
+        let port_color = match ownership {
+            RemotePortOwnership::MyRemoteForward => forwards_palette_color(TW_PURPLE_400),
+            RemotePortOwnership::OtherSshTunnel => forwards_palette_color(TW_ORANGE_400),
+            RemotePortOwnership::Service => forwards_palette_color(TW_EMERALD_400),
+        };
         self.forward_row_base(
             FORWARDS_TABLE_ROW_H,
-            forwards_theme_sunken_bg(theme.bg_sunken, has_background),
+            row_bg,
             if rounded_bottom {
                 ForwardRowCorners::Bottom
             } else {
@@ -534,7 +694,7 @@ impl ForwardsView {
                 div()
                     .font_family(self.forward_mono_font())
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(forwards_palette_color(TW_EMERALD_400))
+                    .text_color(port_color)
                     .child(port.port.to_string())
                     .into_any_element(),
             ),
@@ -559,68 +719,122 @@ impl ForwardsView {
             self.forward_cell_element(
                 1.4,
                 div()
-                    .truncate()
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(theme.text_muted))
-                    .child(match (port.process_name.clone(), port.pid) {
-                        (Some(process), Some(pid)) => format!("{process} ({pid})"),
-                        (Some(process), None) => process,
-                        (None, _) => "—".to_string(),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_color(rgb(theme.text_muted))
+                            .child(match (port.process_name.clone(), port.pid) {
+                                (Some(process), Some(pid)) => format!("{process} ({pid})"),
+                                (Some(process), None) => process,
+                                (None, _) => "—".to_string(),
+                            }),
+                    )
+                    .when(ownership == RemotePortOwnership::OtherSshTunnel, |cell| {
+                        cell.child(
+                            div()
+                                .flex_shrink_0()
+                                .h(px(20.0))
+                                .px_1p5()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .rounded(px(self.tokens.radii.sm))
+                                .border_1()
+                                .border_color(forwards_palette_alpha(
+                                    TW_ORANGE_400,
+                                    FORWARDS_TW_ALPHA_40,
+                                ))
+                                .bg(forwards_palette_alpha(TW_YELLOW_900, FORWARDS_TW_ALPHA_30))
+                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .text_color(forwards_palette_color(TW_ORANGE_400))
+                                .child(Self::render_lucide_icon(
+                                    LucideIcon::ShieldAlert,
+                                    11.0,
+                                    forwards_palette_color(TW_ORANGE_400),
+                                ))
+                                .child(self.render_forward_ui_text(
+                                    self.i18n.t("forwards.detection.otherSsh"),
+                                )),
+                        )
                     })
                     .into_any_element(),
             ),
         )
-        .child(
-            div()
-                .w(px(128.0))
-                .pr(px(16.0))
-                .flex()
-                .justify_end()
-                .child(if already_forwarded {
-                    div()
-                        .h(px(22.0))
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .rounded(px(self.tokens.radii.sm))
-                        .border_1()
-                        .border_color(forwards_palette_alpha(TW_EMERALD_800, FORWARDS_TW_ALPHA_40))
-                        .bg(forwards_palette_alpha(TW_EMERALD_900, FORWARDS_TW_ALPHA_30))
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(forwards_palette_color(TW_EMERALD_400))
-                        .child(Self::render_lucide_icon(
-                            LucideIcon::Activity,
-                            12.0,
-                            forwards_palette_color(TW_EMERALD_400),
-                        ))
-                        .child(self.render_forward_ui_text(
-                            self.i18n.t("forwards.detection.alreadyForwarded"),
-                        ))
-                        .into_any_element()
-                } else {
-                    self.render_forward_button(
-                        self.i18n.t("forwards.detection.forward"),
-                        Some(LucideIcon::Play),
-                        ForwardButtonVariant::Ghost,
-                        true,
-                        has_background,
-                        cx.listener(move |this, _event, _window, cx| {
-                            this.create_local_forward_for_detected_port(
-                                tab_id,
-                                node_id.clone(),
-                                forward_port.clone(),
-                                cx,
-                            );
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .h(px(24.0))
+        .child(div().w(px(128.0)).pr(px(16.0)).flex().justify_end().child(
+            if ownership == RemotePortOwnership::MyRemoteForward {
+                div()
+                    .h(px(22.0))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .rounded(px(self.tokens.radii.sm))
+                    .border_1()
+                    .border_color(forwards_palette_alpha(TW_PURPLE_400, FORWARDS_TW_ALPHA_40))
+                    .bg(forwards_palette_alpha(TW_PURPLE_900, FORWARDS_TW_ALPHA_30))
                     .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(forwards_palette_color(TW_PURPLE_400))
+                    .child(Self::render_lucide_icon(
+                        LucideIcon::Radio,
+                        12.0,
+                        forwards_palette_color(TW_PURPLE_400),
+                    ))
+                    .child(self.render_forward_ui_text(self.i18n.t("forwards.detection.myTunnel")))
                     .into_any_element()
-                }),
-        )
+            } else if already_forwarded {
+                div()
+                    .h(px(22.0))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .rounded(px(self.tokens.radii.sm))
+                    .border_1()
+                    .border_color(forwards_palette_alpha(TW_EMERALD_800, FORWARDS_TW_ALPHA_40))
+                    .bg(forwards_palette_alpha(TW_EMERALD_900, FORWARDS_TW_ALPHA_30))
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(forwards_palette_color(TW_EMERALD_400))
+                    .child(Self::render_lucide_icon(
+                        LucideIcon::Activity,
+                        12.0,
+                        forwards_palette_color(TW_EMERALD_400),
+                    ))
+                    .child(
+                        self.render_forward_ui_text(
+                            self.i18n.t("forwards.detection.alreadyForwarded"),
+                        ),
+                    )
+                    .into_any_element()
+            } else {
+                self.render_forward_button(
+                    self.i18n.t("forwards.detection.forward"),
+                    Some(LucideIcon::Play),
+                    ForwardButtonVariant::Ghost,
+                    true,
+                    has_background,
+                    cx.listener(move |this, _event, _window, cx| {
+                        this.create_local_forward_for_detected_port(
+                            tab_id,
+                            node_id.clone(),
+                            forward_port.clone(),
+                            cx,
+                        );
+                        cx.stop_propagation();
+                    }),
+                )
+                .h(px(24.0))
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .into_any_element()
+            },
+        ))
         .into_any_element()
     }
 

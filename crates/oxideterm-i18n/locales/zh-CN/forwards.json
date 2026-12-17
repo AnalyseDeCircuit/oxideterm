@@ -119,7 +119,12 @@
       "scanning": "正在检测监听端口...",
       "noPorts": "暂未检测到监听端口",
       "retryScan": "端口检测失败，点击重试",
-      "alreadyForwarded": "已转发"
+      "alreadyForwarded": "已转发",
+      "myTunnel": "我的隧道",
+      "otherSsh": "其他 SSH",
+      "filterAll": "全部",
+      "filterMine": "我的",
+      "filterServices": "服务"
     },
     "messages": {
       "node_not_ready": "无法启动 SSH 连接，请连接此服务器后重试。",

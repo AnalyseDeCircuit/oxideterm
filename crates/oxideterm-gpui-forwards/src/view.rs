@@ -1,5 +1,5 @@
 use crate::data::{DetectedPort, ForwardRule, ForwardType, ForwardUpdate, NodeId};
-use crate::helpers::parse_port;
+use crate::helpers::{RemotePortFilter, parse_port};
 use crate::{
     ForwardingRuntimeOperation, ForwardsFrame, ForwardsPageState, ForwardsRequest,
     ForwardsViewBindings, style::*,
@@ -171,6 +171,7 @@ pub(crate) struct ForwardsView {
     pub(super) i18n: I18n,
     mount: Mount,
     pub(super) preview_focus: Option<PreviewFocus>,
+    pub(super) remote_ports_filter: RemotePortFilter,
     _observation: Subscription,
 }
 
@@ -191,6 +192,7 @@ impl ForwardsView {
             i18n: I18n::new(oxideterm_i18n::Locale::En),
             mount,
             preview_focus,
+            remote_ports_filter: RemotePortFilter::All,
             _observation: observation,
         }
     }
