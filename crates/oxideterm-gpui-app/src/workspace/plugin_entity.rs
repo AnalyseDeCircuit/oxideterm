@@ -3987,7 +3987,7 @@ read request
                 "one".into(),
                 serde_json::json!({"instanceId":"one"}),
                 cancel.clone(),
-                Arc::new(|_, _, _| None),
+                Arc::new(|_, _, _, _| None),
             );
         });
         let wait_for = |file: &str| {
