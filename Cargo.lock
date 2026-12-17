@@ -9043,6 +9043,7 @@ name = "oxideterm-ssh-launch"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "dunce",
  "encoding_rs",
  "percent-encoding",
  "serde",
@@ -9061,6 +9062,7 @@ dependencies = [
  "btleplug",
  "criterion 0.5.1",
  "crossbeam-channel",
+ "dunce",
  "fernomade-predict",
  "foldhash 0.2.0",
  "futures-util",

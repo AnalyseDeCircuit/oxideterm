@@ -115,13 +115,18 @@ impl LocalPtySession {
     pub(crate) fn spawn_with_previous_pty(
         cols: usize,
         rows: usize,
-        local_config: LocalPtyConfig,
+        mut local_config: LocalPtyConfig,
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
         scrollback_lines: usize,
         audit: Option<oxideterm_audit::AuditContext>,
         previous: Option<&Self>,
     ) -> Result<Self> {
+        // Strip Windows verbatim `\\?\` prefixes when Win32-safe so direct commands,
+        // PowerShell `Set-Location`, and shell prompts receive normal Win32 paths.
+        if let Some(cwd) = local_config.cwd.as_mut() {
+            *cwd = dunce::simplified(cwd).to_path_buf();
+        }
         let size = previous.map_or(
             TerminalSize {
                 cols: cols.max(2),

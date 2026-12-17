@@ -50,9 +50,9 @@ impl LocalTerminalLaunch {
             Some(cwd) => cwd,
             None => env::current_dir().map_err(|_| "Could not determine the current directory")?,
         };
-        let cwd = cwd
-            .canonicalize()
-            .map_err(|_| "Working directory is unavailable")?;
+        // Use `dunce::canonicalize` so Windows drops the verbatim `\\?\` prefix
+        // when Win32-safe instead of leaking `\\?\D:\...` into shell prompts and args.
+        let cwd = dunce::canonicalize(&cwd).map_err(|_| "Working directory is unavailable")?;
         if !cwd.is_dir() {
             return Err("Working directory is not a directory");
         }
@@ -196,5 +196,20 @@ mod tests {
             .unwrap_err(),
             "Working directory is not a directory"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolves_windows_cwd_without_verbatim_prefix() {
+        let launch =
+            LocalTerminalLaunch::resolve(Some(env::temp_dir()), Zeroizing::new(Vec::new()))
+                .unwrap();
+        let rendered = launch.cwd.to_string_lossy();
+        assert!(
+            !rendered.starts_with(r"\\?\"),
+            "expected simplified Windows working directory, got {rendered}"
+        );
+        assert!(launch.cwd.is_absolute());
+        assert!(launch.cwd.is_dir());
     }
 }
