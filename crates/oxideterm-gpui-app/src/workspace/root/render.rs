@@ -1656,6 +1656,7 @@ impl WorkspaceApp {
                         .active_content_tab(cx)
                         .is_some_and(|tab| tab.kind == TabKind::RemoteDesktop);
                 let right_offset = self.tabbar_right_width();
+                let external_approvals = self.pending_public_mcp_floating_approvals(cx);
                 self.ai.floating_approval.update(cx, |overlay, cx| {
                     overlay.configure(
                         oxideterm_gpui_ai::floating_approval::FloatingApprovalFrame {
@@ -1664,6 +1665,7 @@ impl WorkspaceApp {
                             right_offset,
                             tokens: self.tokens,
                             i18n: self.i18n.clone(),
+                            external_approvals,
                         },
                         cx,
                     );

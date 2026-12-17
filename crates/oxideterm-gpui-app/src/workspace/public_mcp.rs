@@ -4,11 +4,11 @@ use std::{
     sync::Arc,
 };
 
-use gpui::{App, Context, Task};
-use oxideterm_gpui_terminal::{TerminalNotice, TerminalNoticeVariant};
+use gpui::{App, Context, Task, Window};
+use oxideterm_gpui_ai::floating_approval::ExternalFloatingApproval;
 use oxideterm_public_mcp::{
-    ApprovalStatus, ClientApprovalMode, ClientRef, DomainRequest, PublicToolCall, ToolEnvelope,
-    ToolGroup,
+    ApprovalRef, ApprovalStatus, ClientApprovalMode, ClientRef, DomainRequest, PublicToolCall,
+    ToolEnvelope, ToolGroup,
 };
 use oxideterm_public_mcp_host::{
     PublicMcpBackground, PublicMcpClientChange, PublicMcpClientEffect, PublicMcpDesktopRecord,
@@ -167,7 +167,7 @@ impl WorkspaceApp {
                                 }
                             }
                             PublicMcpWindowDelivery::StateChanged => {
-                                workspace.notify_public_mcp_approval(cx);
+                                workspace.settings_workspace.update(cx, |_, cx| cx.notify());
                                 cx.notify();
                             }
                         }).is_err() { break; }
@@ -182,37 +182,118 @@ impl WorkspaceApp {
         }));
     }
 
-    fn notify_public_mcp_approval(&self, cx: &App) {
-        let Some(approval) = self
-            .public_mcp
-            .approvals()
-            .into_iter()
-            .rev()
-            .find(|approval| approval.status == ApprovalStatus::Pending)
-        else {
-            return;
-        };
-        let client_label = self
+    fn public_mcp_settings_visible(&self, cx: &App) -> bool {
+        let settings_tab_visible = self.active_surface == super::ActiveSurface::Settings
+            && self
+                .active_content_tab(cx)
+                .is_some_and(|tab| tab.kind == oxideterm_workspace::TabKind::Settings);
+        if !settings_tab_visible {
+            return false;
+        }
+        let route = self.settings_workspace.read(cx).route_snapshot();
+        route.active_tab == oxideterm_settings_model::SettingsTab::Ai
+            && route.ai_page == oxideterm_settings_model::AiSettingsPage::Mcp
+    }
+
+    pub(in crate::workspace) fn pending_public_mcp_floating_approvals(
+        &self,
+        cx: &App,
+    ) -> Vec<ExternalFloatingApproval> {
+        if self.public_mcp_settings_visible(cx) {
+            return Vec::new();
+        }
+        let clients: std::collections::HashMap<_, _> = self
             .public_mcp
             .clients()
             .into_iter()
-            .find(|client| client.client_ref == approval.client_ref)
-            .map_or_else(|| approval.client_ref.to_string(), |client| client.label);
-        let description = self
-            .i18n
-            .t("settings_view.network.approval_notice_description")
-            .replace("{{client}}", &client_label)
-            .replace("{{tool}}", &approval.tool_name);
-        self.push_workspace_notice(
-            TerminalNotice {
-                title: self.i18n.t("settings_view.network.approval_notice_title"),
-                description: Some(description),
-                status_text: None,
-                progress: None,
-                variant: TerminalNoticeVariant::Warning,
-            },
-            cx,
-        );
+            .map(|client| (client.client_ref, client.label))
+            .collect();
+        let title = self.i18n.t("settings_view.network.approval_notice_title");
+        let approve_label = self.i18n.t("settings_view.network.approve_action");
+        let reject_label = self.i18n.t("settings_view.network.reject_action");
+        self.public_mcp
+            .approvals()
+            .into_iter()
+            .filter(|approval| approval.status == ApprovalStatus::Pending)
+            .map(|approval| {
+                let source_badge = clients
+                    .get(&approval.client_ref)
+                    .cloned()
+                    .unwrap_or_else(|| approval.client_ref.to_string());
+                let target_label =
+                    self.public_mcp_target_label(&approval.client_ref, &approval.target, cx);
+                let preview_text = approval
+                    .review
+                    .command()
+                    .map(|command| zeroize::Zeroizing::new(command.to_owned()));
+                let mut detail_lines = Vec::new();
+                if let Some(working_directory) = approval.review.working_directory() {
+                    detail_lines.push(zeroize::Zeroizing::new(
+                        self.i18n
+                            .t("settings_view.network.approval_working_directory")
+                            .replace("{{directory}}", working_directory),
+                    ));
+                }
+                ExternalFloatingApproval {
+                    id: approval.approval_ref.as_str().to_owned(),
+                    title: title.clone(),
+                    source_badge,
+                    target_label: (!target_label.is_empty()).then_some(target_label),
+                    tool_name: approval.tool_name,
+                    preview_text,
+                    detail_lines,
+                    approve_label: approve_label.clone(),
+                    reject_label: reject_label.clone(),
+                }
+            })
+            .collect()
+    }
+
+    pub(in crate::workspace) fn resolve_public_mcp_floating_approval(
+        &mut self,
+        approval_ref: &str,
+        approved: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Ok(approval_ref) = approval_ref.parse::<ApprovalRef>() else {
+            return;
+        };
+        let status = if approved {
+            ApprovalStatus::Approved
+        } else {
+            ApprovalStatus::Rejected
+        };
+        if let Err(error) = self.public_mcp.set_approval_status(&approval_ref, status) {
+            self.public_mcp.record_action_error(error);
+        }
+        self.settings_workspace.update(cx, |_, cx| cx.notify());
+        cx.notify();
+    }
+
+    pub(in crate::workspace) fn open_public_mcp_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_workspace.update(cx, |settings, cx| {
+            settings.set_active_tab(oxideterm_settings_model::SettingsTab::Ai, cx);
+            settings.set_ai_page(oxideterm_settings_model::AiSettingsPage::Mcp, cx);
+        });
+        self.close_settings_select();
+        self.focused_settings_input = None;
+        self.settings_workspace
+            .update(cx, |settings, _| settings.set_slider_drag(None));
+        self.clear_ime_selection();
+        self.sync_settings_section_list_state(cx);
+        self.settings_workspace
+            .read(cx)
+            .section_list
+            .scroll_to_section(
+                oxideterm_settings_model::SettingsTab::Ai,
+                oxideterm_settings_model::SettingsSectionId::NetworkPublicMcp,
+                self.settings_dynamic_section_counts(cx),
+            );
+        self.open_settings(window, cx);
     }
 
     pub(in crate::workspace) fn set_public_mcp_client_enabled(
