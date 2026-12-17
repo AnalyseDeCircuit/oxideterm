@@ -11,6 +11,7 @@ pub(super) enum SftpPeerEvent {
 type SftpPeerEvents = tokio::sync::mpsc::UnboundedSender<SftpPeerEvent>;
 
 struct Peer {
+    x11: std::collections::HashMap<russh::ChannelId, oxideterm_x11_forwarding::X11AuthCookie>,
     interactive: bool,
     generation: u32,
     files: FileCalls,
@@ -87,12 +88,60 @@ impl server::Handler for Peer {
     ) -> Result<(), Self::Error> {
         session.channel_success(channel)
     }
+    async fn x11_request(
+        &mut self,
+        channel: russh::ChannelId,
+        _: bool,
+        protocol: &str,
+        cookie: &str,
+        _: u32,
+        session: &mut server::Session,
+    ) -> Result<(), Self::Error> {
+        if protocol != "MIT-MAGIC-COOKIE-1" {
+            return session.channel_failure(channel);
+        }
+        let cookie = oxideterm_x11_forwarding::X11AuthCookie::from_hex(cookie).unwrap();
+        self.x11.insert(channel, cookie);
+        session.channel_success(channel)
+    }
+
     async fn shell_request(
         &mut self,
         channel: russh::ChannelId,
         session: &mut server::Session,
     ) -> Result<(), Self::Error> {
-        session.channel_success(channel)
+        session.channel_success(channel)?;
+        if let Some(cookie) = self.x11.remove(&channel) {
+            let handle = session.handle();
+            self.tunnels.spawn(async move {
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                let mut x = handle
+                    .channel_open_x11("127.0.0.1", 12345)
+                    .await
+                    .unwrap()
+                    .into_stream();
+                // Only the SSH request supplies the spoofed authorization. A real
+                // X server will reject it unless the client rewrites the setup.
+                x.write_all(&[b'l', 0, 11, 0, 0, 0, 18, 0, 16, 0, 0, 0])
+                    .await
+                    .unwrap();
+                x.write_all(b"MIT-MAGIC-COOKIE-1\0\0").await.unwrap();
+                x.write_all(cookie.as_bytes()).await.unwrap();
+                let mut setup = [0; 8];
+                x.read_exact(&mut setup).await.unwrap();
+                assert_eq!(setup[0], 1);
+                let size = u16::from_le_bytes([setup[6], setup[7]]) as usize * 4;
+                x.read_exact(&mut vec![0; size]).await.unwrap();
+                // A QueryExtension round trip also checks the live channel after setup.
+                x.write_all(&[98, 0, 5, 0, 12, 0, 0, 0]).await.unwrap();
+                x.write_all(b"BIG-REQUESTS").await.unwrap();
+                let mut reply = [0; 32];
+                x.read_exact(&mut reply).await.unwrap();
+                assert_eq!((reply[0], reply[2], reply[3]), (1, 1, 0));
+                handle.data(channel, b"X11-ready".to_vec()).await.unwrap();
+            });
+        }
+        Ok(())
     }
     async fn exec_request(
         &mut self,
@@ -310,6 +359,7 @@ pub(super) async fn start_peer_with_sftp_events(
             generation += 1;
             let config = config.clone();
             let peer = Peer {
+                x11: Default::default(),
                 interactive,
                 generation,
                 files: files.clone(),

@@ -27,6 +27,8 @@ pub struct NativePluginRegistry {
 }
 
 impl NativePluginRegistry {
+    pub const VCXSRV_ID: &'static str = "com.oxideterm.x11.vcxsrv";
+
     pub fn discover(settings_path: &Path) -> Self {
         let plugins_dir = native_plugins_dir(settings_path);
         let config_path = native_plugin_config_path(settings_path);
@@ -291,6 +293,20 @@ impl NativePluginRegistry {
     }
 
     fn terminal_transport_executable(&self, id: &str, protocol: &str) -> Option<PathBuf> {
+        self.approved_helper_executable(id, "terminal-transport", protocol)
+    }
+
+    #[cfg(windows)]
+    pub fn vcxsrv_executable(&self) -> Option<PathBuf> {
+        self.approved_helper_executable(Self::VCXSRV_ID, "x11-server", "vcxsrv")
+    }
+
+    fn approved_helper_executable(
+        &self,
+        id: &str,
+        feature: &str,
+        protocol: &str,
+    ) -> Option<PathBuf> {
         self.plugins.iter().find_map(|plugin| {
             if plugin.manifest.id != id
                 || !native_plugin_state_is_active_like(plugin.state)
@@ -302,9 +318,7 @@ impl NativePluginRegistry {
             {
                 return None;
             }
-            let entry = plugin
-                .runtime_plan
-                .helper_entry("terminal-transport", protocol, 1)?;
+            let entry = plugin.runtime_plan.helper_entry(feature, protocol, 1)?;
             let root = plugin.install_dir.canonicalize().ok()?;
             let command = root.join(entry).canonicalize().ok()?;
             (command.starts_with(&root) && command.is_file()).then_some(command)

@@ -1494,6 +1494,37 @@ fn local_plugin_preview_rejects_non_archive_and_oversized_files() {
 }
 
 #[test]
+fn plugin_package_entry_limit_accepts_4096_and_rejects_the_next_entry() {
+    let manifest = serde_json::to_string(&minimal_manifest()).unwrap();
+    for count in [4096, 4097] {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default();
+        // Distinct ZIP names avoid deduplication. Directory entries exercise the
+        // entry budget without writing thousands of individual file payloads.
+        for index in 1..count {
+            zip.add_directory(format!("data/{index}"), options).unwrap();
+        }
+        zip.start_file("plugin.json", options).unwrap();
+        zip.write_all(manifest.as_bytes()).unwrap();
+        let mut tar = vec![("data/", tar::EntryType::Directory, 0o755, &[][..]); count - 1];
+        tar.push((
+            "plugin.json",
+            tar::EntryType::Regular,
+            0o644,
+            manifest.as_bytes(),
+        ));
+        for bytes in [zip.finish().unwrap().into_inner(), plugin_tarball(&tar)] {
+            let result = NativePluginRegistry::inspect_plugin_package_bytes(&bytes);
+            if count == 4096 {
+                assert_eq!(result.unwrap().manifest.id, "com.example.demo");
+            } else {
+                assert!(result.unwrap_err().contains("too many entries"));
+            }
+        }
+    }
+}
+
+#[test]
 fn plugin_package_rejects_zip_slip_and_checksum_mismatch_without_replacing_existing() {
     let temp_dir = unique_temp_dir("plugin-package-safety");
     let settings_path = temp_dir.join("settings.json");
@@ -2337,6 +2368,49 @@ fn et_helper_requires_an_enabled_approved_compatible_private_manifest() {
         "Helper processes cannot declare ordinary plugin contributions"
     );
     fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[cfg(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))]
+fn vcxsrv_helper_requires_explicit_approval_and_the_official_identity() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = root.path().join("settings.json");
+    let id = NativePluginRegistry::VCXSRV_ID;
+    let mut manifest = serde_json::json!({
+        "id": id, "name": "X11", "version": "0.1.0",
+        "runtime": {"kind": "helper", "entry": "bin/vcxsrv.exe"},
+        "engines": {"oxideterm": format!("={}", oxideterm_environment::app_version())},
+        "permissions": {"capabilities": ["runtime.process.trusted"]},
+        "contributes": {"helper": {"feature":"x11-server", "protocol":"vcxsrv","protocolVersion":1}}
+    });
+    let package = plugin_package(&[
+        ("plugin.json", manifest.to_string()),
+        ("bin/vcxsrv.exe", "fixture".into()),
+    ]);
+    NativePluginRegistry::install_plugin_package(&settings, id, None, &package).unwrap();
+    let mut registry = NativePluginRegistry::discover(&settings);
+    assert_eq!(registry.vcxsrv_executable(), None);
+    registry.set_plugin_enabled(id, true).unwrap();
+    assert_eq!(
+        registry.vcxsrv_executable(),
+        Some(
+            native_plugins_dir(&settings)
+                .join(id)
+                .join("bin/vcxsrv.exe")
+                .canonicalize()
+                .unwrap()
+        )
+    );
+    assert!(registry.process_activation_plans().is_empty());
+    registry.set_plugin_enabled(id, false).unwrap();
+    assert_eq!(registry.vcxsrv_executable(), None);
+    manifest["id"] = "com.example.unrelated".into();
+    let other = serde_json::from_value(manifest).unwrap();
+    assert!(
+        validate_native_plugin_manifest(&other)
+            .unwrap_err()
+            .contains("Unsupported X11")
+    );
 }
 
 #[test]

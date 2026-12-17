@@ -182,6 +182,10 @@ pub(in crate::workspace) struct PluginWorkspaceEntity {
     task_runtime: Arc<tokio::runtime::Runtime>,
     registry: Arc<plugin_host::NativePluginRegistry>,
     security_key_provider: Option<Arc<oxideterm_ssh::SecurityKeyProvider>>,
+    #[cfg(windows)]
+    x11_runtime: oxideterm_ssh::WindowsX11Runtime,
+    #[cfg(windows)]
+    x11_reapers: Vec<std::thread::JoinHandle<()>>,
     runtime_hosts: plugin_runtime::NativePluginRuntimeHosts,
     runtime_delivery_tx: delivery::ActiveDeliverySender<NativePluginRuntimeDelivery>,
     runtime_delivery_rx: std::sync::mpsc::Receiver<NativePluginRuntimeDelivery>,
@@ -268,6 +272,10 @@ impl PluginWorkspaceEntity {
             task_runtime,
             registry: Arc::new(registry),
             security_key_provider: None,
+            #[cfg(windows)]
+            x11_runtime: Default::default(),
+            #[cfg(windows)]
+            x11_reapers: Vec::new(),
             runtime_hosts: Default::default(),
             runtime_delivery_tx,
             runtime_delivery_rx,
@@ -466,6 +474,46 @@ impl PluginWorkspaceEntity {
         }
     }
 
+    #[cfg(windows)]
+    pub(in crate::workspace) fn bind_x11_runtime(
+        &mut self,
+        runtime: oxideterm_ssh::WindowsX11Runtime,
+    ) {
+        self.x11_runtime = runtime;
+        self.sync_x11_runtime();
+    }
+
+    #[cfg(windows)]
+    fn sync_x11_runtime(&mut self) {
+        let id = plugin_host::NativePluginRegistry::VCXSRV_ID;
+        if self.release_shutdown_started
+            || self.remote_desktop_install_pending.contains(id)
+            || self.remote_desktop_removals.contains(id)
+        {
+            return;
+        }
+        self.x11_reapers.retain(|worker| !worker.is_finished());
+        self.x11_reapers.extend(
+            self.x11_runtime
+                .configure(self.registry.vcxsrv_executable()),
+        );
+    }
+
+    #[cfg(windows)]
+    fn retire_x11_for_change(
+        &mut self,
+        id: Option<&str>,
+        mut workers: Vec<std::thread::JoinHandle<()>>,
+    ) -> Vec<std::thread::JoinHandle<()>> {
+        let provider = plugin_host::NativePluginRegistry::VCXSRV_ID;
+        if id.is_none_or(|id| id == provider) {
+            // A disable immediately followed by uninstall must wait for the same child.
+            workers.append(&mut self.x11_reapers);
+            workers.extend(self.x11_runtime.configure(None));
+        }
+        workers
+    }
+
     pub(in crate::workspace) fn security_key_provider(
         &mut self,
     ) -> Option<Arc<oxideterm_ssh::SecurityKeyProvider>> {
@@ -590,6 +638,8 @@ impl PluginWorkspaceEntity {
             .cloned()
             .collect::<Vec<_>>();
         self.registry = Arc::new(registry);
+        #[cfg(windows)]
+        self.sync_x11_runtime();
         self.sync_language_plugins(cx);
         self.sync_remote_agent_plugins();
         for plugin_id in stale_runtime_plugin_ids {
@@ -625,6 +675,10 @@ impl PluginWorkspaceEntity {
             self.retire_security_key(Some(plugin_id));
             self.start_runtime_deactivation(plugin_id.to_string(), RuntimeStop::Disabled);
         }
+        #[cfg(windows)]
+        if result.is_ok() && plugin_id == plugin_host::NativePluginRegistry::VCXSRV_ID {
+            self.sync_x11_runtime();
+        }
         audit.finish(
             if result.is_ok() {
                 oxideterm_audit::AuditOutcome::Succeeded
@@ -651,6 +705,8 @@ impl PluginWorkspaceEntity {
     ) -> tokio::sync::oneshot::Receiver<Result<(), String>> {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         // The plugin entity survives window handoff and owns file replacement.
+        #[cfg(windows)]
+        let workers = self.retire_x11_for_change(Some(&plugin_id), workers);
         self.uninstall_task = Some(cx.spawn(async move |plugins, cx| {
             cx.background_executor()
                 .spawn(async move {
@@ -688,6 +744,8 @@ impl PluginWorkspaceEntity {
             }
         }
         self.remote_desktop_removals.remove(plugin_id);
+        #[cfg(windows)]
+        self.sync_x11_runtime();
         if result.is_ok() {
             self.sync_language_plugins(cx);
             self.sync_remote_agent_plugins();
@@ -1475,6 +1533,9 @@ impl PluginWorkspaceEntity {
             self.remote_desktop_install_pending
                 .insert("com.oxideterm.terminal.et".into());
         }
+        #[cfg(windows)]
+        let retired_desktops =
+            self.retire_x11_for_install(expected_id.as_deref(), overwrite, retired_desktops);
         let delivery_tx = self.manager_delivery_tx.clone();
         let mut audit = plugin_management_audit(
             expected_id.as_deref(),
@@ -1699,6 +1760,21 @@ impl PluginWorkspaceEntity {
         }
     }
 
+    #[cfg(windows)]
+    fn retire_x11_for_install(
+        &mut self,
+        id: Option<&str>,
+        overwrite: bool,
+        workers: Vec<std::thread::JoinHandle<()>>,
+    ) -> Vec<std::thread::JoinHandle<()>> {
+        let provider = plugin_host::NativePluginRegistry::VCXSRV_ID;
+        if overwrite && id.is_none_or(|id| id == provider) {
+            self.remote_desktop_install_pending.insert(provider.into());
+            return self.retire_x11_for_change(id, workers);
+        }
+        workers
+    }
+
     pub(in crate::workspace) fn start_managed_package_install(
         &mut self,
         settings_path: PathBuf,
@@ -1732,6 +1808,9 @@ impl PluginWorkspaceEntity {
                 .insert(expected_id.clone());
         }
         self.mark_package_install(Some(&expected_id));
+        #[cfg(windows)]
+        let retired_desktops =
+            self.retire_x11_for_install(Some(&expected_id), overwrite, retired_desktops);
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
         let audit = plugin_management_audit(
             Some(&expected_id),
@@ -1798,7 +1877,10 @@ impl PluginWorkspaceEntity {
                 plugin_host::NativePluginRegistry::discover(settings_path),
                 cx,
             );
+            return;
         }
+        #[cfg(windows)]
+        self.sync_x11_runtime();
     }
 
     pub(in crate::workspace) fn start_local_package_inspect(&mut self, path: PathBuf) -> bool {
@@ -1862,6 +1944,9 @@ impl PluginWorkspaceEntity {
             self.remote_desktop_install_pending
                 .insert(expected_id.clone());
         }
+        #[cfg(windows)]
+        let retired_desktops =
+            self.retire_x11_for_install(Some(&expected_id), overwrite, retired_desktops);
         let delivery_tx = self.manager_delivery_tx.clone();
         let mut audit = plugin_management_audit(
             Some(expected_id.as_str()),
@@ -1981,6 +2066,12 @@ impl PluginWorkspaceEntity {
         let mut bootstrap_runtime = false;
         let mut imported_backgrounds = Vec::new();
         while let Some(delivery) = self.manager_deliveries.pop_front() {
+            #[cfg(windows)]
+            let install_finished = matches!(
+                &delivery,
+                plugin_manager::NativePluginManagerDelivery::Install { .. }
+                    | plugin_manager::NativePluginManagerDelivery::LocalPackageInstalled { .. }
+            );
             if let plugin_manager::NativePluginManagerDelivery::Install {
                 outcome: plugin_manager::NativePluginInstallOutcome::Installed(result),
                 ..
@@ -1993,6 +2084,10 @@ impl PluginWorkspaceEntity {
                 imported_backgrounds.extend_from_slice(&result.imported_backgrounds);
             }
             bootstrap_runtime |= self.apply_manager_delivery(delivery, settings_path, i18n, cx);
+            #[cfg(windows)]
+            if install_finished {
+                self.sync_x11_runtime();
+            }
         }
         (bootstrap_runtime, imported_backgrounds)
     }
@@ -2368,6 +2463,8 @@ impl PluginWorkspaceEntity {
             live.cancel();
         }
         self.retire_security_key(None);
+        #[cfg(windows)]
+        self.x11_reapers.extend(self.x11_runtime.configure(None));
         self.uninstall_task.take();
         self.runtime_services_started = false;
         self.manager_operation_in_flight = false;

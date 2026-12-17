@@ -61,6 +61,12 @@ pub(crate) fn validate_native_plugin_manifest(
         return Err("Helper runtime and protocol metadata must be declared together".into());
     }
     if let Some(definition) = helper {
+        if definition.feature == "x11-server"
+            && (!cfg!(all(windows, any(target_arch = "x86_64", target_arch = "aarch64")))
+                || manifest.id != NativePluginRegistry::VCXSRV_ID)
+        {
+            return Err("Unsupported X11 server provider or platform".into());
+        }
         if !matches!(
             (
                 definition.feature.as_str(),
@@ -72,6 +78,7 @@ pub(crate) fn validate_native_plugin_manifest(
                 | ("terminal-transport", "oxideterm-mosh", 1)
                 | ("terminal-transport", "oxideterm-et", 1)
                 | ("ssh-authentication", "oxideterm-security-key", 1)
+                | ("x11-server", "vcxsrv", 1)
         ) {
             return Err("Unsupported helper feature, protocol or version".into());
         }

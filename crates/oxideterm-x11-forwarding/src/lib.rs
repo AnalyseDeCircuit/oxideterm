@@ -25,6 +25,8 @@ mod remote_xauth;
 mod runtime;
 mod runtime_strategy;
 mod setup_buffer;
+#[cfg(windows)]
+mod windows;
 mod xauth;
 mod xauthority;
 
@@ -61,6 +63,8 @@ pub use setup_buffer::{
     X11RegisteredSetupDecision, X11RegisteredSetupRewrite, X11SetupBuffer, X11SetupBufferState,
     X11SetupDecision, X11SetupReject, X11SetupRejectReason, X11SetupRewrite,
 };
+#[cfg(windows)]
+pub use windows::WindowsX11Runtime;
 pub use xauth::{
     X11AuthCommand, X11AuthEntry, X11AuthorityFile, parse_xauth_list, parse_xauth_nlist,
     select_xauth_entry,

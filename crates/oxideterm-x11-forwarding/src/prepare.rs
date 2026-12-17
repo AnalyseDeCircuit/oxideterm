@@ -53,14 +53,19 @@ pub async fn prepare_x11_forwarding(policy: X11ForwardPolicy) -> X11Result<X11Pr
         prepare_x11_forwarding_macos(policy).await
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        crate::windows::prepare_external(policy).await
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
     {
         let display_value = resolve_process_display().await?;
         prepare_x11_forwarding_for_display(display_value, policy).await
     }
 }
 
-async fn prepare_x11_forwarding_for_display(
+pub(crate) async fn prepare_x11_forwarding_for_display(
     display_value: String,
     policy: X11ForwardPolicy,
 ) -> X11Result<X11PreparedForwarding> {
@@ -240,7 +245,7 @@ fn secure_xauth_temp_dir() -> X11Result<TempDir> {
         .map_err(|error| X11ForwardingError::AuthorityFileUnavailable(error.to_string()))
 }
 
-fn xauth_expiry_seconds(timeout_millis: Option<u64>) -> Option<u64> {
+pub(crate) fn xauth_expiry_seconds(timeout_millis: Option<u64>) -> Option<u64> {
     timeout_millis.map(|millis| {
         // Keep the local authorization alive slightly longer than route admission,
         // and clamp to the X SECURITY extension's 32-bit timeout field.
@@ -271,6 +276,7 @@ fn untrusted_generate_args(
     args
 }
 
+#[cfg(not(windows))]
 async fn resolve_process_display() -> X11Result<String> {
     if let Ok(display) = std::env::var("DISPLAY")
         && !display.trim().is_empty()

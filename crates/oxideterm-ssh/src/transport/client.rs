@@ -306,7 +306,10 @@ async fn open_interactive_shell_channel(
     // optional, so local preparation failures must not block the regular shell.
     let mut x11_status = None;
     let prepared_x11 = match x11_forwarding {
-        Some(policy) => match while_channel_open(shutdown, prepare_x11_material(policy))
+        Some(policy) => match while_channel_open(
+            shutdown,
+            prepare_x11_material(policy, x11_connection_owner.as_ref()),
+        )
             .await
             .ok_or_else(|| ("x11", shell_cancelled()))?
         {

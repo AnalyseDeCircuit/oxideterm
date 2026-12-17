@@ -271,7 +271,16 @@ fn prune_expired_x11_routes(state: &mut X11ForwardDispatcherState) {
 
 async fn prepare_x11_material(
     policy: X11ForwardPolicy,
+    _owner: Option<&X11ConnectionOwner>,
 ) -> Result<X11PreparedForwarding, X11ForwardingFailure> {
+    #[cfg(windows)]
+    if let Some(X11ConnectionOwner::Registry { registry, .. }) = _owner {
+        return registry
+            .x11_runtime()
+            .prepare(policy)
+            .await
+            .map_err(map_x11_prepare_error);
+    }
     prepare_x11_forwarding(policy)
         .await
         .map_err(map_x11_prepare_error)

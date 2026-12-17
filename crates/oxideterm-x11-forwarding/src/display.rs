@@ -22,6 +22,8 @@ pub struct X11Display {
 }
 
 impl X11Display {
+    pub(crate) const TCP_PORT_BASE: u16 = 6000;
+
     pub fn parse(input: &str) -> X11Result<Self> {
         let value = input.trim();
         if value.is_empty() {
@@ -45,7 +47,7 @@ impl X11Display {
     }
 
     pub fn tcp_port(&self) -> X11Result<u16> {
-        6000u16
+        Self::TCP_PORT_BASE
             .checked_add(self.display)
             .ok_or(X11ForwardingError::DisplayPortOutOfRange(self.display))
     }

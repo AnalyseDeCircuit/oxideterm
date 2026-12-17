@@ -15,3 +15,6 @@ tokio.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
 tempfile = "3.23"
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true

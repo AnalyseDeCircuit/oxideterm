@@ -56,6 +56,13 @@ For Kerberos, check the current OS credentials, the service identity for aliases
 2. With **Key** authentication, select the matching OpenSSH key file (without `.pub`) or managed key and plug in its matching device. A file passphrase unlocks the file; **Security-key PIN** is a separate device prompt. Touch the key or complete verification on the device when **Security key** appears.
 3. If the device is found but the credential is missing, check that the connected key matches the selected file. If the server refuses authentication, check that the corresponding public key or certificate is authorized for that account. Follow the vendor's recovery instructions for a blocked PIN; after a cancellation or timeout, start a fresh connection. See [FIDO2 setup](connections-and-forwards.md#fido2-security-keys).
 
+### SSH connects on Windows but X11 windows do not open
+
+1. Enable X11 forwarding in the SSH connection options. Prefer untrusted forwarding, turn off single-channel server compatibility and open a new terminal.
+2. For the **VcXsrv X11 Runtime** plugin, install the x64 or ARM64 package matching OxideTerm, approve native execution and enable it. Leave local `DISPLAY` unset when starting OxideTerm. The shared server starts on demand and listens only on `127.0.0.1`. Disabling or updating the plugin closes its windows.
+3. For an external X server, check that it accepts local TCP connections. Set `DISPLAY` before starting OxideTerm. For example, `:0` selects `127.0.0.1:6000`. An explicit address takes precedence over the plugin. If you set `XAUTHORITY`, the file must contain a matching authorization record. Untrusted mode requires the SECURITY extension. Keep access control enabled.
+4. Run `echo "$DISPLAY"` on the remote host. If it is empty, check the terminal's forwarding notice, the remote sshd `X11Forwarding` setting and the remote `xauth` installation. If a display was assigned, try `xdpyinfo`. Keep the remote display value assigned by sshd.
+
 ### SFTP, SCP, and interrupted transfers
 
 1. **The terminal works but SFTP cannot list files:** check that the selected SSH node in **Connection Monitor** is still live, that the server allows the SFTP subsystem, and that the account can list the requested directory. For standalone or server-to-server transfer profiles, check each endpoint separately. Try an accessible directory and refresh before concluding the channel cannot open.

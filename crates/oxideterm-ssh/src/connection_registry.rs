@@ -975,6 +975,8 @@ pub struct SshConnectionRegistry {
 
 #[derive(Debug)]
 struct ConnectionRegistryState {
+    #[cfg(windows)]
+    x11_runtime: crate::WindowsX11Runtime,
     audit: Option<oxideterm_audit::AuditContext>,
     config: Arc<RwLock<ConnectionPoolConfig>>,
     // A route chooses the current shared transport. Older generations remain
@@ -1021,6 +1023,8 @@ impl SshConnectionRegistry {
     ) -> Self {
         Self {
             inner: Arc::new(ConnectionRegistryState {
+                #[cfg(windows)]
+                x11_runtime: Default::default(),
                 audit,
                 config: Arc::new(RwLock::new(config)),
                 by_key: LazyLock::default(),
@@ -1029,6 +1033,11 @@ impl SshConnectionRegistry {
                 node_event_emitter: RwLock::new(None),
             }),
         }
+    }
+
+    #[cfg(windows)]
+    pub fn x11_runtime(&self) -> &crate::WindowsX11Runtime {
+        &self.inner.x11_runtime
     }
 
     pub fn set_task_runtime(&self, runtime: TokioHandle) {

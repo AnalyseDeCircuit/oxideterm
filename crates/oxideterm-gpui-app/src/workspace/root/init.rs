@@ -845,6 +845,8 @@ impl WorkspaceApp {
             plugin_entity::PluginWorkspaceEntity::new(plugin_task_runtime, plugin_registry, cx)
         });
         plugin_entity.update(cx, |plugins, _cx| {
+            #[cfg(windows)]
+            plugins.bind_x11_runtime(ssh_registry.x11_runtime().clone());
             plugins.set_plugin_deactivation_sink(plugin_deactivation_tx);
             // Toolbar plugins are mode-gated: the generic toolbar surface
             // starts their runtimes from pane states on demand, so they must

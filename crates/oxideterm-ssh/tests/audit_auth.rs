@@ -9,6 +9,75 @@ use peer::{SftpPeerEvent, start_peer, start_peer_with_sftp_events};
 use std::{sync::Arc, time::Duration};
 use zeroize::Zeroizing;
 
+#[cfg(windows)]
+#[tokio::test]
+#[ignore = "requires OXIDETERM_TEST_VCXSRV pointing at the unpacked Windows plugin and no DISPLAY"]
+async fn windows_x11_requests_and_bridges_real_server_setups() {
+    use oxideterm_ssh::{X11ForwardPolicy, X11ForwardingStatus};
+
+    assert!(std::env::var_os("DISPLAY").is_none());
+    let executable = std::path::PathBuf::from(std::env::var_os("OXIDETERM_TEST_VCXSRV").unwrap());
+    let registry = SshConnectionRegistry::default();
+    registry
+        .x11_runtime()
+        .configure(Some(executable.canonicalize().unwrap()));
+    let (config, _, server, _) = start_peer(false).await;
+    for policy in [X11ForwardPolicy::untrusted(), X11ForwardPolicy::trusted()] {
+        let mut config = config.clone();
+        config.x11_forwarding = Some(policy);
+        let mut shell = SshTransportClient::new(config)
+            .connect_shell_with_registry(
+                registry.clone(),
+                ConnectionConsumer::Terminal(format!("x11-{:?}", policy.trust)),
+            )
+            .await
+            .unwrap();
+        // A deferred PTY negotiates forwarding only once the terminal reports its size.
+        shell
+            .command_tx
+            .send(oxideterm_ssh::SshTransportCommand::Resize { cols: 80, rows: 24 })
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(15), async {
+            while !shell.shell_started() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("SSH shell did not start");
+        assert_eq!(
+            shell.take_x11_forwarding_status(),
+            Some(X11ForwardingStatus::Accepted)
+        );
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut output = Vec::new();
+            while !output.ends_with(b"X11-ready") {
+                match shell.output_rx.try_recv() {
+                    Ok(chunk) => output.extend_from_slice(&chunk),
+                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("closed before the X11 reply: {error}"),
+                }
+            }
+        })
+        .await
+        .expect("the peer must receive a successful X11 setup and QueryExtension reply");
+        shell
+            .command_tx
+            .send(oxideterm_ssh::SshTransportCommand::Close)
+            .await
+            .unwrap();
+    }
+    registry
+        .x11_runtime()
+        .configure(None)
+        .unwrap()
+        .join()
+        .unwrap();
+    server.abort();
+}
+
 struct Keys;
 impl AuditKeyProvider for Keys {
     fn load(&self, _: &str) -> Result<Zeroizing<Vec<u8>>, AuditError> {
