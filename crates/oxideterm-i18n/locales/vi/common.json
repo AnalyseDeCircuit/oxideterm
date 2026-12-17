@@ -426,6 +426,7 @@
         "microsoft_oauth_login": "Đăng nhập Microsoft",
         "google_oauth_login": "Đăng nhập Google",
         "import_local": "Nhập từ tệp cục bộ",
+        "skip_orphaned_forwards": "Bỏ qua và xuất",
         "export_local": "Xuất ra tệp cục bộ",
         "open_configure": "Mở cấu hình"
       },
@@ -839,6 +840,9 @@
         "clear_backups_description": "Thao tác này xóa tất cả bản sao lưu rollback cục bộ khỏi trạng thái Cloud Sync. Các snapshot từ xa hiện có không bị thay đổi.",
         "clear_history_title": "Xóa lịch sử đồng bộ?",
         "clear_history_description": "Thao tác này xóa các mục lịch sử Cloud Sync cục bộ. Các snapshot từ xa và bản sao lưu rollback hiện có không bị thay đổi.",
+        "forward_owners_title": "Chưa chọn các kết nối cần thiết",
+        "orphaned_forwards_title": "Bỏ qua các quy tắc không có kết nối?",
+        "orphaned_forwards_description": "Không tìm thấy kết nối SSH đã lưu tương ứng với các quy tắc sau. Các quy tắc này chỉ bị bỏ qua trong lần xuất này và vẫn được giữ nguyên trên máy.",
         "enable_sensitive_sync_title": "Bật đồng bộ thông tin xác thực nhạy cảm?",
         "enable_sensitive_sync_description": "Mật khẩu kết nối, mật khẩu khóa, khóa riêng được quản lý, khóa AI và thông tin xác thực nâng quyền sẽ được tải lên trong một đối tượng Cloud Sync đã mã hóa. Hãy tắt tùy chọn này trên kho đồng bộ dùng chung hoặc không đáng tin cậy."
       },

@@ -78,6 +78,13 @@ impl ForwardingRegistry {
         self.load_persisted_forwards(session_id)
     }
 
+    pub fn saved_forwards_for_local_export(&self) -> Vec<PersistedForward> {
+        self.saved_store
+            .as_ref()
+            .map(|store| store.load_for_local_export())
+            .unwrap_or_default()
+    }
+
     pub fn list_all_saved_forwards(&self) -> Vec<PersistedForward> {
         self.saved_store
             .as_ref()

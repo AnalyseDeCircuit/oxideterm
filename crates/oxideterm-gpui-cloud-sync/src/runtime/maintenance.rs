@@ -190,6 +190,20 @@ impl CloudSyncRuntime<'_> {
         match confirm {
             Some(CloudSyncConfirm::ChangePassword) => self.start_cloud_sync_password_change(cx),
             Some(CloudSyncConfirm::ImportPreview) => self.start_cloud_sync_apply_preview(cx),
+            Some(CloudSyncConfirm::SelectForwardOwners { in_preview, .. }) => {
+                let tab = if in_preview {
+                    CloudSyncTab::Overview
+                } else {
+                    CloudSyncTab::Configure
+                };
+                self.handle_ui_intent(&CloudSyncUiIntent::SelectTab { tab }, cx);
+            }
+            Some(CloudSyncConfirm::SkipOrphanedForwards {
+                rules,
+                preview_only,
+            }) => {
+                self.run_local_file(true, preview_only, Some(&rules), cx);
+            }
             Some(CloudSyncConfirm::ForceUpload) => {
                 self.start_cloud_sync_upload_with_options(true, false, false, cx)
             }

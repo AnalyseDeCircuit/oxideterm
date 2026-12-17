@@ -3,6 +3,90 @@
 
 use super::*;
 
+#[derive(Default)]
+pub struct LocalForwardSelection {
+    pub unselected_owners: BTreeMap<String, String>,
+    pub orphaned_rules: BTreeMap<String, String>,
+    ready: Vec<(String, oxideterm_forwarding::PersistedForward)>,
+}
+
+impl LocalForwardSelection {
+    pub fn review(
+        connections: &ConnectionStore,
+        forwarding: &ForwardingRegistry,
+        scope: &crate::SyncScope,
+        filter: &StructuredUploadItemFilter,
+    ) -> Self {
+        let mut selection = Self::default();
+        if !scope.sync_forwards {
+            return selection;
+        }
+        let forwards = forwarding.saved_forwards_for_local_export();
+        if forwards.is_empty() {
+            return selection;
+        }
+        // The archive embeds rules in SSH connections, not in plugin profiles.
+        let owners: BTreeMap<_, _> = connections
+            .connections()
+            .iter()
+            .map(|connection| (connection.id.as_str(), connection.name.as_str()))
+            .collect();
+        for mut forward in forwards {
+            if filter
+                .forward_ids
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(&forward.id))
+            {
+                continue;
+            }
+            let owner = forward.owner_connection_id.take().unwrap_or_default();
+            if let Some(name) = owners.get(owner.as_str()) {
+                if scope.sync_connections
+                    && filter
+                        .connection_ids
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&owner))
+                {
+                    selection.ready.push((owner, forward));
+                } else {
+                    selection
+                        .unselected_owners
+                        .insert(owner, (*name).to_owned());
+                }
+            } else {
+                let name = forward
+                    .tunnel
+                    .as_ref()
+                    .map(|tunnel| tunnel.name.as_str())
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or(&forward.rule.description);
+                let mut label = format!("{}:{}", forward.rule.bind_address, forward.rule.bind_port);
+                if !name.trim().is_empty() {
+                    label = format!("{name} · {label}");
+                }
+                if !owner.is_empty() {
+                    label.push_str(&format!(" → {owner}"));
+                }
+                selection.orphaned_rules.insert(forward.id, label);
+            }
+        }
+        selection
+    }
+
+    /// Restrict this export only. A new or changed orphan needs its own confirmation.
+    pub fn skip_confirmed_orphans(
+        &self,
+        confirmed: &BTreeMap<String, String>,
+        filter: &mut StructuredUploadItemFilter,
+    ) -> bool {
+        if !self.unselected_owners.is_empty() || &self.orphaned_rules != confirmed {
+            return false;
+        }
+        filter.forward_ids = Some(self.ready.iter().map(|(_, rule)| rule.id.clone()).collect());
+        true
+    }
+}
+
 impl CloudSyncOperationService {
     /// Local archives use the same scope and item selection as remote uploads.
     pub fn export_local_file(
@@ -18,6 +102,10 @@ impl CloudSyncOperationService {
         let Some(_permit) = self.guard.begin(CloudSyncOperationKind::Upload, false)? else {
             unreachable!()
         };
+        let forwards = LocalForwardSelection::review(connections, forwarding, scope, filter);
+        if !forwards.unselected_owners.is_empty() || !forwards.orphaned_rules.is_empty() {
+            bail!("local_forward_requires_connection");
+        }
         let ids = connections
             .connections()
             .iter()
@@ -135,33 +223,11 @@ impl CloudSyncOperationService {
             options.remote_desktop_profiles_json = Some(serde_json::to_string(&snapshot)?);
         }
         if scope.sync_forwards {
-            let selected_forwards = forwarding.list_all_saved_forwards();
-            if selected_forwards.iter().any(|forward| {
-                filter
-                    .forward_ids
-                    .as_ref()
-                    .is_none_or(|ids| ids.contains(&forward.id))
-                    && forward
-                        .owner_connection_id
-                        .as_ref()
-                        .is_none_or(|owner| !ids.contains(owner))
-            }) {
-                bail!("local_forward_requires_connection");
-            }
-            options.forwards = forwarding
-                .list_all_saved_forwards()
+            options.forwards = forwards
+                .ready
                 .into_iter()
-                .filter_map(|forward| {
-                    let owner = forward.owner_connection_id?;
-                    if !ids.contains(&owner)
-                        || filter
-                            .forward_ids
-                            .as_ref()
-                            .is_some_and(|ids| !ids.contains(&forward.id))
-                    {
-                        return None;
-                    }
-                    Some(oxideterm_connections::oxide_file::OxideForwardRecord {
+                .map(
+                    |(owner, forward)| oxideterm_connections::oxide_file::OxideForwardRecord {
                         id: Some(forward.id),
                         connection_id: owner,
                         forward_type: match forward.forward_type {
@@ -183,8 +249,8 @@ impl CloudSyncOperationService {
                                 connect_on_startup: profile.connect_on_startup,
                             }
                         }),
-                    })
-                })
+                    },
+                )
                 .collect();
         }
         oxideterm_connections::oxide_file::export_connections_to_oxide(

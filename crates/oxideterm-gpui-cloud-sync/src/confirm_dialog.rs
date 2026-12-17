@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Empty, Entity, IntoElement, KeyDownEvent, ParentElement, Render,
-    Subscription, Window, div,
+    Subscription, Window, div, prelude::*, px,
 };
 use oxideterm_gpui_ui::{
     ConfirmDialogView,
@@ -111,7 +111,12 @@ impl Render for CloudSyncConfirmPortal {
             return Empty.into_any_element();
         };
         let copy = cloud_sync_confirm_copy_spec(&confirm);
+        let mut forward_list = None;
         let description = match copy.description {
+            CloudSyncConfirmDescription::ForwardList { message_key, items } => {
+                forward_list = Some(items.join("\n"));
+                Some(frame.i18n.t(message_key))
+            }
             CloudSyncConfirmDescription::ChangePassword => Some(
                 frame
                     .i18n
@@ -179,6 +184,21 @@ impl Render for CloudSyncConfirmPortal {
                             text,
                             frame.tokens.ui.text_muted,
                         ))
+                        .when_some(forward_list, |body, list| {
+                            body.child(
+                                div()
+                                    .id("local-export-forward-list")
+                                    .mt(px(8.0))
+                                    .max_h(px(168.0))
+                                    .overflow_y_scroll()
+                                    .child((frame.text)(
+                                        SelectableTextRole::PlainDocument,
+                                        "forward-list",
+                                        list,
+                                        frame.tokens.ui.text,
+                                    )),
+                            )
+                        })
                         .into_any_element()
                 }),
                 cancel_label: div()

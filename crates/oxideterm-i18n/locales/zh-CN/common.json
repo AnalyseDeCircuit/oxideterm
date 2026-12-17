@@ -418,6 +418,7 @@
         "microsoft_oauth_login": "Microsoft 登录",
         "google_oauth_login": "Google 登录",
         "import_local": "从本地文件导入",
+        "skip_orphaned_forwards": "跳过并导出",
         "export_local": "导出到本地文件",
         "open_configure": "前往配置"
       },
@@ -831,6 +832,9 @@
         "clear_backups_description": "这只会清除本地保留的回滚备份，不会修改远端快照。",
         "clear_history_title": "确认清空同步历史？",
         "clear_history_description": "这只会清除本地同步历史记录，不会修改远端快照或回滚备份。",
+        "forward_owners_title": "未选中以下连接",
+        "orphaned_forwards_title": "跳过没有所属连接的规则？",
+        "orphaned_forwards_description": "以下规则找不到对应的已保存 SSH 连接。跳过仅对本次导出生效，本地规则不会被删除。",
         "enable_sensitive_sync_title": "要启用敏感凭据同步吗？",
         "enable_sensitive_sync_description": "这会把连接密码、密钥密码、托管私钥、AI 密钥和提权凭据放入加密的云同步对象中上传。共享或不可信同步存储上建议保持关闭。"
       },

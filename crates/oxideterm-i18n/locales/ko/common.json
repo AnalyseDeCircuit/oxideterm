@@ -426,6 +426,7 @@
         "microsoft_oauth_login": "Microsoft 로그인",
         "google_oauth_login": "Google 로그인",
         "import_local": "로컬 파일에서 가져오기",
+        "skip_orphaned_forwards": "건너뛰고 내보내기",
         "export_local": "로컬 파일로 내보내기",
         "open_configure": "설정으로 이동"
       },
@@ -839,6 +840,9 @@
         "clear_backups_description": "클라우드 동기화 상태에서 모든 로컬 롤백 백업을 제거합니다. 기존 원격 스냅샷은 변경되지 않습니다.",
         "clear_history_title": "동기화 기록을 비울까요?",
         "clear_history_description": "로컬 클라우드 동기화 기록 항목을 제거합니다. 기존 원격 스냅샷과 롤백 백업은 변경되지 않습니다.",
+        "forward_owners_title": "필요한 연결이 선택되지 않았습니다",
+        "orphaned_forwards_title": "연결이 없는 규칙을 건너뛸까요?",
+        "orphaned_forwards_description": "다음 규칙에 해당하는 저장된 SSH 연결이 없습니다. 이번 내보내기에서만 건너뛰며 로컬 규칙은 변경되지 않습니다.",
         "enable_sensitive_sync_title": "민감한 자격 증명 동기화를 켤까요?",
         "enable_sensitive_sync_description": "연결 비밀번호, 키 암호, 관리형 개인 키, AI 키, 권한 상승 자격 증명을 암호화된 클라우드 동기화 객체에 넣어 업로드합니다. 공유되거나 신뢰할 수 없는 동기화 저장소에서는 꺼 두는 것이 좋습니다."
       },

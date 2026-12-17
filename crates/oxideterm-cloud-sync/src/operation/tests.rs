@@ -124,6 +124,104 @@ fn connection_sync_record(
     }
 }
 
+#[test]
+fn local_file_skips_only_confirmed_orphans_and_keeps_selected_rules() {
+    use oxideterm_connections::oxide_file::decrypt_oxide_file;
+    use oxideterm_forwarding::{ForwardRule, ForwardType, PersistedForward, SavedForwardStore};
+
+    let dir = std::env::temp_dir().join(format!("oxide-forward-export-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut source = ConnectionStore::load(dir.join("source.json")).unwrap();
+    let mut snapshot = source.export_saved_connections_snapshot().unwrap();
+    snapshot
+        .records
+        .push(connection_sync_record(Default::default()));
+    source
+        .apply_saved_connections_snapshot(snapshot, SavedConnectionsConflictStrategy::Merge)
+        .unwrap();
+    let settings = SettingsStore::load_from_path(dir.join("settings.json")).unwrap();
+    let saved = SavedForwardStore::load(dir.join("forwards.json")).unwrap();
+    for (id, owner, port) in [
+        ("keep", Some("conn-1"), 8100),
+        ("excluded", Some("conn-1"), 8101),
+        ("deleted", Some("missing"), 8102),
+        ("unbound", None, 8103),
+    ] {
+        saved
+            .persist_forward(PersistedForward::new(
+                id.into(),
+                "session".into(),
+                owner.map(str::to_owned),
+                ForwardType::Local,
+                ForwardRule::local("127.0.0.1", port, "localhost", 3000),
+                false,
+            ))
+            .unwrap();
+    }
+    let registry = ForwardingRegistry::new_with_store(saved);
+    let original = registry.saved_forwards_for_local_export();
+    let scope = crate::SyncScope {
+        sync_app_settings: false,
+        sync_plugin_settings: false,
+        ..Default::default()
+    };
+    let mut filter = StructuredUploadItemFilter {
+        connection_ids: Some(BTreeSet::new()),
+        forward_ids: Some(["keep".into(), "deleted".into(), "unbound".into()].into()),
+        ..Default::default()
+    };
+    let review = LocalForwardSelection::review(&source, &registry, &scope, &filter);
+    assert_eq!(
+        review.unselected_owners,
+        [("conn-1".into(), "Production".into())].into()
+    );
+    assert!(!review.skip_confirmed_orphans(&review.orphaned_rules, &mut filter));
+    filter.connection_ids = None;
+    let export = |filter: &StructuredUploadItemFilter| {
+        CloudSyncOperationService::new().export_local_file(
+            &source,
+            &registry,
+            &settings,
+            "test archive password",
+            &scope,
+            filter,
+            Vec::new(),
+        )
+    };
+    assert_eq!(
+        export(&filter).unwrap_err().to_string(),
+        "local_forward_requires_connection"
+    );
+    let review = LocalForwardSelection::review(&source, &registry, &scope, &filter);
+    assert_eq!(
+        review
+            .orphaned_rules
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        ["deleted", "unbound"]
+    );
+    let mut stale = review.orphaned_rules.clone();
+    stale.remove("unbound");
+    assert!(!review.skip_confirmed_orphans(&stale, &mut filter));
+    assert!(review.skip_confirmed_orphans(&review.orphaned_rules, &mut filter));
+    let archive = OxideFile::from_bytes(&export(&filter).unwrap()).unwrap();
+    let payload = decrypt_oxide_file(&archive, "test archive password").unwrap();
+    let rules: Vec<_> = payload
+        .connections
+        .iter()
+        .flat_map(|connection| {
+            connection
+                .forwards
+                .iter()
+                .map(|rule| (connection.name.as_str(), rule.bind_port))
+        })
+        .collect();
+    assert_eq!(rules, [("Production", 8100)]);
+    assert_eq!(registry.saved_forwards_for_local_export(), original);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn remote_desktop_snapshot(
     credential_ref: Option<&str>,
     host: &str,

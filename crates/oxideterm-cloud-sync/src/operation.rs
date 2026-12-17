@@ -302,6 +302,7 @@ mod upgrade;
 mod upload;
 mod upload_plan;
 
+pub use local_file::LocalForwardSelection;
 pub use merge::*;
 use selection::*;
 pub use synchronize::{

@@ -517,7 +517,7 @@ impl CloudSyncRuntime<'_> {
         }
     }
 
-    fn handle_ui_intent(&mut self, intent: &CloudSyncUiIntent, cx: &mut App) {
+    pub(super) fn handle_ui_intent(&mut self, intent: &CloudSyncUiIntent, cx: &mut App) {
         match intent {
             CloudSyncUiIntent::ApplyCausal => self.apply_causal_sync(cx),
             CloudSyncUiIntent::ViewRemote => {

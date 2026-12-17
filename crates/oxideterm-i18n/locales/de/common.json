@@ -426,6 +426,7 @@
         "microsoft_oauth_login": "Microsoft-Anmeldung",
         "google_oauth_login": "Mit Google anmelden",
         "import_local": "Aus lokaler Datei importieren",
+        "skip_orphaned_forwards": "Ohne diese exportieren",
         "export_local": "In lokale Datei exportieren",
         "open_configure": "Konfiguration öffnen"
       },
@@ -839,6 +840,9 @@
         "clear_backups_description": "Dies entfernt alle lokalen Rollback-Sicherungen aus dem Cloud-Sync-Status. Vorhandene Remote-Snapshots werden nicht geändert.",
         "clear_history_title": "Synchronisierungsverlauf leeren?",
         "clear_history_description": "Dies entfernt lokale Cloud-Sync-Verlaufseinträge. Vorhandene Remote-Snapshots und Rollback-Sicherungen werden nicht geändert.",
+        "forward_owners_title": "Erforderliche Verbindungen nicht ausgewählt",
+        "orphaned_forwards_title": "Regeln ohne Verbindung überspringen?",
+        "orphaned_forwards_description": "Für diese Regeln fehlt die passende gespeicherte SSH-Verbindung. Sie werden nur bei diesem Export übersprungen und bleiben lokal erhalten.",
         "enable_sensitive_sync_title": "Synchronisierung sensibler Anmeldedaten aktivieren?",
         "enable_sensitive_sync_description": "Verbindungspasswörter, Schlüssel-Passphrasen, verwaltete private Schlüssel, KI-Schlüssel und Rechteerhöhungs-Zugangsdaten werden in einem verschlüsselten Cloud-Sync-Objekt hochgeladen. Auf geteiltem oder nicht vertrauenswürdigem Speicher sollte dies deaktiviert bleiben."
       },

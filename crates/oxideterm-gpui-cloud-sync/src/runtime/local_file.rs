@@ -1,5 +1,7 @@
 use super::*;
+use oxideterm_cloud_sync::operation::LocalForwardSelection;
 use oxideterm_cloud_sync::secrets::{CloudSyncSecretProvider, SecretReadMode};
+use std::collections::BTreeMap;
 
 impl CloudSyncRuntime<'_> {
     pub fn start_cloud_sync_local_file(
@@ -8,8 +10,65 @@ impl CloudSyncRuntime<'_> {
         preview_only: bool,
         cx: &mut App,
     ) {
+        self.run_local_file(exporting, preview_only, None, cx);
+    }
+
+    pub(super) fn run_local_file(
+        &mut self,
+        exporting: bool,
+        preview_only: bool,
+        confirmed_skips: Option<&BTreeMap<String, String>>,
+        cx: &mut App,
+    ) {
         if self.cloud_sync.read(cx).operation_in_flight() {
             return;
+        }
+        let sync = self.cloud_sync.read(cx);
+        let base = &sync.controller.store.state().sync_scope;
+        let selection = sync
+            .view
+            .upload_selection
+            .as_ref()
+            .filter(|_| !preview_only);
+        let raw_scope = selection
+            .map(|selection| selection.raw_scope(base))
+            .unwrap_or_else(|| base.clone());
+        let scope = normalize_sync_scope(Some(&raw_scope), &[]);
+        let mut filter = selection
+            .map(CloudSyncUploadSelection::item_filter)
+            .unwrap_or_default();
+        if exporting && scope.sync_forwards {
+            let review = LocalForwardSelection::review(
+                self.connection_store,
+                self.forwarding_registry,
+                &scope,
+                &filter,
+            );
+            let confirm = if !review.unselected_owners.is_empty() {
+                Some(CloudSyncConfirm::SelectForwardOwners {
+                    owners: review.unselected_owners.into_values().collect(),
+                    in_preview: selection.is_some(),
+                })
+            } else if !review.orphaned_rules.is_empty()
+                && !confirmed_skips
+                    .is_some_and(|rules| review.skip_confirmed_orphans(rules, &mut filter))
+            {
+                Some(CloudSyncConfirm::SkipOrphanedForwards {
+                    rules: review.orphaned_rules,
+                    preview_only,
+                })
+            } else {
+                None
+            };
+            if let Some(confirm) = confirm {
+                self.cloud_sync.update(cx, |sync, cx| {
+                    sync.view.confirm = Some(confirm);
+                    sync.view.confirm_presence.reopen();
+                    sync.view.confirm_focused_action = None;
+                    cx.notify();
+                });
+                return;
+            }
         }
         if !self.persist_cloud_sync_configuration(false, cx) {
             return;
@@ -17,25 +76,6 @@ impl CloudSyncRuntime<'_> {
         let state = self.cloud_sync.read(cx).controller.store.state();
         let hints = state.secret_hints.clone();
         let strategy = state.settings.default_conflict_strategy.clone();
-        let raw_scope = self
-            .cloud_sync
-            .read(cx)
-            .view
-            .upload_selection
-            .as_ref()
-            .filter(|_| !preview_only)
-            .map(|selection| selection.raw_scope(&state.sync_scope))
-            .unwrap_or_else(|| state.sync_scope.clone());
-        let scope = normalize_sync_scope(Some(&raw_scope), &[]);
-        let filter = self
-            .cloud_sync
-            .read(cx)
-            .view
-            .upload_selection
-            .as_ref()
-            .filter(|_| !preview_only)
-            .map(CloudSyncUploadSelection::item_filter)
-            .unwrap_or_default();
         let secrets = if exporting {
             match self.collect_cloud_sync_sensitive_portable_secrets(&raw_scope) {
                 Ok(secrets) => secrets,
@@ -212,11 +252,20 @@ impl CloudSyncRuntime<'_> {
             Ok((true, _, Some(preview))) => self.finish_cloud_sync_upload_preview(preview, cx),
             Ok((false, _, Some(preview))) => self.finish_cloud_sync_pull_preview(preview, cx),
             Ok((true, false, None)) => {
-                self.cloud_sync.update(cx, |sync, _| {
+                let cleared_error = self.cloud_sync.update(cx, |sync, _| {
                     sync.view.upload_preview = None;
                     sync.view.upload_selection = None;
-                    sync.controller.store.state_mut().last_error = None;
+                    let state = sync.controller.store.state_mut();
+                    state.last_error = None;
+                    if state.status == CloudSyncStatus::Error {
+                        state.status = CloudSyncStatus::Idle;
+                        return true;
+                    }
+                    false
                 });
+                if cleared_error {
+                    self.save_cloud_sync_state(cx);
+                }
                 self.push_cloud_sync_toast(
                     self.i18n.t("plugin.cloud_sync.actions.export_local"),
                     None,

@@ -426,6 +426,7 @@
         "microsoft_oauth_login": "Entrar com Microsoft",
         "google_oauth_login": "Login do Google",
         "import_local": "Importar de arquivo local",
+        "skip_orphaned_forwards": "Pular e exportar",
         "export_local": "Exportar para arquivo local",
         "open_configure": "Abrir configuração"
       },
@@ -839,6 +840,9 @@
         "clear_backups_description": "Isso remove todos os backups de reversão locais do estado do Cloud Sync. Os snapshots remotos existentes não são alterados.",
         "clear_history_title": "Limpar histórico de sincronização?",
         "clear_history_description": "Isso remove as entradas locais do histórico do Cloud Sync. Os snapshots remotos e backups de reversão existentes não são alterados.",
+        "forward_owners_title": "Conexões necessárias não selecionadas",
+        "orphaned_forwards_title": "Pular regras sem conexão?",
+        "orphaned_forwards_description": "Estas regras não têm uma conexão SSH salva correspondente. Elas serão ignoradas apenas nesta exportação e permanecerão salvas localmente.",
         "enable_sensitive_sync_title": "Ativar sincronização de credenciais sensíveis?",
         "enable_sensitive_sync_description": "Senhas de conexão, frases secretas de chaves, chaves privadas gerenciadas, chaves de IA e credenciais de elevação serão enviadas dentro de um objeto criptografado do Cloud Sync. Mantenha desativado em armazenamento compartilhado ou não confiável."
       },

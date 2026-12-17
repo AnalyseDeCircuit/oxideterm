@@ -418,6 +418,7 @@
         "microsoft_oauth_login": "Microsoft Login",
         "google_oauth_login": "Google Login",
         "import_local": "Import from Local File",
+        "skip_orphaned_forwards": "Skip and export",
         "export_local": "Export to Local File",
         "open_configure": "Open Configuration"
       },
@@ -831,6 +832,9 @@
         "clear_backups_description": "This removes all local rollback backups from Cloud Sync state. Existing remote snapshots are not changed.",
         "clear_history_title": "Clear sync history?",
         "clear_history_description": "This removes local Cloud Sync history entries. Existing remote snapshots and rollback backups are not changed.",
+        "forward_owners_title": "Required connections not selected",
+        "orphaned_forwards_title": "Skip rules without a connection?",
+        "orphaned_forwards_description": "These rules have no matching saved SSH connection. Skipping them affects only this export. Your local rules stay unchanged.",
         "enable_sensitive_sync_title": "Enable sensitive credential sync?",
         "enable_sensitive_sync_description": "This uploads connection passwords, key passphrases, managed private keys, AI keys, and privilege credentials inside an encrypted Cloud Sync object. Keep it off on shared or untrusted sync storage."
       },

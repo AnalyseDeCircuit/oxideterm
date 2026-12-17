@@ -477,6 +477,11 @@ impl SavedForwardStore {
         self.sorted_forwards(|forward| forward.session_id == session_id)
     }
 
+    pub(crate) fn load_for_local_export(&self) -> Vec<PersistedForward> {
+        // Local backups must report session-only rules even though replicas exclude them.
+        self.sorted_forwards(|_| true)
+    }
+
     pub fn load_syncable_forwards(&self) -> Vec<PersistedForward> {
         self.sorted_forwards(|forward| forward.owner_connection_id.is_some())
     }

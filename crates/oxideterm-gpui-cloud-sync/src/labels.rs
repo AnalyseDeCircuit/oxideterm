@@ -7,6 +7,7 @@ use oxideterm_cloud_sync::{
     BackendType, CloudSyncStatus, progress::CloudSyncProgressStage, state::CloudSyncRollbackBackup,
 };
 use oxideterm_gpui_ui::ConfirmDialogVariant;
+use std::collections::BTreeMap;
 
 use crate::{
     CloudSyncPreviewSource, CloudSyncSelectLabelKey,
@@ -17,10 +18,27 @@ use crate::{
 pub enum CloudSyncConfirm {
     ChangePassword,
     ImportPreview,
+    SelectForwardOwners {
+        owners: Vec<String>,
+        in_preview: bool,
+    },
+    SkipOrphanedForwards {
+        rules: BTreeMap<String, String>,
+        preview_only: bool,
+    },
     ForceUpload,
-    ClearSecret { key: String, label: String },
-    RestoreBackup { id: String, created_at: String },
-    DeleteBackup { id: String, created_at: String },
+    ClearSecret {
+        key: String,
+        label: String,
+    },
+    RestoreBackup {
+        id: String,
+        created_at: String,
+    },
+    DeleteBackup {
+        id: String,
+        created_at: String,
+    },
     ClearBackups,
     ClearHistory,
     EnableSensitiveSync,
@@ -448,11 +466,21 @@ pub fn cloud_sync_select_label_key(label: CloudSyncSelectLabelKey) -> &'static s
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum CloudSyncConfirmDescription {
     ChangePassword,
+    ForwardList {
+        message_key: &'static str,
+        items: Vec<String>,
+    },
     None,
     ForceUpload,
-    ClearSecret { label: String },
-    RestoreBackup { created_at: String },
-    DeleteBackup { created_at: String },
+    ClearSecret {
+        label: String,
+    },
+    RestoreBackup {
+        created_at: String,
+    },
+    DeleteBackup {
+        created_at: String,
+    },
     ClearBackups,
     ClearHistory,
     EnableSensitiveSync,
@@ -502,6 +530,28 @@ pub fn cloud_sync_confirm_copy_spec(confirm: &CloudSyncConfirm) -> CloudSyncConf
             title_key: "plugin.cloud_sync.confirm.import_title",
             description: CloudSyncConfirmDescription::None,
             confirm_label_key: "plugin.cloud_sync.actions.import_preview",
+        },
+        CloudSyncConfirm::SelectForwardOwners { owners, in_preview } => CloudSyncConfirmCopySpec {
+            variant: ConfirmDialogVariant::Default,
+            title_key: "plugin.cloud_sync.confirm.forward_owners_title",
+            description: CloudSyncConfirmDescription::ForwardList {
+                message_key: "plugin.cloud_sync.errors.local_forward_requires_connection",
+                items: owners.clone(),
+            },
+            confirm_label_key: if *in_preview {
+                "plugin.cloud_sync.sections.export_preview"
+            } else {
+                "plugin.cloud_sync.actions.open_configure"
+            },
+        },
+        CloudSyncConfirm::SkipOrphanedForwards { rules, .. } => CloudSyncConfirmCopySpec {
+            variant: ConfirmDialogVariant::Default,
+            title_key: "plugin.cloud_sync.confirm.orphaned_forwards_title",
+            description: CloudSyncConfirmDescription::ForwardList {
+                message_key: "plugin.cloud_sync.confirm.orphaned_forwards_description",
+                items: rules.values().cloned().collect(),
+            },
+            confirm_label_key: "plugin.cloud_sync.actions.skip_orphaned_forwards",
         },
         CloudSyncConfirm::ForceUpload => CloudSyncConfirmCopySpec {
             variant: ConfirmDialogVariant::Danger,

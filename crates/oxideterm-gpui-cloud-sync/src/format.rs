@@ -35,6 +35,7 @@ pub fn cloud_sync_error_code(error: &str) -> Option<&str> {
         | "missing_google_oauth_client_id"
         | "missing_google_refresh_token"
         | "network_request_failed"
+        | "local_forward_requires_connection"
         | "missing_git_repository"
         | "missing_gist_id"
         | "sync_ssh_login_in_use"
