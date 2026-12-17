@@ -125,9 +125,9 @@ impl ConnectionFlowEntity {
         let path = router
             .path_to_node(&target_node_id)
             .map_err(|_| format!("Node path not found for {}", target_node_id.0))?;
-        if path.len() <= 1 {
-            return Ok(false);
-        }
+        // Single-hop nodes must use the same preflight path as jump chains.
+        // Skipping them left strict host-key checks to reject unknown keys
+        // during transport start with no trust dialog (HostKeyUnknown).
         let first_unready = path
             .iter()
             .position(|node| !ready(router, node))
@@ -187,6 +187,7 @@ impl ConnectionFlowEntity {
                             step,
                             context,
                             self.ssh_worker_sender(),
+                            i18n.clone(),
                         );
                     }
                     return (!inline).then_some(Request::ConnectionStatus(Some(message)));

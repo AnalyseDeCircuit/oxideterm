@@ -233,6 +233,46 @@ mod tests {
     }
 
     #[test]
+    fn single_hop_session_tree_plan_still_preflights_before_connect() {
+        let expansion = NodeTreeExpansion {
+            target_node_id: node_id("direct"),
+            path_node_ids: vec![node_id("direct")],
+            chain_depth: 1,
+        };
+        let mut plan = NativeSessionTreeConnectPlan::from_expansion(
+            &expansion,
+            vec![NativeSessionTreeConnectEndpoint::new(
+                "direct.example",
+                59622,
+            )],
+            None,
+        )
+        .expect("single-hop plan");
+
+        match plan.next_action() {
+            NativeSessionTreeConnectAction::Preflight { step } => {
+                assert_eq!(step.node_id, node_id("direct"));
+                assert_eq!(step.host, "direct.example");
+                assert_eq!(step.port, 59622);
+            }
+            action => panic!("single-hop must preflight first, got {action:?}"),
+        }
+        plan.mark_current_preflight_verified().unwrap();
+        assert!(matches!(
+            plan.next_action(),
+            NativeSessionTreeConnectAction::Connect { ref step }
+                if step.node_id == node_id("direct")
+        ));
+        plan.advance_after_connected_step();
+        assert_eq!(
+            plan.next_action(),
+            NativeSessionTreeConnectAction::Complete {
+                target_node_id: node_id("direct")
+            }
+        );
+    }
+
+    #[test]
     fn session_tree_connect_plan_preflights_each_hop_in_order_and_completes() {
         let mut plan = NativeSessionTreeConnectPlan::from_expansion(
             &expansion(),

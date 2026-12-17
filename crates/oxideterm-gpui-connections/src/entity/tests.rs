@@ -285,8 +285,14 @@ fn proxy_run_transitions_and_host_key_state_stay_inside_entity(cx: &mut TestAppC
     let target_node_id = NodeId::new("target");
 
     entity.update(cx, |entity, cx| {
-        let mut run = proxy_connect_run();
-        run.intent = SshConnectionIntent::ConnectSaved {
+        let router = oxideterm_ssh::NodeRouter::new(oxideterm_ssh::SshConnectionRegistry::default());
+        let config = SshConfig {
+            host: "target.example.test".into(),
+            port: 22,
+            ..Default::default()
+        };
+        router.upsert_node(target_node_id.clone(), config.clone());
+        let mut intent = SshConnectionIntent::ConnectSaved {
             preflight_attempt_id: None,
             origin: Default::default(),
             id: "saved-target".into(),
@@ -295,18 +301,25 @@ fn proxy_run_transitions_and_host_key_state_stay_inside_entity(cx: &mut TestAppC
         };
         let initial = entity
             .begin_terminal_preflight(
-                &mut run.intent,
-                &SshConfig::default(),
-                &run.title,
+                &mut intent,
+                &config,
+                "Target",
                 &Default::default(),
                 None,
             )
             .unwrap();
-        entity.claim_terminal_preflight(&mut run.intent).unwrap();
-        assert!(entity.start_proxy_connect_run(run, cx).is_ok());
+        entity.claim_terminal_preflight(&mut intent).unwrap();
+        assert!(entity.stage_existing_proxy_chain(
+            &router, target_node_id.clone(), "Target".into(), intent, &mut None,
+            false, |_| false,
+            |id| router.node_metadata(id).map(|node| {
+                oxideterm_ssh::NativeSessionTreeConnectEndpoint::new(node.host, node.port)
+            }), cx,
+        ).unwrap());
         assert!(matches!(
             entity.proxy_connect_next_action(),
-            Some(NativeSessionTreeConnectAction::Preflight { .. })
+            Some(NativeSessionTreeConnectAction::Preflight { step })
+                if step.node_id == target_node_id && step.host == "target.example.test" && step.port == 22
         ));
         let (_, attempt) = entity.active_proxy_step().unwrap();
         assert_eq!(attempt, initial.attempt_id);
