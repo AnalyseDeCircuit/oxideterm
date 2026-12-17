@@ -237,19 +237,47 @@ fn is_image_format(format: u32) -> bool {
     IMAGE_FORMATS_MAP.contains_key(&format) || format == CF_DIB.0 as u32
 }
 
+fn encode_clipboard_utf16_crlf(text: &str) -> Vec<u16> {
+    // Stream NUL -> space and LF -> CRLF directly into UTF-16 so large copies
+    // avoid multiple full-buffer intermediate String allocations.
+    let mut wide = Vec::with_capacity(text.len().saturating_add(1));
+    let mut prev_was_cr = false;
+    let mut buf = [0u16; 2];
+    for ch in text.chars() {
+        match ch {
+            '\0' => {
+                wide.push(b' ' as u16);
+                prev_was_cr = false;
+            }
+            '\r' => {
+                wide.push(b'\r' as u16);
+                prev_was_cr = true;
+            }
+            '\n' => {
+                if !prev_was_cr {
+                    wide.push(b'\r' as u16);
+                }
+                wide.push(b'\n' as u16);
+                prev_was_cr = false;
+            }
+            _ => {
+                wide.extend_from_slice(ch.encode_utf16(&mut buf));
+                prev_was_cr = false;
+            }
+        }
+    }
+    wide.push(0);
+    wide
+}
+
 fn write_string(item: &ClipboardString) -> Result<()> {
-    // CF_UNICODETEXT is null-terminated, so replace embedded NUL characters with spaces.
-    let text = item.text.replace('\0', " ").replace("\r\n", "\n");
-    // Windows applications expect CRLF line endings in CF_UNICODETEXT.
-    let wide: Vec<u16> = text
-        .replace('\n', "\r\n")
-        .encode_utf16()
-        .chain(Some(0))
-        .collect_vec();
+    // CF_UNICODETEXT is null-terminated and Windows applications expect CRLF.
+    let wide = encode_clipboard_utf16_crlf(&item.text);
     set_clipboard_bytes(&wide, CF_UNICODETEXT.0 as u32)?;
 
     if let Some(metadata) = item.metadata.as_ref() {
-        let hash_bytes = ClipboardString::text_hash(&text).to_ne_bytes();
+        let normalized = item.text.replace('\0', " ").replace("\r\n", "\n");
+        let hash_bytes = ClipboardString::text_hash(&normalized).to_ne_bytes();
         set_clipboard_bytes(&hash_bytes, *CLIPBOARD_HASH_FORMAT)?;
 
         let wide: Vec<u16> = metadata.encode_utf16().chain(Some(0)).collect_vec();

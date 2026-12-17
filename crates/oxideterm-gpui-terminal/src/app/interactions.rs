@@ -31,6 +31,8 @@ use crate::terminal_ui::*;
 use crate::terminal_view::*;
 
 const MAX_CLIPBOARD_EXTRACT_BYTES: usize = 32 * 1024 * 1024;
+const MAX_FREE_TYPE_SELECTION_BYTES: usize = 16 * 1024;
+const MAX_FREE_TYPE_SELECTION_ROWS: usize = 128;
 const TERMINAL_SELECTION_AUTOSCROLL_INTERVAL_MS: u64 = 16;
 const TERMINAL_SELECTION_AUTOSCROLL_MAX_ROWS: i32 = 4;
 const TERMINAL_FREE_TYPE_MAX_CURSOR_STEPS: usize = 4096;
@@ -1377,6 +1379,30 @@ impl TerminalPane {
         self.selected_text().filter(|text| !text.is_empty())
     }
 
+    fn free_type_selected_text_candidate(&self) -> Option<String> {
+        let selection = self.selection.filter(|selection| !selection.is_empty())?;
+        let (start, end) = selection.normalized();
+        // Free-type command edits only accept single-line input. Reject multiline
+        // and large scrollback selections (e.g. Select All or across folded blocks)
+        // before locking the emulator to extract megabytes of retained history.
+        if selection.mode == TerminalSelectionMode::Lines
+            || (selection.mode == TerminalSelectionMode::Block && start.line != end.line)
+            || start.line.abs_diff(end.line) as usize > MAX_FREE_TYPE_SELECTION_ROWS
+            || self.snapshot.lines.iter().enumerate().any(|(row, line)| {
+                let grid_line = row as i32 - self.snapshot.display_offset as i32;
+                grid_line >= start.line && grid_line < end.line && !line.wrapped
+            })
+        {
+            return None;
+        }
+        let text = if snapshot_request_for_selection(&self.snapshot, selection).is_none() {
+            selected_text_for_selection(&self.snapshot, selection)
+        } else {
+            self.extract_selection(selection, MAX_FREE_TYPE_SELECTION_BYTES)
+        }?;
+        free_type_selected_text_can_be_command_input(&text).then_some(text)
+    }
+
     pub(super) fn copy_selection_to_clipboard_if_present(
         &mut self,
         cx: &mut Context<Self>,
@@ -2585,18 +2611,6 @@ impl TerminalPane {
         let Some(selection) = self.selection.filter(|selection| !selection.is_empty()) else {
             return false;
         };
-        let input_state = self.input_tracker.state();
-        let command_text = free_type_selected_command_text(&self.snapshot, selection, &input_state);
-        let Some(text) = command_text
-            .clone()
-            .or_else(|| self.selected_text_snapshot())
-        else {
-            return false;
-        };
-        if !free_type_selected_text_can_be_command_input(&text) {
-            return false;
-        }
-
         let target = self.terminal_point_for_position(event.position);
         let Some(point) = self.physical_grid_point(target) else {
             return false;
@@ -2605,11 +2619,19 @@ impl TerminalPane {
             return false;
         }
 
+        let input_state = self.input_tracker.state();
+        let command_text = free_type_selected_command_text(&self.snapshot, selection, &input_state);
         let source_selection = command_text.is_some().then_some(selection);
         let Some(action) = free_type_drag_action(event.modifiers, source_selection.is_some())
         else {
             return false;
         };
+        let Some(text) = command_text.or_else(|| self.free_type_selected_text_candidate()) else {
+            return false;
+        };
+        if !free_type_selected_text_can_be_command_input(&text) {
+            return false;
+        }
         self.free_type_drag = Some(FreeTypeDragState {
             start_position: event.position,
             text,
@@ -2841,29 +2863,37 @@ impl TerminalPane {
         true
     }
 
-    pub(crate) fn free_type_context_insert_selection_available(
+    pub(crate) fn free_type_context_command_edit_availability(
         &self,
         menu: &TerminalContextMenu,
-    ) -> bool {
-        self.free_type_context_command_edit_bytes(menu.target, false)
-            .is_some()
-    }
-
-    pub(crate) fn free_type_context_replace_command_available(
-        &self,
-        menu: &TerminalContextMenu,
-    ) -> bool {
-        self.free_type_context_command_edit_bytes(menu.target, true)
-            .is_some()
-    }
-
-    fn free_type_context_command_edit_bytes(
-        &self,
-        target: TerminalPoint,
-        replace_current_command: bool,
-    ) -> Option<Vec<u8>> {
-        let text = self.selected_text_snapshot()?;
-        self.free_type_command_edit_bytes_for_text(target, &text, replace_current_command)
+    ) -> (bool, bool) {
+        // Check cheap mode, input, and target-row guards before inspecting any
+        // selection text so opening the context menu never extracts scrollback.
+        if !self.settings.free_type_mode || !self.terminal_accepts_input() || !self.has_selection()
+        {
+            return (false, false);
+        }
+        let Some(target) = self.physical_terminal_point(menu.target) else {
+            return (false, false);
+        };
+        let mode = self.terminal.lock().mode();
+        if !free_type_mode_allows_command_edit(
+            self.settings.free_type_mode,
+            mode,
+            Modifiers::default(),
+        ) {
+            return (false, false);
+        }
+        let input_state = self.input_tracker.state();
+        if active_input_cursor_move(&self.snapshot, target, Some(&input_state)).is_none() {
+            return (false, false);
+        }
+        if self.free_type_selected_text_candidate().is_none() {
+            return (false, false);
+        }
+        let replace_available =
+            free_type_current_command_delete_bytes(&input_state, mode).is_some();
+        (true, replace_available)
     }
 
     fn free_type_command_edit_bytes_for_text(
@@ -2925,7 +2955,7 @@ impl TerminalPane {
         replace_current_command: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(text) = self.selected_text_snapshot() else {
+        let Some(text) = self.free_type_selected_text_candidate() else {
             return;
         };
         self.send_free_type_command_edit_text(target, &text, replace_current_command, cx);

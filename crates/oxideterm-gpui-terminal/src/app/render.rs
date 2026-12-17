@@ -2821,16 +2821,11 @@ impl TerminalPane {
             self.command_fold_action(id)
                 .map(|label| (id.to_string(), label))
         });
-        let free_type_insert_selection_available =
-            self.free_type_context_insert_selection_available(&menu);
-        let free_type_replace_command_available =
-            self.free_type_context_replace_command_available(&menu);
         let insert_target = menu.target;
         let replace_target = menu.target;
         let tokens = &self.theme.tokens;
         let menu_visible =
             self.context_menu_presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible;
-        let telnet_line_endings = self.terminal.lock().telnet_line_endings();
         let popup = if menu.command_copy {
             self.render_command_copy_menu(menu.command_mark_id.as_deref(), cx)
         } else if let Some(trigger) = menu.trigger.as_ref() {
@@ -2861,6 +2856,9 @@ impl TerminalPane {
         } else if menu.serial_transfer_menu {
             self.render_serial_transfer_menu(cx)
         } else {
+            let (free_type_insert_selection_available, free_type_replace_command_available) =
+                self.free_type_context_command_edit_availability(&menu);
+            let telnet_line_endings = self.terminal.lock().telnet_line_endings();
             let labels = &self.preferences.command_selection_labels;
             let long_line_label = labels.long_line_view.clone();
             let mut label_rows: Vec<(&str, Option<&str>)> = vec![
