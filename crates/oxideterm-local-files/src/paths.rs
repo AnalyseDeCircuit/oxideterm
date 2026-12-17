@@ -124,7 +124,7 @@ pub fn normalize_local_path(path: &str) -> String {
 pub fn local_parent_path(path: &str) -> Option<String> {
     let normalized = normalize_local_path(path);
     if let Some(segments) = windows_path_segments(&normalized) {
-        // Drive roots have no filesystem parent; their caller may open the drive picker.
+        // A drive or share root has no browsable filesystem parent.
         return segments
             .get(segments.len().checked_sub(2)?)
             .map(|segment| segment.full_path.clone());
@@ -170,27 +170,31 @@ pub fn local_path_segments(path: &str) -> Vec<LocalPathSegment> {
 fn windows_path_segments(path: &str) -> Option<Vec<LocalPathSegment>> {
     let normalized = path.replace('/', "\\");
     let bytes = normalized.as_bytes();
-    if bytes.len() < 2
-        || !bytes[0].is_ascii_alphabetic()
-        || bytes[1] != b':'
-        || (bytes.len() > 2 && bytes[2] != b'\\')
+    let (root, tail) = if path.starts_with(r"\\") {
+        // The server and share form one root, including WSL's distribution share.
+        let (server, rest) = normalized[2..].split_once('\\')?;
+        let (share, tail) = rest.split_once('\\').unwrap_or((rest, ""));
+        if matches!(server, "" | "." | "?") || share.is_empty() {
+            return None;
+        }
+        (format!(r"\\{server}\{share}"), tail)
+    } else if bytes.len() >= 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes.len() == 2 || bytes[2] == b'\\')
     {
+        (normalized[..2].to_string(), &normalized[2..])
+    } else {
         return None;
-    }
+    };
 
-    // Keep the drive prefix attached to every clickable path instead of producing `/C:`.
-    let drive = normalized[..2].to_string();
-    let mut current = format!("{drive}\\");
+    let mut current = format!("{root}\\");
     let mut segments = vec![LocalPathSegment {
-        name: drive,
+        name: root,
         full_path: current.clone(),
         root_is_drive: true,
     }];
-    for part in normalized[2..]
-        .trim_start_matches('\\')
-        .split('\\')
-        .filter(|part| !part.is_empty())
-    {
+    for part in tail.split('\\').filter(|part| !part.is_empty()) {
         if !current.ends_with('\\') {
             current.push('\\');
         }
@@ -361,6 +365,24 @@ mod tests {
             [r"D:\", r"D:\Projects", r"D:\Projects\OxideTerm"]
         );
         assert!(segments.iter().all(|segment| segment.root_is_drive));
+    }
+
+    #[test]
+    fn windows_wsl_breadcrumbs_and_parents_stop_at_the_distribution_root() {
+        let root = r"\\wsl.localhost\Ubuntu Dev\";
+        let home = r"\\wsl.localhost\Ubuntu Dev\home";
+        let user = r"\\wsl.localhost\Ubuntu Dev\home\用户";
+        let segments = local_path_segments(user);
+        assert_eq!(
+            segments
+                .iter()
+                .map(|segment| segment.full_path.as_str())
+                .collect::<Vec<_>>(),
+            [root, home, user]
+        );
+        assert_eq!(local_parent_path(user).as_deref(), Some(home));
+        assert_eq!(local_parent_path(home).as_deref(), Some(root));
+        assert_eq!(local_parent_path(root), None);
     }
 
     #[test]

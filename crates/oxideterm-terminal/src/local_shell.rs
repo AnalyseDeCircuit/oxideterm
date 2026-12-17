@@ -62,6 +62,38 @@ impl ShellInfo {
         self.args = args;
         self
     }
+
+    /// Resolve a Linux cwd for Windows filesystem access without changing shell commands.
+    pub fn wsl_host_path(&self, cwd: &str) -> Option<String> {
+        if !self.id.starts_with("wsl-") || !cwd.starts_with('/') || cwd.starts_with("//") {
+            return None;
+        }
+        // The label may include "(Default)" and the shell ID loses case and spaces.
+        let distro = self.args.windows(2).find_map(|pair| {
+            matches!(pair[0].as_str(), "-d" | "--distribution").then_some(&pair[1])
+        })?;
+        if distro.is_empty()
+            || distro.contains(['/', '\\'])
+            || matches!(distro.as_str(), "." | "..")
+        {
+            return None;
+        }
+        // WSL's file server can deny traversal back into a Windows drive mount.
+        if let Some(mount) = cwd.strip_prefix("/mnt/") {
+            let (drive, rest) = mount.split_once('/').unwrap_or((mount, ""));
+            if matches!(drive.as_bytes(), [b'a'..=b'z']) {
+                return Some(format!(
+                    r"{}:\{}",
+                    drive.to_ascii_uppercase(),
+                    rest.replace('/', r"\")
+                ));
+            }
+        }
+        Some(format!(
+            r"\\wsl.localhost\{distro}{}",
+            cwd.replace('/', r"\")
+        ))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -762,6 +794,31 @@ fn capitalize_first(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wsl_host_path_uses_the_launched_distribution_and_only_linux_paths() {
+        let shell =
+            ShellInfo::new("wsl-ubuntu-dev", "WSL: Ubuntu Dev (Default)", "wsl.exe").with_args(
+                vec!["-d".into(), "Ubuntu Dev".into(), "--cd".into(), "~".into()],
+            );
+        for (cwd, expected) in [
+            ("/", r"\\wsl.localhost\Ubuntu Dev\"),
+            (
+                "/home/dev/我的 项目",
+                r"\\wsl.localhost\Ubuntu Dev\home\dev\我的 项目",
+            ),
+            ("/mnt/c", r"C:\"),
+            ("/mnt/e/work/repo", r"E:\work\repo"),
+            ("/mnt/cache", r"\\wsl.localhost\Ubuntu Dev\mnt\cache"),
+        ] {
+            assert_eq!(shell.wsl_host_path(cwd).as_deref(), Some(expected), "{cwd}");
+        }
+        for path in [r"C:\work", r"\\server\share", "//server/share", "relative"] {
+            assert_eq!(shell.wsl_host_path(path), None, "{path}");
+        }
+        let other = ShellInfo::new("bash", "Bash", "bash.exe").with_args(shell.args);
+        assert_eq!(other.wsl_host_path("/home/dev"), None);
+    }
 
     #[test]
     fn parse_wsl_quiet_output_handles_utf16le_bom_and_utf8() {

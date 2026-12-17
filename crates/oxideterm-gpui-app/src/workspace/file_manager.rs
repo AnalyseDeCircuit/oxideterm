@@ -140,6 +140,16 @@ fn file_manager_base_environment(
 }
 
 impl WorkspaceApp {
+    #[cfg(windows)]
+    fn file_manager_host_path(&self, path: String, cx: &App) -> String {
+        // Resolve the active pane's launch identity before activating the files tab.
+        self.active_terminal_session_id(cx)
+            .and_then(|id| self.tab_host.read(cx).local_sessions.get(&id))
+            .and_then(|session| session.shell.as_ref())
+            .and_then(|shell| shell.wsl_host_path(&path))
+            .unwrap_or(path)
+    }
+
     pub(in crate::workspace) fn open_file_manager_tab(
         &mut self,
         window: &mut Window,
@@ -149,6 +159,8 @@ impl WorkspaceApp {
             .body
             .update(cx, |view, cx| view.refresh_file_manager_drives(cx));
         let initial_path = self.active_local_terminal_cwd_path(cx);
+        #[cfg(windows)]
+        let initial_path = initial_path.map(|path| self.file_manager_host_path(path, cx));
         let tab_id = if let Some(tab) = self
             .tabs(cx)
             .iter()
@@ -192,6 +204,8 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        let path = self.file_manager_host_path(path, cx);
         self.open_file_manager_tab(window, cx);
         if !path.trim().is_empty() {
             // The cwd picker can browse away from the active terminal's
