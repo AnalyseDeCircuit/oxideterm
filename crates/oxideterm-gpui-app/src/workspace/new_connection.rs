@@ -525,6 +525,7 @@ impl WorkspaceApp {
             }
             ConnectionsWindowRequest::OpenMoshPlugin => self.open_mosh_plugin(window, cx),
             ConnectionsWindowRequest::OpenEtPlugin => self.open_et_plugin(window, cx),
+            ConnectionsWindowRequest::OpenX11Plugin => self.open_x11_plugin(window, cx),
             ConnectionsWindowRequest::OpenRemoteDesktopPlugin(protocol) => {
                 self.open_remote_desktop_plugin(protocol, window, cx)
             }
@@ -586,6 +587,7 @@ impl WorkspaceApp {
                 .collect(),
             mosh_available: plugins.mosh_executable().is_some(),
             et_available: plugins.et_executable().is_some(),
+            x11_vcxsrv_available: plugins.x11_vcxsrv_available(),
             rdp_available: plugins.remote_desktop_plugin_enabled(RemoteDesktopProtocol::Rdp),
             vnc_available: plugins.remote_desktop_plugin_enabled(RemoteDesktopProtocol::Vnc),
             spice_capabilities: plugins

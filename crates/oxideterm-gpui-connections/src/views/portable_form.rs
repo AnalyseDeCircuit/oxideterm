@@ -56,6 +56,7 @@ pub enum PortableConnectionFormEvent {
     },
     OpenMoshPlugin,
     OpenEtPlugin,
+    OpenX11Plugin,
     OpenRemoteDesktopPlugin(oxideterm_remote_desktop::RemoteDesktopProtocol),
     RevealSavedPassword(String),
     #[cfg(target_family = "wasm")]
@@ -380,6 +381,7 @@ impl PortableConnectionFormView {
                     | OpenPluginForm { .. }
                     | OpenMoshPlugin
                     | OpenEtPlugin
+                    | OpenX11Plugin
                     | OpenRemoteDesktopPlugin(_)
             )
         {
@@ -499,6 +501,7 @@ impl PortableConnectionFormView {
             OpenPluginForm { plugin, type_id } => cx.emit(Event::OpenPlugin { plugin, type_id }),
             OpenMoshPlugin => cx.emit(Event::OpenMoshPlugin),
             OpenEtPlugin => cx.emit(Event::OpenEtPlugin),
+            OpenX11Plugin => cx.emit(Event::OpenX11Plugin),
             OpenRemoteDesktopPlugin(p) => cx.emit(Event::OpenRemoteDesktopPlugin(p)),
             _ => return,
         }

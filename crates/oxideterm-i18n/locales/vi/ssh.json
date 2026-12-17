@@ -9,7 +9,6 @@
       "server_rejected": "Máy chủ SSH đã từ chối chuyển tiếp X11. Hãy kiểm tra chính sách chuyển tiếp và việc cài đặt xauth trên máy chủ.",
       "request_timed_out": "Máy chủ SSH không phản hồi yêu cầu chuyển tiếp X11 đúng hạn.",
       "channel_unavailable": "Kênh SSH không thể hoàn tất thương lượng chuyển tiếp X11.",
-      "windows_requirement": "Windows cần một máy chủ X cục bộ đang chạy. Đặt DISPLAY thành địa chỉ của máy chủ đó trước khi mở OxideTerm. Máy chủ SSH cấp DISPLAY từ xa riêng biệt.",
       "local_server_not_installed": "Không tìm thấy máy chủ X11 cục bộ. Hãy cài đặt XQuartz trên macOS và đăng xuất rồi đăng nhập lại nếu cần trước khi dùng chuyển tiếp X11.",
       "macos_checking": "Đang kiểm tra XQuartz…",
       "macos_ready": "Đã phát hiện XQuartz",
@@ -18,7 +17,15 @@
       "macos_download_xquartz": "Tải XQuartz",
       "macos_copy_brew_command": "Sao chép brew install --cask xquartz",
       "macos_copied": "Đã sao chép",
-      "macos_recheck": "Kiểm tra lại"
+      "macos_recheck": "Kiểm tra lại",
+      "windows_checking": "Đang kiểm tra môi trường chạy X11 trên Windows…",
+      "windows_ready_plugin": "Plugin chạy VcXsrv đã sẵn sàng.",
+      "windows_ready_display": "Đang dùng máy chủ X cục bộ từ DISPLAY.",
+      "windows_ready_local_server": "Đã phát hiện máy chủ X cục bộ tại :0.",
+      "windows_ready_system_vcxsrv": "Đã phát hiện VcXsrv trên hệ thống và sẽ tự khởi động khi kết nối.",
+      "windows_ready_system_xming": "Đã phát hiện Xming trên hệ thống và sẽ tự khởi động khi kết nối.",
+      "windows_not_installed": "Không tìm thấy máy chủ X11 trên Windows. Hãy cài plugin VcXsrv hoặc cài VcXsrv / Xming cục bộ.",
+      "windows_install_plugin": "Cài plugin VcXsrv"
     },
     "fido": {
       "touch_title": "Khóa bảo mật",

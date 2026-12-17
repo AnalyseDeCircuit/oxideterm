@@ -9,7 +9,6 @@
       "server_rejected": "The SSH server rejected X11 forwarding. Check the server forwarding policy and xauth installation.",
       "request_timed_out": "The SSH server did not respond to the X11 forwarding request in time.",
       "channel_unavailable": "The SSH channel could not complete X11 forwarding negotiation.",
-      "windows_requirement": "Windows requires a running local X server. Set DISPLAY to its address before starting OxideTerm. The remote DISPLAY is assigned separately by the SSH server.",
       "local_server_not_installed": "No local X11 server was found. Install XQuartz on macOS and restart or log out and back in before using X11 forwarding.",
       "macos_checking": "Checking XQuartz availability…",
       "macos_ready": "XQuartz detected",
@@ -18,7 +17,15 @@
       "macos_download_xquartz": "Download XQuartz",
       "macos_copy_brew_command": "Copy brew install --cask xquartz",
       "macos_copied": "Copied",
-      "macos_recheck": "Recheck"
+      "macos_recheck": "Recheck",
+      "windows_checking": "Checking Windows X11 runtime availability…",
+      "windows_ready_plugin": "VcXsrv runtime plugin is ready.",
+      "windows_ready_display": "Using local X server from DISPLAY.",
+      "windows_ready_local_server": "Local X server detected on :0.",
+      "windows_ready_system_vcxsrv": "System VcXsrv detected and will start automatically when connecting.",
+      "windows_ready_system_xming": "System Xming detected and will start automatically when connecting.",
+      "windows_not_installed": "No Windows X11 server found. Install the VcXsrv runtime plugin, or install VcXsrv / Xming locally.",
+      "windows_install_plugin": "Install VcXsrv plugin"
     },
     "fido": {
       "touch_title": "Security key",

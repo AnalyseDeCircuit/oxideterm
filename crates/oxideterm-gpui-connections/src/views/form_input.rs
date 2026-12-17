@@ -43,6 +43,7 @@ pub(super) enum FormAction {
     },
     OpenMoshPlugin,
     OpenEtPlugin,
+    OpenX11Plugin,
     OpenRemoteDesktopPlugin(oxideterm_remote_desktop::RemoteDesktopProtocol),
     #[cfg(not(target_family = "wasm"))]
     ConnectNextHop {

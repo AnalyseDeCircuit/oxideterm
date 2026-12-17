@@ -61,7 +61,7 @@ impl Server {
         matches!(self.child.try_wait(), Ok(None))
     }
 
-    pub async fn start(executable: &Path) -> X11Result<Self> {
+    pub async fn start(executable: &Path, kind: WindowsX11ServerKind) -> X11Result<Self> {
         // Windows may allocate consecutive ephemeral ports below the X11
         // base. Reserve a valid display directly, leaving :0 for external servers.
         let (listener, number) = (0..8)
@@ -96,22 +96,21 @@ impl Server {
         std::fs::write(&path, &*record).map_err(unavailable)?;
         drop(record);
         drop(listener);
-        let mut child = Command::new(executable)
+        let mut command = Command::new(executable);
+        command
             .current_dir(directory.path())
             .env("HOME", directory.path())
             .env("XAUTHORITY", &path)
             .env_remove("DISPLAY")
             .arg(format!(":{number}"))
-            .args([
-                "-multiwindow",
-                "-noreset",
-                "-noclipboard",
-                "-listen",
-                "tcp",
-                "-nolisten",
-                "inet6",
-                "-auth",
-            ])
+            .args(["-multiwindow", "-noreset", "-noclipboard"]);
+        // VcXsrv needs explicit `-listen tcp`; Xming 6.9 listens on TCP by default
+        // and rejects the newer `-listen` option.
+        if kind == WindowsX11ServerKind::VcXsrv {
+            command.args(["-listen", "tcp"]);
+        }
+        let mut child = command
+            .args(["-nolisten", "inet6", "-auth"])
             .arg(&path)
             .arg("-logfile")
             .arg(directory.path().join("server.log"))

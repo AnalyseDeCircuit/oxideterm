@@ -9,7 +9,6 @@
       "server_rejected": "Der SSH-Server hat die X11-Weiterleitung abgelehnt. Prüfen Sie die Weiterleitungsrichtlinie und die xauth-Installation auf dem Server.",
       "request_timed_out": "Der SSH-Server hat nicht rechtzeitig auf die X11-Weiterleitungsanfrage geantwortet.",
       "channel_unavailable": "Der SSH-Kanal konnte die X11-Weiterleitung nicht aushandeln.",
-      "windows_requirement": "Windows benötigt einen laufenden lokalen X-Server. Setzen Sie DISPLAY vor dem Start von OxideTerm auf dessen Adresse. Der SSH-Server weist den entfernten DISPLAY-Wert separat zu.",
       "local_server_not_installed": "Es wurde kein lokaler X11-Server gefunden. Installiere XQuartz unter macOS und melde dich bei Bedarf ab und wieder an, bevor du X11-Weiterleitung nutzt.",
       "macos_checking": "XQuartz-Verfügbarkeit wird geprüft…",
       "macos_ready": "XQuartz erkannt",
@@ -18,7 +17,15 @@
       "macos_download_xquartz": "XQuartz herunterladen",
       "macos_copy_brew_command": "brew install --cask xquartz kopieren",
       "macos_copied": "Kopiert",
-      "macos_recheck": "Erneut prüfen"
+      "macos_recheck": "Erneut prüfen",
+      "windows_checking": "Windows-X11-Laufzeit wird geprüft…",
+      "windows_ready_plugin": "VcXsrv-Laufzeit-Plugin ist bereit.",
+      "windows_ready_display": "Lokaler X-Server aus DISPLAY wird verwendet.",
+      "windows_ready_local_server": "Lokaler X-Server auf :0 erkannt.",
+      "windows_ready_system_vcxsrv": "Systemweites VcXsrv erkannt und wird beim Verbinden automatisch gestartet.",
+      "windows_ready_system_xming": "Systemweites Xming erkannt und wird beim Verbinden automatisch gestartet.",
+      "windows_not_installed": "Kein Windows-X11-Server gefunden. Installiere das VcXsrv-Laufzeit-Plugin oder VcXsrv / Xming lokal.",
+      "windows_install_plugin": "VcXsrv-Plugin installieren"
     },
     "fido": {
       "touch_title": "Sicherheitsschlüssel",

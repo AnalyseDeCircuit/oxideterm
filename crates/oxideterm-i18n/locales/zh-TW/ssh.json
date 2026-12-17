@@ -9,7 +9,6 @@
       "server_rejected": "SSH 伺服器拒絕了 X11 轉送。請檢查伺服器轉送原則及是否已安裝 xauth。",
       "request_timed_out": "SSH 伺服器未在期限內回應 X11 轉送請求。",
       "channel_unavailable": "SSH 通道未能完成 X11 轉送協商。",
-      "windows_requirement": "Windows 需要執行本機 X 伺服器。請先將 DISPLAY 設為其位址，再啟動 OxideTerm。遠端 DISPLAY 由 SSH 伺服器另外分配。",
       "local_server_not_installed": "未偵測到本機 X11 伺服器。請先在 macOS 上安裝 XQuartz，並在需要時登出重新登入後再使用 X11 轉送。",
       "macos_checking": "正在偵測 XQuartz 狀態…",
       "macos_ready": "已偵測到 XQuartz",
@@ -18,7 +17,15 @@
       "macos_download_xquartz": "下載 XQuartz",
       "macos_copy_brew_command": "複製 brew install --cask xquartz",
       "macos_copied": "已複製",
-      "macos_recheck": "重新偵測"
+      "macos_recheck": "重新偵測",
+      "windows_checking": "正在偵測 Windows X11 執行環境…",
+      "windows_ready_plugin": "VcXsrv 執行環境外掛已就緒。",
+      "windows_ready_display": "將使用環境變數 DISPLAY 指定的本機 X 伺服器。",
+      "windows_ready_local_server": "偵測到本機 :0 上已執行的 X 伺服器。",
+      "windows_ready_system_vcxsrv": "已偵測到系統安裝的 VcXsrv，連線時將自動啟動。",
+      "windows_ready_system_xming": "已偵測到系統安裝的 Xming，連線時將自動啟動。",
+      "windows_not_installed": "未偵測到 Windows X11 伺服器。請安裝 VcXsrv 執行環境外掛，或在本機安裝 VcXsrv / Xming。",
+      "windows_install_plugin": "安裝 VcXsrv 外掛"
     },
     "fido": {
       "touch_title": "安全金鑰",

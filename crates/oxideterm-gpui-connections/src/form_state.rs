@@ -1078,6 +1078,8 @@ pub struct NewConnectionForm {
     pub macos_xquartz_status: Option<form_model::MacOsXQuartzStatus>,
     pub macos_xquartz_check_pending: bool,
     pub macos_xquartz_brew_copied: bool,
+    pub windows_x11_status: Option<form_model::WindowsX11Status>,
+    pub windows_x11_check_pending: bool,
     pub terminal: ConnectionTerminalOptions,
     pub agent_available: Option<bool>,
     pub save_connection: bool,
@@ -1636,6 +1638,7 @@ impl fmt::Debug for NewConnectionForm {
             .field("ssh_channel_strategy", &self.ssh_channel_strategy)
             .field("x11_forwarding", &self.x11_forwarding)
             .field("macos_xquartz_status", &self.macos_xquartz_status)
+            .field("windows_x11_status", &self.windows_x11_status)
             .field("terminal", &self.terminal)
             .field("agent_available", &self.agent_available)
             .field("save_connection", &self.save_connection)
@@ -1795,6 +1798,8 @@ impl Default for NewConnectionForm {
             macos_xquartz_status: None,
             macos_xquartz_check_pending: false,
             macos_xquartz_brew_copied: false,
+            windows_x11_status: None,
+            windows_x11_check_pending: false,
             terminal: ConnectionTerminalOptions::default(),
             agent_available: None,
             save_connection: false,

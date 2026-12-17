@@ -20,14 +20,25 @@ use crate::{
     X11AuthorityMatchContext, X11Display, X11ForwardConfig, X11ForwardPolicy, X11ForwardingError,
     X11LocalAuthorityResolver, X11LocalEndpoint, X11PreparedForwarding, X11Result,
     parse_xauthority_file, select_xauthority_entry,
+    windows_runtime::{
+        WindowsSystemX11Server, WindowsX11ServerKind, discover_windows_system_x11_server,
+    },
 };
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+const LOCAL_ZERO_PROBE_TIMEOUT: Duration = Duration::from_millis(150);
 
-/// The workspace owns the approved executable. SSH consumers share one lazy
-/// server, independent of the lifetime of any particular tab or connection.
+/// The workspace owns the approved plugin executable, and falls back to a
+/// discovered system VcXsrv/Xming server when no plugin or external X server is active.
+/// SSH consumers share one lazy server, independent of any particular tab or connection.
 #[derive(Clone, Default)]
-pub struct WindowsX11Runtime(Arc<Mutex<Option<Arc<Provider>>>>);
+pub struct WindowsX11Runtime(Arc<Mutex<RuntimeInner>>);
+
+#[derive(Default)]
+struct RuntimeInner {
+    managed: Option<Arc<Provider>>,
+    system: Option<Arc<Provider>>,
+}
 
 impl std::fmt::Debug for WindowsX11Runtime {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -36,6 +47,7 @@ impl std::fmt::Debug for WindowsX11Runtime {
 }
 
 struct Provider {
+    kind: WindowsX11ServerKind,
     executable: PathBuf,
     retired: AtomicBool,
     server: tokio::sync::Mutex<Option<server::Server>>,
@@ -46,21 +58,46 @@ impl WindowsX11Runtime {
     /// before touching executable files, without blocking the UI thread.
     pub fn configure(&self, executable: Option<PathBuf>) -> Option<std::thread::JoinHandle<()>> {
         let mut current = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if current.as_ref().map(|p| &p.executable) == executable.as_ref() {
+        let managed_changed =
+            current.managed.as_ref().map(|p| &p.executable) != executable.as_ref();
+        let previous_managed = if managed_changed {
+            let previous = current.managed.take();
+            current.managed = executable.map(|executable| {
+                Arc::new(Provider {
+                    kind: WindowsX11ServerKind::VcXsrv,
+                    executable,
+                    retired: AtomicBool::new(false),
+                    server: Default::default(),
+                })
+            });
+            previous
+        } else {
+            None
+        };
+        // Retire any auto-started system server when a managed plugin takes over
+        // or when the workspace tears down X11 runtimes via `configure(None)`.
+        let previous_system = if managed_changed || current.managed.is_none() {
+            current.system.take()
+        } else {
+            None
+        };
+        drop(current);
+        if previous_managed.is_none() && previous_system.is_none() {
             return None;
         }
-        let previous = current.take();
-        *current = executable.map(|executable| {
-            Arc::new(Provider {
-                executable,
-                retired: AtomicBool::new(false),
-                server: Default::default(),
-            })
-        });
-        let previous = previous?;
-        previous.retired.store(true, Ordering::Release);
+        if let Some(provider) = &previous_managed {
+            provider.retired.store(true, Ordering::Release);
+        }
+        if let Some(provider) = &previous_system {
+            provider.retired.store(true, Ordering::Release);
+        }
         Some(std::thread::spawn(move || {
-            previous.server.blocking_lock().take();
+            if let Some(provider) = previous_managed {
+                provider.server.blocking_lock().take();
+            }
+            if let Some(provider) = previous_system {
+                provider.server.blocking_lock().take();
+            }
         }))
     }
 
@@ -68,39 +105,98 @@ impl WindowsX11Runtime {
         if explicit_display().is_some() {
             return prepare_external(policy).await;
         }
-        let provider = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let Some(provider) = provider else {
+        let managed = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .managed
+            .clone();
+        if let Some(provider) = managed {
+            return prepare_managed_provider(provider, policy).await;
+        }
+        if local_display_zero_is_listening().await {
             return prepare_external(policy).await;
-        };
-        let mut server = provider.server.lock().await;
-        if provider.retired.load(Ordering::Acquire) {
-            return Err(X11ForwardingError::LocalServerNotInstalled);
         }
-        if server.as_mut().is_none_or(|s| !s.running()) {
-            *server = None;
-            let candidate = server::Server::start(&provider.executable).await?;
-            // Do not cache a process that bound the port but failed its first
-            // authenticated handshake. Cancellation also drops the candidate.
-            let prepared = prepare_local(
-                candidate.display.clone(),
-                Some(candidate.cookie.clone()),
-                policy,
-            )
-            .await?;
-            if provider.retired.load(Ordering::Acquire) {
-                return Err(X11ForwardingError::LocalServerNotInstalled);
-            }
-            *server = Some(candidate);
-            return Ok(prepared);
+        if let Some(provider) = self.resolve_system_provider().await {
+            return prepare_managed_provider(provider, policy).await;
         }
-        let server = server.as_ref().expect("running X server");
-        let prepared =
-            prepare_local(server.display.clone(), Some(server.cookie.clone()), policy).await?;
-        if provider.retired.load(Ordering::Acquire) {
-            return Err(X11ForwardingError::LocalServerNotInstalled);
-        }
-        Ok(prepared)
+        Err(X11ForwardingError::LocalServerNotInstalled)
     }
+
+    async fn resolve_system_provider(&self) -> Option<Arc<Provider>> {
+        let discovered: WindowsSystemX11Server =
+            tokio::task::spawn_blocking(discover_windows_system_x11_server)
+                .await
+                .ok()
+                .flatten()?;
+        let mut current = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = current.system.as_ref()
+            && existing.kind == discovered.kind
+            && existing.executable == discovered.executable
+            && !existing.retired.load(Ordering::Acquire)
+        {
+            return Some(existing.clone());
+        }
+        let previous = current.system.take();
+        let next = Arc::new(Provider {
+            kind: discovered.kind,
+            executable: discovered.executable,
+            retired: AtomicBool::new(false),
+            server: Default::default(),
+        });
+        current.system = Some(next.clone());
+        drop(current);
+        if let Some(previous) = previous {
+            previous.retired.store(true, Ordering::Release);
+            std::thread::spawn(move || {
+                previous.server.blocking_lock().take();
+            });
+        }
+        Some(next)
+    }
+}
+
+async fn prepare_managed_provider(
+    provider: Arc<Provider>,
+    policy: X11ForwardPolicy,
+) -> X11Result<X11PreparedForwarding> {
+    let mut server = provider.server.lock().await;
+    if provider.retired.load(Ordering::Acquire) {
+        return Err(X11ForwardingError::LocalServerNotInstalled);
+    }
+    if server.as_mut().is_none_or(|s| !s.running()) {
+        *server = None;
+        let candidate = server::Server::start(&provider.executable, provider.kind).await?;
+        // Do not cache a process that bound the port but failed its first
+        // authenticated handshake. Cancellation also drops the candidate.
+        let prepared = prepare_local(
+            candidate.display.clone(),
+            Some(candidate.cookie.clone()),
+            policy,
+        )
+        .await?;
+        if provider.retired.load(Ordering::Acquire) {
+            return Err(X11ForwardingError::LocalServerNotInstalled);
+        }
+        *server = Some(candidate);
+        return Ok(prepared);
+    }
+    let server = server.as_ref().expect("running X server");
+    let prepared =
+        prepare_local(server.display.clone(), Some(server.cookie.clone()), policy).await?;
+    if provider.retired.load(Ordering::Acquire) {
+        return Err(X11ForwardingError::LocalServerNotInstalled);
+    }
+    Ok(prepared)
+}
+
+async fn local_display_zero_is_listening() -> bool {
+    timeout(
+        LOCAL_ZERO_PROBE_TIMEOUT,
+        TcpStream::connect(("127.0.0.1", X11Display::TCP_PORT_BASE)),
+    )
+    .await
+    .is_ok_and(|result| result.is_ok())
 }
 
 fn explicit_display() -> Option<String> {

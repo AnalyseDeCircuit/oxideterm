@@ -28,8 +28,8 @@ pub use oxideterm_connections::{
 };
 #[cfg(not(target_family = "wasm"))]
 pub use oxideterm_ssh::{
-    MacOsXQuartzState, MacOsXQuartzStatus, NodeId, SshAlgorithmCategory, XQUARTZ_DOWNLOAD_URL,
-    XQUARTZ_HOMEBREW_COMMAND,
+    MacOsXQuartzState, MacOsXQuartzStatus, NodeId, SshAlgorithmCategory, WindowsX11RuntimeSource,
+    WindowsX11State, WindowsX11Status, XQUARTZ_DOWNLOAD_URL, XQUARTZ_HOMEBREW_COMMAND,
 };
 #[cfg(target_family = "wasm")]
 pub const XQUARTZ_DOWNLOAD_URL: &str = "https://www.xquartz.org/";
@@ -47,6 +47,29 @@ pub enum MacOsXQuartzState {
 pub struct MacOsXQuartzStatus {
     pub state: MacOsXQuartzState,
     pub homebrew_available: bool,
+}
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WindowsX11RuntimeSource {
+    ExternalDisplay,
+    ManagedPlugin,
+    ExternalLocalZero,
+    SystemVcXsrv,
+    SystemXming,
+}
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WindowsX11State {
+    NotInstalled,
+    PluginNeedsAttention,
+    Ready(WindowsX11RuntimeSource),
+}
+#[cfg(target_family = "wasm")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WindowsX11Status {
+    pub state: WindowsX11State,
+    pub plugin_installed: bool,
+    pub plugin_approved: bool,
 }
 #[cfg(not(target_family = "wasm"))]
 pub use oxideterm_terminal::{SerialFlowControl, SerialParity, SerialPortInfo, ShellInfo};

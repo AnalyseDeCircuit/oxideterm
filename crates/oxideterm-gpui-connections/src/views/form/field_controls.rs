@@ -851,6 +851,179 @@ impl ConnectionFormView {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    pub(super) fn render_windows_x11_status(
+        &self,
+        status: Option<crate::form_model::WindowsX11Status>,
+        check_pending: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::form_model::{WindowsX11RuntimeSource, WindowsX11State};
+
+        let Some(status) = status else {
+            let color = self.tokens.ui.text_muted;
+            return div()
+                .pb(px(8.0))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(self.tokens.metrics.ui_text_xs))
+                .child(div().size(px(8.0)).rounded_full().bg(rgb(color)))
+                .child(
+                    div()
+                        .text_color(rgb(color))
+                        .child(self.i18n.t("ssh.x11.windows_checking")),
+                )
+                .into_any_element();
+        };
+
+        match status.state {
+            WindowsX11State::Ready(source) => {
+                let (dot_color, text_color, message_key) = match source {
+                    WindowsX11RuntimeSource::ManagedPlugin => (
+                        self.tokens.ui.success,
+                        self.tokens.ui.success,
+                        "ssh.x11.windows_ready_plugin",
+                    ),
+                    WindowsX11RuntimeSource::ExternalDisplay => (
+                        self.tokens.ui.success,
+                        self.tokens.ui.success,
+                        "ssh.x11.windows_ready_display",
+                    ),
+                    WindowsX11RuntimeSource::ExternalLocalZero => (
+                        self.tokens.ui.success,
+                        self.tokens.ui.success,
+                        "ssh.x11.windows_ready_local_server",
+                    ),
+                    WindowsX11RuntimeSource::SystemVcXsrv => (
+                        self.tokens.ui.accent,
+                        self.tokens.ui.text_muted,
+                        "ssh.x11.windows_ready_system_vcxsrv",
+                    ),
+                    WindowsX11RuntimeSource::SystemXming => (
+                        self.tokens.ui.accent,
+                        self.tokens.ui.text_muted,
+                        "ssh.x11.windows_ready_system_xming",
+                    ),
+                };
+                div()
+                    .pb(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .child(div().size(px(8.0)).rounded_full().bg(rgb(dot_color)))
+                    .child(
+                        div()
+                            .text_color(rgb(text_color))
+                            .child(self.i18n.t(message_key)),
+                    )
+                    .into_any_element()
+            }
+            WindowsX11State::PluginNeedsAttention | WindowsX11State::NotInstalled => {
+                let warning = self.tokens.ui.warning;
+                let chip_options = ActionChipOptions::new()
+                    .height(22.0)
+                    .padding_x(8.0)
+                    .font_size(self.tokens.metrics.ui_text_xs)
+                    .radius(ButtonRadius::Sm)
+                    .icon_gap(4.0)
+                    .idle_text_tone(ActionChipTextTone::Primary)
+                    .hover_border_accent(true);
+                let chip_icon_color = action_chip_foreground(&self.tokens, chip_options);
+                let recheck_options = chip_options.disabled(check_pending);
+                let recheck_icon_color = action_chip_foreground(&self.tokens, recheck_options);
+
+                let (message, plugin_action_label) = if status.state
+                    == WindowsX11State::PluginNeedsAttention
+                {
+                    (
+                        self.plugin_requirement_message("com.oxideterm.x11.vcxsrv", "VcXsrv", cx),
+                        self.i18n.t("remote_desktop.manage_plugin"),
+                    )
+                } else {
+                    (
+                        self.i18n.t("ssh.x11.windows_not_installed"),
+                        self.i18n.t("ssh.x11.windows_install_plugin"),
+                    )
+                };
+
+                let plugin_chip = action_chip(
+                    &self.tokens,
+                    plugin_action_label,
+                    Some(Self::render_lucide_icon(
+                        LucideIcon::Puzzle,
+                        11.0,
+                        chip_icon_color,
+                    )),
+                    chip_options,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, window, cx| {
+                        this.close_new_connection_form(window, cx);
+                        this.request(FormAction::OpenX11Plugin, Some(window), cx);
+                        cx.stop_propagation();
+                    }),
+                );
+
+                let recheck_chip = action_chip(
+                    &self.tokens,
+                    self.i18n.t("ssh.x11.macos_recheck"),
+                    Some(Self::render_lucide_icon(
+                        LucideIcon::RefreshCw,
+                        11.0,
+                        recheck_icon_color,
+                    )),
+                    recheck_options,
+                )
+                .when(!check_pending, |chip| {
+                    chip.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event, _window, cx| {
+                            this.ensure_windows_x11_status(true, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                });
+
+                div()
+                    .pb(px(8.0))
+                    .child(
+                        div()
+                            .rounded(px(self.tokens.radii.sm))
+                            .border_1()
+                            .border_color(rgba((warning << 8) | 0x4d))
+                            .bg(rgba((warning << 8) | 0x12))
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                    .child(div().size(px(8.0)).rounded_full().bg(rgb(warning)))
+                                    .child(div().text_color(rgb(warning)).child(message)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(plugin_chip)
+                                    .child(recheck_chip),
+                            ),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
     pub(super) fn render_prompt_feedback_box(&self, message: String, success: bool) -> AnyElement {
         let feedback_color = if success {
             self.tokens.ui.success
@@ -8885,6 +9058,8 @@ impl ConnectionFormView {
             macos_xquartz_status,
             macos_xquartz_check_pending,
             macos_xquartz_brew_copied,
+            windows_x11_status,
+            windows_x11_check_pending,
             ssh_channel_strategy,
             dedicated_new_terminal_connection,
             gssapi_enabled,
@@ -8902,6 +9077,8 @@ impl ConnectionFormView {
                 form.macos_xquartz_status,
                 form.macos_xquartz_check_pending,
                 form.macos_xquartz_brew_copied,
+                form.windows_x11_status,
+                form.windows_x11_check_pending,
                 form.ssh_channel_strategy,
                 form.dedicated_new_terminal_connection,
                 form.gssapi_enabled,
@@ -8931,6 +9108,23 @@ impl ConnectionFormView {
             && !macos_xquartz_check_pending
         {
             self.ensure_macos_xquartz_status(false, cx);
+        }
+        if cfg!(target_os = "windows")
+            && x11_forwarding.enabled
+            && !ssh_channel_strategy.requires_dedicated_consumers()
+            && !windows_x11_check_pending
+        {
+            let plugin_installed = self
+                .environment
+                .installed_plugins
+                .contains("com.oxideterm.x11.vcxsrv");
+            let plugin_approved = self.environment.x11_vcxsrv_available;
+            if windows_x11_status.is_none_or(|status| {
+                status.plugin_installed != plugin_installed
+                    || status.plugin_approved != plugin_approved
+            }) {
+                self.ensure_windows_x11_status(false, cx);
+            }
         }
         let theme = self.tokens.ui;
         let x11_mode_label = match x11_forwarding.mode {
@@ -9247,10 +9441,20 @@ impl ConnectionFormView {
                 cx,
             ))
             .when(
-                cfg!(target_os = "windows") && x11_forwarding.enabled,
+                cfg!(target_os = "windows")
+                    && x11_forwarding.enabled
+                    && !ssh_channel_strategy.requires_dedicated_consumers(),
                 |content| {
-                    content.child(div().pb(px(8.0)).child(
-                        self.render_connection_hint(self.i18n.t("ssh.x11.windows_requirement")),
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let _ = (windows_x11_status, windows_x11_check_pending);
+                        content
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    content.child(self.render_windows_x11_status(
+                        windows_x11_status,
+                        windows_x11_check_pending,
+                        cx,
                     ))
                 },
             )

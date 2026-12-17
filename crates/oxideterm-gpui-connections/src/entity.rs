@@ -633,6 +633,57 @@ impl ConnectionFlowEntity {
         .detach();
     }
 
+    pub(crate) fn ensure_windows_x11_status(
+        &mut self,
+        runtime: tokio::runtime::Handle,
+        plugin_installed: bool,
+        plugin_approved: bool,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !cfg!(target_os = "windows") {
+            return;
+        }
+        let Some(form) = self.form.form.as_mut() else {
+            return;
+        };
+        if !form.x11_forwarding.enabled || form.windows_x11_check_pending {
+            return;
+        }
+        let plugin_state_changed = form.windows_x11_status.is_some_and(|status| {
+            status.plugin_installed != plugin_installed || status.plugin_approved != plugin_approved
+        });
+        if !force && !plugin_state_changed && form.windows_x11_status.is_some() {
+            return;
+        }
+        if force || plugin_state_changed {
+            form.windows_x11_status = None;
+            cx.notify();
+        }
+        form.windows_x11_check_pending = true;
+        let instance_id = form.ble.instance_id;
+        cx.spawn(async move |flow, cx| {
+            let status = runtime
+                .spawn_blocking(move || {
+                    oxideterm_ssh::probe_windows_x11_status(plugin_installed, plugin_approved)
+                })
+                .await
+                .ok();
+            let _ = flow.update(cx, |flow, cx| {
+                if let Some(form) = flow.form.form.as_mut()
+                    && form.ble.instance_id == instance_id
+                {
+                    form.windows_x11_check_pending = false;
+                    if let Some(status) = status {
+                        form.windows_x11_status = Some(status);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn form_input_value(&self, field: NewConnectionField) -> Option<&str> {
         crate::input::field_value(self.form.form.as_ref()?, field)
     }

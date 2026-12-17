@@ -27,6 +27,7 @@ mod runtime_strategy;
 mod setup_buffer;
 #[cfg(windows)]
 mod windows;
+mod windows_runtime;
 mod xauth;
 mod xauthority;
 
@@ -65,6 +66,10 @@ pub use setup_buffer::{
 };
 #[cfg(windows)]
 pub use windows::WindowsX11Runtime;
+pub use windows_runtime::{
+    WindowsSystemX11Server, WindowsX11RuntimeSource, WindowsX11ServerKind, WindowsX11State,
+    WindowsX11Status, probe_windows_x11_status,
+};
 pub use xauth::{
     X11AuthCommand, X11AuthEntry, X11AuthorityFile, parse_xauth_list, parse_xauth_nlist,
     select_xauth_entry,

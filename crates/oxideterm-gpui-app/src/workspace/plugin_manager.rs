@@ -1687,6 +1687,14 @@ impl WorkspaceApp {
         self.open_required_plugin("com.oxideterm.terminal.et", window, cx);
     }
 
+    pub(in crate::workspace) fn open_x11_plugin(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_required_plugin(plugin_host::NativePluginRegistry::VCXSRV_ID, window, cx);
+    }
+
     pub(in crate::workspace) fn open_acp_plugin_manager(
         &mut self,
         add_custom: bool,

@@ -9,7 +9,6 @@
       "server_rejected": "SSH 서버가 X11 전달을 거부했습니다. 서버의 전달 정책과 xauth 설치 여부를 확인하세요.",
       "request_timed_out": "SSH 서버가 X11 전달 요청에 제시간에 응답하지 않았습니다.",
       "channel_unavailable": "SSH 채널에서 X11 전달 협상을 완료하지 못했습니다.",
-      "windows_requirement": "Windows에는 실행 중인 로컬 X 서버가 필요합니다. DISPLAY를 해당 주소로 설정한 후 OxideTerm을 시작하세요. 원격 DISPLAY는 SSH 서버가 별도로 할당합니다.",
       "local_server_not_installed": "로컬 X11 서버를 찾을 수 없습니다. macOS에 XQuartz를 설치하고 필요 시 로그아웃 후 다시 로그인한 다음 X11 포워딩을 사용하세요.",
       "macos_checking": "XQuartz 상태 확인 중…",
       "macos_ready": "XQuartz 감지됨",
@@ -18,7 +17,15 @@
       "macos_download_xquartz": "XQuartz 다운로드",
       "macos_copy_brew_command": "brew install --cask xquartz 복사",
       "macos_copied": "복사됨",
-      "macos_recheck": "다시 확인"
+      "macos_recheck": "다시 확인",
+      "windows_checking": "Windows X11 런타임 확인 중…",
+      "windows_ready_plugin": "VcXsrv 런타임 플러그인이 준비되었습니다.",
+      "windows_ready_display": "DISPLAY 환경 변수의 로컬 X 서버를 사용합니다.",
+      "windows_ready_local_server": "로컬 :0에서 실행 중인 X 서버를 감지했습니다.",
+      "windows_ready_system_vcxsrv": "시스템에 설치된 VcXsrv를 감지했으며 연결 시 자동으로 시작됩니다.",
+      "windows_ready_system_xming": "시스템에 설치된 Xming을 감지했으며 연결 시 자동으로 시작됩니다.",
+      "windows_not_installed": "Windows X11 서버를 찾을 수 없습니다. VcXsrv 런타임 플러그인을 설치하거나 로컬에 VcXsrv / Xming을 설치하세요.",
+      "windows_install_plugin": "VcXsrv 플러그인 설치"
     },
     "fido": {
       "touch_title": "보안 키",

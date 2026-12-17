@@ -9,7 +9,6 @@
       "server_rejected": "Il server SSH ha rifiutato l’inoltro X11. Controlla i criteri di inoltro e l’installazione di xauth sul server.",
       "request_timed_out": "Il server SSH non ha risposto in tempo alla richiesta di inoltro X11.",
       "channel_unavailable": "Il canale SSH non ha completato la negoziazione dell’inoltro X11.",
-      "windows_requirement": "Windows richiede un server X locale in esecuzione. Imposta DISPLAY sul suo indirizzo prima di avviare OxideTerm. Il server SSH assegna separatamente il DISPLAY remoto.",
       "local_server_not_installed": "Nessun server X11 locale trovato. Installa XQuartz su macOS e, se necessario, effettua logout e nuovo accesso prima di usare l’inoltro X11.",
       "macos_checking": "Verifica disponibilità di XQuartz…",
       "macos_ready": "XQuartz rilevato",
@@ -18,7 +17,15 @@
       "macos_download_xquartz": "Scarica XQuartz",
       "macos_copy_brew_command": "Copia brew install --cask xquartz",
       "macos_copied": "Copiato",
-      "macos_recheck": "Ricontrolla"
+      "macos_recheck": "Ricontrolla",
+      "windows_checking": "Verifica della disponibilità del runtime X11 di Windows…",
+      "windows_ready_plugin": "Il plugin runtime VcXsrv è pronto.",
+      "windows_ready_display": "Uso del server X locale da DISPLAY.",
+      "windows_ready_local_server": "Server X locale rilevato su :0.",
+      "windows_ready_system_vcxsrv": "VcXsrv di sistema rilevato; verrà avviato automaticamente alla connessione.",
+      "windows_ready_system_xming": "Xming di sistema rilevato; verrà avviato automaticamente alla connessione.",
+      "windows_not_installed": "Nessun server X11 Windows trovato. Installa il plugin VcXsrv oppure installa VcXsrv / Xming localmente.",
+      "windows_install_plugin": "Installa plugin VcXsrv"
     },
     "fido": {
       "touch_title": "Chiave di sicurezza",

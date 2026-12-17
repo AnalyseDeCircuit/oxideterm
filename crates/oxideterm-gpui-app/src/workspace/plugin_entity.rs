@@ -474,6 +474,25 @@ impl PluginWorkspaceEntity {
         }
     }
 
+    pub(in crate::workspace) fn x11_vcxsrv_available(&self) -> bool {
+        #[cfg(windows)]
+        {
+            let id = plugin_host::NativePluginRegistry::VCXSRV_ID;
+            if self.compatibility_refresh_pending
+                || self.release_shutdown_started
+                || self.remote_desktop_install_pending.contains(id)
+                || self.remote_desktop_removals.contains(id)
+            {
+                return false;
+            }
+            self.registry.vcxsrv_executable().is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
     #[cfg(windows)]
     pub(in crate::workspace) fn bind_x11_runtime(
         &mut self,

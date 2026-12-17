@@ -1560,7 +1560,11 @@ fn x11_forwarding_notice(
             "ssh.x11.unavailable",
             match failure {
                 X11ForwardingFailure::LocalServerNotInstalled => {
-                    "ssh.x11.local_server_not_installed"
+                    if cfg!(target_os = "windows") {
+                        "ssh.x11.windows_not_installed"
+                    } else {
+                        "ssh.x11.local_server_not_installed"
+                    }
                 }
                 X11ForwardingFailure::LocalDisplayUnavailable => {
                     "ssh.x11.local_display_unavailable"
