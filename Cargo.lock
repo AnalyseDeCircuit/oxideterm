@@ -7396,7 +7396,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-cli"
-version = "2.5.4"
+version = "2.5.5"
 dependencies = [
  "chrono",
  "clap",
@@ -7755,7 +7755,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-app"
-version = "2.5.4"
+version = "2.5.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8381,7 +8381,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-web"
-version = "2.5.4"
+version = "2.5.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",

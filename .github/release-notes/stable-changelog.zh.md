@@ -11,7 +11,7 @@ OxideTerm 2.5.5 新增 Windows 原生 X11 转发与 VcXsrv 运行时插件、Lin
 
 #### 🖥️ Windows、Linux 与平台体验
 
-- **Windows 原生 X11 转发**：通过本机回环与 X11 SECURITY 协商支持 Windows 原生 X11 转发（无需本地 `xauth`），并提供可选的受管 VcXsrv 运行时插件（支持 x64 / ARM64），在多个 SSH 会话间共享复用。
+- **Windows 原生 X11 转发**：通过本机回环与 X11 SECURITY 协商支持 Windows 原生 X11 转发（无需本地 `xauth`），提供可选的受管 VcXsrv 运行时插件（支持 x64 / ARM64，多 SSH 会话共享），自动识别并拉起系统已安装的 VcXsrv / Xming，并在连接表单中实时展示 X11 运行时状态与插件安装引导。
 - **Linux 系统原生标题栏**：外观设置新增「使用系统标题栏」开关，支持在不重启应用的前提下热切换自定义标题栏与桌面环境原生窗口边框。（[#977](https://github.com/AnalyseDeCircuit/oxideterm/issues/977)）
 - **Linux DEB 桌面图标**：统一打包图标与桌面 ID，安装时刷新图标缓存，并在 `/usr/share/pixmaps` 补充主题回退链接，修复部分 Qt 与 Dock 启动器不显示图标的问题。（[#978](https://github.com/AnalyseDeCircuit/oxideterm/issues/978)）
 - **在文件管理器中打开 WSL 终端目录**：正确解析当前活跃的 WSL 发行版、将标准盘符挂载映射为 Windows 路径，并在面包屑与返回上级导航中保留 UNC 共享根目录。（[#980](https://github.com/AnalyseDeCircuit/oxideterm/issues/980)）
@@ -23,6 +23,7 @@ OxideTerm 2.5.5 新增 Windows 原生 X11 转发与 VcXsrv 运行时插件、Lin
 - **复制当前终端**：新增可自定义快捷键（`Cmd+Shift+N` / `Ctrl+Shift+N`）与标签页右键菜单「复制终端」，一键复制当前 SSH、本地或 WSL 终端并继承当前工作目录。（[#972](https://github.com/AnalyseDeCircuit/oxideterm/issues/972)）
 - **右键菜单流畅度与 Windows 剪贴板**：修复存在大选区或跨折叠命令选区时打开终端右键菜单导致主线程卡死的问题（渲染前先过滤 Free-Type 条件，不再每帧提取历史）；优化 Windows 剪贴板写入为单遍流式 UTF-16/CRLF 编码，减少大文本复制时的峰值内存拷贝。
 - **毛玻璃独立控制与背景流式加载**：将毛玻璃模糊强度与背景透明度解耦（强度为 0 时跳过模糊），并改为有界缓冲流式解码 PNG / JPEG 背景封面图。
+- **Kermit 设置与命令面板**：将 Kermit 传输选项从 SSH 右键菜单移至「设置 → 终端 → 传输」持久化保存（与 XMODEM 并列），并在命令面板中为当前 SSH 和串口终端提供手动 Kermit 上传与接收入口。
 - **密码框眼睛按钮居中**：修复新建/编辑连接表单与已保存密码框中的明文切换眼睛图标偏下的问题，在紧凑、舒适、宽松三种界面密度下均保持垂直居中。
 
 #### 🤖 AI 助手与 MCP

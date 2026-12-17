@@ -12,7 +12,7 @@ OxideTerm 2.5.5 brings native Windows X11 forwarding with a managed VcXsrv runti
 
 #### 🖥️ Windows, Linux & platform experience
 
-- **Native Windows X11 forwarding**: Added native X11 forwarding on Windows over loopback with X11 SECURITY negotiation (no local `xauth` required) and an optional managed VcXsrv runtime plugin shared across SSH sessions on x64 and ARM64.
+- **Native Windows X11 forwarding**: Added native X11 forwarding on Windows over loopback with X11 SECURITY negotiation (no local `xauth` required), an optional managed VcXsrv runtime plugin shared across SSH sessions on x64 and ARM64, automatic discovery and launch of system-installed VcXsrv / Xming, and live X11 runtime status with plugin setup actions in the connection form.
 - **Linux system titlebar**: Added a **Use system titlebar** option under Appearance on Linux with live switching between OxideTerm's custom titlebar and native desktop window decorations without restarting. ([#977](https://github.com/AnalyseDeCircuit/oxideterm/issues/977))
 - **Linux DEB launcher icons**: Aligned packaged icons with the desktop ID, refreshed the icon cache on install, and added a theme-aware `/usr/share/pixmaps` fallback for Qt and dock launchers. ([#978](https://github.com/AnalyseDeCircuit/oxideterm/issues/978))
 - **WSL terminal directories in File Manager**: Opening a WSL terminal directory in the file manager now resolves the active distribution, maps standard drive mounts to Windows paths, and preserves UNC share roots in breadcrumbs and parent navigation. ([#980](https://github.com/AnalyseDeCircuit/oxideterm/issues/980))
@@ -24,6 +24,7 @@ OxideTerm 2.5.5 brings native Windows X11 forwarding with a managed VcXsrv runti
 - **Duplicate active terminal**: Added a configurable shortcut (`Cmd+Shift+N` / `Ctrl+Shift+N`) and tab context menu action to duplicate the current SSH, Local, or WSL terminal while preserving its working directory. ([#972](https://github.com/AnalyseDeCircuit/oxideterm/issues/972))
 - **Context menu responsiveness & Windows clipboard**: Fixed a UI freeze when opening the terminal context menu with large or folded selections by checking Free-Type guards before extracting scrollback, and streamlined Windows clipboard UTF-16/CRLF encoding to avoid multiple full-buffer copies.
 - **Frosted glass controls & background loading**: Separated frosted glass blur strength from background opacity (skipping blur at zero strength) and streamed PNG and JPEG background posters with bounded memory buffers.
+- **Kermit settings & command palette**: Moved Kermit transfer options out of the SSH right-click menu into persistent **Settings → Terminal → Transfer** preferences alongside XMODEM, and added manual Kermit upload/receive actions to the Command Palette for active SSH and serial panes.
 - **Password visibility buttons**: Centered the password reveal eye icon across connection forms and saved-password fields across compact, comfortable, and spacious UI densities.
 
 #### 🤖 AI assistant & MCP
