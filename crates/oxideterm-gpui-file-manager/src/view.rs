@@ -313,6 +313,7 @@ pub struct FileManagerState {
     pub(super) error: Option<String>,
     pub(super) selected: HashSet<String>,
     pub(super) last_selected: Option<String>,
+    completion_selection: Option<String>,
     pub(super) sort_field: LocalSortField,
     pub(super) sort_direction: LocalSortDirection,
     pub focused_input: Option<FileManagerInput>,
@@ -327,6 +328,7 @@ pub struct FileManagerState {
     #[cfg(not(target_family = "wasm"))]
     folder_picker_task: Option<Task<()>>,
     listing_task: Option<Task<()>>,
+    locations_task: Option<Task<()>>,
     completion_task: Option<Task<()>>,
     preview_task: Option<Task<()>>,
     stream_task: Option<Task<()>>,
@@ -404,6 +406,7 @@ impl FileManagerState {
             error: None,
             selected: HashSet::new(),
             last_selected: None,
+            completion_selection: None,
             sort_field: LocalSortField::Name,
             sort_direction: LocalSortDirection::Asc,
             focused_input: None,
@@ -418,6 +421,7 @@ impl FileManagerState {
             #[cfg(not(target_family = "wasm"))]
             folder_picker_task: None,
             listing_task: None,
+            locations_task: None,
             completion_task: None,
             preview_task: None,
             stream_task: None,
@@ -426,11 +430,8 @@ impl FileManagerState {
             clipboard: None,
             bookmarks: Vec::new(),
             bookmark_edits: Default::default(),
-            // Resolve system folders once so paint does not repeatedly query the filesystem.
-            sidebar_locations: fs.sidebar_locations(),
-            // Disk discovery performs synchronous system and filesystem queries.
-            // Cache it outside render and refresh only at explicit interaction boundaries.
-            drives: fs.drives(),
+            sidebar_locations: Vec::new(),
+            drives: Vec::new(),
             bookmarks_path,
             bookmarks_visible: true,
             bookmarks_surface_size: None,
@@ -733,30 +734,51 @@ impl FileManagerState {
         self.listing_task = None;
         self.loading = true;
         self.error = None;
-        self.listing_task = self
-            .fs
-            .list(&self.path)
-            .deliver(self, cx, move |state, result, cx| {
-                if let Some(finish) = finish {
-                    finish(result.is_ok());
-                }
-                match result {
-                    Ok(files) => {
-                        state.replace_files(files);
-                        state.prune_selection();
+        self.listing_task =
+            self.fs
+                .list(&self.path, cx)
+                .deliver(self, cx, move |state, result, cx| {
+                    if let Some(finish) = finish {
+                        finish(result.is_ok());
                     }
-                    Err(error) => {
-                        state.clear_files();
-                        state.error = Some(error);
+                    let selection = state.completion_selection.take();
+                    match result {
+                        Ok(files) => {
+                            state.replace_files(files);
+                            if let Some(name) = selection {
+                                state.selected.insert(name.clone());
+                                state.last_selected = Some(name);
+                            }
+                            state.prune_selection();
+                        }
+                        Err(error) => {
+                            state.clear_files();
+                            state.error = Some(error);
+                        }
                     }
-                }
-                state.loading = false;
-                cx.notify();
-            });
+                    state.loading = false;
+                    cx.notify();
+                });
     }
 
-    fn refresh_drives(&mut self) {
-        self.drives = self.fs.drives();
+    fn refresh_drives(&mut self, cx: &mut Context<Self>) {
+        if self.locations_task.is_some() {
+            return;
+        }
+        self.locations_task = self
+            .fs
+            .locations(cx)
+            .deliver(self, cx, |state, result, cx| {
+                state.locations_task = None;
+                match result {
+                    Ok((locations, drives)) => {
+                        state.sidebar_locations = locations;
+                        state.drives = drives;
+                    }
+                    Err(error) => cx.emit(FileManagerWorkspaceEvent::Error(error)),
+                }
+                cx.notify();
+            });
     }
 
     fn set_path(
@@ -777,6 +799,7 @@ impl FileManagerState {
         self.focused_input = None;
         self.selected.clear();
         self.last_selected = None;
+        self.completion_selection = None;
         self.clear_context_menu_immediately();
         self.list_scroll = UniformListScrollHandle::new();
         self.refresh(finish, cx);
@@ -1032,6 +1055,9 @@ impl FileManagerState {
             ..Self::initial(fs, bookmarks_path)
         };
         state.read_bookmarks(cx);
+        // The desktop requests locations on tab activation. Web hosts have no drive picker.
+        #[cfg(target_family = "wasm")]
+        state.refresh_drives(cx);
         state.schedule_operation_delivery(cx);
         state
     }
@@ -1213,6 +1239,35 @@ mod tests {
         });
 
         assert!(observed.load(Ordering::Acquire));
+    }
+
+    #[gpui::test]
+    fn desktop_listing_yields_and_keeps_the_completed_file_after_navigation(
+        cx: &mut TestAppContext,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let child = root.path().join("child");
+        std::fs::create_dir(&child).unwrap();
+        std::fs::write(child.join("report.txt"), b"report").unwrap();
+        let views = cx.update(|cx| test_views(&root.path().join("settings.json"), |_, _| {}, cx));
+        views.update(cx, |state, _| {
+            state.path_input = child.join("rep").to_string_lossy().into_owned();
+        });
+        views
+            .body
+            .update(cx, |view, cx| view.refresh_file_manager_path_completion(cx));
+        cx.run_until_parked();
+        views.body.update(cx, |view, cx| {
+            view.accept_file_manager_path_completion(0, cx);
+            assert!(view.file_manager.read(cx).loading);
+        });
+        cx.run_until_parked();
+        views.read_with(cx, |state, _| {
+            assert_eq!(
+                state.single_selected_file().unwrap().path,
+                child.join("report.txt").to_string_lossy()
+            );
+        });
     }
 
     #[gpui::test]

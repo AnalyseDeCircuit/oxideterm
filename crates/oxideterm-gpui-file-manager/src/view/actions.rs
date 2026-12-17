@@ -300,7 +300,7 @@ impl FileManagerView {
         let path = self.file_manager.read(cx).path.clone();
         let finish = (self.file_manager.read(cx).fs.browse_audit())(&path);
         self.file_manager.update(cx, |file_manager, cx| {
-            file_manager.refresh_drives();
+            file_manager.refresh_drives(cx);
             file_manager.refresh(Some(finish), cx);
             cx.notify();
         });
@@ -309,7 +309,7 @@ impl FileManagerView {
     pub(super) fn open_file_manager_drives_dialog(&mut self, cx: &mut Context<Self>) {
         // Refresh before presenting the picker so newly mounted volumes are visible.
         self.file_manager.update(cx, |file_manager, cx| {
-            file_manager.refresh_drives();
+            file_manager.refresh_drives(cx);
             file_manager.dialog = Some(FileManagerDialog::Drives);
             cx.notify();
         });
@@ -317,7 +317,7 @@ impl FileManagerView {
 
     pub fn refresh_file_manager_drives(&mut self, cx: &mut Context<Self>) {
         self.file_manager.update(cx, |file_manager, cx| {
-            file_manager.refresh_drives();
+            file_manager.refresh_drives(cx);
             cx.notify();
         });
     }
@@ -543,7 +543,7 @@ impl FileManagerView {
             return;
         };
         self.file_manager.update(cx, |state, cx| {
-            let listing = state.fs.list(&parent_path);
+            let listing = state.fs.list(&parent_path, cx);
             state.completion_task = listing.deliver(state, cx, move |state, entries, cx| {
                 let entries = entries
                     .unwrap_or_default()
@@ -648,7 +648,10 @@ impl FileManagerView {
             // File suggestions navigate to their parent and preserve the intended row selection.
             self.set_file_manager_path(parent_path, cx);
             self.file_manager.update(cx, |file_manager, cx| {
-                if file_manager
+                // A pending suggestion must not be actionable until its parent has loaded.
+                if file_manager.loading {
+                    file_manager.completion_selection = Some(candidate.name);
+                } else if file_manager
                     .files
                     .iter()
                     .any(|entry| entry.name == candidate.name)

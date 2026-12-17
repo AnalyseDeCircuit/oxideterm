@@ -375,10 +375,7 @@ impl SftpBrowserView {
                         // Local refresh only re-reads the visible directory and
                         // must not disturb the node-owned remote SFTP session.
                         this.sftp_view().update(cx, |sftp, cx| {
-                            let result = BrowseAudit::capture()
-                                .run(sftp.local_path.clone(), |path| sftp.local_host.list(&path));
-                            sftp.local_files = local_files_or_error(&sftp.local_path, result);
-                            cx.notify();
+                            sftp.reload_local_directory(Some(BrowseAudit::capture()), cx);
                         });
                     }
                     SftpPane::Remote => {

@@ -22,6 +22,9 @@ sysinfo.workspace = true
 walkdir = "2"
 zip.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 # FileOptions with zip's native time feature calls SystemTime::now on wasm.
 zip = { version = "2.0", default-features = false, features = ["deflate"] }

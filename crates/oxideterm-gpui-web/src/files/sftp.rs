@@ -118,7 +118,7 @@ impl Browser {
                 s.pair_primary_loading = false;
             } else {
                 s.activate_view(surface, remote_id.clone());
-                let _ = s.apply_local_path(left_path.into());
+                s.set_path(SftpPane::Local, left_path.into(), cx);
             }
             s.apply_remote_path(right_path.into());
             s.remote_loading = false;

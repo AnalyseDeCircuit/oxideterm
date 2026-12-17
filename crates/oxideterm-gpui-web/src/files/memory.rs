@@ -129,11 +129,11 @@ impl SftpLocalHost for MemoryFs {
     fn download_dir(&self) -> String {
         LOCAL.into()
     }
-    fn drives(&self) -> Vec<LocalDrive> {
-        vec![]
+    fn drives(&self, _: &App) -> FileIo<Result<Vec<LocalDrive>, String>> {
+        FileIo::Ready(Ok(Vec::new()))
     }
-    fn list(&self, p: &str) -> io::Result<Vec<SftpFileEntry>> {
-        self.sftp_list(p).map_err(io::Error::other)
+    fn list(&self, path: &str, _: &App) -> FileIo<Result<Vec<SftpFileEntry>, String>> {
+        FileIo::Ready(self.sftp_list(path))
     }
     fn mutate(&self, _: &str, op: SftpFileOperation) -> io::Result<()> {
         match op {
@@ -158,14 +158,14 @@ impl FileSystemBridge for MemoryFs {
     fn home(&self) -> String {
         LOCAL.into()
     }
-    fn sidebar_locations(&self) -> Vec<LocalSidebarLocation> {
-        vec![LocalSidebarLocation {
-            kind: LocalSidebarLocationKind::Home,
-            path: LOCAL.into(),
-        }]
-    }
-    fn drives(&self) -> Vec<LocalDrive> {
-        vec![]
+    fn locations(&self, _: &App) -> FileIo<Result<FileLocations, String>> {
+        FileIo::Ready(Ok((
+            vec![LocalSidebarLocation {
+                kind: LocalSidebarLocationKind::Home,
+                path: LOCAL.into(),
+            }],
+            Vec::new(),
+        )))
     }
     fn load_bookmarks(&self, _: &Path) -> FileIo<Result<Vec<LocalBookmark>, String>> {
         FileIo::Ready(Ok(bookmark_storage()
@@ -192,7 +192,7 @@ impl FileSystemBridge for MemoryFs {
                 })
         })())
     }
-    fn list(&self, p: &str) -> FileIo<Result<Vec<LocalFileEntry>, String>> {
+    fn list(&self, p: &str, _: &App) -> FileIo<Result<Vec<LocalFileEntry>, String>> {
         FileIo::Ready(self.files.borrow().list(p).map(|rows| {
             rows.into_iter()
                 .map(|(path, e)| LocalFileEntry {

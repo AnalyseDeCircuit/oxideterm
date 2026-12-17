@@ -88,14 +88,14 @@ impl FileSystemBridge for DeviceManager {
     fn home(&self) -> String {
         "/".into()
     }
-    fn sidebar_locations(&self) -> Vec<LocalSidebarLocation> {
-        vec![LocalSidebarLocation {
-            kind: LocalSidebarLocationKind::Home,
-            path: self.home(),
-        }]
-    }
-    fn drives(&self) -> Vec<LocalDrive> {
-        Vec::new()
+    fn locations(&self, _: &App) -> FileIo<Result<FileLocations, String>> {
+        FileIo::Ready(Ok((
+            vec![LocalSidebarLocation {
+                kind: LocalSidebarLocationKind::Home,
+                path: self.home(),
+            }],
+            Vec::new(),
+        )))
     }
     fn load_bookmarks(&self, _: &Path) -> FileIo<Result<Vec<LocalBookmark>, String>> {
         let root = self.root.clone();
@@ -118,7 +118,7 @@ impl FileSystemBridge for DeviceManager {
             .await
         }))
     }
-    fn list(&self, path: &str) -> FileIo<Result<Vec<LocalFileEntry>, String>> {
+    fn list(&self, path: &str, _: &App) -> FileIo<Result<Vec<LocalFileEntry>, String>> {
         let (root, path) = (self.root.clone(), path.to_owned());
         FileIo::Pending(Box::pin(async move { entries(&root, &path).await }))
     }

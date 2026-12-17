@@ -146,6 +146,82 @@ mod tests {
     }
 
     #[gpui::test]
+    fn local_listing_only_reaches_the_active_local_pane(cx: &mut TestAppContext) {
+        let view = cx.new(SftpWorkspaceEntity::new);
+        let remote = SftpRemoteId::Node(NodeId::new("server"));
+        let tab = SftpSurfaceId::Tab(TabId(7));
+        view.update(cx, |s, _| {
+            s.local_path_by_remote
+                .insert(remote.clone(), env!("CARGO_MANIFEST_DIR").into());
+            s.activate_view(SftpSurfaceId::Sidebar, remote.clone());
+        });
+        cx.run_until_parked();
+        view.update(cx, |s, _| {
+            assert!(
+                s.local_files.is_empty(),
+                "the sidebar only displays remote files"
+            );
+            s.activate_view(tab, remote.clone());
+            assert!(
+                s.local_files.is_empty(),
+                "activation must yield before directory I/O"
+            );
+        });
+        cx.run_until_parked();
+        view.update(cx, |s, cx| {
+            assert!(s.local_files.iter().any(|entry| entry.name == "Cargo.toml"));
+            s.reload_local_directory(None, cx);
+            s.set_primary_endpoint(
+                SftpRemoteId::Standalone("left".into()),
+                Some("/remote".into()),
+            );
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |s, _| {
+            assert_eq!(s.local_path, "/remote");
+            assert!(
+                s.local_files.is_empty(),
+                "a late local result replaced the remote pane"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn synchronized_local_navigation_waits_for_a_readable_directory(cx: &mut TestAppContext) {
+        let view = cx.new(SftpWorkspaceEntity::new);
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        view.update(cx, |s, cx| {
+            s.activate_view(
+                SftpSurfaceId::Tab(TabId(1)),
+                SftpRemoteId::Node(NodeId::new("node")),
+            );
+            s.apply_local_listing(root.to_string_lossy().into_owned(), Vec::new());
+            s.apply_remote_path("/srv".into());
+            s.sync_browsing = true;
+            s.set_path(
+                SftpPane::Local,
+                root.join("src").to_string_lossy().into_owned(),
+                cx,
+            );
+            assert_eq!(s.remote_path, "/srv");
+        });
+        cx.run_until_parked();
+        view.update(cx, |s, cx| {
+            assert_eq!(s.remote_path, "/srv/src");
+            s.set_path(
+                SftpPane::Local,
+                root.join("src/lib.rs").to_string_lossy().into_owned(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |s, _| {
+            assert!(!s.sync_browsing);
+            assert_eq!(s.remote_path, "/srv/src");
+        });
+    }
+
+    #[gpui::test]
     fn completing_a_primary_endpoint_file_selects_it_after_its_parent_loads(
         cx: &mut TestAppContext,
     ) {
@@ -372,14 +448,21 @@ impl SftpWorkspaceEntity {
                 if let Some(remote_id) = pair_primary {
                     remote_id
                 } else {
-                    let entries = self
-                        .local_host
-                        .list(&parent_path)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(sftp_path_completion_candidate)
-                        .collect();
-                    completion.apply_entries(generation, &parent_path, entries);
+                    let listing = self.local_host.list(&parent_path, cx);
+                    self.local_completion_task =
+                        listing.deliver(self, cx, move |state, result, cx| {
+                            let entries = result
+                                .unwrap_or_default()
+                                .into_iter()
+                                .map(sftp_path_completion_candidate)
+                                .collect();
+                            state.local_path_completion.apply_entries(
+                                generation,
+                                &parent_path,
+                                entries,
+                            );
+                            cx.notify();
+                        });
                     return None;
                 }
             }
@@ -428,7 +511,10 @@ impl SftpWorkspaceEntity {
         let load = self.set_path(pane, parent.clone(), cx);
         self.completion_selection
             .insert(pane, (parent, candidate.name));
-        if pane == SftpPane::Local && self.pair_primary_remote_id.is_none() {
+        if pane == SftpPane::Local
+            && self.pair_primary_remote_id.is_none()
+            && self.local_listing_task.is_none()
+        {
             self.select_completed_path(pane);
         }
         Some(load)
@@ -493,9 +579,16 @@ impl SftpWorkspaceEntity {
         self.set_input_focus(None, cx);
         let mirrored = self.mirrored_path(SftpPane::Local, &path);
         if matches!(
-            self.browse_local_directory(path, mirrored, audit),
+            self.browse_local_directory(path, mirrored, audit, cx),
             SftpPathLoad::Remote
-        ) && let (Some(surface_id), Some(remote_id)) =
+        ) {
+            self.load_mirrored_remote(cx);
+        }
+        cx.notify();
+    }
+
+    fn load_mirrored_remote(&mut self, cx: &mut Context<Self>) {
+        if let (Some(surface_id), Some(remote_id)) =
             (self.current_surface_id, self.current_remote_id.clone())
         {
             self.request_remote_load();
@@ -505,7 +598,6 @@ impl SftpWorkspaceEntity {
                 delivery: self.worker_sender(),
             });
         }
-        cx.notify();
     }
 
     fn browse_local_directory(
@@ -513,13 +605,43 @@ impl SftpWorkspaceEntity {
         path: String,
         mirrored: Option<String>,
         audit: BrowseAudit,
+        cx: &mut Context<Self>,
     ) -> SftpPathLoad {
         if let Some(remote_id) = self.current_remote_id.clone() {
             self.local_path_by_remote.insert(remote_id, path.clone());
         }
-        if audit.run(path, |path| self.apply_local_path(path)).is_err() {
-            self.sync_browsing = false;
-        } else if let Some(remote) = mirrored {
+        self.apply_local_listing(path.clone(), Vec::new());
+        let finish = audit.begin(&path);
+        let listing = self.local_host.list(&path, cx);
+        let previous_remote = self.remote_path.clone();
+        // In-memory hosts dispatch through the immediate return value. Desktop
+        // mirrors only after the corresponding local directory was readable.
+        let pending = matches!(
+            listing,
+            oxideterm_gpui_file_manager::filesystem::FileIo::Pending(_)
+        );
+        let deferred_remote = mirrored.clone();
+        self.local_listing_task = listing.deliver(self, cx, move |state, result, cx| {
+            finish(&result);
+            state.local_listing_task = None;
+            if result.is_err() {
+                state.sync_browsing = false;
+            } else if pending
+                && state.sync_browsing
+                && state.remote_path == previous_remote
+                && let Some(remote) = deferred_remote
+            {
+                state.set_remote_browse_path(remote);
+                state.load_mirrored_remote(cx);
+            }
+            state.local_files = local_files_or_error(&path, result);
+            state.select_completed_path(SftpPane::Local);
+            cx.notify();
+        });
+        if !pending
+            && self.sync_browsing
+            && let Some(remote) = mirrored
+        {
             self.set_remote_browse_path(remote);
             return SftpPathLoad::Remote;
         }
@@ -539,22 +661,34 @@ impl SftpWorkspaceEntity {
                 self.apply_pair_primary_path(path);
                 SftpPathLoad::PairPrimary
             }
-            SftpPane::Local => self.browse_local_directory(path, mirrored, BrowseAudit::capture()),
+            SftpPane::Local => {
+                self.browse_local_directory(path, mirrored, BrowseAudit::capture(), cx)
+            }
             SftpPane::Remote => {
                 self.set_remote_browse_path(path);
                 if let Some(local) = mirrored {
                     // Keep the last usable listing when the matching local directory is missing.
-                    let result = BrowseAudit::capture().run(local, |path| {
-                        let files = self.local_host.list(&path)?;
-                        if let Some(id) = &self.current_remote_id {
-                            self.local_path_by_remote.insert(id.clone(), path.clone());
-                        }
-                        self.apply_local_listing(path, files);
-                        Ok::<_, std::io::Error>(())
-                    });
-                    if result.is_err() {
-                        self.sync_browsing = false;
-                    }
+                    self.cancel_local_listing();
+                    let remote = self.remote_path.clone();
+                    let finish = BrowseAudit::capture().begin(&local);
+                    let listing = self.local_host.list(&local, cx);
+                    self.local_listing_task =
+                        listing.deliver(self, cx, move |state, result, cx| {
+                            finish(&result);
+                            state.local_listing_task = None;
+                            if !state.sync_browsing || state.remote_path != remote {
+                                return;
+                            }
+                            if let Ok(files) = result {
+                                if let Some(id) = &state.current_remote_id {
+                                    state.local_path_by_remote.insert(id.clone(), local.clone());
+                                }
+                                state.apply_local_listing(local, files);
+                            } else {
+                                state.sync_browsing = false;
+                            }
+                            cx.notify();
+                        });
                 }
                 SftpPathLoad::Remote
             }

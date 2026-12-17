@@ -74,9 +74,8 @@ impl SftpWorkspaceEntity {
     }
 
     pub fn activate_view(&mut self, surface_id: SftpSurfaceId, remote_id: SftpRemoteId) {
-        if self.current_surface_id != Some(surface_id)
-            || self.current_remote_id.as_ref() != Some(&remote_id)
-        {
+        let surface_changed = self.current_surface_id != Some(surface_id);
+        if surface_changed || self.current_remote_id.as_ref() != Some(&remote_id) {
             self.sync_browsing = false;
             self.bookmark_menu = None;
             self.folder_picker_task = None;
@@ -85,6 +84,9 @@ impl SftpWorkspaceEntity {
         self.pair_primary_loading = false;
         self.current_surface_id = Some(surface_id);
         if self.current_remote_id.as_ref() == Some(&remote_id) {
+            if surface_changed {
+                self.request_local_listing(surface_id);
+            }
             // Returning to a hidden view consumes any pending load directly;
             // no workspace heartbeat is involved.
             self.request_remote_load();
@@ -107,8 +109,9 @@ impl SftpWorkspaceEntity {
             .local_path_by_remote
             .get(&remote_id)
             .cloned()
-            .unwrap_or_else(|| self.local_host.download_dir());
-        let _ = self.apply_local_path(local_path);
+            .unwrap_or_else(|| self.default_local_path.clone());
+        self.apply_local_listing(local_path, Vec::new());
+        self.request_local_listing(surface_id);
 
         let remembered_remote = self
             .remote_path_by_remote
@@ -149,6 +152,8 @@ impl SftpWorkspaceEntity {
         primary_remote_id: SftpRemoteId,
         primary_initial_path: Option<String>,
     ) {
+        self.cancel_local_listing();
+        self.local_completion_task = None;
         self.completion_selection.remove(&SftpPane::Local);
         self.local_path_completion.dismiss();
         self.pair_primary_remote_id = Some(primary_remote_id.clone());
@@ -186,6 +191,8 @@ impl SftpWorkspaceEntity {
                 .insert(remote_id.clone(), self.remote_path.clone());
         }
         self.current_surface_id = None;
+        self.cancel_local_listing();
+        self.local_completion_task = None;
         self.sync_browsing = false;
         self.current_remote_id = None;
         self.pair_primary_remote_id = None;
@@ -556,7 +563,7 @@ impl SftpWorkspaceEntity {
                         if self.pair_primary_remote_id.is_some() {
                             effects.push_back(SftpWorkspaceEffect::ReloadPairPrimaryDirectory);
                         } else {
-                            self.reload_local_directory();
+                            self.reload_local_directory(None, cx);
                         }
                     }
                     if self.begin_incomplete_transfer_load(remote_id.clone()) {
@@ -635,7 +642,7 @@ impl SftpWorkspaceEntity {
                     if self.pair_primary_remote_id.is_some() {
                         effects.push_back(SftpWorkspaceEffect::ReloadPairPrimaryDirectory);
                     } else {
-                        self.reload_local_directory();
+                        self.reload_local_directory(None, cx);
                     }
                 }
                 true
@@ -730,17 +737,6 @@ impl SftpWorkspaceEntity {
                 }
                 changed
             }
-            SftpWorkerResult::LocalFilesLoaded {
-                view_generation,
-                path,
-                files,
-            } => {
-                if self.view_generation != view_generation || self.local_path != path {
-                    return false;
-                }
-                self.local_files = files;
-                true
-            }
         }
     }
 
@@ -818,14 +814,46 @@ impl SftpWorkspaceEntity {
         changed
     }
 
-    fn reload_local_directory(&self) {
-        if let Ok(files) = self.local_host.list(&self.local_path) {
-            let _ = self.worker_tx.send(SftpWorkerResult::LocalFilesLoaded {
-                view_generation: self.view_generation,
-                path: self.local_path.clone(),
-                files,
-            });
+    pub(crate) fn cancel_local_listing(&mut self) {
+        self.local_load_pending = false;
+        self.local_listing_task = None;
+    }
+
+    fn request_local_listing(&mut self, surface: SftpSurfaceId) {
+        self.cancel_local_listing();
+        // Activation can still replace the left pane with a second remote endpoint.
+        // Wait for the owning entity's next delivery before starting any local I/O.
+        if matches!(surface, SftpSurfaceId::Tab(_)) {
+            self.local_load_pending = true;
+            self.worker_tx.wake().mark();
         }
+    }
+
+    pub(crate) fn reload_local_directory(
+        &mut self,
+        audit: Option<BrowseAudit>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_surface_id == Some(SftpSurfaceId::Sidebar)
+            || self.pair_primary_remote_id.is_some()
+        {
+            return;
+        }
+        self.cancel_local_listing();
+        let path = self.local_path.clone();
+        let finish = audit.map(|audit| audit.begin(&path));
+        let listing = self.local_host.list(&path, cx);
+        self.local_listing_task = listing.deliver(self, cx, move |state, result, cx| {
+            if let Some(finish) = finish {
+                finish(&result);
+            }
+            state.local_listing_task = None;
+            if state.local_path == path {
+                state.local_files = local_files_or_error(&path, result);
+                state.select_completed_path(SftpPane::Local);
+                cx.notify();
+            }
+        });
     }
 
     pub(crate) fn apply_incomplete_transfers(

@@ -1421,6 +1421,7 @@ mod tests {
             TestFileManagerRoot(views.body)
         });
         let body = root.read_with(cx, |root, _| root.0.clone());
+        cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
         let list_bounds = cx.debug_bounds("file-manager-list-scroll").unwrap();
@@ -1458,6 +1459,7 @@ mod tests {
         body.update(cx, |view, cx| {
             view.set_file_manager_path(empty.to_string_lossy().into_owned(), cx);
         });
+        cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let empty_bounds = cx.debug_bounds("file-manager-list-scroll").unwrap();
         cx.simulate_event(MouseDownEvent {

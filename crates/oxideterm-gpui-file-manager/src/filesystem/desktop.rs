@@ -18,12 +18,8 @@ impl FileSystemBridge for DesktopFileSystem {
         home_path()
     }
 
-    fn sidebar_locations(&self) -> Vec<LocalSidebarLocation> {
-        local_sidebar_locations()
-    }
-
-    fn drives(&self) -> Vec<LocalDrive> {
-        local_drives()
+    fn locations(&self, cx: &App) -> FileIo<Result<FileLocations, String>> {
+        FileIo::probe(cx, || Ok((local_sidebar_locations(), local_drives())))
     }
 
     fn load_bookmarks(&self, path: &Path) -> FileIo<Result<Vec<LocalBookmark>, String>> {
@@ -39,8 +35,9 @@ impl FileSystemBridge for DesktopFileSystem {
         FileIo::Ready(save_local_bookmarks(path, next))
     }
 
-    fn list(&self, path: &str) -> FileIo<Result<Vec<LocalFileEntry>, String>> {
-        FileIo::Ready(list_local_files(path).map_err(|error| error.to_string()))
+    fn list(&self, path: &str, cx: &App) -> FileIo<Result<Vec<LocalFileEntry>, String>> {
+        let path = path.to_owned();
+        FileIo::probe(cx, move || list_local_files(&path))
     }
 
     fn mutate(&self, dir: &str, action: FileMutation) -> FileIo<Result<(), String>> {

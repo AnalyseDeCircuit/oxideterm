@@ -246,11 +246,8 @@ impl SftpWorkspaceEntity {
             });
         }
         let result = self.local_host.mutate(dir.path, operation);
-        if result.is_ok()
-            && let Ok(files) = self.local_host.list(dir.path)
-        {
-            self.local_files = files;
-            cx.notify();
+        if result.is_ok() {
+            self.reload_local_directory(None, cx);
         }
         if clear_selection && self.clear_selection(pane) {
             cx.notify();

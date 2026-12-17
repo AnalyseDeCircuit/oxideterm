@@ -16,10 +16,10 @@ impl SftpDialogView {
 
         let theme = self.tokens.ui;
         let (title, description, body, primary) = match dialog.clone() {
-            SftpDialog::Drives => (
+            SftpDialog::Drives(drives) => (
                 self.i18n.t("sftp.dialogs.select_drive"),
                 self.i18n.t("sftp.dialogs.select_drive_desc"),
-                self.render_sftp_drives_dialog_body(has_background, cx),
+                self.render_sftp_drives_dialog_body(drives, cx),
                 None,
             ),
             SftpDialog::Rename { .. } => (
@@ -79,7 +79,7 @@ impl SftpDialogView {
             SftpDialog::EditorCloseConfirm { .. } => unreachable!(),
         };
         let width = match &dialog {
-            SftpDialog::Drives => SFTP_DIALOG_WIDTH_XS,
+            SftpDialog::Drives(_) => SFTP_DIALOG_WIDTH_XS,
             SftpDialog::Rename { .. }
             | SftpDialog::NewFolder { .. }
             | SftpDialog::Delete { .. } => SFTP_DIALOG_WIDTH_SM,

@@ -169,11 +169,6 @@ pub enum SftpWorkerResult {
         network_error_message: String,
         result: Result<SftpPreviewSaveResult, String>,
     },
-    LocalFilesLoaded {
-        view_generation: u64,
-        path: String,
-        files: Vec<SftpFileEntry>,
-    },
 }
 
 impl SftpWorkerResult {
@@ -382,7 +377,7 @@ pub struct SftpTransferBatch {
 #[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub enum SftpDialog {
-    Drives,
+    Drives(Result<Vec<oxideterm_local_files::LocalDrive>, String>),
     Rename {
         pane: SftpPane,
         old_name: String,
@@ -487,6 +482,7 @@ pub struct SftpWorkspaceEntity {
     pub preview_document_scroll: ScrollHandle,
     pub font_preview_scroll: ScrollHandle,
     pub drives_scroll: ScrollHandle,
+    drives_task: Option<Task<()>>,
     pub local_last_selected: Option<String>,
     pub remote_last_selected: Option<String>,
     // Sidebar-only tree browser. Paths are absolute remote paths.
@@ -499,6 +495,10 @@ pub struct SftpWorkspaceEntity {
     pub tree_generation: u64,
     pub tree_selected: Option<String>,
     pub local_files: Vec<SftpFileEntry>,
+    pub(crate) default_local_path: String,
+    pub(crate) local_load_pending: bool,
+    pub(crate) local_listing_task: Option<Task<()>>,
+    pub(crate) local_completion_task: Option<Task<()>>,
     pub remote_files: Vec<SftpFileEntry>,
     pub remote_loading: bool,
     pub remote_load_pending: bool,
@@ -637,6 +637,7 @@ impl SftpWorkspaceEntity {
             preview_document_scroll: ScrollHandle::new(),
             font_preview_scroll: ScrollHandle::new(),
             drives_scroll: ScrollHandle::new(),
+            drives_task: None,
             local_last_selected: None,
             remote_last_selected: None,
             tree_expanded: HashSet::new(),
@@ -645,7 +646,11 @@ impl SftpWorkspaceEntity {
             tree_pending: VecDeque::new(),
             tree_generation: 0,
             tree_selected: None,
-            local_files: local_host.list(&local_path).unwrap_or_default(),
+            local_files: Vec::new(),
+            default_local_path: local_path,
+            local_load_pending: false,
+            local_listing_task: None,
+            local_completion_task: None,
             local_host,
             remote_files: Vec::new(),
             remote_loading: false,
@@ -794,6 +799,9 @@ impl SftpWorkspaceEntity {
     }
 
     pub(crate) fn drain_worker_results(&mut self, cx: &mut Context<Self>) -> bool {
+        if std::mem::take(&mut self.local_load_pending) {
+            self.reload_local_directory(None, cx);
+        }
         let delivery_batch =
             delivery::drain_channel(&self.worker_rx, delivery::LIFECYCLE_DELIVERY_BUDGET);
         let mut effects = VecDeque::new();
@@ -971,6 +979,7 @@ impl SftpWorkspaceEntity {
         if self.dialog.is_none() {
             return false;
         }
+        self.drives_task = None;
         self.stop_preview_media();
         self.preview_generation = self.preview_generation.wrapping_add(1);
         let Some(generation) = self.dialog_presence.begin_exit() else {
@@ -1106,8 +1115,25 @@ impl SftpWorkspaceEntity {
         }));
     }
 
+    pub(crate) fn open_drives(&mut self, cx: &mut Context<Self>) {
+        self.drives_scroll = ScrollHandle::new();
+        self.set_dialog(SftpDialog::Drives(Ok(Vec::new())));
+        self.drives_task = self
+            .local_host
+            .drives(cx)
+            .deliver(self, cx, |state, result, cx| {
+                state.drives_task = None;
+                if let Some(SftpDialog::Drives(drives)) = &mut state.dialog {
+                    *drives = result;
+                    cx.notify();
+                }
+            });
+        cx.notify();
+    }
+
     pub fn set_dialog(&mut self, dialog: SftpDialog) {
         // SftpDialog remains the only payload owner across replacements.
+        self.drives_task = None;
         self.dialog_exit_task = None;
         self.dialog_presence.reopen();
         self.dialog_exit_generation = None;

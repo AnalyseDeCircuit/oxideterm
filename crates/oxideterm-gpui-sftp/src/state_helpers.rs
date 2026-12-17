@@ -31,7 +31,7 @@ pub use oxideterm_sftp::browser_files::{
 
 pub fn local_files_or_error(
     path: &str,
-    listing: std::io::Result<Vec<SftpFileEntry>>,
+    listing: Result<Vec<SftpFileEntry>, String>,
 ) -> Vec<SftpFileEntry> {
     listing.unwrap_or_else(|error| {
         vec![sftp_file_entry(

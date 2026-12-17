@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use crate::SftpFileOperation;
+use oxideterm_gpui_file_manager::filesystem::FileIo;
 use oxideterm_local_files::LocalDrive;
 use oxideterm_sftp::SftpFileEntry;
 use std::{io, path::Path};
@@ -11,8 +12,8 @@ use std::{io, path::Path};
 pub trait SftpLocalHost {
     fn home(&self) -> String;
     fn download_dir(&self) -> String;
-    fn drives(&self) -> Vec<LocalDrive>;
-    fn list(&self, path: &str) -> io::Result<Vec<SftpFileEntry>>;
+    fn drives(&self, cx: &gpui::App) -> FileIo<Result<Vec<LocalDrive>, String>>;
+    fn list(&self, path: &str, cx: &gpui::App) -> FileIo<Result<Vec<SftpFileEntry>, String>>;
     fn mutate(&self, directory: &str, operation: SftpFileOperation) -> io::Result<()>;
     fn read_text(&self, path: &str) -> io::Result<String>;
     fn font_bytes(&self, path: &Path) -> io::Result<Vec<u8>>;
@@ -32,12 +33,13 @@ impl SftpLocalHost for DesktopLocalHost {
         crate::default_download_path()
     }
 
-    fn drives(&self) -> Vec<LocalDrive> {
-        oxideterm_local_files::local_drives()
+    fn drives(&self, cx: &gpui::App) -> FileIo<Result<Vec<LocalDrive>, String>> {
+        FileIo::probe(cx, || Ok(oxideterm_local_files::local_drives()))
     }
 
-    fn list(&self, path: &str) -> io::Result<Vec<SftpFileEntry>> {
-        crate::list_local_files(path)
+    fn list(&self, path: &str, cx: &gpui::App) -> FileIo<Result<Vec<SftpFileEntry>, String>> {
+        let path = path.to_owned();
+        FileIo::probe(cx, move || crate::list_local_files(&path))
     }
 
     fn mutate(&self, directory: &str, operation: SftpFileOperation) -> io::Result<()> {
@@ -73,21 +75,22 @@ impl BrowseAudit {
         }
     }
 
-    pub(crate) fn run<T, E>(
+    pub(crate) fn begin(
         self,
-        path: String,
-        browse: impl FnOnce(String) -> Result<T, E>,
-    ) -> Result<T, E> {
+        path: &str,
+    ) -> impl FnOnce(&Result<Vec<SftpFileEntry>, String>) + use<> {
         #[cfg(not(target_family = "wasm"))]
         let audit = oxideterm_audit::AuditOperation::in_context(
             self.context.as_ref(),
             oxideterm_audit::AuditCategory::File,
             "file_browse",
-            Some(&path),
+            Some(path),
         );
-        let result = browse(path);
-        #[cfg(not(target_family = "wasm"))]
-        audit.result(&result);
-        result
+        #[cfg(target_family = "wasm")]
+        let _ = path;
+        move |_result| {
+            #[cfg(not(target_family = "wasm"))]
+            audit.result(_result);
+        }
     }
 }

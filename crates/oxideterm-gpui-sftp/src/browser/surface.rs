@@ -842,9 +842,7 @@ impl SftpBrowserView {
                 self.i18n.t("sftp.toolbar.show_drives"),
                 cx.listener(|this, _event, _window, cx| {
                     this.sftp_view().update(cx, |sftp, cx| {
-                        sftp.drives_scroll = ScrollHandle::new();
-                        sftp.set_dialog(SftpDialog::Drives);
-                        cx.notify();
+                        sftp.open_drives(cx);
                     });
                     cx.stop_propagation();
                 }),

@@ -3,12 +3,15 @@ use super::*;
 impl SftpDialogView {
     pub(super) fn render_sftp_drives_dialog_body(
         &self,
-        _has_background: bool,
+        drives: Result<Vec<oxideterm_local_files::LocalDrive>, String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ui = self.sftp_ui_metrics();
         let theme = self.tokens.ui;
-        let drives = self.sftp_view().read(cx).local_host.drives();
+        let drives = match drives {
+            Ok(drives) => drives,
+            Err(error) => return div().child(error).into_any_element(),
+        };
         let drive_count = drives.len();
         div()
             .px(px(16.0))

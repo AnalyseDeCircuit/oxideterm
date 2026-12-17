@@ -8520,6 +8520,7 @@ dependencies = [
  "md5 0.7.0",
  "oxideterm-atomic-file",
  "oxideterm-audit",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",

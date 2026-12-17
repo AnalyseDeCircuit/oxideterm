@@ -34,14 +34,14 @@ pub enum FileBatch {
 #[cfg(not(target_family = "wasm"))]
 pub type FolderSelection = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
 
-/// A desktop listing is available immediately; a browser directory handle yields to the event loop.
+/// In-memory operations can complete immediately. Host filesystem probes must yield.
 pub enum FileIo<T> {
     Ready(T),
     Pending(Pin<Box<dyn Future<Output = T>>>),
 }
 
 impl<T: 'static> FileIo<T> {
-    pub(crate) fn deliver<V: 'static>(
+    pub fn deliver<V: 'static>(
         self,
         owner: &mut V,
         cx: &mut gpui::Context<V>,
@@ -59,6 +59,27 @@ impl<T: 'static> FileIo<T> {
         }
     }
 }
+
+#[cfg(not(target_family = "wasm"))]
+impl<T: Send + 'static> FileIo<Result<T, String>> {
+    pub fn probe(cx: &App, read: impl FnOnce() -> std::io::Result<T> + Send + 'static) -> Self {
+        use gpui::FutureExt;
+        // A stalled filesystem call may outlive its caller. Bound the wait for the
+        // view, and keep the worker independent of the view and its session.
+        let executor = cx.background_executor();
+        let task = executor
+            .spawn(async move { read() })
+            .with_timeout(std::time::Duration::from_secs(10), executor);
+        Self::Pending(Box::pin(async move {
+            task.await
+                .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+                .map_err(|error| error.to_string())
+        }))
+    }
+}
+
+pub type FileLocations = (Vec<LocalSidebarLocation>, Vec<LocalDrive>);
+
 /// Capture the caller before the picker yields; begin on selection and finish after listing.
 pub type BrowseAudit = Box<dyn FnOnce(&str) -> Box<dyn FnOnce(bool)>>;
 pub type BatchProgress = Box<dyn Fn(LocalBatchProgress) + Send>;
@@ -83,8 +104,7 @@ pub trait FileSystemBridge {
     fn device_name(&self) -> Option<&str> {
         None
     }
-    fn sidebar_locations(&self) -> Vec<LocalSidebarLocation>;
-    fn drives(&self) -> Vec<LocalDrive>;
+    fn locations(&self, cx: &App) -> FileIo<Result<FileLocations, String>>;
     fn load_bookmarks(&self, path: &Path) -> FileIo<Result<Vec<LocalBookmark>, String>>;
     fn save_bookmarks(
         &self,
@@ -92,7 +112,7 @@ pub trait FileSystemBridge {
         before: &[LocalBookmark],
         next: &[LocalBookmark],
     ) -> FileIo<Result<(), String>>;
-    fn list(&self, path: &str) -> FileIo<Result<Vec<LocalFileEntry>, String>>;
+    fn list(&self, path: &str, cx: &App) -> FileIo<Result<Vec<LocalFileEntry>, String>>;
     fn mutate(&self, dir: &str, action: FileMutation) -> FileIo<Result<(), String>>;
     #[cfg(not(target_family = "wasm"))]
     fn resolve_drop(&self, paths: &[PathBuf]) -> Vec<String>;

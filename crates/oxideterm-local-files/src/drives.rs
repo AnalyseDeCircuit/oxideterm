@@ -40,10 +40,49 @@ fn home_path_root() -> String {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn linux_mount_filter(mounts: Vec<(&Path, &std::ffi::OsStr)>) -> impl Fn(&Path) -> bool + use<> {
+    // A child can appear before its automount parent in the mount list.
+    let blocked: Vec<_> = mounts
+        .into_iter()
+        .filter(|(_, fs)| {
+            matches!(
+                fs.to_str(),
+                Some(
+                    "autofs"
+                        | "cifs"
+                        | "smb3"
+                        | "smbfs"
+                        | "nfs"
+                        | "nfs4"
+                        | "fuse.sshfs"
+                        | "davfs"
+                        | "ceph"
+                )
+            )
+        })
+        .map(|(path, _)| path.to_owned())
+        .collect();
+    move |path| !blocked.iter().any(|root| path.starts_with(root))
+}
+
 fn platform_local_drives() -> Vec<LocalDrive> {
     use sysinfo::Disks;
 
-    let disks = Disks::new_with_refreshed_list();
+    // sysinfo's eager refresh calls statvfs before the caller can filter mounts.
+    // Even looking up a descendant of an idle automount can start a network mount.
+    #[cfg(target_os = "linux")]
+    let mut disks = Disks::new_with_refreshed_list_specifics(sysinfo::DiskRefreshKind::nothing());
+    #[cfg(target_os = "linux")]
+    let allow_probe = linux_mount_filter(
+        disks
+            .list()
+            .iter()
+            .map(|disk| (disk.mount_point(), disk.file_system()))
+            .collect(),
+    );
+    #[cfg(not(target_os = "linux"))]
+    let mut disks = Disks::new_with_refreshed_list();
     let mut drives: Vec<LocalDrive> = Vec::new();
 
     #[cfg(unix)]
@@ -51,8 +90,16 @@ fn platform_local_drives() -> Vec<LocalDrive> {
     #[cfg(not(unix))]
     let mut seen_mount_points: HashSet<PathBuf> = HashSet::new();
 
-    for disk in disks.list() {
+    for disk in disks.list_mut() {
         let mount_point = disk.mount_point().to_path_buf();
+        #[cfg(target_os = "linux")]
+        if !allow_probe(&mount_point) {
+            continue;
+        }
+        let mount = mount_point.to_string_lossy();
+        if is_pseudo_mount(&mount) {
+            continue;
+        }
 
         #[cfg(unix)]
         let unix_dev_id = {
@@ -82,16 +129,28 @@ fn platform_local_drives() -> Vec<LocalDrive> {
             }
         }
 
-        let mount = mount_point.to_string_lossy();
-        if is_pseudo_mount(&mount) {
-            continue;
-        }
+        // A late sysinfo storage refresh does not populate the Linux read-only flag.
+        #[cfg(target_os = "linux")]
+        let (total_space, available_space, read_only) = {
+            let Ok(stats) = rustix::fs::statvfs(&mount_point) else {
+                continue;
+            };
+            disk.refresh_specifics(sysinfo::DiskRefreshKind::nothing().with_kind());
+            (
+                stats.f_frsize.saturating_mul(stats.f_blocks),
+                stats.f_frsize.saturating_mul(stats.f_bavail),
+                stats.f_flag.contains(rustix::fs::StatVfsMountFlags::RDONLY),
+            )
+        };
+        #[cfg(not(target_os = "linux"))]
+        let (total_space, available_space) = (disk.total_space(), disk.available_space());
 
         #[cfg(unix)]
         if let Some(dev) = unix_dev_id {
             seen_dev_ids.insert(dev, drives.len());
         }
 
+        #[cfg(not(target_os = "linux"))]
         let read_only = if cfg!(target_os = "macos") && mount == "/" {
             !std::fs::metadata("/Users")
                 .map(|metadata| !metadata.permissions().readonly())
@@ -104,12 +163,38 @@ fn platform_local_drives() -> Vec<LocalDrive> {
             name: drive_display_name(disk, &mount_point),
             path: mount.to_string(),
             drive_type: classify_disk(disk).to_string(),
-            total_space: disk.total_space(),
-            available_space: disk.available_space(),
+            total_space,
+            available_space,
             read_only,
         });
     }
     drives
+}
+
+#[cfg(test)]
+#[test]
+fn linux_drive_probes_skip_automount_trees_and_network_shares_but_keep_local_siblings() {
+    let mounts = [
+        ("/", "ext4"),
+        ("/mnt/nas/data", "ext4"),
+        ("/mnt/nas", "autofs"),
+        ("/mnt/nas-local", "btrfs"),
+        ("/mnt/share", "cifs"),
+        ("/mnt/remote", "nfs4"),
+        ("/mnt/ssh", "fuse.sshfs"),
+    ];
+    let allow = linux_mount_filter(
+        mounts
+            .iter()
+            .map(|(path, fs)| (Path::new(path), std::ffi::OsStr::new(fs)))
+            .collect(),
+    );
+    let probed: Vec<_> = mounts
+        .into_iter()
+        .map(|(path, _)| path)
+        .filter(|path| allow(Path::new(path)))
+        .collect();
+    assert_eq!(probed, ["/", "/mnt/nas-local"]);
 }
 
 fn is_pseudo_mount(mount: &str) -> bool {
