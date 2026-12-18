@@ -16,6 +16,11 @@ from pathlib import Path
 
 from conpty_runtime import runtime_files as conpty_runtime_files, verify_digest
 from package_native import (
+    APP_BIN,
+    BASE_APP_NAME,
+    CLI_BIN,
+    UPDATE_HELPER_BIN,
+    UPDATE_HELPER_DIR,
     host_triple,
     linux_gnu_multiarch_triplet,
     macos_binary_paths,
@@ -23,6 +28,7 @@ from package_native import (
     macos_signing_identity,
     verify_macos_app_signature,
     verify_macos_signature,
+    windows_numeric_version,
 )
 
 
@@ -549,10 +555,46 @@ def verify_appimage(path: Path, expected_version: str) -> None:
             raise RuntimeError(f"{path.name} does not contain version {expected_version}")
 
 
-def verify_windows_installer(path: Path, expected_version: str, target: str) -> None:
+def verify_windows_version_info(path: Path, version: str, seven_zip: str) -> None:
+    # Force the PE reader even for NSIS. It reports fixed and string versions
+    # under the same key, so converting the output to a dict would lose one.
+    lines = run_checked([seven_zip, "l", "-slt", "-tPE", str(path)]).splitlines()
+    numeric = windows_numeric_version(version)
+    for field in (
+        f"ProductName: {BASE_APP_NAME}",
+        "CompanyName: AnalyseDeCircuit",
+        f"OriginalFilename: {path.name}",
+        f"FileVersion: {numeric}",
+        f"FileVersion: {version}",
+        f"ProductVersion: {numeric}",
+        f"ProductVersion: {version}",
+    ):
+        if field not in lines:
+            raise RuntimeError(f"{path.name} is missing Windows version info: {field}")
+    for key in ("InternalName", "FileDescription", "LegalCopyright"):
+        if not any(line.startswith(f"{key}: ") and line.partition(": ")[2].strip() for line in lines):
+            raise RuntimeError(f"{path.name} is missing Windows version info: {key}")
+
+
+def windows_seven_zip() -> str:
     seven_zip = next((shutil.which(name) for name in ("7z", "7zz", "7za") if shutil.which(name)), None)
     if not seven_zip:
-        raise RuntimeError("7-Zip is required for NSIS content verification")
+        raise RuntimeError("7-Zip is required for Windows package verification")
+    return seven_zip
+
+
+def verify_windows_payload(root: Path, target: str, version: str, seven_zip: str) -> None:
+    for executable in (
+        root / f"{APP_BIN}.exe",
+        root / UPDATE_HELPER_DIR / f"{UPDATE_HELPER_BIN}.exe",
+        root / "resources" / "cli-bin" / target / f"{CLI_BIN}.exe",
+    ):
+        verify_windows_version_info(executable, version, seven_zip)
+
+
+def verify_windows_installer(path: Path, expected_version: str, target: str) -> None:
+    seven_zip = windows_seven_zip()
+    verify_windows_version_info(path, expected_version, seven_zip)
     listing = run_checked([seven_zip, "l", "-slt", str(path)])
     for name in REQUIRED_DOCUMENTS | {
         PACKAGE_VERSION_FILENAME,
@@ -569,6 +611,7 @@ def verify_windows_installer(path: Path, expected_version: str, target: str) -> 
 
         # NSIS includes separate normal-install and staged-update payloads.
         for root in (Path(directory), Path(directory) / "install"):
+            verify_windows_payload(root, target, expected_version, seven_zip)
             for name, (_, digest) in conpty_runtime_files(target).items():
                 runtime = root / "resources" / "conpty" / name
                 relative = runtime.relative_to(directory).as_posix()
@@ -608,6 +651,8 @@ def verify_release(
                 verify_linux_glibc_compatibility(linux_binary, target)
         else:
             verify_binary_architecture(binary, target)
+            if "windows" in target:
+                verify_windows_payload(binary.parent, target, version, windows_seven_zip())
             if macos:
                 verify_macos_build_version(binary)
                 if macos_signed:

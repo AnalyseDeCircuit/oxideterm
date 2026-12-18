@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "release"))
 
 import package_native
 import verify_background_package
+import verify_native_package
 
 
 class RuntimeResourceTests(unittest.TestCase):
@@ -121,6 +122,8 @@ class WindowsInstallerScriptTests(unittest.TestCase):
         self.assertIn("WriteUninstaller", script)
         self.assertIn("WriteRegStr HKCU", script)
         self.assertIn('VIProductVersion "1.2.0.0"', script)
+        self.assertIn('"ProductName" "OxideTerm"', script)
+        self.assertIn('"CompanyName" "AnalyseDeCircuit"', script)
         self.assertIn('"FileVersion" "1.2.0-gpui-preview.2"', script)
         self.assertIn('"FileDescription" "OxideTerm GPUI Preview Installer"', script)
         self.assertIn('"LegalCopyright" "Copyright (C) 2026 AnalyseDeCircuit"', script)
@@ -238,6 +241,10 @@ class WindowsInstallerScriptTests(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(installer.read_bytes()[:2], b"MZ")
+            if any(shutil.which(tool) for tool in ("7z", "7zz", "7za")):
+                verify_native_package.verify_windows_version_info(
+                    installer, "2.0.31", verify_native_package.windows_seven_zip()
+                )
 
     def test_update_mode_stages_files_and_installs_helper_directly(self) -> None:
         script = package_native.windows_installer_script(

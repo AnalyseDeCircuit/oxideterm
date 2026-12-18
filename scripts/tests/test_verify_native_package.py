@@ -71,6 +71,19 @@ class WindowsInstallerTests(unittest.TestCase):
         for label, missing, corrupt in cases:
             with self.subTest(case=label):
                 def extract(args):
+                    if "-tPE" in args:
+                        return "\n".join((
+                            "ProductName: OxideTerm",
+                            "CompanyName: AnalyseDeCircuit",
+                            f"OriginalFilename: {Path(args[-1]).name}",
+                            "FileVersion: 2.2.1.0",
+                            "FileVersion: 2.2.1",
+                            "ProductVersion: 2.2.1.0",
+                            "ProductVersion: 2.2.1",
+                            "InternalName: fixture",
+                            "FileDescription: OxideTerm fixture",
+                            "LegalCopyright: Copyright (C) 2026 AnalyseDeCircuit",
+                        ))
                     if args[1] == "l":
                         return "\n".join(verify_native_package.REQUIRED_DOCUMENTS | {
                             "VERSION", "oxideterm-native.exe", "oxideterm-update-helper.exe",

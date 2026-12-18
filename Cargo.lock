@@ -7401,6 +7401,7 @@ dependencies = [
  "chrono",
  "clap",
  "clap_complete",
+ "embed-resource",
  "fs2",
  "oxideterm-ai",
  "oxideterm-audit",
@@ -9243,6 +9244,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "embed-resource",
  "flate2",
  "futures-util",
  "libc",
@@ -9259,6 +9261,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
+ "toml 1.1.2+spec-1.1.0",
  "tracing",
  "uuid",
  "windows 0.61.3",

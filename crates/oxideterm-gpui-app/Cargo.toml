@@ -115,7 +115,7 @@ zeroize.workspace = true
 zstd = "0.13"
 
 [build-dependencies]
-embed-resource = "3.0.9"
+embed-resource.workspace = true
 zstd = "0.13"
 
 [dev-dependencies]

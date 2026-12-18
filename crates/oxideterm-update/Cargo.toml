@@ -31,5 +31,9 @@ zip.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }
 
+[build-dependencies]
+embed-resource.workspace = true
+toml = "1"
+
 [dev-dependencies]
 tempfile = "3.23"

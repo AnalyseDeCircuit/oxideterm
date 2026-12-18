@@ -189,6 +189,7 @@ dbus = "0.9"
 derive_more = { version = "2.1.1", features = ["add", "add_assign", "deref", "deref_mut", "display", "from_str", "mul", "mul_assign", "not"] }
 dirs = "5"
 dunce = "1.0"
+embed-resource = "3.0.9"
 encoding_rs = "0.8"
 env_logger = "0.11"
 etagere = "0.2"
