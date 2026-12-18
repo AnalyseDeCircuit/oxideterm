@@ -490,10 +490,58 @@ impl Default for DiscoverySource {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DiagnosticsLogLevel {
+    Off,
+    #[default]
+    Standard,
+    Debug,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticsSettings {
+    #[serde(default)]
+    pub log_level: DiagnosticsLogLevel,
+    // Kept in sync with `log_level == Debug` for compatibility with older
+    // persisted configs and snapshots reading `diagnostics.debugLogging`.
+    #[serde(default)]
     pub debug_logging: bool,
+}
+
+impl DiagnosticsSettings {
+    pub fn set_log_level(&mut self, level: DiagnosticsLogLevel) {
+        self.log_level = level;
+        self.debug_logging = level == DiagnosticsLogLevel::Debug;
+    }
+}
+
+impl<'de> Deserialize<'de> for DiagnosticsSettings {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct RawDiagnosticsSettings {
+            #[serde(default)]
+            log_level: Option<DiagnosticsLogLevel>,
+            #[serde(default)]
+            debug_logging: bool,
+        }
+
+        let raw = RawDiagnosticsSettings::deserialize(deserializer)?;
+        let log_level = raw.log_level.unwrap_or(if raw.debug_logging {
+            DiagnosticsLogLevel::Debug
+        } else {
+            DiagnosticsLogLevel::Standard
+        });
+        Ok(Self {
+            log_level,
+            debug_logging: log_level == DiagnosticsLogLevel::Debug,
+        })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

@@ -501,8 +501,11 @@ pub fn set_terminal_trigger_shell_execution(settings: &mut PersistedSettings, va
     settings.terminal.triggers.explicit_shell_enabled = value;
 }
 
-pub fn set_diagnostics_debug_logging(settings: &mut PersistedSettings, value: bool) {
-    settings.diagnostics.debug_logging = value;
+pub fn set_diagnostics_log_level(
+    settings: &mut PersistedSettings,
+    level: oxideterm_settings::DiagnosticsLogLevel,
+) {
+    settings.diagnostics.set_log_level(level);
 }
 
 pub fn set_auto_check_updates(settings: &mut PersistedSettings, value: bool) {

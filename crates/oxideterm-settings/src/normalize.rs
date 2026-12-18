@@ -745,6 +745,15 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     migrate_ai_memory_entries(&mut settings);
     migrate_acp_agent_presets(&mut settings, &mut migration_warnings);
     migrate_ai_execution_profile_selection(&mut settings, &raw);
+    if raw.pointer("/diagnostics/logLevel").is_none()
+        && raw
+            .pointer("/diagnostics/debugLogging")
+            .and_then(Value::as_bool)
+            == Some(true)
+        && let Some(diagnostics) = object_mut(&mut settings, "diagnostics")
+    {
+        diagnostics.insert("logLevel".to_string(), json!("debug"));
+    }
 
     if saved_version < u64::from(SETTINGS_SCHEMA_VERSION)
         && let Some(old_scrollback) = raw
@@ -1246,6 +1255,17 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
     );
     sanitize_enum(
         &mut settings,
+        &["diagnostics", "logLevel"],
+        &["off", "standard", "debug"],
+        "standard",
+        &mut validation_warnings,
+    );
+    if let Some(diagnostics) = object_mut(&mut settings, "diagnostics") {
+        let is_debug = diagnostics.get("logLevel").and_then(Value::as_str) == Some("debug");
+        diagnostics.insert("debugLogging".to_string(), json!(is_debug));
+    }
+    sanitize_enum(
+        &mut settings,
         &["ai", "reasoningEffort"],
         &[
             "none", "minimal", "low", "medium", "high", "xhigh", "max", "auto",
@@ -1287,6 +1307,48 @@ pub fn sanitize_settings_value(raw: Value) -> Result<SanitizedSettings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostics_log_level_migrates_legacy_debug_logging_and_validates_modes() {
+        for (diagnostics_json, expected_level, expected_debug, warns) in [
+            (
+                json!({ "debugLogging": true }),
+                DiagnosticsLogLevel::Debug,
+                true,
+                false,
+            ),
+            (
+                json!({ "debugLogging": false }),
+                DiagnosticsLogLevel::Standard,
+                false,
+                false,
+            ),
+            (
+                json!({ "logLevel": "off", "debugLogging": true }),
+                DiagnosticsLogLevel::Off,
+                false,
+                false,
+            ),
+            (
+                json!({ "logLevel": "verbose" }),
+                DiagnosticsLogLevel::Standard,
+                false,
+                true,
+            ),
+        ] {
+            let sanitized =
+                sanitize_settings_value(json!({ "diagnostics": diagnostics_json })).unwrap();
+            assert_eq!(sanitized.settings.diagnostics.log_level, expected_level);
+            assert_eq!(sanitized.settings.diagnostics.debug_logging, expected_debug);
+            assert_eq!(
+                sanitized
+                    .validation_warnings
+                    .iter()
+                    .any(|warning| warning.contains("diagnostics.logLevel")),
+                warns
+            );
+        }
+    }
 
     #[test]
     fn xmodem_block_size_accepts_protocol_sizes_and_resets_invalid_values() {

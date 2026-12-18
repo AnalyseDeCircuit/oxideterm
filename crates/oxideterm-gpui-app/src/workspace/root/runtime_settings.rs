@@ -10,15 +10,15 @@ impl WorkspaceApp {
         settings: &PersistedSettings,
         cx: &mut Context<Self>,
     ) {
-        if previous_settings.diagnostics.debug_logging != settings.diagnostics.debug_logging {
-            crate::logging::set_debug_logging_enabled(settings.diagnostics.debug_logging, settings);
+        if previous_settings.diagnostics.log_level != settings.diagnostics.log_level {
+            crate::logging::set_log_level(settings.diagnostics.log_level, settings);
         }
         tracing::debug!(
             theme = %settings.appearance.theme,
             language = ?settings.general.language,
             update_channel = ?settings.general.update_channel,
             update_source = ?settings.general.update_source,
-            debug_logging = settings.diagnostics.debug_logging,
+            log_level = ?settings.diagnostics.log_level,
             "applied runtime settings"
         );
         if previous_settings.sidebar_ui.zen_mode != settings.sidebar_ui.zen_mode

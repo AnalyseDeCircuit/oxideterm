@@ -19,12 +19,16 @@ use oxideterm_gpui_ui::button::{
     ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, ToolbarButtonIconPosition,
     ToolbarButtonOptions, toolbar_button,
 };
+use oxideterm_gpui_ui::segmented_control::{
+    SegmentedControlOptions, segmented_control, sunken_segmented_item,
+};
+use oxideterm_settings::DiagnosticsLogLevel;
 use oxideterm_settings_model::SettingsSectionId;
 
 use crate::{
     SettingsSelect,
-    components::{SettingsControls, settings_mono_font_family},
-    set_auto_check_updates, set_diagnostics_debug_logging, set_show_terminal_performance_overlay,
+    components::{SettingsControls, SettingsWindowRequest, settings_mono_font_family},
+    set_auto_check_updates, set_diagnostics_log_level, set_show_terminal_performance_overlay,
     surface::nav::render_icon,
     update_channel_label, update_source_label,
 };
@@ -217,12 +221,59 @@ impl HelpPresentation<'_> {
     }
 
     fn help_diagnostics_card(&self, open_logs: bool, cx: &App) -> AnyElement {
+        let choices = [
+            (DiagnosticsLogLevel::Off, "settings_view.help.log_level_off"),
+            (
+                DiagnosticsLogLevel::Standard,
+                "settings_view.help.log_level_standard",
+            ),
+            (
+                DiagnosticsLogLevel::Debug,
+                "settings_view.help.log_level_debug",
+            ),
+        ];
+        let current = self.settings.diagnostics.log_level;
+        let active_index = choices
+            .iter()
+            .position(|(level, _)| *level == current)
+            .unwrap_or(1);
+        let items = choices
+            .iter()
+            .map(|&(level, label)| {
+                let active = level == current;
+                let dispatch = self.controls.dispatch.clone();
+                sunken_segmented_item(self.tokens, self.i18n.t(label), active)
+                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                        if !active {
+                            dispatch(
+                                SettingsWindowRequest::Edit(Box::new(move |settings| {
+                                    set_diagnostics_log_level(settings, level);
+                                })),
+                                window,
+                                cx,
+                            );
+                        }
+                        cx.stop_propagation();
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        let log_level_control = div()
+            .w(px(self.tokens.metrics.settings_select_width))
+            .flex_none()
+            .child(segmented_control(
+                self.tokens,
+                "diagnostics-log-level-segmented",
+                SegmentedControlOptions::new(active_index, active_index, choices.len()).sunken(),
+                items,
+            ))
+            .into_any_element();
+
         let mut rows = vec![
-            self.bool_row(
-                "settings_view.help.debug_logs",
-                "settings_view.help.debug_logs_hint",
-                self.settings.diagnostics.debug_logging,
-                set_diagnostics_debug_logging,
+            self.setting_row(
+                "settings_view.help.log_level",
+                "settings_view.help.log_level_hint",
+                log_level_control,
                 cx,
             ),
             self.bool_row(

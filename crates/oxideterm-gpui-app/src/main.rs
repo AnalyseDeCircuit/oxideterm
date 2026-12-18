@@ -133,9 +133,9 @@ fn main() {
             .map(Into::into)
     });
     let settings_path = startup_settings_store.as_ref().map(SettingsStore::path);
-    logging::install_panic_hook(settings_path);
+    logging::install_panic_hook(&startup_settings, settings_path);
     let _log_guard = match logging::init_file_logging(&startup_settings, settings_path) {
-        Ok(guard) => guard,
+        Ok(guard) => Some(guard),
         Err(error) => {
             eprintln!("failed to initialize OxideTerm file logging: {error:#}");
             None

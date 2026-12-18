@@ -1005,7 +1005,11 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             "settings_view.help.diagnostics",
             if desktop_operations {
                 &[
-                    "settings_view.help.debug_logs",
+                    "settings_view.help.log_level",
+                    "settings_view.help.log_level_hint",
+                    "settings_view.help.log_level_off",
+                    "settings_view.help.log_level_standard",
+                    "settings_view.help.log_level_debug",
                     "settings_view.terminal.show_performance_overlay",
                     "settings_view.terminal.show_performance_overlay_hint",
                     "settings_view.help.open_logs",
@@ -1017,7 +1021,8 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
                 ]
             } else {
                 &[
-                    "settings_view.help.debug_logs",
+                    "settings_view.help.log_level",
+                    "settings_view.help.log_level_hint",
                     "settings_view.terminal.show_performance_overlay",
                     "settings_view.terminal.show_performance_overlay_hint",
                 ]

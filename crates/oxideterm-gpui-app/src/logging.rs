@@ -7,20 +7,25 @@ use std::{
     io::{self, Read, Seek, SeekFrom, Write},
     panic::PanicHookInfo,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use anyhow::{Context as _, Result};
-use oxideterm_settings::PersistedSettings;
+use oxideterm_settings::{DiagnosticsLogLevel, PersistedSettings};
 use tracing::{
     Subscriber,
     field::{Field, Visit},
+    metadata::LevelFilter,
     span,
+    subscriber::Interest,
 };
 use tracing_appender::non_blocking::{ErrorCounter, NonBlockingBuilder, WorkerGuard};
 use tracing_subscriber::{
     EnvFilter, Layer, Registry, fmt,
-    layer::{Context as LayerContext, SubscriberExt},
+    layer::{Context as LayerContext, Filter, SubscriberExt},
     registry::LookupSpan,
     reload,
     util::SubscriberInitExt,
@@ -164,10 +169,28 @@ impl fmt::time::FormatTime for LocalRfc3339Timer {
 static CRASH_LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 static CRASH_LOG_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static PANIC_HOOK_INSTALLED: OnceLock<()> = OnceLock::new();
+static LOG_INIT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 static FILTER_RELOAD_HANDLE: OnceLock<reload::Handle<EnvFilter, Registry>> = OnceLock::new();
+static FILE_LOG_GUARD: OnceLock<Mutex<Option<WorkerGuard>>> = OnceLock::new();
 static FILE_LOG_ERRORS: OnceLock<ErrorCounter> = OnceLock::new();
 static ENV_FILTER_OVERRIDDEN: OnceLock<bool> = OnceLock::new();
+static LOGGING_ENABLED: AtomicBool = AtomicBool::new(false);
+static FLIGHT_RECORDER_ENABLED: AtomicBool = AtomicBool::new(false);
 static FLIGHT_RECORDER: OnceLock<Mutex<FlightRecorderRing>> = OnceLock::new();
+
+/// Flushes the background file-logging worker on clean process exit, whether
+/// file logging was initialized at startup or activated lazily mid-session.
+pub(crate) struct LoggingGuard;
+
+impl Drop for LoggingGuard {
+    fn drop(&mut self) {
+        if let Some(slot) = FILE_LOG_GUARD.get()
+            && let Ok(mut guard) = slot.lock()
+        {
+            guard.take();
+        }
+    }
+}
 
 #[derive(Default)]
 struct FlightRecorderRing {
@@ -198,6 +221,11 @@ impl FlightRecorderRing {
     fn snapshot_tail(&self, limit: usize) -> Vec<String> {
         let skip = self.entries.len().saturating_sub(limit);
         self.entries.iter().skip(skip).cloned().collect()
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
     }
 }
 
@@ -250,16 +278,42 @@ impl Visit for CompactFieldVisitor {
     }
 }
 
-/// Always-on in-memory ring buffer capturing recent OxideTerm events (including
-/// `debug!` breadcrumbs and active span context) even when file Debug logging is
-/// turned off, so crash reports and diagnostic snapshots retain pre-failure context.
+/// In-memory ring buffer capturing recent OxideTerm events (including `debug!`
+/// breadcrumbs and active span context) whenever logging is enabled, and disabled
+/// completely when logging is turned off.
 struct FlightRecorderLayer;
+
+struct FlightRecorderFilter(EnvFilter);
+
+impl<S> Filter<S> for FlightRecorderFilter {
+    fn enabled(&self, meta: &tracing::Metadata<'_>, cx: &LayerContext<'_, S>) -> bool {
+        FLIGHT_RECORDER_ENABLED.load(Ordering::Relaxed)
+            && <EnvFilter as Filter<S>>::enabled(&self.0, meta, cx)
+    }
+
+    fn callsite_enabled(&self, meta: &'static tracing::Metadata<'static>) -> Interest {
+        if !FLIGHT_RECORDER_ENABLED.load(Ordering::Relaxed) {
+            return Interest::never();
+        }
+        <EnvFilter as Filter<S>>::callsite_enabled(&self.0, meta)
+    }
+
+    fn max_level_hint(&self) -> Option<LevelFilter> {
+        if !FLIGHT_RECORDER_ENABLED.load(Ordering::Relaxed) {
+            return Some(LevelFilter::OFF);
+        }
+        <EnvFilter as Filter<S>>::max_level_hint(&self.0)
+    }
+}
 
 impl<S> Layer<S> for FlightRecorderLayer
 where
     S: Subscriber + for<'a> LookupSpan<'a>,
 {
     fn on_new_span(&self, attrs: &span::Attributes<'_>, id: &span::Id, ctx: LayerContext<'_, S>) {
+        if !FLIGHT_RECORDER_ENABLED.load(Ordering::Relaxed) {
+            return;
+        }
         if let Some(span) = ctx.span(id) {
             let mut visitor = CompactFieldVisitor::default();
             attrs.record(&mut visitor);
@@ -276,6 +330,9 @@ where
     }
 
     fn on_event(&self, event: &tracing::Event<'_>, ctx: LayerContext<'_, S>) {
+        if !FLIGHT_RECORDER_ENABLED.load(Ordering::Relaxed) {
+            return;
+        }
         let meta = event.metadata();
         let target = meta.target();
         // Skip our own flight-recorder dump lines to prevent feedback loops.
@@ -490,11 +547,39 @@ impl Write for SizeLimitedLogWriter {
 pub(crate) fn init_file_logging(
     settings: &PersistedSettings,
     settings_path: Option<&Path>,
-) -> Result<Option<WorkerGuard>> {
+) -> Result<LoggingGuard> {
     let log_dir = log_directory_from_settings_path(settings_path);
-    std::fs::create_dir_all(&log_dir)
+    let _ = CRASH_LOG_DIR.set(log_dir.clone());
+    let env_filter = EnvFilter::try_from_default_env().ok();
+    let _ = ENV_FILTER_OVERRIDDEN.set(env_filter.is_some());
+
+    // When configured as Off without an explicit RUST_LOG override, skip creating
+    // the log directory, opening files, spawning the background worker thread, and
+    // allocating the 8,192-slot log queue.
+    if settings.diagnostics.log_level == DiagnosticsLogLevel::Off && env_filter.is_none() {
+        LOGGING_ENABLED.store(false, Ordering::Release);
+        FLIGHT_RECORDER_ENABLED.store(false, Ordering::Release);
+        return Ok(LoggingGuard);
+    }
+
+    activate_file_logging(settings, &log_dir, env_filter)?;
+    Ok(LoggingGuard)
+}
+
+fn activate_file_logging(
+    settings: &PersistedSettings,
+    log_dir: &Path,
+    env_filter: Option<EnvFilter>,
+) -> Result<bool> {
+    let lock = LOG_INIT_LOCK.get_or_init(|| Mutex::new(()));
+    let _init_guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if FILTER_RELOAD_HANDLE.get().is_some() {
+        return Ok(false);
+    }
+
+    std::fs::create_dir_all(log_dir)
         .with_context(|| format!("failed to create log directory at {}", log_dir.display()))?;
-    if let Err(error) = remove_legacy_daily_logs(&log_dir) {
+    if let Err(error) = remove_legacy_daily_logs(log_dir) {
         // A stale file cleanup failure must not disable current-session logs.
         eprintln!("failed to remove legacy OxideTerm daily logs: {error}");
     }
@@ -508,10 +593,11 @@ pub(crate) fn init_file_logging(
         .buffered_lines_limit(LOG_QUEUE_CAPACITY)
         .finish(file_writer);
     let errors = writer.error_counter();
-    let env_filter = EnvFilter::try_from_default_env().ok();
-    let _ = ENV_FILTER_OVERRIDDEN.set(env_filter.is_some());
-    let filter = env_filter.unwrap_or_else(|| build_log_filter(settings.diagnostics.debug_logging));
+    let filter = env_filter.unwrap_or_else(|| build_log_filter(settings.diagnostics.log_level));
     let (filter_layer, reload_handle) = reload::Layer::new(filter);
+
+    LOGGING_ENABLED.store(true, Ordering::Release);
+    FLIGHT_RECORDER_ENABLED.store(true, Ordering::Release);
 
     let file_layer = fmt::layer()
         .with_timer(LocalRfc3339Timer)
@@ -523,7 +609,8 @@ pub(crate) fn init_file_logging(
         .with_file(true)
         .with_line_number(true)
         .with_filter(filter_layer);
-    let flight_recorder_layer = FlightRecorderLayer.with_filter(EnvFilter::new(DEBUG_LOG_FILTER));
+    let flight_recorder_layer =
+        FlightRecorderLayer.with_filter(FlightRecorderFilter(EnvFilter::new(DEBUG_LOG_FILTER)));
 
     let subscriber = tracing_subscriber::registry()
         .with(file_layer)
@@ -532,19 +619,23 @@ pub(crate) fn init_file_logging(
     // Tests or embedding hosts may already have installed a global subscriber.
     // In that case OxideTerm should keep running and simply skip its file sink.
     if subscriber.try_init().is_err() {
-        return Ok(None);
+        return Ok(false);
     }
     let _ = FILTER_RELOAD_HANDLE.set(reload_handle);
     let _ = FILE_LOG_ERRORS.set(errors);
+    let slot = FILE_LOG_GUARD.get_or_init(|| Mutex::new(None));
+    if let Ok(mut stored) = slot.lock() {
+        *stored = Some(guard);
+    }
 
     tracing::info!(
         log_path = %log_path.display(),
         max_log_file_bytes = MAX_LOG_FILE_BYTES,
-        debug_logging = settings.diagnostics.debug_logging,
+        log_level = ?settings.diagnostics.log_level,
         "OxideTerm native file logging initialized"
     );
     log_environment_summary(settings, "startup");
-    Ok(Some(guard))
+    Ok(true)
 }
 
 fn dropped_log_lines() -> usize {
@@ -570,31 +661,57 @@ fn log_environment_summary(settings: &PersistedSettings, trigger: &'static str) 
         update_source = ?settings.general.update_source,
         update_proxy_mode = ?settings.general.update_proxy.mode,
         upstream_proxy_configured = settings.network.upstream_proxy.is_some(),
-        debug_logging = settings.diagnostics.debug_logging,
+        log_level = ?settings.diagnostics.log_level,
         "OxideTerm runtime environment"
     );
 }
 
-fn build_log_filter(debug_logging: bool) -> EnvFilter {
-    EnvFilter::new(if debug_logging {
-        DEBUG_LOG_FILTER
-    } else {
-        DEFAULT_LOG_FILTER
+fn build_log_filter(level: DiagnosticsLogLevel) -> EnvFilter {
+    EnvFilter::new(match level {
+        DiagnosticsLogLevel::Off => "off",
+        DiagnosticsLogLevel::Standard => DEFAULT_LOG_FILTER,
+        DiagnosticsLogLevel::Debug => DEBUG_LOG_FILTER,
     })
 }
 
-pub(crate) fn set_debug_logging_enabled(debug_logging: bool, settings: &PersistedSettings) {
-    // Explicit RUST_LOG takes precedence over settings-driven filter toggles.
+pub(crate) fn set_log_level(level: DiagnosticsLogLevel, settings: &PersistedSettings) {
+    // Explicit RUST_LOG takes precedence over settings-driven log level changes.
     if ENV_FILTER_OVERRIDDEN.get().copied().unwrap_or(false) {
         return;
     }
+
+    if level == DiagnosticsLogLevel::Off {
+        LOGGING_ENABLED.store(false, Ordering::Release);
+        FLIGHT_RECORDER_ENABLED.store(false, Ordering::Release);
+        if let Some(handle) = FILTER_RELOAD_HANDLE.get() {
+            let _ = handle.reload(build_log_filter(DiagnosticsLogLevel::Off));
+        }
+        if let Some(ring) = FLIGHT_RECORDER.get()
+            && let Ok(mut ring) = ring.lock()
+        {
+            ring.clear();
+        }
+        return;
+    }
+
     let Some(handle) = FILTER_RELOAD_HANDLE.get() else {
+        // Started in Off mode; lazily initialize file logging now that the user turned it on.
+        if let Some(log_dir) = CRASH_LOG_DIR.get()
+            && let Err(error) = activate_file_logging(settings, log_dir, None)
+        {
+            LOGGING_ENABLED.store(false, Ordering::Release);
+            FLIGHT_RECORDER_ENABLED.store(false, Ordering::Release);
+            eprintln!("failed to activate OxideTerm file logging: {error:#}");
+        }
         return;
     };
-    let next_filter = build_log_filter(debug_logging);
+
+    LOGGING_ENABLED.store(true, Ordering::Release);
+    FLIGHT_RECORDER_ENABLED.store(true, Ordering::Release);
+    let next_filter = build_log_filter(level);
     if handle.reload(next_filter).is_ok() {
-        tracing::info!(debug_logging, "Updated OxideTerm native log filter");
-        if debug_logging {
+        tracing::info!(log_level = ?level, "Updated OxideTerm native log filter");
+        if level == DiagnosticsLogLevel::Debug {
             // Re-emit the environment fingerprint and recent pre-debug flight
             // recorder breadcrumbs so mid-session bug logs stay self-contained.
             log_environment_summary(settings, "debug_enabled");
@@ -605,10 +722,14 @@ pub(crate) fn set_debug_logging_enabled(debug_logging: bool, settings: &Persiste
 
 /// Flushes the environment summary and recent in-memory flight-recorder events
 /// into `oxideterm-native.log` when the user opens the logs directory while
-/// Debug logging was off, preserving pre-failure breadcrumbs without constant disk I/O.
+/// Standard logging is active, preserving pre-failure breadcrumbs without constant disk I/O.
 pub(crate) fn dump_diagnostic_snapshot_on_open_logs(settings: &PersistedSettings) {
+    let env_overridden = ENV_FILTER_OVERRIDDEN.get().copied().unwrap_or(false);
+    if settings.diagnostics.log_level == DiagnosticsLogLevel::Off && !env_overridden {
+        return;
+    }
     log_environment_summary(settings, "open_logs");
-    if !settings.diagnostics.debug_logging {
+    if settings.diagnostics.log_level != DiagnosticsLogLevel::Debug {
         dump_flight_recorder_to_log("open_logs");
     }
 }
@@ -648,17 +769,19 @@ fn log_directory_from_settings_path(settings_path: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("logs"))
 }
 
-pub(crate) fn install_panic_hook(settings_path: Option<&Path>) {
+pub(crate) fn install_panic_hook(settings: &PersistedSettings, settings_path: Option<&Path>) {
     let log_dir = log_directory_from_settings_path(settings_path);
-    let _ = CRASH_LOG_DIR.set(log_dir.clone());
-    let _ = std::fs::create_dir_all(&log_dir);
+    let _ = CRASH_LOG_DIR.set(log_dir);
     let _ = CRASH_LOG_WRITE_LOCK.get_or_init(|| Mutex::new(()));
+    let enabled = settings.diagnostics.log_level != DiagnosticsLogLevel::Off
+        || EnvFilter::try_from_default_env().is_ok();
+    LOGGING_ENABLED.store(enabled, Ordering::Release);
 
     PANIC_HOOK_INSTALLED.get_or_init(|| {
         let previous_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             let already_active = IN_PANIC_HOOK.with(|flag| flag.replace(true));
-            if !already_active {
+            if !already_active && LOGGING_ENABLED.load(Ordering::Acquire) {
                 let _guard = PanicHookReentrancyGuard;
                 record_panic_to_logs(info);
             }
@@ -927,14 +1050,19 @@ mod tests {
 
     #[test]
     fn default_and_debug_filters_parse_cleanly_with_platform_and_runtime_targets() {
-        let default_directives = build_log_filter(false).to_string();
+        assert_eq!(
+            build_log_filter(DiagnosticsLogLevel::Off).to_string(),
+            "off"
+        );
+
+        let default_directives = build_log_filter(DiagnosticsLogLevel::Standard).to_string();
         assert!(default_directives.contains("oxideterm_ssh=info"));
         assert!(default_directives.contains("oxideterm_terminal=info"));
         assert!(default_directives.contains("oxideterm_remote_desktop=info"));
         assert!(default_directives.contains("oxideterm_plugin_host_api=info"));
         assert!(default_directives.contains("oxideterm_sftp=info"));
 
-        let debug_directives = build_log_filter(true).to_string();
+        let debug_directives = build_log_filter(DiagnosticsLogLevel::Debug).to_string();
         assert!(debug_directives.contains("oxideterm_gpui_app=debug"));
         assert!(debug_directives.contains("oxideterm_forwarding=debug"));
         assert!(debug_directives.contains("oxideterm_docker=debug"));
