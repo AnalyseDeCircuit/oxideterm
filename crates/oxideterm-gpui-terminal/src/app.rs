@@ -667,6 +667,7 @@ pub struct TerminalPane {
     last_cursor_blink: Instant,
     last_terminal_input: Instant,
     last_terminal_activity: Instant,
+    terminal_output_generation: u64,
     /// Paths dropped from the OS onto an SSH pane. The workspace drains this
     /// after `ExternalPathsDropped` so the terminal crate never owns SFTP policy.
     dropped_external_paths: Vec<std::path::PathBuf>,
@@ -1623,6 +1624,7 @@ impl TerminalPane {
             last_cursor_blink: Instant::now(),
             last_terminal_input: initialized,
             last_terminal_activity: Instant::now(),
+            terminal_output_generation: 0,
             dropped_external_paths: Vec::new(),
             pending_clipboard_image: None,
             ssh_reconnect_generation: 0,
@@ -4170,6 +4172,7 @@ impl TerminalPane {
     ) {
         if report.changed {
             self.last_terminal_activity = now;
+            self.terminal_output_generation = self.terminal_output_generation.wrapping_add(1);
             self.snapshot_dirty = true;
             self.mark_terminal_content_changed(cx);
         }

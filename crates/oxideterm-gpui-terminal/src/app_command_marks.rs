@@ -123,6 +123,7 @@ impl TerminalPane {
             Some(AiCommandPrompt {
                 command_id: command_id.clone(),
                 start_line: live.scrollback_lines.saturating_add(live.cursor_row),
+                start_output_generation: self.terminal_output_generation,
                 prompt: ai_idle_prompt(&live),
             })
         } else {
@@ -1220,39 +1221,131 @@ fn input_tracker_handles_submission_editing_state_and_reset_sequences() {
 struct AiCommandPrompt {
     command_id: String,
     start_line: usize,
+    start_output_generation: u64,
     prompt: Option<zeroize::Zeroizing<String>>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PromptIdentity<'a> {
+    UserHost { host: &'a str, suffix: char },
+    WindowsDrive { powershell: bool, drive: char },
+    DistinctGlyph(char),
+}
+
+fn strip_leading_prompt_prefixes(mut text: &str) -> &str {
+    loop {
+        let trimmed = text.trim_start();
+        // Strip virtual-env / conda prefixes like `(base) ` or `(.venv) `.
+        if let Some(rest) = trimmed.strip_prefix('(')
+            && let Some((env_name, after)) = rest.split_once(')')
+            && !env_name.is_empty()
+            && !env_name.chars().any(char::is_whitespace)
+            && after.starts_with(char::is_whitespace)
+        {
+            text = after.trim_start();
+            continue;
+        }
+        // Strip leading timestamp badges like `[14:23:05] `.
+        if let Some(rest) = trimmed.strip_prefix('[')
+            && let Some((badge, after)) = rest.split_once(']')
+            && badge.contains(':')
+            && !badge.contains('@')
+            && badge
+                .chars()
+                .all(|ch| ch.is_ascii_digit() || matches!(ch, ':' | '.' | '-' | ' '))
+            && after.starts_with(char::is_whitespace)
+        {
+            text = after.trim_start();
+            continue;
+        }
+        return trimmed;
+    }
+}
+
+fn prompt_identity(prompt: &str) -> Option<PromptIdentity<'_>> {
+    let body = strip_leading_prompt_prefixes(prompt);
+    let suffix = body.chars().last()?;
+
+    // Standard `user@host:path$` / `#` / `%` (Debian, Ubuntu, macOS, zsh, conda).
+    if matches!(suffix, '$' | '#' | '%') {
+        if let Some((host, _)) = body.split_once(':')
+            && host.contains('@')
+            && !host.chars().any(char::is_whitespace)
+        {
+            return Some(PromptIdentity::UserHost { host, suffix });
+        }
+        // Bracketed `[user@host dir]$` / `#` / `%` (CentOS, RHEL, Rocky, Fedora, Arch).
+        if let Some(rest) = body.strip_prefix('[')
+            && let Some((inside, after)) = rest.split_once(']')
+            && after.trim().chars().eq(std::iter::once(suffix))
+            && let Some(host) = inside
+                .split(|ch: char| ch.is_whitespace() || ch == ':')
+                .next()
+            && host.contains('@')
+        {
+            return Some(PromptIdentity::UserHost { host, suffix });
+        }
+    }
+
+    // PowerShell `PS C:\...>` and cmd.exe `C:\...>`.
+    if suffix == '>' {
+        let (powershell, path_part) = if let Some(rest) = body.strip_prefix("PS ") {
+            (true, rest.trim_start())
+        } else {
+            (false, body)
+        };
+        let mut chars = path_part.chars();
+        if let (Some(drive), Some(':'), Some(sep)) = (chars.next(), chars.next(), chars.next())
+            && drive.is_ascii_alphabetic()
+            && matches!(sep, '\\' | '/')
+        {
+            return Some(PromptIdentity::WindowsDrive {
+                powershell,
+                drive: drive.to_ascii_uppercase(),
+            });
+        }
+    }
+
+    // Distinctive modern shell glyphs (Starship / p10k / Oh-My-Zsh) that rarely appear in
+    // interactive command prompts or REPLs.
+    if matches!(suffix, '❯' | '➜' | 'λ') {
+        return Some(PromptIdentity::DistinctGlyph(suffix));
+    }
+
+    None
+}
+
 impl AiCommandPrompt {
-    fn returned(&self, snapshot: &TerminalSnapshot, quiet: Duration, blocked: bool) -> bool {
+    fn returned(
+        &self,
+        snapshot: &TerminalSnapshot,
+        output_generation: u64,
+        quiet: Duration,
+        blocked: bool,
+    ) -> bool {
         if blocked || quiet < Duration::from_millis(750) {
             return false;
         }
         let line = snapshot
             .scrollback_lines
             .saturating_add(snapshot.cursor_row);
-        if line <= self.start_line {
+        // Checking `output_generation` prevents permanent stalls once scrollback
+        // reaches its configured cap and `scrollback_lines + cursor_row` stops growing.
+        if line <= self.start_line && output_generation == self.start_output_generation {
             return false;
         }
-        let Some(expected) = self.prompt.as_deref() else {
-            return false;
-        };
         let Some(current) = ai_idle_prompt(snapshot) else {
             return false;
+        };
+        let Some(expected) = self.prompt.as_deref() else {
+            // If the starting prompt could not be captured (for example due to an
+            // unrecognized preamble), allow recovery only on a structured shell prompt.
+            return prompt_identity(&current).is_some();
         };
         if expected.as_str() == current.as_str() {
             return true;
         }
-        // A directory change may change PS1; require the same user/host and terminator.
-        fn identity(prompt: &str) -> Option<(&str, char)> {
-            let (host, _) = prompt.split_once(':')?;
-            if !host.contains('@') || host.chars().any(char::is_whitespace) {
-                return None;
-            }
-            let suffix = prompt.chars().last()?;
-            matches!(suffix, '$' | '#').then_some((host, suffix))
-        }
-        identity(expected).is_some_and(|id| Some(id) == identity(&current))
+        prompt_identity(expected).is_some_and(|id| Some(id) == prompt_identity(&current))
     }
 }
 
@@ -1261,13 +1354,18 @@ fn ai_idle_prompt(snapshot: &TerminalSnapshot) -> Option<zeroize::Zeroizing<Stri
         return None;
     }
     let row = snapshot.lines.get(snapshot.cursor_row)?;
-    if row
-        .cells
-        .iter()
-        .skip(snapshot.cursor_col)
-        .any(|cell| !cell.ch.is_whitespace())
-    {
-        return None;
+    // Reject mid-line editing or inline ghost suggestions adjacent to the cursor,
+    // while allowing right-aligned prompts (RPROMPT / Starship / p10k) separated by spaces.
+    let mut leading_spaces = 0usize;
+    for cell in row.cells.iter().skip(snapshot.cursor_col) {
+        if cell.ch.is_whitespace() {
+            leading_spaces += 1;
+        } else {
+            if leading_spaces < 2 {
+                return None;
+            }
+            break;
+        }
     }
     let mut text = zeroize::Zeroizing::new(String::new());
     for cell in row.cells.iter().take(snapshot.cursor_col) {
@@ -1301,10 +1399,12 @@ impl TerminalPane {
             || !self.ai_accepts_input();
         // Rendering may defer its snapshot while the pane is hidden; observe the live emulator.
         prompt.returned(
-            &self
-                .terminal
-                .lock()
-                .snapshot_with_display_offset(0, self.snapshot.rows, Some(&self.snapshot)),
+            &self.terminal.lock().snapshot_with_display_offset(
+                0,
+                self.snapshot.rows,
+                Some(&self.snapshot),
+            ),
+            self.terminal_output_generation,
             self.last_terminal_activity.elapsed(),
             blocked,
         )
@@ -1316,5 +1416,103 @@ impl TerminalPane {
                 == Some(crate::TerminalCommandFactStatus::Open)
                 && !self.ai_command_prompt_returned(&prompt.command_id)
         })
+    }
+}
+
+#[cfg(test)]
+mod ai_prompt_return_tests {
+    use super::*;
+    use oxideterm_terminal::{
+        TerminalAttrs, TerminalCell, TerminalColor, TerminalCursorShape, TerminalRow,
+    };
+
+    fn snapshot_with_row(
+        text: &str,
+        cursor_col: usize,
+        scrollback_lines: usize,
+    ) -> TerminalSnapshot {
+        let cells = text
+            .chars()
+            .map(|ch| {
+                TerminalCell::new(
+                    ch,
+                    TerminalColor::rgb(0xe6, 0xe8, 0xeb),
+                    TerminalColor::rgb(0x0d, 0x0f, 0x12),
+                    TerminalAttrs::default(),
+                    Default::default(),
+                )
+            })
+            .collect::<Vec<_>>();
+        TerminalSnapshot {
+            row_reuse: None,
+            logical_context: Vec::new(),
+            generation: 1,
+            cols: cells.len().max(cursor_col + 1),
+            rows: 1,
+            cursor_row: 0,
+            cursor_col,
+            cursor_shape: TerminalCursorShape::Block,
+            scrollback_lines,
+            display_offset: 0,
+            lines: vec![TerminalRow {
+                line_id: 0,
+                source_id: 0,
+                absolute_line: scrollback_lines as i64,
+                cells: Arc::new(cells),
+                wrapped: false,
+                active_input: false,
+                signature: 0,
+            }],
+            images: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn recognizes_conda_bracketed_windows_and_right_aligned_prompts_without_accepting_repls() {
+        let conda_start = snapshot_with_row("(base) gpu@node01:~$ ", 21, 10);
+        let conda_end = snapshot_with_row("(base) gpu@node01:/tmp$ ", 24, 15);
+        let tracker = AiCommandPrompt {
+            command_id: "cmd-1".into(),
+            start_line: 10,
+            start_output_generation: 1,
+            prompt: ai_idle_prompt(&conda_start),
+        };
+        assert!(tracker.returned(&conda_end, 2, Duration::from_secs(1), false));
+
+        // Bracketed RHEL/CentOS prompt with scrollback capped (same start_line) unlocks via output_generation.
+        let rhel_start = snapshot_with_row("[root@gpu-01 ~]$ ", 17, 10_000);
+        let rhel_end = snapshot_with_row("[root@gpu-01 /var]$ ", 20, 10_000);
+        let rhel_tracker = AiCommandPrompt {
+            command_id: "cmd-2".into(),
+            start_line: 10_000,
+            start_output_generation: 5,
+            prompt: ai_idle_prompt(&rhel_start),
+        };
+        assert!(!rhel_tracker.returned(&rhel_end, 5, Duration::from_secs(1), false));
+        assert!(rhel_tracker.returned(&rhel_end, 6, Duration::from_secs(1), false));
+
+        // Right-aligned RPROMPT (separated by >= 2 spaces) is tolerated; mid-line text is rejected.
+        let rprompt = snapshot_with_row("~/project ❯     17:05:12", 12, 20);
+        assert_eq!(
+            ai_idle_prompt(&rprompt).as_deref().map(String::as_str),
+            Some("~/project ❯")
+        );
+        let mid_line = snapshot_with_row("~/project ❯ nvidia-smi", 12, 20);
+        assert!(ai_idle_prompt(&mid_line).is_none());
+
+        // When starting prompt could not be sampled, structured shell prompts still recover,
+        // while interactive REPL / question prompts stay blocked.
+        let unknown_start = AiCommandPrompt {
+            command_id: "cmd-3".into(),
+            start_line: 10,
+            start_output_generation: 1,
+            prompt: None,
+        };
+        let ps_prompt = snapshot_with_row(r"PS C:\Users\dev> ", 17, 14);
+        assert!(unknown_start.returned(&ps_prompt, 2, Duration::from_secs(1), false));
+        let python_repl = snapshot_with_row(">>> ", 4, 14);
+        assert!(!unknown_start.returned(&python_repl, 2, Duration::from_secs(1), false));
+        let menu_question = snapshot_with_row("Enter choice > ", 15, 14);
+        assert!(!unknown_start.returned(&menu_question, 2, Duration::from_secs(1), false));
     }
 }
