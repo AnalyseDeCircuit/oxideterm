@@ -32,7 +32,7 @@ OxideTerm est un client SSH natif, gratuit et open source pour macOS, Windows et
 ## Pourquoi OxideTerm
 
 - **Emmenez vos hôtes avec vous.** Importez depuis `~/.ssh/config` ou depuis SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell et XTerminal, avec aperçu avant enregistrement.
-- **Fonctionne partout, se connecte à tout.** macOS, Windows et Linux sur x64, ARM64, RISC-V et LoongArch64. SSH, SFTP, RDP/VNC/SPICE, Mosh, Eternal Terminal, Docker, port série, Telnet et BLE, des anciens serveurs OpenSSH au KEX post-quantique et à SM2/SM3/SM4 (GMSSL).
+- **Fonctionne partout, se connecte à tout.** macOS, Windows et Linux (x64, ARM64, RISC-V, LoongArch64), ainsi qu’[iOS et Android](https://github.com/AnalyseDeCircuit/OxideTerm-mobile). SSH, SFTP, RDP/VNC/SPICE, Mosh, Eternal Terminal, Docker, port série, Telnet et BLE, des anciens serveurs OpenSSH au KEX post-quantique et à SM2/SM3/SM4 (GMSSL).
 - **Maintenance active et mises à jour régulières.**
 - **Léger en mémoire.** Dessiné sur le GPU avec [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), le framework de l’éditeur Zed. Sans Electron, sans WebView, sans GC. Environ 81 MB au repos sur macOS et 24 MB sur Windows, avec un historique de terminal compressé.
 - **À votre goût.** Thèmes distincts pour l’application et le terminal, éditeur de thèmes intégré, effet verre dépoli, fonds image et vidéo, et jusqu’à 16 volets divisés par onglet.

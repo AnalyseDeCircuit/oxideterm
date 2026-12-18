@@ -32,7 +32,7 @@ OxideTerm là một trình khách SSH gốc, miễn phí và mã nguồn mở ch
 ## Vì sao chọn OxideTerm
 
 - **Mang theo máy chủ của bạn.** Nhập từ `~/.ssh/config` hoặc từ SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell và XTerminal, có xem trước trước khi lưu.
-- **Chạy mọi nơi, kết nối mọi thứ.** macOS, Windows và Linux trên x64, ARM64, RISC-V và LoongArch64. SSH, SFTP, RDP/VNC/SPICE, Mosh, Eternal Terminal, Docker, cổng nối tiếp, Telnet và BLE, từ máy chủ OpenSSH đời cũ đến KEX hậu lượng tử và SM2/SM3/SM4 (GMSSL).
+- **Chạy mọi nơi, kết nối mọi thứ.** macOS, Windows và Linux (x64, ARM64, RISC-V, LoongArch64), cùng [iOS & Android](https://github.com/AnalyseDeCircuit/OxideTerm-mobile). SSH, SFTP, RDP/VNC/SPICE, Mosh, Eternal Terminal, Docker, cổng nối tiếp, Telnet và BLE, từ máy chủ OpenSSH đời cũ đến KEX hậu lượng tử và SM2/SM3/SM4 (GMSSL).
 - **Bảo trì liên tục và cập nhật thường xuyên.**
 - **Nhẹ bộ nhớ.** Vẽ trên GPU bằng [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), framework đứng sau Zed. Không Electron, không WebView, không GC. Khoảng 81 MB khi rảnh trên macOS và 24 MB trên Windows, kèm nén lịch sử cuộn.
 - **Theo ý bạn.** Chủ đề riêng cho ứng dụng và terminal, trình chỉnh sửa chủ đề tích hợp, kính mờ, hình nền ảnh và video, và tối đa 16 ngăn chia trong một thẻ.

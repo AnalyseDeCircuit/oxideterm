@@ -32,7 +32,7 @@ OxideTerm은 macOS, Windows, Linux를 지원하는 무료 오픈 소스 네이�
 ## OxideTerm을 선택하는 이유
 
 - **호스트를 그대로 옮겨 오세요.** `~/.ssh/config`는 물론 SecureCRT, Xshell, Termius, MobaXterm, WindTerm, Electerm, FinalShell, XTerminal에서 가져올 수 있으며, 저장 전에 미리 볼 수 있습니다.
-- **어디서나 실행, 무엇이든 연결.** x64, ARM64, RISC-V, LoongArch64의 macOS, Windows, Linux. SSH, SFTP, RDP/VNC/SPICE, Mosh, Eternal Terminal, Docker, 시리얼, Telnet, BLE를 지원하며, 오래된 OpenSSH 서버부터 양자 내성 KEX와 SM2/SM3/SM4(GMSSL)까지 연결합니다.
+- **어디서나 실행, 무엇이든 연결.** macOS, Windows, Linux(x64, ARM64, RISC-V, LoongArch64) 및 [iOS·Android](https://github.com/AnalyseDeCircuit/OxideTerm-mobile). SSH, SFTP, RDP/VNC/SPICE, Mosh, Eternal Terminal, Docker, 시리얼, Telnet, BLE를 지원하며, 오래된 OpenSSH 서버부터 양자 내성 KEX와 SM2/SM3/SM4(GMSSL)까지 연결합니다.
 - **꾸준한 유지보수와 정기적인 업데이트.**
 - **가벼운 메모리.** Zed의 기반인 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)로 GPU에서 그립니다. Electron, WebView, GC가 없습니다. 스크롤백 압축과 함께 유휴 상태에서 macOS 약 81 MB, Windows 약 24 MB.
 - **취향대로.** 앱과 터미널 테마를 따로 설정하고, 내장 테마 편집기, 반투명 유리 효과, 이미지·동영상 배경, 탭당 최대 16개 분할 창을 지원합니다.

@@ -32,7 +32,7 @@ OxideTerm 是一款免费开源的原生 SSH 客户端，支持 macOS、Windows 
 ## 为什么选择 OxideTerm
 
 - **老工具一键迁移。** 支持导入 `~/.ssh/config`，以及 SecureCRT、Xshell、Termius、MobaXterm、WindTerm、Electerm、FinalShell 和 XTerminal 的会话，保存前可预览。
-- **全平台，全协议。** macOS、Windows 和 Linux，覆盖 x64、ARM64、RISC-V 和 LoongArch64。支持 SSH、SFTP、RDP/VNC/SPICE、Mosh、Eternal Terminal、Docker、串口、Telnet 和 BLE，从老旧 OpenSSH 服务器到后量子密钥交换和 SM2/SM3/SM4 国密算法都能连。
+- **全平台，全协议。** macOS、Windows 和 Linux（覆盖 x64、ARM64、RISC-V 和 LoongArch64），以及 [iOS 和 Android](https://github.com/AnalyseDeCircuit/OxideTerm-mobile)。支持 SSH、SFTP、RDP/VNC/SPICE、Mosh、Eternal Terminal、Docker、串口、Telnet 和 BLE，从老旧 OpenSSH 服务器到后量子密钥交换和 SM2/SM3/SM4 国密算法都能连。
 - **持续维护，不断更新。**
 - **省内存。** 基于 [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui)（Zed 编辑器背后的框架）在 GPU 上绘制，无 Electron、无 WebView、无 GC。配合终端回滚压缩，空闲时 macOS 约 81 MB、Windows 约 24 MB。
 - **随心定制。** 应用与终端主题分开设置，内置主题编辑器，支持毛玻璃、图片与视频背景，单个标签页最多 16 个分屏。
