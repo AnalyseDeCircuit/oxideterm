@@ -909,6 +909,7 @@ impl AiWorkspaceEntity {
                 }
             }
         }
+        self.pending_safety_mode = oxideterm_gpui_ui::ai::AiSafetyMode::Default;
         let id = self
             .conversation_state
             .create_conversation(id, title, now, profile);
@@ -939,10 +940,21 @@ impl AiWorkspaceEntity {
         now: i64,
         profile: Option<String>,
     ) -> String {
-        self.conversation_state
-            .active_conversation_id
-            .clone()
-            .unwrap_or_else(|| self.create_conversation(id, title, now, profile))
+        if let Some(existing) = self.conversation_state.active_conversation_id.clone() {
+            return existing;
+        }
+        // Carry a safety mode chosen on the empty composer into the first
+        // conversation created by sending a message.
+        let inherited_safety_mode = std::mem::replace(
+            &mut self.pending_safety_mode,
+            oxideterm_gpui_ui::ai::AiSafetyMode::Default,
+        );
+        let created = self.create_conversation(id, title, now, profile);
+        if inherited_safety_mode != oxideterm_gpui_ui::ai::AiSafetyMode::Default {
+            self.safety_modes_by_conversation
+                .insert(created.clone(), inherited_safety_mode);
+        }
+        created
     }
     pub fn add_message(&mut self, conversation: &str, message: AiChatMessage) {
         let id = message.id.clone();

@@ -347,6 +347,8 @@ pub struct AiWorkspaceEntity {
     chat_initialized: bool,
     chat_initialization_error: Option<AiChatInitializationError>,
     safety_modes_by_conversation: HashMap<String, oxideterm_gpui_ui::ai::AiSafetyMode>,
+    // Stores the safety mode chosen on an empty composer before the first turn creates a conversation.
+    pending_safety_mode: oxideterm_gpui_ui::ai::AiSafetyMode,
     loading_conversations: HashSet<String>,
     pub queued_chat_turns: HashMap<String, VecDeque<AiQueuedChatTurn>>,
     pub chat_launches: HashMap<String, String>,
@@ -803,6 +805,7 @@ impl AiWorkspaceEntity {
     }
 
     pub fn reset_chat_for_new_conversation(&mut self) {
+        self.pending_safety_mode = oxideterm_gpui_ui::ai::AiSafetyMode::Default;
         self.chat_ui.images.clear();
         self.chat_ui.image_import = None;
         self.chat_ui.image_preview = None;
@@ -1377,6 +1380,7 @@ impl AiWorkspaceEntity {
             chat_initialized: false,
             chat_initialization_error: None,
             safety_modes_by_conversation: HashMap::new(),
+            pending_safety_mode: oxideterm_gpui_ui::ai::AiSafetyMode::Default,
             loading_conversations: HashSet::new(),
             queued_chat_turns: HashMap::new(),
             chat_launches: HashMap::new(),
@@ -1586,7 +1590,7 @@ impl AiWorkspaceEntity {
             .active_conversation_id
             .as_deref()
             .map(|id| self.conversation_safety_mode(id))
-            .unwrap_or(oxideterm_gpui_ui::ai::AiSafetyMode::Default)
+            .unwrap_or(self.pending_safety_mode)
     }
 
     pub fn conversation_safety_mode(&self, id: &str) -> oxideterm_gpui_ui::ai::AiSafetyMode {
@@ -1673,6 +1677,7 @@ impl AiWorkspaceEntity {
             }
         }
         if self.conversation_state.active_conversation_id.as_ref() != Some(&id) {
+            self.pending_safety_mode = oxideterm_gpui_ui::ai::AiSafetyMode::Default;
             self.cancel_history_page_loads();
             if self.history.edit_load.take().is_some() {
                 if let Some(previous) = self.conversation_state.active_conversation_id.clone() {
@@ -1858,6 +1863,7 @@ impl AiWorkspaceEntity {
         self.chat_ui.prompt_cache_stats.clear();
         self.chat_ui.live_turn_replays.clear();
         self.safety_modes_by_conversation.clear();
+        self.pending_safety_mode = oxideterm_gpui_ui::ai::AiSafetyMode::Default;
         self.clear_conversation_rename();
     }
 
@@ -1866,8 +1872,10 @@ impl AiWorkspaceEntity {
         mode: oxideterm_gpui_ui::ai::AiSafetyMode,
     ) {
         let Some(conversation_id) = self.conversation_state.active_conversation_id.as_ref() else {
+            self.pending_safety_mode = mode;
             return;
         };
+        self.pending_safety_mode = oxideterm_gpui_ui::ai::AiSafetyMode::Default;
         if mode == oxideterm_gpui_ui::ai::AiSafetyMode::Default {
             self.safety_modes_by_conversation.remove(conversation_id);
         } else {
@@ -6226,6 +6234,37 @@ mod entity_tests {
         assert!(terminal_inline_wake.is_stopped());
         assert!(chat_stream_wake.is_stopped());
         assert!(compaction_wake.is_stopped());
+    }
+
+    #[gpui::test]
+    fn empty_composer_safety_mode_persists_into_first_created_conversation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use oxideterm_gpui_ui::ai::AiSafetyMode;
+
+        let runtime = test_runtime();
+        let entity = cx.new(|cx| {
+            AiWorkspaceEntity::new(runtime.clone(), oxideterm_ai::AiProviderKeyStore::new(), cx)
+        });
+        entity.update(cx, |ai, _| {
+            assert_eq!(ai.active_conversation_safety_mode(), AiSafetyMode::Default);
+
+            ai.set_active_conversation_safety_mode(AiSafetyMode::Auto);
+            assert_eq!(ai.active_conversation_safety_mode(), AiSafetyMode::Auto);
+
+            ai.set_active_conversation_safety_mode(AiSafetyMode::Bypass);
+            assert_eq!(ai.active_conversation_safety_mode(), AiSafetyMode::Bypass);
+
+            let first = ai.ensure_conversation("first".into(), None, 1, None);
+            assert_eq!(first, "first");
+            assert_eq!(ai.active_conversation_safety_mode(), AiSafetyMode::Bypass);
+            assert_eq!(ai.conversation_safety_mode("first"), AiSafetyMode::Bypass);
+
+            let second = ai.create_conversation("second".into(), None, 2, None);
+            assert_eq!(second, "second");
+            assert_eq!(ai.active_conversation_safety_mode(), AiSafetyMode::Default);
+            assert_eq!(ai.conversation_safety_mode("first"), AiSafetyMode::Bypass);
+        });
     }
 }
 

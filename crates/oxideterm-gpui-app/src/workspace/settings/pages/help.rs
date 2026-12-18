@@ -170,22 +170,44 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn open_help_url(&mut self, url: &str, cx: &mut Context<Self>) {
-        if let Err(error) = open_external_url(url) {
-            self.push_ai_settings_toast(error.to_string(), TerminalNoticeVariant::Error, cx);
-            cx.notify();
-        }
+        // Dispatch off the GPUI UI thread so Windows `ShellExecuteW` never pumps
+        // a nested Win32 message loop while `App`/`Window` RefCells are borrowed.
+        let url = url.to_string();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { open_external_url(&url).map_err(|error| error.to_string()) })
+                .await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |app, cx| {
+                    app.push_ai_settings_toast(error, TerminalNoticeVariant::Error, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(in crate::workspace) fn open_help_log_directory(&mut self, cx: &mut Context<Self>) {
         crate::logging::dump_diagnostic_snapshot_on_open_logs(self.settings_store.settings());
         let log_dir = self.help_log_directory();
-        let opened = std::fs::create_dir_all(&log_dir)
-            .and_then(|()| open_path_external(&log_dir))
-            .map_err(|error| error.to_string());
-        if let Err(error) = opened {
-            self.push_ai_settings_toast(error, TerminalNoticeVariant::Error, cx);
-            cx.notify();
-        }
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    std::fs::create_dir_all(&log_dir)
+                        .and_then(|()| open_path_external(&log_dir))
+                        .map_err(|error| error.to_string())
+                })
+                .await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |app, cx| {
+                    app.push_ai_settings_toast(error, TerminalNoticeVariant::Error, cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     pub(in crate::workspace) fn help_log_directory(&self) -> std::path::PathBuf {
