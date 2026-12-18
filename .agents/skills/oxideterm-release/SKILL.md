@@ -161,13 +161,14 @@ Thank you to the external contributors to this release:
 
 Place the two example sections in their respective language blocks, not together as a third bilingual section.
 
-#### Opening summary
+#### Top highlights block
 
-The opening summary tells the reader what this release is about; it is not a table of contents.
+Start every language block with a concise 3–5 bullet highlights section (`#### ✨ 本版必看亮点` in Chinese, `#### ✨ Key Highlights` in English) before the full categorized details below, so a reader scanning the release page grasps the release's core density in three seconds:
 
-- Lead with the main line: the one or two changes users will notice most. Choose them by user-visible impact first, then compatibility or breaking changes. Commit count and effort are not criteria.
-- Do not list the remaining changes in the summary and do not end with "and more" wording. Put them in the sections below. At most add one closing clause that groups the rest, such as "also fixes SSH reconnect and layout issues".
-- When no change stands out, say plainly that the release is mainly fixes.
+- Keep to 3–5 bullets, each starting with a short bold lead-in (`- **<Headline>**: <one crisp phrase>` / `- **<亮点标题>**：<一句话概括>`).
+- Lead with the changes users will notice most by user-visible impact first, then compatibility or breaking changes; commit count and implementation effort are not criteria.
+- Keep each bullet to one crisp sentence without "and more" padding; put the full breakdown in the categorized sections below.
+- When a release is mainly fixes, use 3 short bold bullets summarizing the highest-impact fixes instead of inventing feature headlines.
 - Judge impact from the diff and user-facing behavior, not from commit order or titles.
 
 #### Fixes for regressions introduced inside the release range
@@ -192,7 +193,7 @@ Treat the levels as coverage and grouping guidance, not fixed templates. Determi
 
 Apply channel-specific emphasis:
 
-- **Stable:** Summarize the complete delta since the previous stable tag. In each language block, start with one short release summary, then use only useful sections such as `#### ✨ Highlights` / `#### ✨ 重点更新`, `#### 🛠️ Fixes` / `#### 🛠️ 修复`, `#### 🔒 Security` / `#### 🔒 安全`, or `#### 🧰 Release Maintenance` / `#### 🧰 发布维护`. Emphasize user-visible behavior and compatibility. The composed GitHub Release body must begin with `[中文](#中文) | [English](#english)` navigation, followed by the complete `### 中文` block and then the matching `### English` block, omit both a product-major heading such as `# OxideTerm 2.0` and a repeated version heading such as `## 2.0.7`, then place `## 📥 Download for your system`, installation tips, and links after both language blocks.
+- **Stable:** Summarize the complete delta since the previous stable tag. In each language block, start with the 3–5 bullet `#### ✨ 本版必看亮点` / `#### ✨ Key Highlights` block, then follow with the full categorized sections below (such as platform experience, terminal & workspace, AI & MCP, SSH/forwarding/files, or `#### 🛠️ Fixes` / `#### 🔒 Security`). Emphasize user-visible behavior and compatibility. The composed GitHub Release body must begin with `[中文](#中文) | [English](#english)` navigation, followed by the complete `### 中文` block and then the matching `### English` block, omit both a product-major heading such as `# OxideTerm 2.0` and a repeated version heading such as `## 2.0.7`, then place `## 📥 Download for your system`, installation tips, and links after both language blocks.
 - **Beta:** Summarize the delta since the previous beta tag in complete English and Chinese blocks. State what is approaching stable, what changed, and which workflows need validation. Mention known limitations only when supported by the diff or issue context, and include them in both languages.
 - **GPUI preview:** Summarize the delta since the previous GPUI preview tag in complete English and Chinese blocks. Focus on newly testable native UI/runtime work, parity, rough edges, and concrete testing targets. Apply the selected detail level while keeping the writing test-oriented rather than turning preview notes into stable-release marketing.
 

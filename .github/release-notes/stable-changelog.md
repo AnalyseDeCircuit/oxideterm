@@ -8,7 +8,13 @@ corresponding GitHub Release.
 
 ## 2.5.5
 
-OxideTerm 2.5.5 brings native Windows X11 forwarding with a managed VcXsrv runtime plugin, live-switchable Linux system titlebars, one-step terminal duplication, and a unified floating approval bar for both AI assistant and external MCP requests—alongside fixes for Windows context-menu stalls, WSL file navigation, Linux automount freezes, FTP root listings, and SSH forwarding discovery.
+#### ✨ Key Highlights
+
+- **Native Windows X11 forwarding**: Loopback X11 with SECURITY negotiation (no `xauth`), optional managed VcXsrv plugin, and auto-discovery for system VcXsrv / Xming.
+- **Live-switchable Linux system titlebars**: Toggle between OxideTerm's custom titlebar and native desktop window decorations on the fly without restarting.
+- **Unified floating approval bar**: Approve or deny live AI tool runs and external Public MCP requests in place with a scrollable preview from the bottom-right corner.
+- **One-step terminal duplication**: Duplicate the active SSH, Local, or WSL terminal (`Cmd/Ctrl+Shift+N`) while keeping its current working directory.
+- **High-impact reliability fixes**: Eliminated Windows large-selection context-menu freezes, Linux automount file-manager stalls, empty Unix FTP root listings, and WSL directory jumps.
 
 #### 🖥️ Windows, Linux & platform experience
 
