@@ -218,3 +218,39 @@ impl ScopeTrigger {
         )
     }
 }
+
+pub fn empty_scope(
+    tokens: &ThemeTokens,
+    i18n: &I18n,
+    show_all: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    use oxideterm_gpui_ui::button::{
+        ButtonOptions, ButtonRadius, ButtonSize, ButtonVariant, button_with,
+    };
+    oxideterm_gpui_ui::empty_state(
+        tokens,
+        svg()
+            .path(LucideIcon::LayoutList.path())
+            .size(px(24.0))
+            .text_color(rgb(tokens.ui.accent))
+            .into_any_element(),
+        i18n.t("sidebar.tab_scope.empty"),
+        None,
+        Some(
+            button_with(
+                tokens,
+                i18n.t("sidebar.tab_scope.show_all"),
+                ButtonOptions {
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Default,
+                    radius: ButtonRadius::Md,
+                    disabled: false,
+                },
+            )
+            .on_mouse_down(MouseButton::Left, show_all)
+            .into_any_element(),
+        ),
+    )
+    .size_full()
+    .into_any_element()
+}

@@ -1,4 +1,8 @@
 use super::*;
+use oxideterm_gpui_shell::chrome::{readable_color, titlebar_button_hover};
+use oxideterm_gpui_shell::titlebar::{
+    TitlebarAction, TitlebarButton, TitlebarStyle, WorkspaceTitlebar,
+};
 
 const TITLEBAR_CONTROL_ICON_SIZE: f32 = 12.0;
 const TITLEBAR_CONTROL_WIDTH: f32 = 46.0;
@@ -318,37 +322,13 @@ impl WorkspaceApp {
         // Keep the native drag bar merged with peripheral workspace chrome so
         // light palettes frame the center canvas cleanly without a top seam.
         let titlebar_bg = theme.shell_bg();
-        let text_color = readable_color(titlebar_bg, theme.text_muted, theme.text);
+        let style = TitlebarStyle::new(&self.tokens);
+        let text_color = style.text;
         let button_layout = client_titlebar_button_layout(cx);
         let supported_controls = window.window_controls();
         let show_client_controls = cfg!(any(target_os = "windows", target_os = "linux"))
             && self.window_titlebar_controls_visible(window);
         let show_native_controls = cfg!(target_os = "macos") && !window.is_fullscreen();
-        let action_button_size = self.tokens.metrics.titlebar_height - 6.0;
-        let action_button_padding = self.tokens.spacing.one / 2.0;
-        let action_button_width = action_button_size + action_button_padding * 2.0;
-        let left_controls_width = if show_native_controls {
-            72.0
-        } else if show_client_controls {
-            visible_window_buttons(button_layout.left, supported_controls).count() as f32
-                * TITLEBAR_CONTROL_WIDTH
-        } else {
-            0.0
-        };
-        let right_controls_width = if show_client_controls {
-            visible_window_buttons(button_layout.right, supported_controls).count() as f32
-                * TITLEBAR_CONTROL_WIDTH
-        } else {
-            0.0
-        };
-        let background_count = self.background_task_count(cx);
-        let background_count_label = background_count.to_string();
-        let background_width = if background_count > 0 {
-            action_button_width
-                + background_count_label.len() as f32 * self.tokens.metrics.titlebar_label_font_size
-        } else {
-            0.0
-        };
         // On split Linux layouts keep workspace actions away from the close button.
         let actions_on_left = cfg!(target_os = "windows")
             || (cfg!(target_os = "linux")
@@ -356,335 +336,216 @@ impl WorkspaceApp {
                     .right
                     .contains(&Some(gpui::WindowButton::Close))
                     || button_layout.left.iter().all(Option::is_none)));
-        // Align the outermost utility icon's center with the activity rail directly below it.
-        let rail_edge_inset =
-            (self.tokens.metrics.activity_bar_width - action_button_width).max(0.0) / 2.0;
-        let actions_leading_inset = if actions_on_left && left_controls_width == 0.0 {
-            rail_edge_inset
+
+        let left_controls = if show_native_controls {
+            Some((
+                72.0,
+                div().w(px(72.0)).h_full().flex_none().into_any_element(),
+            ))
+        } else if show_client_controls && cfg!(target_os = "linux") {
+            Some((
+                visible_window_buttons(button_layout.left, supported_controls).count() as f32
+                    * TITLEBAR_CONTROL_WIDTH,
+                self.render_client_titlebar_controls(
+                    button_layout.left,
+                    supported_controls,
+                    titlebar_bg,
+                    text_color,
+                    window.is_maximized(),
+                    cx,
+                ),
+            ))
         } else {
-            0.0
+            None
         };
-        let actions_trailing_inset = if !actions_on_left && right_controls_width == 0.0 {
-            rail_edge_inset
-        } else {
-            0.0
-        };
-        let actions_width =
-            action_button_width * 3.0 + actions_leading_inset + actions_trailing_inset;
-        let left_min_width =
-            left_controls_width + if actions_on_left { actions_width } else { 0.0 };
-        let right_min_width = right_controls_width
-            + background_width
-            + if actions_on_left { 0.0 } else { actions_width };
-        let side_min_width = left_min_width.max(right_min_width);
-        let scope_available_width = f32::from(window.viewport_size().width)
-            - side_min_width * 2.0
-            - self.tokens.spacing.two * 2.0;
-        let tab_scope_trigger = self.render_tab_scope_trigger(
-            scope_available_width,
-            text_color,
-            titlebar_button_hover(titlebar_bg),
-            cx,
-        );
-        let left_side_min_width = if tab_scope_trigger.is_some() {
-            side_min_width
-        } else {
-            left_min_width
-        };
-        let right_side_min_width = if tab_scope_trigger.is_some() {
-            side_min_width
-        } else {
-            right_min_width
-        };
-        let background_label = self
-            .i18n
-            .t("sidebar.background_tasks.summary")
-            .replace("{{count}}", &background_count_label);
-        let background_workspace = cx.entity().downgrade();
-        let zen_label = self.i18n.t("sidebar.actions.enter_zen");
-        let zen_tooltip = tabs::effective_shortcut_label(
-            "app.zenMode",
-            &self.settings_store.settings().keybindings.overrides,
-        )
-        .map_or_else(
-            || zen_label.clone(),
-            |shortcut| format!("{zen_label} ({shortcut})"),
-        );
-        let zen_workspace = cx.entity().downgrade();
-        let palette_label = self.i18n.t("command_palette.title");
-        let palette_tooltip = tabs::effective_shortcut_label(
-            "app.commandPalette",
-            &self.settings_store.settings().keybindings.overrides,
-        )
-        .map_or_else(
-            || palette_label.clone(),
-            |shortcut| format!("{palette_label} ({shortcut})"),
-        );
-        let palette_workspace = cx.entity().downgrade();
+        let right_controls = show_client_controls.then(|| {
+            (
+                visible_window_buttons(button_layout.right, supported_controls).count() as f32
+                    * TITLEBAR_CONTROL_WIDTH,
+                self.render_client_titlebar_controls(
+                    button_layout.right,
+                    supported_controls,
+                    titlebar_bg,
+                    text_color,
+                    window.is_maximized(),
+                    cx,
+                ),
+            )
+        });
         let scheme = self
             .settings_store
             .settings()
             .appearance
             .active_scheme(self.system_dark);
-        let dark = scheme.is_some_and(oxideterm_settings::AppearanceScheme::is_dark);
-        let theme_label = self.i18n.t(match scheme {
-            None => "settings_view.appearance.configure_schemes",
-            Some(_) if dark => "sidebar.tooltips.switch_to_light",
-            Some(_) => "sidebar.tooltips.switch_to_dark",
-        });
-        let theme_toggle_workspace = cx.entity().downgrade();
         let disclaimer_locked = self.onboarding_disclaimer_locked();
+        let background_count = self.background_task_count(cx);
+        let tasks = self.titlebar_background_tasks(style, background_count, disclaimer_locked, cx);
+        WorkspaceTitlebar {
+            style,
+            background: self.workspace_chrome_background(titlebar_bg),
+            divider: self.workspace_chrome_divider(),
+            blur: oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0),
+            actions_on_left,
+            dark_scheme: scheme.map(oxideterm_settings::AppearanceScheme::is_dark),
+            left_controls,
+            right_controls,
+            left_fill: self
+                .render_window_drag_region("workspace-titlebar-drag-left", cx)
+                .into_any_element(),
+            right_fill: self
+                .render_window_drag_region("workspace-titlebar-drag-right", cx)
+                .into_any_element(),
+            background_tasks: Some((background_count, tasks)),
+        }
+        .render(
+            &self.tokens,
+            f32::from(window.viewport_size().width),
+            |width, text, hover| self.render_tab_scope_trigger(width, text, hover, cx),
+            |wrapper, button| self.bind_titlebar_action(wrapper, button, disclaimer_locked, cx),
+        )
+        .when(
+            cfg!(target_os = "linux") && supported_controls.window_menu,
+            |bar| {
+                bar.on_mouse_down(MouseButton::Right, |event, window, cx| {
+                    window.show_window_menu(event.position);
+                    cx.stop_propagation();
+                })
+            },
+        )
+        .into_any_element()
+    }
 
-        let actions = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .when(actions_leading_inset > 0.0, |row| {
-                row.pl(px(actions_leading_inset))
-            })
-            .when(actions_trailing_inset > 0.0, |row| {
-                row.pr(px(actions_trailing_inset))
-            })
-            .child(
-                div()
-                    .id("titlebar-command-palette-button")
-                    .flex_none()
-                    .px(px(action_button_padding))
-                    .role(gpui::Role::Button)
-                    .aria_label(palette_label)
-                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
-                        let _ = palette_workspace.update(cx, |this, cx| {
-                            this.open_command_palette(window, cx);
-                        });
-                    })
-                    .child(self.workspace_tooltip_icon_button(
-                        LucideIcon::Search,
-                        self.tokens.metrics.sidebar_action_icon_size,
-                        rgb(text_color),
-                        IconButtonOptions {
-                            disabled: disclaimer_locked,
-                            ..IconButtonOptions::opaque_toolbar(
-                                action_button_size,
-                                ButtonRadius::Md,
-                            )
-                        },
-                        palette_tooltip.clone(),
-                        "titlebar-command-palette",
-                        true,
-                        cx.listener(move |this, _, window, cx| {
-                            this.clear_workspace_tooltip(&palette_tooltip, cx);
-                            this.open_command_palette(window, cx);
-                            cx.stop_propagation();
-                        }),
-                        cx.entity(),
-                    )),
-            )
-            .child(
-                div()
-                    .id("titlebar-zen-button")
-                    .flex_none()
-                    .px(px(action_button_padding))
-                    .role(gpui::Role::Button)
-                    .aria_label(zen_label)
-                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
-                        let _ = zen_workspace.update(cx, |this, cx| this.toggle_zen_mode(cx));
-                    })
-                    .child(self.workspace_tooltip_icon_button(
-                        LucideIcon::EyeOff,
-                        self.tokens.metrics.sidebar_action_icon_size,
-                        rgb(text_color),
-                        IconButtonOptions {
-                            disabled: disclaimer_locked,
-                            ..IconButtonOptions::opaque_toolbar(
-                                action_button_size,
-                                ButtonRadius::Md,
-                            )
-                        },
-                        zen_tooltip.clone(),
-                        "titlebar-zen",
-                        true,
-                        cx.listener(move |this, _, _, cx| {
-                            this.clear_workspace_tooltip(&zen_tooltip, cx);
-                            this.toggle_zen_mode(cx);
-                            cx.stop_propagation();
-                        }),
-                        cx.entity(),
-                    )),
-            )
-            .child(
-                div()
-                    .id("titlebar-theme-button")
-                    .flex_none()
-                    .px(px(action_button_padding))
-                    .role(gpui::Role::Button)
-                    .aria_label(theme_label.clone())
-                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| {
-                        let _ = theme_toggle_workspace.update(cx, |this, cx| {
-                            this.toggle_titlebar_theme(cx);
-                        });
-                    })
-                    .child(self.workspace_tooltip_icon_button(
-                        if dark {
-                            LucideIcon::Moon
-                        } else {
-                            LucideIcon::Sun
-                        },
-                        self.tokens.metrics.sidebar_action_icon_size,
-                        rgb(text_color),
-                        IconButtonOptions {
-                            disabled: disclaimer_locked || self.theme_transition.is_some(),
-                            ..IconButtonOptions::opaque_toolbar(
-                                action_button_size,
-                                ButtonRadius::Md,
-                            )
-                        },
-                        theme_label.clone(),
-                        "titlebar-theme-toggle",
-                        true,
-                        cx.listener(move |this, _, _, cx| {
-                            this.clear_workspace_tooltip(&theme_label, cx);
-                            this.toggle_titlebar_theme(cx);
-                            cx.stop_propagation();
-                        }),
-                        cx.entity(),
-                    )),
-            );
-        let (left_actions, right_actions) = if actions_on_left {
-            (Some(actions), None)
-        } else {
-            (None, Some(actions))
-        };
+    fn run_titlebar_action(
+        &mut self,
+        action: TitlebarAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            TitlebarAction::Palette => self.open_command_palette(window, cx),
+            TitlebarAction::Zen => self.toggle_zen_mode(cx),
+            TitlebarAction::Theme => self.toggle_titlebar_theme(cx),
+        }
+    }
 
-        div()
-            .w_full()
-            .h(px(self.tokens.metrics.titlebar_height))
-            .flex()
-            .flex_row()
-            .items_center()
-            .when_some(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0),
-                |bar, radius| bar.backdrop_blur(radius),
-            )
-            .bg(self.workspace_chrome_background(titlebar_bg))
-            .border_b_1()
-            .border_color(self.workspace_chrome_divider())
-            .text_size(px(self.tokens.metrics.titlebar_label_font_size))
-            .text_color(rgb(text_color))
-            // Equal side regions keep the selector centered in the window,
-            // regardless of which side owns the native caption controls.
-            .child(
+    fn bind_titlebar_action(
+        &self,
+        wrapper: gpui::Div,
+        button: TitlebarButton,
+        locked: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let label = self.i18n.t(button.label_key);
+        let tooltip = button
+            .shortcut
+            .and_then(|key| {
+                tabs::effective_shortcut_label(
+                    key,
+                    &self.settings_store.settings().keybindings.overrides,
+                )
+            })
+            .map_or_else(|| label.clone(), |shortcut| format!("{label} ({shortcut})"));
+        let action = button.action;
+        let disabled =
+            locked || (matches!(action, TitlebarAction::Theme) && self.theme_transition.is_some());
+        let workspace = cx.weak_entity();
+        wrapper
+            .id(button.id)
+            .role(gpui::Role::Button)
+            .aria_label(label)
+            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                let _ =
+                    workspace.update(cx, |this, cx| this.run_titlebar_action(action, window, cx));
+            })
+            .child(self.workspace_tooltip_icon_button(
+                button.icon,
+                button.icon_size,
+                button.color,
+                IconButtonOptions {
+                    disabled,
+                    ..button.options
+                },
+                tooltip.clone(),
+                button.tooltip_id,
+                true,
+                cx.listener(move |this, _, window, cx| {
+                    this.clear_workspace_tooltip(&tooltip, cx);
+                    this.run_titlebar_action(action, window, cx);
+                    cx.stop_propagation();
+                }),
+                cx.entity(),
+            ))
+            .into_any_element()
+    }
+
+    fn titlebar_background_tasks(
+        &self,
+        style: TitlebarStyle,
+        background_count: usize,
+        disclaimer_locked: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let background_count_label = background_count.to_string();
+        let background_label = self
+            .i18n
+            .t("sidebar.background_tasks.summary")
+            .replace("{{count}}", &background_count_label);
+        let background_workspace = cx.entity().downgrade();
+        oxideterm_gpui_ui::motion::inline_presence(
+            &self.tokens,
+            "titlebar-background-tasks-presence",
+            background_count > 0,
+            (background_count > 0).then(|| {
                 div()
-                    .flex_1()
-                    .min_w(px(left_side_min_width))
-                    .h_full()
-                    .flex()
-                    .when(show_native_controls, |side| {
-                        side.child(div().w(px(72.0)).h_full().flex_none())
-                    })
-                    .when(show_client_controls && cfg!(target_os = "linux"), |side| {
-                        side.child(self.render_client_titlebar_controls(
-                            button_layout.left,
-                            supported_controls,
-                            titlebar_bg,
-                            text_color,
-                            window.is_maximized(),
-                            cx,
-                        ))
-                    })
-                    .children(left_actions)
-                    .child(self.render_window_drag_region("workspace-titlebar-drag-left", cx)),
-            )
-            .when_some(tab_scope_trigger, |bar, trigger| bar.child(trigger))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(right_side_min_width))
-                    .h_full()
+                    .id("titlebar-background-tasks-button")
+                    .flex_none()
                     .flex()
                     .items_center()
-                    .child(self.render_window_drag_region("workspace-titlebar-drag-right", cx))
-                    .child(oxideterm_gpui_ui::motion::inline_presence(
-                        &self.tokens,
-                        "titlebar-background-tasks-presence",
-                        background_count > 0,
-                        (background_count > 0).then(|| {
-                            div()
-                                .id("titlebar-background-tasks-button")
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .px(px(action_button_padding))
-                                .role(gpui::Role::Button)
-                                .aria_label(background_label.clone())
-                                .when(!disclaimer_locked, |el| el.cursor_pointer())
-                                .when(disclaimer_locked, |el| el.opacity(0.42))
-                                .on_a11y_action(
-                                    gpui::AccessibleAction::Click,
-                                    move |_, window, cx| {
-                                        let _ = background_workspace.update(cx, |this, cx| {
-                                            this.open_background_task_picker(window, cx);
-                                        });
-                                    },
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, window, cx| {
-                                        this.open_background_task_picker(window, cx);
-                                        cx.stop_propagation();
-                                    }),
-                                )
-                                .child(self.workspace_tooltip_icon_button(
-                                    LucideIcon::ListChecks,
-                                    self.tokens.metrics.sidebar_action_icon_size,
-                                    rgb(text_color),
-                                    IconButtonOptions {
-                                        disabled: disclaimer_locked,
-                                        ..IconButtonOptions::opaque_toolbar(
-                                            action_button_size,
-                                            ButtonRadius::Md,
-                                        )
-                                    },
-                                    background_label.clone(),
-                                    "titlebar-background-tasks",
-                                    true,
-                                    cx.listener(move |this, _, window, cx| {
-                                        this.clear_workspace_tooltip(&background_label, cx);
-                                        this.open_background_task_picker(window, cx);
-                                        cx.stop_propagation();
-                                    }),
-                                    cx.entity(),
-                                ))
-                                .child(oxideterm_gpui_ui::motion::status_crossfade(
-                                    &self.tokens,
-                                    "titlebar-background-tasks-count",
-                                    background_count_label.clone(),
-                                    |label| div().child(label.clone()).into_any_element(),
-                                ))
-                                .into_any_element()
-                        }),
-                    ))
-                    .children(right_actions)
-                    .when(show_client_controls, |side| {
-                        side.child(self.render_client_titlebar_controls(
-                            button_layout.right,
-                            supported_controls,
-                            titlebar_bg,
-                            text_color,
-                            window.is_maximized(),
-                            cx,
-                        ))
-                    }),
-            )
-            .when(
-                cfg!(target_os = "linux") && supported_controls.window_menu,
-                |bar| {
-                    bar.on_mouse_down(MouseButton::Right, |event, window, cx| {
-                        window.show_window_menu(event.position);
-                        cx.stop_propagation();
+                    .px(px(style.button_padding))
+                    .role(gpui::Role::Button)
+                    .aria_label(background_label.clone())
+                    .when(!disclaimer_locked, |el| el.cursor_pointer())
+                    .when(disclaimer_locked, |el| el.opacity(0.42))
+                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                        let _ = background_workspace.update(cx, |this, cx| {
+                            this.open_background_task_picker(window, cx);
+                        });
                     })
-                },
-            )
-            .into_any_element()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.open_background_task_picker(window, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                    .child(self.workspace_tooltip_icon_button(
+                        LucideIcon::ListChecks,
+                        self.tokens.metrics.sidebar_action_icon_size,
+                        rgb(style.text),
+                        IconButtonOptions {
+                            disabled: disclaimer_locked,
+                            ..IconButtonOptions::opaque_toolbar(style.button_size, ButtonRadius::Md)
+                        },
+                        background_label.clone(),
+                        "titlebar-background-tasks",
+                        true,
+                        cx.listener(move |this, _, window, cx| {
+                            this.clear_workspace_tooltip(&background_label, cx);
+                            this.open_background_task_picker(window, cx);
+                            cx.stop_propagation();
+                        }),
+                        cx.entity(),
+                    ))
+                    .child(oxideterm_gpui_ui::motion::status_crossfade(
+                        &self.tokens,
+                        "titlebar-background-tasks-count",
+                        background_count_label.clone(),
+                        |label| div().child(label.clone()).into_any_element(),
+                    ))
+                    .into_any_element()
+            }),
+        )
+        .into_any_element()
     }
 
     pub(in crate::workspace) fn render_client_titlebar_controls(

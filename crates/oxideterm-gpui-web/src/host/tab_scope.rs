@@ -258,7 +258,13 @@ impl Workspace {
         }
     }
 
-    pub(super) fn scope_trigger(&self, width: f32, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(super) fn scope_trigger(
+        &self,
+        width: f32,
+        text_color: u32,
+        hover_bg: u32,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let tokens = self.tokens;
         ScopeTrigger {
             label: self.scope_label(self.layout.scope()).0,
@@ -266,8 +272,8 @@ impl Workspace {
             visible_count: self.layout.main_tabs().count(),
             total_count: self.layout.unfiltered_main_tabs().count(),
             available_width: width,
-            text_color: tokens.ui.text_muted,
-            hover_bg: tokens.ui.bg_hover,
+            text_color,
+            hover_bg,
         }
         .render(&tokens, &self.i18n, |button, action, label| {
             let owner = cx.weak_entity();
@@ -291,31 +297,10 @@ impl Workspace {
     }
 
     pub(super) fn empty_scope(&self, cx: &Context<Self>) -> AnyElement {
-        use oxideterm_gpui_ui::button::*;
-        oxideterm_gpui_ui::empty_state(
+        oxideterm_gpui_shell::tabs::scope::empty_scope(
             &self.tokens,
-            super::chrome::glyph(LucideIcon::LayoutList, 24., self.tokens.ui.accent),
-            self.i18n.t("sidebar.tab_scope.empty"),
-            None,
-            Some(
-                button_with(
-                    &self.tokens,
-                    self.i18n.t("sidebar.tab_scope.show_all"),
-                    ButtonOptions {
-                        variant: ButtonVariant::Outline,
-                        size: ButtonSize::Default,
-                        radius: ButtonRadius::Md,
-                        disabled: false,
-                    },
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|h, _, w, cx| h.select_scope(Scope::All, w, cx)),
-                )
-                .into_any_element(),
-            ),
+            &self.i18n,
+            cx.listener(|h, _, w, cx| h.select_scope(Scope::All, w, cx)),
         )
-        .size_full()
-        .into_any_element()
     }
 }

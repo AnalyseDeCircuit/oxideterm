@@ -1,0 +1,230 @@
+//! The workspace title bar sizes its two edges together. Hosts supply native
+//! caption controls, draggable space or gateway status, and action bindings.
+use crate::chrome::{readable_color, titlebar_button_hover};
+use gpui::{AnyElement, Div, Pixels, Rgba, div, prelude::*, px, rgb};
+use oxideterm_gpui_ui::button::{ButtonRadius, IconButtonOptions};
+use oxideterm_gpui_ui::icons::LucideIcon;
+use oxideterm_theme::ThemeTokens;
+
+#[derive(Clone, Copy)]
+pub enum TitlebarAction {
+    Palette,
+    Zen,
+    Theme,
+}
+
+pub struct TitlebarButton {
+    pub action: TitlebarAction,
+    pub id: &'static str,
+    pub tooltip_id: &'static str,
+    pub label_key: &'static str,
+    pub shortcut: Option<&'static str>,
+    pub icon: LucideIcon,
+    pub icon_size: f32,
+    pub color: Rgba,
+    pub options: IconButtonOptions,
+}
+
+#[derive(Clone, Copy)]
+pub struct TitlebarStyle {
+    pub text: u32,
+    pub button_size: f32,
+    pub button_padding: f32,
+}
+
+impl TitlebarStyle {
+    pub fn new(tokens: &ThemeTokens) -> Self {
+        let theme = tokens.ui;
+        Self {
+            text: readable_color(theme.shell_bg(), theme.text_muted, theme.text),
+            button_size: tokens.metrics.titlebar_height - 6.0,
+            button_padding: tokens.spacing.one / 2.0,
+        }
+    }
+}
+
+pub struct WorkspaceTitlebar {
+    pub style: TitlebarStyle,
+    pub background: Rgba,
+    pub divider: Rgba,
+    pub blur: Option<Pixels>,
+    pub actions_on_left: bool,
+    /// None means the user has not assigned a light/dark scheme.
+    pub dark_scheme: Option<bool>,
+    pub left_controls: Option<(f32, AnyElement)>,
+    pub right_controls: Option<(f32, AnyElement)>,
+    pub left_fill: AnyElement,
+    pub right_fill: AnyElement,
+    /// Keep the host's exit animation mounted even when the count reaches zero.
+    pub background_tasks: Option<(usize, AnyElement)>,
+}
+
+impl WorkspaceTitlebar {
+    pub fn render(
+        self,
+        tokens: &ThemeTokens,
+        viewport_width: f32,
+        scope: impl FnOnce(f32, u32, u32) -> Option<AnyElement>,
+        mut bind: impl FnMut(Div, TitlebarButton) -> AnyElement,
+    ) -> Div {
+        use TitlebarAction::*;
+        let buttons = [
+            (
+                Palette,
+                "titlebar-command-palette-button",
+                "titlebar-command-palette",
+                "command_palette.title",
+                Some("app.commandPalette"),
+                LucideIcon::Search,
+            ),
+            (
+                Zen,
+                "titlebar-zen-button",
+                "titlebar-zen",
+                "sidebar.actions.enter_zen",
+                Some("app.zenMode"),
+                LucideIcon::EyeOff,
+            ),
+            (
+                Theme,
+                "titlebar-theme-button",
+                "titlebar-theme-toggle",
+                match self.dark_scheme {
+                    None => "settings_view.appearance.configure_schemes",
+                    Some(true) => "sidebar.tooltips.switch_to_light",
+                    Some(false) => "sidebar.tooltips.switch_to_dark",
+                },
+                None,
+                if self.dark_scheme == Some(true) {
+                    LucideIcon::Moon
+                } else {
+                    LucideIcon::Sun
+                },
+            ),
+        ];
+        let TitlebarStyle {
+            text,
+            button_size,
+            button_padding,
+        } = self.style;
+        let left_controls_width = self.left_controls.as_ref().map_or(0.0, |v| v.0);
+        let right_controls_width = self.right_controls.as_ref().map_or(0.0, |v| v.0);
+        let action_button_width = button_size + button_padding * 2.0;
+        let background_width = match &self.background_tasks {
+            Some((count, _)) if *count > 0 => {
+                action_button_width
+                    + (count.ilog10() + 1) as f32 * tokens.metrics.titlebar_label_font_size
+            }
+            _ => 0.0,
+        };
+        let actions_on_left = self.actions_on_left;
+        // Align the outermost action with the activity rail unless caption controls intervene.
+        let rail_edge_inset =
+            (tokens.metrics.activity_bar_width - action_button_width).max(0.0) / 2.0;
+        let actions_leading_inset = if actions_on_left && left_controls_width == 0.0 {
+            rail_edge_inset
+        } else {
+            0.0
+        };
+        let actions_trailing_inset = if !actions_on_left && right_controls_width == 0.0 {
+            rail_edge_inset
+        } else {
+            0.0
+        };
+        let actions_width = action_button_width * buttons.len() as f32
+            + actions_leading_inset
+            + actions_trailing_inset;
+        let left_min_width =
+            left_controls_width + if actions_on_left { actions_width } else { 0.0 };
+        let right_min_width = right_controls_width
+            + background_width
+            + if actions_on_left { 0.0 } else { actions_width };
+        let side_min_width = left_min_width.max(right_min_width);
+        let scope_available_width =
+            viewport_width - side_min_width * 2.0 - tokens.spacing.two * 2.0;
+        let trigger = scope(
+            scope_available_width,
+            text,
+            titlebar_button_hover(tokens.ui.shell_bg()),
+        );
+        let (left_min, right_min) = if trigger.is_some() {
+            (side_min_width, side_min_width)
+        } else {
+            (left_min_width, right_min_width)
+        };
+
+        let actions = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .when(actions_leading_inset > 0.0, |row| {
+                row.pl(px(actions_leading_inset))
+            })
+            .when(actions_trailing_inset > 0.0, |row| {
+                row.pr(px(actions_trailing_inset))
+            })
+            .children(buttons.into_iter().map(
+                |(action, id, tooltip_id, label_key, shortcut, icon)| {
+                    bind(
+                        div().flex_none().px(px(button_padding)),
+                        TitlebarButton {
+                            action,
+                            id,
+                            tooltip_id,
+                            label_key,
+                            shortcut,
+                            icon,
+                            icon_size: tokens.metrics.sidebar_action_icon_size,
+                            color: rgb(text),
+                            options: IconButtonOptions::opaque_toolbar(
+                                button_size,
+                                ButtonRadius::Md,
+                            ),
+                        },
+                    )
+                },
+            ));
+        let (left_actions, right_actions) = if actions_on_left {
+            (Some(actions), None)
+        } else {
+            (None, Some(actions))
+        };
+
+        div()
+            .w_full()
+            .h(px(tokens.metrics.titlebar_height))
+            .flex()
+            .flex_row()
+            .items_center()
+            .when_some(self.blur, |bar, radius| bar.backdrop_blur(radius))
+            .bg(self.background)
+            .border_b_1()
+            .border_color(self.divider)
+            .text_size(px(tokens.metrics.titlebar_label_font_size))
+            .text_color(rgb(text))
+            // Equal side regions center the selector, even with asymmetric native controls.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(left_min))
+                    .h_full()
+                    .flex()
+                    .children(self.left_controls.map(|(_, controls)| controls))
+                    .children(left_actions)
+                    .child(self.left_fill),
+            )
+            .children(trigger)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(right_min))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(self.right_fill)
+                    .children(self.background_tasks.map(|(_, tasks)| tasks))
+                    .children(right_actions)
+                    .children(self.right_controls.map(|(_, controls)| controls)),
+            )
+    }
+}

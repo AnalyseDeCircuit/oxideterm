@@ -2,7 +2,7 @@ use super::{chrome::glyph, *};
 use oxideterm_gpui_connections::session_manager::{
     SessionManagerOpenTarget, SessionSortField, SortDirection,
 };
-use oxideterm_gpui_shell::chrome::activity_button;
+use oxideterm_gpui_shell::chrome::{activity_button, mix_rgb};
 use oxideterm_gpui_ui::{
     WORKSPACE_STATUS_BAR_HEIGHT,
     button::{ButtonRadius, IconButtonOptions, icon_button},
@@ -35,16 +35,6 @@ use oxideterm_gpui_host_tools::rail::{
     self, MONITORING_TOOL_COUNT, TOOLS as CONTEXT_TOOLS, overflow_tools, tool_stack_height,
     visible_tool_count,
 };
-
-fn mix_rgb(a: u32, b: u32, t: f32) -> u32 {
-    let t = t.clamp(0.0, 1.0);
-    let blend = |shift: u32| -> u32 {
-        let ca = ((a >> shift) & 0xff) as f32;
-        let cb = ((b >> shift) & 0xff) as f32;
-        (ca + (cb - ca) * t).round().clamp(0.0, 255.0) as u32
-    };
-    (blend(16) << 16) | (blend(8) << 8) | blend(0)
-}
 
 fn session_item_surface(theme: AppUiColors, selected: bool) -> Div {
     if selected {

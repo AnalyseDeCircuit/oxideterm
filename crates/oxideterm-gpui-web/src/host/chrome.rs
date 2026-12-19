@@ -1,5 +1,6 @@
 use super::*;
 use oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget;
+use oxideterm_gpui_shell::titlebar::{TitlebarAction, TitlebarStyle, WorkspaceTitlebar};
 use oxideterm_gpui_shell::welcome::{
     BrandIcon, RecentConnection, TerminalLaunch, WelcomeActions, WelcomeHost, WelcomePage,
     WelcomeRecentKind,
@@ -76,154 +77,84 @@ impl Workspace {
             .into_any_element()
     }
 
-    pub(super) fn toolbar_button(
-        &self,
-        action: Action,
-        icon: LucideIcon,
-        label: &'static str,
-        size: f32,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let t = &self.tokens;
-        let shortcut = match action {
-            Action::Palette => self.shortcut("app.commandPalette", cx),
-            Action::Zen => self.shortcut("app.zenMode", cx),
-            Action::Split(SplitDirection::Horizontal) => self.shortcut("split.horizontal", cx),
-            Action::Split(SplitDirection::Vertical) => self.shortcut("split.vertical", cx),
-            _ => None,
-        };
-        let button = icon_button(
-            t,
-            glyph(icon, t.metrics.sidebar_action_icon_size, t.ui.text_muted),
-            IconButtonOptions::opaque_toolbar(size, ButtonRadius::Md),
-        );
-        self.bind_button(
-            button,
-            label,
-            self.i18n.t(label),
-            shortcut,
-            cx,
-            move |h, w, cx| h.action(action, w, cx),
-        )
-    }
-
     pub(super) fn titlebar(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
-        let t = self.tokens;
-        let size = t.metrics.titlebar_height - 6.0;
-        let action_padding = t.spacing.one / 2.0;
+        let t = &self.tokens;
         let scheme = self
             .settings
             .read(cx)
             .settings(cx)
             .appearance
             .active_scheme(dark(window));
-        let dark_scheme = scheme.is_some_and(oxideterm_settings::AppearanceScheme::is_dark);
-        let actions_width = 3.0 * (size + 2.0 * action_padding);
-        let available =
-            f32::from(window.viewport_size().width) - 2.0 * (actions_width + t.spacing.two);
-        let scope = self.scope_trigger(available, cx);
-        let show_scope = scope.is_some();
-        let actions = div()
-            .flex_none()
+        let status = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .flex()
             .items_center()
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(action_padding))
-                    .child(self.toolbar_button(
-                        Action::Palette,
-                        LucideIcon::Search,
-                        Action::Palette.key(),
-                        size,
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(action_padding))
-                    .child(self.toolbar_button(
-                        Action::Zen,
-                        LucideIcon::EyeOff,
-                        Action::Zen.key(),
-                        size,
-                        cx,
-                    )),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(action_padding))
-                    .child(self.toolbar_button(
-                        Action::Theme,
-                        if dark_scheme {
-                            LucideIcon::Moon
-                        } else {
-                            LucideIcon::Sun
-                        },
-                        match scheme {
-                            None => "settings_view.appearance.configure_schemes",
-                            Some(_) if dark_scheme => "sidebar.tooltips.switch_to_light",
-                            Some(_) => "sidebar.tooltips.switch_to_dark",
-                        },
-                        size,
-                        cx,
-                    )),
-            );
+            .px_2()
+            .gap(px(t.spacing.one))
+            .when_some(self.gateway_host.clone(), |bar, host| {
+                bar.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .rounded(px(t.radii.sm))
+                        .bg(rgb(t.ui.shell_active_bg()))
+                        .px_2()
+                        .py(px(1.0))
+                        .child(host),
+                )
+            })
+            .when(!self.demo && !self.ready, |bar| {
+                bar.child(self.i18n.t(if self.connecting {
+                    "common.status_connecting"
+                } else {
+                    "connections.state.disconnected"
+                }))
+            });
 
-        // Match desktop's native titlebar: no top-left brand logo or wordmark,
-        // keeping the top chrome clean and centered around workspace actions.
-        div()
-            .flex_none()
-            .w_full()
-            .h(px(t.metrics.titlebar_height))
-            .flex()
-            .flex_row()
-            .items_center()
-            .bg(self.chrome_fill(t.ui.shell_bg()))
-            .border_b_1()
-            .border_color(self.chrome_divider())
-            .text_size(px(t.metrics.titlebar_label_font_size))
-            .text_color(rgb(t.ui.text_muted))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .items_center()
-                    .px_2()
-                    .gap(px(t.spacing.one))
-                    .when_some(self.gateway_host.clone(), |bar, host| {
-                        bar.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .rounded(px(t.radii.sm))
-                                .bg(rgb(t.ui.shell_active_bg()))
-                                .px_2()
-                                .py(px(1.0))
-                                .child(host),
-                        )
-                    })
-                    .when(!self.demo && !self.ready, |bar| {
-                        bar.child(self.i18n.t(if self.connecting {
-                            "common.status_connecting"
-                        } else {
-                            "connections.state.disconnected"
-                        }))
-                    }),
-            )
-            .children(scope)
-            .child(
-                div()
-                    .when(show_scope, |right| right.flex_1().min_w(px(actions_width)))
-                    .flex()
-                    .justify_end()
-                    .child(actions),
-            )
-            .into_any_element()
+        WorkspaceTitlebar {
+            style: TitlebarStyle::new(t),
+            background: self.chrome_fill(t.ui.shell_bg()),
+            divider: self.chrome_divider(),
+            blur: None,
+            actions_on_left: false,
+            dark_scheme: scheme.map(oxideterm_settings::AppearanceScheme::is_dark),
+            left_controls: None,
+            right_controls: None,
+            left_fill: status.into_any_element(),
+            right_fill: div().flex_1().into_any_element(),
+            background_tasks: None,
+        }
+        .render(
+            t,
+            f32::from(window.viewport_size().width),
+            |width, text, hover| self.scope_trigger(width, text, hover, cx),
+            |wrapper, button| {
+                let action = match button.action {
+                    TitlebarAction::Palette => Action::Palette,
+                    TitlebarAction::Zen => Action::Zen,
+                    TitlebarAction::Theme => Action::Theme,
+                };
+                let icon = svg()
+                    .path(button.icon.path())
+                    .size(px(button.icon_size))
+                    .text_color(button.color)
+                    .into_any_element();
+                wrapper
+                    .child(self.bind_button(
+                        icon_button(t, icon, button.options),
+                        button.label_key,
+                        self.i18n.t(button.label_key),
+                        button.shortcut.and_then(|key| self.shortcut(key, cx)),
+                        cx,
+                        move |host, window, cx| host.action(action, window, cx),
+                    ))
+                    .into_any_element()
+            },
+        )
+        .flex_none()
+        .into_any_element()
     }
 
     pub(super) fn toggle_theme(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -297,7 +228,22 @@ impl Workspace {
         }
         let size = self.tokens.metrics.tabbar_height;
         (
-            Some(self.toolbar_button(Action::Zen, LucideIcon::Eye, "zen_mode.exit", size, cx)),
+            Some(self.bind_button(
+                icon_button(
+                    &self.tokens,
+                    glyph(
+                        LucideIcon::Eye,
+                        self.tokens.metrics.sidebar_action_icon_size,
+                        self.tokens.ui.text_muted,
+                    ),
+                    IconButtonOptions::opaque_toolbar(size, ButtonRadius::Md),
+                ),
+                "zen_mode.exit",
+                self.i18n.t("zen_mode.exit"),
+                self.shortcut("app.zenMode", cx),
+                cx,
+                |h, w, cx| h.action(Action::Zen, w, cx),
+            )),
             size,
         )
     }

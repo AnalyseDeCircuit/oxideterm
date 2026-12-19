@@ -25,6 +25,8 @@ Item IDs are retained for cross-reference. ☑ Resolved within the stated scope;
 
 Compare the [desktop title bar](../../crates/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs), [shared welcome page](../../crates/oxideterm-gpui-shell/src/welcome.rs), [desktop entry point](../../crates/oxideterm-gpui-app/src/workspace/tabs/render.rs), [desktop recent connections](../../crates/oxideterm-gpui-app/src/workspace/tabs/helpers.rs), [Web entry point](../../crates/oxideterm-gpui-web/src/host/chrome.rs), and [Web startup](../../crates/oxideterm-gpui-web/src/boot.rs).
 
+The [shared title bar](../../crates/oxideterm-gpui-shell/src/titlebar.rs) places the command palette, zen mode, and theme actions in that order. At default density, the bar is 30 px tall with 24 px buttons and 2 px padding per side. Check that the [tab scope selector](../../crates/oxideterm-gpui-shell/src/tabs/scope.rs) stays centered with asymmetric controls and disappears with no tabs and no filter. An empty filtered view must still offer Show All. Desktop retains window controls, drag regions, and background tasks; Web retains gateway status.
+
 Use the desktop welcome page before extraction (`ef3241c6c`) as the baseline. Match theme, language, and logical content width, with and without a background image:
 
 - At 847 px, actions sit above recent connections with a 22 px gap. At 848 px, recent connections sit to the left of actions with a 28 px gap. Keep 24 px side gutters, an 860 px content cap, and vertical page scrolling in short windows.

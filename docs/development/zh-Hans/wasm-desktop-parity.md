@@ -25,6 +25,8 @@
 
 对照：[桌面标题栏](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs)、[共享欢迎页](../../../crates/oxideterm-gpui-shell/src/welcome.rs)、[桌面入口](../../../crates/oxideterm-gpui-app/src/workspace/tabs/render.rs)、[桌面最近连接](../../../crates/oxideterm-gpui-app/src/workspace/tabs/helpers.rs)、[Web 入口](../../../crates/oxideterm-gpui-web/src/host/chrome.rs)、[Web 启动](../../../crates/oxideterm-gpui-web/src/boot.rs)。
 
+[共享标题栏](../../../crates/oxideterm-gpui-shell/src/titlebar.rs)依次排列命令面板、禅模式和主题按钮。默认密度下栏高 30 px，按钮 24 px，两侧各留 2 px。检查两侧控件宽度不同时[标签范围选择器](../../../crates/oxideterm-gpui-shell/src/tabs/scope.rs)是否居中；无标签且未筛选时应隐藏，筛选结果为空时仍能「显示全部」。桌面保留窗口控件、拖动区域和后台任务，Web 保留网关状态。
+
 欢迎页以迁移前的桌面实现（`ef3241c6c`）为基准。对照时使用相同主题、语言和内容区逻辑宽度，分别检查有无背景图：
 
 - 内容区宽 847 px 时操作在上、最近连接在下，间距 22 px；848 px 时最近连接在左、操作在右，间距 28 px。两侧各留 24 px，内容最大宽度 860 px。高度不足时整页纵向滚动。

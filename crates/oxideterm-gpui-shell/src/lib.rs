@@ -11,6 +11,7 @@ pub mod panes;
 mod rails;
 pub mod shortcuts;
 pub mod tabs;
+pub mod titlebar;
 pub mod welcome;
 pub mod zen;
 

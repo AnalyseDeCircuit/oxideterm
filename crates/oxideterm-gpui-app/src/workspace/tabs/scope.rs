@@ -1,5 +1,4 @@
 use super::*;
-use oxideterm_gpui_ui::button::{ButtonRadius, ButtonVariant};
 
 impl WorkspaceApp {
     fn collect_tab_affinities(&self, cx: &App) -> HashMap<TabId, Vec<TabAffinity>> {
@@ -208,7 +207,7 @@ impl WorkspaceApp {
         available_width: f32,
         text_color: u32,
         hover_bg: u32,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> Option<AnyElement> {
         use oxideterm_gpui_shell::tabs::scope::{ScopeButton, ScopeTrigger};
         let host = self.tab_host.read(cx);
@@ -266,32 +265,12 @@ impl WorkspaceApp {
         &self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        oxideterm_gpui_ui::empty_state(
+        oxideterm_gpui_shell::tabs::scope::empty_scope(
             &self.tokens,
-            Self::render_lucide_icon(LucideIcon::LayoutList, 24.0, rgb(self.tokens.ui.accent)),
-            self.i18n.t("sidebar.tab_scope.empty"),
-            None,
-            Some(
-                oxideterm_gpui_ui::button::button_with(
-                    &self.tokens,
-                    self.i18n.t("sidebar.tab_scope.show_all"),
-                    oxideterm_gpui_ui::button::ButtonOptions {
-                        variant: ButtonVariant::Outline,
-                        size: oxideterm_gpui_ui::button::ButtonSize::Default,
-                        radius: ButtonRadius::Md,
-                        disabled: false,
-                    },
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.select_tab_scope(TabScope::All, window, cx);
-                    }),
-                )
-                .into_any_element(),
-            ),
+            &self.i18n,
+            cx.listener(|this, _, window, cx| {
+                this.select_tab_scope(TabScope::All, window, cx);
+            }),
         )
-        .size_full()
-        .into_any_element()
     }
 }
