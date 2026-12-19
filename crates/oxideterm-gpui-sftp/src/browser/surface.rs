@@ -103,24 +103,6 @@ impl SftpBrowserView {
                                     .child(node_title),
                             )
                             .child(self.render_sftp_icon_button(
-                                if self.embedded_sftp_pinned {
-                                    LucideIcon::Pin
-                                } else {
-                                    LucideIcon::Link2
-                                },
-                                self.i18n.t(if self.embedded_sftp_pinned {
-                                    "sftp.sidebar.unpin"
-                                } else {
-                                    "sftp.sidebar.pin"
-                                }),
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.send(SftpBrowserRequest::TogglePin, None, cx);
-                                    cx.notify();
-                                    cx.stop_propagation();
-                                }),
-                                cx.entity(),
-                            ))
-                            .child(self.render_sftp_icon_button(
                                 LucideIcon::ExternalLink,
                                 self.i18n.t("sftp.sidebar.open_tab"),
                                 cx.listener(move |this, _event, _window, cx| {
@@ -157,7 +139,6 @@ impl SftpBrowserView {
                     .child(
                         div()
                             .flex()
-                            .flex_wrap()
                             .items_center()
                             .gap_1()
                             .child(self.render_sftp_nav_button(
@@ -167,58 +148,20 @@ impl SftpBrowserView {
                                 "sftp.toolbar.go_up",
                                 cx,
                             ))
-                            .child(self.render_sftp_tree_mode_button(cx))
-                            .child(self.render_sftp_refresh_button(SftpPane::Remote, cx))
-                            .child(self.render_sftp_terminal_directory_button(cx))
-                            .child(self.render_sftp_follow_terminal_directory_button(cx))
-                            .child(self.render_sftp_sync_terminal_directory_button(cx))
-                            .when(self.sftp_console_enabled, |row| {
-                                row.child(self.render_sftp_open_console_button(cx))
-                            })
-                            .child(self.render_sftp_bookmarks_button(cx))
-                            .child(self.render_sftp_icon_button(
-                                LucideIcon::Upload,
-                                self.i18n.t("sftp.context.upload"),
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.send(SftpBrowserRequest::BrowseUploads, None, cx);
-                                    cx.stop_propagation();
-                                }),
-                                cx.entity(),
+                            .child(self.render_sftp_sidebar_path_bar(
+                                &path,
+                                &snapshot.remote.path_input,
+                                snapshot.remote.path_editing,
+                                snapshot.focused_input,
+                                cx,
                             ))
-                            .child(self.render_sftp_icon_button(
-                                LucideIcon::MoreVertical,
-                                self.i18n.t("sftp.sidebar.actions"),
-                                cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                                    this.sftp_view().update(cx, |sftp, cx| {
-                                        let selected_file = sftp
-                                            .remote_last_selected
-                                            .as_ref()
-                                            .and_then(|name| {
-                                                sftp.remote_files
-                                                    .iter()
-                                                    .find(|file| &file.name == name)
-                                            })
-                                            .cloned();
-                                        sftp.open_context_menu(
-                                            SftpPane::Remote,
-                                            selected_file,
-                                            f32::from(event.position.x),
-                                            f32::from(event.position.y),
-                                            cx,
-                                        );
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                                cx.entity(),
+                            .child(self.render_sftp_refresh_button(SftpPane::Remote, cx))
+                            .child(self.render_sftp_more_actions_button(
+                                SftpActionMenuKind::Sidebar,
+                                self.follow_terminal_directory || self.embedded_sftp_pinned,
+                                cx,
                             )),
-                    )
-                    .child(self.render_sftp_sidebar_path_bar(
-                        &path,
-                        &snapshot.remote.path_input,
-                        snapshot.remote.path_editing,
-                        snapshot.focused_input,
-                        cx,
-                    )),
+                    ),
             )
             .child(self.render_sftp_filter(
                 SftpPane::Remote,
@@ -245,6 +188,9 @@ impl SftpBrowserView {
         if !dialog_open && let Some(menu) = snapshot.bookmark_menu {
             root = root.child(self.render_sftp_bookmark_menu(menu, window, false, cx));
         }
+        if !dialog_open && let Some(menu) = snapshot.action_menu {
+            root = root.child(self.render_sftp_action_menu(menu, window, false, cx));
+        }
         if !dialog_open
             && snapshot.focused_input == Some(SftpInput::RemotePath)
             && let Some(completion) = self.render_path_completion_overlay(SftpPane::Remote, cx)
@@ -270,7 +216,7 @@ impl SftpBrowserView {
         let focused = focused_input == Some(SftpInput::RemotePath);
         let mut path_bar = div()
             .id("sftp-sidebar-path-input")
-            .w_full()
+            .flex_1()
             .min_w(px(0.0))
             .h(px(ui.size(24.0)))
             .flex()
@@ -367,6 +313,7 @@ impl SftpBrowserView {
             dialog_open,
             context_menu,
             bookmark_menu,
+            action_menu,
             local,
             remote,
         } = self.sftp_view().read(cx).surface_render_snapshot();
@@ -563,6 +510,9 @@ impl SftpBrowserView {
         }
         if !dialog_open && let Some(menu) = bookmark_menu {
             root = root.child(self.render_sftp_bookmark_menu(menu, window, has_background, cx));
+        }
+        if !dialog_open && let Some(menu) = action_menu {
+            root = root.child(self.render_sftp_action_menu(menu, window, has_background, cx));
         }
         if !dialog_open {
             let completion_owner = match focused_input {
@@ -812,6 +762,13 @@ impl SftpBrowserView {
                         cx,
                     )),
             )
+            .child(self.render_sftp_nav_button(
+                pane,
+                "..",
+                LucideIcon::ArrowUp,
+                "sftp.toolbar.go_up",
+                cx,
+            ))
             .child(self.render_sftp_path_bar(
                 pane,
                 input,
@@ -823,90 +780,28 @@ impl SftpBrowserView {
                 window,
                 cx,
             ))
-            .child(self.render_sftp_icon_button(
-                LucideIcon::Pencil,
-                self.i18n.t("sftp.preview.edit"),
-                cx.listener(move |this, _event, _window, cx| {
-                    this.start_path_edit(pane, cx);
-                    cx.stop_propagation();
-                }),
-                cx.entity(),
-            ));
-
-        if !cfg!(target_family = "wasm")
-            && pane == SftpPane::Local
-            && self.sftp_pair_primary_remote_id(cx).is_none()
-        {
-            header = header.child(self.render_sftp_icon_button(
-                LucideIcon::HardDrive,
-                self.i18n.t("sftp.toolbar.show_drives"),
-                cx.listener(|this, _event, _window, cx| {
-                    this.sftp_view().update(cx, |sftp, cx| {
-                        sftp.open_drives(cx);
-                    });
-                    cx.stop_propagation();
-                }),
-                cx.entity(),
-            ));
-        }
-        #[cfg(target_family = "wasm")]
-        let browse_local = self.device_folder_picker;
-        #[cfg(not(target_family = "wasm"))]
-        let browse_local = self.sftp_pair_primary_remote_id(cx).is_none();
-        if pane == SftpPane::Local && browse_local {
-            header = header.child(self.render_sftp_icon_button(
-                LucideIcon::FolderOpen,
-                self.i18n.t("sftp.toolbar.browse_folder"),
-                cx.listener(|this, _event, _window, cx| {
-                    this.send(SftpBrowserRequest::BrowseFolder, None, cx);
-                    cx.stop_propagation();
-                }),
-                cx.entity(),
-            ));
-        }
-
-        header = header
-            .child(self.render_sftp_nav_button(
-                pane,
-                "..",
-                LucideIcon::ArrowUp,
-                "sftp.toolbar.go_up",
-                cx,
-            ))
-            .child(self.render_sftp_nav_button(
-                pane,
-                "~",
-                LucideIcon::Home,
-                "sftp.toolbar.home",
-                cx,
-            ))
             .child(self.render_sftp_refresh_button(pane, cx));
 
-        if pane == SftpPane::Remote
-            && matches!(
-                self.sftp_view().read(cx).current_remote_id,
-                Some(SftpRemoteId::Node(_))
-            )
-        {
-            header = header
-                .child(self.render_sftp_terminal_directory_button(cx))
-                .child(self.render_sftp_sync_terminal_directory_button(cx));
-        }
-
-        if pane == SftpPane::Remote
-            && self.sftp_console_enabled
-            && matches!(
-                self.sftp_view().read(cx).current_remote_id,
-                Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
-            )
-        {
-            header = header.child(self.render_sftp_open_console_button(cx));
-        }
-
-        if pane == SftpPane::Remote {
-            header = header.child(self.render_sftp_bookmarks_button(cx));
-            if self.sftp_pair_primary_remote_id(cx).is_none() {
-                header = header.child(self.render_sftp_sync_browsing_button(cx));
+        match pane {
+            SftpPane::Local => {
+                header = header.child(self.render_sftp_more_actions_button(
+                    SftpActionMenuKind::Local,
+                    false,
+                    cx,
+                ));
+            }
+            SftpPane::Remote => {
+                header = header.child(self.render_sftp_bookmarks_button(cx));
+                if self.sftp_pair_primary_remote_id(cx).is_none()
+                    && self.sftp_view().read(cx).sync_browsing
+                {
+                    header = header.child(self.render_sftp_sync_browsing_button(cx));
+                }
+                header = header.child(self.render_sftp_more_actions_button(
+                    SftpActionMenuKind::Remote,
+                    false,
+                    cx,
+                ));
             }
         }
 
@@ -972,7 +867,7 @@ impl SftpBrowserView {
             })
             .bg(sftp_bg(theme.bg_sunken, has_background))
             .overflow_hidden()
-            .cursor_pointer()
+            .cursor(CursorStyle::IBeam)
             .when(editing, |bar| {
                 bar.child(self.render_sftp_inline_text(
                     input,
@@ -1009,33 +904,23 @@ impl SftpBrowserView {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
                     window.focus(&this.focus_handle, cx);
                     this.sftp_view().update(cx, |sftp, cx| {
+                        // Breadcrumb segments stop propagation on click, so any
+                        // click reaching the path bar targets its trailing area
+                        // (or active editor) and opens inline path editing.
+                        if !editing {
+                            sftp.start_path_edit(pane, cx);
+                            cx.notify();
+                            return;
+                        }
                         let mut changed = false;
                         if sftp.active_pane != pane {
                             sftp.active_pane = pane;
                             changed = true;
                         }
-                        if editing || event.click_count >= 2 {
-                            match pane {
-                                SftpPane::Local => {
-                                    if !sftp.editing_local_path {
-                                        sftp.editing_local_path = true;
-                                        sftp.local_path_input.clone_from(&sftp.local_path);
-                                        changed = true;
-                                    }
-                                }
-                                SftpPane::Remote => {
-                                    if !sftp.editing_remote_path {
-                                        sftp.editing_remote_path = true;
-                                        sftp.remote_path_input.clone_from(&sftp.remote_path);
-                                        changed = true;
-                                    }
-                                }
-                            }
-                            changed |= sftp.set_input_focus(Some(input), cx);
-                        }
+                        changed |= sftp.set_input_focus(Some(input), cx);
                         if changed {
                             cx.notify();
                         }
@@ -1098,6 +983,7 @@ impl SftpBrowserView {
                     .items_center()
                     .gap(px(SFTP_BREADCRUMB_CONTENT_GAP))
                     .rounded(px(self.tokens.radii.sm))
+                    .cursor_pointer()
                     .bg(if is_last {
                         rgba((theme.bg_hover << 8) | SFTP_BREADCRUMB_ACTIVE_ALPHA)
                     } else {
@@ -1113,10 +999,9 @@ impl SftpBrowserView {
                     })
                     .when(index == 0, |item| {
                         item.child(render_lucide_icon(
-                            match (pane, segment.root_is_drive) {
-                                (SftpPane::Remote, _) => LucideIcon::Server,
-                                (SftpPane::Local, true) => LucideIcon::HardDrive,
-                                (SftpPane::Local, false) => LucideIcon::Home,
+                            match pane {
+                                SftpPane::Remote => LucideIcon::Server,
+                                SftpPane::Local => LucideIcon::HardDrive,
                             },
                             ui.size(SFTP_ICON_MD),
                             rgb(theme.text_muted),

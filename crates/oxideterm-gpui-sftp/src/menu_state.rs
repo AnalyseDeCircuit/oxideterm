@@ -45,6 +45,8 @@ impl SftpWorkspaceEntity {
                 }
             }
         }
+        self.bookmark_menu = None;
+        self.action_menu = None;
         self.context_menu_presence.reopen();
         self.context_menu_exit_generation = None;
         self.context_menu = Some(SftpContextMenu {
@@ -68,6 +70,8 @@ impl SftpWorkspaceEntity {
     ) {
         self.set_input_focus(None, cx);
         self.select_tree_file(file.path.clone());
+        self.bookmark_menu = None;
+        self.action_menu = None;
         self.context_menu_presence.reopen();
         self.context_menu_exit_generation = None;
         self.context_menu = Some(SftpContextMenu {

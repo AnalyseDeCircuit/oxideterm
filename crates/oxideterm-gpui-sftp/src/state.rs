@@ -325,6 +325,30 @@ pub struct SftpBookmarkMenu {
     pub y: f32,
 }
 
+/// Which SFTP pane owns the open overflow action popover.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SftpActionMenuKind {
+    Sidebar,
+    Local,
+    Remote,
+}
+
+/// Active view inside a pane's overflow action popover.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SftpActionMenuPage {
+    Main,
+    Bookmarks,
+}
+
+/// Window-anchored pane action popover opened from the `···` button.
+#[derive(Clone, Copy, Debug)]
+pub struct SftpActionMenu {
+    pub kind: SftpActionMenuKind,
+    pub page: SftpActionMenuPage,
+    pub x: f32,
+    pub y: f32,
+}
+
 use oxideterm_sftp::browser_files::{SftpSortDirection, SftpSortField};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -582,6 +606,7 @@ pub struct SftpWorkspaceEntity {
     pub context_menu_presence: oxideterm_gpui_ui::motion::ExitPresence,
     pub(crate) context_menu_exit_generation: Option<u64>,
     pub bookmark_menu: Option<SftpBookmarkMenu>,
+    pub action_menu: Option<SftpActionMenu>,
     pub(crate) folder_picker_task: Option<Task<()>>,
     pub drag_state: Option<SftpDragState>,
     pub drag_over_pane: Option<SftpPane>,
@@ -733,6 +758,7 @@ impl SftpWorkspaceEntity {
             context_menu_presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
             context_menu_exit_generation: None,
             bookmark_menu: None,
+            action_menu: None,
             folder_picker_task: None,
             drag_state: None,
             drag_over_pane: None,
@@ -887,6 +913,7 @@ impl SftpWorkspaceEntity {
         };
         self.set_input_focus(Some(initial_focus), cx);
         self.bookmark_menu = None;
+        self.action_menu = None;
         cx.notify();
     }
 
@@ -1153,9 +1180,10 @@ impl SftpWorkspaceEntity {
     pub fn clear_context_menu_immediately(&mut self) -> bool {
         let changed = self.context_menu.take().is_some();
         let bookmark_changed = self.bookmark_menu.take().is_some();
+        let action_changed = self.action_menu.take().is_some();
         self.context_menu_exit_generation = None;
         self.context_menu_presence.reopen();
-        changed || bookmark_changed
+        changed || bookmark_changed || action_changed
     }
 
     /// Collapse the sidebar tree whenever the root listing is replaced.

@@ -78,6 +78,7 @@ impl SftpWorkspaceEntity {
         if surface_changed || self.current_remote_id.as_ref() != Some(&remote_id) {
             self.sync_browsing = false;
             self.bookmark_menu = None;
+            self.action_menu = None;
             self.folder_picker_task = None;
         }
         self.pair_primary_remote_id = None;
@@ -159,6 +160,7 @@ impl SftpWorkspaceEntity {
         self.pair_primary_remote_id = Some(primary_remote_id.clone());
         self.sync_browsing = false;
         self.bookmark_menu = None;
+        self.action_menu = None;
         self.folder_picker_task = None;
         let path = primary_initial_path
             .filter(|path| !path.trim().is_empty())
@@ -217,6 +219,7 @@ impl SftpWorkspaceEntity {
         self.clear_sftp_tree_state();
         self.clear_context_menu_immediately();
         self.bookmark_menu = None;
+        self.action_menu = None;
         self.begin_dialog_exit(Duration::ZERO, cx);
         // Transfer tasks own their remote consumer and survive removal of this UI projection.
         cx.notify();

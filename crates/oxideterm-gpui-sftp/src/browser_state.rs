@@ -576,6 +576,7 @@ pub struct SftpSurfaceRenderSnapshot {
     pub dialog_open: bool,
     pub context_menu: Option<SftpContextMenu>,
     pub bookmark_menu: Option<SftpBookmarkMenu>,
+    pub action_menu: Option<SftpActionMenu>,
     pub local: SftpPaneRenderSnapshot,
     pub remote: SftpPaneRenderSnapshot,
 }
@@ -601,6 +602,7 @@ impl SftpWorkspaceEntity {
             dialog_open: self.dialog.is_some(),
             context_menu: self.context_menu.clone(),
             bookmark_menu: self.bookmark_menu,
+            action_menu: self.action_menu,
             local: SftpPaneRenderSnapshot {
                 path: self.local_path.clone(),
                 filter: self.local_filter.clone(),

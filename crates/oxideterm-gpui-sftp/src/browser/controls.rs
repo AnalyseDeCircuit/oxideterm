@@ -116,135 +116,73 @@ impl SftpBrowserView {
         )
     }
 
-    pub(super) fn render_sftp_terminal_directory_button(
+    pub(super) fn render_sftp_more_actions_button(
         &self,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let ui = self.sftp_ui_metrics();
-        let path = self.terminal_directory.clone();
-        let mut title = self.i18n.t("sftp.toolbar.reveal_terminal_directory");
-        if let Some(combo) = self.reveal_terminal_key.as_deref() {
-            title.push_str(&format!(" · {combo}"));
-        }
-        title.push('\n');
-        title.push_str(
-            path.as_deref()
-                .unwrap_or(&self.i18n.t("sftp.toolbar.terminal_directory_unavailable")),
-        );
-        self.workspace_tooltip_icon_button(
-            LucideIcon::FolderInput,
-            ui.size(SFTP_ICON_SM),
-            rgb(self.tokens.ui.text),
-            IconButtonOptions {
-                disabled: path.is_none(),
-                ..IconButtonOptions::opaque_toolbar(ui.size(SFTP_TOOL_BUTTON), ButtonRadius::Md)
-            },
-            title,
-            "sftp-terminal-directory",
-            true,
-            cx.listener(|this, _event, window, cx| {
-                this.send(SftpBrowserRequest::RevealTerminalDirectory, None, cx);
-                window.focus(&this.focus_handle, cx);
-                cx.stop_propagation();
-            }),
-            cx.entity(),
-        )
-    }
-
-    pub(super) fn render_sftp_follow_terminal_directory_button(
-        &self,
+        kind: SftpActionMenuKind,
+        active_indicator: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ui = self.sftp_ui_metrics();
         let theme = self.tokens.ui;
-        let following = self.follow_terminal_directory;
-        let mut title = self.i18n.t(if following {
-            "sftp.toolbar.follow_terminal_directory_on"
-        } else {
-            "sftp.toolbar.follow_terminal_directory_off"
-        });
-        title.push('\n');
-        title.push_str(&self.i18n.t("sftp.toolbar.follow_terminal_directory_hint"));
-        self.workspace_tooltip_icon_button(
-            LucideIcon::FileTerminal,
+        let open = self
+            .sftp_view()
+            .read(cx)
+            .action_menu
+            .is_some_and(|menu| menu.kind == kind);
+        let prefix = match kind {
+            SftpActionMenuKind::Sidebar => "sftp-sidebar-more-actions",
+            SftpActionMenuKind::Local => "sftp-local-more-actions",
+            SftpActionMenuKind::Remote => "sftp-remote-more-actions",
+        };
+        let button = self.workspace_tooltip_icon_button(
+            LucideIcon::MoreVertical,
             ui.size(SFTP_ICON_SM),
-            rgb(if following { theme.accent } else { theme.text }),
+            rgb(if open { theme.accent } else { theme.text }),
             IconButtonOptions {
-                background: following.then(|| rgb(theme.shell_active_bg())),
+                background: open.then(|| rgb(theme.shell_active_bg())),
                 ..IconButtonOptions::opaque_toolbar(ui.size(SFTP_TOOL_BUTTON), ButtonRadius::Md)
             },
-            title,
-            "sftp-follow-terminal-directory",
+            self.i18n.t("sftp.toolbar.more_actions"),
+            prefix,
             true,
-            cx.listener(|this, _event, _window, cx| {
-                this.send(SftpBrowserRequest::ToggleFollowTerminalDirectory, None, cx);
+            cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
+                let already_open = this
+                    .sftp_view()
+                    .read(cx)
+                    .action_menu
+                    .is_some_and(|menu| menu.kind == kind);
+                let next = (!already_open).then(|| SftpActionMenu {
+                    kind,
+                    page: SftpActionMenuPage::Main,
+                    x: f32::from(event.position.x),
+                    y: f32::from(event.position.y),
+                });
+                this.sftp_view().update(cx, |sftp, cx| {
+                    sftp.dismiss_context_menu(cx);
+                    sftp.action_menu = next;
+                    cx.notify();
+                });
                 cx.stop_propagation();
             }),
             cx.entity(),
-        )
-    }
-
-    pub(super) fn render_sftp_sync_terminal_directory_button(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let ui = self.sftp_ui_metrics();
-        let path = self.sftp_terminal_sync_target_path(cx);
-        let enabled = self.can_sync_terminal && !path.is_empty();
-        let mut title = self.i18n.t("sftp.toolbar.sync_directory_to_terminal");
-        title.push('\n');
-        if path.is_empty() {
-            title.push_str(&self.i18n.t("sftp.toolbar.terminal_directory_unavailable"));
-        } else {
-            title.push_str(&path);
+        );
+        if !active_indicator {
+            return button;
         }
-        self.workspace_tooltip_icon_button(
-            LucideIcon::FolderSync,
-            ui.size(SFTP_ICON_SM),
-            rgb(self.tokens.ui.text),
-            IconButtonOptions {
-                disabled: !enabled,
-                ..IconButtonOptions::opaque_toolbar(ui.size(SFTP_TOOL_BUTTON), ButtonRadius::Md)
-            },
-            title,
-            "sftp-sync-terminal-directory",
-            true,
-            cx.listener(|this, _event, window, cx| {
-                // The sync action focuses the terminal pane itself; focusing the
-                // workspace root here would steal that focus back.
-                let path = this.sftp_terminal_sync_target_path(cx);
-                this.send(
-                    SftpBrowserRequest::SyncTerminalDirectory(path),
-                    Some(window),
-                    cx,
-                );
-                cx.stop_propagation();
-            }),
-            cx.entity(),
-        )
-    }
-
-    pub(super) fn render_sftp_open_console_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ui = self.sftp_ui_metrics();
-        let remote_path = self.sftp_view().read(cx).remote_path.clone();
-        self.workspace_tooltip_icon_button(
-            LucideIcon::FileTerminal,
-            ui.size(SFTP_ICON_SM),
-            rgb(self.tokens.ui.text),
-            IconButtonOptions::opaque_toolbar(ui.size(SFTP_TOOL_BUTTON), ButtonRadius::Md),
-            self.i18n.t("sftp.toolbar.open_sftp_console"),
-            "sftp-open-console",
-            true,
-            cx.listener(move |this, _event, window, cx| {
-                this.send(
-                    SftpBrowserRequest::OpenSftpConsole(remote_path.clone()),
-                    Some(window),
-                    cx,
-                );
-                cx.stop_propagation();
-            }),
-            cx.entity(),
-        )
+        div()
+            .relative()
+            .flex_none()
+            .child(button)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(3.0))
+                    .right(px(3.0))
+                    .size(px(5.0))
+                    .rounded_full()
+                    .bg(rgb(theme.accent)),
+            )
+            .into_any_element()
     }
 
     pub(super) fn render_sftp_sync_browsing_button(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -315,40 +253,6 @@ impl SftpBrowserView {
                     sftp.bookmark_menu = next;
                     cx.notify();
                 });
-                cx.stop_propagation();
-            }),
-            cx.entity(),
-        )
-    }
-
-    pub(super) fn render_sftp_tree_mode_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let ui = self.sftp_ui_metrics();
-        let tree_mode = self.tree_enabled;
-        let (icon, label_key) = if tree_mode {
-            (LucideIcon::LayoutList, "sftp.toolbar.flat_view")
-        } else {
-            (LucideIcon::ListTree, "sftp.toolbar.tree_view")
-        };
-        self.workspace_tooltip_icon_button(
-            icon,
-            ui.size(SFTP_ICON_SM),
-            rgb(self.tokens.ui.text),
-            IconButtonOptions::opaque_toolbar(ui.size(SFTP_TOOL_BUTTON), ButtonRadius::Md),
-            self.i18n.t(label_key),
-            "sftp-tree-mode",
-            true,
-            cx.listener(|this, _event, _window, cx| {
-                // Switching presentation invalidates expanded children; the
-                // workspace will rebuild the tree from the current root listing.
-                this.sftp_view().update(cx, |sftp, cx| {
-                    sftp.clear_sftp_tree_state();
-                    // Header transfer actions must not keep operating on a
-                    // selection the user made in the other presentation.
-                    sftp.remote_selected.clear();
-                    sftp.remote_last_selected = None;
-                    cx.notify();
-                });
-                this.send(SftpBrowserRequest::ToggleTreeMode, None, cx);
                 cx.stop_propagation();
             }),
             cx.entity(),

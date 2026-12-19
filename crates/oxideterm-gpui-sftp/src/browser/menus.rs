@@ -391,8 +391,53 @@ impl SftpBrowserView {
             ui.size(SFTP_CONTEXT_MENU_MAX_HEIGHT),
             8.0,
         );
-        if self.sftp_view().read(cx).current_remote_id.is_none() {
+        let Some((save_item, list)) = self.render_sftp_bookmark_sections(
+            ui.size(SFTP_CONTEXT_MENU_MAX_HEIGHT)
+                - ui.size(SFTP_CONTEXT_MENU_ITEM_HEIGHT)
+                - SFTP_CONTEXT_MENU_PADDING * 2.0,
+            has_background,
+            cx,
+        ) else {
             return div().into_any_element();
+        };
+
+        let popup = context_menu_event_boundary(
+            context_menu_content(&self.tokens)
+                .w(px(menu_width))
+                .min_w_0()
+                .max_h(px(ui.size(SFTP_CONTEXT_MENU_MAX_HEIGHT)))
+                .when(has_background, |surface| {
+                    surface.border_color(sftp_border(theme.border, has_background))
+                })
+                .flex()
+                .flex_col()
+                .child(save_item)
+                .child(list),
+        );
+        self.workspace_context_menu_backdrop(
+            viewport,
+            placement,
+            oxideterm_gpui_ui::motion::popover_zoom_enter(
+                &self.tokens,
+                "sftp-bookmark-menu-motion",
+                div().child(overlay_content_boundary(popup)),
+                -6.0,
+                gpui::point(0.5, 0.0),
+            ),
+            cx,
+        )
+    }
+
+    fn render_sftp_bookmark_sections(
+        &self,
+        list_max_height: f32,
+        has_background: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<(AnyElement, AnyElement)> {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        if self.sftp_view().read(cx).current_remote_id.is_none() {
+            return None;
         }
         let pair_mode = self.sftp_pair_primary_remote_id(cx).is_some();
         let (local_path, remote_path) = {
@@ -446,11 +491,13 @@ impl SftpBrowserView {
                     this.send(SftpBrowserRequest::SaveBookmark, None, cx);
                     this.sftp_view().update(cx, |sftp, cx| {
                         sftp.bookmark_menu = None;
+                        sftp.action_menu = None;
                         cx.notify();
                     });
                 },
                 cx,
             )
+            .into_any_element()
         };
 
         let bookmarks = self
@@ -466,41 +513,601 @@ impl SftpBrowserView {
                 .collect::<Vec<_>>()
         };
 
-        let popup = context_menu_event_boundary(
-            context_menu_content(&self.tokens)
-                .w(px(menu_width))
-                .min_w_0()
-                .max_h(px(ui.size(SFTP_CONTEXT_MENU_MAX_HEIGHT)))
-                .when(has_background, |surface| {
-                    surface.border_color(sftp_border(theme.border, has_background))
-                })
-                .flex()
-                .flex_col()
-                .child(save_item)
-                .child(
-                    // The popover is content-sized up to `MAX_HEIGHT`; a flex
-                    // child here would collapse to zero height and hide every
-                    // saved bookmark beneath the save row.
-                    div()
-                        .max_h(px(ui.size(SFTP_CONTEXT_MENU_MAX_HEIGHT)
-                            - ui.size(SFTP_CONTEXT_MENU_ITEM_HEIGHT)
-                            - SFTP_CONTEXT_MENU_PADDING * 2.0))
-                        .overflow_y_scrollbar()
-                        .children(rows),
-                ),
+        // The popover is content-sized up to `MAX_HEIGHT`; a flex child here
+        // would collapse to zero height and hide every saved bookmark row.
+        let list = div()
+            .max_h(px(
+                list_max_height.max(ui.size(SFTP_CONTEXT_MENU_ITEM_HEIGHT))
+            ))
+            .overflow_y_scrollbar()
+            .children(rows)
+            .into_any_element();
+        Some((save_item, list))
+    }
+
+    pub(super) fn render_sftp_action_menu(
+        &self,
+        menu: SftpActionMenu,
+        window: &Window,
+        has_background: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        let viewport = window.viewport_size();
+        let labels = match (menu.kind, menu.page) {
+            (_, SftpActionMenuPage::Bookmarks) => vec![
+                self.i18n.t("sftp.bookmarks.title"),
+                self.i18n.t("sftp.bookmarks.save_current"),
+                self.i18n.t("sftp.bookmarks.empty"),
+            ],
+            (SftpActionMenuKind::Sidebar, SftpActionMenuPage::Main) => vec![
+                self.i18n.t("sftp.toolbar.upload_files"),
+                self.i18n.t("sftp.context.new_folder"),
+                self.i18n.t("sftp.bookmarks.title"),
+                self.i18n.t("sftp.toolbar.open_sftp_console"),
+                self.i18n.t("sftp.toolbar.follow_terminal_directory"),
+                self.i18n.t("sftp.toolbar.reveal_terminal_directory"),
+                self.i18n.t("sftp.toolbar.sync_directory_to_terminal"),
+                self.i18n.t("sftp.sidebar.pin_server"),
+                self.i18n.t("sftp.toolbar.tree_view"),
+            ],
+            (SftpActionMenuKind::Local, SftpActionMenuPage::Main) => vec![
+                self.i18n.t("sftp.toolbar.home"),
+                self.i18n.t("sftp.toolbar.show_drives"),
+                self.i18n.t("sftp.toolbar.browse_folder"),
+                self.i18n.t("sftp.context.new_folder"),
+            ],
+            (SftpActionMenuKind::Remote, SftpActionMenuPage::Main) => vec![
+                self.i18n.t("sftp.toolbar.home"),
+                self.i18n.t("sftp.context.new_folder"),
+                self.i18n.t("sftp.bookmarks.sync_browsing_toggle"),
+                self.i18n.t("sftp.toolbar.reveal_terminal_directory"),
+                self.i18n.t("sftp.toolbar.sync_directory_to_terminal"),
+                self.i18n.t("sftp.toolbar.open_sftp_console"),
+            ],
+        };
+        let menu_width = oxideterm_gpui_ui::estimate_menu_width(
+            &self.tokens,
+            ui.size(220.0),
+            ui.size(320.0),
+            true,
+            labels.iter().map(String::as_str),
         );
+        let placement = oxideterm_gpui_ui::context_menu::clamp_context_menu_position(
+            menu.x,
+            menu.y,
+            f32::from(viewport.width),
+            f32::from(viewport.height),
+            menu_width,
+            ui.size(SFTP_CONTEXT_MENU_MAX_HEIGHT),
+            8.0,
+        );
+
+        let mut content = context_menu_content(&self.tokens)
+            .w(px(menu_width))
+            .min_w_0()
+            .max_h(px(ui.size(SFTP_CONTEXT_MENU_MAX_HEIGHT)))
+            .when(has_background, |surface| {
+                surface.border_color(sftp_border(theme.border, has_background))
+            })
+            .flex()
+            .flex_col();
+
+        match (menu.kind, menu.page) {
+            (_, SftpActionMenuPage::Bookmarks) => {
+                content = content
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::ChevronLeft,
+                        self.i18n.t("sftp.bookmarks.title"),
+                        None,
+                        false,
+                        false,
+                        false,
+                        has_background,
+                        move |this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp, cx| {
+                                sftp.action_menu = Some(SftpActionMenu {
+                                    page: SftpActionMenuPage::Main,
+                                    ..menu
+                                });
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    ))
+                    .child(context_menu_separator(&self.tokens));
+                if let Some((save_item, list)) = self.render_sftp_bookmark_sections(
+                    ui.size(SFTP_CONTEXT_MENU_MAX_HEIGHT)
+                        - ui.size(SFTP_CONTEXT_MENU_ITEM_HEIGHT) * 2.0
+                        - SFTP_CONTEXT_MENU_PADDING * 2.0
+                        - 12.0,
+                    has_background,
+                    cx,
+                ) {
+                    content = content.child(save_item).child(list);
+                }
+            }
+            (SftpActionMenuKind::Sidebar, SftpActionMenuPage::Main) => {
+                let pair_mode = self.sftp_pair_primary_remote_id(cx).is_some();
+                let (has_remote, remote_path) = {
+                    let sftp = self.sftp_view().read(cx);
+                    (sftp.current_remote_id.is_some(), sftp.remote_path.clone())
+                };
+                let sync_target = self.sftp_terminal_sync_target_path(cx);
+                let can_sync = self.can_sync_terminal && !sync_target.is_empty();
+                let shortcut_hint = self.reveal_terminal_key.clone();
+
+                content = content
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::Upload,
+                        self.i18n.t("sftp.toolbar.upload_files"),
+                        None,
+                        false,
+                        false,
+                        true,
+                        has_background,
+                        |this, _event, _window, cx| {
+                            this.send(SftpBrowserRequest::BrowseUploads, None, cx);
+                        },
+                        cx,
+                    ))
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::FolderPlus,
+                        self.i18n.t("sftp.context.new_folder"),
+                        None,
+                        false,
+                        false,
+                        true,
+                        has_background,
+                        |this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp, cx| {
+                                sftp.open_new_folder_dialog(SftpPane::Remote, None, cx);
+                            });
+                        },
+                        cx,
+                    ))
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::Star,
+                        self.i18n.t("sftp.bookmarks.title"),
+                        Some(SftpActionMenuTrailing::Chevron),
+                        pair_mode || !has_remote,
+                        false,
+                        false,
+                        has_background,
+                        move |this, _event, _window, cx| {
+                            this.bookmarks
+                                .update(cx, |bookmarks, cx| bookmarks.load(cx));
+                            this.sftp_view().update(cx, |sftp, cx| {
+                                sftp.action_menu = Some(SftpActionMenu {
+                                    page: SftpActionMenuPage::Bookmarks,
+                                    ..menu
+                                });
+                                cx.notify();
+                            });
+                        },
+                        cx,
+                    ))
+                    .when(self.sftp_console_enabled, |menu_el| {
+                        menu_el.child(self.render_sftp_action_menu_row(
+                            LucideIcon::Terminal,
+                            self.i18n.t("sftp.toolbar.open_sftp_console"),
+                            None,
+                            false,
+                            false,
+                            true,
+                            has_background,
+                            move |this, _event, window, cx| {
+                                this.send(
+                                    SftpBrowserRequest::OpenSftpConsole(remote_path.clone()),
+                                    Some(window),
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ))
+                    })
+                    .child(context_menu_separator(&self.tokens))
+                    .child(
+                        self.render_sftp_action_menu_row(
+                            LucideIcon::Link2,
+                            self.i18n.t("sftp.toolbar.follow_terminal_directory"),
+                            self.follow_terminal_directory
+                                .then_some(SftpActionMenuTrailing::Check),
+                            false,
+                            self.follow_terminal_directory,
+                            true,
+                            has_background,
+                            |this, _event, _window, cx| {
+                                this.send(
+                                    SftpBrowserRequest::ToggleFollowTerminalDirectory,
+                                    None,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ),
+                    )
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::FolderInput,
+                        self.i18n.t("sftp.toolbar.reveal_terminal_directory"),
+                        shortcut_hint.map(SftpActionMenuTrailing::Shortcut),
+                        self.terminal_directory.is_none(),
+                        false,
+                        true,
+                        has_background,
+                        |this, _event, window, cx| {
+                            this.send(SftpBrowserRequest::RevealTerminalDirectory, None, cx);
+                            window.focus(&this.focus_handle, cx);
+                        },
+                        cx,
+                    ))
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::FolderSync,
+                        self.i18n.t("sftp.toolbar.sync_directory_to_terminal"),
+                        None,
+                        !can_sync,
+                        false,
+                        true,
+                        has_background,
+                        |this, _event, window, cx| {
+                            let path = this.sftp_terminal_sync_target_path(cx);
+                            this.send(
+                                SftpBrowserRequest::SyncTerminalDirectory(path),
+                                Some(window),
+                                cx,
+                            );
+                        },
+                        cx,
+                    ))
+                    .child(
+                        self.render_sftp_action_menu_row(
+                            LucideIcon::Pin,
+                            self.i18n.t("sftp.sidebar.pin_server"),
+                            self.embedded_sftp_pinned
+                                .then_some(SftpActionMenuTrailing::Check),
+                            false,
+                            self.embedded_sftp_pinned,
+                            true,
+                            has_background,
+                            |this, _event, _window, cx| {
+                                this.send(SftpBrowserRequest::TogglePin, None, cx);
+                                cx.notify();
+                            },
+                            cx,
+                        ),
+                    )
+                    .child(context_menu_separator(&self.tokens))
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::ListTree,
+                        self.i18n.t("sftp.toolbar.tree_view"),
+                        self.tree_enabled.then_some(SftpActionMenuTrailing::Check),
+                        false,
+                        self.tree_enabled,
+                        true,
+                        has_background,
+                        |this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp, cx| {
+                                sftp.clear_sftp_tree_state();
+                                sftp.remote_selected.clear();
+                                sftp.remote_last_selected = None;
+                                cx.notify();
+                            });
+                            this.send(SftpBrowserRequest::ToggleTreeMode, None, cx);
+                        },
+                        cx,
+                    ));
+            }
+            (SftpActionMenuKind::Local, SftpActionMenuPage::Main) => {
+                let show_drives =
+                    !cfg!(target_family = "wasm") && self.sftp_pair_primary_remote_id(cx).is_none();
+                #[cfg(target_family = "wasm")]
+                let browse_local = self.device_folder_picker;
+                #[cfg(not(target_family = "wasm"))]
+                let browse_local = self.sftp_pair_primary_remote_id(cx).is_none();
+
+                content = content
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::Home,
+                        self.i18n.t("sftp.toolbar.home"),
+                        None,
+                        false,
+                        false,
+                        true,
+                        has_background,
+                        |this, _event, _window, cx| {
+                            this.navigate_path(SftpPane::Local, "~", cx);
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .when(show_drives, |menu_el| {
+                        menu_el.child(self.render_sftp_action_menu_row(
+                            LucideIcon::HardDrive,
+                            self.i18n.t("sftp.toolbar.show_drives"),
+                            None,
+                            false,
+                            false,
+                            true,
+                            has_background,
+                            |this, _event, _window, cx| {
+                                this.sftp_view().update(cx, |sftp, cx| {
+                                    sftp.open_drives(cx);
+                                });
+                            },
+                            cx,
+                        ))
+                    })
+                    .when(browse_local, |menu_el| {
+                        menu_el.child(self.render_sftp_action_menu_row(
+                            LucideIcon::FolderOpen,
+                            self.i18n.t("sftp.toolbar.browse_folder"),
+                            None,
+                            false,
+                            false,
+                            true,
+                            has_background,
+                            |this, _event, _window, cx| {
+                                this.send(SftpBrowserRequest::BrowseFolder, None, cx);
+                            },
+                            cx,
+                        ))
+                    })
+                    .child(context_menu_separator(&self.tokens))
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::FolderPlus,
+                        self.i18n.t("sftp.context.new_folder"),
+                        None,
+                        false,
+                        false,
+                        true,
+                        has_background,
+                        |this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp, cx| {
+                                sftp.open_new_folder_dialog(SftpPane::Local, None, cx);
+                            });
+                        },
+                        cx,
+                    ));
+            }
+            (SftpActionMenuKind::Remote, SftpActionMenuPage::Main) => {
+                let pair_mode = self.sftp_pair_primary_remote_id(cx).is_some();
+                let (is_ssh_node, can_open_console, sync_browsing, remote_path) = {
+                    let sftp = self.sftp_view().read(cx);
+                    let is_node = matches!(sftp.current_remote_id, Some(SftpRemoteId::Node(_)));
+                    let can_console = self.sftp_console_enabled
+                        && matches!(
+                            sftp.current_remote_id,
+                            Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
+                        );
+                    (
+                        is_node,
+                        can_console,
+                        sftp.sync_browsing,
+                        sftp.remote_path.clone(),
+                    )
+                };
+                let sync_target = self.sftp_terminal_sync_target_path(cx);
+                let can_sync = self.can_sync_terminal && !sync_target.is_empty();
+                let shortcut_hint = self.reveal_terminal_key.clone();
+
+                content = content
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::Home,
+                        self.i18n.t("sftp.toolbar.home"),
+                        None,
+                        false,
+                        false,
+                        true,
+                        has_background,
+                        |this, _event, _window, cx| {
+                            this.navigate_path(SftpPane::Remote, "~", cx);
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(self.render_sftp_action_menu_row(
+                        LucideIcon::FolderPlus,
+                        self.i18n.t("sftp.context.new_folder"),
+                        None,
+                        false,
+                        false,
+                        true,
+                        has_background,
+                        |this, _event, _window, cx| {
+                            this.sftp_view().update(cx, |sftp, cx| {
+                                sftp.open_new_folder_dialog(SftpPane::Remote, None, cx);
+                            });
+                        },
+                        cx,
+                    ))
+                    .when(!pair_mode, |menu_el| {
+                        menu_el.child(context_menu_separator(&self.tokens)).child(
+                            self.render_sftp_action_menu_row(
+                                LucideIcon::Link2,
+                                self.i18n.t("sftp.bookmarks.sync_browsing_toggle"),
+                                sync_browsing.then_some(SftpActionMenuTrailing::Check),
+                                false,
+                                sync_browsing,
+                                true,
+                                has_background,
+                                |this, _event, _window, cx| {
+                                    this.sftp_view().update(cx, |sftp, cx| {
+                                        sftp.sync_browsing = !sftp.sync_browsing;
+                                        cx.notify();
+                                    });
+                                },
+                                cx,
+                            ),
+                        )
+                    })
+                    .when(is_ssh_node || can_open_console, |menu_el| {
+                        menu_el
+                            .child(context_menu_separator(&self.tokens))
+                            .when(is_ssh_node, |inner| {
+                                inner
+                                    .child(self.render_sftp_action_menu_row(
+                                        LucideIcon::FolderInput,
+                                        self.i18n.t("sftp.toolbar.reveal_terminal_directory"),
+                                        shortcut_hint.map(SftpActionMenuTrailing::Shortcut),
+                                        self.terminal_directory.is_none(),
+                                        false,
+                                        true,
+                                        has_background,
+                                        |this, _event, window, cx| {
+                                            this.send(
+                                                SftpBrowserRequest::RevealTerminalDirectory,
+                                                None,
+                                                cx,
+                                            );
+                                            window.focus(&this.focus_handle, cx);
+                                        },
+                                        cx,
+                                    ))
+                                    .child(self.render_sftp_action_menu_row(
+                                        LucideIcon::FolderSync,
+                                        self.i18n.t("sftp.toolbar.sync_directory_to_terminal"),
+                                        None,
+                                        !can_sync,
+                                        false,
+                                        true,
+                                        has_background,
+                                        |this, _event, window, cx| {
+                                            let path = this.sftp_terminal_sync_target_path(cx);
+                                            this.send(
+                                                SftpBrowserRequest::SyncTerminalDirectory(path),
+                                                Some(window),
+                                                cx,
+                                            );
+                                        },
+                                        cx,
+                                    ))
+                            })
+                            .when(can_open_console, |inner| {
+                                inner.child(self.render_sftp_action_menu_row(
+                                    LucideIcon::Terminal,
+                                    self.i18n.t("sftp.toolbar.open_sftp_console"),
+                                    None,
+                                    false,
+                                    false,
+                                    true,
+                                    has_background,
+                                    move |this, _event, window, cx| {
+                                        this.send(
+                                            SftpBrowserRequest::OpenSftpConsole(
+                                                remote_path.clone(),
+                                            ),
+                                            Some(window),
+                                            cx,
+                                        );
+                                    },
+                                    cx,
+                                ))
+                            })
+                    });
+            }
+        }
+
+        let popup = context_menu_event_boundary(content);
         self.workspace_context_menu_backdrop(
             viewport,
             placement,
             oxideterm_gpui_ui::motion::popover_zoom_enter(
                 &self.tokens,
-                "sftp-bookmark-menu-motion",
+                "sftp-action-menu-motion",
                 div().child(overlay_content_boundary(popup)),
                 -6.0,
                 gpui::point(0.5, 0.0),
             ),
             cx,
         )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_sftp_action_menu_row(
+        &self,
+        icon: LucideIcon,
+        label: String,
+        trailing: Option<SftpActionMenuTrailing>,
+        disabled: bool,
+        active: bool,
+        dismiss_on_click: bool,
+        has_background: bool,
+        listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        let color = if disabled {
+            theme.text_muted
+        } else if active {
+            theme.accent
+        } else {
+            theme.text
+        };
+        let mut item = div()
+            .h(px(ui.size(SFTP_CONTEXT_MENU_ITEM_HEIGHT)))
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.0))
+            .px(px(self.tokens.metrics.ui_menu_item_padding_x))
+            .py(px(5.0))
+            .rounded(px(self.tokens.radii.md))
+            .text_size(px(ui.text_xs))
+            .text_color(rgb(color))
+            .child(render_lucide_icon(
+                icon,
+                ui.size(SFTP_ICON_SM),
+                if active {
+                    rgb(theme.accent)
+                } else {
+                    rgba((color << 8) | 0xd9)
+                },
+            ))
+            .child(div().flex_1().min_w_0().truncate().child(label));
+
+        if let Some(trailing) = trailing {
+            item = match trailing {
+                SftpActionMenuTrailing::Check => item.child(render_lucide_icon(
+                    LucideIcon::Check,
+                    ui.size(SFTP_ICON_SM),
+                    rgb(theme.accent),
+                )),
+                SftpActionMenuTrailing::Chevron => item.child(render_lucide_icon(
+                    LucideIcon::ChevronRight,
+                    ui.size(SFTP_ICON_SM),
+                    rgb(theme.text_muted),
+                )),
+                SftpActionMenuTrailing::Shortcut(combo) => item.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(ui.text_xs))
+                        .text_color(rgb(theme.text_muted))
+                        .child(combo),
+                ),
+            };
+        }
+
+        self.workspace_context_menu_persistent_styled_action(
+            item,
+            disabled,
+            false,
+            ContextMenuActionableStyle {
+                hover_background: Some(sftp_hover_bg(theme.bg_hover, has_background)),
+                hover_text_color: None,
+            },
+            move |this, event, window, cx| {
+                if dismiss_on_click {
+                    this.sftp_view()
+                        .update(cx, |sftp, cx| sftp.dismiss_context_menu(cx));
+                }
+                listener(this, event, window, cx);
+            },
+            cx,
+        )
+        .into_any_element()
     }
 
     fn render_sftp_bookmark_empty_row(&self) -> AnyElement {
@@ -735,6 +1342,7 @@ impl SftpBrowserView {
                         sftp.open_bookmark_edit_dialog(&row_bookmark, false, true, cx);
                     } else {
                         sftp.bookmark_menu = None;
+                        sftp.action_menu = None;
                     }
                     Some(load)
                 });
@@ -746,6 +1354,12 @@ impl SftpBrowserView {
         )
         .into_any_element()
     }
+}
+
+enum SftpActionMenuTrailing {
+    Check,
+    Chevron,
+    Shortcut(String),
 }
 
 fn local_bookmark_dir_missing(path: &str) -> bool {

@@ -104,6 +104,15 @@ mod tests {
         );
         while_active!(bookmark_menu, Some(SftpBookmarkMenu { x: 0., y: 0. }));
         while_active!(
+            action_menu,
+            Some(SftpActionMenu {
+                kind: SftpActionMenuKind::Sidebar,
+                page: SftpActionMenuPage::Main,
+                x: 0.,
+                y: 0.,
+            })
+        );
+        while_active!(
             drag_state,
             Some(SftpDragState {
                 source_pane: SftpPane::Remote,
@@ -381,6 +390,7 @@ impl SftpWorkspaceEntity {
             || self.conflict_state.is_some()
             || self.context_menu.is_some()
             || self.bookmark_menu.is_some()
+            || self.action_menu.is_some()
             || self.drag_state.is_some()
             || self.folder_picker_task.is_some()
     }
