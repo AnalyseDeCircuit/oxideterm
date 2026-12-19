@@ -11,8 +11,8 @@
 
 [package]
 edition = "2024"
-name = "gpui-pre-windows"
-version = "0.3.16"
+name = "gpui_platform_windows"
+version = "0.3.0"
 build = false
 publish = false
 autolib = false
@@ -20,22 +20,17 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Zed's `gpui_windows` crate (gpui-pre snapshot of zed@344bcda)"
+description = "The Windows platform backend for GPUI"
 readme = false
 license = "Apache-2.0"
-repository = "https://github.com/zed-industries/zed"
+repository = "https://github.com/zed-industries/gpui"
 resolver = "2"
 
 [package.metadata.cargo-shear]
 ignored = ["scap"]
 
-[package.metadata.gpui-pre]
-zed-crate = "gpui_windows"
-zed-version = "0.1.0"
-zed-rev = "344bcda06a42124147911e689684d48a8853ef6b"
-
 [features]
-d3d11 = ["dep:gpui_d3d11"]
+d3d11 = ["dep:gpui_renderer_d3d11"]
 default = [
     "gpui/default",
     "d3d11",
@@ -46,33 +41,31 @@ screen-capture = [
 ]
 test-support = [
     "gpui/test-support",
-    "gpui_d3d11?/test-support",
+    "gpui_renderer_d3d11?/test-support",
 ]
 
 [lib]
-name = "gpui_windows"
-path = "src/gpui_windows.rs"
+name = "gpui_platform_windows"
+path = "src/gpui_platform_windows.rs"
 doctest = false
 
 [dependencies.gpui]
-version = "=0.3.16"
+version = "=0.3.0"
 default-features = false
-package = "gpui-pre"
+package = "gpui"
 
 [dev-dependencies.gpui]
-version = "=0.3.16"
+version = "=0.3.0"
 default-features = false
 features = ["test-support"]
-package = "gpui-pre"
+package = "gpui"
 
 [target.'cfg(target_os = "windows")'.dependencies.accesskit]
-version = "0.25.2"
+version = "0.24.0"
 features = ["enumn"]
-package = "accesskit"
 
 [target.'cfg(target_os = "windows")'.dependencies.accesskit_windows]
-version = "0.35.2"
-package = "accesskit_windows"
+version = "0.34"
 
 [target.'cfg(target_os = "windows")'.dependencies.anyhow]
 version = "1.0.86"
@@ -84,18 +77,22 @@ version = "1.0"
 version = "0.3.34"
 
 [target.'cfg(target_os = "windows")'.dependencies.gpui]
-version = "=0.3.16"
+version = "=0.3.0"
 default-features = false
-package = "gpui-pre"
+package = "gpui"
 
-[target.'cfg(target_os = "windows")'.dependencies.gpui_d3d11]
-version = "=0.3.16"
+[target.'cfg(target_os = "windows")'.dependencies.gpui_renderer_d3d11]
+version = "=0.3.0"
 optional = true
-package = "gpui-pre-d3d11"
+package = "gpui_renderer_d3d11"
+
+[target.'cfg(target_os = "windows")'.dependencies.gpui_scheduler]
+version = "=0.3.0"
+package = "gpui_scheduler"
 
 [target.'cfg(target_os = "windows")'.dependencies.gpui_util]
-version = "=0.3.16"
-package = "gpui-pre-util"
+version = "=0.3.0"
+package = "gpui_util"
 
 [target.'cfg(target_os = "windows")'.dependencies.image]
 version = "0.25.1"
@@ -142,14 +139,10 @@ default-features = false
 version = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies.scap]
-version = "0.0.8-zed"
+version = "=0.3.0"
 optional = true
 default-features = false
 package = "zed-scap"
-
-[target.'cfg(target_os = "windows")'.dependencies.scheduler]
-version = "=0.3.16"
-package = "gpui-pre-scheduler"
 
 [target.'cfg(target_os = "windows")'.dependencies.smallvec]
 version = "1.6"

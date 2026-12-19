@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::mem;
 use std::time::Duration;
 
-use scheduler::Instant;
+use gpui_scheduler::Instant;
 use smallvec::SmallVec;
 
 use crate::{

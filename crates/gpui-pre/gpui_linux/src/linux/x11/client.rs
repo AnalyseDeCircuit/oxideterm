@@ -67,7 +67,7 @@ use gpui::{
     PlatformWindow, Point, RequestFrameOptions, ScrollDelta, Size, TouchPhase, WindowButtonLayout,
     WindowParams, WindowVisibility, point, px,
 };
-use gpui_wgpu::{CompositorGpuHint, GpuContext};
+use gpui_renderer_wgpu::{CompositorGpuHint, GpuContext};
 
 /// Value for DeviceId parameters which selects all devices.
 pub(crate) const XINPUT_ALL_DEVICES: xinput::DeviceId = 0;
@@ -199,7 +199,7 @@ pub struct X11ClientState {
 
     pub(crate) gpu_context: GpuContext,
     pub(crate) compositor_gpu: Option<CompositorGpuHint>,
-    pub(crate) gpu_requirements: Option<gpui_wgpu::WgpuDeviceRequirements>,
+    pub(crate) gpu_requirements: Option<gpui_renderer_wgpu::WgpuDeviceRequirements>,
 
     pub(crate) scale_factor: f32,
 
@@ -1931,7 +1931,7 @@ impl X11Client {
     }
 
     pub(crate) fn set_gpu_requirements(&self, requirements: Box<dyn std::any::Any>) {
-        if let Ok(reqs) = requirements.downcast::<gpui_wgpu::WgpuDeviceRequirements>() {
+        if let Ok(reqs) = requirements.downcast::<gpui_renderer_wgpu::WgpuDeviceRequirements>() {
             self.0.borrow_mut().gpu_requirements = Some(*reqs);
         } else {
             log::warn!("set_gpu_requirements: unexpected type, expected WgpuDeviceRequirements");

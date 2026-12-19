@@ -11,8 +11,8 @@
 
 [package]
 edition = "2024"
-name = "gpui-pre-web"
-version = "0.3.16"
+name = "gpui_platform_web"
+version = "0.3.0"
 build = false
 publish = false
 autolib = false
@@ -20,41 +20,65 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Zed's `gpui_web` crate (gpui-pre snapshot of zed@344bcda)"
+description = "The web platform backend for GPUI"
 readme = false
 license = "Apache-2.0"
-repository = "https://github.com/zed-industries/zed"
+repository = "https://github.com/zed-industries/gpui"
 resolver = "2"
 
 [package.metadata.cargo-shear]
-ignored = ["scheduler"]
-
-[package.metadata.gpui-pre]
-zed-crate = "gpui_web"
-zed-version = "0.1.0"
-zed-rev = "344bcda06a42124147911e689684d48a8853ef6b"
+ignored = ["gpui_scheduler"]
 
 [features]
 default = ["multithreaded"]
 multithreaded = [
     "dep:wasm_thread",
     "parking_lot/nightly",
-    "scheduler/wasm-threads",
+    "gpui_scheduler/wasm-threads",
 ]
 
 [lib]
-name = "gpui_web"
-path = "src/gpui_web.rs"
+name = "gpui_platform_web"
+path = "src/gpui_platform_web.rs"
 doctest = false
 
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.anyhow]
+version = "1.0.86"
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.gpui]
+version = "=0.3.0"
+default-features = false
+package = "gpui"
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.gpui_util]
+version = "=0.3.0"
+package = "gpui_util"
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.smallvec]
+version = "1.6"
+features = [
+    "union",
+    "const_new",
+]
+
 [dependencies.unicode-properties]
-version = "0.1.3"
+version = "=0.1.3"
 
 [dependencies.unicode-script]
 version = "0.5.7"
 
 [dependencies.unicode-segmentation]
 version = "1.10"
+
+[dev-dependencies.anyhow]
+version = "1.0.86"
+
+[dev-dependencies.smallvec]
+version = "1.6"
+features = [
+    "union",
+    "const_new",
+]
 
 [target.'cfg(target_family = "wasm")'.dependencies.anyhow]
 version = "1.0.86"
@@ -70,21 +94,25 @@ version = "0.1.7"
 version = "0.3.34"
 
 [target.'cfg(target_family = "wasm")'.dependencies.gpui]
-version = "=0.3.16"
+version = "=0.3.0"
 default-features = false
-package = "gpui-pre"
+package = "gpui"
+
+[target.'cfg(target_family = "wasm")'.dependencies.gpui_renderer_wgpu]
+version = "=0.3.0"
+package = "gpui_renderer_wgpu"
+
+[target.'cfg(target_family = "wasm")'.dependencies.gpui_scheduler]
+version = "=0.3.0"
+package = "gpui_scheduler"
 
 [target.'cfg(target_family = "wasm")'.dependencies.gpui_util]
-version = "=0.3.16"
-package = "gpui-pre-util"
-
-[target.'cfg(target_family = "wasm")'.dependencies.gpui_wgpu]
-version = "=0.3.16"
-package = "gpui-pre-wgpu"
+version = "=0.3.0"
+package = "gpui_util"
 
 [target.'cfg(target_family = "wasm")'.dependencies.http_client]
-version = "=0.3.16"
-package = "gpui-pre-http-client"
+version = "=0.3.0"
+package = "gpui_http_client"
 
 [target.'cfg(target_family = "wasm")'.dependencies.js-sys]
 version = "0.3"
@@ -99,10 +127,6 @@ version = "0.12.1"
 
 [target.'cfg(target_family = "wasm")'.dependencies.raw-window-handle]
 version = "0.6"
-
-[target.'cfg(target_family = "wasm")'.dependencies.scheduler]
-version = "=0.3.16"
-package = "gpui-pre-scheduler"
 
 [target.'cfg(target_family = "wasm")'.dependencies.smallvec]
 version = "1.6"
@@ -122,7 +146,7 @@ version = "0.2.120"
 version = "0.4"
 
 [target.'cfg(target_family = "wasm")'.dependencies.wasm_thread]
-version = "0.3"
+version = "0.3.3"
 features = ["es_modules"]
 optional = true
 
@@ -130,6 +154,8 @@ optional = true
 version = "0.3"
 features = [
     "console",
+    "AbortController",
+    "AbortSignal",
     "Blob",
     "Clipboard",
     "ClipboardEvent",
@@ -188,25 +214,6 @@ features = [
 
 [target.'cfg(target_family = "wasm")'.dependencies.web-time]
 version = "1.1.0"
-
-[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.anyhow]
-version = "1.0.86"
-
-[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.gpui]
-version = "=0.3.16"
-default-features = false
-package = "gpui-pre"
-
-[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.gpui_util]
-version = "=0.3.16"
-package = "gpui-pre-util"
-
-[target.'cfg(not(target_family = "wasm"))'.dev-dependencies.smallvec]
-version = "1.6"
-features = [
-    "union",
-    "const_new",
-]
 
 [lints.clippy]
 dbg_macro = "deny"

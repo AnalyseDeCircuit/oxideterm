@@ -1271,7 +1271,7 @@ impl fmt::Debug for BacktraceFormatter {
             {
                 match filename {
                     "test::run_test_in_process"
-                    | "scheduler::executor::spawn_local_with_source_location::impl$1::poll<core::pin::Pin<alloc::boxed::Box<dyn$<core::future::future::Future<assoc$<Output,enum2$<core::result::Result<workspace::OpenResult,anyhow::Error> > > > >,alloc::alloc::Global> > >" => {
+                    | "gpui_scheduler::executor::spawn_local_with_source_location::impl$1::poll<core::pin::Pin<alloc::boxed::Box<dyn$<core::future::future::Future<assoc$<Output,enum2$<core::result::Result<workspace::OpenResult,anyhow::Error> > > > >,alloc::alloc::Global> > >" => {
                         strip = true
                     }
                     "gpui::app::entity_map::LeakDetector::handle_created" => {

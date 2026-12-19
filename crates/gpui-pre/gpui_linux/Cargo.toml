@@ -11,8 +11,8 @@
 
 [package]
 edition = "2024"
-name = "gpui-pre-linux"
-version = "0.3.16"
+name = "gpui_platform_linux"
+version = "0.3.0"
 build = false
 publish = false
 autolib = false
@@ -20,19 +20,14 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Zed's `gpui_linux` crate (gpui-pre snapshot of zed@344bcda)"
+description = "The Linux platform backend for GPUI, supporting Wayland and X11"
 readme = false
 license = "Apache-2.0"
-repository = "https://github.com/zed-industries/zed"
+repository = "https://github.com/zed-industries/gpui"
 resolver = "2"
 
 [package.metadata.cargo-shear]
 ignored = ["scap"]
-
-[package.metadata.gpui-pre]
-zed-crate = "gpui_linux"
-zed-version = "0.1.0"
-zed-rev = "344bcda06a42124147911e689684d48a8853ef6b"
 
 [features]
 default = [
@@ -46,7 +41,7 @@ screen-capture = [
 test-support = ["gpui/test-support"]
 wayland = [
     "dep:accesskit_unix",
-    "gpui_wgpu",
+    "gpui_renderer_wgpu",
     "ashpd/wayland",
     "calloop-wayland-source",
     "wayland-backend",
@@ -63,31 +58,28 @@ wayland = [
 ]
 x11 = [
     "dep:accesskit_unix",
-    "gpui_wgpu",
+    "gpui_renderer_wgpu",
     "ashpd",
     "as-raw-xcb-connection",
     "x11rb",
     "xkbcommon/x11",
     "xim",
-    "filedescriptor",
     "open",
     "scap?/x11",
 ]
 
 [lib]
-name = "gpui_linux"
-path = "src/gpui_linux.rs"
+name = "gpui_platform_linux"
+path = "src/gpui_platform_linux.rs"
 doctest = false
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.accesskit]
-version = "0.25.2"
+version = "0.24.0"
 features = ["enumn"]
-package = "accesskit"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.accesskit_unix]
-version = "0.24.1"
+version = "0.22"
 optional = true
-package = "accesskit_unix"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.anyhow]
 version = "1.0.86"
@@ -126,23 +118,23 @@ optional = true
 version = "0.3.34"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.gpui]
-version = "=0.3.16"
+version = "=0.3.0"
 default-features = false
-package = "gpui-pre"
+package = "gpui"
 
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.gpui_util]
-version = "=0.3.16"
-package = "gpui-pre-util"
-
-[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.gpui_wgpu]
-version = "=0.3.16"
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.gpui_renderer_wgpu]
+version = "=0.3.0"
 features = ["font-kit"]
 optional = true
-package = "gpui-pre-wgpu"
+package = "gpui_renderer_wgpu"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.gpui_util]
+version = "=0.3.0"
+package = "gpui_util"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.http_client]
-version = "=0.3.16"
-package = "gpui-pre-http-client"
+version = "=0.3.0"
+package = "gpui_http_client"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.libc]
 version = "0.2"
@@ -156,7 +148,7 @@ default-features = false
 version = "4"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.oo7]
-version = "0.6"
+version = "0.7.3"
 features = [
     "async-std",
     "native_crypto",
@@ -174,7 +166,7 @@ version = "0.12.1"
 version = "0.6"
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.scap]
-version = "0.0.8-zed"
+version = "=0.3.0"
 optional = true
 default-features = false
 package = "zed-scap"
@@ -251,7 +243,7 @@ features = [
 optional = true
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.xim]
-version = "0.4.0-zed"
+version = "=0.3.0"
 features = [
     "x11rb-xcb",
     "x11rb-client",
@@ -263,6 +255,8 @@ package = "zed-xim"
 version = "0.8"
 optional = true
 default-features = false
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
 
 [lints.clippy]
 dbg_macro = "deny"

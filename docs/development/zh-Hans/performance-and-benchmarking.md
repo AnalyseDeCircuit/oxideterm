@@ -132,7 +132,7 @@ cargo bench --locked -p oxideterm-gpui-terminal --features bench --bench termina
 原生检查需要 DirectWrite 和已安装的字体，因此按需显式运行：
 
 ```sh
-cargo test --locked --release -p gpui-pre --no-default-features --features bench,test-support --test cached_line_paint -- --ignored --test-threads=1
+cargo test --locked --release -p gpui --no-default-features --features bench,test-support --test cached_line_paint -- --ignored --test-threads=1
 ```
 
 原始对比数据和二进制位于 `target/decorated-cache-evaluation/`。`terminal-final-comparison.json` 记录最终版完整测试的对比；`glyph-comparison.json` 记录全部 12 种独立展开场景。名为 `unicode-*-overlapping-fmt.log` 的日志因测量与格式化工具同时运行而不计入结果；`unicode-before.log` 和 `unicode-after.log` 是单项复测结果。
@@ -142,7 +142,7 @@ cargo test --locked --release -p gpui-pre --no-default-features --features bench
 这是实施前的评估，方案已被上文保留的改动取代。这个阶段只改了测量基础设施。独立的性能分析器从手动选中的私有测试模块直接调用生产代码的 `Scene::insert_prepared_glyph_batch`。没有增加生产性能分析 API 或针对特定架构的实现。显式运行命令：
 
 ```sh
-cargo test --locked --release -p gpui-pre --no-default-features --features bench,test-support --lib scene::benchmarks::prepared_glyph_batch_expansion -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p gpui --no-default-features --features bench,test-support --lib scene::benchmarks::prepared_glyph_batch_expansion -- --ignored --nocapture --test-threads=1
 ```
 
 每个场景均使用现有图层、预热后的向量容量、平移后的原点和 0.65 的不透明度。输入覆盖单色、亚像素和多色批次，每批 64 或 4,096 个字形；字形要么全部可见，要么每隔一个在遮罩外。测试数据校验使用明确给定的输入索引核对输出图块的标识和顺序。计时包括清空输出向量、释放重放引用、克隆批次引用，以及实际展开函数；不包括字体处理、图集查找与栅格化、分配增长、场景排序和 GPU 提交。4,096 字形的场景是一个合成的大批次，不是完整的终端帧。

@@ -26,7 +26,7 @@ use core_foundation_sys::number::{CFBooleanGetValue, CFBooleanRef};
 use core_graphics::display::CGDirectDisplayID;
 use ctor::ctor;
 use futures::channel::oneshot;
-use gpui_apple::display_link::DisplayLinkFrames;
+use gpui_platform_apple::display_link::DisplayLinkFrames;
 use gpui_util::ResultExt;
 use objc2::{
     AnyThread, MainThreadMarker, Message, class, msg_send,
@@ -3454,10 +3454,25 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
         match &event {
             PlatformInput::MouseDown(_) => {
                 drop(lock);
-                unsafe {
-                    let input_context: *mut AnyObject = msg_send![this, inputContext];
-                    if !input_context.is_null() {
-                        let _: Bool = msg_send![input_context, handleEvent: native_event];
+                let input_context: *mut AnyObject = unsafe { msg_send![this, inputContext] };
+                if !input_context.is_null() {
+                    let handled_by_input_method: Bool =
+                        unsafe { msg_send![input_context, handleEvent: native_event] };
+                    // Input methods keep composing through clicks they don't consume, so the next
+                    // keystroke would re-insert the whole composition at the stale position. End
+                    // it here, like the Linux backends do.
+                    // The input method is told first so that anything it commits in response
+                    // still replaces the marked range rather than landing next to it.
+                    if !handled_by_input_method.as_bool()
+                        && with_input_handler(this, |input_handler| {
+                            input_handler.marked_text_range().is_some()
+                        })
+                        .unwrap_or(false)
+                    {
+                        unsafe {
+                            let _: () = msg_send![input_context, discardMarkedText];
+                        }
+                        with_input_handler(this, |input_handler| input_handler.unmark_text());
                     }
                 }
                 lock = window_state.as_ref().lock();
@@ -3752,7 +3767,7 @@ fn report_display_change(window_state: &Rc<Mutex<MacWindowState>>) {
 }
 
 extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *mut AnyObject) {
-    let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
     if lock.closed.load(Ordering::Acquire) {
@@ -3957,7 +3972,7 @@ extern "C" fn set_frame_size(this: &AnyObject, _: Sel, size: NSSize) {
 }
 
 extern "C" fn display_layer(this: &AnyObject, _: Sel, _: *mut AnyObject) {
-    let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
     if lock.closed.load(Ordering::Acquire) {
@@ -4022,7 +4037,7 @@ extern "C" fn step(view: *mut c_void) {
 }
 
 fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
-    let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let mut lock = window_state.lock();
     if lock.closed.load(Ordering::Acquire) {
         return;
@@ -4057,7 +4072,7 @@ fn display_link_frame(window_state: &Rc<Mutex<MacWindowState>>) {
 /// for the next `CADisplayLink` tick, as long as GPUI has not already presented
 /// since the previous tick.
 fn draw_after_input(this: &AnyObject) {
-    let signal_at = PlatformFrameSignal::capture(scheduler::Instant::now);
+    let signal_at = PlatformFrameSignal::capture(gpui_scheduler::Instant::now);
     let window_state = unsafe { get_window_state(this) };
     let mut lock = window_state.lock();
     let closed = lock.closed.clone();

@@ -32,7 +32,7 @@ FN_SIG_RE = re.compile(
 SHOULD_PANIC_RE = re.compile(r"#\[\s*(?:should_panic|ignore)\b")
 BENCHMARK_NAME_RE = re.compile(r"(?:_benchmark|_overhead|_memory|_cost)$")
 ASSERT_MACRO_RE = re.compile(
-    r"\b(assert|assert_eq|assert_ne|assert_matches|debug_assert|debug_assert_eq|debug_assert_ne)\s*!\s*\("
+    r"\b((?:debug_|prop_)?assert(?:_eq|_ne)?|assert_matches)\s*!\s*\("
 )
 ASSERT_HELPER_RE = re.compile(
     r"\b(?:assert|verify|check|expect|wait_for)_[A-Za-z0-9_]+\s*\(|\b(?:panic|unreachable)\s*!\s*\("
@@ -401,7 +401,8 @@ def extract_assert_calls(body_code_only: str, body_text: str) -> list[tuple[str,
         match = ASSERT_MACRO_RE.search(body_code_only, pos)
         if not match:
             break
-        macro_name = match.group(1)
+        # Apply the same weak and tautological assertion checks to proptest cases.
+        macro_name = match.group(1).removeprefix("prop_")
         open_paren = match.end() - 1
         close_paren = find_matching_delim(body_code_only, open_paren, "(", ")")
         if close_paren is None:

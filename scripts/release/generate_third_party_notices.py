@@ -28,16 +28,16 @@ PERMISSIVE_LICENSES = {
 
 VENDORED_WORKSPACE_PACKAGES = {
     "alacritty_terminal",
-    "gpui-pre",
-    "gpui-pre-apple",
-    "gpui-pre-d3d11",
-    "gpui-pre-linux",
-    "gpui-pre-macos",
-    "gpui-pre-web",
-    "gpui-pre-wgpu",
-    "gpui-pre-windows",
+    "gpui",
+    "gpui_platform_apple",
+    "gpui_renderer_d3d11",
+    "gpui_platform_linux",
+    "gpui_platform_macos",
+    "gpui_platform_web",
+    "gpui_renderer_wgpu",
+    "gpui_platform_windows",
     "vte",
-    "xim-ctext",
+    "zed-xim-ctext",
     "zed-xim",
 }
 MICROSOFT_TERMINAL_REVISION = "1283c0f5b99a2961673249fa77c6b986efb5086c"

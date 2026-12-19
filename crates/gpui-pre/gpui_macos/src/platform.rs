@@ -18,7 +18,7 @@ use gpui::{
     Result, SystemMenuType, Task, ThermalState, WindowAppearance, WindowKind, WindowParams,
     WindowingRequest, popup::PopupNotSupportedError,
 };
-use gpui_apple::{
+use gpui_platform_apple::{
     keychain,
     process_info::{self, ProcessInfoObserver},
 };
@@ -224,13 +224,13 @@ impl MacPlatform {
         let dispatcher = Arc::new(AppleDispatcher::new());
 
         #[cfg(feature = "font-kit")]
-        let text_system = Arc::new(gpui_apple::AppleTextSystem::new());
+        let text_system = Arc::new(gpui_platform_apple::AppleTextSystem::new());
 
         #[cfg(not(feature = "font-kit"))]
         let text_system = {
             if !headless {
                 log::warn!(
-                    "gpui_macos was compiled without the `font-kit` feature, so no text will be rendered."
+                    "gpui_platform_macos was compiled without the `font-kit` feature, so no text will be rendered."
                 );
             }
             Arc::new(gpui::NoopTextSystem::new())

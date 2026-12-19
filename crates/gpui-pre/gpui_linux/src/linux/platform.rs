@@ -9,12 +9,14 @@ use std::{
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
-    io::{ErrorKind, Read as _},
-    os::fd::{AsFd, AsRawFd},
+    io::ErrorKind,
+    os::fd::AsFd,
     os::unix::ffi::OsStrExt as _,
     process::Output,
     time::Duration,
 };
+#[cfg(feature = "wayland")]
+use std::{io::Read as _, os::fd::AsRawFd};
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use anyhow::ensure;
@@ -302,7 +304,7 @@ pub(crate) struct LinuxPlatform {
     loop_handle: LoopHandle<'static, ()>,
     connection: RefCell<DisplayConnection>,
     #[cfg(any(feature = "wayland", feature = "x11"))]
-    gpu_requirements: RefCell<Option<gpui_wgpu::WgpuDeviceRequirements>>,
+    gpu_requirements: RefCell<Option<gpui_renderer_wgpu::WgpuDeviceRequirements>>,
     allowed_modes: WindowingModes,
     /// The mode to start in, applied when `run` starts. Windowed in the process's own
     /// environment when unset.
@@ -824,7 +826,8 @@ impl Platform for LinuxPlatform {
 
     fn set_gpu_requirements(&self, requirements: Box<dyn std::any::Any>) {
         #[cfg(any(feature = "wayland", feature = "x11"))]
-        if let Some(requirements) = requirements.downcast_ref::<gpui_wgpu::WgpuDeviceRequirements>()
+        if let Some(requirements) =
+            requirements.downcast_ref::<gpui_renderer_wgpu::WgpuDeviceRequirements>()
         {
             *self.gpu_requirements.borrow_mut() = Some(requirements.clone());
         }
@@ -1709,10 +1712,10 @@ pub(super) fn get_xkb_compose_state(cx: &xkb::Context) -> Option<xkb::compose::S
     state
 }
 
-#[cfg(any(feature = "wayland", feature = "x11"))]
+#[cfg(feature = "wayland")]
 pub(super) const PIPE_READ_TIMEOUT: Duration = Duration::from_secs(4);
 
-#[cfg(any(feature = "wayland", feature = "x11"))]
+#[cfg(feature = "wayland")]
 pub(super) fn read_fd_with_timeout(
     mut fd: filedescriptor::FileDescriptor,
     timeout: Duration,
@@ -2064,7 +2067,9 @@ pub(super) fn capslock_from_xkb(keymap_state: &State) -> gpui::Capslock {
 /// [`CompositorGpuHint`] that the GPU adapter selection code can use to
 /// prioritize the compositor's rendering device.
 #[cfg(any(feature = "wayland", feature = "x11"))]
-pub(super) fn compositor_gpu_hint_from_dev_t(dev: u64) -> Option<gpui_wgpu::CompositorGpuHint> {
+pub(super) fn compositor_gpu_hint_from_dev_t(
+    dev: u64,
+) -> Option<gpui_renderer_wgpu::CompositorGpuHint> {
     fn dev_major(dev: u64) -> u32 {
         ((dev >> 8) & 0xfff) as u32 | (((dev >> 32) & !0xfff) as u32)
     }
@@ -2094,7 +2099,7 @@ pub(super) fn compositor_gpu_hint_from_dev_t(dev: u64) -> Option<gpui_wgpu::Comp
         device_id,
     );
 
-    Some(gpui_wgpu::CompositorGpuHint {
+    Some(gpui_renderer_wgpu::CompositorGpuHint {
         vendor_id,
         device_id,
     })
@@ -2319,7 +2324,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "wayland", feature = "x11"))]
+    #[cfg(feature = "wayland")]
     mod read_fd_with_timeout {
         use super::super::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
         use std::io::Write as _;

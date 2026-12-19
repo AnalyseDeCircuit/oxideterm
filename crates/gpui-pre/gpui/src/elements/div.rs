@@ -1423,7 +1423,7 @@ pub trait InteractiveElement: Sized {
 pub trait StatefulInteractiveElement: InteractiveElement {
     /// Set the accessible role for this element.
     ///
-    /// See the [accessibility guide](crate::_accessibility) for an overview.
+    /// See the [accessibility guide](https://gpui.rs/docs/app/accessibility/) for an overview.
     fn role(mut self, role: accesskit::Role) -> Self {
         debug_assert!(
             role != accesskit::Role::GenericContainer,
@@ -1615,7 +1615,7 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     /// Register a handler for an accessibility action on this element.
     /// The handler is called when a screen reader requests the given action.
     ///
-    /// See the [accessibility guide](crate::_accessibility) for an overview.
+    /// See the [accessibility guide](https://gpui.rs/docs/app/accessibility/) for an overview.
     #[inline(always)]
     fn on_a11y_action(
         mut self,
@@ -3907,11 +3907,11 @@ struct HoverBackgroundTransition {
     from: f32,
     target: f32,
     current: f32,
-    started_at: scheduler::Instant,
+    started_at: gpui_scheduler::Instant,
 }
 
 impl HoverBackgroundTransition {
-    fn new(idle: crate::Hsla, hovered: crate::Hsla, now: scheduler::Instant) -> Self {
+    fn new(idle: crate::Hsla, hovered: crate::Hsla, now: gpui_scheduler::Instant) -> Self {
         Self {
             idle,
             hovered,
@@ -3922,7 +3922,7 @@ impl HoverBackgroundTransition {
         }
     }
 
-    fn running(&self, now: scheduler::Instant, duration: Duration) -> bool {
+    fn running(&self, now: gpui_scheduler::Instant, duration: Duration) -> bool {
         self.from != self.target && now.saturating_duration_since(self.started_at) < duration
     }
 
@@ -3931,7 +3931,7 @@ impl HoverBackgroundTransition {
         idle: crate::Hsla,
         hovered: crate::Hsla,
         active: bool,
-        now: scheduler::Instant,
+        now: gpui_scheduler::Instant,
         duration: Duration,
         reduced: bool,
     ) -> crate::Hsla {

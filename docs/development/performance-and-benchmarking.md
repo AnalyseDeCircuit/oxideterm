@@ -223,7 +223,7 @@ Validation on the final implementation:
 The native check is opt-in because it needs DirectWrite and installed fonts:
 
 ```sh
-cargo test --locked --release -p gpui-pre --no-default-features --features bench,test-support --test cached_line_paint -- --ignored --test-threads=1
+cargo test --locked --release -p gpui --no-default-features --features bench,test-support --test cached_line_paint -- --ignored --test-threads=1
 ```
 
 Raw comparisons and binaries are under `target/decorated-cache-evaluation/`.
@@ -241,7 +241,7 @@ test module. No production profiling API or architecture-specific implementation
 was added. Run it explicitly:
 
 ```sh
-cargo test --locked --release -p gpui-pre --no-default-features --features bench,test-support --lib scene::benchmarks::prepared_glyph_batch_expansion -- --ignored --nocapture --test-threads=1
+cargo test --locked --release -p gpui --no-default-features --features bench,test-support --lib scene::benchmarks::prepared_glyph_batch_expansion -- --ignored --nocapture --test-threads=1
 ```
 
 Each case uses an existing layer, warmed vector capacity, a translated origin,

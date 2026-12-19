@@ -1,7 +1,7 @@
 [package]
 name = "zed-xim"
 description = "XIM protocol parser and handler with OxideTerm crash-safety fixes"
-version = "0.4.0-zed"
+version = "0.3.0"
 authors = ["Riey <creeper844@gmail.com>"]
 repository = "https://github.com/Riey/xim-rs"
 edition = "2018"
@@ -19,8 +19,8 @@ client = []
 server = []
 
 [dependencies]
-xim-parser = { version = "0.2.0", default-features = false }
-xim-ctext = { path = "../xim-ctext", version = "0.3.0", default-features = false }
+xim-parser = { package = "zed-xim-parser", version = "=0.3.0", default-features = false }
+xim-ctext = { package = "zed-xim-ctext", path = "../xim-ctext", version = "=0.3.0", default-features = false }
 log = { version = "0.4", default-features = false }
 ahash = { version = "0.8", default-features = false, features = ["compile-time-rng"] }
 x11rb = { version = "0.13", optional = true }

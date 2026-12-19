@@ -11,7 +11,7 @@ use gpui::{
     WindowBounds, WindowControlArea, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
     popup::PopupNotSupportedError, px,
 };
-use gpui_wgpu::{CompositorGpuHint, WgpuRecoveryStatus, WgpuRenderer, WgpuSurfaceConfig};
+use gpui_renderer_wgpu::{CompositorGpuHint, WgpuRecoveryStatus, WgpuRenderer, WgpuSurfaceConfig};
 
 use gpui_util::{ResultExt, collections::FxHashSet, maybe};
 use raw_window_handle as rwh;
@@ -470,9 +470,9 @@ impl X11WindowState {
         handle: AnyWindowHandle,
         client: X11ClientStatePtr,
         executor: ForegroundExecutor,
-        gpu_context: gpui_wgpu::GpuContext,
+        gpu_context: gpui_renderer_wgpu::GpuContext,
         compositor_gpu: Option<CompositorGpuHint>,
-        gpu_requirements: Option<gpui_wgpu::WgpuDeviceRequirements>,
+        gpu_requirements: Option<gpui_renderer_wgpu::WgpuDeviceRequirements>,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
         client_side_decorations_supported: bool,
@@ -947,9 +947,9 @@ impl X11Window {
         handle: AnyWindowHandle,
         client: X11ClientStatePtr,
         executor: ForegroundExecutor,
-        gpu_context: gpui_wgpu::GpuContext,
+        gpu_context: gpui_renderer_wgpu::GpuContext,
         compositor_gpu: Option<CompositorGpuHint>,
-        gpu_requirements: Option<gpui_wgpu::WgpuDeviceRequirements>,
+        gpu_requirements: Option<gpui_renderer_wgpu::WgpuDeviceRequirements>,
         params: WindowParams,
         xcb: &Rc<XCBConnection>,
         client_side_decorations_supported: bool,

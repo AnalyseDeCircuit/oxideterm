@@ -1119,7 +1119,7 @@ impl WgpuRenderer {
                 surface_caps
                     .formats
                     .iter()
-                    .find(|format| !format.is_srgb())
+                    .find(|format| !format.has_srgb_suffix())
                     .copied()
             })
             .or_else(|| surface_caps.formats.first().copied())
@@ -1457,6 +1457,7 @@ impl WgpuRendererCore {
             format: wgpu::TextureFormat::Rgba32Uint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let capacity = u64::from(width) * u64::from(height) * INSTANCE_TEXTURE_TEXEL_SIZE;
@@ -2239,6 +2240,7 @@ impl WgpuRendererCore {
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         (texture, view)
@@ -2269,7 +2271,7 @@ impl WgpuRendererCore {
         size: Size<DevicePixels>,
         clear_color: wgpu::Color,
         queries: Option<&mut (dyn FrameQueries + 'static)>,
-    ) -> Result<wgpu::SubmissionIndex> {
+    ) -> Result<()> {
         anyhow::ensure!(
             size.width.0 > 0 && size.height.0 > 0,
             "invalid render target size: {size:?}"
@@ -2346,7 +2348,7 @@ impl WgpuRendererCore {
         clear_color: wgpu::Color,
         gamma_params: GammaParams,
         mut queries: Option<&mut (dyn FrameQueries + 'static)>,
-    ) -> Result<wgpu::SubmissionIndex> {
+    ) -> Result<()> {
         self.ensure_depth_texture(size);
         if let [path] = scene.paths.as_slice()
             && let Some(id) = scene.retained_path_scene_id()
@@ -2739,14 +2741,23 @@ impl WgpuRendererCore {
             self.blit_to_frame(&mut encoder, scene_color_view, &frame_view);
         }
 
-        let index = self.submit_frame(encoder.finish());
+        self.submit_frame(encoder.finish())?;
         self.record_frame_usage(cursor.previous_bytes + cursor.offset);
-        Ok(index)
+        Ok(())
     }
 
-    fn submit_frame(&self, commands: wgpu::CommandBuffer) -> wgpu::SubmissionIndex {
+    fn submit_frame(&self, commands: wgpu::CommandBuffer) -> Result<()> {
         let submissions = self.atlas.take_gpu_submissions();
         let index = self.resources().queue.submit(std::iter::once(commands));
+        // Browser WebGPU has no pollable index. Its promise still owns the receipts
+        // until completion; WebGL, like native wgpu-core, returns an index on success.
+        if index.is_none() && self.adapter_info.backend != wgpu::Backend::BrowserWebGpu {
+            // No completion callback will fire if the queue rejected this frame.
+            for submission in submissions {
+                submission.complete();
+            }
+            anyhow::bail!("GPU frame submission did not start");
+        }
         if !submissions.is_empty() {
             #[cfg(not(target_family = "wasm"))]
             let progress = submissions.clone();
@@ -2775,7 +2786,7 @@ impl WgpuRendererCore {
             #[cfg(target_family = "wasm")]
             let _ = self.resources().device.poll(wgpu::PollType::Poll);
         }
-        index
+        Ok(())
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -3301,6 +3312,7 @@ impl WgpuRendererCore {
                 format: DEPTH_FORMAT,
                 usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.depth_texture = Some(DepthTexture { texture, view });
@@ -4347,7 +4359,9 @@ impl QueryPool {
             remaining -= queries;
         }
         encoder.copy_buffer_to_buffer(&resolve_buffer, 0, &readback_buffer, 0, size);
-        let submission = queue.submit(std::iter::once(encoder.finish()));
+        let submission = queue
+            .submit(std::iter::once(encoder.finish()))
+            .context("GPU frame query submission did not start")?;
         let (sender, receiver) = std::sync::mpsc::channel();
         readback_buffer
             .slice(..)
@@ -4435,6 +4449,7 @@ impl WgpuHeadlessRenderer {
                 format: self.core.target_format,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.render_target = Some(HeadlessRenderTarget { texture, view });
@@ -4564,7 +4579,8 @@ impl WgpuHeadlessRenderer {
             .core
             .resources
             .queue
-            .submit(std::iter::once(encoder.finish()));
+            .submit(std::iter::once(encoder.finish()))
+            .context("headless readback submission did not start")?;
         let (sender, receiver) = std::sync::mpsc::channel();
         readback_buffer
             .slice(..)

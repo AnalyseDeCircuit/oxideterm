@@ -23,7 +23,7 @@ zeroize.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit"] }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui_web = { package = "gpui-pre-web", version = "=0.3.16", default-features = false }
+gpui_web = { package = "gpui_platform_web", version = "=0.3.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.9"

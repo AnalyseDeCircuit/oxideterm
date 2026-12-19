@@ -557,7 +557,7 @@ impl TraceScope {
     fn start(journal_collector: ForegroundJournalCollector) -> Self {
         let trace_guard = profiler::trace_scope();
         Self {
-            collector: FrameTimingCollector::new(),
+            collector: FrameTimingCollector::for_current_thread(),
             journal_collector,
             _trace_guard: trace_guard,
         }
@@ -565,9 +565,7 @@ impl TraceScope {
 
     fn finish(mut self) -> TracedEvents {
         TracedEvents {
-            frame_events: self
-                .collector
-                .collect_for_thread(Some(std::thread::current().id())),
+            frame_events: self.collector.collect_unseen(),
             journal_entries: self.journal_collector.collect_unseen().entries,
         }
     }
@@ -1640,7 +1638,7 @@ mod tests {
 
     #[test]
     fn frame_report_records_platform_present_duration() {
-        let present_start = scheduler::Instant::now();
+        let present_start = gpui_scheduler::Instant::now();
         let expected_duration = Duration::from_millis(7);
         let report = BenchReport::default();
         report.record_frame_timings([&FrameEvent::Present(crate::profiler::PresentTiming {

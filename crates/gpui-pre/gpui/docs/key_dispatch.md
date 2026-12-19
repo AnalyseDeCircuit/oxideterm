@@ -10,10 +10,12 @@ Actions are similar to framework-level events like `MouseDown`, `KeyDown`, etc, 
 
 ```rust
 mod menu {
-    #[gpui::action]
+    #[derive(Clone, Default, PartialEq, gpui::Action)]
+    #[action(namespace = menu, no_json)]
     struct MoveUp;
 
-    #[gpui::action]
+    #[derive(Clone, Default, PartialEq, gpui::Action)]
+    #[action(namespace = menu, no_json)]
     struct MoveDown;
 }
 ```
@@ -22,7 +24,7 @@ Actions are frequently unit structs, for which we have a macro. The above could 
 
 ```rust
 mod menu {
-    actions!(gpui, [MoveUp, MoveDown]);
+    actions!(menu, [MoveUp, MoveDown]);
 }
 ```
 
@@ -30,7 +32,8 @@ Actions can also be more complex types:
 
 ```rust
 mod menu {
-    #[gpui::action]
+    #[derive(Clone, PartialEq, serde::Deserialize, schemars::JsonSchema, gpui::Action)]
+    #[action(namespace = menu)]
     struct Move {
         direction: Direction,
         select: bool,

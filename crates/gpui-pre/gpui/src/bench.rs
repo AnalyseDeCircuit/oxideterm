@@ -17,7 +17,7 @@
 #[macro_export]
 macro_rules! bench_group {
     (name = $name:ident; config = $config:expr; targets = $($target:path),+ $(,)?) => {
-        criterion::criterion_group! {
+        $crate::private::criterion::criterion_group! {
             name = $name;
             config = ($config).with_measurement($crate::BenchMeasurement::from_env_or_exit());
             targets = $($target),+
@@ -26,7 +26,7 @@ macro_rules! bench_group {
     ($name:ident, $($target:path),+ $(,)?) => {
         $crate::bench_group! {
             name = $name;
-            config = criterion::Criterion::default();
+            config = $crate::private::criterion::Criterion::default();
             targets = $($target),+
         }
     };
@@ -50,14 +50,14 @@ macro_rules! bench_group {
 #[macro_export]
 macro_rules! bench_main {
     (allocator = none; $($groups:tt)*) => {
-        criterion::criterion_main!($($groups)*);
+        $crate::private::criterion::criterion_main!($($groups)*);
     };
     (allocator = $allocator:path; $($groups:tt)*) => {
         #[global_allocator]
         static GPUI_BENCH_ALLOCATOR: $crate::CountingAllocator<$allocator> =
             $crate::CountingAllocator::new($allocator);
 
-        criterion::criterion_main!($($groups)*);
+        $crate::private::criterion::criterion_main!($($groups)*);
     };
     ($($groups:tt)*) => {
         $crate::bench_main!(allocator = ::std::alloc::System; $($groups)*);

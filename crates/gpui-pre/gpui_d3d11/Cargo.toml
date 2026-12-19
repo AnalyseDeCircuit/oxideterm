@@ -11,8 +11,8 @@
 
 [package]
 edition = "2024"
-name = "gpui-pre-d3d11"
-version = "0.3.16"
+name = "gpui_renderer_d3d11"
+version = "0.3.0"
 build = "build.rs"
 publish = false
 autolib = false
@@ -20,16 +20,11 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Zed's `gpui_d3d11` crate (gpui-pre snapshot of zed@344bcda)"
+description = "A Direct3D 11 renderer for GPUI"
 readme = false
 license = "Apache-2.0"
-repository = "https://github.com/zed-industries/zed"
+repository = "https://github.com/zed-industries/gpui"
 resolver = "2"
-
-[package.metadata.gpui-pre]
-zed-crate = "gpui_d3d11"
-zed-version = "0.1.0"
-zed-rev = "344bcda06a42124147911e689684d48a8853ef6b"
 
 [features]
 test-support = [
@@ -38,9 +33,19 @@ test-support = [
 ]
 
 [lib]
-name = "gpui_d3d11"
-path = "src/gpui_d3d11.rs"
+name = "gpui_renderer_d3d11"
+path = "src/gpui_renderer_d3d11.rs"
 doctest = false
+
+[target.'cfg(target_os = "windows")'.dev-dependencies.gpui]
+version = "=0.3.0"
+package = "gpui"
+default-features = false
+features = ["test-support"]
+
+[target.'cfg(target_os = "windows")'.dev-dependencies.image]
+version = "0.25.1"
+default-features = false
 
 [target.'cfg(target_os = "windows")'.dependencies.anyhow]
 version = "1.0.86"
@@ -49,13 +54,13 @@ version = "1.0.86"
 version = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies.gpui]
-version = "=0.3.16"
+version = "=0.3.0"
 default-features = false
-package = "gpui-pre"
+package = "gpui"
 
 [target.'cfg(target_os = "windows")'.dependencies.gpui_util]
-version = "=0.3.16"
-package = "gpui-pre-util"
+version = "=0.3.0"
+package = "gpui_util"
 
 [target.'cfg(target_os = "windows")'.dependencies.image]
 version = "0.25.1"
@@ -137,13 +142,3 @@ priority = -1
 [lints.rust.unexpected_cfgs]
 level = "allow"
 priority = 0
-
-[target.'cfg(target_os = "windows")'.dev-dependencies.gpui]
-version = "=0.3.16"
-package = "gpui-pre"
-default-features = false
-features = ["test-support"]
-
-[target.'cfg(target_os = "windows")'.dev-dependencies.image]
-version = "0.25.1"
-default-features = false

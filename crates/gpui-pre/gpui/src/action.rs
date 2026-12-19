@@ -1,4 +1,3 @@
-// Modified for gpui-pre (snapshot of zed@344bcda): the `actions!` derive paths are crate-relative.
 use anyhow::{Context as _, Result};
 pub use gpui_macros::Action;
 use gpui_util::collections::{FxHashMap, TypeIdHashMap};

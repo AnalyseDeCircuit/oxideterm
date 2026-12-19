@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Verify OxideTerm's eight local gpui-pre patches and their source licenses."""
+"""Verify OxideTerm's standalone GPUI patches, XIM resolution and licenses."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import subprocess
 import tarfile
 import tomllib
@@ -48,19 +49,15 @@ def verify_package(manifest: dict, entry: dict, baseline: dict) -> None:
     package = manifest["package"]
     if (
         package["name"] != entry["name"]
-        or package["version"] != baseline["gpui_pre_version"]
+        or package["version"] != baseline["gpui_version"]
     ):
         raise RuntimeError(f"package name/version differs from baseline: {entry['name']}")
     if package.get("license") != "Apache-2.0":
         raise RuntimeError(f"unexpected GPUI package license: {entry['name']}")
-    metadata = package.get("metadata", {}).get("gpui-pre", {})
-    expected = {
-        "zed-crate": entry["zed_crate"],
-        "zed-version": entry["zed_version"],
-        "zed-rev": baseline["zed_commit"],
-    }
-    if metadata != expected:
-        raise RuntimeError(f"Zed source metadata differs from baseline: {entry['name']}")
+    if package["repository"] != baseline["zed_repository"]:
+        raise RuntimeError(f"unexpected GPUI repository: {entry['name']}")
+    if manifest["lib"]["name"] != entry["name"]:
+        raise RuntimeError(f"unexpected GPUI library name: {entry['name']}")
 
 
 def upstream_file_bytes(checkout: Path, revision: str, source_path: str) -> bytes:
@@ -88,7 +85,7 @@ def main() -> None:
     patches = {
         name: value
         for name, value in workspace["patch"]["crates-io"].items()
-        if name.startswith("gpui-pre")
+        if name == "gpui" or name.startswith(("gpui_", "gpui-"))
     }
     expected_patches = {entry["name"]: {"path": entry["local_path"]} for entry in crates}
     if patches != expected_patches:
@@ -102,9 +99,33 @@ def main() -> None:
     if microsoft_license_digest != MICROSOFT_TERMINAL_LICENSE_SHA256:
         raise RuntimeError("Microsoft Terminal license differs from recorded source text")
     locked = load_toml(ROOT_DIR / "Cargo.lock")["package"]
+    by_name = {}
     for package in locked:
-        if package["name"].startswith("gpui-pre") and package["version"] != baseline["gpui_pre_version"]:
-            raise RuntimeError(f"mixed GPUI release in Cargo.lock: {package['name']} {package['version']}")
+        name = package["name"]
+        by_name.setdefault(name, []).append(package)
+        if name.startswith("gpui-pre"):
+            raise RuntimeError(f"old GPUI snapshot in Cargo.lock: {name}")
+        if name == "gpui" or name.startswith(("gpui_", "gpui-")):
+            if package["version"] != baseline["gpui_version"]:
+                raise RuntimeError(f"mixed GPUI release in Cargo.lock: {name} {package['version']}")
+    # The Linux DMA-BUF bridge downcasts the renderer's device and queue by type.
+    if [p["version"] for p in by_name.get("wgpu", [])] != [baseline["wgpu_version"]]:
+        raise RuntimeError("WGPU renderer and video import must resolve one WGPU version")
+    for name, directory, owner in (
+        ("zed-xim", "zed-xim", "gpui_platform_linux"),
+        ("zed-xim-ctext", "xim-ctext", "zed-xim"),
+    ):
+        expected_path = (GPUI_VENDOR_DIR / directory).relative_to(ROOT_DIR).as_posix()
+        packages = by_name.get(name, [])
+        owners = by_name.get(owner, [])
+        if (
+            workspace["patch"]["crates-io"].get(name) != {"path": expected_path}
+            or len(packages) != 1
+            or "source" in packages[0]
+            or len(owners) != 1
+            or name not in owners[0].get("dependencies", [])
+        ):
+            raise RuntimeError(f"{owner} must use OxideTerm's patched {name}")
     for entry in crates:
         directory = ROOT_DIR / entry["local_path"]
         verify_package(load_toml(directory / "Cargo.toml"), entry, baseline)
@@ -113,7 +134,7 @@ def main() -> None:
         packages = [package for package in locked if package["name"] == entry["name"]]
         if (
             len(packages) != 1
-            or packages[0]["version"] != baseline["gpui_pre_version"]
+            or packages[0]["version"] != baseline["gpui_version"]
             or "source" in packages[0]
         ):
             raise RuntimeError(f"Cargo.lock does not resolve the recorded local patch: {entry['name']}")
@@ -122,13 +143,19 @@ def main() -> None:
             archive_digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
             if archive_digest != entry["registry_checksum"]:
                 raise RuntimeError(f"registry archive checksum differs from baseline: {archive_path}")
-            prefix = f"{entry['name']}-{baseline['gpui_pre_version']}"
+            prefix = f"{entry['name']}-{baseline['gpui_version']}"
             with tarfile.open(archive_path, "r:gz") as archive:
                 # Read members directly; verification never extracts untrusted archive paths.
                 manifest_file = archive.extractfile(f"{prefix}/Cargo.toml")
                 license_file = archive.extractfile(f"{prefix}/LICENSE-APACHE")
-                if manifest_file is None or license_file is None:
-                    raise RuntimeError(f"missing registry manifest/license: {archive_path}")
+                vcs_file = archive.extractfile(f"{prefix}/.cargo_vcs_info.json")
+                if manifest_file is None or license_file is None or vcs_file is None:
+                    raise RuntimeError(f"missing registry manifest/license/VCS info: {archive_path}")
+                vcs = json.load(vcs_file)
+                if (vcs["git"]["sha1"] != baseline["zed_commit"]
+                        or vcs["git"].get("dirty")
+                        or vcs["path_in_vcs"] != entry["path_in_vcs"]):
+                    raise RuntimeError(f"unexpected upstream revision or path: {archive_path}")
                 verify_package(
                     tomllib.loads(manifest_file.read().decode("utf-8")), entry, baseline
                 )
@@ -148,7 +175,7 @@ def main() -> None:
         ):
             raise RuntimeError("retained GPUI-CE root license differs from historical source")
     print(
-        f"verified eight gpui-pre {baseline['gpui_pre_version']} local patches "
+        f"verified eight GPUI {baseline['gpui_version']} local patches, WGPU and XIM "
         f"with Zed source metadata {baseline['zed_commit']}"
     )
 

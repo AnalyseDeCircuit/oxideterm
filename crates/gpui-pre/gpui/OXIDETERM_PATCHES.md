@@ -1,15 +1,15 @@
 # OxideTerm GPUI Vendor Ledger
 
-OxideTerm uses Longbridge's crates.io `gpui-pre` 0.3.16 publication, the version
-pinned by GPUI Kit v0.13.0. The eight locally patched packages retain
-OxideTerm framework changes and selected capabilities inherited from GPUI-CE.
-This is not an unmodified Zed tree.
+OxideTerm uses [Zed's standalone GPUI v0.3.0](https://github.com/zed-industries/gpui/tree/v0.3.0)
+at `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`, the default runtime selected
+by GPUI Kit 1.0.0. OxideTerm consumes GPUI directly, without adding the Kit.
+The existing `crates/gpui-pre/` directory is a source location, not a package
+name or a second runtime.
 
-The authoritative provenance record is [`UPSTREAM_BASELINE.toml`](./UPSTREAM_BASELINE.toml).
-It records the published package names and versions, pristine registry archive
-checksums, and each package's `package.metadata.gpui-pre` Zed crate, version,
-and revision. The recorded Zed revision is
-`344bcda06a42124147911e689684d48a8853ef6b`.
+[UPSTREAM_BASELINE.toml](./UPSTREAM_BASELINE.toml) records the eight registry
+checksums and each archive's original directory and revision from
+`.cargo_vcs_info.json`. The previous Longbridge snapshot was based on
+`344bcda06a42124147911e689684d48a8853ef6b` in zed-industries/zed.
 
 The previous hybrid inputs remain historical provenance:
 Zed `0969b0dba3f3411592fce801d00f8d81b8dcf902`, GPUI-CE
@@ -28,17 +28,17 @@ Eight published GPUI packages are patched to local workspace members:
 
 | Published package | Local directory |
 | --- | --- |
-| `gpui-pre` | `crates/gpui-pre/gpui` |
-| `gpui-pre-apple` | `crates/gpui-pre/gpui_apple` |
-| `gpui-pre-macos` | `crates/gpui-pre/gpui_macos` |
-| `gpui-pre-d3d11` | `crates/gpui-pre/gpui_d3d11` |
-| `gpui-pre-windows` | `crates/gpui-pre/gpui_windows` |
-| `gpui-pre-linux` | `crates/gpui-pre/gpui_linux` |
-| `gpui-pre-wgpu` | `crates/gpui-pre/gpui_wgpu` |
-| `gpui-pre-web` | `crates/gpui-pre/gpui_web` |
+| `gpui` | `crates/gpui-pre/gpui` |
+| `gpui_platform_apple` | `crates/gpui-pre/gpui_apple` |
+| `gpui_platform_macos` | `crates/gpui-pre/gpui_macos` |
+| `gpui_renderer_d3d11` | `crates/gpui-pre/gpui_d3d11` |
+| `gpui_platform_windows` | `crates/gpui-pre/gpui_windows` |
+| `gpui_platform_linux` | `crates/gpui-pre/gpui_linux` |
+| `gpui_renderer_wgpu` | `crates/gpui-pre/gpui_wgpu` |
+| `gpui_platform_web` | `crates/gpui-pre/gpui_web` |
 
 The root `[patch.crates-io]` mapping makes the product and registry platform
-packages use the same eight patched packages. Other gpui-pre dependencies are
+packages use the same eight patched packages. Other GPUI dependencies are
 resolved from crates.io, including utility, macro, scheduling,
 platform, and metrics packages. Their registry checksums are enforced by Cargo.
 The old 18-directory CE closure is not the new dependency boundary.
@@ -47,11 +47,11 @@ The old 18-directory CE closure is not the new dependency boundary.
 
 | Category | Disposition |
 | --- | --- |
-| Eight package sources and manifests | Adopt the published 0.3.16 source and package metadata; reconcile local integration changes against that source |
+| Eight package sources and manifests | Adopt the published 0.3.0 source and package metadata; reconcile local integration changes against that source |
 | CE backdrop/content filters, extended colors, and window capabilities | Retain as community-derived local patches; preserve their original license and attribution |
 | Framework and native fixes described below | Preserve the product contract in the corresponding patched core/backend; use upstream equivalents only when the complete contract is present |
 | Utility/platform dependencies outside the eight packages | Use registry implementations instead of carrying the old local CE package layout |
-| Product API differences | Adapt product call sites to 0.3.16; do not introduce unused framework compatibility code |
+| Product API differences | Adapt product call sites to 0.3.0; do not introduce unused framework compatibility code |
 | Platform qualification | Native compilation, framework tests, and manual renderer/input checks remain separate verification gates |
 
 The inventory below describes the required semantics, not a claim that a source
@@ -84,7 +84,51 @@ focus and closes only if its own view still occupies the window's prompt slot.
 This lets a cancelled discovery request dismiss its account picker without
 interrupting another interaction in the same window.
 
-### 0.3.16 integration
+### Standalone GPUI 0.3.0 — 2026-12-19
+
+- Rebased all eight local packages against their crates.io sources, using
+  Longbridge gpui-pre 0.3.16 as the merge base. The platform facade, macros,
+  scheduler, shared strings and other support packages resolve from the same
+  official 0.3.0 family. Keep the existing font-kit, X11 and Wayland features.
+- Core: the ordinary paint path and OxideTerm's cached monochrome and emoji
+  batches use the same bounded window glyph cache. All three GPU atlases
+  implement the upstream invalidation flag alongside local texture updates,
+  generation tracking and submission receipts. The window font cache observes
+  the same font generation as the editor and terminal after late registration.
+  The upstream thread-scoped frame collector replaces the local duplicate filter.
+- WGPU 31.0.1: the renderer and Linux DMA-BUF importer must use identical
+  Device, Queue and TextureView types. On native and WebGL, a missing submission
+  index means the queue rejected the frame; retire pending receipts and fail.
+  Browser WebGPU never returns an index. Both ordinary and retained frames
+  must still present and keep receipts until the completion promise resolves.
+  Preserve retained path replay, device recovery, product-scoped rendering
+  variables, blur, video and procedural braille pipelines.
+- Image loading: apply the upstream bounded file reader to rotated paths too;
+  remote fetches use the upstream body limit and timeout. Preserve local
+  animation budgets, sized decode and reloadable still backgrounds.
+- Linux XIM: the separate MIT patches resolve as `zed-xim` and
+  `zed-xim-ctext` 0.3.0 (xim-rs revision
+  `79288e8e39c58620da46eb2be632b304e81b05bb`). Keep the checked segment parser, 7/8-bit Chinese
+  and Korean, mixed Japanese/Chinese, ASCII suffixes, UTF-8 and ISO-8859
+  designations. Malformed input must not panic, strand a synchronous commit,
+  or disable subsequent input. Keep password-field XIM suppression independent.
+- The unchanged local directory names preserve fixture paths and the Apple
+  shader generator's sibling lookup. Use the new package names in Cargo/CI
+  and the new platform and renderer module names in log filters.
+
+#### Regression coverage carried with this release
+
+| Area | Failures covered by the upstream cases |
+| --- | --- |
+| Local image reads | Rejecting valid files, accepting oversized files, reading beyond the one-byte overflow probe, or opening non-regular files. |
+| HTTP images | Overreading streamed bodies, rejecting an exact-limit body, reading despite an excessive Content-Length, reporting an unbounded error body instead of its first line, or omitting the timeout. |
+| Glyphs and fonts | Treating non-glyph removal as glyph eviction, missing a clear, reporting a WGPU clear twice, reusing stale tiles or rerasterizing valid ones, and losing cached metrics or font refresh after registration. |
+| Thread identity | Counting other threads' draws in a benchmark, or granting an Apple main-thread marker to a worker on first or cached lookup. |
+| Wayland preedit | Shifting ASCII offsets, expanding a cursor, miscounting BMP, mixed-width or surrogate-pair text, or accepting mid-character, negative, inverted or out-of-bounds offsets. |
+| DirectWrite | A change to the recorded Arabic combining-mark offset. This is a characterization of upstream placement, not a correction. |
+| XIM | Incorrect short or long ISO-2022-JP decoding, GB2312 corruption, losing a Japanese-to-Chinese switch, misreading KS C 5601, or confusing Latin-1 and Latin-2 designations. |
+
+### Previous integration: Longbridge 0.3.16
 
 - Follow the GPUI Kit v0.13.0 release as a unit, including the registry platform
   facade and the extracted Direct3D renderer. The preceding baseline was
@@ -152,12 +196,12 @@ display environment variable is unset or empty, GPUI uses automatic selection.
 
 Backdrop and content filtering, extended color support, and the associated
 window capabilities originated in the prior GPUI-CE layer. They must remain
-available after moving to gpui-pre through the locally patched core and
-renderers; they are not guaranteed by the pristine gpui-pre publication.
+available after moving to standalone GPUI through the locally patched core and
+renderers; they are not guaranteed by the pristine GPUI publication.
 Retain the style-to-scene and shader/backend behavior together, with the
 community source attribution and license.
 
-Public `Rgba` and `Hsla` use gpui-pre's native types and conversions so the
+Public `Rgba` and `Hsla` use GPUI's native types and conversions so the
 published macro crate and GPUI Kit share the same color API. Palette remains
 an implementation detail of the retained CE alpha-compositing equations;
 it is no longer exported as the public color representation. `SceneHsla`
@@ -488,7 +532,7 @@ merely to simplify resize handling.
 ### macOS text-system feature
 
 `crates/oxideterm-gpui-platform/Cargo.toml` must enable the vendored
-`gpui_platform/font-kit` feature through the `gpui-pre-platform` package alias.
+`gpui_platform/font-kit` feature through the `gpui_platform` crate.
 The target already forwards this feature to its macOS backend. Without it,
 both the previous CE source and the target construct
 `NoopTextSystem` on macOS: layout surfaces and SVG assets remain visible, but
@@ -901,18 +945,18 @@ list's ownership of scrolling.
 
 `crates/gpui-pre/gpui/src/gpui.rs` temporarily re-exports:
 
-- `smol::Timer` as `gpui::Timer` on non-`wasm` targets (`#[cfg(not(target_family = "wasm"))]`) for existing asynchronous delays; the `smol` dependency is gated to `not(target_family = "wasm")` so `gpui-pre` does not pull `async-io` / `errno` into `wasm32-unknown-unknown` builds;
+- `smol::Timer` as `gpui::Timer` on non-`wasm` targets (`#[cfg(not(target_family = "wasm"))]`) for existing asynchronous delays; the `smol` dependency is gated to `not(target_family = "wasm")` so `gpui` does not pull `async-io` / `errno` into `wasm32-unknown-unknown` builds;
 - `geometry::Anchor` as `gpui::Corner` for existing anchored overlays.
 
-`crates/gpui-pre/gpui/src/executor.rs` also re-exports `scheduler::Instant` as `gpui::Instant` so cross-platform UI crates can name the return type of `BackgroundExecutor::now()` on both native (`std::time::Instant`) and `wasm` (`web_time::Instant`). `crates/gpui-pre/gpui/src/gpu_submission.rs` uses `scheduler::Instant` for the same reason, and `crates/gpui-pre/gpui_wgpu/src/wgpu_renderer.rs` gates its native `std::thread::spawn` submission-polling loop to `not(target_family = "wasm")`.
+`crates/gpui-pre/gpui/src/executor.rs` also re-exports `gpui_scheduler::Instant` as `gpui::Instant` so cross-platform UI crates can name the return type of `BackgroundExecutor::now()` on both native (`std::time::Instant`) and `wasm` (`web_time::Instant`). `crates/gpui-pre/gpui/src/gpu_submission.rs` uses `gpui_scheduler::Instant` for the same reason, and `crates/gpui-pre/gpui_wgpu/src/wgpu_renderer.rs` gates its native `std::thread::spawn` submission-polling loop to `not(target_family = "wasm")`.
 
 The `Timer` and `Corner` aliases are migration compatibility layers, not new GPUI abstractions.
 Remove either alias only after all OxideTerm call sites have moved to the
-gpui-pre API and the full workspace builds without it.
+GPUI API and the full workspace builds without it.
 
 ### Web platform (`gpui_web`) compatibility
 
-`crates/gpui-pre/gpui_web` adapts the upstream `gpui-pre-web` 0.3.16 backend to OxideTerm's local `gpui-pre` extensions and stable single-threaded WASM builds:
+`crates/gpui-pre/gpui_web` adapts the upstream `gpui_platform_web` 0.3.0 backend to OxideTerm's local `gpui` extensions and stable single-threaded WASM builds:
 
 - `src/text_system.rs` forwards `FontRun.letter_spacing` when mapping canvas fallback runs to the underlying `CosmicTextSystem`;
 - `src/platform.rs` maps `CursorStyle::None` to CSS `"none"`;
@@ -946,8 +990,8 @@ framebuffer uses `DynamicTexture`.
 
 Refresh only in an isolated migration branch or worktree.
 
-1. Select the gpui-pre publication version and obtain the eight pristine registry
-   archives. Verify their registry checksums and Zed metadata before importing.
+1. Select the standalone GPUI release and obtain the eight pristine registry
+   archives. Verify their registry checksums and archive VCS metadata before importing.
 2. Update only the eight recorded local patch directories. Keep other package
    dependencies registry-resolved; do not import unrelated application crates,
    examples, product font assets, Blade code, or an assumed fixed dependency closure.
@@ -980,17 +1024,19 @@ historical root and Apache licenses against the recorded CE commit.
 
 ```sh
 cargo fmt --check
-cargo check --locked -p gpui-pre -p gpui-pre-platform -p gpui-pre-wgpu
-cargo test --locked -p gpui-pre --lib
-cargo test --locked -p gpui-pre-wgpu --lib
+cargo check --locked -p gpui_renderer_wgpu --tests
+cargo test --locked -p zed-xim-ctext --lib
+cargo test --locked -p zed-xim --features x11rb-client --lib
+cargo test --locked -p gpui --lib
+cargo test --locked -p gpui_renderer_wgpu --lib
 cargo check --locked -p oxideterm-gpui-app
 cargo test --locked -p oxideterm-gpui-remote-desktop --lib
 cargo test --locked -p oxideterm-render-policy --lib
 git diff --check
 ```
 
-Run platform backends on their matching host: `gpui-pre-macos` on macOS,
-`gpui-pre-windows` on Windows, and `gpui-pre-linux` with its configured
+Run platform backends on their matching host: `gpui_platform_macos` on macOS,
+`gpui_platform_windows` on Windows, and `gpui_platform_linux` with its configured
 display dependencies on Linux or FreeBSD. Verify notices with
 `python3 scripts/release/generate_third_party_notices.py --check` and the native
 packaging helper suites.

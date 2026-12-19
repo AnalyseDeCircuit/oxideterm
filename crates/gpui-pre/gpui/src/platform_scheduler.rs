@@ -1,11 +1,11 @@
 use crate::{PlatformDispatcher, RunnableMeta};
 use async_task::Runnable;
 use futures::channel::oneshot;
-use scheduler::{
+use gpui_scheduler::{
     Clock, LocalExecutor, Priority, Scheduler, SessionId, Task, TestScheduler, Timer,
     spawn_dedicated_thread,
 };
-use scheduler::{Instant, SystemTime};
+use gpui_scheduler::{Instant, SystemTime};
 #[cfg(not(target_family = "wasm"))]
 use std::task::{Context, Poll};
 use std::{
@@ -21,7 +21,7 @@ use std::{
 
 /// A production implementation of [`Scheduler`] that wraps a [`PlatformDispatcher`].
 ///
-/// This allows GPUI to use the scheduler crate's executor types with the platform's
+/// This allows GPUI to use the gpui_scheduler crate's executor types with the platform's
 /// native dispatch mechanisms (e.g., Grand Central Dispatch on macOS).
 pub struct PlatformScheduler {
     dispatcher: Arc<dyn PlatformDispatcher>,
@@ -134,7 +134,7 @@ impl Scheduler for PlatformScheduler {
         let (runnable, _task) = async_task::Builder::new()
             .metadata(RunnableMeta {
                 location,
-                spawned: scheduler::SpawnTime(Instant::now()),
+                spawned: gpui_scheduler::SpawnTime(Instant::now()),
             })
             .spawn(
                 move |_| async move {
@@ -192,7 +192,7 @@ impl Clock for PlatformClock {
 mod tests {
     use super::*;
     use crate::RunnableVariant;
-    use scheduler::BackgroundExecutor;
+    use gpui_scheduler::BackgroundExecutor;
     use std::time::Instant as StdInstant;
 
     // `spawn_dedicated` shouldn't touch the platform dispatcher at all;
@@ -221,7 +221,7 @@ mod tests {
     fn dedicated_executor_tasks_share_one_thread() {
         let background =
             BackgroundExecutor::new(Arc::new(PlatformScheduler::new(Arc::new(SmokeDispatcher))));
-        let dedicated = scheduler::DedicatedExecutor::new(&background);
+        let dedicated = gpui_scheduler::DedicatedExecutor::new(&background);
 
         let first = dedicated.spawn(async { std::thread::current().id() });
         let second = dedicated.spawn(async { std::thread::current().id() });

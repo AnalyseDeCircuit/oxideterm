@@ -2705,7 +2705,7 @@ pub(crate) mod shader_resources {
         // The build script emits empty placeholders when it cannot run fxc.exe.
         anyhow::ensure!(
             !bytes.is_empty(),
-            "gpui_d3d11 was built without compiled shaders; see build.rs"
+            "gpui_renderer_d3d11 was built without compiled shaders; see build.rs"
         );
         Ok(bytes)
     }

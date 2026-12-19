@@ -121,17 +121,17 @@ default-members = ["crates/oxideterm-gpui-app"]
 resolver = "2"
 
 [patch.crates-io]
-xim-ctext = { path = "crates/gpui-pre/xim-ctext" }
+zed-xim-ctext = { path = "crates/gpui-pre/xim-ctext" }
 zed-xim = { path = "crates/gpui-pre/zed-xim" }
 alacritty_terminal = { path = "crates/alacritty-terminal" }
-gpui-pre = { path = "crates/gpui-pre/gpui" }
-gpui-pre-apple = { path = "crates/gpui-pre/gpui_apple" }
-gpui-pre-macos = { path = "crates/gpui-pre/gpui_macos" }
-gpui-pre-d3d11 = { path = "crates/gpui-pre/gpui_d3d11" }
-gpui-pre-windows = { path = "crates/gpui-pre/gpui_windows" }
-gpui-pre-linux = { path = "crates/gpui-pre/gpui_linux" }
-gpui-pre-web = { path = "crates/gpui-pre/gpui_web" }
-gpui-pre-wgpu = { path = "crates/gpui-pre/gpui_wgpu" }
+gpui = { path = "crates/gpui-pre/gpui" }
+gpui_platform_apple = { path = "crates/gpui-pre/gpui_apple" }
+gpui_platform_macos = { path = "crates/gpui-pre/gpui_macos" }
+gpui_renderer_d3d11 = { path = "crates/gpui-pre/gpui_d3d11" }
+gpui_platform_windows = { path = "crates/gpui-pre/gpui_windows" }
+gpui_platform_linux = { path = "crates/gpui-pre/gpui_linux" }
+gpui_platform_web = { path = "crates/gpui-pre/gpui_web" }
+gpui_renderer_wgpu = { path = "crates/gpui-pre/gpui_wgpu" }
 # Keep the SSH protocol fork independent from application lint and test targets.
 russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "d35ab25f6e4123347cfc47fd8fd1a19dde4a0f61" }
 ssh-key = { git = "https://github.com/AnalyseDeCircuit/SSH", rev = "b75c7a5de65e6a974af7cf06980266fce9d494b9" }
@@ -148,10 +148,10 @@ version = "2.5.5"
 
 [workspace.dependencies]
 oxideterm-sftp-console = { path = "crates/oxideterm-sftp-console" }
-accesskit = { version = "0.25.2", features = ["enumn"] }
+accesskit = { version = "0.24.0", features = ["enumn"] }
 accesskit_macos = "0.26.0"
 accesskit_unix = "0.22.0"
-accesskit_windows = "0.32.1"
+accesskit_windows = "0.34"
 alacritty_terminal = "0.26.0"
 agent-client-protocol = { version = "=2.0.0", features = ["unstable"] }
 anyhow = "1.0"
@@ -200,8 +200,8 @@ futures-concurrency = "7.7.1"
 fs2 = "0.4"
 flate2 = { version = "1.1.9", default-features = false, features = ["zlib-rs"] }
 foldhash = "0.2"
-gpui = { package = "gpui-pre", version = "=0.3.16" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "wayland", "x11"] }
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
 hdrhistogram = "7"
 heapless = "0.9.2"
 heck = "0.5"
@@ -380,7 +380,7 @@ windows = { version = "0.61", features = [
 ] }
 windows-core = "0.61"
 web-time = "1.1.0"
-wgpu = "30.0.1"
+wgpu = "=31.0.1"
 whoami = "1.6"
 zeroize = { version = "1.8", features = ["serde"] }
 zip = { version = "2.0", default-features = false, features = ["deflate", "time"] }
@@ -434,13 +434,13 @@ unicode-width = { opt-level = 3 }
 icy_sixel = { opt-level = 3 }
 
 # GPUI rendering, layout solver, text shaping, and vector rasterization
-gpui-pre = { opt-level = 3 }
-gpui-pre-apple = { opt-level = 3 }
-gpui-pre-macos = { opt-level = 3 }
-gpui-pre-linux = { opt-level = 3 }
-gpui-pre-d3d11 = { opt-level = 3 }
-gpui-pre-windows = { opt-level = 3 }
-gpui-pre-wgpu = { opt-level = 3 }
+gpui = { opt-level = 3 }
+gpui_platform_apple = { opt-level = 3 }
+gpui_platform_macos = { opt-level = 3 }
+gpui_platform_linux = { opt-level = 3 }
+gpui_renderer_d3d11 = { opt-level = 3 }
+gpui_platform_windows = { opt-level = 3 }
+gpui_renderer_wgpu = { opt-level = 3 }
 taffy = { opt-level = 3 }
 swash = { opt-level = 3 }
 harfrust = { opt-level = 3 }
@@ -518,7 +518,7 @@ codegen-units = 16
 [profile.dev.package.oxideterm-gpui-app]
 opt-level = 1
 
-[profile.dev.package.gpui-pre]
+[profile.dev.package.gpui]
 opt-level = 2
 
 [profile.dev.package.taffy]

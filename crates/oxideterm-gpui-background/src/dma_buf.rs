@@ -156,6 +156,7 @@ impl Importer {
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let view = Arc::new(texture.create_view(&Default::default()));
         let mut encoder = self
@@ -251,7 +252,9 @@ impl Importer {
         }
         drop(destination);
         drop(hal);
-        self.queue.submit([encoder.finish()]);
+        self.queue
+            .submit([encoder.finish()])
+            .ok_or_else(|| error("DMA frame submission did not start"))?;
         self.queue.on_submitted_work_done(move || {
             drop((imported, frame, lease, texture));
         });

@@ -55,19 +55,19 @@ jobs:
 
       - name: Check Windows GPUI backend
         if: steps.scope.outputs.rust == 'true'
-        run: cargo check -p gpui-pre-windows
+        run: cargo check -p gpui_platform_windows
 
       - name: Check Windows precompiled release shaders
         if: steps.scope.outputs.rust == 'true'
-        run: cargo check --release -p gpui-pre-windows
+        run: cargo check --release -p gpui_platform_windows
 
       - name: Test Windows frame and quit message handling
         if: steps.scope.outputs.rust == 'true'
-        run: cargo test -p gpui-pre-windows --lib windows_message_
+        run: cargo test -p gpui_platform_windows --lib windows_message_
 
       - name: Test Windows text fallback identity
         if: steps.scope.outputs.rust == 'true'
-        run: cargo test -p gpui-pre-windows --lib windows_text_
+        run: cargo test -p gpui_platform_windows --lib windows_text_
 
       - name: Test Windows ACP batch entry and stdio
         if: steps.scope.outputs.rust == 'true'
@@ -119,7 +119,7 @@ jobs:
 
       - name: Check macOS GPUI backend
         if: steps.scope.outputs.rust == 'true'
-        run: cargo check -p gpui-pre-macos
+        run: cargo check -p gpui_platform_macos
 
       - name: Check macOS application
         if: steps.scope.outputs.rust == 'true'

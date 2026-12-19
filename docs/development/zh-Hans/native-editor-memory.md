@@ -321,7 +321,7 @@ cargo test -p oxideterm-gpui-editor --lib editor_search_snapshot_memory -- --ign
 
 ```sh
 cargo test --locked -p oxideterm-gpui-ai --lib knowledge_statistics_redraw_cost -- --ignored --nocapture --test-threads=1
-cargo test --locked -p gpui-pre --lib long_animation_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib long_animation_memory -- --ignored --nocapture --test-threads=1
 ```
 
 ## 第八批：应用级内存所有者（2026-10-28）
@@ -391,7 +391,7 @@ WSL 图形将收到的像素向量转交给 `RenderImage`；界面只存尺寸�
 ```sh
 cargo test --locked -p oxideterm-ai --lib database_page_cache_memory -- --ignored --nocapture --test-threads=1
 cargo test --locked -p oxideterm-ai --lib index_io_memory -- --ignored --nocapture --test-threads=1
-cargo test --locked -p gpui-pre --lib long_animation_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib long_animation_memory -- --ignored --nocapture --test-threads=1
 cargo test --locked -p oxideterm-background-media --lib poster_decode_memory -- --ignored --nocapture --test-threads=1
 ```
 
@@ -425,8 +425,8 @@ GIF 测试数据包含 24 帧索引色的 1920 × 1080 画面，帧延时 40 ms�
 GIF 保留存储下降 75.7%，采样解码峰值下降 56.7%，后台处理耗时相近。旋转 PNG 的峰值下降 97.7%，保留存储下降 98.6%，解码不再阻塞界面线程。GIF/WebP 仍需要原始分辨率的参考画布和一个合成帧。本批减少累积帧内存和上传大小，没有替换编解码器的合成逻辑。
 
 ```sh
-cargo test --locked -p gpui-pre --lib animated_decode_memory -- --ignored --nocapture --test-threads=1
-cargo test --locked -p gpui-pre --lib rotated_decode_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib animated_decode_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib rotated_decode_memory -- --ignored --nocapture --test-threads=1
 ```
 
 ```text
@@ -464,7 +464,7 @@ PNG sized rotation:    retained=1369363  peak_delta=5540112   ms=830.814
 命令：
 
 ```sh
-cargo test --locked -p gpui-pre --lib sized_decode_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib sized_decode_memory -- --ignored --nocapture --test-threads=1
 ```
 
 将同一份确定生成的 6000 × 4000 RGB 源图编码为 PNG 与 JPEG，分别请求原始尺寸或 960 × 640。两种尺寸均调用生产解码路径，包括 RGBA/BGRA 转换和上一批的紧凑上传存储。编码输入在测量前准备好。每隔 100 µs 采样一次仍在使用的 malloc 分配，减去起始基线后取峰值；这不是进程 RSS 或 GPU 内存，也未必捕捉到精确峰值。计时覆盖后台任务中的同步处理，不包括网络与文件加载、布局和 GPU 上传。

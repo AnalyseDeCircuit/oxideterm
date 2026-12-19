@@ -56,14 +56,14 @@ use anyhow::bail;
 use anyhow::{Context as _, Result};
 use async_task::Runnable;
 use futures::channel::oneshot;
+use gpui_scheduler::Instant;
+pub use gpui_scheduler::RunnableMeta;
 use gpui_util::collections::FxHashMap;
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
 use image::RgbaImage;
 use image::codecs::gif::GifDecoder;
 use image::{DynamicImage, Frame};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use scheduler::Instant;
-pub use scheduler::RunnableMeta;
 use schemars::JsonSchema;
 use seahash::SeaHasher;
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,10 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use strum::EnumIter;
 use uuid::Uuid;
@@ -214,9 +217,6 @@ impl ActivityGuard {
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 #[inline]
 pub fn guess_compositor() -> &'static str {
-    if std::env::var_os("ZED_HEADLESS").is_some() {
-        return "headless";
-    }
     GraphicalEnvironment::detect().guess_compositor()
 }
 
@@ -701,7 +701,7 @@ pub trait Platform: 'static {
 
     /// Register additional GPU device requirements (features, limits) before
     /// the first window is opened.  The concrete type inside the `Box` must be
-    /// `gpui_wgpu::WgpuDeviceRequirements`.
+    /// `gpui_renderer_wgpu::WgpuDeviceRequirements`.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn set_gpu_requirements(&self, _requirements: Box<dyn std::any::Any>) {}
 
@@ -2076,6 +2076,10 @@ pub trait PlatformAtlas {
 
     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize;
 
+    /// Returns `true` if the atlas was cleared or any glyph tile was removed
+    /// since the last call.
+    fn take_glyphs_invalidated(&self) -> bool;
+
     /// Updates a device-pixel region relative to the top-left of an existing atlas entry.
     fn update(&self, _key: &AtlasKey, _bounds: Bounds<DevicePixels>, _bytes: &[u8]) -> Result<()> {
         anyhow::bail!("dynamic texture updates are not supported by this platform atlas")
@@ -2117,8 +2121,23 @@ pub trait AtlasBackend {
 }
 
 #[doc(hidden)]
+#[derive(Clone, Default)]
+pub struct AtlasInvalidationFlag(Arc<AtomicBool>);
+
+impl AtlasInvalidationFlag {
+    pub fn mark(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn take(&self) -> bool {
+        self.0.load(Ordering::Acquire) && self.0.swap(false, Ordering::AcqRel)
+    }
+}
+
+#[doc(hidden)]
 pub struct AtlasState<Backend> {
     tiles_by_key: FxHashMap<AtlasKey, AtlasTile>,
+    glyphs_invalidated: AtlasInvalidationFlag,
     pub backend: Backend,
 }
 
@@ -2126,8 +2145,13 @@ impl<Backend> AtlasState<Backend> {
     pub fn new(backend: Backend) -> Self {
         Self {
             tiles_by_key: FxHashMap::default(),
+            glyphs_invalidated: AtlasInvalidationFlag::default(),
             backend,
         }
+    }
+
+    pub fn glyphs_invalidated_flag(&self) -> AtlasInvalidationFlag {
+        self.glyphs_invalidated.clone()
     }
 
     pub fn contains(&self, key: &AtlasKey) -> bool {
@@ -2142,6 +2166,7 @@ impl<Backend> AtlasState<Backend> {
     pub fn clear(&mut self, reset_backend: impl FnOnce(&mut Backend)) {
         self.tiles_by_key.clear();
         reset_backend(&mut self.backend);
+        self.glyphs_invalidated.mark();
     }
 }
 
@@ -2174,19 +2199,27 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
     pub fn remove(&mut self, key: &AtlasKey) {
         if let Some(tile) = self.tiles_by_key.remove(key) {
             self.backend.remove(tile);
+            if matches!(key, AtlasKey::Glyph(_)) {
+                self.glyphs_invalidated.mark();
+            }
         }
     }
 
     pub fn remove_where(&mut self, mut predicate: impl FnMut(&AtlasKey) -> bool) {
         let backend = &mut self.backend;
+        let mut removed_glyph = false;
         self.tiles_by_key.retain(|key, tile| {
             if predicate(key) {
+                removed_glyph |= matches!(key, AtlasKey::Glyph(_));
                 backend.remove(*tile);
                 false
             } else {
                 true
             }
         });
+        if removed_glyph {
+            self.glyphs_invalidated.mark();
+        }
     }
 
     pub fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
@@ -2197,8 +2230,21 @@ impl<Backend: AtlasBackend> AtlasState<Backend> {
 /// A sprite atlas for windows without a GPU. It hands out uniquely identified
 /// tiles without uploading any pixels, so glyph, SVG, and image painting can
 /// run to completion in tests and headless platforms.
-#[derive(Default)]
-pub struct HeadlessAtlas(parking_lot::Mutex<AtlasState<HeadlessAtlasBackend>>);
+pub struct HeadlessAtlas {
+    state: parking_lot::Mutex<AtlasState<HeadlessAtlasBackend>>,
+    glyphs_invalidated: AtlasInvalidationFlag,
+}
+
+impl Default for HeadlessAtlas {
+    fn default() -> Self {
+        let state = AtlasState::default();
+        let glyphs_invalidated = state.glyphs_invalidated_flag();
+        Self {
+            state: parking_lot::Mutex::new(state),
+            glyphs_invalidated,
+        }
+    }
+}
 
 #[doc(hidden)]
 #[derive(Default)]
@@ -2256,23 +2302,27 @@ impl PlatformAtlas for HeadlessAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
-        self.0.lock().get_or_insert_with(key, build)
+        self.state.lock().get_or_insert_with(key, build)
     }
 
     fn remove(&self, key: &AtlasKey) {
-        self.0.lock().remove(key);
+        self.state.lock().remove(key);
     }
 
     fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
-        self.0.lock().remove_where(predicate);
+        self.state.lock().remove_where(predicate);
     }
 
     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
-        self.0.lock().texture_bytes(texture_id)
+        self.state.lock().texture_bytes(texture_id)
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        self.glyphs_invalidated.take()
     }
 
     fn contains(&self, key: &AtlasKey) -> bool {
-        self.0.lock().contains(key)
+        self.state.lock().contains(key)
     }
 }
 
@@ -4209,6 +4259,48 @@ mod atlas_tests {
         assert_eq!(state.backend.removed_tiles.len(), 2);
         assert!(state.backend.removed_tiles.contains(&tile_one));
         assert!(state.backend.removed_tiles.contains(&tile_three));
+        Ok(())
+    }
+
+    #[test]
+    fn glyph_invalidation_flag_tracks_clears_and_glyph_removals_only() -> Result<()> {
+        let mut state = AtlasState::new(RecordingAtlasBackend::default());
+        let invalidated = state.glyphs_invalidated_flag();
+        let image = image_key(1);
+        let glyph = AtlasKey::Glyph(RenderGlyphParams {
+            font_id: FontId(1),
+            glyph_id: GlyphId(42),
+            font_size: px(14.),
+            subpixel_variant: Point::default(),
+            scale_factor: 2.0,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        });
+
+        state.get_or_insert_with(image.clone(), &mut build_tile)?;
+        state.get_or_insert_with(glyph.clone(), &mut build_tile)?;
+        assert!(!invalidated.take());
+
+        state.remove(&image);
+        assert!(!invalidated.take());
+
+        state.remove(&glyph);
+        assert!(invalidated.take());
+        assert!(!invalidated.take());
+
+        state.get_or_insert_with(image.clone(), &mut build_tile)?;
+        state.get_or_insert_with(glyph.clone(), &mut build_tile)?;
+        state.remove_where(|key| matches!(key, AtlasKey::Image(_)));
+        assert!(!invalidated.take());
+
+        state.remove_where(|key| matches!(key, AtlasKey::Glyph(_)));
+        assert!(invalidated.take());
+        assert!(!invalidated.take());
+
+        state.clear(|_| {});
+        assert!(invalidated.take());
+        assert!(!invalidated.take());
         Ok(())
     }
 }

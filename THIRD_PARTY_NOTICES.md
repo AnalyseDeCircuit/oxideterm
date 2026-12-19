@@ -2,14 +2,14 @@
 
 This file lists third-party Rust crates and detected licenses, including transitive dependencies.
 It is generated from `cargo deny list -f json -l crate`.
-Generated: 2026-12-15T12:16:48.178526Z
+Generated: 2026-12-19T08:27:36.606986Z
 
 ## Summary
 
-- MIT: 1026
-- Apache-2.0: 824
+- MIT: 1038
+- Apache-2.0: 831
 - Apache-2.0 WITH LLVM-exception: 58
-- Zlib: 42
+- Zlib: 44
 - BSD-3-Clause: 22
 - Unicode-3.0: 22
 - MPL-2.0: 20
@@ -46,12 +46,12 @@ This section is a review prompt for binary distribution; it does not replace leg
 |---|---:|---|---|
 | ab_glyph | 0.2.32 | Apache-2.0 | https://crates.io/crates/ab_glyph |
 | ab_glyph_rasterizer | 0.1.10 | Apache-2.0 | https://crates.io/crates/ab_glyph_rasterizer |
-| accesskit | 0.25.2 | MIT, Apache-2.0 | https://crates.io/crates/accesskit |
-| accesskit_atspi_common | 0.21.2 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_atspi_common |
-| accesskit_consumer | 0.39.3 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_consumer |
-| accesskit_macos | 0.27.3 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_macos |
-| accesskit_unix | 0.24.2 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_unix |
-| accesskit_windows | 0.35.3 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_windows |
+| accesskit | 0.24.1 | MIT, Apache-2.0 | https://crates.io/crates/accesskit |
+| accesskit_atspi_common | 0.19.1 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_atspi_common |
+| accesskit_consumer | 0.38.0 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_consumer |
+| accesskit_macos | 0.26.3 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_macos |
+| accesskit_unix | 0.22.1 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_unix |
+| accesskit_windows | 0.34.0 | MIT, Apache-2.0 | https://crates.io/crates/accesskit_windows |
 | addr2line | 0.25.1 | Apache-2.0, MIT | https://crates.io/crates/addr2line |
 | adler2 | 2.0.1 | 0BSD, MIT, Apache-2.0 | https://crates.io/crates/adler2 |
 | aead | 0.5.2 | MIT, Apache-2.0 | https://crates.io/crates/aead |
@@ -93,6 +93,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | as-slice | 0.2.1 | MIT, Apache-2.0 | https://crates.io/crates/as-slice |
 | ash | 0.38.0+1.3.281 | MIT, Apache-2.0 | https://crates.io/crates/ash |
 | ashpd | 0.13.12 | MIT | https://crates.io/crates/ashpd |
+| ashpd | 0.14.3 | MIT | https://crates.io/crates/ashpd |
 | async-broadcast | 0.7.2 | MIT, Apache-2.0 | https://crates.io/crates/async-broadcast |
 | async-channel | 2.5.0 | Apache-2.0, MIT | https://crates.io/crates/async-channel |
 | async-executor | 1.14.0 | Apache-2.0, MIT | https://crates.io/crates/async-executor |
@@ -103,7 +104,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | async-process | 2.5.0 | Apache-2.0, MIT | https://crates.io/crates/async-process |
 | async-recursion | 1.1.1 | MIT, Apache-2.0 | https://crates.io/crates/async-recursion |
 | async-signal | 0.2.14 | Apache-2.0, MIT | https://crates.io/crates/async-signal |
-| async-task | 4.7.1 | Apache-2.0, MIT | https://crates.io/crates/async-task |
+| async-task | 4.8.0 | Apache-2.0, MIT | https://crates.io/crates/async-task |
 | async-trait | 0.1.92 | MIT, Apache-2.0 | https://crates.io/crates/async-trait |
 | atomic | 0.5.3 | Apache-2.0, MIT | https://crates.io/crates/atomic |
 | atomic-waker | 1.1.2 | Apache-2.0, MIT | https://crates.io/crates/atomic-waker |
@@ -127,10 +128,10 @@ This section is a review prompt for binary distribution; it does not replace leg
 | bcrypt-pbkdf | 0.11.0 | MIT, Apache-2.0 | https://crates.io/crates/bcrypt-pbkdf |
 | bincode | 1.3.3 | MIT | https://crates.io/crates/bincode |
 | bindgen | 0.71.1 | BSD-3-Clause | https://crates.io/crates/bindgen |
-| bit-set | 0.10.0 | Apache-2.0, MIT | https://crates.io/crates/bit-set |
+| bit-set | 0.11.1 | Apache-2.0, MIT | https://crates.io/crates/bit-set |
 | bit-set | 0.8.0 | Apache-2.0, MIT | https://crates.io/crates/bit-set |
+| bit-vec | 0.10.2 | Apache-2.0, MIT | https://crates.io/crates/bit-vec |
 | bit-vec | 0.8.0 | Apache-2.0, MIT | https://crates.io/crates/bit-vec |
-| bit-vec | 0.9.1 | Apache-2.0, MIT | https://crates.io/crates/bit-vec |
 | bit_field | 0.10.3 | Apache-2.0, MIT | https://crates.io/crates/bit_field |
 | bitflags | 1.3.2 | MIT, Apache-2.0 | https://crates.io/crates/bitflags |
 | bitflags | 2.13.2 | MIT, Apache-2.0 | https://crates.io/crates/bitflags |
@@ -210,6 +211,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | core-graphics | 0.24.0 | MIT, Apache-2.0 | https://crates.io/crates/core-graphics |
 | core-graphics-types | 0.2.0 | MIT, Apache-2.0 | https://crates.io/crates/core-graphics-types |
 | core-text | 21.0.0 | MIT, Apache-2.0 | https://crates.io/crates/core-text |
+| core_detect | 1.0.0 | MIT, Apache-2.0 | https://crates.io/crates/core_detect |
 | core_maths | 0.1.1 | MIT | https://crates.io/crates/core_maths |
 | coreaudio-rs | 0.13.0 | MIT, Apache-2.0 | https://crates.io/crates/coreaudio-rs |
 | cosmic-text | 0.19.0 | MIT, Apache-2.0 | https://crates.io/crates/cosmic-text |
@@ -272,7 +274,9 @@ This section is a review prompt for binary distribution; it does not replace leg
 | digest | 0.10.7 | MIT, Apache-2.0 | https://crates.io/crates/digest |
 | digest | 0.11.3 | MIT, Apache-2.0 | https://crates.io/crates/digest |
 | dirs | 5.0.1 | MIT, Apache-2.0 | https://crates.io/crates/dirs |
+| dirs | 6.0.0 | MIT, Apache-2.0 | https://crates.io/crates/dirs |
 | dirs-sys | 0.4.1 | MIT, Apache-2.0 | https://crates.io/crates/dirs-sys |
+| dirs-sys | 0.5.0 | MIT, Apache-2.0 | https://crates.io/crates/dirs-sys |
 | dispatch2 | 0.3.1 | Zlib, Apache-2.0, MIT | https://crates.io/crates/dispatch2 |
 | displaydoc | 0.2.5 | MIT, Apache-2.0 | https://crates.io/crates/displaydoc |
 | dlib | 0.5.3 | MIT | https://crates.io/crates/dlib |
@@ -374,29 +378,29 @@ This section is a review prompt for binary distribution; it does not replace leg
 | glib-sys | 0.21.5 | MIT | https://crates.io/crates/glib-sys |
 | glob | 0.3.3 | MIT, Apache-2.0 | https://crates.io/crates/glob |
 | gloo-timers | 0.4.0 | MIT, Apache-2.0 | https://crates.io/crates/gloo-timers |
-| glow | 0.17.0 | MIT, Apache-2.0, Zlib | https://crates.io/crates/glow |
+| glow | 0.18.0 | MIT, Apache-2.0, Zlib | https://crates.io/crates/glow |
 | glutin_wgl_sys | 0.6.1 | Apache-2.0 | https://crates.io/crates/glutin_wgl_sys |
 | gobject-sys | 0.21.5 | MIT | https://crates.io/crates/gobject-sys |
 | gpu-allocator | 0.28.0 | MIT, Apache-2.0 | https://crates.io/crates/gpu-allocator |
-| gpui-pre | 0.3.16 | Apache-2.0 | vendored in repository |
-| gpui-pre-apple | 0.3.16 | Apache-2.0 | vendored in repository |
-| gpui-pre-bench-metrics | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-bench-metrics |
-| gpui-pre-d3d11 | 0.3.16 | Apache-2.0 | vendored in repository |
-| gpui-pre-derive-refineable | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-derive-refineable |
-| gpui-pre-http-client | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-http-client |
-| gpui-pre-ios | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-ios |
-| gpui-pre-linux | 0.3.16 | Apache-2.0 | vendored in repository |
-| gpui-pre-macos | 0.3.16 | Apache-2.0 | vendored in repository |
-| gpui-pre-macros | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-macros |
-| gpui-pre-platform | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-platform |
-| gpui-pre-refineable | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-refineable |
-| gpui-pre-scheduler | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-scheduler |
-| gpui-pre-shared-string | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-shared-string |
-| gpui-pre-sum-tree | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-sum-tree |
-| gpui-pre-util | 0.3.16 | Apache-2.0 | https://crates.io/crates/gpui-pre-util |
-| gpui-pre-web | 0.3.16 | Apache-2.0 | vendored in repository |
-| gpui-pre-wgpu | 0.3.16 | Apache-2.0 | vendored in repository |
-| gpui-pre-windows | 0.3.16 | Apache-2.0 | vendored in repository |
+| gpui | 0.3.0 | Apache-2.0 | vendored in repository |
+| gpui-macros | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui-macros |
+| gpui_bench_metrics | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_bench_metrics |
+| gpui_derive_refineable | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_derive_refineable |
+| gpui_http_client | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_http_client |
+| gpui_platform | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_platform |
+| gpui_platform_apple | 0.3.0 | Apache-2.0 | vendored in repository |
+| gpui_platform_ios | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_platform_ios |
+| gpui_platform_linux | 0.3.0 | Apache-2.0 | vendored in repository |
+| gpui_platform_macos | 0.3.0 | Apache-2.0 | vendored in repository |
+| gpui_platform_web | 0.3.0 | Apache-2.0 | vendored in repository |
+| gpui_platform_windows | 0.3.0 | Apache-2.0 | vendored in repository |
+| gpui_refineable | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_refineable |
+| gpui_renderer_d3d11 | 0.3.0 | Apache-2.0 | vendored in repository |
+| gpui_renderer_wgpu | 0.3.0 | Apache-2.0 | vendored in repository |
+| gpui_scheduler | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_scheduler |
+| gpui_shared_string | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_shared_string |
+| gpui_sum_tree | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_sum_tree |
+| gpui_util | 0.3.0 | Apache-2.0 | https://crates.io/crates/gpui_util |
 | granit-parser | 2.2.0 | MIT, Apache-2.0 | https://crates.io/crates/granit-parser |
 | group | 0.14.0 | MIT, Apache-2.0 | https://crates.io/crates/group |
 | gstreamer | 0.24.5 | MIT, Apache-2.0 | https://crates.io/crates/gstreamer |
@@ -516,7 +520,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | leb128 | 0.2.6 | MIT, Apache-2.0 | https://crates.io/crates/leb128 |
 | leb128fmt | 0.1.0 | MIT, Apache-2.0 | https://crates.io/crates/leb128fmt |
 | lebe | 0.5.3 | BSD-3-Clause | https://crates.io/crates/lebe |
-| libc | 0.2.186 | MIT, Apache-2.0 | https://crates.io/crates/libc |
+| libc | 0.2.191 | MIT, Apache-2.0 | https://crates.io/crates/libc |
 | libdbus-sys | 0.2.7 | Apache-2.0, MIT | https://crates.io/crates/libdbus-sys |
 | libfuzzer-sys | 0.4.12 | MIT, Apache-2.0, NCSA | https://crates.io/crates/libfuzzer-sys |
 | libgssapi | 0.11.0 | MIT | https://crates.io/crates/libgssapi |
@@ -542,6 +546,8 @@ This section is a review prompt for binary distribution; it does not replace leg
 | mach2 | 0.4.3 | BSD-2-Clause, MIT, Apache-2.0 | https://crates.io/crates/mach2 |
 | mach2 | 0.5.0 | BSD-2-Clause, MIT, Apache-2.0 | https://crates.io/crates/mach2 |
 | mach2 | 0.6.0 | BSD-2-Clause, MIT, Apache-2.0 | https://crates.io/crates/mach2 |
+| macro_rules_attribute | 0.2.2 | Apache-2.0, MIT, Zlib | https://crates.io/crates/macro_rules_attribute |
+| macro_rules_attribute-proc_macro | 0.2.2 | Apache-2.0, MIT, Zlib | https://crates.io/crates/macro_rules_attribute-proc_macro |
 | markup5ever | 0.39.0 | MIT, Apache-2.0 | https://crates.io/crates/markup5ever |
 | matchers | 0.2.0 | MIT | https://crates.io/crates/matchers |
 | maybe-owned | 0.3.4 | MIT, Apache-2.0 | https://crates.io/crates/maybe-owned |
@@ -566,8 +572,8 @@ This section is a review prompt for binary distribution; it does not replace leg
 | module-lattice | 0.2.4 | Apache-2.0, MIT | https://crates.io/crates/module-lattice |
 | moxcms | 0.8.1 | BSD-3-Clause, Apache-2.0 | https://crates.io/crates/moxcms |
 | muldiv | 1.0.1 | MIT | https://crates.io/crates/muldiv |
-| naga | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/naga |
-| naga-types | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/naga-types |
+| naga | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/naga |
+| naga-types | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/naga-types |
 | ndk | 0.9.0 | MIT, Apache-2.0 | https://crates.io/crates/ndk |
 | ndk-context | 0.1.1 | MIT, Apache-2.0 | https://crates.io/crates/ndk-context |
 | ndk-sys | 0.6.0+11769913 | MIT, Apache-2.0 | https://crates.io/crates/ndk-sys |
@@ -633,7 +639,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | once_cell_polyfill | 1.70.2 | MIT, Apache-2.0 | https://crates.io/crates/once_cell_polyfill |
 | onig | 6.5.3 | MIT | https://crates.io/crates/onig |
 | onig_sys | 69.9.3 | MIT | https://crates.io/crates/onig_sys |
-| oo7 | 0.6.0 | MIT | https://crates.io/crates/oo7 |
+| oo7 | 0.7.3 | MIT | https://crates.io/crates/oo7 |
 | oorandom | 11.1.5 | MIT | https://crates.io/crates/oorandom |
 | opaque-debug | 0.3.1 | MIT, Apache-2.0 | https://crates.io/crates/opaque-debug |
 | open | 5.3.4 | MIT | https://crates.io/crates/open |
@@ -676,17 +682,13 @@ This section is a review prompt for binary distribution; it does not replace leg
 | pest_meta | 2.9.2 | MIT, Apache-2.0 | https://crates.io/crates/pest_meta |
 | phf | 0.11.3 | MIT | https://crates.io/crates/phf |
 | phf | 0.13.1 | MIT | https://crates.io/crates/phf |
-| phf | 0.14.0 | MIT | https://crates.io/crates/phf |
 | phf_codegen | 0.13.1 | MIT | https://crates.io/crates/phf_codegen |
 | phf_generator | 0.11.3 | MIT | https://crates.io/crates/phf_generator |
 | phf_generator | 0.13.1 | MIT | https://crates.io/crates/phf_generator |
-| phf_generator | 0.14.0 | MIT | https://crates.io/crates/phf_generator |
 | phf_macros | 0.11.3 | MIT | https://crates.io/crates/phf_macros |
 | phf_macros | 0.13.1 | MIT | https://crates.io/crates/phf_macros |
-| phf_macros | 0.14.0 | MIT | https://crates.io/crates/phf_macros |
 | phf_shared | 0.11.3 | MIT | https://crates.io/crates/phf_shared |
 | phf_shared | 0.13.1 | MIT | https://crates.io/crates/phf_shared |
-| phf_shared | 0.14.0 | MIT | https://crates.io/crates/phf_shared |
 | pico-args | 0.5.0 | MIT | https://crates.io/crates/pico-args |
 | pin-project | 1.1.11 | Apache-2.0, MIT | https://crates.io/crates/pin-project |
 | pin-project-internal | 1.1.11 | Apache-2.0, MIT | https://crates.io/crates/pin-project-internal |
@@ -724,8 +726,8 @@ This section is a review prompt for binary distribution; it does not replace leg
 | proc-macro2 | 1.0.106 | MIT, Apache-2.0 | https://crates.io/crates/proc-macro2 |
 | profiling | 1.0.17 | MIT, Apache-2.0 | https://crates.io/crates/profiling |
 | profiling-procmacros | 1.0.17 | MIT, Apache-2.0 | https://crates.io/crates/profiling-procmacros |
-| proptest | 1.11.0 | MIT, Apache-2.0 | https://crates.io/crates/proptest |
-| proptest-macro | 0.5.0 | MIT, Apache-2.0 | https://crates.io/crates/proptest-macro |
+| proptest | 1.12.0 | MIT, Apache-2.0 | https://crates.io/crates/proptest |
+| proptest-macro | 0.6.0 | MIT, Apache-2.0 | https://crates.io/crates/proptest-macro |
 | prost | 0.14.4 | Apache-2.0 | https://crates.io/crates/prost |
 | prost-derive | 0.14.4 | Apache-2.0 | https://crates.io/crates/prost-derive |
 | pulldown-cmark | 0.12.2 | MIT | https://crates.io/crates/pulldown-cmark |
@@ -751,7 +753,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | rand_core | 0.10.1 | MIT, Apache-2.0 | https://crates.io/crates/rand_core |
 | rand_core | 0.6.4 | MIT, Apache-2.0 | https://crates.io/crates/rand_core |
 | rand_core | 0.9.5 | MIT, Apache-2.0 | https://crates.io/crates/rand_core |
-| rand_xorshift | 0.4.0 | MIT, Apache-2.0 | https://crates.io/crates/rand_xorshift |
+| rand_xorshift | 0.5.0 | MIT, Apache-2.0 | https://crates.io/crates/rand_xorshift |
 | rand_xoshiro | 0.7.0 | MIT, Apache-2.0 | https://crates.io/crates/rand_xoshiro |
 | range-alloc | 0.1.5 | MIT, Apache-2.0 | https://crates.io/crates/range-alloc |
 | rangemap | 1.7.1 | MIT, Apache-2.0 | https://crates.io/crates/rangemap |
@@ -775,6 +777,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | redb | 2.6.3 | MIT, Apache-2.0 | https://crates.io/crates/redb |
 | redox_syscall | 0.5.18 | MIT | https://crates.io/crates/redox_syscall |
 | redox_users | 0.4.6 | MIT | https://crates.io/crates/redox_users |
+| redox_users | 0.5.3 | MIT | https://crates.io/crates/redox_users |
 | ref-cast | 1.0.25 | MIT, Apache-2.0 | https://crates.io/crates/ref-cast |
 | ref-cast-impl | 1.0.25 | MIT, Apache-2.0 | https://crates.io/crates/ref-cast-impl |
 | regalloc2 | 0.15.2 | Apache-2.0 WITH LLVM-exception | https://crates.io/crates/regalloc2 |
@@ -889,7 +892,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | smol | 2.0.2 | Apache-2.0, MIT | https://crates.io/crates/smol |
 | smol_str | 0.3.6 | MIT, Apache-2.0 | https://crates.io/crates/smol_str |
 | sntrup-kem | 0.1.0-rc.0 | MIT, Apache-2.0 | https://crates.io/crates/sntrup-kem |
-| socket2 | 0.6.3 | MIT, Apache-2.0 | https://crates.io/crates/socket2 |
+| socket2 | 0.6.7 | MIT, Apache-2.0 | https://crates.io/crates/socket2 |
 | spin | 0.10.1 | MIT | https://crates.io/crates/spin |
 | spin | 0.9.8 | MIT | https://crates.io/crates/spin |
 | spirv | 0.4.0+sdk-1.4.341.0 | Apache-2.0 | https://crates.io/crates/spirv |
@@ -1019,7 +1022,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | unicode-ident | 1.0.24 | MIT, Apache-2.0, Unicode-3.0 | https://crates.io/crates/unicode-ident |
 | unicode-linebreak | 0.1.5 | Apache-2.0 | https://crates.io/crates/unicode-linebreak |
 | unicode-normalization | 0.1.25 | MIT, Apache-2.0 | https://crates.io/crates/unicode-normalization |
-| unicode-properties | 0.1.4 | MIT, Apache-2.0 | https://crates.io/crates/unicode-properties |
+| unicode-properties | 0.1.3 | MIT, Apache-2.0 | https://crates.io/crates/unicode-properties |
 | unicode-script | 0.5.8 | MIT, Apache-2.0 | https://crates.io/crates/unicode-script |
 | unicode-segmentation | 1.13.2 | MIT, Apache-2.0 | https://crates.io/crates/unicode-segmentation |
 | unicode-vo | 0.1.0 | MIT, Apache-2.0 | https://crates.io/crates/unicode-vo |
@@ -1092,15 +1095,17 @@ This section is a review prompt for binary distribution; it does not replace leg
 | web_atoms | 0.2.5 | MIT, Apache-2.0 | https://crates.io/crates/web_atoms |
 | webpki-root-certs | 1.0.12 | CDLA-Permissive-2.0 | https://crates.io/crates/webpki-root-certs |
 | weezl | 0.1.12 | MIT, Apache-2.0 | https://crates.io/crates/weezl |
-| wgpu | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/wgpu |
-| wgpu-core | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core |
-| wgpu-core-deps-apple | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core-deps-apple |
-| wgpu-core-deps-emscripten | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core-deps-emscripten |
-| wgpu-core-deps-wasm | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core-deps-wasm |
-| wgpu-core-deps-windows-linux-android | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core-deps-windows-linux-android |
-| wgpu-hal | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-hal |
-| wgpu-naga-bridge | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-naga-bridge |
-| wgpu-types | 30.0.2 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-types |
+| wgpu | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu |
+| wgpu-core | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core |
+| wgpu-core-deps-apple | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core-deps-apple |
+| wgpu-core-deps-emscripten | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core-deps-emscripten |
+| wgpu-core-deps-linux-android-bsd | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core-deps-linux-android-bsd |
+| wgpu-core-deps-wasm | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core-deps-wasm |
+| wgpu-core-deps-windows | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-core-deps-windows |
+| wgpu-hal | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-hal |
+| wgpu-naga-bridge | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-naga-bridge |
+| wgpu-sync | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-sync |
+| wgpu-types | 31.0.1 | MIT, Apache-2.0 | https://crates.io/crates/wgpu-types |
 | which | 8.0.6 | MIT | https://crates.io/crates/which |
 | whoami | 1.6.1 | Apache-2.0, BSL-1.0, MIT | https://crates.io/crates/whoami |
 | wide | 0.8.3 | Zlib, Apache-2.0, MIT | https://crates.io/crates/wide |
@@ -1198,8 +1203,6 @@ This section is a review prompt for binary distribution; it does not replace leg
 | x11rb-protocol | 0.13.2 | MIT, Apache-2.0 | https://crates.io/crates/x11rb-protocol |
 | xattr | 1.6.1 | MIT, Apache-2.0 | https://crates.io/crates/xattr |
 | xcursor | 0.3.10 | MIT | https://crates.io/crates/xcursor |
-| xim-ctext | 0.3.0 | MIT | vendored in repository |
-| xim-parser | 0.2.2 | MIT | https://crates.io/crates/xim-parser |
 | xkbcommon | 0.8.0 | MIT | https://crates.io/crates/xkbcommon |
 | xkeysym | 0.2.1 | MIT, Apache-2.0, Zlib | https://crates.io/crates/xkeysym |
 | xml | 1.4.0 | MIT | https://crates.io/crates/xml |
@@ -1211,14 +1214,19 @@ This section is a review prompt for binary distribution; it does not replace leg
 | yoke | 0.8.4 | Unicode-3.0 | https://crates.io/crates/yoke |
 | yoke-derive | 0.8.4 | Unicode-3.0 | https://crates.io/crates/yoke-derive |
 | zbus | 5.19.0 | MIT | https://crates.io/crates/zbus |
+| zbus | 6.3.0 | MIT | https://crates.io/crates/zbus |
 | zbus-lockstep | 0.5.2 | MIT | https://crates.io/crates/zbus-lockstep |
 | zbus-lockstep-macros | 0.5.2 | MIT | https://crates.io/crates/zbus-lockstep-macros |
 | zbus_macros | 5.19.0 | MIT | https://crates.io/crates/zbus_macros |
+| zbus_macros | 6.7.0 | MIT | https://crates.io/crates/zbus_macros |
 | zbus_names | 4.3.4 | MIT | https://crates.io/crates/zbus_names |
+| zbus_utils | 6.2.0 | MIT | https://crates.io/crates/zbus_utils |
 | zbus_xml | 5.2.0 | MIT | https://crates.io/crates/zbus_xml |
 | zcheapstr | 1.1.0 | MIT | https://crates.io/crates/zcheapstr |
-| zed-font-kit | 0.14.1-zed | MIT, Apache-2.0 | https://crates.io/crates/zed-font-kit |
-| zed-xim | 0.4.0-zed | MIT | vendored in repository |
+| zed-font-kit | 0.3.0 | MIT, Apache-2.0 | https://crates.io/crates/zed-font-kit |
+| zed-xim | 0.3.0 | MIT | vendored in repository |
+| zed-xim-ctext | 0.3.0 | MIT | vendored in repository |
+| zed-xim-parser | 0.3.0 | MIT | https://crates.io/crates/zed-xim-parser |
 | zeno | 0.3.3 | Apache-2.0, MIT | https://crates.io/crates/zeno |
 | zerocopy | 0.8.48 | BSD-2-Clause, Apache-2.0, MIT | https://crates.io/crates/zerocopy |
 | zerocopy-derive | 0.8.48 | BSD-2-Clause, Apache-2.0, MIT | https://crates.io/crates/zerocopy-derive |
@@ -1229,10 +1237,14 @@ This section is a review prompt for binary distribution; it does not replace leg
 | zerotrie | 0.2.5 | Unicode-3.0 | https://crates.io/crates/zerotrie |
 | zerovec | 0.11.9 | Unicode-3.0 | https://crates.io/crates/zerovec |
 | zerovec-derive | 0.11.7 | Unicode-3.0 | https://crates.io/crates/zerovec-derive |
+| zgvariant | 2.0.0 | MIT | https://crates.io/crates/zgvariant |
+| zgvariant_derive | 2.0.0 | MIT | https://crates.io/crates/zgvariant_derive |
 | zip | 2.4.2 | MIT | https://crates.io/crates/zip |
 | zlib-rs | 0.6.8 | Zlib | https://crates.io/crates/zlib-rs |
 | zmij | 1.0.21 | MIT | https://crates.io/crates/zmij |
+| zocket | 0.2.1 | MIT | https://crates.io/crates/zocket |
 | zopfli | 0.8.3 | Apache-2.0 | https://crates.io/crates/zopfli |
+| zruntime | 0.2.5 | MIT | https://crates.io/crates/zruntime |
 | zstd | 0.13.6 | BSD-3-Clause | https://crates.io/crates/zstd |
 | zstd-safe | 7.4.2 | BSD-3-Clause | https://crates.io/crates/zstd-safe |
 | zstd-sys | 2.2.0+zstd.1.6.0 | BSD-3-Clause, BSD-2-Clause | https://crates.io/crates/zstd-sys |

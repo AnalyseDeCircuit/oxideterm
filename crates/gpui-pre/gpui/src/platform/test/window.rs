@@ -103,6 +103,7 @@ impl TestWindow {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn simulate_accessibility_activation(&self) {
         let callbacks = self.0.lock().a11y_callbacks.take();
         if let Some(callbacks) = callbacks {
@@ -784,6 +785,7 @@ impl PlatformWindow for TestWindow {
 pub(crate) struct TestAtlasState {
     next_id: u32,
     tiles: HashMap<AtlasKey, AtlasTile>,
+    glyphs_invalidated: bool,
     updates: Vec<TestAtlasUpdate>,
     resource_generation: u64,
 }
@@ -802,6 +804,7 @@ impl TestAtlas {
         TestAtlas(Mutex::new(TestAtlasState {
             next_id: 0,
             tiles: HashMap::default(),
+            glyphs_invalidated: false,
             updates: Vec::new(),
             resource_generation: 0,
         }))
@@ -874,13 +877,24 @@ impl PlatformAtlas for TestAtlas {
 
     fn remove(&self, key: &AtlasKey) {
         let mut state = self.0.lock();
-        state.tiles.remove(key);
+        if state.tiles.remove(key).is_some() && matches!(key, AtlasKey::Glyph(_)) {
+            state.glyphs_invalidated = true;
+        }
         state.updates.retain(|update| &update.key != key);
     }
 
     fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
         let mut state = self.0.lock();
-        state.tiles.retain(|key, _| !predicate(key));
+        let TestAtlasState {
+            tiles,
+            glyphs_invalidated,
+            ..
+        } = &mut *state;
+        tiles.retain(|key, _| {
+            let remove = predicate(key);
+            *glyphs_invalidated |= remove && matches!(key, AtlasKey::Glyph(_));
+            !remove
+        });
         let TestAtlasState { tiles, updates, .. } = &mut *state;
         updates.retain(|update| tiles.contains_key(&update.key));
     }
@@ -894,6 +908,10 @@ impl PlatformAtlas for TestAtlas {
             .map_or(0, |tile| {
                 (tile.bounds.size.width.0 * tile.bounds.size.height.0) as usize * 4
             })
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        std::mem::take(&mut self.0.lock().glyphs_invalidated)
     }
 
     fn contains(&self, key: &AtlasKey) -> bool {

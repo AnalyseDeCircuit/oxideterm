@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use scheduler::Instant;
+use gpui_scheduler::Instant;
 use serde::Serialize;
 
 #[cfg(not(target_family = "wasm"))]
@@ -657,9 +657,9 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
+    use gpui_scheduler::SpawnTime;
     use proptest::prelude::*;
     use rand::{Rng as _, rngs::StdRng};
-    use scheduler::SpawnTime;
 
     use crate::{
         self as gpui, AnyView, AppContext as _, Context, FocusHandle, InteractiveElement,
@@ -692,7 +692,7 @@ mod tests {
 
     #[test]
     fn completed_skips_preserve_real_hangs_and_serialize_their_boundary() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
         let window_id = WindowId::from(1);
         for discontinuous in [false, true] {
@@ -745,7 +745,7 @@ mod tests {
 
     #[test]
     fn delayed_platform_signals_without_work_are_not_hangs() {
-        let start = scheduler::Instant::now();
+        let start = gpui_scheduler::Instant::now();
         let window_id = WindowId::from(1);
         let mut sealer = IntervalSealer::new(start);
         let snapshots = sealer.push_entries([
@@ -773,7 +773,7 @@ mod tests {
     /// dirty-to-present association.
     #[test]
     fn a_hang_outliving_the_frame_deadline_keeps_its_frame_association() {
-        let start = scheduler::Instant::now();
+        let start = gpui_scheduler::Instant::now();
         let window_id = WindowId::from(0x51E17);
         let hang_end = start + FRAME_DEADLINE * 5;
         let presented_at = hang_end + Duration::from_millis(16);
@@ -819,7 +819,7 @@ mod tests {
 
     #[test]
     fn serialized_incident_reports_presented_seal_fields() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
         let window_id = WindowId::from(0xF1E1D);
 
@@ -1012,7 +1012,7 @@ mod tests {
 
     #[test]
     fn serialized_incident_reports_idle_seal_fields() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
 
         let idle = FrameSnapshot {
@@ -1038,7 +1038,7 @@ mod tests {
 
     #[test]
     fn phase_is_startup_until_the_first_present() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
         let snapshot = FrameSnapshot {
             interval_start: at(500),
@@ -1076,7 +1076,7 @@ mod tests {
         let mut detector = HangDetector::new(journal, HANG_THRESHOLD, FRAME_BUDGET);
         let window_id = WindowId::from(0x1A7C4);
 
-        let first_present_end = scheduler::Instant::now();
+        let first_present_end = gpui_scheduler::Instant::now();
         record_present(
             presentation(window_id, first_present_end),
             Some(frame(window_id, first_present_end)),
@@ -1104,7 +1104,7 @@ mod tests {
     /// (PR #62779 review finding 5).
     #[test]
     fn busy_fraction_excludes_small_polls_outside_the_active_window() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
         let snapshot = FrameSnapshot {
             interval_start: at(0),
@@ -1138,7 +1138,7 @@ mod tests {
     /// what filled the interval.
     #[test]
     fn an_interval_of_small_work_over_budget_is_an_incident() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
         let window_id = WindowId::from(0xB0D6E7);
         let snapshot = FrameSnapshot {
@@ -1188,7 +1188,7 @@ mod tests {
 
     #[test]
     fn a_journal_gap_suppresses_budget_inference_but_retains_observed_hangs() {
-        let start = scheduler::Instant::now();
+        let start = gpui_scheduler::Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
         let mut sealer = super::super::journal::IntervalSealer::new(start);
         let snapshots = sealer.push_entries([
@@ -1227,7 +1227,7 @@ mod tests {
     /// the budget measures foreground spend, not dirty-to-present time.
     #[test]
     fn a_slow_frame_with_little_foreground_spend_is_not_an_incident() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
         let window_id = WindowId::from(0xFA57);
         let snapshot = FrameSnapshot {
@@ -1261,7 +1261,7 @@ mod tests {
 
     #[test]
     fn active_use_counts_time_within_a_minute_of_deliberate_input() {
-        let start = scheduler::Instant::now();
+        let start = gpui_scheduler::Instant::now();
         let at = |seconds: u64| start + Duration::from_secs(seconds);
         let input_of_kind = |kind: &'static str, seconds: u64| {
             ForegroundJournalEntry::Event(ForegroundEvent::Input(InputTiming {
@@ -1311,7 +1311,7 @@ mod tests {
     /// budget is blocking work, however much short work the interval holds.
     #[test]
     fn only_single_events_over_the_frame_budget_are_blocking_work() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
         let snapshot = |longest_ms: u64| FrameSnapshot {
             interval_start: at(0),
@@ -1337,11 +1337,11 @@ mod tests {
     /// the 120 Hz floor, whichever is longer.
     #[test]
     fn late_frames_are_budget_hangs() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
         let window_id = WindowId::from(0xB0D6E7);
         let detect = |refresh_interval: Duration,
-                      signal_at: Option<scheduler::Instant>,
+                      signal_at: Option<gpui_scheduler::Instant>,
                       submitted_ms: u64| {
             let snapshot = FrameSnapshot {
                 interval_start: at(0),
@@ -1397,7 +1397,7 @@ mod tests {
     /// blocks of equal wall time.
     #[test]
     fn serialized_contributors_are_chronological_with_nesting_depths() {
-        let startup = scheduler::Instant::now();
+        let startup = gpui_scheduler::Instant::now();
         let at = |ms: u64| startup + Duration::from_millis(ms);
         let window_id = WindowId::from(0x2E57ED);
         let snapshot = FrameSnapshot {
@@ -1459,7 +1459,7 @@ mod tests {
             frame_budget_ms in 0u16..=60,
             small_poll_total_ms in 0u16..=100,
         ) {
-            let origin = scheduler::Instant::now();
+            let origin = gpui_scheduler::Instant::now();
             let mut cursor_ms = 0u64;
             let events = durations_ms
                 .iter()
@@ -1614,7 +1614,7 @@ mod tests {
         let mut injections: Vec<Injection> = Vec::new();
         for _ in 0..rng.random_range(1..=4) {
             let duration = HANG_THRESHOLD + Duration::from_millis(rng.random_range(5..25));
-            let started = scheduler::Instant::now();
+            let started = gpui_scheduler::Instant::now();
             let kind = match rng.random_range(0..4) {
                 0 => {
                     controls.render.set(Some(duration));
@@ -1644,7 +1644,7 @@ mod tests {
             injections.push(Injection {
                 kind,
                 duration,
-                window: started..scheduler::Instant::now(),
+                window: started..gpui_scheduler::Instant::now(),
             });
 
             // Innocent interleaved activity that must not confuse detection.
@@ -1759,7 +1759,7 @@ mod tests {
     struct Injection {
         kind: HangKind,
         duration: Duration,
-        window: std::ops::Range<scheduler::Instant>,
+        window: std::ops::Range<gpui_scheduler::Instant>,
     }
 
     /// Exactly one contributor of the injected kind must fall inside the
@@ -1827,12 +1827,15 @@ mod tests {
     /// dispatchers call around a poll that blocks the foreground.
     fn simulate_blocked_foreground_poll(duration: Duration) {
         let location = std::panic::Location::caller();
-        crate::profiler::update_running_task(SpawnTime(scheduler::Instant::now()), location);
+        crate::profiler::update_running_task(SpawnTime(gpui_scheduler::Instant::now()), location);
         thread::sleep(duration);
         crate::profiler::save_task_timing();
     }
 
-    fn task_poll_event(start: scheduler::Instant, end: scheduler::Instant) -> ForegroundEvent {
+    fn task_poll_event(
+        start: gpui_scheduler::Instant,
+        end: gpui_scheduler::Instant,
+    ) -> ForegroundEvent {
         ForegroundEvent::TaskPoll(TaskTiming {
             location: std::panic::Location::caller(),
             spawned: SpawnTime(start),
@@ -1841,7 +1844,7 @@ mod tests {
         })
     }
 
-    fn presentation(window_id: WindowId, present_end: scheduler::Instant) -> PresentTiming {
+    fn presentation(window_id: WindowId, present_end: gpui_scheduler::Instant) -> PresentTiming {
         PresentTiming {
             window_id,
             present_start: present_end - Duration::from_millis(1),
@@ -1850,7 +1853,7 @@ mod tests {
         }
     }
 
-    fn frame(window_id: WindowId, draw_end: scheduler::Instant) -> FrameTiming {
+    fn frame(window_id: WindowId, draw_end: gpui_scheduler::Instant) -> FrameTiming {
         FrameTiming {
             refresh_interval: None,
             signal_at: None,

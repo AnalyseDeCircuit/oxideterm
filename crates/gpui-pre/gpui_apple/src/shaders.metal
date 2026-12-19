@@ -1551,7 +1551,7 @@ float4 background_color(PreparedBackground prepared, Background background,
 // samples the blurred texture into a rounded rectangle. `BlurParams` is supplied via
 // `setFragmentBytes`/`setVertexBytes` and mirrors the Rust `BlurUniform` struct exactly.
 //
-// Buffer/texture indices (raw, matching gpui_macos::metal_renderer::BlurInputIndex):
+// Buffer/texture indices (raw, matching gpui_platform_macos::metal_renderer::BlurInputIndex):
 //   buffer(0) = unit vertices, buffer(1) = BlurParams, buffer(2) = viewport size
 //   texture(0) = source
 

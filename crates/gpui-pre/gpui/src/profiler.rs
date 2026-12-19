@@ -1,10 +1,10 @@
 //! Profiling utilities for task, frame, and thread performance tracking.
 
+use gpui_scheduler::{Instant, SpawnTime};
 use gpui_util::collections::FxHashMap;
 #[cfg(feature = "profiler")]
 use hdrhistogram::Histogram;
 use itertools::Itertools;
-use scheduler::{Instant, SpawnTime};
 #[cfg(feature = "profiler")]
 use smallvec::SmallVec;
 #[cfg(all(test, feature = "profiler"))]
@@ -1682,6 +1682,7 @@ pub fn record_frame_event(event: FrameEvent) {
 #[cfg(feature = "profiler")]
 pub struct FrameTimingCollector {
     cursor: u64,
+    thread: Option<ThreadId>,
 }
 
 #[cfg(feature = "profiler")]
@@ -1697,6 +1698,17 @@ impl FrameTimingCollector {
     pub fn new() -> Self {
         Self {
             cursor: FRAME_TIMINGS.lock().total_pushed,
+            thread: None,
+        }
+    }
+
+    /// Restrict collection to the benchmark foreground thread. Window IDs alone
+    /// cannot distinguish windows belonging to different app contexts.
+    #[cfg(feature = "bench-support")]
+    pub(crate) fn for_current_thread() -> Self {
+        Self {
+            thread: Some(std::thread::current().id()),
+            ..Self::new()
         }
     }
 
@@ -1704,12 +1716,6 @@ impl FrameTimingCollector {
     /// collector was created). If the ring buffer wrapped around since the
     /// previous poll, the evicted entries are lost.
     pub fn collect_unseen(&mut self) -> Vec<FrameEvent> {
-        self.collect_for_thread(None)
-    }
-
-    // Benchmark windows run on one foreground thread. Independent apps can
-    // reuse window IDs and submit unrelated draws to the same profiler.
-    pub(crate) fn collect_for_thread(&mut self, thread: Option<ThreadId>) -> Vec<FrameEvent> {
         let frames = FRAME_TIMINGS.lock();
         let buffer_len = frames.timings.len() as u64;
         let buffer_start = frames.total_pushed.saturating_sub(buffer_len);
@@ -1718,8 +1724,9 @@ impl FrameTimingCollector {
             .timings
             .iter()
             .skip(skip.min(frames.timings.len()))
-            .filter(|(id, _)| thread.is_none_or(|target| target == *id))
-            .map(|(_, event)| *event)
+            .filter_map(|(thread, event)| {
+                self.thread.is_none_or(|id| id == *thread).then_some(*event)
+            })
             .collect();
         self.cursor = frames.total_pushed;
         unseen
@@ -2039,6 +2046,33 @@ mod tests {
                         .as_nanos() as u64
             );
         }
+    }
+
+    #[cfg(feature = "bench-support")]
+    #[test]
+    fn benchmark_collector_ignores_draws_from_other_threads() {
+        let _scope = trace_scope();
+        let window_id = WindowId::from(0xB3AC);
+        let mut local = FrameTimingCollector::for_current_thread();
+        let mut global = FrameTimingCollector::new();
+        let draw = move || {
+            let mut profiler = WindowProfiler::new(window_id).expect("valid histograms");
+            profiler.begin_draw();
+            profiler.end_draw(None, 0);
+        };
+        std::thread::spawn(draw)
+            .join()
+            .expect("draw on another thread");
+        draw();
+        let count = |collector: &mut FrameTimingCollector| {
+            collector
+                .collect_unseen()
+                .into_iter()
+                .filter(|event| event_matches_window(*event, window_id))
+                .count()
+        };
+        assert_eq!(count(&mut local), 1);
+        assert_eq!(count(&mut global), 2);
     }
 
     #[test]

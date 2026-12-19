@@ -519,7 +519,7 @@ improvements remove copying and queue delays rather than restoring full-frame re
 
 ```sh
 cargo test --locked -p oxideterm-gpui-ai --lib knowledge_statistics_redraw_cost -- --ignored --nocapture --test-threads=1
-cargo test --locked -p gpui-pre --lib long_animation_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib long_animation_memory -- --ignored --nocapture --test-threads=1
 ```
 
 ## Eighth batch: application-wide memory owners (2026-10-28)
@@ -637,7 +637,7 @@ original pixel allocation, without requiring a Windows session for that ownershi
 ```sh
 cargo test --locked -p oxideterm-ai --lib database_page_cache_memory -- --ignored --nocapture --test-threads=1
 cargo test --locked -p oxideterm-ai --lib index_io_memory -- --ignored --nocapture --test-threads=1
-cargo test --locked -p gpui-pre --lib long_animation_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib long_animation_memory -- --ignored --nocapture --test-threads=1
 cargo test --locked -p oxideterm-background-media --lib poster_decode_memory -- --ignored --nocapture --test-threads=1
 ```
 
@@ -710,8 +710,8 @@ interface thread. GIF/WebP still need native reference canvases and one composed
 batch reduces accumulated frames and upload sizes, rather than replacing codec compositing.
 
 ```sh
-cargo test --locked -p gpui-pre --lib animated_decode_memory -- --ignored --nocapture --test-threads=1
-cargo test --locked -p gpui-pre --lib rotated_decode_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib animated_decode_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib rotated_decode_memory -- --ignored --nocapture --test-threads=1
 ```
 
 ```text
@@ -781,7 +781,7 @@ the image library's existing default allocation limit.
 Command:
 
 ```sh
-cargo test --locked -p gpui-pre --lib sized_decode_memory -- --ignored --nocapture --test-threads=1
+cargo test --locked -p gpui --lib sized_decode_memory -- --ignored --nocapture --test-threads=1
 ```
 
 The same deterministic 6000 × 4000 RGB source is encoded as PNG and JPEG, then requested at

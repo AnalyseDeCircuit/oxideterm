@@ -147,12 +147,13 @@ oxideterm_image_decoder=debug,\
 oxideterm_cloud_sync=debug,\
 oxideterm_update=debug,\
 russh=info,\
-gpui_pre=info,\
-gpui_pre_apple=info,\
-gpui_pre_macos=info,\
-gpui_pre_windows=info,\
-gpui_pre_linux=info,\
-gpui_pre_wgpu=info,\
+gpui=info,\
+gpui_platform_apple=info,\
+gpui_platform_macos=info,\
+gpui_platform_windows=info,\
+gpui_platform_linux=info,\
+gpui_renderer_wgpu=info,\
+gpui_renderer_d3d11=info,\
 zed_xim=info";
 
 /// Local RFC 3339 millisecond timestamp matching `oxideterm-native-crash.log` so
@@ -1068,9 +1069,9 @@ mod tests {
         assert!(debug_directives.contains("oxideterm_docker=debug"));
         assert!(debug_directives.contains("oxideterm_plugin_wasm_runtime=debug"));
         assert!(debug_directives.contains("russh=info"));
-        assert!(debug_directives.contains("gpui_pre=info"));
-        assert!(debug_directives.contains("gpui_pre_wgpu=info"));
-        assert!(debug_directives.contains("gpui_pre_windows=info"));
-        assert!(!debug_directives.contains(",gpui="));
+        assert!(debug_directives.contains("gpui=info"));
+        assert!(debug_directives.contains("gpui_renderer_wgpu=info"));
+        assert!(debug_directives.contains("gpui_platform_windows=info"));
+        assert!(!debug_directives.contains(",gpui_pre="));
     }
 }

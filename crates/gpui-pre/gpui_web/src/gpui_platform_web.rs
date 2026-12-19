@@ -41,7 +41,7 @@ pub use dispatcher::WebDispatcher;
 #[cfg(target_family = "wasm")]
 pub use display::WebDisplay;
 #[cfg(target_family = "wasm")]
-pub use gpui_wgpu::WebBackendPreference;
+pub use gpui_renderer_wgpu::WebBackendPreference;
 #[cfg(target_family = "wasm")]
 pub use http_client::{FetchCredentials, FetchHttpClient};
 #[cfg(target_family = "wasm")]

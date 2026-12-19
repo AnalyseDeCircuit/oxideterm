@@ -11,8 +11,8 @@
 
 [package]
 edition = "2024"
-name = "gpui-pre-apple"
-version = "0.3.16"
+name = "gpui_platform_apple"
+version = "0.3.0"
 build = "build.rs"
 publish = false
 autolib = false
@@ -20,16 +20,11 @@ autobins = false
 autoexamples = false
 autotests = false
 autobenches = false
-description = "Zed's `gpui_apple` crate (gpui-pre snapshot of zed@344bcda)"
+description = "Metal rendering, task dispatch and system services shared by GPUI's Apple backends"
 readme = false
 license = "Apache-2.0"
-repository = "https://github.com/zed-industries/zed"
+repository = "https://github.com/zed-industries/gpui"
 resolver = "2"
-
-[package.metadata.gpui-pre]
-zed-crate = "gpui_apple"
-zed-version = "0.1.0"
-zed-rev = "344bcda06a42124147911e689684d48a8853ef6b"
 
 [features]
 bench-support = ["gpui/bench-support"]
@@ -45,21 +40,25 @@ runtime_shaders = []
 test-support = ["gpui/test-support"]
 
 [lib]
-name = "gpui_apple"
-path = "src/gpui_apple.rs"
+name = "gpui_platform_apple"
+path = "src/gpui_platform_apple.rs"
 doctest = false
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.foreign-types]
+version = "0.5"
+optional = true
 
 [dependencies.gpui]
 path = "../gpui"
-version = "=0.3.16"
+version = "=0.3.0"
 default-features = false
-package = "gpui-pre"
+package = "gpui"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.anyhow]
 version = "1.0.86"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.async-task]
-version = "4.7"
+version = "4.8.0"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.block2]
 version = "0.6"
@@ -89,22 +88,18 @@ default-features = false
 version = "0.2"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.font-kit]
-version = "0.14.1-zed"
+version = "=0.3.0"
 features = ["source"]
 optional = true
 default-features = false
 package = "zed-font-kit"
 
-[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.foreign-types]
-version = "0.5"
-optional = true
-
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.futures]
 version = "0.3.34"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.gpui_util]
-version = "=0.3.16"
-package = "gpui-pre-util"
+version = "=0.3.0"
+package = "gpui_util"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.image]
 version = "0.25.1"
@@ -142,7 +137,7 @@ version = "0.6"
 version = "0.6"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-foundation]
-version = "0.3.2"
+version = "=0.3.2"
 features = [
     "std",
     "CFData",
@@ -155,7 +150,7 @@ features = [
 default-features = false
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-graphics]
-version = "0.3.2"
+version = "=0.3.2"
 features = [
     "CGDirectDisplay",
     "CGColorSpace",
@@ -174,7 +169,7 @@ optional = true
 default-features = false
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-core-video]
-version = "0.3.2"
+version = "=0.3.2"
 features = [
     "CVBase",
     "CVBuffer",
@@ -189,7 +184,7 @@ features = [
 default-features = false
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-foundation]
-version = "0.3.2"
+version = "=0.3.2"
 features = [
     "NSArray",
     "NSAttributedString",
@@ -249,7 +244,7 @@ features = [
 default-features = false
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies.objc2-quartz-core]
-version = "0.3.2"
+version = "=0.3.2"
 features = [
     "std",
     "CALayer",
@@ -290,6 +285,22 @@ version = "2.0.12"
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.build-dependencies.cbindgen]
 version = "0.28.0"
+default-features = false
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.build-dependencies.serde_json]
+version = "1.0.144"
+features = [
+    "preserve_order",
+    "raw_value",
+]
+
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dev-dependencies.objc2-core-video]
+version = "=0.3.2"
+features = [
+    "CVBuffer",
+    "CVImageBuffer",
+    "CVBase",
+]
 default-features = false
 
 [lints.clippy]

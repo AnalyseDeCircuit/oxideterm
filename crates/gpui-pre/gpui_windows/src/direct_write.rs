@@ -33,7 +33,7 @@ pub(crate) struct FontRenderingParams {
 }
 
 #[cfg(feature = "d3d11")]
-impl From<&FontRenderingParams> for gpui_d3d11::FontRenderingParams {
+impl From<&FontRenderingParams> for gpui_renderer_d3d11::FontRenderingParams {
     fn from(params: &FontRenderingParams) -> Self {
         let FontRenderingParams {
             gamma_ratios,
@@ -1259,7 +1259,7 @@ fn to_unorm8(value: f32) -> u8 {
     (value.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
-// These mirror the functions of the same names in `gpui_d3d11`'s `shaders.hlsl`.
+// These mirror the functions of the same names in `gpui_renderer_d3d11`'s `shaders.hlsl`.
 
 fn color_brightness([red, green, blue]: [f32; 3]) -> f32 {
     red * 0.30 + green * 0.59 + blue * 0.11
@@ -2380,6 +2380,54 @@ mod tests {
             let x = (glyphs[2].position.x + glyphs[3].position.x) * 0.5;
             assert_eq!(layout.index_for_x(x), Some(1));
         }
+        Ok(())
+    }
+
+    #[test]
+    fn current_arabic_combining_mark_offset() -> Result<()> {
+        let system = DirectWriteTextSystem::new()?;
+        let font_id = system.font_id(&Font {
+            family: "Times New Roman".into(),
+            ..Default::default()
+        })?;
+        let shape = |text: &str| {
+            system.layout_line(
+                text,
+                px(16.),
+                &[FontRun {
+                    font_id,
+                    len: text.len(),
+                }],
+            )
+        };
+        let base = shape("\u{0621}");
+        let base_id = base
+            .runs
+            .iter()
+            .flat_map(|run| &run.glyphs)
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("missing hamza glyph"))?
+            .id;
+        let cluster = shape("\u{0621}\u{0654}");
+        let mut glyphs = cluster.runs.iter().flat_map(|run| &run.glyphs);
+        let (Some(first), Some(second), None) = (glyphs.next(), glyphs.next(), glyphs.next())
+        else {
+            anyhow::bail!("expected a base glyph and a combining mark");
+        };
+        let (base, mark) = if first.id == base_id {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        assert_eq!(base.id, base_id);
+        assert_ne!(mark.id, base_id);
+        let offset = mark.position.x - base.position.x;
+        // This records the current, incorrect placement. Once fixed, expect
+        // 1.0625 DIPs, the offset DirectWrite's ComputeGlyphOrigins reports.
+        assert!(
+            (offset - px(4.375)).abs() < px(0.1),
+            "mark offset: {offset:?}"
+        );
         Ok(())
     }
 

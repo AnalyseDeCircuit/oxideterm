@@ -13,8 +13,8 @@ use windows::Win32::Graphics::{
 };
 
 use gpui::{
-    AtlasBackend, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
-    AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
+    AtlasBackend, AtlasInvalidationFlag, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind,
+    AtlasTextureList, AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
 };
 
 const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
@@ -34,10 +34,11 @@ fn is_dedicated_size(size: Size<DevicePixels>) -> bool {
     size.width.0 > DEDICATED_TEXTURE_THRESHOLD || size.height.0 > DEDICATED_TEXTURE_THRESHOLD
 }
 
-pub(crate) struct DirectXAtlas(
-    Mutex<AtlasState<DirectXAtlasTextures>>,
-    Mutex<SubmissionQueries>,
-);
+pub(crate) struct DirectXAtlas {
+    state: Mutex<AtlasState<DirectXAtlasTextures>>,
+    queries: Mutex<SubmissionQueries>,
+    glyphs_invalidated: AtlasInvalidationFlag,
+}
 
 #[derive(Default)]
 struct SubmissionQueries {
@@ -68,17 +69,20 @@ struct DirectXAtlasTexture {
 
 impl DirectXAtlas {
     pub(crate) fn new(device: &ID3D11Device, device_context: &ID3D11DeviceContext) -> Self {
-        DirectXAtlas(
-            Mutex::new(AtlasState::new(DirectXAtlasTextures {
-                device: device.clone(),
-                device_context: device_context.clone(),
-                resource_generation: 0,
-                monochrome_textures: Default::default(),
-                polychrome_textures: Default::default(),
-                subpixel_textures: Default::default(),
-            })),
-            Mutex::new(SubmissionQueries::default()),
-        )
+        let state = AtlasState::new(DirectXAtlasTextures {
+            device: device.clone(),
+            device_context: device_context.clone(),
+            resource_generation: 0,
+            monochrome_textures: Default::default(),
+            polychrome_textures: Default::default(),
+            subpixel_textures: Default::default(),
+        });
+        let glyphs_invalidated = state.glyphs_invalidated_flag();
+        DirectXAtlas {
+            state: Mutex::new(state),
+            queries: Mutex::new(SubmissionQueries::default()),
+            glyphs_invalidated,
+        }
     }
 
     /// Returns the view backing `id`, or `None` once every tile in it has been
@@ -89,7 +93,7 @@ impl DirectXAtlas {
         &self,
         id: AtlasTextureId,
     ) -> Option<[Option<ID3D11ShaderResourceView>; 1]> {
-        let lock = self.0.lock();
+        let lock = self.state.lock();
         let texture = lock.backend.texture(id)?;
         Some(texture.view.clone())
     }
@@ -99,13 +103,13 @@ impl DirectXAtlas {
         device: &ID3D11Device,
         device_context: &ID3D11DeviceContext,
     ) {
-        let mut queries = self.1.lock();
+        let mut queries = self.queries.lock();
         let pending = std::mem::take(&mut queries.pending);
         let submitted = std::mem::take(&mut queries.submitted);
         for (_, receipt) in pending.into_iter().chain(submitted) {
             receipt.complete();
         }
-        let mut lock = self.0.lock();
+        let mut lock = self.state.lock();
         lock.clear(|textures| {
             textures.device = device.clone();
             textures.device_context = device_context.clone();
@@ -117,8 +121,8 @@ impl DirectXAtlas {
     }
 
     pub(crate) fn finish_gpu_submissions(&self) {
-        let mut queries = self.1.lock();
-        let lock = self.0.lock();
+        let mut queries = self.queries.lock();
+        let lock = self.state.lock();
         // Native video has no CPU upload completion task to retire presentation leases.
         // Poll earlier frames on every draw so media admission cannot accumulate indefinitely.
         poll_queries(&lock.backend.device_context, &mut queries.submitted);
@@ -135,13 +139,13 @@ impl DirectXAtlas {
 
 impl PlatformAtlas for DirectXAtlas {
     fn contains(&self, key: &AtlasKey) -> bool {
-        self.0.lock().contains(key)
+        self.state.lock().contains(key)
     }
 
     fn gpu_submission(&self) -> anyhow::Result<gpui::GpuSubmission> {
         let mut query = None;
         unsafe {
-            self.0.lock().backend.device.CreateQuery(
+            self.state.lock().backend.device.CreateQuery(
                 &D3D11_QUERY_DESC {
                     Query: D3D11_QUERY_EVENT,
                     MiscFlags: 0,
@@ -150,7 +154,7 @@ impl PlatformAtlas for DirectXAtlas {
             )?;
         }
         let receipt = gpui::GpuSubmission::default();
-        self.1.lock().pending.push((
+        self.queries.lock().pending.push((
             query.ok_or_else(|| anyhow::anyhow!("missing GPU event query"))?,
             receipt.clone(),
         ));
@@ -158,8 +162,8 @@ impl PlatformAtlas for DirectXAtlas {
     }
 
     fn poll_gpu_submissions(&self) {
-        let mut queries = self.1.lock();
-        let lock = self.0.lock();
+        let mut queries = self.queries.lock();
+        let lock = self.state.lock();
         poll_queries(&lock.backend.device_context, &mut queries.submitted);
     }
 
@@ -170,7 +174,7 @@ impl PlatformAtlas for DirectXAtlas {
             Option<(Size<DevicePixels>, std::borrow::Cow<'a, [u8]>)>,
         >,
     ) -> anyhow::Result<Option<AtlasTile>> {
-        self.0.lock().get_or_insert_with(key, build)
+        self.state.lock().get_or_insert_with(key, build)
     }
 
     fn update(
@@ -179,7 +183,7 @@ impl PlatformAtlas for DirectXAtlas {
         bounds: Bounds<DevicePixels>,
         bytes: &[u8],
     ) -> anyhow::Result<()> {
-        let lock = self.0.lock();
+        let lock = self.state.lock();
         let Some(tile) = lock.tile(key) else {
             return Ok(());
         };
@@ -194,19 +198,23 @@ impl PlatformAtlas for DirectXAtlas {
     }
 
     fn resource_generation(&self) -> u64 {
-        self.0.lock().backend.resource_generation
+        self.state.lock().backend.resource_generation
     }
 
     fn remove(&self, key: &AtlasKey) {
-        self.0.lock().remove(key);
+        self.state.lock().remove(key);
     }
 
     fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
-        self.0.lock().remove_where(predicate);
+        self.state.lock().remove_where(predicate);
     }
 
     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
-        self.0.lock().texture_bytes(texture_id)
+        self.state.lock().texture_bytes(texture_id)
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        self.glyphs_invalidated.take()
     }
 }
 
@@ -235,8 +243,8 @@ fn poll_queries(
 
 impl Drop for DirectXAtlas {
     fn drop(&mut self) {
-        let queries = self.1.get_mut();
-        let context = self.0.get_mut().backend.device_context.clone();
+        let queries = self.queries.get_mut();
+        let context = self.state.get_mut().backend.device_context.clone();
         for (query, receipt) in queries.pending.drain(..) {
             unsafe {
                 context.End(&query);

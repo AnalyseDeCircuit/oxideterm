@@ -1,5 +1,5 @@
+use gpui_scheduler::Instant;
 use parking_lot::Mutex;
-use scheduler::Instant;
 use std::{
     any::Any,
     sync::{

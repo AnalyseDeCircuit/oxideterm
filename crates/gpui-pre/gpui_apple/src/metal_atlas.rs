@@ -1,8 +1,8 @@
 use anyhow::{Context as _, Result, ensure};
 use etagere::AtlasAllocator;
 use gpui::{
-    AtlasBackend, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
-    AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size, TileId,
+    AtlasBackend, AtlasInvalidationFlag, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind,
+    AtlasTextureList, AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size, TileId,
 };
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::{
@@ -41,11 +41,12 @@ impl Drop for MetalAtlasFrameGuard {
     }
 }
 
-pub struct MetalAtlas(
-    Mutex<AtlasState<MetalAtlasTextures>>,
-    Mutex<Vec<gpui::GpuSubmission>>,
-    Mutex<Vec<StreamUpload>>,
-);
+pub struct MetalAtlas {
+    state: Mutex<AtlasState<MetalAtlasTextures>>,
+    submissions: Mutex<Vec<gpui::GpuSubmission>>,
+    uploads: Mutex<Vec<StreamUpload>>,
+    glyphs_invalidated: AtlasInvalidationFlag,
+}
 
 struct StreamUpload {
     texture: AtlasTextureId,
@@ -58,25 +59,28 @@ impl MetalAtlas {
         device: Retained<ProtocolObject<dyn MTLDevice>>,
         supports_shared_storage: bool,
     ) -> Self {
-        MetalAtlas(
-            Mutex::new(AtlasState::new(MetalAtlasTextures {
-                device,
-                supports_shared_storage,
-                monochrome_textures: AtlasTextureList::default(),
-                polychrome_textures: AtlasTextureList::default(),
-                next_texture_generation: 0,
-                next_frame_id: 0,
-                in_flight_frames: Vec::new(),
-                pending_deallocations: Vec::new(),
-            })),
-            Mutex::new(Vec::new()),
-            Mutex::new(Vec::new()),
-        )
+        let state = AtlasState::new(MetalAtlasTextures {
+            device,
+            supports_shared_storage,
+            monochrome_textures: AtlasTextureList::default(),
+            polychrome_textures: AtlasTextureList::default(),
+            next_texture_generation: 0,
+            next_frame_id: 0,
+            in_flight_frames: Vec::new(),
+            pending_deallocations: Vec::new(),
+        });
+        let glyphs_invalidated = state.glyphs_invalidated_flag();
+        MetalAtlas {
+            state: Mutex::new(state),
+            submissions: Mutex::new(Vec::new()),
+            uploads: Mutex::new(Vec::new()),
+            glyphs_invalidated,
+        }
     }
 
     pub(crate) fn begin_frame(self: &Arc<Self>) -> MetalAtlasFrameGuard {
         let frame = {
-            let mut lock = self.0.lock();
+            let mut lock = self.state.lock();
             lock.backend.next_frame_id = lock.backend.next_frame_id.saturating_add(1);
             let frame = lock.backend.next_frame_id;
             lock.backend.in_flight_frames.push(frame);
@@ -89,7 +93,7 @@ impl MetalAtlas {
     }
 
     pub(crate) fn finish_frame(&self, frame: u64) {
-        self.0.lock().backend.finish_frame(frame);
+        self.state.lock().backend.finish_frame(frame);
     }
 
     /// Returns the GPU texture backing `id`, or `None` once every tile in it
@@ -100,19 +104,19 @@ impl MetalAtlas {
         &self,
         id: AtlasTextureId,
     ) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
-        Some(self.0.lock().backend.texture(id)?.metal_texture.clone())
+        Some(self.state.lock().backend.texture(id)?.metal_texture.clone())
     }
 
     pub(crate) fn take_gpu_submissions(&self) -> Vec<gpui::GpuSubmission> {
-        std::mem::take(&mut *self.1.lock())
+        std::mem::take(&mut *self.submissions.lock())
     }
 
     pub(crate) fn encode_stream_uploads(
         &self,
         command: &ProtocolObject<dyn MTLCommandBuffer>,
     ) -> Result<()> {
-        let lock = self.0.lock();
-        let mut uploads = self.2.lock();
+        let lock = self.state.lock();
+        let mut uploads = self.uploads.lock();
         if uploads.is_empty() {
             return Ok(());
         }
@@ -182,7 +186,7 @@ struct MetalAtlasTextures {
 
 impl PlatformAtlas for MetalAtlas {
     fn contains(&self, key: &AtlasKey) -> bool {
-        self.0.lock().contains(key)
+        self.state.lock().contains(key)
     }
 
     fn stream_gpu_staging_bytes(&self, size: Size<DevicePixels>) -> Result<usize> {
@@ -211,11 +215,11 @@ impl PlatformAtlas for MetalAtlas {
         bounds: Bounds<DevicePixels>,
         bytes: &[u8],
     ) -> Result<()> {
-        let lock = self.0.lock();
+        let lock = self.state.lock();
         let tile = lock
             .tile(key)
             .context("stream texture was retired before upload")?;
-        self.2.lock().push(StreamUpload {
+        self.uploads.lock().push(StreamUpload {
             texture: tile.texture_id,
             bounds: Bounds {
                 origin: tile.bounds.origin + bounds.origin,
@@ -228,7 +232,7 @@ impl PlatformAtlas for MetalAtlas {
 
     fn gpu_submission(&self) -> Result<gpui::GpuSubmission> {
         let submission = gpui::GpuSubmission::default();
-        self.1.lock().push(submission.clone());
+        self.submissions.lock().push(submission.clone());
         Ok(submission)
     }
 
@@ -237,11 +241,11 @@ impl PlatformAtlas for MetalAtlas {
         key: AtlasKey,
         build: &mut dyn FnMut() -> Result<Option<(Size<DevicePixels>, Cow<'a, [u8]>)>>,
     ) -> Result<Option<AtlasTile>> {
-        self.0.lock().get_or_insert_with(key, build)
+        self.state.lock().get_or_insert_with(key, build)
     }
 
     fn update(&self, key: &AtlasKey, bounds: Bounds<DevicePixels>, bytes: &[u8]) -> Result<()> {
-        let lock = self.0.lock();
+        let lock = self.state.lock();
         let Some(tile) = lock.tile(key) else {
             return Ok(());
         };
@@ -265,26 +269,30 @@ impl PlatformAtlas for MetalAtlas {
     }
 
     fn remove(&self, key: &AtlasKey) {
-        if let Some(tile) = self.0.lock().tile(key) {
-            self.2
+        if let Some(tile) = self.state.lock().tile(key) {
+            self.uploads
                 .lock()
                 .retain(|upload| upload.texture != tile.texture_id);
         }
-        self.0.lock().remove(key);
+        self.state.lock().remove(key);
     }
 
     fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
-        self.0.lock().remove_where(predicate);
+        self.state.lock().remove_where(predicate);
     }
 
     fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
-        self.0.lock().texture_bytes(texture_id)
+        self.state.lock().texture_bytes(texture_id)
+    }
+
+    fn take_glyphs_invalidated(&self) -> bool {
+        self.glyphs_invalidated.take()
     }
 }
 
 impl Drop for MetalAtlas {
     fn drop(&mut self) {
-        for submission in self.1.get_mut().drain(..) {
+        for submission in self.submissions.get_mut().drain(..) {
             submission.complete();
         }
     }
@@ -867,7 +875,7 @@ mod tests {
         let Some(atlas) = create_atlas() else {
             return;
         };
-        let mut state = atlas.0.lock();
+        let mut state = atlas.state.lock();
         for (kind, short_bytes, short_error) in [
             (
                 AtlasTextureKind::Monochrome,
@@ -919,7 +927,7 @@ mod tests {
         let Some(atlas) = create_atlas() else {
             return Ok(());
         };
-        let mut state = atlas.0.lock();
+        let mut state = atlas.state.lock();
         for (kind, bytes_per_pixel) in [
             (AtlasTextureKind::Monochrome, 1),
             (AtlasTextureKind::Polychrome, 4),
@@ -1150,7 +1158,7 @@ mod tests {
         }
 
         let live_polychrome_textures = atlas
-            .0
+            .state
             .lock()
             .backend
             .polychrome_textures

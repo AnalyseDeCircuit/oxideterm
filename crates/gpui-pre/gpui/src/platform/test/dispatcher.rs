@@ -1,6 +1,6 @@
 use crate::{PlatformDispatcher, Priority, RunnableVariant};
-use scheduler::Instant;
-use scheduler::{Clock, Scheduler, SessionId, TestScheduler, TestSchedulerConfig, Yield};
+use gpui_scheduler::Instant;
+use gpui_scheduler::{Clock, Scheduler, SessionId, TestScheduler, TestSchedulerConfig, Yield};
 use std::{
     sync::{
         Arc,
@@ -11,7 +11,7 @@ use std::{
 
 /// TestDispatcher provides deterministic async execution for tests.
 ///
-/// This implementation delegates task scheduling to the scheduler crate's `TestScheduler`.
+/// This implementation delegates task scheduling to the gpui_scheduler crate's `TestScheduler`.
 /// Access the scheduler directly via `scheduler()` for clock, rng, and parking control.
 #[doc(hidden)]
 pub struct TestDispatcher {

@@ -70,7 +70,7 @@ fn configured_windowing_modes(
 /// headless when it names none, and can switch between those modes later. A headless platform
 /// stays headless.
 pub fn current_platform(headless: bool) -> Rc<dyn gpui::Platform> {
-    if headless || std::env::var_os("ZED_HEADLESS").is_some() {
+    if headless || std::env::var_os("GPUI_HEADLESS").is_some() {
         linux_platform(WindowingModes::HEADLESS)
     } else {
         let protocol = std::env::var(DISPLAY_PROTOCOL_ENV).ok();

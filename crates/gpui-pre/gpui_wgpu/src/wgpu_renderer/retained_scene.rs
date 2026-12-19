@@ -150,7 +150,7 @@ impl WgpuRendererCore {
         path: GpuSimplePath,
         frame_view: &wgpu::TextureView,
         clear_color: wgpu::Color,
-    ) -> Result<wgpu::SubmissionIndex> {
+    ) -> Result<()> {
         // Regular frames release path intermediates, so retained rendering must
         // ensure its backdrop target exists regardless of how it is entered.
         self.ensure_path_intermediate();
@@ -201,14 +201,14 @@ impl WgpuRendererCore {
             &cached.frame_commands,
         );
 
-        let index = self.submit_frame(encoder.finish());
+        self.submit_frame(encoder.finish())?;
         let used_bytes = cached.instance_bytes;
         // Bind groups survive a mid-frame resize but still reference the preceding allocations.
         if cached.instance_generation == self.instance_generation {
             self.retained_scene = Some(cached);
         }
         self.record_frame_usage(used_bytes);
-        Ok(index)
+        Ok(())
     }
 
     fn execute_retained_bundle(
