@@ -410,7 +410,7 @@ fn ide_access_prompt_defers_tab_creation_and_excludes_discovery_terminal_tools(
             .filter(|tab| tab.kind == TabKind::Ide)
             .collect();
         assert_eq!(ide_tabs.len(), 1);
-        assert_eq!(ide_tabs[0].title, "IDE · Choice Host");
+        assert_eq!(ide_tabs[0].title, "Choice Host");
         assert_eq!(workspace.active_tab_id(cx), Some(ide_tabs[0].id));
         let surface = workspace
             .ide_workspace

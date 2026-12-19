@@ -1514,6 +1514,7 @@ impl Workspace {
                         let exit = &s.exiting_tabs[i];
                         return TabVisual {
                             title: exit.title.clone(),
+                            tooltip: None,
                             icon: svg()
                                 .path(oxideterm_gpui_shell::chrome::tab_icon(&exit.kind).path())
                                 .text_color(TabVisual::color(&t, exit.was_active, false, false))
@@ -1541,6 +1542,9 @@ impl Workspace {
                     };
                     TabVisual {
                         title: tab.title.clone(),
+                        tooltip: (tab.kind == TabKind::Sftp).then(|| {
+                            format!("{} · {}", self.i18n.t("sidebar.panels.sftp"), tab.title)
+                        }),
                         icon: svg()
                             .path(icon.path())
                             .text_color(TabVisual::color(

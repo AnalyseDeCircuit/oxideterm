@@ -26,6 +26,7 @@ pub enum ShellTabRequest {
 
 pub struct TabVisual {
     pub title: String,
+    pub tooltip: Option<String>,
     pub icon: AnyElement,
     pub status: Option<AnyElement>,
     pub bell: bool,
@@ -540,7 +541,7 @@ impl Render for MeasuredTabStrip {
             let strip = cx.weak_entity();
             let select_strip = strip.clone();
             let drag_layout = layout.clone();
-            let tooltip = tab_text.clone();
+            let tooltip = visual.tooltip.unwrap_or_else(|| tab_text.clone());
             let detachable = frame.supports_detach && visual.detachable;
             let tab_element = div()
                 .id(("workspace-tab", tab_id.0))

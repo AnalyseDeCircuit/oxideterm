@@ -1610,6 +1610,41 @@ impl WorkspaceApp {
         title
     }
 
+    pub(in crate::workspace) fn tab_tooltip_title(&self, tab: &Tab) -> String {
+        let display = self.tab_display_title(tab);
+        match tab.kind {
+            TabKind::Sftp => {
+                let prefix = self
+                    .standalone_sftp_tabs
+                    .get(&tab.id)
+                    .and_then(|binding| {
+                        let endpoint_id = &binding.primary_endpoint_id;
+                        self.ftp_sessions
+                            .get(endpoint_id)
+                            .map(|runtime| {
+                                if runtime.options.security == oxideterm_ftp::Security::ExplicitTls
+                                {
+                                    "FTPS".to_string()
+                                } else {
+                                    "FTP".to_string()
+                                }
+                            })
+                            .or_else(|| {
+                                self.container_file_sessions.get(endpoint_id).map(|_| {
+                                    self.i18n
+                                        .t("modals.new_connection.container_launch_mode_files")
+                                })
+                            })
+                    })
+                    .unwrap_or_else(|| self.i18n.t("sidebar.panels.sftp"));
+                format!("{prefix} · {display}")
+            }
+            TabKind::Ide => format!("IDE · {display}"),
+            TabKind::Forwards => format!("{} · {display}", self.i18n.t("forwards.table.title")),
+            _ => display,
+        }
+    }
+
     pub(in crate::workspace) fn handle_tab_request(
         &mut self,
         request: ShellTabRequest,

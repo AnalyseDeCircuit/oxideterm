@@ -559,7 +559,7 @@ impl WorkspaceApp {
             .get(&node_id)
             .map(|node| node.title.clone())
             .unwrap_or_else(|| node_id.0.clone());
-        let title = format!("{} · {}", self.i18n.t("sidebar.panels.sftp"), node_title);
+        let title = node_title;
         let tab_id = if let Some((tab_id, _)) = self
             .sftp_tab_nodes
             .iter()
@@ -614,25 +614,7 @@ impl WorkspaceApp {
     ) {
         let ftp = self.ftp_sessions.get(&endpoint_id);
         let container = self.container_file_sessions.get(&endpoint_id);
-        let label = ftp
-            .map(|runtime| {
-                if runtime.options.security == oxideterm_ftp::Security::ExplicitTls {
-                    "FTPS".to_string()
-                } else {
-                    "FTP".to_string()
-                }
-            })
-            .or_else(|| {
-                container.map(|_| {
-                    self.i18n
-                        .t("modals.new_connection.container_launch_mode_files")
-                })
-            });
-        let title = format!(
-            "{} · {}",
-            label.unwrap_or_else(|| self.i18n.t("sidebar.panels.sftp")),
-            endpoint_title
-        );
+        let title = endpoint_title;
         let remote_id = if ftp.is_some() {
             SftpRemoteId::Ftp(endpoint_id.clone())
         } else if container.is_some() {
@@ -699,11 +681,7 @@ impl WorkspaceApp {
         secondary_initial_remote_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let title = format!(
-            "{} · {}",
-            self.i18n.t("sidebar.panels.sftp"),
-            endpoint_title
-        );
+        let title = endpoint_title;
         let tab_id = if let Some((tab_id, _)) =
             self.standalone_sftp_tabs.iter().find(|(_, binding)| {
                 binding.primary_endpoint_id == primary_endpoint_id

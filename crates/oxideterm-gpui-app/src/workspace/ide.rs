@@ -763,12 +763,11 @@ impl WorkspaceApp {
         if !self.node_allows_ide(&node_id) {
             return;
         }
-        let node_title = self
+        let title = self
             .ssh_nodes
             .get(&node_id)
             .map(|node| node.title.clone())
             .unwrap_or_else(|| node_id.0.clone());
-        let title = format!("IDE · {node_title}");
         let existing_tab_id = self.ide_workspace.read(cx).tab_for_node(&node_id);
         let tab_id = if let Some(tab_id) = existing_tab_id {
             if intent.reopens_folder_picker()
@@ -886,12 +885,11 @@ impl WorkspaceApp {
         if !self.node_allows_ide(&target_node_id) {
             return IdeReconnectRestoreStatus::Skipped;
         }
-        let node_title = self
+        let title = self
             .ssh_nodes
             .get(&target_node_id)
             .map(|node| node.title.clone())
             .unwrap_or_else(|| target_node_id.0.clone());
-        let title = format!("IDE · {node_title}");
         let restore = self.ide_workspace.update(cx, |workspace, cx| {
             workspace.restore_existing_for_reconnect(
                 &reconnect_node_id,

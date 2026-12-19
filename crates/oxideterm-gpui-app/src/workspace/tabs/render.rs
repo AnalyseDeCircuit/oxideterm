@@ -159,6 +159,7 @@ impl WorkspaceApp {
                     let exit = &state.exiting_tabs[index];
                     return TabVisual {
                         title: exit.title.clone(),
+                        tooltip: None,
                         icon: self.render_tab_bar_icon(
                             &exit.kind,
                             TabVisual::color(&self.tokens, exit.was_active, false, false),
@@ -176,6 +177,7 @@ impl WorkspaceApp {
                     .tab_by_id(item.tab_id, cx)
                     .expect("measured live or returning tab");
                 let title = self.tab_display_title(tab);
+                let tooltip = self.tab_tooltip_title(tab);
                 let bell = bells.contains(&tab.id);
                 let unread = unread.contains(&tab.id);
                 let color = if item.kind == TabStripItemKind::Returning {
@@ -196,6 +198,7 @@ impl WorkspaceApp {
                     .map(|(node, job)| self.render_tab_reconnect_indicator(&job, node, cx));
                 TabVisual {
                     title,
+                    tooltip: Some(tooltip),
                     icon,
                     status,
                     bell,

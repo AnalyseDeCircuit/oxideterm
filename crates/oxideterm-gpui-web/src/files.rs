@@ -144,7 +144,7 @@ impl Workspace {
                 .or_else(|| target.profile.as_ref().map(|p| p.primary.label()))
                 .unwrap_or_else(|| target.id.clone());
             let host = cx.weak_entity();
-            let tab_title = format!("{} · {title}", self.i18n.t("sidebar.panels.sftp"));
+            let tab_title = title.clone();
             let page = cx.new(|cx| {
                 sftp::Browser::new(
                     &f.drives,

@@ -16,12 +16,11 @@ impl WorkspaceApp {
         if !self.node_allows_port_forwarding(&node_id) {
             return;
         }
-        let node_title = self
+        let title = self
             .ssh_nodes
             .get(&node_id)
             .map(|node| node.title.clone())
             .unwrap_or_else(|| node_id.0.clone());
-        let title = format!("{} · {}", self.i18n.t("forwards.table.title"), node_title);
         let tab_id = if let Some(tab_id) = self.forwarding.read(cx).tab_for_node(&node_id) {
             tab_id
         } else {
