@@ -107,7 +107,7 @@ impl DirectXAtlas {
         let pending = std::mem::take(&mut queries.pending);
         let submitted = std::mem::take(&mut queries.submitted);
         for (_, receipt) in pending.into_iter().chain(submitted) {
-            receipt.complete();
+            receipt.fail();
         }
         let mut lock = self.state.lock();
         lock.clear(|textures| {
@@ -232,7 +232,10 @@ fn poll_queries(
                 D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32,
             )
         };
-        if done != 0 || result.is_err() {
+        if result.is_err() {
+            receipt.fail();
+            false
+        } else if done != 0 {
             receipt.complete();
             false
         } else {

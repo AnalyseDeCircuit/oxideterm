@@ -52,10 +52,13 @@ pub struct WgpuAtlas {
     glyphs_invalidated: AtlasInvalidationFlag,
 }
 
-#[cfg(not(target_family = "wasm"))]
 impl Drop for WgpuAtlas {
     fn drop(&mut self) {
-        self.state.lock().backend.reclaim_poll.lock().stopped = true;
+        self.fail_pending_submissions();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.state.lock().backend.reclaim_poll.lock().stopped = true;
+        }
     }
 }
 
@@ -235,6 +238,12 @@ impl WgpuAtlas {
         }
     }
 
+    fn fail_pending_submissions(&self) {
+        for receipt in self.take_gpu_submissions() {
+            receipt.fail();
+        }
+    }
+
     pub(crate) fn take_gpu_submissions(&self) -> Vec<gpui::GpuSubmission> {
         std::mem::take(&mut *self.submissions.lock())
     }
@@ -256,6 +265,7 @@ impl WgpuAtlas {
     /// Clears all cached textures and tiles, forcing them to be recreated.
     /// Use this for incremental recovery when the device is still valid.
     pub fn clear(&self) {
+        self.fail_pending_submissions();
         self.state.lock().clear(|textures| {
             textures.dropped_textures |= textures.storage.has_live_textures();
             textures.storage = WgpuAtlasStorage::default();
@@ -267,6 +277,7 @@ impl WgpuAtlas {
     /// Handles device lost by clearing all textures and cached tiles.
     /// The atlas will lazily recreate textures as needed on subsequent frames.
     pub fn handle_device_lost(&self, context: &WgpuContext) {
+        self.fail_pending_submissions();
         self.state.lock().clear(|textures| {
             textures.device = context.device.clone();
             textures.queue = context.queue.clone();

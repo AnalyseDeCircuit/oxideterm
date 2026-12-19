@@ -52,6 +52,7 @@ struct PreparedLinePaintKey {
     layout_identity: usize,
     renderer_resource_identity: usize,
     renderer_resource_generation: u64,
+    glyph_tile_generation: u64,
     scale_factor_bits: u32,
     line_height_bits: u32,
     origin_phase_x_bits: u32,
@@ -65,6 +66,7 @@ impl PreparedLinePaintKey {
         self.layout_identity == other.layout_identity
             && self.renderer_resource_identity == other.renderer_resource_identity
             && self.renderer_resource_generation == other.renderer_resource_generation
+            && self.glyph_tile_generation == other.glyph_tile_generation
             && self.scale_factor_bits == other.scale_factor_bits
             && self.line_height_bits == other.line_height_bits
             && self.origin_phase_x_bits == other.origin_phase_x_bits
@@ -861,6 +863,7 @@ impl LineLayout {
             layout_identity,
             renderer_resource_identity: window.renderer_resource_identity(),
             renderer_resource_generation: window.renderer_resource_generation(),
+            glyph_tile_generation: window.glyph_tile_generation(),
             scale_factor_bits: scale_factor.to_bits(),
             line_height_bits: line_height.0.to_bits(),
             origin_phase_x_bits: device_pixel_phase(device_origin.x.0).to_bits(),

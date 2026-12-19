@@ -2754,7 +2754,7 @@ impl WgpuRendererCore {
         if index.is_none() && self.adapter_info.backend != wgpu::Backend::BrowserWebGpu {
             // No completion callback will fire if the queue rejected this frame.
             for submission in submissions {
-                submission.complete();
+                submission.fail();
             }
             anyhow::bail!("GPU frame submission did not start");
         }
@@ -2776,7 +2776,7 @@ impl WgpuRendererCore {
                 while progress.iter().any(|submission| !submission.is_complete()) {
                     if device.poll(wgpu::PollType::Poll).is_err() {
                         for submission in &progress {
-                            submission.complete();
+                            submission.fail();
                         }
                         break;
                     }

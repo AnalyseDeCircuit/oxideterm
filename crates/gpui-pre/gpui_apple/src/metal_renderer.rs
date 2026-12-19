@@ -40,7 +40,6 @@ use objc2_core_video::{
     kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, kCVReturnSuccess,
 };
 use objc2_foundation::{NSRange, NSString};
-#[cfg(any(test, feature = "bench-support"))]
 use objc2_metal::MTLCommandBufferStatus;
 #[cfg(target_os = "macos")]
 use objc2_metal::MTLCopyAllDevices;
@@ -843,14 +842,22 @@ impl MetalRenderer {
         let atlas_frame = self.sprite_atlas.begin_frame();
         let frame_resources = Cell::new(Some((writer.finish(), surface_textures, atlas_frame)));
         let block = RcBlock::new(
-            move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            move |buffer: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                 if let Some((instance_buffer, _surface_textures, atlas_frame)) =
                     frame_resources.take()
                 {
                     drop(atlas_frame);
                     instance_buffer_pool.lock().release(instance_buffer);
-                    for submission in &submissions {
-                        submission.complete();
+                    if !submissions.is_empty() {
+                        // SAFETY: Metal keeps the command buffer alive throughout its callback.
+                        let status = unsafe { buffer.as_ref() }.status();
+                        for submission in &submissions {
+                            if status == MTLCommandBufferStatus::Completed {
+                                submission.complete();
+                            } else {
+                                submission.fail();
+                            }
+                        }
                     }
                 }
             },

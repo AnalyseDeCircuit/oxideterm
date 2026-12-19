@@ -1540,17 +1540,22 @@ struct CachedGlyph {
 /// atlas was cleared or glyph tiles were removed.
 struct WindowGlyphCache {
     entries: FxHashMap<RenderGlyphParams, CachedGlyph>,
+    tile_generation: u64,
 }
 
 impl WindowGlyphCache {
     fn new() -> Self {
         Self {
             entries: FxHashMap::default(),
+            tile_generation: 0,
         }
     }
 
     fn clear(&mut self) {
         self.entries.clear();
+        // Prepared lines can outlive a round trip to another display scale.
+        // Only atlas invalidation, not capacity eviction, invalidates their tile IDs.
+        self.tile_generation = self.tile_generation.wrapping_add(1);
     }
 
     fn resolve_glyph(
@@ -7009,6 +7014,10 @@ impl Window {
         };
         self.sprite_atlas.remove(&key.into());
         Ok(())
+    }
+
+    pub(crate) fn glyph_tile_generation(&self) -> u64 {
+        self.glyph_cache.tile_generation
     }
 
     /// Returns the generation of renderer resources backing dynamic textures.

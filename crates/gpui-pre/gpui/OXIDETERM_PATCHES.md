@@ -95,12 +95,18 @@ interrupting another interaction in the same window.
   implement the upstream invalidation flag alongside local texture updates,
   generation tracking and submission receipts. The window font cache observes
   the same font generation as the editor and terminal after late registration.
+  Invalidate prepared line tiles (including recolor hits) on glyph eviction,
+  even after returning to the original DPI. Retain shaped layouts and do not
+  invalidate video textures or unrelated images on scale changes.
   The upstream thread-scoped frame collector replaces the local duplicate filter.
 - WGPU 31.0.1: the renderer and Linux DMA-BUF importer must use identical
   Device, Queue and TextureView types. On native and WebGL, a missing submission
   index means the queue rejected the frame; retire pending receipts and fail.
   Browser WebGPU never returns an index. Both ordinary and retained frames
   must still present and keep receipts until the completion promise resolves.
+  Rejection, abandoned uploads and failed native completion checks terminate
+  pending receipts without a timing sample. The background player retains
+  its visible slot and retries the decoded frame with bounded backoff.
   Preserve retained path replay, device recovery, product-scoped rendering
   variables, blur, video and procedural braille pipelines.
 - Image loading: apply the upstream bounded file reader to rotated paths too;

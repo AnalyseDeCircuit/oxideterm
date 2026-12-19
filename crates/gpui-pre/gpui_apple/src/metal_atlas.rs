@@ -293,7 +293,7 @@ impl PlatformAtlas for MetalAtlas {
 impl Drop for MetalAtlas {
     fn drop(&mut self) {
         for submission in self.submissions.get_mut().drain(..) {
-            submission.complete();
+            submission.fail();
         }
     }
 }

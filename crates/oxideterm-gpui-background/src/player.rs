@@ -23,6 +23,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const MAX_RESOURCE_RETRIES: u8 = 3;
+
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct SourceKey {
     window: WindowId,
@@ -456,9 +458,11 @@ impl Player {
         cx: &mut Context<Self>,
     ) {
         if let Some((submission, frame)) = &self.presentation
-            && let Some(elapsed) = submission.elapsed()
+            && submission.is_complete()
         {
-            if self.active {
+            if self.active
+                && let Some(elapsed) = submission.elapsed()
+            {
                 let fps = self
                     .quality
                     .limits(self.source.limits, !self.source.gpu_processing)
@@ -564,8 +568,23 @@ impl Player {
                 Err(error) => self.use_cpu_frames(error),
             }
         }
-        if let Some(upload) = &self.uploading
-            && upload.submission.is_complete()
+        let completed = self
+            .uploading
+            .as_ref()
+            .filter(|upload| upload.submission.is_complete());
+        if completed.is_some_and(|upload| upload.submission.is_failed()) {
+            // Keep the visible slot. Retry the same decoded frame, not a later
+            // decoder result, and never flip to a rejected texture.
+            let upload = self.uploading.take().expect("failed upload");
+            self.completion = None;
+            if self.resource_retries < MAX_RESOURCE_RETRIES {
+                self.candidate = Some(upload.frame);
+                self.candidate_info = Some(upload.info);
+                self.retry_resource(cx);
+            } else {
+                self.fail(MediaError::Decode("GPU upload failed".into()), cx);
+            }
+        } else if let Some(upload) = completed
             && (self
                 .current
                 .as_ref()
@@ -600,14 +619,15 @@ impl Player {
         }
         if self.uploading.is_none()
             && self.error.is_none()
-            && self.candidate.as_ref().is_some_and(|frame| {
-                if frame.native.is_some() {
-                    return false;
-                }
-                let _ = frame;
-                true
-            })
-            && (restoring || self.active || self.current.is_none())
+            && self.resource_retry.is_none()
+            && let Some(candidate) = &self.candidate
+            && candidate.native.is_none()
+            && (restoring
+                || self.active
+                || self
+                    .current
+                    .as_ref()
+                    .is_none_or(|current| Arc::ptr_eq(candidate, current)))
         {
             // Prepare the back texture before its deadline; flip only when its timestamp is due.
             let candidate = self.candidate.take().expect("decoded frame");
@@ -708,7 +728,8 @@ impl Player {
             }
             let _ = player.update(cx, |player, cx| {
                 // Future frames already have a presentation timer; completion need not redraw them early.
-                if player.current.is_none()
+                if submission.is_failed()
+                    || player.current.is_none()
                     || player.uploading.as_ref().is_some_and(|upload| {
                         player.presentation_time(upload.frame.timestamp)
                             <= player.clock.position(Instant::now())
@@ -944,6 +965,21 @@ impl Player {
         }
     }
 
+    fn retry_resource(&mut self, cx: &mut Context<Self>) {
+        let delay = Duration::from_millis(100 << self.resource_retries);
+        self.resource_retries += 1;
+        self.resource_retry = Some(cx.spawn(async move |player, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = player.update(cx, |player, cx| {
+                player.resource_retry = None;
+                if matches!(player.error, Some(MediaError::ResourceExhausted)) {
+                    player.error = None;
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn fail(&mut self, error: MediaError, cx: &mut Context<Self>) {
         if self.error.is_some() {
             return;
@@ -951,20 +987,13 @@ impl Player {
         self.stream = None;
         self.timer = None;
         self.clock.set_running(false, Instant::now());
-        if matches!(error, MediaError::ResourceExhausted) && self.resource_retries < 3 {
+        if matches!(error, MediaError::ResourceExhausted)
+            && self.resource_retries < MAX_RESOURCE_RETRIES
+        {
             // Cancelled decoders and submitted frames release their budgets asynchronously.
             // Bound the wait so a source that cannot fit still reports its real failure.
-            let delay = Duration::from_millis(100 << self.resource_retries);
-            self.resource_retries += 1;
             self.error = Some(error);
-            self.resource_retry = Some(cx.spawn(async move |player, cx| {
-                cx.background_executor().timer(delay).await;
-                let _ = player.update(cx, |player, cx| {
-                    player.resource_retry = None;
-                    player.error = None;
-                    cx.notify();
-                });
-            }));
+            self.retry_resource(cx);
             return;
         }
         if let Some(handler) = &self.on_failure {
@@ -1174,37 +1203,48 @@ mod tests {
                 )
             });
         }
-        player.update(&mut *window, |player, _| {
-            player.source.limits.max_fps = Some(1);
-            player.active = false;
-            let submission = GpuSubmission::default();
-            submission.complete();
-            player.uploading = Some(Upload {
-                submission,
-                frame: player.current.as_ref().unwrap().clone(),
-                info: player.info.as_ref().unwrap().clone(),
-                slot: 1,
+        for (slot, rejected) in [(1, false), (0, true)] {
+            player.update(&mut *window, |player, _| {
+                player.source.limits.max_fps = Some(1);
+                player.active = false;
+                let submission = GpuSubmission::default();
+                if rejected {
+                    let lease = Arc::new(());
+                    submission.retain(lease.clone());
+                    submission.fail();
+                    submission.complete();
+                    assert_eq!(Arc::strong_count(&lease), 1);
+                    assert!(submission.is_complete() && submission.elapsed().is_none());
+                } else {
+                    submission.complete();
+                }
+                player.uploading = Some(Upload {
+                    submission,
+                    frame: player.current.as_ref().unwrap().clone(),
+                    info: player.info.as_ref().unwrap().clone(),
+                    slot,
+                });
             });
-        });
-        window.draw(point(px(0.0), px(0.0)), size(px(64.0), px(64.0)), |_, _| {
-            let player = player.clone();
-            canvas(
-                |_, _, _| (),
-                move |bounds, _, window, cx| {
-                    player.update(cx, |player, cx| {
-                        player.paint(bounds, (0.5, 0.5), BackgroundFit::Cover, 0.0, window, cx)
-                    });
-                },
-            )
-            .size_full()
-            .into_any_element()
-        });
-        window.update(|_, cx| {
-            assert_eq!(
-                player.read(cx).front,
-                1,
-                "a restored texture must be visible even while playback is paused"
-            );
-        });
+            window.draw(point(px(0.0), px(0.0)), size(px(64.0), px(64.0)), |_, _| {
+                let player = player.clone();
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        player.update(cx, |player, cx| {
+                            player.paint(bounds, (0.5, 0.5), BackgroundFit::Cover, 0.0, window, cx)
+                        });
+                    },
+                )
+                .size_full()
+                .into_any_element()
+            });
+            window.update(|_, cx| {
+                assert_eq!(
+                    player.read(cx).front,
+                    1,
+                    "only a successful restore may change the visible texture while paused"
+                );
+            });
+        }
     }
 }

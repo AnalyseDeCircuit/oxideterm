@@ -4,7 +4,7 @@ use std::{
     any::Any,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -14,33 +14,41 @@ use std::{
 pub struct GpuSubmission(Arc<SubmissionState>);
 
 struct SubmissionState {
-    complete: AtomicBool,
     retained: Mutex<Vec<Box<dyn Any + Send>>>,
     started: Instant,
     elapsed_nanos: AtomicU64,
 }
 
+// Publish the outcome and timing together so a reader never mistakes a
+// rejected submission for a successful zero-duration upload.
+const PENDING: u64 = u64::MAX;
+const FAILED: u64 = PENDING - 1;
+
 impl Default for GpuSubmission {
     fn default() -> Self {
         Self(Arc::new(SubmissionState {
-            complete: AtomicBool::new(false),
             retained: Mutex::new(Vec::new()),
             started: Instant::now(),
-            elapsed_nanos: AtomicU64::new(0),
+            elapsed_nanos: AtomicU64::new(PENDING),
         }))
     }
 }
 
 impl GpuSubmission {
-    /// May be checked without waiting for the GPU on the UI thread.
+    /// Whether waiting can stop, including after rejection or device loss.
     pub fn is_complete(&self) -> bool {
-        self.0.complete.load(Ordering::Acquire)
+        self.0.elapsed_nanos.load(Ordering::Acquire) != PENDING
+    }
+
+    /// Whether the submission ended without a usable result.
+    pub fn is_failed(&self) -> bool {
+        self.0.elapsed_nanos.load(Ordering::Acquire) == FAILED
     }
 
     /// Time until completion was observed, including queueing; not a hardware GPU timestamp.
     pub fn elapsed(&self) -> Option<Duration> {
-        self.is_complete()
-            .then(|| Duration::from_nanos(self.0.elapsed_nanos.load(Ordering::Relaxed)))
+        let nanos = self.0.elapsed_nanos.load(Ordering::Acquire);
+        (nanos < FAILED).then(|| Duration::from_nanos(nanos))
     }
 
     /// Keep admission leases or upload storage alive through device completion.
@@ -53,15 +61,26 @@ impl GpuSubmission {
 
     /// Called by platform renderers after the submitted work completes.
     pub fn complete(&self) {
+        self.finish(
+            self.0
+                .started
+                .elapsed()
+                .as_nanos()
+                .min((FAILED - 1) as u128) as u64,
+        );
+    }
+
+    /// Release the same leases as completion without publishing a timing sample.
+    pub fn fail(&self) {
+        self.finish(FAILED);
+    }
+
+    fn finish(&self, outcome: u64) {
         let mut retained = self.0.retained.lock();
         if self.is_complete() {
             return;
         }
-        self.0.elapsed_nanos.store(
-            self.0.started.elapsed().as_nanos().min(u64::MAX as u128) as u64,
-            Ordering::Relaxed,
-        );
-        self.0.complete.store(true, Ordering::Release);
+        self.0.elapsed_nanos.store(outcome, Ordering::Release);
         retained.clear();
     }
 }
