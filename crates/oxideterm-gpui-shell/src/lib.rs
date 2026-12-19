@@ -1,5 +1,6 @@
 //! Platform-independent workspace chrome. Hosts provide feature content and own
 //! window services; the shell owns frame layout, activity rails, tabs and split panes.
+pub mod activity;
 mod assets;
 pub mod chrome;
 mod frame;
@@ -9,6 +10,7 @@ pub mod overlays;
 pub mod palette;
 pub mod panes;
 mod rails;
+pub mod sessions;
 pub mod shortcuts;
 pub mod tabs;
 pub mod titlebar;

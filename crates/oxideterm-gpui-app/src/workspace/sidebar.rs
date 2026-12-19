@@ -3,14 +3,8 @@ use oxideterm_gpui_ui::IconButtonOptions;
 use oxideterm_gpui_ui::button::ButtonRadius;
 use oxideterm_gpui_ui::tree::{TreeGuideMetrics, tree_guide_child};
 
-// Active sessions are a high-frequency navigator, so keep its icon scale compact
-// while deriving row heights and typography from ThemeTokens.metrics.
-pub(super) const SESSION_TREE_ICON_SIZE: f32 = 14.0;
-const SESSION_TREE_CHILD_ICON_SIZE: f32 = 12.0;
-// Primary sidebar content needs a small inset below the header divider so the
-// first interactive surface does not visually merge with workspace chrome.
-pub(super) const PRIMARY_SIDEBAR_CONTENT_TOP_INSET: f32 = 4.0;
-pub(super) const SESSION_ROW_SELECTED_BG_ALPHA: u32 = 0x1a;
+use oxideterm_gpui_shell::activity::PRIMARY_SIDEBAR_CONTENT_TOP_INSET;
+use oxideterm_gpui_shell::sessions as session_view;
 pub(super) const ACTIVE_SESSION_SELECTION_MENU_WIDTH: f32 = 220.0;
 pub(super) const ACTIVE_SESSION_SELECTION_MENU_HEIGHT: f32 = 36.0;
 // Tauri EventLogPanel rows use `min-h-[24px]` with `px-3 py-1`; keep the
@@ -27,12 +21,6 @@ pub(super) use oxideterm_gpui_shell::{ContextSidebarPanel, SidebarSection};
 pub(in crate::workspace) struct SessionStatusStyle {
     icon: LucideIcon,
     dot_color: u32,
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::workspace) enum SessionActionVariant {
-    Primary,
-    Danger,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]

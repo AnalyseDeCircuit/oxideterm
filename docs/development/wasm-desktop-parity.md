@@ -56,6 +56,10 @@ Use the desktop welcome page before extraction (`ef3241c6c`) as the baseline. Ma
 
 ## 2. Tabs, splits, panels, and keyboard
 
+The [activity rails](../../crates/oxideterm-gpui-shell/src/activity.rs) share navigation layout. The [tool column and overflow menu](../../crates/oxideterm-gpui-host-tools/src/rail/view.rs) use the available height. Check that More Tools still reaches the last items in short windows. Desktop reserves space for the optional lock button and retains plugin entries and the background terminal popover.
+
+The [session panel](../../crates/oxideterm-gpui-shell/src/sessions.rs) and [session tree](../../crates/oxideterm-gpui-shell/src/sessions/tree.rs) use desktop row heights, selection colors, guides, and action groups. At default text sizes, nodes are 28 px tall and child rows are 24 px tall. Selection uses the accent color with alpha `0x1a`. Check that an empty search result preserves the footer total, and closing one terminal keeps its sibling usable. Desktop retains virtualization, multi-selection, and drag ordering.
+
 Compare [shared tab events](../../crates/oxideterm-gpui-shell/src/tabs/strip.rs), the [shared tab menu](../../crates/oxideterm-gpui-shell/src/tabs/menu.rs), [shared pane events](../../crates/oxideterm-gpui-shell/src/panes.rs), [desktop navigation](../../crates/oxideterm-gpui-app/src/workspace/tabs/navigation.rs), [Web tab_request, pane_request, and key](../../crates/oxideterm-gpui-web/src/host.rs), and [both sidebars](../../crates/oxideterm-gpui-web/src/host/sidebar.rs).
 
 | ID | Difference | Handling |

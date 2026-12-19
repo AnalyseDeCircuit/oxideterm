@@ -196,97 +196,50 @@ impl WorkspaceApp {
         let panel_section = self.effective_sidebar_panel_section();
         let transition_gen = self.rails.section_transition(panel_section);
         let sidebar_content = self.render_sidebar_content(window, cx);
-        let body_content = {
-            let body = div()
-                .flex_1()
-                .min_h_0()
-                .w_full()
-                .flex()
-                .flex_col()
-                .child(sidebar_content);
-            if let Some(transition_gen) = transition_gen {
-                oxideterm_gpui_ui::motion::slide_fade_in_x(
+        let header = self.render_sidebar_header(cx);
+        let search = match panel_section {
+            SidebarSection::Sessions
+                if self
+                    .disclosure_motions
+                    .retained("session-search", self.session_search_open) =>
+            {
+                Some(session_view::search(
                     &self.tokens,
-                    ("sidebar-section-body", transition_gen as usize),
-                    body,
-                    -10.0,
-                    oxideterm_gpui_ui::motion::MotionDuration::Micro,
-                )
-            } else {
-                body.into_any_element()
+                    &self.disclosure_motions,
+                    "session-search",
+                    self.render_session_search_input(cx),
+                ))
             }
+            SidebarSection::Connections
+                if self.disclosure_motions.retained(
+                    "session-manager-search",
+                    self.connections
+                        .session_manager
+                        .read(cx)
+                        .sidebar_search_open,
+                ) =>
+            {
+                Some(session_view::search(
+                    &self.tokens,
+                    &self.disclosure_motions,
+                    "session-manager-search",
+                    self.render_session_manager_search_input(cx),
+                ))
+            }
+            _ => None,
         };
-        let sidebar = div()
-            .w_full()
-            .h_full()
-            .flex()
-            .flex_col()
-            .when_some(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0),
-                |sidebar, radius| sidebar.backdrop_blur(radius),
-            )
-            // The overlaid resize hotzone owns the seam without reserving an
-            // untinted layout border between the sidebar and main content.
-            .child(self.render_sidebar_header(cx))
-            .when(
-                panel_section == SidebarSection::Sessions
-                    && self
-                        .disclosure_motions
-                        .retained("session-search", self.session_search_open),
-                |panel| {
-                    panel.child(
-                        self.disclosure_motions.render(
-                            "session-search",
-                            &self.tokens,
-                            div()
-                                .flex_none()
-                                .overflow_hidden()
-                                .child(self.render_session_search_input(cx)),
-                            Some(36.0),
-                        ),
-                    )
-                },
-            )
-            .when(
-                panel_section == SidebarSection::Connections
-                    && self.disclosure_motions.retained(
-                        "session-manager-search",
-                        self.connections
-                            .session_manager
-                            .read(cx)
-                            .sidebar_search_open,
-                    ),
-                |panel| {
-                    panel.child(
-                        self.disclosure_motions.render(
-                            "session-manager-search",
-                            &self.tokens,
-                            div()
-                                .flex_none()
-                                .overflow_hidden()
-                                .child(self.render_session_manager_search_input(cx)),
-                            Some(36.0),
-                        ),
-                    )
-                },
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    // Match the activity bar and context sidebar base surface
-                    // so the full-height navigation body does not read as a card.
-                    .bg(self.workspace_sidebar_background(theme.shell_bg()))
-                    .child(body_content),
-            )
-            .when(panel_section == SidebarSection::Sessions, |sidebar| {
-                sidebar.child(self.render_active_sessions_footer(cx))
-            })
-            .into_any_element();
+        let footer = (panel_section == SidebarSection::Sessions)
+            .then(|| self.render_active_sessions_footer(cx));
+        let sidebar = session_view::panel(
+            &self.tokens,
+            transition_gen,
+            self.workspace_sidebar_background(theme.shell_bg()),
+            oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0),
+            header,
+            search,
+            sidebar_content,
+            footer,
+        );
         if self.window_background_preferences().is_some()
             || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
         {
@@ -329,112 +282,128 @@ impl WorkspaceApp {
         };
         let title = plugin_panel_title.unwrap_or_else(|| self.i18n.t(title_key));
         let transition_gen = self.rails.section_transition(panel_section);
-        let title_inner = div()
-            .flex()
-            .items_center()
-            .truncate()
-            .text_size(px(self.tokens.metrics.sidebar_title_font_size))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(rgb(theme.text_secondary))
-            // A title inside the native drag region must never start
-            // read-only text selection or retain pointer ownership.
-            .child(self.render_display_text_with_role(
-                SelectableTextRole::NonSelectable,
-                "sidebar-header-title",
-                title_key,
-                title,
-                theme.text_muted,
-                cx,
-            ));
-        let title_element = if let Some(transition_gen) = transition_gen {
-            oxideterm_gpui_ui::motion::fade_in(
-                &self.tokens,
-                ("sidebar-header-title", transition_gen as usize),
-                title_inner,
-                oxideterm_gpui_ui::motion::MotionDuration::Micro,
-            )
-        } else {
-            title_inner.into_any_element()
-        };
-        let mut header = self
-            .sidebar_placement_menu_target(cx)
-            // Align sidebar titles with the neighboring workspace tab bar.
-            .h(px(self.tokens.metrics.tabbar_height))
-            .flex_none()
-            .flex()
-            .flex_row()
-            .items_center()
-            // Use the same image-background opacity as the adjacent tab bar
-            // without stacking it over the sidebar body's translucent tint.
-            .bg(self.workspace_chrome_background(theme.shell_bg()))
-            .border_b_1()
-            .border_color(self.workspace_chrome_divider())
-            .px(px(10.0))
-            .gap(px(4.0))
-            .child(self.render_window_drag_content_region(
-                "sidebar-header-title-drag-region",
-                title_element,
-                cx,
-            ))
-            .when(
-                matches!(
-                    panel_section,
-                    SidebarSection::Sessions | SidebarSection::Connections
-                ),
-                |header| {
-                    header.on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(
-                            move |this, event: &MouseDownEvent, _, cx| match panel_section {
-                                SidebarSection::Sessions => {
-                                    this.open_active_session_context_menu(event.position, cx);
-                                }
-                                SidebarSection::Connections => {
-                                    this.connections.session_manager.update(cx, |manager, cx| {
-                                        manager.open_root_context_menu(
-                                            f32::from(event.position.x),
-                                            f32::from(event.position.y),
+        // Native title text must not start a selection inside the window drag region.
+        let title = self.render_display_text_with_role(
+            SelectableTextRole::NonSelectable,
+            "sidebar-header-title",
+            title_key,
+            title,
+            theme.text_muted,
+            cx,
+        );
+        let title_element = session_view::header_title(&self.tokens, transition_gen, title);
+        let title_region = self.render_window_drag_content_region(
+            "sidebar-header-title-drag-region",
+            title_element,
+            cx,
+        );
+        let mut header = session_view::header(
+            &self.tokens,
+            self.sidebar_placement_menu_target(cx),
+            title_region,
+            self.workspace_chrome_background(theme.shell_bg()),
+            self.workspace_chrome_divider(),
+        )
+        .when(
+            matches!(
+                panel_section,
+                SidebarSection::Sessions | SidebarSection::Connections
+            ),
+            |header| {
+                header.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(
+                        move |this, event: &MouseDownEvent, _, cx| match panel_section {
+                            SidebarSection::Sessions => {
+                                this.open_active_session_context_menu(event.position, cx);
+                            }
+                            SidebarSection::Connections => {
+                                this.connections.session_manager.update(cx, |manager, cx| {
+                                    manager.open_root_context_menu(
+                                        f32::from(event.position.x),
+                                        f32::from(event.position.y),
+                                        cx,
+                                    );
+                                });
+                                cx.stop_propagation();
+                            }
+                            _ => {}
+                        },
+                    ),
+                )
+            },
+        );
+        if panel_section == SidebarSection::Sessions {
+            use session_view::HeaderAction::*;
+            let workspace = cx.entity();
+            header = header.child(
+                session_view::HeaderActions {
+                    search_open: self.session_search_open,
+                    sort_open: self.session_sort_menu_open,
+                    host_view: self.active_session_sidebar_view_mode
+                        == ActiveSessionSidebarViewMode::Host,
+                    can_create: true,
+                }
+                .render(
+                    &self.tokens,
+                    transition_gen,
+                    |button| {
+                        let action = button.action;
+                        self.workspace_tooltip_icon_button(
+                            button.icon,
+                            button.size,
+                            button.color,
+                            button.options,
+                            self.i18n.t(button.label_key),
+                            match action {
+                                Search => "session-search",
+                                Sort => "session-sort",
+                                View | New => "sidebar-action",
+                            },
+                            false,
+                            cx.listener(move |this, _, window, cx| {
+                                match action {
+                                    Search => {
+                                        this.prepare_modal_interaction_boundary(cx);
+                                        this.session_search_open = !this.session_search_open;
+                                        this.begin_disclosure_motion(
+                                            "session-search".into(),
+                                            this.session_search_open,
                                             cx,
                                         );
-                                    });
-                                    cx.stop_propagation();
+                                        this.clear_ime_selection();
+                                        if this.session_search_open {
+                                            this.selected_ime_target =
+                                                Some(ime::WorkspaceImeTarget::ActiveSessionSearch);
+                                            window.focus(&this.focus_handle, cx);
+                                            this.show_active_input_caret(cx);
+                                        } else {
+                                            this.session_search_query.clear();
+                                        }
+                                        cx.notify();
+                                    }
+                                    Sort => {
+                                        let open = !this.session_sort_menu_open;
+                                        this.prepare_modal_interaction_boundary(cx);
+                                        this.session_sort_menu_open = open;
+                                        window.focus(&this.focus_handle, cx);
+                                        cx.notify();
+                                    }
+                                    View => this.toggle_active_session_sidebar_view(cx),
+                                    New => this.open_new_connection_form(window, cx),
                                 }
-                                _ => {}
-                            },
-                        ),
-                    )
-                },
+                                cx.stop_propagation();
+                            }),
+                            cx.entity(),
+                        )
+                    },
+                    move |anchor, window, cx| {
+                        window.defer(cx, move |_, cx| {
+                            workspace.update(cx, |this, cx| this.update_select_anchor(anchor, cx));
+                        })
+                    },
+                ),
             );
-        if panel_section == SidebarSection::Sessions {
-            let view_icon = match self.active_session_sidebar_view_mode {
-                ActiveSessionSidebarViewMode::Tree => LucideIcon::Folder,
-                ActiveSessionSidebarViewMode::Host => LucideIcon::Server,
-            };
-            let actions = div()
-                .flex()
-                .items_center()
-                .child(self.render_session_search_button(cx))
-                .child(self.render_session_sort_button(cx))
-                .child(self.render_sidebar_action(
-                    view_icon,
-                    SidebarActionKind::ToggleSessionView,
-                    cx,
-                ))
-                .child(self.render_sidebar_action(
-                    LucideIcon::Plus,
-                    SidebarActionKind::NewConnection,
-                    cx,
-                ));
-            header = header.child(if let Some(transition_gen) = transition_gen {
-                oxideterm_gpui_ui::motion::fade_in(
-                    &self.tokens,
-                    ("sidebar-header-actions", transition_gen as usize),
-                    actions,
-                    oxideterm_gpui_ui::motion::MotionDuration::Micro,
-                )
-            } else {
-                actions.into_any_element()
-            });
         }
         if panel_section == SidebarSection::Connections {
             let workspace = cx.entity();
@@ -500,10 +469,6 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let label = match action {
-            SidebarActionKind::ToggleSessionView => match self.active_session_sidebar_view_mode {
-                ActiveSessionSidebarViewMode::Tree => self.i18n.t("sidebar.tooltips.switch_host"),
-                ActiveSessionSidebarViewMode::Host => self.i18n.t("sidebar.tooltips.switch_tree"),
-            },
             SidebarActionKind::NewConnection => self.i18n.t("sidebar.tooltips.new_connection"),
             SidebarActionKind::OpenSessionManagerTab => self.i18n.t("sidebar.tooltips.open_in_tab"),
             SidebarActionKind::ToggleSessionSort => self.i18n.t("sidebar.tooltips.sort"),
@@ -521,8 +486,6 @@ impl WorkspaceApp {
             }
         };
 
-        let host_view_active = action == SidebarActionKind::ToggleSessionView
-            && self.active_session_sidebar_view_mode == ActiveSessionSidebarViewMode::Host;
         let sort_active = action == SidebarActionKind::ToggleSessionSort
             && self.connections.session_manager.read(cx).sidebar_sort_open;
         let multi_select_active = action == SidebarActionKind::ToggleSessionMultiSelect
@@ -531,7 +494,7 @@ impl WorkspaceApp {
                 .session_manager
                 .read(cx)
                 .is_multi_select_active();
-        let active = host_view_active || sort_active || multi_select_active;
+        let active = sort_active || multi_select_active;
         let icon_color = if active {
             rgb(theme.text)
         } else {
@@ -558,9 +521,6 @@ impl WorkspaceApp {
                 false,
                 cx.listener(move |this, _event, window, cx| {
                     match action {
-                        SidebarActionKind::ToggleSessionView => {
-                            this.toggle_active_session_sidebar_view(cx)
-                        }
                         SidebarActionKind::NewConnection => {
                             this.open_new_connection_form(window, cx)
                         }
@@ -715,95 +675,33 @@ impl WorkspaceApp {
         div().flex_1().w_full().into_any_element()
     }
 
-    pub(in crate::workspace) fn render_sidebar_empty_state(
-        &self,
-        icon: LucideIcon,
-        title_id: &'static str,
-        title: String,
-        subtitle: Option<(&'static str, String)>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        div()
-            .flex_1()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .px(px(self.tokens.metrics.empty_sidebar_padding_x))
-            .text_color(rgb(theme.text_muted))
-            .child(
-                div()
-                    .w_full()
-                    .h(px(self.tokens.metrics.empty_sidebar_height))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .child(div().mb_3().child(Self::render_lucide_icon(
-                        icon,
-                        self.tokens.metrics.empty_sidebar_icon_size,
-                        rgba((theme.text_muted << 8) | 0x4d),
-                    )))
-                    .child(
-                        div()
-                            .w_full()
-                            .text_center()
-                            .text_size(px(self.tokens.metrics.empty_sidebar_title_font_size))
-                            .text_color(rgb(theme.text_muted))
-                            // Empty-state guidance is interface chrome, not
-                            // user data that should start a text selection.
-                            .child(self.render_display_text_with_role(
-                                SelectableTextRole::NonSelectable,
-                                title_id,
-                                (),
-                                title,
-                                theme.text_muted,
-                                cx,
-                            )),
-                    )
-                    .when_some(subtitle, |empty, (subtitle_id, subtitle)| {
-                        empty.child(
-                            div()
-                                .mt_1()
-                                .w_full()
-                                .text_center()
-                                .text_size(px(self.tokens.metrics.empty_sidebar_subtitle_font_size))
-                                .text_color(rgb(theme.text_muted))
-                                .child(self.render_display_text_with_role(
-                                    SelectableTextRole::NonSelectable,
-                                    subtitle_id,
-                                    (),
-                                    subtitle,
-                                    theme.text_muted,
-                                    cx,
-                                )),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
     pub(in crate::workspace) fn render_empty_sessions_sidebar_content(
         &self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.render_sidebar_empty_state(
-            LucideIcon::Server,
+        let color = self.tokens.ui.text_muted;
+        let title = self.render_display_text_with_role(
+            SelectableTextRole::NonSelectable,
             "sessions-sidebar-empty-title",
+            (),
             self.i18n.t("sessions.tree.no_sessions"),
-            Some((
-                "sessions-sidebar-empty-subtitle",
-                self.i18n.t("sessions.tree.click_to_add"),
-            )),
+            color,
             cx,
-        )
+        );
+        let subtitle = self.render_display_text_with_role(
+            SelectableTextRole::NonSelectable,
+            "sessions-sidebar-empty-subtitle",
+            (),
+            self.i18n.t("sessions.tree.click_to_add"),
+            color,
+            cx,
+        );
+        session_view::empty(&self.tokens, title, Some(subtitle))
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::workspace) enum SidebarActionKind {
-    ToggleSessionView,
     NewConnection,
     OpenSessionManagerTab,
     ToggleSessionSort,

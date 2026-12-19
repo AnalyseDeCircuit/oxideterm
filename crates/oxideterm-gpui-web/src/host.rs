@@ -165,6 +165,7 @@ pub struct Workspace {
     session_host_view: bool,
     session_sort_order: oxideterm_settings::SessionSortOrder,
     session_sort_menu_open: bool,
+    session_sort_anchor: Option<Point<Pixels>>,
     session_search_open: bool,
     fields: Fields,
     connections_sort_field: oxideterm_gpui_connections::session_manager::SessionSortField,
@@ -453,6 +454,7 @@ impl Workspace {
             session_host_view: false,
             session_sort_order: oxideterm_settings::SessionSortOrder::Default,
             session_sort_menu_open: false,
+            session_sort_anchor: None,
             session_search_open: false,
             fields,
             connections_sort_field:

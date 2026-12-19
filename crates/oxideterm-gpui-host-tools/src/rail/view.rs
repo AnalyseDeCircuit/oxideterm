@@ -1,0 +1,178 @@
+//! Both hosts reserve space for the assistant and the same overflow menu.
+//! Native window controls and tool activation remain with the host.
+use super::{
+    ContextSidebarTool, MONITORING_TOOL_COUNT, TOOLS, separator_height, tool_stack_height,
+    visible_tool_count,
+};
+use gpui::{prelude::*, *};
+use oxideterm_gpui_ui::{
+    modal::popover_backdrop,
+    motion::popover_zoom_enter,
+    select::{
+        select_option_action, select_option_highlighted, select_overlay_popup_with_max_height,
+        select_separator,
+    },
+};
+use oxideterm_i18n::I18n;
+use oxideterm_theme::ThemeTokens;
+
+pub struct ToolRail<'a> {
+    pub tokens: &'a ThemeTokens,
+    pub header_height: f32,
+    pub inset: f32,
+    pub lock_visible: bool,
+}
+
+impl ToolRail<'_> {
+    pub fn visible_count(&self, window: &Window) -> usize {
+        let m = self.tokens.metrics;
+        let row = m.activity_icon_size + m.activity_icon_gap;
+        let lock = if self.lock_visible {
+            row + self.tokens.spacing.two * 2.0
+        } else {
+            0.0
+        };
+        visible_tool_count(
+            f32::from(window.viewport_size().height) - self.header_height - self.inset - lock,
+            row,
+            separator_height(m),
+        )
+    }
+
+    pub fn column(
+        &self,
+        window: &Window,
+        assistant: AnyElement,
+        available: bool,
+        separator: impl Fn() -> Div,
+        mut button: impl FnMut(Option<ContextSidebarTool>) -> AnyElement,
+    ) -> AnyElement {
+        let mut column = div()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .pt(px(self.inset))
+            .child(assistant);
+        if available {
+            let slot = |button: AnyElement| {
+                div()
+                    .flex_none()
+                    .mb(px(self.tokens.metrics.activity_icon_gap))
+                    .child(button)
+            };
+            let count = self.visible_count(window);
+            column = column.child(separator());
+            for (index, tool) in TOOLS.iter().take(count).enumerate() {
+                if index == MONITORING_TOOL_COUNT {
+                    column = column.child(separator());
+                }
+                column = column.child(slot(button(Some(*tool))));
+            }
+            if count < TOOLS.len() {
+                column = column.child(slot(button(None)));
+            }
+        }
+        column.into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn menu<H: 'static>(
+        &self,
+        window: &Window,
+        i18n: &I18n,
+        highlighted: ContextSidebarTool,
+        scroll: &ScrollHandle,
+        swapped: bool,
+        motion_id: impl Into<ElementId>,
+        active: impl Fn(ContextSidebarTool) -> bool,
+        select: impl Fn(&mut H, Option<ContextSidebarTool>, &mut Window, &mut Context<H>)
+        + Copy
+        + 'static,
+        cx: &Context<H>,
+    ) -> Option<AnyElement> {
+        let count = self.visible_count(window);
+        let overflow = &TOOLS[count..];
+        let highlighted = if overflow.contains(&highlighted) {
+            highlighted
+        } else {
+            *overflow.first()?
+        };
+        let max_height = (f32::from(window.viewport_size().height) - 24.)
+            .min(self.tokens.metrics.ui_select_max_height);
+        let mut popup = select_overlay_popup_with_max_height(self.tokens, 220., max_height)
+            .id("context-tools-menu")
+            .track_scroll(scroll);
+        for (index, &tool) in overflow.iter().enumerate() {
+            let option = select_option_action(
+                select_option_highlighted(
+                    self.tokens,
+                    i18n.t(tool.label_key()),
+                    active(tool),
+                    highlighted == tool,
+                ),
+                false,
+                false,
+                cx.listener(move |host, _, window, cx| {
+                    select(host, Some(tool), window, cx);
+                    cx.stop_propagation();
+                }),
+            );
+            popup = popup.child(
+                div()
+                    .when(index > 0 && count + index == MONITORING_TOOL_COUNT, |row| {
+                        row.child(select_separator(self.tokens))
+                    })
+                    .child(option),
+            );
+        }
+        let metrics = self.tokens.metrics;
+        let top = self.header_height
+            + self.inset
+            + tool_stack_height(
+                count,
+                metrics.activity_icon_size + metrics.activity_icon_gap,
+                separator_height(metrics),
+            );
+        let dismiss =
+            move |host: &mut H, _: &MouseDownEvent, w: &mut Window, cx: &mut Context<H>| {
+                select(host, None, w, cx);
+                cx.stop_propagation();
+                cx.notify();
+            };
+        let edge = px(metrics.activity_bar_width + 4.0);
+        Some(
+            popover_backdrop()
+                .on_mouse_down(MouseButton::Left, cx.listener(dismiss))
+                .on_mouse_down(MouseButton::Right, cx.listener(dismiss))
+                .child(deferred(
+                    anchored()
+                        .anchor(if swapped {
+                            Corner::TopLeft
+                        } else {
+                            Corner::TopRight
+                        })
+                        .position(point(
+                            if swapped {
+                                edge
+                            } else {
+                                window.viewport_size().width - edge
+                            },
+                            px(top),
+                        ))
+                        .position_mode(AnchoredPositionMode::Window)
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(popover_zoom_enter(
+                            self.tokens,
+                            motion_id,
+                            div().child(popup),
+                            -6.0,
+                            point(0.5, 0.0),
+                        )),
+                ))
+                .into_any_element(),
+        )
+    }
+}

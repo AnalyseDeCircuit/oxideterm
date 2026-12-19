@@ -1,5 +1,6 @@
 use super::ContextSidebarTool;
 use oxideterm_theme::UiMetrics;
+pub mod view;
 
 pub const TOOLS: [ContextSidebarTool; 12] = [
     ContextSidebarTool::Monitor,

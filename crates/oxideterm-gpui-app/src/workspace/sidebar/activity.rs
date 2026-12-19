@@ -1,5 +1,6 @@
 use super::*;
 use gpui::StatefulInteractiveElement;
+use oxideterm_gpui_shell::activity;
 use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
@@ -12,30 +13,10 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let mut primary_items = div()
-            .id("activity-primary-items")
-            .min_h_0()
-            .flex_1()
-            .w_full()
-            .pt(px(PRIMARY_SIDEBAR_CONTENT_TOP_INSET))
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .items_center();
-        for (index, (section, icon)) in SidebarSection::PRIMARY_ITEMS.into_iter().enumerate() {
-            if index == 3 {
-                primary_items = primary_items.child(
-                    div()
-                        .flex_none()
-                        .w(px(self.tokens.metrics.divider_width))
-                        .h(px(self.tokens.metrics.divider_height))
-                        .mt(px(2.0))
-                        .mb(px(self.tokens.metrics.activity_icon_gap + 2.0))
-                        .bg(self.workspace_chrome_divider()),
-                );
-            }
-            primary_items = primary_items.child(self.render_activity_icon(section, icon, cx));
-        }
+        let divider = self.workspace_chrome_divider();
+        let mut primary_items = activity::primary(&self.tokens, divider, true, |section, icon| {
+            Some(self.render_activity_icon(section, icon, cx))
+        });
         let plugin_activity_items = self
             .plugin_entity
             .read(cx)
@@ -56,15 +37,7 @@ impl WorkspaceApp {
                 .iter()
                 .any(|item| item.position == "top")
         {
-            primary_items = primary_items.child(
-                div()
-                    .flex_none()
-                    .w(px(self.tokens.metrics.divider_width))
-                    .h(px(self.tokens.metrics.divider_height))
-                    .mt(px(2.0))
-                    .mb(px(self.tokens.metrics.activity_icon_gap + 2.0))
-                    .bg(self.workspace_chrome_divider()),
-            );
+            primary_items = primary_items.child(activity::separator(&self.tokens, divider));
         }
         for panel in plugin_sidebar_panels
             .iter()
@@ -82,19 +55,7 @@ impl WorkspaceApp {
             primary_items = primary_items.child(self.render_plugin_activity_action_icon(item, cx));
         }
 
-        let mut bottom = div()
-            .relative()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(
-                div()
-                    .w(px(self.tokens.metrics.divider_width))
-                    .h(px(self.tokens.metrics.divider_height))
-                    .mb(px(self.tokens.metrics.activity_icon_gap + 2.0))
-                    .bg(self.workspace_chrome_divider()),
-            );
+        let mut bottom = activity::footer(&self.tokens, divider);
         for panel in plugin_sidebar_panels
             .into_iter()
             .filter(|panel| panel.position == "bottom")
@@ -107,28 +68,14 @@ impl WorkspaceApp {
         {
             bottom = bottom.child(self.render_plugin_activity_action_icon(item, cx));
         }
-        bottom = bottom.children(
-            SidebarSection::FOOTER_ITEMS
-                .into_iter()
-                .map(|(section, icon)| self.render_activity_icon(section, icon, cx)),
+        let popover = self.render_detached_local_terminals_popover(cx);
+        let body = activity::left_body(
+            primary_items,
+            bottom,
+            self.workspace_sidebar_background(theme.shell_bg()),
+            |section, icon| Some(self.render_activity_icon(section, icon, cx)),
+            popover,
         );
-        if let Some(popover) = self.render_detached_local_terminals_popover(cx) {
-            bottom = bottom.child(popover);
-        }
-
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .pb_2()
-            .flex()
-            .flex_col()
-            .items_center()
-            // The content column keeps the lighter sidebar tint without
-            // placing another translucent layer beneath the top chrome.
-            .bg(self.workspace_sidebar_background(theme.shell_bg()))
-            .child(primary_items)
-            .child(bottom);
         oxideterm_gpui_shell::activity_rail(
             RailSide::Left,
             !self.rails.left.collapsed(),
@@ -146,31 +93,22 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let panel_visible = self.context_sidebar_visible();
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .bg(self.workspace_sidebar_background(theme.shell_bg()))
-            .child(self.render_context_tool_buttons(window, cx))
-            .when(
-                self.settings_store.settings().sidebar_ui.show_app_lock_icon,
-                |body| {
-                    body.child(
-                        div()
-                            .flex_none()
-                            .pt(px(self.tokens.spacing.two))
-                            .pb(px(self.tokens.spacing.two))
-                            .mb(px(self.tokens.metrics.activity_icon_gap))
-                            .child(self.render_app_lock_button(
-                                self.tokens.metrics.activity_icon_size,
-                                cx,
-                            )),
-                    )
-                },
-            );
+        let tools = self.render_context_tool_buttons(window, cx);
+        let lock = self
+            .settings_store
+            .settings()
+            .sidebar_ui
+            .show_app_lock_icon
+            .then(|| {
+                self.render_app_lock_button(self.tokens.metrics.activity_icon_size, cx)
+                    .into_any_element()
+            });
+        let body = activity::right_body(
+            &self.tokens,
+            self.workspace_sidebar_background(theme.shell_bg()),
+            tools,
+            lock,
+        );
         oxideterm_gpui_shell::activity_rail(RailSide::Right, panel_visible, body, env, cx)
     }
 

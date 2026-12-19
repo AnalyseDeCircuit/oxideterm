@@ -31,6 +31,7 @@ pub mod proxy_launch;
 #[cfg(not(target_family = "wasm"))]
 pub mod saved_auth;
 pub mod session_manager;
+pub mod session_sort;
 #[cfg(not(target_family = "wasm"))]
 pub mod submission;
 pub mod views;

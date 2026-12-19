@@ -1,31 +1,12 @@
 use super::*;
 use gpui::{Div, StatefulInteractiveElement, point};
+use oxideterm_gpui_shell::sessions::tree::{
+    self, SESSION_ROW_SELECTED_BG_ALPHA, SESSION_TREE_CHILD_ICON_SIZE, SESSION_TREE_ICON_SIZE,
+    SessionActionVariant, session_row_accent_bar,
+};
 use oxideterm_remote_desktop::RemoteDesktopSessionStatus;
 use oxideterm_settings::SessionSortOrder;
 use oxideterm_terminal::BleConnectionStatus;
-use oxideterm_theme::AppUiColors;
-
-fn session_item_surface(theme: AppUiColors, selected: bool, accent_alpha: u32) -> Div {
-    if selected {
-        div().bg(rgba((theme.accent << 8) | accent_alpha))
-    } else {
-        div().hover(move |style| style.bg(rgb(theme.bg_hover)))
-    }
-}
-
-/// Vertical selection marker shared by row surfaces: a 2px accent pill inset
-/// from the row edges, drawn only while the row joins the batch selection.
-fn session_row_accent_bar(theme: AppUiColors) -> Div {
-    div()
-        .absolute()
-        .left_0()
-        .top(px(5.0))
-        .bottom(px(5.0))
-        .w(px(2.0))
-        .rounded_full()
-        .bg(rgb(theme.accent))
-}
-
 fn active_connection_count(rows: &[ActiveSessionSidebarRow]) -> usize {
     // Count connection owners, including SSH nodes with only SFTP/forwarding consumers.
     rows.iter()
@@ -429,22 +410,6 @@ fn standalone_session_actions(status: ActiveSessionStatus) -> [Option<SessionNod
     }
 }
 
-const SESSION_SORT_OPTIONS: [(SessionSortOrder, &str); 4] = [
-    (SessionSortOrder::Default, "sidebar.sort.default"),
-    (
-        SessionSortOrder::NameAscending,
-        "sidebar.sort.name_ascending",
-    ),
-    (
-        SessionSortOrder::NameDescending,
-        "sidebar.sort.name_descending",
-    ),
-    (
-        SessionSortOrder::ConnectedFirst,
-        "sidebar.sort.connected_first",
-    ),
-];
-
 fn sort_active_session_rows(
     rows: Vec<ActiveSessionSidebarRow>,
     order: SessionSortOrder,
@@ -847,109 +812,24 @@ struct SessionActionSpec {
 }
 
 impl WorkspaceApp {
-    pub(in crate::workspace) fn render_session_search_button(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let open = self.session_search_open;
-        let theme = self.tokens.ui;
-        self.workspace_tooltip_icon_button(
-            LucideIcon::Search,
-            self.tokens.metrics.sidebar_action_icon_size,
-            rgb(if open { theme.text } else { theme.text_muted }),
-            IconButtonOptions {
-                has_background: open,
-                background: open.then_some(rgb(theme.bg_active)),
-                hover_background: Some(rgb(theme.bg_hover)),
-                ..IconButtonOptions::opaque_toolbar(
-                    self.tokens.metrics.sidebar_action_size,
-                    ButtonRadius::Md,
-                )
-            },
-            self.i18n.t("sidebar.search.title"),
-            "session-search",
-            false,
-            cx.listener(|this, _, window, cx| {
-                this.prepare_modal_interaction_boundary(cx);
-                this.session_search_open = !this.session_search_open;
-                this.begin_disclosure_motion("session-search".into(), this.session_search_open, cx);
-                this.clear_ime_selection();
-                if this.session_search_open {
-                    this.selected_ime_target = Some(ime::WorkspaceImeTarget::ActiveSessionSearch);
-                    window.focus(&this.focus_handle, cx);
-                    this.show_active_input_caret(cx);
-                } else {
-                    this.session_search_query.clear();
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }),
-            cx.entity(),
-        )
-        .into_any_element()
-    }
-
     pub(in crate::workspace) fn render_session_search_input(
         &self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.sidebar_search_row(self.workspace_sidebar_background(self.tokens.ui.shell_bg()))
-            .child(self.render_overlay_query_input(
-                ime::WorkspaceImeTarget::ActiveSessionSearch,
-                self.session_search_query.clone(),
-                self.i18n.t("sidebar.search.placeholder"),
-                self.tokens.metrics.sidebar_title_font_size,
-                20.0,
-                cx,
-            ))
-            .into_any_element()
-    }
-
-    pub(in crate::workspace) fn render_session_sort_button(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let open = self.session_sort_menu_open;
-        let theme = self.tokens.ui;
-        let button = self.workspace_tooltip_icon_button(
-            LucideIcon::ArrowDownAZ,
-            self.tokens.metrics.sidebar_action_icon_size,
-            rgb(if open { theme.text } else { theme.text_muted }),
-            IconButtonOptions {
-                has_background: open,
-                background: open.then_some(rgb(theme.bg_active)),
-                hover_background: Some(rgb(theme.bg_hover)),
-                ..IconButtonOptions::opaque_toolbar(
-                    self.tokens.metrics.sidebar_action_size,
-                    ButtonRadius::Md,
-                )
-            },
-            self.i18n.t("sidebar.sort.title"),
-            "session-sort",
-            false,
-            cx.listener(|this, _, window, cx| {
-                let open = !this.session_sort_menu_open;
-                this.prepare_modal_interaction_boundary(cx);
-                this.session_sort_menu_open = open;
-                window.focus(&this.focus_handle, cx);
-                cx.stop_propagation();
-                cx.notify();
-            }),
-            cx.entity(),
-        );
-        let workspace = cx.entity();
-        div()
-            .ml(px(2.0))
-            .child(oxideterm_gpui_ui::select::select_anchor_probe(
-                SelectAnchorId::ActiveSessionSort,
-                button,
-                move |anchor, window, cx| {
-                    window.defer(cx, move |_, cx| {
-                        workspace.update(cx, |this, cx| this.update_select_anchor(anchor, cx));
-                    })
-                },
-            ))
-            .into_any_element()
+        session_view::search_row(
+            &self.tokens,
+            self.workspace_sidebar_background(self.tokens.ui.shell_bg()),
+            self.workspace_chrome_divider(),
+        )
+        .child(self.render_overlay_query_input(
+            ime::WorkspaceImeTarget::ActiveSessionSearch,
+            self.session_search_query.clone(),
+            self.i18n.t("sidebar.search.placeholder"),
+            self.tokens.metrics.sidebar_title_font_size,
+            20.0,
+            cx,
+        ))
+        .into_any_element()
     }
 
     pub(in crate::workspace) fn render_session_sort_menu(
@@ -966,65 +846,24 @@ impl WorkspaceApp {
             .select_anchors
             .get(&SelectAnchorId::ActiveSessionSort)?;
         let selected = self.settings_store.settings().sidebar_ui.session_sort_order;
-        let mut popup = oxideterm_gpui_ui::select::select_overlay_popup(&self.tokens, 220.0);
-        for (order, label) in SESSION_SORT_OPTIONS {
-            popup = popup.child(oxideterm_gpui_ui::select::select_option_action(
-                oxideterm_gpui_ui::select::select_option(
-                    &self.tokens,
-                    self.i18n.t(label),
-                    order == selected,
-                ),
-                false,
-                false,
-                cx.listener(move |this, _, _, cx| {
+        Some(oxideterm_gpui_connections::session_sort::menu(
+            &self.tokens,
+            &self.i18n,
+            anchor.bounds.bottom_right(),
+            selected,
+            "session-sort-menu-motion",
+            |this, order, cx| {
+                this.session_sort_menu_open = false;
+                if let Some(order) = order {
                     this.settings_store
                         .settings_mut()
                         .sidebar_ui
                         .session_sort_order = order;
-                    this.session_sort_menu_open = false;
                     this.persist_sidebar_settings(cx);
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            ));
-        }
-        Some(
-            popover_backdrop()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.session_sort_menu_open = false;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _, _, cx| {
-                        this.session_sort_menu_open = false;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    deferred(
-                        anchored()
-                            .anchor(Corner::TopRight)
-                            .position(anchor.bounds.bottom_right())
-                            .offset(point(px(0.0), px(4.0)))
-                            .position_mode(AnchoredPositionMode::Window)
-                            .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
-                                &self.tokens,
-                                "session-sort-menu-motion",
-                                div().child(popup),
-                                -6.0,
-                                point(0.5, 0.0),
-                            )),
-                    )
-                    .with_priority(oxideterm_gpui_ui::modal::TAURI_SELECT_LAYER_PRIORITY),
-                )
-                .into_any_element(),
-        )
+                }
+            },
+            cx,
+        ))
     }
 
     /// Selectable rows in the current render order. Host view folds SSH nodes
@@ -1399,11 +1238,11 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn session_tree_node_height(&self) -> f32 {
-        (28.0_f32).max((self.tokens.metrics.ui_text_xs + 16.0).round())
+        tree::node_height(&self.tokens)
     }
 
     fn session_tree_item_height(&self) -> f32 {
-        (24.0_f32).max((self.tokens.metrics.ui_text_xs + 12.0).round())
+        tree::item_height(&self.tokens)
     }
 
     fn local_profile_session_icon(
@@ -1538,36 +1377,18 @@ impl WorkspaceApp {
         self.prune_active_session_selection(cx);
         let rows = self.active_session_sidebar_display_rows(cx);
         if rows.is_empty() {
-            if !self.session_search_query.trim().is_empty() {
-                return div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .w_full()
-                    .p_4()
-                    .text_size(px(self.tokens.metrics.sidebar_title_font_size))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            this.open_active_session_context_menu(event.position, cx);
-                        }),
-                    )
-                    .child(self.i18n.t("sidebar.search.empty"))
-                    .into_any_element();
-            }
-            return div()
-                .flex_1()
-                .min_h(px(0.0))
-                .w_full()
-                .flex()
-                .flex_col()
+            let empty = self
+                .session_search_query
+                .trim()
+                .is_empty()
+                .then(|| self.render_empty_sessions_sidebar_content(cx));
+            return session_view::empty_body(&self.tokens, &self.i18n, empty)
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(|this, event: &MouseDownEvent, _, cx| {
                         this.open_active_session_context_menu(event.position, cx);
                     }),
                 )
-                .child(self.render_empty_sessions_sidebar_content(cx))
                 .into_any_element();
         }
 
@@ -1576,8 +1397,7 @@ impl WorkspaceApp {
         let state = self.active_session_sidebar_list_state.clone();
         let spec = self.active_session_sidebar_list_spec();
         let workspace = cx.entity();
-        div()
-            .id("active-sessions-sidebar-scroll")
+        session_view::list("active-sessions-sidebar-scroll")
             // Clicking blank list space dismisses the row selection; every
             // interactive row stops the click from reaching this container.
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1589,10 +1409,6 @@ impl WorkspaceApp {
                     this.open_active_session_context_menu(event.position, cx);
                 }),
             )
-            .flex_1()
-            .min_h(px(0.0))
-            .w_full()
-            .pt(px(PRIMARY_SIDEBAR_CONTENT_TOP_INSET))
             .child(tauri_virtual_list(
                 state,
                 spec,
@@ -1837,63 +1653,16 @@ impl WorkspaceApp {
             + container_files_count;
         // Deletion outcome takes over the footer label until the next
         // selection action resets it; otherwise both live counts are shown.
-        let label = if let Some(outcome) = self.active_session_selection_summary {
-            if outcome.skipped > 0 {
-                self.i18n
-                    .t("sidebar.session_removed_count_skipped")
-                    .replace("{{removed}}", &outcome.removed.to_string())
-                    .replace("{{skipped}}", &outcome.skipped.to_string())
-            } else {
-                self.i18n
-                    .t("sidebar.session_removed_count")
-                    .replace("{{count}}", &outcome.removed.to_string())
-            }
-        } else {
-            self.i18n
-                .t("sidebar.session_footer_counts")
-                .replace("{{active}}", &count.to_string())
-                .replace(
-                    "{{selected}}",
-                    &self.active_session_selection.len().to_string(),
-                )
-        };
-        div()
-            .w_full()
-            .min_w_0()
-            .flex_none()
-            .h(px(
-                crate::workspace::terminal_command_bar::TERMINAL_SENDER_COMPACT_HEIGHT,
-            ))
-            .px(px(self.tokens.spacing.three))
-            .py_0()
-            .flex()
-            .items_center()
-            .gap(px(self.tokens.spacing.two))
-            .border_t_1()
-            .border_color(self.workspace_chrome_divider())
-            .bg(self.workspace_sidebar_background(theme.shell_bg()))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(6.0))
-                    .rounded_full()
-                    .opacity(if count > 0 { 1.0 } else { 0.55 })
-                    .bg(rgb(if count > 0 {
-                        theme.success
-                    } else {
-                        theme.text_muted
-                    })),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .font_features(oxideterm_gpui_ui::tabular_nums_features())
-                    .text_color(rgb(theme.text_muted))
-                    .child(label),
-            )
-            .into_any_element()
+        session_view::footer(
+            &self.tokens,
+            &self.i18n,
+            count,
+            self.active_session_selection.len(),
+            self.active_session_selection_summary
+                .map(|outcome| (outcome.removed, outcome.skipped)),
+            self.workspace_sidebar_background(theme.shell_bg()),
+            self.workspace_chrome_divider(),
+        )
     }
 
     fn standalone_active_session_sidebar_row(
@@ -2070,10 +1839,13 @@ impl WorkspaceApp {
             return div().into_any_element();
         };
         let ancestor_rails = session_row_ancestor_rails(&rows, index);
-        div()
-            .px_1()
-            .child(self.render_active_session_node_with_rails(row, &ancestor_rails, &rows, cx))
-            .into_any_element()
+        session_view::list_item(self.render_active_session_node_with_rails(
+            row,
+            &ancestor_rails,
+            &rows,
+            cx,
+        ))
+        .into_any_element()
     }
 
     pub(in crate::workspace) fn active_session_sidebar_row_signature(
@@ -2269,54 +2041,12 @@ impl WorkspaceApp {
             cx,
         );
 
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .when(!children.is_empty(), |group| {
-                group.child(self.disclosure_motions.render(
-                    &motion_key,
-                    &self.tokens,
-                    div().w_full().flex().flex_col().children(children),
-                    None,
-                ))
-            })
-            .into_any_element()
-    }
-
-    fn render_session_segment_separator(
-        &self,
-        depth: usize,
-        ancestor_continues: &[bool],
-    ) -> AnyElement {
-        self.render_session_tree_child_with_rails(
-            depth,
-            ancestor_continues,
-            false,
-            div()
-                .w_full()
-                .h(px(7.0))
-                .pl(px(6.0))
-                .pr(px(8.0))
-                .flex()
-                .items_center()
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(1.0))
-                        .bg(rgba((self.tokens.ui.border << 8) | 0x38)),
-                )
-                .into_any_element(),
-        )
-    }
-
-    fn render_session_segment_gap(&self, depth: usize, ancestor_continues: &[bool]) -> AnyElement {
-        self.render_session_tree_child_with_rails(
-            depth,
-            ancestor_continues,
-            false,
-            div().w_full().h(px(2.0)).into_any_element(),
+        tree::node(
+            &self.tokens,
+            &self.disclosure_motions,
+            &motion_key,
+            header,
+            children,
         )
     }
 
@@ -2331,11 +2061,6 @@ impl WorkspaceApp {
         lifecycle: Vec<SessionActionSpec>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let has_terminals = !terminal_ids.is_empty();
-        let has_tools = !tools.is_empty();
-        let has_lifecycle = !lifecycle.is_empty();
-        let mut children =
-            Vec::with_capacity(terminal_ids.len() + tools.len() + lifecycle.len() + 2);
         // The active SFTP/IDE/forwards content tab lights its matching tool row
         // inside the owning node's tree, mirroring the terminal child rows.
         let (active_action_key, active_action_node) = self.active_content_tab_action_key(cx);
@@ -2343,71 +2068,69 @@ impl WorkspaceApp {
             .as_ref()
             .is_some_and(|node| node.0 == owner_key);
 
-        let terminal_count = terminal_ids.len();
-        for (index, &session_id) in terminal_ids.iter().enumerate() {
-            let line_stops_here = !innermost_continues_below
-                && !has_tools
-                && !has_lifecycle
-                && index + 1 == terminal_count;
-            children.push(self.render_session_terminal_item_with_rails(
-                depth,
-                ancestor_continues,
-                line_stops_here,
-                session_id,
-                index + 1,
-                cx,
-            ));
-        }
+        tree::segments(
+            &self.tokens,
+            depth,
+            ancestor_continues,
+            innermost_continues_below,
+            terminal_ids,
+            tools.into_iter(),
+            lifecycle.into_iter(),
+            |&session_id, index| {
+                let theme = self.tokens.ui;
 
-        if has_terminals && (has_tools || has_lifecycle) {
-            children.push(self.render_session_segment_separator(depth, ancestor_continues));
-        }
-
-        let tool_count = tools.len();
-        for (index, action) in tools.into_iter().enumerate() {
-            let line_stops_here =
-                !innermost_continues_below && !has_lifecycle && index + 1 == tool_count;
-            let active = owner_has_active_tool && action.debug_key == active_action_key;
-            let listener = action.listener;
-            children.push(self.render_session_action_item_with_rails(
-                owner_key,
-                depth,
-                ancestor_continues,
-                line_stops_here,
-                action.debug_key,
-                action.icon,
-                action.label,
-                action.variant,
-                active,
-                move |event, window, cx| listener(event, window, cx),
-                cx,
-            ));
-        }
-
-        if has_tools && has_lifecycle {
-            children.push(self.render_session_segment_gap(depth, ancestor_continues));
-        }
-
-        let lifecycle_count = lifecycle.len();
-        for (index, action) in lifecycle.into_iter().enumerate() {
-            let line_stops_here = !innermost_continues_below && index + 1 == lifecycle_count;
-            let listener = action.listener;
-            children.push(self.render_session_action_item_with_rails(
-                owner_key,
-                depth,
-                ancestor_continues,
-                line_stops_here,
-                action.debug_key,
-                action.icon,
-                action.label,
-                action.variant,
-                false,
-                move |event, window, cx| listener(event, window, cx),
-                cx,
-            ));
-        }
-
-        children
+                let active = self.active_terminal_session_id(cx) == Some(session_id);
+                let (text, icon) = self.session_terminal_label_icon(session_id, index, cx);
+                let icon_color = if active {
+                    rgb(theme.accent)
+                } else {
+                    rgb(theme.text_muted)
+                };
+                tree::terminal(
+                    &self.tokens,
+                    session_id,
+                    active,
+                    text,
+                    icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active),
+                    cx.listener(move |this, _event, window, cx| {
+                        this.close_terminal_session(session_id, window, cx);
+                        cx.stop_propagation();
+                    }),
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        // Modifier clicks must not focus the terminal or wipe
+                        // the active selection.
+                        if event.modifiers.control || event.modifiers.shift {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        this.focus_terminal_session(session_id, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+            },
+            |action, lifecycle| {
+                let active =
+                    !lifecycle && owner_has_active_tool && action.debug_key == active_action_key;
+                let listener = action.listener;
+                tree::action(
+                    &self.tokens,
+                    owner_key,
+                    action.debug_key,
+                    action.icon,
+                    action.label,
+                    action.variant,
+                    active,
+                    move |event: &MouseDownEvent, window, cx| {
+                        if event.modifiers.control || event.modifiers.shift {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        listener(event, window, cx);
+                        cx.stop_propagation();
+                    },
+                )
+            },
+        )
     }
 
     /// Renders the children a node shows when expanded. Host view stacks this
@@ -3331,35 +3054,17 @@ impl WorkspaceApp {
             self.render_session_tree_child_with_rails(node_depth, ancestor_rails, is_last, header)
         };
 
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .when(!children.is_empty(), |node| {
-                node.child(self.disclosure_motions.render(
-                    &motion_key,
-                    &self.tokens,
-                    div().w_full().flex().flex_col().children(children),
-                    None,
-                ))
-            })
-            .into_any_element()
+        tree::node(
+            &self.tokens,
+            &self.disclosure_motions,
+            &motion_key,
+            header,
+            children,
+        )
     }
 
     fn session_sidebar_row(&self, selected: bool, accent_bar: bool, height: f32) -> gpui::Div {
-        let theme = self.tokens.ui;
-        session_item_surface(theme, selected, SESSION_ROW_SELECTED_BG_ALPHA)
-            .relative()
-            .w_full()
-            .min_w_0()
-            .h(px(height))
-            .px_2()
-            .flex()
-            .items_center()
-            .rounded(px(self.tokens.radii.sm))
-            .cursor_pointer()
-            .when(accent_bar, |row| row.child(session_row_accent_bar(theme)))
+        tree::node_row(&self.tokens, selected, accent_bar, height)
     }
 
     fn session_node_lifecycle_specs(
@@ -3740,20 +3445,13 @@ impl WorkspaceApp {
                     this.open_active_session_context_menu(event.position, cx);
                 }),
             );
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(header)
-            .when(!children.is_empty(), |row| {
-                row.child(self.disclosure_motions.render(
-                    &motion_key,
-                    &self.tokens,
-                    div().w_full().flex().flex_col().children(children),
-                    None,
-                ))
-            })
-            .into_any_element()
+        tree::node(
+            &self.tokens,
+            &self.disclosure_motions,
+            &motion_key,
+            header.into_any_element(),
+            children,
+        )
     }
 
     pub(in crate::workspace) fn can_save_runtime_node_as_connection(
@@ -3799,9 +3497,6 @@ impl WorkspaceApp {
             _ => None,
         };
         let theme = self.tokens.ui;
-        let node_height = self.session_tree_node_height();
-        let text_size = self.tokens.metrics.ui_text_xs;
-        let meta_text_size = self.tokens.metrics.ui_text_2xs;
         let mono_font_family = settings_mono_font_family(self.settings_store.settings());
         let muted_text = rgb(theme.text_muted);
         let row_text = rgb(theme.text);
@@ -3828,8 +3523,6 @@ impl WorkspaceApp {
         } else {
             "settings_view.tool_use_expand"
         });
-        let icon_selector = format!("session-header-icon-{}", node_id.0);
-        let title_selector = format!("session-header-title-{}", node_id.0);
         let leading_icon = if matches!(status.icon, LucideIcon::LoaderCircle) {
             self.render_connecting_session_icon(
                 (
@@ -3879,155 +3572,55 @@ impl WorkspaceApp {
                 .node_state(&node_id)
                 .is_ok_and(|s| s.state.readiness == oxideterm_ssh::NodeReadiness::Ready))
         .then(|| node_id.clone());
-        self.reorderable_session_row(
-            self.session_sidebar_row(selected, accent_bar, node_height),
+        let row = self.reorderable_session_row(
+            self.session_sidebar_row(selected, accent_bar, self.session_tree_node_height()),
             node_id.clone(),
             self.node_router
                 .node_metadata(&node_id)
                 .and_then(|node| node.parent_id),
             display_node_title.clone(),
             cx,
-        )
-        .child(
-            div()
-                .id(gpui::SharedString::from(format!(
-                    "session-node-toggle-{}",
-                    node_id.0
-                )))
-                .w(px(12.0))
-                .h(px(20.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .role(gpui::Role::Button)
-                .aria_label(chevron_label)
-                .focusable()
-                .tab_stop(true)
-                .focus_visible(move |style| style.border_1().border_color(rgb(theme.accent)))
-                .child(self.render_animated_chevron(
-                    (
-                        gpui::SharedString::from(format!("session-node-chevron-{}", node_id.0)),
-                        expanded as usize,
-                    ),
-                    expanded,
-                    12.0,
-                    muted_text,
-                ))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if cx.has_active_drag() {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    let expanded = if chevron_is_unsaved_local_group {
-                        this.local_session_group_expanded = !this.local_session_group_expanded;
-                        this.local_session_group_expanded
-                    } else if !this.expanded_ssh_nodes.insert(chevron_node_id.clone()) {
-                        this.expanded_ssh_nodes.remove(&chevron_node_id);
-                        false
-                    } else {
-                        true
-                    };
-                    this.begin_disclosure_motion(
-                        format!("session:{}:children", chevron_node_id.0),
-                        expanded,
-                        cx,
-                    );
+        );
+        tree::NodeHeader {
+            id: &node_id.0,
+            title: display_node_title,
+            port: (!local_group && node.port != 22).then_some(display_port_text),
+            leading_icon,
+            expanded,
+            chevron_label,
+            mono_font_family,
+            terminal_count,
+            local_group,
+            show_ssh_badge,
+            dot_color: status.dot_color,
+            reorder_hint: local_profile_id.is_some(),
+        }
+        .render(
+            &self.tokens,
+            row,
+            cx.listener(move |this, _, _, cx| {
+                if cx.has_active_drag() {
                     cx.stop_propagation();
-                    cx.notify();
-                })),
+                    return;
+                }
+                let expanded = if chevron_is_unsaved_local_group {
+                    this.local_session_group_expanded = !this.local_session_group_expanded;
+                    this.local_session_group_expanded
+                } else if !this.expanded_ssh_nodes.insert(chevron_node_id.clone()) {
+                    this.expanded_ssh_nodes.remove(&chevron_node_id);
+                    false
+                } else {
+                    true
+                };
+                this.begin_disclosure_motion(
+                    format!("session:{}:children", chevron_node_id.0),
+                    expanded,
+                    cx,
+                );
+                cx.stop_propagation();
+                cx.notify();
+            }),
         )
-        .child(
-            div()
-                .ml(px(6.0))
-                .w(px(14.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .debug_selector(move || icon_selector)
-                .child(leading_icon),
-        )
-        .child(
-            div()
-                .ml(px(6.0))
-                .min_w(px(0.0))
-                .flex_1()
-                .truncate()
-                .text_size(px(text_size))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(row_text)
-                .debug_selector(move || title_selector)
-                .child(display_node_title),
-        )
-        .when(!local_group && node.port != 22, |row| {
-            row.child(
-                div()
-                    .ml_2()
-                    .flex_none()
-                    .child(oxideterm_gpui_ui::monospace_datum(
-                        &self.tokens,
-                        display_port_text,
-                        Some(mono_font_family.clone()),
-                        oxideterm_gpui_ui::MonospaceDatumOptions::new(
-                            oxideterm_gpui_ui::MonospaceDatumTone::Muted,
-                        )
-                        .text_size(meta_text_size),
-                    )),
-            )
-        })
-        .when(terminal_count > 0, |row| {
-            row.child(
-                div()
-                    .ml_2()
-                    .flex_none()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(3.0))
-                    .when(!local_group, |count| {
-                        count.child(Self::render_lucide_icon(
-                            LucideIcon::Terminal,
-                            SESSION_TREE_CHILD_ICON_SIZE,
-                            muted_text,
-                        ))
-                    })
-                    .child(oxideterm_gpui_ui::monospace_datum(
-                        &self.tokens,
-                        terminal_count.to_string(),
-                        Some(mono_font_family),
-                        oxideterm_gpui_ui::MonospaceDatumOptions::new(
-                            oxideterm_gpui_ui::MonospaceDatumTone::Muted,
-                        )
-                        .text_size(meta_text_size),
-                    )),
-            )
-        })
-        .when(show_ssh_badge, |row| {
-            row.child(
-                div()
-                    .ml(px(6.0))
-                    .flex_none()
-                    .child(oxideterm_gpui_ui::protocol_micro_badge(
-                        &self.tokens,
-                        "SSH",
-                        oxideterm_gpui_ui::StatusTone::Neutral,
-                    )),
-            )
-        })
-        .child(self.render_session_status_dot(status))
-        .when(local_profile_id.is_some(), |row| {
-            row.child(
-                div()
-                    .ml(px(4.0))
-                    .flex_none()
-                    .child(Self::render_lucide_icon(
-                        LucideIcon::ArrowUpDown,
-                        12.0,
-                        muted_text,
-                    )),
-            )
-        })
         .on_click(
             cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
                 let gpui::ClickEvent::Mouse(click) = event else {
@@ -4111,13 +3704,7 @@ impl WorkspaceApp {
         &self,
         status: SessionStatusStyle,
     ) -> AnyElement {
-        div()
-            .ml(px(6.0))
-            .size(px(6.0))
-            .flex_none()
-            .rounded_full()
-            .bg(rgb(status.dot_color))
-            .into_any_element()
+        tree::status_dot(status.dot_color)
     }
 
     fn session_terminal_label_icon(
@@ -4161,232 +3748,6 @@ impl WorkspaceApp {
             })
             .unwrap_or(LucideIcon::Terminal.into());
         (text, icon)
-    }
-
-    pub(in crate::workspace) fn render_session_terminal_item_with_rails(
-        &self,
-        depth: usize,
-        ancestor_continues: &[bool],
-        line_stops_here: bool,
-        session_id: TerminalSessionId,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let item_height = self.session_tree_item_height();
-        let text_size = self.tokens.metrics.ui_text_xs;
-        let active = self.active_terminal_session_id(cx) == Some(session_id);
-        let (text, icon) = self.session_terminal_label_icon(session_id, index, cx);
-        let icon_color = if active {
-            rgb(theme.accent)
-        } else {
-            rgb(theme.text_muted)
-        };
-        let icon_selector = format!("session-terminal-icon-{}", session_id.0);
-        let label_selector = format!("session-terminal-label-{}", session_id.0);
-
-        self.render_session_tree_child_with_rails(
-            depth,
-            ancestor_continues,
-            line_stops_here,
-            session_item_surface(theme, active, SESSION_ROW_SELECTED_BG_ALPHA)
-                .id(SharedString::from(format!(
-                    "session-terminal-row-{}",
-                    session_id.0
-                )))
-                .group("session-terminal-item")
-                .relative()
-                .w_full()
-                .h(px(item_height))
-                .pl(px(6.0))
-                .pr(px(8.0))
-                .gap(px(6.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .rounded(px(self.tokens.radii.sm))
-                .cursor_pointer()
-                .child(
-                    div()
-                        .w(px(14.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .debug_selector(move || icon_selector)
-                        .child(icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active)),
-                )
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(text_size))
-                        .font_weight(if active {
-                            gpui::FontWeight::MEDIUM
-                        } else {
-                            gpui::FontWeight::NORMAL
-                        })
-                        .text_color(rgb(theme.text))
-                        .debug_selector(move || label_selector)
-                        .child(text),
-                )
-                .child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "session-terminal-close-{}",
-                            session_id.0
-                        )))
-                        .size(px(20.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(self.tokens.radii.sm))
-                        .opacity(0.0)
-                        .group_hover("session-terminal-item", |button| button.opacity(0.75))
-                        .hover(move |button| button.opacity(1.0).bg(rgb(theme.bg_hover)))
-                        .child(Self::render_lucide_icon(
-                            LucideIcon::X,
-                            12.0,
-                            rgb(theme.text_muted),
-                        ))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, window, cx| {
-                                this.close_terminal_session(session_id, window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation())),
-                )
-                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        // Modifier clicks must not focus the terminal or wipe
-                        // the active selection.
-                        if event.modifiers.control || event.modifiers.shift {
-                            cx.stop_propagation();
-                            return;
-                        }
-                        this.focus_terminal_session(session_id, window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .into_any_element(),
-        )
-    }
-
-    pub(in crate::workspace) fn render_session_action_item_with_rails(
-        &self,
-        owner_key: &str,
-        depth: usize,
-        ancestor_continues: &[bool],
-        line_stops_here: bool,
-        debug_key: &'static str,
-        icon: LucideIcon,
-        label: String,
-        variant: SessionActionVariant,
-        active: bool,
-        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let item_height = self.session_tree_item_height();
-        let text_size = self.tokens.metrics.ui_text_xs;
-        let idle_label_color = mix_rgb(theme.text, theme.text_muted, 0.42);
-        let idle_icon_color = theme.text_muted;
-        let (hover_bg, hover_fg) = match variant {
-            SessionActionVariant::Primary => (theme.bg_hover, theme.text),
-            SessionActionVariant::Danger => {
-                (mix_rgb(theme.bg_hover, theme.error, 0.14), theme.error)
-            }
-        };
-        let row_selector = format!("session-action-row-{debug_key}");
-        let icon_selector = format!("session-action-icon-{debug_key}");
-        let label_selector = format!("session-action-label-{debug_key}");
-
-        self.render_session_tree_child_with_rails(
-            depth,
-            ancestor_continues,
-            line_stops_here,
-            div()
-                // Stateful id + row text_color ensures GPUI resolves hovered label
-                // colors during request_layout, before GroupHitboxes::push runs in paint.
-                .id(SharedString::from(format!(
-                    "session-action-{owner_key}-{debug_key}"
-                )))
-                .group("session-action-row")
-                .h(px(item_height))
-                .w_full()
-                .pl(px(6.0))
-                .pr(px(8.0))
-                .gap(px(6.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .relative()
-                .rounded(px(self.tokens.radii.sm))
-                .text_size(px(text_size))
-                .text_color(rgb(if active { theme.text } else { idle_label_color }))
-                .cursor_pointer()
-                // The active SFTP/IDE/forwards row keeps the selected
-                // background and accent icon; the rail is reserved for row
-                // selection.
-                .when(active, |row| {
-                    row.bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
-                })
-                .hover(move |row| row.bg(rgb(hover_bg)).text_color(rgb(hover_fg)))
-                .debug_selector(move || row_selector)
-                .child(
-                    div()
-                        .w(px(14.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .debug_selector(move || icon_selector)
-                        .child(
-                            svg()
-                                .path(icon.path())
-                                .size(px(SESSION_TREE_CHILD_ICON_SIZE))
-                                // Mirror the terminal child rows: the icon takes
-                                // the accent color while the row is active.
-                                .text_color(rgb(if active {
-                                    theme.accent
-                                } else {
-                                    idle_icon_color
-                                }))
-                                .group_hover("session-action-row", move |icon| {
-                                    icon.text_color(rgb(hover_fg))
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .truncate()
-                        .debug_selector(move || label_selector)
-                        .child(label),
-                )
-                // Modifier clicks on the expanded rows must neither fire the
-                // row's command nor wipe the active selection.
-                .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    move |event: &MouseDownEvent, window, cx| {
-                        if event.modifiers.control || event.modifiers.shift {
-                            cx.stop_propagation();
-                            return;
-                        }
-                        listener(event, window, cx);
-                        cx.stop_propagation();
-                    },
-                )
-                .into_any_element(),
-        )
     }
 
     pub(in crate::workspace) fn render_session_tree_child_with_rails(

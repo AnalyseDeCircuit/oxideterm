@@ -1,0 +1,495 @@
+//! Shared node, terminal and command rows. The hosts supply display data and
+//! bind operations by their own node, pane or terminal identities.
+use crate::chrome::mix_rgb;
+use gpui::{prelude::*, *};
+use oxideterm_gpui_ui::{
+    disclosure_motion::DisclosureMotions,
+    icons::LucideIcon,
+    tree::{TreeGuideMetrics, tree_guide_child},
+};
+use oxideterm_theme::{AppUiColors, ThemeTokens};
+use oxideterm_workspace::TerminalSessionId;
+pub const SESSION_TREE_ICON_SIZE: f32 = 14.0;
+pub const SESSION_TREE_CHILD_ICON_SIZE: f32 = 12.0;
+pub const SESSION_ROW_SELECTED_BG_ALPHA: u32 = 0x1a;
+#[derive(Clone, Copy)]
+pub enum SessionActionVariant {
+    Primary,
+    Danger,
+}
+fn glyph(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
+    svg()
+        .path(icon.path())
+        .size(px(size))
+        .text_color(color)
+        .into_any_element()
+}
+pub fn node_height(tokens: &ThemeTokens) -> f32 {
+    28.0_f32.max((tokens.metrics.ui_text_xs + 16.0).round())
+}
+pub fn item_height(tokens: &ThemeTokens) -> f32 {
+    24.0_f32.max((tokens.metrics.ui_text_xs + 12.0).round())
+}
+fn session_item_surface(theme: AppUiColors, selected: bool) -> Div {
+    if selected {
+        div().bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
+    } else {
+        div().hover(move |style| style.bg(rgb(theme.bg_hover)))
+    }
+}
+
+/// Vertical selection marker shared by row surfaces: a 2px accent pill inset
+/// from the row edges, drawn only while the row joins the batch selection.
+pub fn session_row_accent_bar(theme: AppUiColors) -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top(px(5.0))
+        .bottom(px(5.0))
+        .w(px(2.0))
+        .rounded_full()
+        .bg(rgb(theme.accent))
+}
+
+pub fn node_row(tokens: &ThemeTokens, selected: bool, accent_bar: bool, height: f32) -> Div {
+    let theme = tokens.ui;
+    session_item_surface(theme, selected)
+        .relative()
+        .w_full()
+        .min_w_0()
+        .h(px(height))
+        .px_2()
+        .flex()
+        .items_center()
+        .rounded(px(tokens.radii.sm))
+        .cursor_pointer()
+        .when(accent_bar, |row| row.child(session_row_accent_bar(theme)))
+}
+
+pub fn status_dot(color: u32) -> AnyElement {
+    div()
+        .ml(px(6.0))
+        .size(px(6.0))
+        .flex_none()
+        .rounded_full()
+        .bg(rgb(color))
+        .into_any_element()
+}
+
+pub struct NodeHeader<'a> {
+    pub id: &'a str,
+    pub title: String,
+    pub port: Option<String>,
+    pub leading_icon: AnyElement,
+    pub expanded: bool,
+    pub chevron_label: String,
+    pub mono_font_family: SharedString,
+    pub terminal_count: usize,
+    pub local_group: bool,
+    pub show_ssh_badge: bool,
+    pub dot_color: u32,
+    pub reorder_hint: bool,
+}
+impl NodeHeader<'_> {
+    pub fn render(
+        self,
+        tokens: &ThemeTokens,
+        row: Stateful<Div>,
+        toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Stateful<Div> {
+        let Self {
+            id,
+            title: display_node_title,
+            port,
+            leading_icon,
+            expanded,
+            chevron_label,
+            mono_font_family,
+            terminal_count,
+            local_group,
+            show_ssh_badge,
+            dot_color,
+            reorder_hint,
+        } = self;
+        let theme = tokens.ui;
+        let text_size = tokens.metrics.ui_text_xs;
+        let meta_text_size = tokens.metrics.ui_text_2xs;
+        let muted_text = rgb(theme.text_muted);
+        let row_text = rgb(theme.text);
+        let icon_selector = format!("session-header-icon-{id}");
+        let title_selector = format!("session-header-title-{id}");
+        row.child(
+            div()
+                .id(gpui::SharedString::from(format!(
+                    "session-node-toggle-{}",
+                    id
+                )))
+                .w(px(12.0))
+                .h(px(20.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .role(gpui::Role::Button)
+                .aria_label(chevron_label)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |style| style.border_1().border_color(rgb(theme.accent)))
+                .child(oxideterm_gpui_ui::motion::animated_chevron(
+                    tokens,
+                    (
+                        SharedString::from(format!("session-node-chevron-{id}")),
+                        expanded as usize,
+                    ),
+                    svg()
+                        .path(LucideIcon::ChevronRight.path())
+                        .size(px(12.0))
+                        .text_color(muted_text),
+                    expanded,
+                ))
+                .on_click(toggle),
+        )
+        .child(
+            div()
+                .ml(px(6.0))
+                .w(px(14.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .debug_selector(move || icon_selector)
+                .child(leading_icon),
+        )
+        .child(
+            div()
+                .ml(px(6.0))
+                .min_w(px(0.0))
+                .flex_1()
+                .truncate()
+                .text_size(px(text_size))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(row_text)
+                .debug_selector(move || title_selector)
+                .child(display_node_title),
+        )
+        .when_some(port, |row, display_port_text| {
+            row.child(
+                div()
+                    .ml_2()
+                    .flex_none()
+                    .child(oxideterm_gpui_ui::monospace_datum(
+                        tokens,
+                        display_port_text,
+                        Some(mono_font_family.clone()),
+                        oxideterm_gpui_ui::MonospaceDatumOptions::new(
+                            oxideterm_gpui_ui::MonospaceDatumTone::Muted,
+                        )
+                        .text_size(meta_text_size),
+                    )),
+            )
+        })
+        .when(terminal_count > 0, |row| {
+            row.child(
+                div()
+                    .ml_2()
+                    .flex_none()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(3.0))
+                    .when(!local_group, |count| {
+                        count.child(glyph(
+                            LucideIcon::Terminal,
+                            SESSION_TREE_CHILD_ICON_SIZE,
+                            muted_text,
+                        ))
+                    })
+                    .child(oxideterm_gpui_ui::monospace_datum(
+                        tokens,
+                        terminal_count.to_string(),
+                        Some(mono_font_family),
+                        oxideterm_gpui_ui::MonospaceDatumOptions::new(
+                            oxideterm_gpui_ui::MonospaceDatumTone::Muted,
+                        )
+                        .text_size(meta_text_size),
+                    )),
+            )
+        })
+        .when(show_ssh_badge, |row| {
+            row.child(
+                div()
+                    .ml(px(6.0))
+                    .flex_none()
+                    .child(oxideterm_gpui_ui::protocol_micro_badge(
+                        tokens,
+                        "SSH",
+                        oxideterm_gpui_ui::StatusTone::Neutral,
+                    )),
+            )
+        })
+        .child(status_dot(dot_color))
+        .when(reorder_hint, |row| {
+            row.child(div().ml(px(4.0)).flex_none().child(glyph(
+                LucideIcon::ArrowUpDown,
+                12.0,
+                muted_text,
+            )))
+        })
+    }
+}
+
+pub fn node(
+    tokens: &ThemeTokens,
+    motions: &DisclosureMotions,
+    key: &str,
+    header: AnyElement,
+    children: Vec<AnyElement>,
+) -> AnyElement {
+    div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(header)
+        .when(!children.is_empty(), |row| {
+            row.child(motions.render(
+                key,
+                tokens,
+                div().w_full().flex().flex_col().children(children),
+                None,
+            ))
+        })
+        .into_any_element()
+}
+
+pub fn terminal(
+    tokens: &ThemeTokens,
+    session_id: TerminalSessionId,
+    active: bool,
+    text: String,
+    icon: AnyElement,
+    close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    focus: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let theme = tokens.ui;
+    let item_height = item_height(tokens);
+    let text_size = tokens.metrics.ui_text_xs;
+    let icon_selector = format!("session-terminal-icon-{}", session_id.0);
+    let label_selector = format!("session-terminal-label-{}", session_id.0);
+    session_item_surface(theme, active)
+        .id(SharedString::from(format!(
+            "session-terminal-row-{}",
+            session_id.0
+        )))
+        .group("session-terminal-item")
+        .relative()
+        .w_full()
+        .h(px(item_height))
+        .pl(px(6.0))
+        .pr(px(8.0))
+        .gap(px(6.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .rounded(px(tokens.radii.sm))
+        .cursor_pointer()
+        .child(
+            div()
+                .w(px(14.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .debug_selector(move || icon_selector)
+                .child(icon),
+        )
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex_1()
+                .truncate()
+                .text_size(px(text_size))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .text_color(rgb(theme.text))
+                .debug_selector(move || label_selector)
+                .child(text),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!(
+                    "session-terminal-close-{}",
+                    session_id.0
+                )))
+                .size(px(20.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(tokens.radii.sm))
+                .opacity(0.0)
+                .group_hover("session-terminal-item", |button| button.opacity(0.75))
+                .hover(move |button| button.opacity(1.0).bg(rgb(theme.bg_hover)))
+                .child(glyph(LucideIcon::X, 12.0, rgb(theme.text_muted)))
+                .on_mouse_down(MouseButton::Left, close)
+                .on_click(|_, _, cx| cx.stop_propagation()),
+        )
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, focus)
+        .into_any_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn action(
+    tokens: &ThemeTokens,
+    owner_key: &str,
+    debug_key: &'static str,
+    icon: LucideIcon,
+    label: String,
+    variant: SessionActionVariant,
+    active: bool,
+    listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let theme = tokens.ui;
+    let item_height = item_height(tokens);
+    let text_size = tokens.metrics.ui_text_xs;
+    let idle_label_color = mix_rgb(theme.text, theme.text_muted, 0.42);
+    let idle_icon_color = theme.text_muted;
+    let (hover_bg, hover_fg) = match variant {
+        SessionActionVariant::Primary => (theme.bg_hover, theme.text),
+        SessionActionVariant::Danger => (mix_rgb(theme.bg_hover, theme.error, 0.14), theme.error),
+    };
+    let row_selector = format!("session-action-row-{debug_key}");
+    let icon_selector = format!("session-action-icon-{debug_key}");
+    let label_selector = format!("session-action-label-{debug_key}");
+    div()
+        // Stateful id + row text_color ensures GPUI resolves hovered label
+        // colors during request_layout, before GroupHitboxes::push runs in paint.
+        .id(SharedString::from(format!(
+            "session-action-{owner_key}-{debug_key}"
+        )))
+        .group("session-action-row")
+        .h(px(item_height))
+        .w_full()
+        .pl(px(6.0))
+        .pr(px(8.0))
+        .gap(px(6.0))
+        .flex()
+        .flex_row()
+        .items_center()
+        .relative()
+        .rounded(px(tokens.radii.sm))
+        .text_size(px(text_size))
+        .text_color(rgb(if active { theme.text } else { idle_label_color }))
+        .cursor_pointer()
+        // The active SFTP/IDE/forwards row keeps the selected
+        // background and accent icon; the rail is reserved for row
+        // selection.
+        .when(active, |row| {
+            row.bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
+        })
+        .hover(move |row| row.bg(rgb(hover_bg)).text_color(rgb(hover_fg)))
+        .debug_selector(move || row_selector)
+        .child(
+            div()
+                .w(px(14.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .debug_selector(move || icon_selector)
+                .child(
+                    svg()
+                        .path(icon.path())
+                        .size(px(SESSION_TREE_CHILD_ICON_SIZE))
+                        // Mirror the terminal child rows: the icon takes
+                        // the accent color while the row is active.
+                        .text_color(rgb(if active {
+                            theme.accent
+                        } else {
+                            idle_icon_color
+                        }))
+                        .group_hover("session-action-row", move |icon| {
+                            icon.text_color(rgb(hover_fg))
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .min_w(px(0.0))
+                .flex_1()
+                .truncate()
+                .debug_selector(move || label_selector)
+                .child(label),
+        )
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, listener)
+        .into_any_element()
+}
+
+/// Only the final visible child ends its guide. A jump host may have nested
+/// nodes following the command rows, in which case its rail continues.
+#[allow(clippy::too_many_arguments)]
+pub fn segments<T, A>(
+    tokens: &ThemeTokens,
+    depth: usize,
+    ancestor_continues: &[bool],
+    continues: bool,
+    terminals: &[T],
+    tools: impl ExactSizeIterator<Item = A>,
+    lifecycle: impl ExactSizeIterator<Item = A>,
+    mut terminal: impl FnMut(&T, usize) -> AnyElement,
+    mut action: impl FnMut(A, bool) -> AnyElement,
+) -> Vec<AnyElement> {
+    let has_tools = tools.len() > 0;
+    let has_lifecycle = lifecycle.len() > 0;
+    let mut remaining = terminals.len() + tools.len() + lifecycle.len();
+    let mut children = Vec::with_capacity(remaining + 2);
+    let guide = |last, child| {
+        tree_guide_child(
+            tokens,
+            TreeGuideMetrics::session_tree(),
+            depth,
+            ancestor_continues,
+            last,
+            child,
+        )
+    };
+    for (index, id) in terminals.iter().enumerate() {
+        remaining -= 1;
+        children.push(guide(!continues && remaining == 0, terminal(id, index + 1)));
+    }
+    if !terminals.is_empty() && (has_tools || has_lifecycle) {
+        children.push(guide(
+            false,
+            div()
+                .w_full()
+                .h(px(7.0))
+                .pl(px(6.0))
+                .pr(px(8.0))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(1.0))
+                        .bg(rgba((tokens.ui.border << 8) | 0x38)),
+                )
+                .into_any_element(),
+        ));
+    }
+    for tool in tools {
+        remaining -= 1;
+        children.push(guide(!continues && remaining == 0, action(tool, false)));
+    }
+    if has_tools && has_lifecycle {
+        children.push(guide(false, div().w_full().h(px(2.0)).into_any_element()));
+    }
+    for last in lifecycle {
+        remaining -= 1;
+        children.push(guide(!continues && remaining == 0, action(last, true)));
+    }
+    children
+}

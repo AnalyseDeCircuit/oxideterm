@@ -1,13 +1,5 @@
 use super::*;
-use gpui::{StatefulInteractiveElement, point};
-use oxideterm_gpui_ui::select::{
-    select_option_action, select_option_highlighted, select_overlay_popup_with_max_height,
-    select_separator,
-};
-
-use oxideterm_gpui_host_tools::rail::{
-    self, MONITORING_TOOL_COUNT, TOOLS, overflow_tools, tool_stack_height, visible_tool_count,
-};
+use oxideterm_gpui_host_tools::rail::{TOOLS, overflow_tools, view::ToolRail};
 
 fn context_host_tools_in_focus(
     active_surface: ActiveSurface,
@@ -40,37 +32,17 @@ fn context_host_tools_in_focus(
 }
 
 impl WorkspaceApp {
-    fn context_tool_separator(&self) -> gpui::Div {
-        div()
-            .flex_none()
-            .w(px(self.tokens.metrics.divider_width))
-            .h(px(self.tokens.metrics.divider_height))
-            .mt(px(rail::DIVIDER_MARGIN))
-            .mb(px(
-                self.tokens.metrics.activity_icon_gap + rail::DIVIDER_MARGIN
-            ))
-            .bg(self.workspace_chrome_divider())
+    fn tool_rail(&self, window: &Window) -> ToolRail<'_> {
+        ToolRail {
+            tokens: &self.tokens,
+            header_height: self.window_titlebar_height(window) + self.tokens.metrics.tabbar_height,
+            inset: PRIMARY_SIDEBAR_CONTENT_TOP_INSET,
+            lock_visible: self.settings_store.settings().sidebar_ui.show_app_lock_icon,
+        }
     }
-
     fn context_tool_count(&self, window: &Window) -> usize {
-        let metrics = self.tokens.metrics;
-        let lock_height = if self.settings_store.settings().sidebar_ui.show_app_lock_icon {
-            metrics.activity_icon_size + metrics.activity_icon_gap + self.tokens.spacing.two * 2.0
-        } else {
-            0.0
-        };
-        let available = f32::from(window.viewport_size().height)
-            - self.window_titlebar_height(window)
-            - metrics.tabbar_height
-            - PRIMARY_SIDEBAR_CONTENT_TOP_INSET
-            - lock_height;
-        visible_tool_count(
-            available,
-            metrics.activity_icon_size + metrics.activity_icon_gap,
-            rail::separator_height(metrics),
-        )
+        self.tool_rail(window).visible_count(window)
     }
-
     fn context_tool_active(&self, tool: ContextSidebarTool, cx: &App) -> bool {
         self.context_sidebar_visible()
             && self.rails.context_panel == ContextSidebarPanel::HostTools
@@ -137,96 +109,82 @@ impl WorkspaceApp {
         let count = self.context_tool_count(window);
         let dimmed = self.context_host_tools_dimmed(cx);
         let local_only = !self.has_live_ssh_connections();
-        let mut buttons = div()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .pt(px(PRIMARY_SIDEBAR_CONTENT_TOP_INSET))
-            .child(self.render_activity_icon(SidebarSection::Assistant, LucideIcon::Sparkles, cx))
-            .child(self.context_tool_separator());
-        for (index, tool) in TOOLS.iter().take(count).copied().enumerate() {
-            if index == MONITORING_TOOL_COUNT {
-                buttons = buttons.child(self.context_tool_separator());
-            }
-            let active = self.context_tool_active(tool, cx);
-            buttons = buttons.child(
-                div()
-                    .flex_none()
-                    .mb(px(self.tokens.metrics.activity_icon_gap))
-                    .child(self.workspace_tooltip_icon_button(
+        let assistant =
+            self.render_activity_icon(SidebarSection::Assistant, LucideIcon::Sparkles, cx);
+        self.tool_rail(window).column(
+            window,
+            assistant,
+            true,
+            || {
+                oxideterm_gpui_shell::activity::separator(
+                    &self.tokens,
+                    self.workspace_chrome_divider(),
+                )
+            },
+            |tool| {
+                let active = tool.map_or_else(
+                    || {
+                        self.context_tools_menu.is_some()
+                            || TOOLS[count..]
+                                .iter()
+                                .any(|t| self.context_tool_active(*t, cx))
+                    },
+                    |t| self.context_tool_active(t, cx),
+                );
+                let (icon, tooltip, id) = match tool {
+                    Some(tool) => (
                         tool.icon(),
-                        self.tokens.metrics.activity_icon_glyph_size,
-                        rgb(context_rail_icon_color_hex(&self.tokens, active, dimmed)),
-                        context_rail_icon_button_options(
-                            &self.tokens,
-                            self.settings_panel_background(self.tokens.ui.shell_active_bg()),
-                            active,
-                            dimmed,
-                        ),
                         self.context_tool_tooltip(tool.label_key(), local_only),
                         "context-tool",
-                        true,
-                        cx.listener(move |this, _, _, cx| {
-                            this.activate_context_tool(tool, cx);
-                            cx.stop_propagation();
-                        }),
-                        cx.entity(),
-                    )),
-            );
-        }
-        let overflow = overflow_tools(count);
-        if overflow.is_empty() {
-            return buttons.into_any_element();
-        }
-        let active = self.context_tools_menu.is_some()
-            || overflow
-                .iter()
-                .any(|tool| self.context_tool_active(*tool, cx));
-        buttons
-            .child(
-                div()
-                    .flex_none()
-                    .mb(px(self.tokens.metrics.activity_icon_gap))
-                    .child(self.workspace_tooltip_icon_button(
+                    ),
+                    None => (
                         LucideIcon::MoreVertical,
-                        self.tokens.metrics.activity_icon_glyph_size,
-                        rgb(context_rail_icon_color_hex(&self.tokens, active, dimmed)),
-                        context_rail_icon_button_options(
-                            &self.tokens,
-                            self.settings_panel_background(self.tokens.ui.shell_active_bg()),
-                            active,
-                            dimmed,
-                        ),
                         self.i18n.t("sidebar.panels.more_tools"),
                         "context-tools-more",
-                        true,
-                        cx.listener(move |this, _, window, cx| {
-                            let open = this.context_tools_menu.is_none();
-                            this.prepare_modal_interaction_boundary(cx);
-                            if open {
-                                let overflow = overflow_tools(this.context_tool_count(window));
-                                if overflow.is_empty() {
-                                    return;
-                                }
-                                let active_tool = this.host_tools.read(cx).active_tool();
-                                let index = overflow
-                                    .iter()
-                                    .position(|tool| *tool == active_tool)
-                                    .unwrap_or(0);
-                                this.context_tools_menu = Some(overflow[index]);
-                                this.context_tools_menu_scroll.scroll_to_item(index);
-                                window.focus(&this.focus_handle, cx);
-                            }
+                    ),
+                };
+                self.workspace_tooltip_icon_button(
+                    icon,
+                    self.tokens.metrics.activity_icon_glyph_size,
+                    rgb(context_rail_icon_color_hex(&self.tokens, active, dimmed)),
+                    context_rail_icon_button_options(
+                        &self.tokens,
+                        self.settings_panel_background(self.tokens.ui.shell_active_bg()),
+                        active,
+                        dimmed,
+                    ),
+                    tooltip,
+                    id,
+                    true,
+                    cx.listener(move |this, _, window, cx| {
+                        if let Some(tool) = tool {
+                            this.activate_context_tool(tool, cx);
                             cx.stop_propagation();
-                            cx.notify();
-                        }),
-                        cx.entity(),
-                    )),
-            )
-            .into_any_element()
+                            return;
+                        }
+                        let open = this.context_tools_menu.is_none();
+                        this.prepare_modal_interaction_boundary(cx);
+                        if open {
+                            let overflow = overflow_tools(this.context_tool_count(window));
+                            if overflow.is_empty() {
+                                return;
+                            }
+                            let active_tool = this.host_tools.read(cx).active_tool();
+                            let index = overflow
+                                .iter()
+                                .position(|tool| *tool == active_tool)
+                                .unwrap_or(0);
+                            this.context_tools_menu = Some(overflow[index]);
+                            this.context_tools_menu_scroll.scroll_to_item(index);
+                            window.focus(&this.focus_handle, cx);
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                    cx.entity(),
+                )
+            },
+        )
     }
 
     pub(in crate::workspace) fn render_context_tools_menu(
@@ -239,102 +197,24 @@ impl WorkspaceApp {
             self.context_tools_menu = None;
             return None;
         }
-        let count = self.context_tool_count(window);
-        let overflow = overflow_tools(count);
-        if overflow.is_empty() {
+        let menu = self.tool_rail(window).menu(
+            window,
+            &self.i18n,
+            highlighted,
+            &self.context_tools_menu_scroll,
+            self.settings_store.settings().sidebar_ui.swap_sidebars,
+            "context-tools-menu-motion",
+            |tool| self.context_tool_active(tool, cx),
+            |this, tool, _, cx| match tool {
+                Some(tool) => this.activate_context_tool(tool, cx),
+                None => this.context_tools_menu = None,
+            },
+            cx,
+        );
+        if menu.is_none() {
             self.context_tools_menu = None;
-            return None;
         }
-        let highlighted = if overflow.contains(&highlighted) {
-            highlighted
-        } else {
-            overflow[0]
-        };
-        let max_height = (f32::from(window.viewport_size().height) - 24.0)
-            .min(self.tokens.metrics.ui_select_max_height);
-        let mut popup = select_overlay_popup_with_max_height(&self.tokens, 220.0, max_height)
-            .id("context-tools-menu")
-            .track_scroll(&self.context_tools_menu_scroll);
-        for (index, tool) in overflow.into_iter().enumerate() {
-            let option = select_option_action(
-                select_option_highlighted(
-                    &self.tokens,
-                    self.i18n.t(tool.label_key()),
-                    self.context_tool_active(tool, cx),
-                    highlighted == tool,
-                ),
-                false,
-                false,
-                cx.listener(move |this, _, _, cx| {
-                    this.activate_context_tool(tool, cx);
-                    cx.stop_propagation();
-                }),
-            );
-            // Keep one scroll item per tool, including its optional group divider.
-            popup = popup.child(
-                div()
-                    .when(index > 0 && count + index == MONITORING_TOOL_COUNT, |row| {
-                        row.child(select_separator(&self.tokens))
-                    })
-                    .child(option),
-            );
-        }
-        let metrics = self.tokens.metrics;
-        // The fixed rail has no scroll transform. Derive the trigger position from the same
-        // layout inputs in this frame, so resizing cannot leave a cached anchor behind.
-        let top = self.window_titlebar_height(window)
-            + metrics.tabbar_height
-            + PRIMARY_SIDEBAR_CONTENT_TOP_INSET
-            + tool_stack_height(
-                count,
-                metrics.activity_icon_size + metrics.activity_icon_gap,
-                rail::separator_height(metrics),
-            );
-        Some(
-            popover_backdrop()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.context_tools_menu = None;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _, _, cx| {
-                        this.context_tools_menu = None;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .child(deferred(
-                    anchored()
-                        .anchor(if self.settings_store.settings().sidebar_ui.swap_sidebars {
-                            Corner::TopLeft
-                        } else {
-                            Corner::TopRight
-                        })
-                        .position(point(
-                            if self.settings_store.settings().sidebar_ui.swap_sidebars {
-                                px(metrics.activity_bar_width + 4.0)
-                            } else {
-                                window.viewport_size().width - px(metrics.activity_bar_width + 4.0)
-                            },
-                            px(top),
-                        ))
-                        .position_mode(AnchoredPositionMode::Window)
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
-                            &self.tokens,
-                            "context-tools-menu-motion",
-                            div().child(popup),
-                            -6.0,
-                            point(0.5, 0.0),
-                        )),
-                ))
-                .into_any_element(),
-        )
+        menu
     }
 
     pub(in crate::workspace) fn handle_context_tools_menu_key(

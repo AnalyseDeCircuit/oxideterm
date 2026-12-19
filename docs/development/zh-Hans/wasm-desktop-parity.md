@@ -56,6 +56,10 @@
 
 ## 2. 标签、分屏、面板和键盘
 
+[活动栏](../../../crates/oxideterm-gpui-shell/src/activity.rs)统一排列两侧入口；[工具列与溢出菜单](../../../crates/oxideterm-gpui-host-tools/src/rail/view.rs)按可用高度分配空间。缩短窗口时检查「更多工具」能访问末尾项目。桌面还要为应用锁预留空间，并保留插件入口与后台终端弹层。
+
+[活动会话面板](../../../crates/oxideterm-gpui-shell/src/sessions.rs)和[会话树](../../../crates/oxideterm-gpui-shell/src/sessions/tree.rs)共用桌面的行高、选中样式、树线和操作分组。默认字号下节点高 28 px，子行高 24 px，选中底色使用强调色和 `0x1a` 透明通道。检查筛选无结果时底栏总数不变，关闭一个终端后同节点的另一个终端仍可用。桌面保留虚拟列表、批量选择和拖拽。
+
 对照：[共享标签事件](../../../crates/oxideterm-gpui-shell/src/tabs/strip.rs)、[共享标签菜单](../../../crates/oxideterm-gpui-shell/src/tabs/menu.rs)、[共享窗格事件](../../../crates/oxideterm-gpui-shell/src/panes.rs)、[桌面导航](../../../crates/oxideterm-gpui-app/src/workspace/tabs/navigation.rs)、[Web 的 tab_request、pane_request、key](../../../crates/oxideterm-gpui-web/src/host.rs)、[两侧栏](../../../crates/oxideterm-gpui-web/src/host/sidebar.rs)。
 
 | 编号 | 差异 | 处理 |
