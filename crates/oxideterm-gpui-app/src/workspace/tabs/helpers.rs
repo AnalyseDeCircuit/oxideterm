@@ -1,31 +1,11 @@
 use chrono::{DateTime, Utc};
 use oxideterm_connections::ConnectionStore;
+use oxideterm_gpui_shell::welcome::WelcomeRecentKind;
 use oxideterm_remote_desktop::RemoteDesktopProtocol;
-
-pub(super) const WELCOME_PAGE_PADDING: f32 = 24.0;
-const WELCOME_COMPACT_LAYOUT_WIDTH: f32 = 800.0;
-
-/// Compact section spacing follows the usable width after page gutters.
-pub(super) fn welcome_layout_is_compact(available_width: f32) -> bool {
-    available_width - 2.0 * WELCOME_PAGE_PADDING < WELCOME_COMPACT_LAYOUT_WIDTH
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-/// Identifies the transport without carrying any connection credentials.
-pub(super) enum WelcomeRecentKind {
-    Ssh,
-    Serial,
-    Telnet,
-    Mosh,
-    Et,
-    Rdp,
-    Vnc,
-    Spice,
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 /// Keeps the start page decoupled from transport-specific open implementations.
-pub(super) enum WelcomeRecentTarget {
+pub(crate) enum WelcomeRecentTarget {
     Ssh(String),
     Serial(String),
     Telnet(String),

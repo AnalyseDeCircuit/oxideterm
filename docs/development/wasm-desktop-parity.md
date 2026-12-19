@@ -23,7 +23,13 @@ Item IDs are retained for cross-reference. ☑ Resolved within the stated scope;
 
 ## 1. Workspace, welcome page, and window appearance
 
-Compare the [desktop title bar](../../crates/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs), [desktop welcome page](../../crates/oxideterm-gpui-app/src/workspace/tabs/render.rs), [desktop recent connections](../../crates/oxideterm-gpui-app/src/workspace/tabs/helpers.rs), [Web shell and welcome page](../../crates/oxideterm-gpui-web/src/host/chrome.rs), and [Web startup](../../crates/oxideterm-gpui-web/src/boot.rs).
+Compare the [desktop title bar](../../crates/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs), [shared welcome page](../../crates/oxideterm-gpui-shell/src/welcome.rs), [desktop entry point](../../crates/oxideterm-gpui-app/src/workspace/tabs/render.rs), [desktop recent connections](../../crates/oxideterm-gpui-app/src/workspace/tabs/helpers.rs), [Web entry point](../../crates/oxideterm-gpui-web/src/host/chrome.rs), and [Web startup](../../crates/oxideterm-gpui-web/src/boot.rs).
+
+Use the desktop welcome page before extraction (`ef3241c6c`) as the baseline. Match theme, language, and logical content width, with and without a background image:
+
+- At 847 px, actions sit above recent connections with a 22 px gap. At 848 px, recent connections sit to the left of actions with a 28 px gap. Keep 24 px side gutters, an 860 px content cap, and vertical page scrolling in short windows.
+- Check zero, one, and at least five recent entries. Show up to four by last use, counting all saved items separately. At default text sizes, recent rows, primary tiles, and utility rows measure 53, 66, and 45 px respectively. Desktop privacy mode masks both names and endpoints.
+- Preserve desktop left-button-down activation, hover hints, and transport-specific opening behavior. Show effective bindings and omit unbound shortcuts. Browser actions reflect host capabilities; a gateway terminal is never labeled as local.
 
 | ID | User-visible difference | Handling |
 |---|---|---|

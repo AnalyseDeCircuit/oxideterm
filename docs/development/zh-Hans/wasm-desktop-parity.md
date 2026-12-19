@@ -23,7 +23,13 @@
 
 ## 1. 工作台、欢迎页与窗口外观
 
-对照：[桌面标题栏](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs)、[桌面欢迎页](../../../crates/oxideterm-gpui-app/src/workspace/tabs/render.rs)、[桌面最近连接](../../../crates/oxideterm-gpui-app/src/workspace/tabs/helpers.rs)、[Web 外壳与欢迎页](../../../crates/oxideterm-gpui-web/src/host/chrome.rs)、[Web 启动](../../../crates/oxideterm-gpui-web/src/boot.rs)。
+对照：[桌面标题栏](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs)、[共享欢迎页](../../../crates/oxideterm-gpui-shell/src/welcome.rs)、[桌面入口](../../../crates/oxideterm-gpui-app/src/workspace/tabs/render.rs)、[桌面最近连接](../../../crates/oxideterm-gpui-app/src/workspace/tabs/helpers.rs)、[Web 入口](../../../crates/oxideterm-gpui-web/src/host/chrome.rs)、[Web 启动](../../../crates/oxideterm-gpui-web/src/boot.rs)。
+
+欢迎页以迁移前的桌面实现（`ef3241c6c`）为基准。对照时使用相同主题、语言和内容区逻辑宽度，分别检查有无背景图：
+
+- 内容区宽 847 px 时操作在上、最近连接在下，间距 22 px；848 px 时最近连接在左、操作在右，间距 28 px。两侧各留 24 px，内容最大宽度 860 px。高度不足时整页纵向滚动。
+- 检查无记录、1 条和至少 5 条记录。最多展示最近使用的 4 条，保存总数单独计算。默认字号下最近行高 53 px，主操作高 66 px，工具行高 45 px。桌面隐私模式遮蔽名称和地址。
+- 桌面保留左键按下触发、悬停提示和各协议的打开方式。快捷键以当前绑定为准，已解绑的操作不显示键帽。浏览器按实际能力提供操作，不把网关终端标为本地终端。
 
 | 编号 | 用户可见的差异 | 处理 |
 |---|---|---|

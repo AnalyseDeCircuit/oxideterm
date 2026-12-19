@@ -1,71 +1,16 @@
 use super::*;
 use oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget;
+use oxideterm_gpui_shell::welcome::{
+    BrandIcon, RecentConnection, TerminalLaunch, WelcomeActions, WelcomeHost, WelcomePage,
+    WelcomeRecentKind,
+};
 use oxideterm_gpui_ui::{
     button::{ButtonRadius, IconButtonOptions, icon_button},
-    modal::rounded_shell_child_radius,
-    theme_card_surface_shadow,
     tooltip::tooltip_view,
 };
 use oxideterm_settings_model::{
     AppearanceSchemeError, apply_appearance_mode, next_appearance_scheme,
 };
-use oxideterm_theme::AppUiColors;
-
-const WELCOME_CONTENT_MAX_WIDTH: f32 = 860.0;
-const WELCOME_PAGE_PADDING: f32 = 24.0;
-const WELCOME_COMPACT_LAYOUT_WIDTH: f32 = 800.0;
-const WELCOME_BRAND_BADGE_SIZE: f32 = 42.0;
-const WELCOME_BRAND_BADGE_RADIUS: f32 = 9.5;
-const RECENT_CONNECTION_LIMIT: usize = 4;
-
-fn welcome_card_background(theme: AppUiColors) -> u32 {
-    if theme.is_light() {
-        theme.bg_panel
-    } else {
-        theme.bg_card
-    }
-}
-
-fn welcome_keycap_background(theme: AppUiColors) -> u32 {
-    if theme.is_light() {
-        theme.bg_sunken
-    } else {
-        theme.bg_card
-    }
-}
-
-#[derive(Clone, Copy)]
-struct WelcomeWorkbenchMetrics {
-    sm_line_height: f32,
-    xs_line_height: f32,
-    recent_row_height: f32,
-    utility_row_height: f32,
-    guidance_stack_gap: f32,
-    primary_tile_height: f32,
-}
-
-fn welcome_workbench_metrics(tokens: &ThemeTokens) -> WelcomeWorkbenchMetrics {
-    // Explicit row and line heights keep CJK and ASCII labels at identical box
-    // heights and align the full 4-row recent card bottom edge with the right
-    // guidance stack without forcing `< 4` recent rows to stretch.
-    let sm_line_height = (tokens.metrics.ui_text_sm + 5.0).round();
-    let xs_line_height = (tokens.metrics.ui_text_xs + 4.0).round();
-    let recent_row_height = (sm_line_height + 2.0 + xs_line_height + 16.0).max(48.0);
-    let utility_row_height = sm_line_height + 26.0;
-    let guidance_stack_gap = 12.0;
-    let full_recent_card_height = 4.0 * recent_row_height + 5.0;
-    let utility_card_height = 3.0 * utility_row_height + 4.0;
-    let primary_tile_height =
-        (full_recent_card_height - guidance_stack_gap - utility_card_height).max(52.0);
-    WelcomeWorkbenchMetrics {
-        sm_line_height,
-        xs_line_height,
-        recent_row_height,
-        utility_row_height,
-        guidance_stack_gap,
-        primary_tile_height,
-    }
-}
 
 pub(super) fn glyph(icon: LucideIcon, size: f32, color: u32) -> AnyElement {
     svg()
@@ -381,678 +326,112 @@ impl Workspace {
     }
 
     pub(super) fn empty_workspace(&self, w: &Window, cx: &Context<Self>) -> AnyElement {
-        let theme = self.tokens.ui;
-        let available = self.welcome_available_width(w, cx);
-        let compact = available - 2.0 * WELCOME_PAGE_PADDING < WELCOME_COMPACT_LAYOUT_WIDTH;
-        let recent = self.render_welcome_recent_connections(cx);
-        let guidance = self.render_welcome_guidance(cx);
-        let workbench = if let Some(guidance) = guidance {
-            let grid = div()
-                .w_full()
-                .min_w_0()
-                .grid()
-                .grid_cols(if compact { 1 } else { 2 })
-                .items_start()
-                .gap(px(if compact { 22.0 } else { 28.0 }));
-            if compact {
-                grid.child(guidance.w_full().min_w_0())
-                    .child(recent.w_full().min_w_0())
-            } else {
-                grid.child(recent.w_full().min_w_0())
-                    .child(guidance.w_full().min_w_0())
-            }
-        } else {
-            recent.w_full()
-        };
-
-        div()
-            .size_full()
-            .when(self.window_wallpaper().is_none(), |view| {
-                view.bg(rgb(theme.bg))
-            })
-            .text_color(rgb(theme.text_muted))
-            .child(
-                div()
-                    .id("welcome-workspace-scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .w_full()
-                            .min_h_full()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .justify_center()
-                            .px(px(WELCOME_PAGE_PADDING))
-                            .pt(px(28.0))
-                            .pb(px(48.0))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .max_w(px(WELCOME_CONTENT_MAX_WIDTH))
-                                    .flex()
-                                    .flex_col()
-                                    .items_start()
-                                    .gap(px(22.0))
-                                    .child(self.render_welcome_header(cx))
-                                    .child(workbench)
-                                    .child(self.render_welcome_shortcuts(cx)),
-                            ),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn render_welcome_header(&self, cx: &App) -> AnyElement {
-        let theme = self.tokens.ui;
-        let wordmark_size = self.tokens.metrics.welcome_wordmark_font_size;
-        let variant = self.settings.read(cx).settings(cx).appearance.app_icon;
-        let scaled_icon = WELCOME_BRAND_BADGE_SIZE * crate::icon::APP_ICON_CANVAS_TO_SQUIRCLE_SCALE;
-        let badge = theme_card_surface_shadow(
-            div()
-                .size(px(WELCOME_BRAND_BADGE_SIZE))
-                .relative()
-                .flex_none()
-                .overflow_hidden()
-                .rounded(px(WELCOME_BRAND_BADGE_RADIUS))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    img(crate::icon::app_icon_source(variant))
-                        .size(px(scaled_icon))
-                        .flex_none()
-                        .object_fit(ObjectFit::Contain),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(WELCOME_BRAND_BADGE_RADIUS))
-                        .border_1()
-                        .border_color(rgba((theme.border << 8) | 0x80)),
-                ),
-            &self.tokens,
-        );
-
-        div()
-            .w_full()
-            .pb(px(18.0))
-            .border_b_1()
-            .border_color(rgba((theme.border << 8) | 0x66))
-            .flex()
-            .flex_col()
-            .items_start()
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(14.0))
-                    .child(badge)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .text_size(px(wordmark_size))
-                            .line_height(px(wordmark_size + 4.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.text_heading))
-                            .child(self.i18n.t("layout.empty.title")),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn render_welcome_recent_connections(&self, cx: &Context<Self>) -> Div {
-        let theme = self.tokens.ui;
-        let has_background = self.window_wallpaper().is_some();
-        let alpha = oxideterm_gpui_ui::theme_glass_card_background_alpha(&self.tokens);
-        let fill =
-            move |color| oxideterm_gpui_ui::color_for_background(color, has_background, alpha);
-        let metrics = welcome_workbench_metrics(&self.tokens);
-        let inner_radius = rounded_shell_child_radius(self.tokens.radii.lg);
+        let settings = self.settings.read(cx).settings(cx);
         let saved = &self.catalog_data.items;
         let mut recent: Vec<_> = saved
             .iter()
-            .filter_map(|row| {
-                let timestamp = row.last_used.as_deref()?;
-                Some((timestamp, row))
-            })
+            .filter_map(|row| Some((row.last_used.as_deref()?, row)))
             .collect();
         recent.sort_by(|a, b| b.0.cmp(a.0).then_with(|| a.1.id().cmp(b.1.id())));
-        recent.truncate(RECENT_CONNECTION_LIMIT);
-        let count_label = self
-            .i18n
-            .t("layout.empty.saved_count")
-            .replace("{{count}}", &saved.len().to_string());
-
-        let container = div()
-            .w_full()
-            .rounded(px(self.tokens.radii.lg))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | 0x80))
-            .bg(fill(welcome_card_background(theme)))
-            .overflow_hidden();
-
-        let empty_action = if self.demo {
-            Action::Catalog
-        } else {
-            Action::Ble
-        };
-        let body = if recent.is_empty() {
-            container.child(
-                div()
-                    .w_full()
-                    .px(px(16.0))
-                    .py(px(18.0))
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .justify_center()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t("layout.empty.recent_connections_empty")),
-                    )
-                    .when(self.action_available(empty_action, cx), |col| {
-                        col.child(
-                            div()
-                                .id("welcome-recent-open-manager")
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(theme.accent))
-                                .cursor_pointer()
-                                .hover(move |row| row.text_color(rgb(theme.accent_hover)))
-                                .child(glyph(
-                                    if self.demo {
-                                        LucideIcon::LayoutList
-                                    } else {
-                                        LucideIcon::Bluetooth
-                                    },
-                                    14.0,
-                                    theme.accent,
-                                ))
-                                .child(self.i18n.t(if self.demo {
-                                    "layout.empty.open_session_manager"
-                                } else {
-                                    "modals.new_connection.transport_ble"
-                                }))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |h, _, w, cx| {
-                                        h.action(empty_action, w, cx);
-                                        cx.stop_propagation();
-                                    }),
-                                ),
-                        )
-                    }),
-            )
-        } else {
-            let count = recent.len();
-            let mut list = div().w_full().flex().flex_col();
-            for (index, (_, row)) in recent.into_iter().enumerate() {
-                let node_id = row.id().to_owned();
-                if index > 0 {
-                    list = list.child(div().h(px(1.0)).bg(rgba((theme.border << 8) | 0x45)));
-                }
-                let is_first = index == 0;
-                let is_last = index + 1 == count;
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("welcome-recent-{node_id}")))
-                        .w_full()
-                        .min_w_0()
-                        .h(px(metrics.recent_row_height))
-                        .px(px(12.0))
-                        .when(is_first, |r| r.rounded_t(px(inner_radius)))
-                        .when(is_last, |r| r.rounded_b(px(inner_radius)))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.0))
-                        .cursor_pointer()
-                        .hover(move |r| {
-                            r.bg(oxideterm_gpui_ui::color_for_background(
-                                theme.bg_hover,
-                                has_background,
-                                0x80,
-                            ))
-                        })
-                        .child({
-                            let is_ble = crate::ble::is_ble_node(&node_id);
-                            div()
-                                .size(px(28.0))
-                                .flex_none()
-                                .rounded(px(self.tokens.radii.sm))
-                                .border_1()
-                                .border_color(rgba((theme.border << 8) | 0x66))
-                                .bg(fill(theme.bg_sunken))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(glyph(
-                                    if is_ble {
-                                        LucideIcon::Bluetooth
-                                    } else if matches!(
-                                        row.target,
-                                        SessionManagerOpenTarget::StandaloneSftp(_)
-                                    ) {
-                                        LucideIcon::FolderSync
-                                    } else {
-                                        LucideIcon::Server
-                                    },
-                                    14.0,
-                                    theme.text_secondary,
-                                ))
-                        })
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                                        .line_height(px(metrics.sm_line_height))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(theme.text))
-                                        .child(row.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                                        .line_height(px(metrics.xs_line_height))
-                                        .text_color(rgb(theme.text_muted))
-                                        .child(row.subtitle.clone()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .rounded(px(self.tokens.radii.xs))
-                                        .border_1()
-                                        .border_color(rgba((theme.border << 8) | 0x66))
-                                        .bg(fill(theme.bg_sunken))
-                                        .px(px(6.0))
-                                        .py(px(1.0))
-                                        .font_family("Lilex")
-                                        .text_size(px(self.tokens.metrics.ui_text_2xs))
-                                        .text_color(rgb(theme.text_muted))
-                                        .child(if crate::ble::is_ble_node(&node_id) {
-                                            "BLE".to_string()
-                                        } else if matches!(
-                                            row.target,
-                                            SessionManagerOpenTarget::StandaloneSftp(_)
-                                        ) {
-                                            self.i18n.t("sidebar.panels.sftp")
-                                        } else {
-                                            self.i18n.t("terminal.typeSsh")
-                                        }),
-                                )
-                                .child(glyph(LucideIcon::ChevronRight, 13.0, theme.text_muted)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |h, _, w, cx| {
-                                h.connect_catalog_item(&node_id, w, cx);
-                                cx.stop_propagation();
-                            }),
-                        ),
-                );
+        let recent = recent.into_iter().map(|(_, row)| {
+            let id = row.id();
+            let kind = if crate::ble::is_ble_node(id) {
+                WelcomeRecentKind::Ble
+            } else if matches!(row.target, SessionManagerOpenTarget::StandaloneSftp(_)) {
+                WelcomeRecentKind::Sftp
+            } else {
+                WelcomeRecentKind::Ssh
+            };
+            RecentConnection {
+                element_id: Some(format!("welcome-recent-{id}").into()),
+                target: id.to_owned(),
+                name: row.name.clone(),
+                subtitle: row.subtitle.clone(),
+                kind,
             }
-            container.child(list)
-        };
+        });
+        let available = |action| self.action_available(action, cx).then_some(action);
+        WelcomePage {
+            host: self,
+            tokens: &self.tokens,
+            i18n: &self.i18n,
+            ui_font: None,
+            mono_font: oxideterm_gpui_settings_view::components::settings_mono_font_family(
+                settings,
+            ),
+            privacy_mode: false,
+            saved_count: saved.len(),
+            actions: WelcomeActions {
+                new_connection: available(Action::NewConnection),
+                terminal: available(Action::Terminal).map(|action| {
+                    if self.demo {
+                        TerminalLaunch::Local(action)
+                    } else {
+                        TerminalLaunch::Gateway(action)
+                    }
+                }),
+                import: available(Action::ImportConnections)
+                    .map(|action| (action, "settings_view.connections.ssh_config.pick_file")),
+                session_manager: available(Action::Catalog),
+                cloud_sync: available(Action::CloudSync)
+                    .map(|action| (action, "plugin.cloud_sync.browser_preview")),
+                bluetooth: available(Action::Ble),
+            },
+        }
+        .render(
+            self.welcome_available_width(w, cx),
+            self.window_wallpaper().is_some(),
+            BrandIcon::Padded {
+                source: crate::icon::app_icon_source(settings.appearance.app_icon),
+                scale: crate::icon::APP_ICON_CANVAS_TO_SQUIRCLE_SCALE,
+            },
+            recent,
+            cx,
+        )
+    }
+}
 
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .w_full()
-                    .h(px(20.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t("layout.empty.recent_connections")),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(theme.text_muted))
-                            .child(count_label),
-                    ),
-            )
-            .child(body)
+impl WelcomeHost for Workspace {
+    type Action = Action;
+    type Target = String;
+
+    fn open_welcome_recent_target(
+        &mut self,
+        target: &String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.connect_catalog_item(target, window, cx);
     }
 
-    fn render_welcome_guidance(&self, cx: &Context<Self>) -> Option<Div> {
-        let theme = self.tokens.ui;
-        let has_background = self.window_wallpaper().is_some();
-        let alpha = oxideterm_gpui_ui::theme_glass_card_background_alpha(&self.tokens);
-        let fill =
-            move |color| oxideterm_gpui_ui::color_for_background(color, has_background, alpha);
-        let metrics = welcome_workbench_metrics(&self.tokens);
-        let inner_radius = rounded_shell_child_radius(self.tokens.radii.lg);
+    fn run_welcome_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.action(action, window, cx);
+    }
 
-        let primary_actions = [
-            (
-                LucideIcon::Plus,
-                "layout.empty.new_connection",
-                "layout.empty.new_connection_hint",
-                Action::NewConnection,
-                true,
-            ),
-            (
-                LucideIcon::Terminal,
-                if self.demo {
-                    "layout.empty.new_local_terminal"
-                } else {
-                    "menu.new_terminal"
-                },
-                if self.demo {
-                    "layout.empty.new_local_terminal_hint"
-                } else {
-                    "onboarding.gateway_terminal_desc"
-                },
-                Action::Terminal,
-                false,
-            ),
-        ];
-
-        let utility_actions = [
-            (
-                LucideIcon::FolderInput,
-                "layout.empty.import_connections",
-                "settings_view.connections.ssh_config.pick_file",
-                Action::ImportConnections,
-            ),
-            (
-                LucideIcon::LayoutList,
-                "layout.empty.open_session_manager",
-                "layout.empty.open_session_manager_hint",
-                Action::Catalog,
-            ),
-            (
-                LucideIcon::Cloud,
-                "plugin.cloud_sync.panel_title",
-                "plugin.cloud_sync.browser_preview",
-                Action::CloudSync,
-            ),
-        ];
-
-        let mut utility_list = div()
-            .w_full()
-            .rounded(px(self.tokens.radii.lg))
-            .border_1()
-            .border_color(rgba((theme.border << 8) | 0x80))
-            .bg(fill(welcome_card_background(theme)))
-            .overflow_hidden()
-            .flex()
-            .flex_col();
-        let utility_actions: Vec<_> = utility_actions
-            .into_iter()
-            .filter(|(_, _, _, a)| self.action_available(*a, cx))
-            .collect();
-        let primary_actions: Vec<_> = primary_actions
-            .into_iter()
-            .filter(|(_, _, _, action, _)| self.action_available(*action, cx))
-            .collect();
-        if primary_actions.is_empty() && utility_actions.is_empty() {
-            return None;
-        }
-        let primary_columns = primary_actions.len().max(1);
-        let utility_count = utility_actions.len();
-        for (index, (icon, title_key, hint_key, action)) in utility_actions.into_iter().enumerate()
-        {
-            if index > 0 {
-                utility_list =
-                    utility_list.child(div().h(px(1.0)).bg(rgba((theme.border << 8) | 0x45)));
-            }
-            let is_first = index == 0;
-            let is_last = index + 1 == utility_count;
-            let row = div()
-                .w_full()
-                .min_w_0()
-                .h(px(metrics.utility_row_height))
-                .px(px(12.0))
-                .when(is_first, |r| r.rounded_t(px(inner_radius)))
-                .when(is_last, |r| r.rounded_b(px(inner_radius)))
-                .flex()
-                .items_center()
-                .gap(px(10.0))
-                .cursor_pointer()
-                .hover(move |r| {
-                    r.bg(oxideterm_gpui_ui::color_for_background(
-                        theme.bg_hover,
-                        has_background,
-                        0x80,
-                    ))
-                })
-                .child(glyph(icon, 14.0, theme.text_muted))
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                        .line_height(px(metrics.sm_line_height))
-                        .text_color(rgb(theme.text))
-                        .child(self.i18n.t(title_key)),
-                )
-                .child(glyph(LucideIcon::ChevronRight, 13.0, theme.text_muted));
-            utility_list = utility_list.child(self.bind_button(
-                row,
-                SharedString::from(format!("welcome-utility-{title_key}")),
-                self.i18n.t(hint_key),
-                None,
-                cx,
-                move |h, w, cx| h.action(action, w, cx),
-            ));
-        }
-
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(
-                    div().w_full().h(px(20.0)).flex().items_center().child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t("layout.empty.get_started")),
-                    ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(metrics.guidance_stack_gap))
-                        .child(
-                            div()
-                                .w_full()
-                                .grid()
-                                .grid_cols(primary_columns as u16)
-                                .gap(px(10.0))
-                                .children(primary_actions.into_iter().map(
-                                    |(icon, title_key, hint_key, action, primary)| {
-                                        let tile = div()
-                                            .w_full()
-                                            .min_w_0()
-                                            .h(px(metrics.primary_tile_height))
-                                            .rounded(px(self.tokens.radii.lg))
-                                            .border_1()
-                                            .border_color(if primary {
-                                                rgba((theme.accent << 8) | 0x80)
-                                            } else {
-                                                rgba((theme.border << 8) | 0x80)
-                                            })
-                                            .bg(fill(welcome_card_background(theme)))
-                                            .px(px(12.0))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(10.0))
-                                            .cursor_pointer()
-                                            .hover(move |tile| {
-                                                tile.bg(oxideterm_gpui_ui::color_for_background(
-                                                    theme.bg_hover,
-                                                    has_background,
-                                                    0x80,
-                                                ))
-                                            })
-                                            .child(
-                                                div()
-                                                    .size(px(28.0))
-                                                    .flex_none()
-                                                    .rounded(px(self.tokens.radii.sm))
-                                                    .when(!primary, |badge| {
-                                                        badge
-                                                            .border_1()
-                                                            .border_color(rgba(
-                                                                (theme.border << 8) | 0x66,
-                                                            ))
-                                                            .bg(fill(theme.bg_sunken))
-                                                    })
-                                                    .when(primary, |badge| {
-                                                        badge.bg(rgb(theme.accent))
-                                                    })
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .child(glyph(
-                                                        icon,
-                                                        15.0,
-                                                        if primary {
-                                                            theme.accent_text
-                                                        } else {
-                                                            theme.text
-                                                        },
-                                                    )),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .flex_1()
-                                                    .truncate()
-                                                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                                                    .line_height(px(metrics.sm_line_height))
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(rgb(theme.text))
-                                                    .child(self.i18n.t(title_key)),
-                                            );
-                                        self.bind_button(
-                                            tile,
-                                            SharedString::from(format!(
-                                                "welcome-primary-{title_key}"
-                                            )),
-                                            self.i18n.t(hint_key),
-                                            None,
-                                            cx,
-                                            move |h, w, cx| h.action(action, w, cx),
-                                        )
-                                    },
-                                )),
-                        )
-                        .when(utility_count > 0, |stack| stack.child(utility_list)),
-                ),
+    fn bind_welcome_action(
+        &self,
+        element: Div,
+        title_key: &str,
+        description: String,
+        action: Action,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let group = if matches!(action, Action::NewConnection | Action::Terminal) {
+            "primary"
+        } else {
+            "utility"
+        };
+        self.bind_button(
+            element,
+            SharedString::from(format!("welcome-{group}-{title_key}")),
+            description,
+            None,
+            cx,
+            move |host, window, cx| host.run_welcome_action(action, window, cx),
         )
     }
 
-    fn render_welcome_shortcuts(&self, cx: &App) -> AnyElement {
-        const WELCOME_SHORTCUTS: [(&str, &str); 6] = [
-            ("app.commandPalette", "command_palette.title"),
-            ("app.newConnection", "layout.empty.new_connection"),
-            ("app.newTerminal", "layout.empty.new_local_terminal"),
-            ("app.settings", "command_palette.cmd_settings"),
-            ("app.toggleSidebar", "command_palette.cmd_toggle_sidebar"),
-            ("app.showShortcuts", "layout.empty.keyboard_shortcuts"),
-        ];
-
-        let theme = self.tokens.ui;
-        let has_background = self.window_wallpaper().is_some();
-        let alpha = oxideterm_gpui_ui::theme_glass_card_background_alpha(&self.tokens);
-        let fill =
-            move |color| oxideterm_gpui_ui::color_for_background(color, has_background, alpha);
-        div()
-            .pt(px(16.0))
-            .w_full()
-            .border_t_1()
-            .border_color(rgba((theme.border << 8) | 0x55))
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .justify_start()
-            .gap_x(px(18.0))
-            .gap_y(px(8.0))
-            .children(
-                WELCOME_SHORTCUTS
-                    .into_iter()
-                    .filter_map(|(action_id, label_key)| {
-                        let label_key = match action_id {
-                            "app.newTerminal" if !self.ready => return None,
-                            "app.newTerminal" if !self.demo => "menu.new_terminal",
-                            _ => label_key,
-                        };
-                        self.shortcut(action_id, cx).map(|key| {
-                            div()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
-                                .text_color(rgb(if has_background {
-                                    theme.text
-                                } else {
-                                    theme.text_muted
-                                }))
-                                .child(
-                                    div()
-                                        .rounded(px(self.tokens.radii.xs))
-                                        .border_1()
-                                        .border_color(rgba((theme.border << 8) | 0x80))
-                                        .bg(fill(welcome_keycap_background(theme)))
-                                        .px(px(5.0))
-                                        .py(px(1.5))
-                                        .font_family("Lilex")
-                                        .text_size(px(self.tokens.metrics.ui_text_2xs))
-                                        .line_height(px(14.0))
-                                        .text_color(rgb(theme.text))
-                                        .child(key),
-                                )
-                                .child(self.i18n.t(label_key))
-                        })
-                    }),
-            )
-            .into_any_element()
+    fn welcome_shortcut(&self, id: &str, cx: &App) -> Option<String> {
+        self.shortcut(id, cx)
     }
 }
