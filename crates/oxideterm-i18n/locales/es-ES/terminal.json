@@ -735,6 +735,14 @@
       "menu": "Vista de líneas largas (sin ajuste)",
       "enable": "Activar vista de líneas largas (desplazamiento horizontal)",
       "disable": "Desactivar vista de líneas largas (restaurar ajuste)"
+    },
+    "view_menu": {
+      "title": "Vista y reglas",
+      "section_view": "Vista",
+      "section_rules": "Reglas",
+      "timestamps": "Marcas de tiempo",
+      "long_line": "Vista de líneas largas",
+      "back": "Volver"
     }
   },
   "search": {

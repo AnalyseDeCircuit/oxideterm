@@ -7,10 +7,19 @@ use gpui::Div;
 use oxideterm_settings_model::TerminalSettingsPage;
 
 // Hallmark · pre-emit critique: P4 H5 E4 S5 R5 V4
+const TERMINAL_OPTIONS_POPOVER_WIDTH: f32 = 284.0;
 const TERMINAL_HIGHLIGHT_POPOVER_WIDTH: f32 = 340.0;
 const TERMINAL_HIGHLIGHT_POPOVER_BOTTOM: f32 = 44.0;
 const TERMINAL_HIGHLIGHT_CHOICES_MAX_HEIGHT: f32 = 180.0;
 const TERMINAL_HIGHLIGHT_SECTIONS_MAX_HEIGHT: f32 = 400.0;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::workspace) enum TerminalOptionsPopoverPage {
+    #[default]
+    Closed,
+    Main,
+    Highlight,
+}
 
 #[derive(Clone, Copy)]
 enum TerminalHighlightSection {
@@ -148,9 +157,43 @@ impl WorkspaceApp {
             .unwrap_or_else(|| id.to_string())
     }
 
-    pub(super) fn toggle_terminal_highlight_popover(&mut self, cx: &mut Context<Self>) {
-        self.terminal_highlight_popover_open = !self.terminal_highlight_popover_open;
-        if self.terminal_highlight_popover_open {
+    fn active_highlight_rule_summary(&self, cx: &App) -> String {
+        let Some(pane) = self.active_pane(cx) else {
+            return self
+                .i18n
+                .t("settings_view.terminal.highlight_rules.rule_set_global_base");
+        };
+        let pane = pane.read(cx);
+        if let Some(id) = pane.session_highlight_rule_set_id() {
+            return self.highlight_rule_set_name(id);
+        }
+        if let Some(id) = pane
+            .preference_overrides_snapshot()
+            .highlight_rule_set_id
+            .as_deref()
+        {
+            return self.highlight_rule_set_name(id);
+        }
+        self.settings_store
+            .settings()
+            .terminal
+            .default_highlight_rule_set_name()
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                self.i18n
+                    .t("settings_view.terminal.highlight_rules.rule_set_global_base")
+            })
+    }
+
+    pub(super) fn is_terminal_options_popover_open(&self) -> bool {
+        self.terminal_options_popover != TerminalOptionsPopoverPage::Closed
+    }
+
+    pub(super) fn toggle_terminal_options_popover(&mut self, cx: &mut Context<Self>) {
+        if self.is_terminal_options_popover_open() {
+            self.terminal_options_popover = TerminalOptionsPopoverPage::Closed;
+        } else {
+            self.terminal_options_popover = TerminalOptionsPopoverPage::Main;
             self.blur_terminal_quick_commands_input(cx);
             self.dismiss_terminal_recording_menu();
             self.dismiss_terminal_broadcast_menu(cx);
@@ -162,7 +205,9 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn dismiss_terminal_highlight_popover(&mut self) -> bool {
-        std::mem::take(&mut self.terminal_highlight_popover_open)
+        let was_open = self.is_terminal_options_popover_open();
+        self.terminal_options_popover = TerminalOptionsPopoverPage::Closed;
+        was_open
     }
 
     fn toggle_terminal_highlight_section(
@@ -314,7 +359,7 @@ impl WorkspaceApp {
     }
 
     fn open_highlight_rule_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.terminal_highlight_popover_open = false;
+        self.terminal_options_popover = TerminalOptionsPopoverPage::Closed;
         self.settings_workspace.update(cx, |settings, cx| {
             settings.set_active_tab(SettingsTab::Terminal, cx);
             settings.set_terminal_page(TerminalSettingsPage::Highlight, cx);
@@ -322,7 +367,319 @@ impl WorkspaceApp {
         self.open_settings(window, cx);
     }
 
-    pub(super) fn render_terminal_highlight_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_terminal_options_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+        match self.terminal_options_popover {
+            TerminalOptionsPopoverPage::Closed => div().into_any_element(),
+            TerminalOptionsPopoverPage::Highlight => self.render_terminal_highlight_popover(cx),
+            TerminalOptionsPopoverPage::Main => self.render_terminal_view_menu_popover(cx),
+        }
+    }
+
+    fn render_terminal_view_menu_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = self.tokens.ui;
+        let timestamps_active = self.active_terminal_timestamps_enabled(cx);
+        let long_line_view_active = self.active_terminal_long_line_view_enabled(cx);
+        let highlight_summary = self.active_highlight_rule_summary(cx);
+        let active_pane_id = self.active_pane_id(cx);
+        let can_configure_remote_integration = self.active_ssh_terminal_node_id(cx).is_some();
+        let remote_integration_pending = self.remote_shell_integration_pending(cx);
+        let anchor_left = self
+            .select_anchors
+            .get(&SelectAnchorId::TerminalHighlightRuleSet)
+            .map(|anchor| {
+                (f32::from(anchor.bounds.right()) - TERMINAL_OPTIONS_POPOVER_WIDTH).max(12.0)
+            });
+
+        let section_label = |title: String| {
+            div()
+                .px(px(8.0))
+                .pt(px(5.0))
+                .pb(px(3.0))
+                .text_size(px(10.5))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(theme.text_muted))
+                .child(title)
+        };
+
+        let mut popover = context_menu_event_boundary({
+            let panel = div()
+                .absolute()
+                .bottom(px(TERMINAL_HIGHLIGHT_POPOVER_BOTTOM))
+                .w(px(TERMINAL_OPTIONS_POPOVER_WIDTH))
+                .rounded(px(self.tokens.radii.lg))
+                .border_1()
+                .border_color(rgb(theme.border))
+                .bg(rgba((theme.bg_elevated << 8) | 0xf7))
+                .shadow_lg()
+                .p(px(6.0))
+                .text_size(px(12.0))
+                .flex()
+                .flex_col();
+            if let Some(left) = anchor_left {
+                panel.left(px(left))
+            } else {
+                panel.right(px(12.0))
+            }
+        })
+        .child(section_label(
+            self.i18n.t("terminal.view_menu.section_view"),
+        ))
+        .child(
+            div()
+                .h(px(32.0))
+                .w_full()
+                .px(px(8.0))
+                .rounded(px(self.tokens.radii.md))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .min_w(px(0.0))
+                        .text_color(rgb(theme.text))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::Clock,
+                            13.0,
+                            rgb(if timestamps_active {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            }),
+                        ))
+                        .child(
+                            div()
+                                .truncate()
+                                .child(self.i18n.t("terminal.view_menu.timestamps")),
+                        ),
+                )
+                .child(oxideterm_gpui_ui::switch::switch(
+                    &self.tokens,
+                    "terminal-view-menu-timestamps-switch",
+                    "",
+                    timestamps_active,
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.toggle_active_terminal_timestamps(cx);
+                        cx.stop_propagation();
+                    }),
+                ),
+        )
+        .child(
+            div()
+                .h(px(32.0))
+                .w_full()
+                .px(px(8.0))
+                .rounded(px(self.tokens.radii.md))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .min_w(px(0.0))
+                        .text_color(rgb(theme.text))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::ArrowLeftRight,
+                            13.0,
+                            rgb(if long_line_view_active {
+                                theme.accent
+                            } else {
+                                theme.text_muted
+                            }),
+                        ))
+                        .child(
+                            div()
+                                .truncate()
+                                .child(self.i18n.t("terminal.view_menu.long_line")),
+                        ),
+                )
+                .child(oxideterm_gpui_ui::switch::switch(
+                    &self.tokens,
+                    "terminal-view-menu-long-line-switch",
+                    "",
+                    long_line_view_active,
+                ))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.toggle_active_terminal_long_line_view(cx);
+                        cx.stop_propagation();
+                    }),
+                ),
+        )
+        .child(self.card_separator())
+        .child(section_label(
+            self.i18n.t("terminal.view_menu.section_rules"),
+        ))
+        .child(
+            div()
+                .h(px(32.0))
+                .w_full()
+                .px(px(8.0))
+                .rounded(px(self.tokens.radii.md))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .cursor_pointer()
+                .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .min_w(px(0.0))
+                        .text_color(rgb(theme.text))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::Hash,
+                            13.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .child(
+                            div()
+                                .truncate()
+                                .child(self.i18n.t("terminal.highlight_override.title")),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .flex_none()
+                        .child(
+                            div()
+                                .max_w(px(110.0))
+                                .truncate()
+                                .text_size(px(11.0))
+                                .text_color(rgb(theme.text_muted))
+                                .child(highlight_summary),
+                        )
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::ChevronRight,
+                            13.0,
+                            rgb(theme.text_muted),
+                        )),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, cx| {
+                        // Switch pages inside the same anchored popover instead of nesting
+                        // a second overlay over this menu.
+                        this.terminal_options_popover = TerminalOptionsPopoverPage::Highlight;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                ),
+        );
+
+        if let Some(pane_id) = active_pane_id {
+            popover =
+                popover.child(
+                    div()
+                        .h(px(32.0))
+                        .w_full()
+                        .px(px(8.0))
+                        .rounded(px(self.tokens.radii.md))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .cursor_pointer()
+                        .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .min_w(px(0.0))
+                                .text_color(rgb(theme.text))
+                                .child(Self::render_lucide_icon(
+                                    LucideIcon::Activity,
+                                    13.0,
+                                    rgb(theme.text_muted),
+                                ))
+                                .child(div().truncate().child(
+                                    self.i18n.t("terminal.command_selection.manage_triggers"),
+                                )),
+                        )
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::ExternalLink,
+                            12.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _event, window, cx| {
+                                // Capture the source pane so tab switches cannot retarget settings.
+                                this.terminal_options_popover = TerminalOptionsPopoverPage::Closed;
+                                this.open_terminal_trigger_settings_for_pane(pane_id, window, cx);
+                                cx.stop_propagation();
+                            }),
+                        ),
+                );
+        }
+
+        if can_configure_remote_integration {
+            popover =
+                popover.child(self.card_separator()).child(
+                    div()
+                        .h(px(32.0))
+                        .w_full()
+                        .px(px(8.0))
+                        .rounded(px(self.tokens.radii.md))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .when(!remote_integration_pending, |row| {
+                            row.cursor_pointer()
+                                .hover(|row| row.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _event, _window, cx| {
+                                        this.terminal_options_popover =
+                                            TerminalOptionsPopoverPage::Closed;
+                                        this.open_remote_shell_integration_confirm(cx);
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                        })
+                        .when(remote_integration_pending, |row| row.opacity(0.55))
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::FolderSync,
+                            13.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .text_color(rgb(theme.text))
+                                .child(self.i18n.t(
+                                    "settings_view.connections.shell_integration.toolbar_action",
+                                )),
+                        ),
+                );
+        }
+
+        popover.into_any_element()
+    }
+
+    fn render_terminal_highlight_popover(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.tokens.ui;
         let active_pane = self.active_pane(cx);
         let session_rule_set_id = active_pane.as_ref().and_then(|pane| {
@@ -672,11 +1029,49 @@ impl WorkspaceApp {
         })
         .child(
             div()
-                .px(px(8.0))
-                .py(px(6.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(rgb(theme.text))
-                .child(self.i18n.t("terminal.highlight_override.title")),
+                .px(px(4.0))
+                .py(px(4.0))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .h(px(24.0))
+                        .px(px(6.0))
+                        .rounded(px(self.tokens.radii.sm))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(rgb(theme.text_muted))
+                        .hover(|btn| {
+                            btn.bg(rgba((theme.bg_hover << 8) | 0xb3))
+                                .text_color(rgb(theme.text))
+                        })
+                        .child(Self::render_lucide_icon(
+                            LucideIcon::ChevronLeft,
+                            13.0,
+                            rgb(theme.text_muted),
+                        ))
+                        .child(self.i18n.t("terminal.view_menu.back"))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _event, _window, cx| {
+                                this.terminal_options_popover = TerminalOptionsPopoverPage::Main;
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ),
+                )
+                .child(
+                    div()
+                        .px(px(4.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(theme.text))
+                        .child(self.i18n.t("terminal.highlight_override.title")),
+                ),
         )
         .child(self.card_separator())
         .child(sections)

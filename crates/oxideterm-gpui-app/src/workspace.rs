@@ -447,7 +447,7 @@ pub(crate) struct WorkspaceApp {
     privilege_credential_picker: Option<terminal_command_bar::PrivilegeCredentialPicker>,
     pending_privilege_totp: Option<terminal_command_bar::PendingPrivilegeTotp>,
     privilege_prompt_sync_task: Option<Task<()>>,
-    terminal_highlight_popover_open: bool,
+    terminal_options_popover: terminal_command_bar::TerminalOptionsPopoverPage,
     // Settings keep the source pane stable while editing session-only trigger overrides.
     terminal_trigger_runtime: terminal_triggers_runtime::TerminalTriggerRuntimeState,
     // Runtime panes share one stable saved-profile identity index across triggers and broadcasts.

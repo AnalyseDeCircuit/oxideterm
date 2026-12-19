@@ -735,6 +735,14 @@
       "menu": "長行檢視模式（關閉自動換行）",
       "enable": "開啟長行檢視模式（橫向捲動）",
       "disable": "關閉長行檢視模式（恢復自動換行）"
+    },
+    "view_menu": {
+      "title": "檢視與規則",
+      "section_view": "檢視",
+      "section_rules": "規則",
+      "timestamps": "行級時間戳記",
+      "long_line": "長行檢視",
+      "back": "返回"
     }
   },
   "search": {

@@ -735,6 +735,14 @@
       "menu": "Langzeilenansicht (ohne Umbruch)",
       "enable": "Langzeilenansicht aktivieren (horizontal scrollen)",
       "disable": "Langzeilenansicht deaktivieren (Umbruch wiederherstellen)"
+    },
+    "view_menu": {
+      "title": "Ansicht & Regeln",
+      "section_view": "Ansicht",
+      "section_rules": "Regeln",
+      "timestamps": "Zeilenzeitstempel",
+      "long_line": "Langzeilenansicht",
+      "back": "Zurück"
     }
   },
   "search": {

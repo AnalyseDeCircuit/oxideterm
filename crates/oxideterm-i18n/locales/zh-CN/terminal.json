@@ -735,6 +735,14 @@
       "menu": "长行查看模式（关闭自动换行）",
       "enable": "开启长行查看模式（横向滚动）",
       "disable": "关闭长行查看模式（恢复自动换行）"
+    },
+    "view_menu": {
+      "title": "视图与规则",
+      "section_view": "视图",
+      "section_rules": "规则",
+      "timestamps": "行级时间戳",
+      "long_line": "长行查看",
+      "back": "返回"
     }
   },
   "search": {

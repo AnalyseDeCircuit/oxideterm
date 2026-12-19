@@ -735,6 +735,14 @@
       "menu": "Affichage lignes longues (sans retour)",
       "enable": "Activer l'affichage lignes longues (défilement horizontal)",
       "disable": "Désactiver l'affichage lignes longues (rétablir le retour à la ligne)"
+    },
+    "view_menu": {
+      "title": "Affichage et règles",
+      "section_view": "Affichage",
+      "section_rules": "Règles",
+      "timestamps": "Horodatage par ligne",
+      "long_line": "Vue lignes longues",
+      "back": "Retour"
     }
   },
   "search": {

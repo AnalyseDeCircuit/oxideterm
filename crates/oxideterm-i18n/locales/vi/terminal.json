@@ -735,6 +735,14 @@
       "menu": "Chế độ dòng dài (tắt tự xuống dòng)",
       "enable": "Bật chế độ dòng dài (cuộn ngang)",
       "disable": "Tắt chế độ dòng dài (khôi phục tự xuống dòng)"
+    },
+    "view_menu": {
+      "title": "Hiển thị & quy tắc",
+      "section_view": "Hiển thị",
+      "section_rules": "Quy tắc",
+      "timestamps": "Dấu thời gian dòng",
+      "long_line": "Xem dòng dài",
+      "back": "Quay lại"
     }
   },
   "search": {

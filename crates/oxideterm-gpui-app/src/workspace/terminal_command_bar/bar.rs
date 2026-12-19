@@ -57,8 +57,6 @@ impl WorkspaceApp {
             .then(|| self.active_terminal_project_snapshot(cx))
             .flatten();
         let active_pane_id = self.active_pane_id(cx);
-        let is_local_terminal = self.active_terminal_kind(cx)
-            == Some(oxideterm_terminal::TerminalSessionKind::LocalPty);
         let split_controls_visible = matches!(
             self.active_terminal_kind(cx),
             Some(
@@ -66,17 +64,9 @@ impl WorkspaceApp {
                     | oxideterm_terminal::TerminalSessionKind::SshPty
             )
         );
-        let can_configure_remote_integration = self.active_ssh_terminal_node_id(cx).is_some();
         let remote_integration_pending = self.remote_shell_integration_pending(cx);
-        let remote_integration_tooltip_id = "terminal-command-configure-directory-tracking";
-        let remote_integration_tooltip_title = self
-            .i18n
-            .t("settings_view.connections.shell_integration.toolbar_action");
-        let target_indicator_is_local =
-            is_local_terminal && target_label == self.i18n.t("terminal.command_bar.local_shell");
-        let (target_indicator, latency_indicator) = self.render_terminal_indicators(
+        let latency_indicator = self.render_terminal_latency_indicator(
             target_label,
-            target_indicator_is_local,
             window.is_visible() && !window.is_minimized(),
             cx,
         );
@@ -115,43 +105,36 @@ impl WorkspaceApp {
         let timestamps_active = self.active_terminal_timestamps_enabled(cx);
         let long_line_view_active = self.active_terminal_long_line_view_enabled(cx);
         let highlight_override_active = self.active_terminal_highlight_override(cx);
-        let timestamps_tooltip_title = if timestamps_active {
-            self.i18n.t("terminal.recording.hide_timestamps")
-        } else {
-            self.i18n.t("terminal.recording.show_timestamps")
-        };
-        let long_line_tooltip_title = if long_line_view_active {
-            self.i18n.t("terminal.long_line_view.disable")
-        } else {
-            self.i18n.t("terminal.long_line_view.enable")
-        };
-        let recording_toggle_tooltip_title = match recording_status.state {
-            TerminalRecordingState::Idle => self.i18n.t("terminal.recording.title"),
-            TerminalRecordingState::Recording => self.i18n.t("terminal.recording.pause"),
-            TerminalRecordingState::Paused => self.i18n.t("terminal.recording.resume"),
-        };
+        let options_popover_open = self.is_terminal_options_popover_open();
+        let options_has_active_indicator = !options_popover_open
+            && (timestamps_active || highlight_override_active || remote_integration_pending);
+        let long_line_disable_tooltip = self.i18n.t("terminal.long_line_view.disable");
         let capture_menu_tooltip_title = if session_log_active {
             self.i18n.t("terminal.session_log.title")
         } else {
             self.i18n.t("terminal.recording.title")
+        };
+        let group_divider = || {
+            div()
+                .w(px(1.0))
+                .h(px(12.0))
+                .mx(px(4.0))
+                .flex_none()
+                .bg(rgba((theme.border << 8) | 0xb3))
         };
         let bar = div()
             .relative()
             .flex_none()
             .border_t_1()
             .border_color(self.workspace_divider_color(theme.border, COMMAND_BAR_BORDER_ALPHA))
-            .when_some(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
-                |bar, radius| bar.backdrop_blur(radius),
-            )
             .bg(command_bar_background)
             .px(px(12.0))
             .py(px(4.0))
             .when(self.privilege_credential_picker_is_current(cx), |bar| {
                 bar.child(self.render_privilege_credential_picker(cx))
             })
-            .when(self.terminal_highlight_popover_open, |bar| {
-                bar.child(self.render_terminal_highlight_popover(cx))
+            .when(options_popover_open, |bar| {
+                bar.child(self.render_terminal_options_popover(cx))
             })
             .when(self.terminal.read(cx).git_panel_open(), |bar| {
                 bar.child(self.render_terminal_git_branch_picker(cx))
@@ -214,7 +197,6 @@ impl WorkspaceApp {
                                 },
                                 cx,
                             ))
-                            .child(target_indicator)
                             .when(cwd_supported, |row| {
                                 row.child(self.terminal_command_context_chip_slot(
                                     TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH,
@@ -241,31 +223,6 @@ impl WorkspaceApp {
                             .items_center()
                             .gap(px(4.0))
                             .children(latency_indicator)
-                            .when(
-                                broadcast_enabled && !broadcast_label.is_empty(),
-                                |actions| {
-                                    actions.child(
-                                        div()
-                                            .h(px(20.0))
-                                            .px(px(6.0))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(4.0))
-                                            .rounded(px(self.tokens.radii.md))
-                                            .border_1()
-                                            .border_color(rgba((theme.accent << 8) | 0x4d))
-                                            .bg(rgba((theme.accent << 8) | 0x1a))
-                                            .text_size(px(11.0))
-                                            .text_color(rgb(theme.accent))
-                                            .child(Self::render_lucide_icon(
-                                                LucideIcon::Radio,
-                                                12.0,
-                                                rgb(theme.accent),
-                                            ))
-                                            .child(broadcast_label),
-                                    )
-                                },
-                            )
                             .when(split_controls_visible, |actions| {
                                 // Transport readiness controls the disabled state; keeping SSH
                                 // actions visible makes their placement match local terminals.
@@ -304,21 +261,7 @@ impl WorkspaceApp {
                                         },
                                         cx,
                                     ))
-                            })
-                            .when(can_configure_remote_integration, |actions| {
-                                actions.child(self.terminal_command_action_button(
-                                    LucideIcon::FolderSync,
-                                    rgb(theme.text_muted),
-                                    remote_integration_pending,
-                                    None,
-                                    remote_integration_tooltip_id,
-                                    remote_integration_tooltip_title,
-                                    |this, _event, _window, cx| {
-                                        this.open_remote_shell_integration_confirm(cx);
-                                        cx.stop_propagation();
-                                    },
-                                    cx,
-                                ))
+                                    .child(group_divider())
                             })
                             .child(self.terminal_command_action_button(
                                 LucideIcon::ListChecks,
@@ -413,83 +356,94 @@ impl WorkspaceApp {
                                     ))
                                 },
                             )
-                            .when_some(active_pane_id, |actions, pane_id| {
-                                // Capture the visible pane so the shortcut cannot retarget after a tab switch.
-                                actions.child(self.terminal_command_action_button(
-                                    LucideIcon::Activity,
-                                    rgb(theme.text_muted),
-                                    false,
-                                    None,
-                                    "terminal-command-session-triggers",
-                                    self.i18n.t("terminal.command_selection.manage_triggers"),
-                                    move |this, _event, window, cx| {
-                                        this.open_terminal_trigger_settings_for_pane(
-                                            pane_id, window, cx,
-                                        );
-                                        cx.stop_propagation();
-                                    },
-                                    cx,
-                                ))
-                            })
                             .child(select_anchor_probe(
                                 SelectAnchorId::TerminalBroadcastMenu,
-                                self.terminal_command_action_button(
-                                    LucideIcon::Radio,
-                                    if broadcast_enabled {
-                                        rgb(theme.accent)
-                                    } else {
-                                        rgb(theme.text_muted)
-                                    },
-                                    false,
-                                    Some(if broadcast_enabled {
-                                        rgba((theme.accent << 8) | 0x26)
-                                    } else {
-                                        rgba(theme.bg_hover << 8)
-                                    }),
-                                    "terminal-command-broadcast",
-                                    self.i18n.t("terminal.broadcast.select_targets"),
-                                    |this, _event, _window, cx| {
-                                        this.terminal_highlight_popover_open = false;
-                                        this.toggle_terminal_broadcast_menu(cx);
-                                        cx.stop_propagation();
-                                        cx.notify();
-                                    },
-                                    cx,
-                                )
-                                .relative(),
-                                {
-                                    let workspace = workspace.clone();
-                                    move |anchor, _window, cx| {
-                                        let _ = workspace.update(cx, |this, cx| {
-                                            this.update_select_anchor(anchor, cx);
-                                        });
-                                    }
+                                if broadcast_enabled && !broadcast_label.is_empty() {
+                                    // Merge active broadcast target count into the broadcast
+                                    // trigger instead of showing a duplicate status pill.
+                                    let tooltip_title =
+                                        self.i18n.t("terminal.broadcast.select_targets");
+                                    div()
+                                        .id("terminal-command-broadcast")
+                                        .relative()
+                                        .h(px(22.0))
+                                        .px(px(6.0))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .rounded(px(self.tokens.radii.md))
+                                        .border_1()
+                                        .border_color(rgba((theme.accent << 8) | 0x4d))
+                                        .bg(rgba((theme.accent << 8) | 0x20))
+                                        .cursor_pointer()
+                                        .hover(|chip| chip.bg(rgba((theme.accent << 8) | 0x33)))
+                                        .text_size(px(11.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(rgb(theme.accent))
+                                        .child(Self::render_lucide_icon(
+                                            LucideIcon::Radio,
+                                            13.0,
+                                            rgb(theme.accent),
+                                        ))
+                                        .child(broadcast_label)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _event, _window, cx| {
+                                                this.dismiss_terminal_highlight_popover();
+                                                this.toggle_terminal_broadcast_menu(cx);
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .on_mouse_move(cx.listener(
+                                            move |this, event: &MouseMoveEvent, _window, cx| {
+                                                this.queue_workspace_tooltip(
+                                                    "terminal-command-broadcast",
+                                                    tooltip_title.clone(),
+                                                    f32::from(event.position.x) + 12.0,
+                                                    f32::from(event.position.y) + 16.0,
+                                                    cx,
+                                                );
+                                            },
+                                        ))
+                                        .on_hover(cx.listener(
+                                            |this, hovered: &bool, _window, cx| {
+                                                if !*hovered {
+                                                    this.clear_workspace_tooltip(
+                                                        "terminal-command-broadcast",
+                                                        cx,
+                                                    );
+                                                }
+                                            },
+                                        ))
+                                        .into_any_element()
+                                } else {
+                                    self.terminal_command_action_button(
+                                        LucideIcon::Radio,
+                                        if broadcast_enabled {
+                                            rgb(theme.accent)
+                                        } else {
+                                            rgb(theme.text_muted)
+                                        },
+                                        false,
+                                        Some(if broadcast_enabled {
+                                            rgba((theme.accent << 8) | 0x26)
+                                        } else {
+                                            rgba(0x00000000)
+                                        }),
+                                        "terminal-command-broadcast",
+                                        self.i18n.t("terminal.broadcast.select_targets"),
+                                        |this, _event, _window, cx| {
+                                            this.dismiss_terminal_highlight_popover();
+                                            this.toggle_terminal_broadcast_menu(cx);
+                                            cx.stop_propagation();
+                                            cx.notify();
+                                        },
+                                        cx,
+                                    )
+                                    .relative()
+                                    .into_any_element()
                                 },
-                            ))
-                            .child(select_anchor_probe(
-                                SelectAnchorId::TerminalHighlightRuleSet,
-                                self.terminal_command_action_button(
-                                    LucideIcon::Hash,
-                                    if highlight_override_active {
-                                        rgb(theme.accent)
-                                    } else {
-                                        rgb(theme.text_muted)
-                                    },
-                                    false,
-                                    Some(if highlight_override_active {
-                                        rgba((theme.accent << 8) | 0x26)
-                                    } else {
-                                        rgba(0x00000000)
-                                    }),
-                                    "terminal-command-highlight-rules",
-                                    self.i18n.t("terminal.highlight_override.title"),
-                                    |this, _event, _window, cx| {
-                                        this.toggle_terminal_highlight_popover(cx);
-                                        cx.stop_propagation();
-                                    },
-                                    cx,
-                                )
-                                .relative(),
                                 {
                                     let workspace = workspace.clone();
                                     move |anchor, _window, cx| {
@@ -524,52 +478,116 @@ impl WorkspaceApp {
                                 },
                                 cx,
                             ))
-                            .child(self.terminal_command_action_button(
-                                LucideIcon::Clock,
-                                if timestamps_active {
-                                    rgb(theme.accent)
-                                } else {
-                                    rgb(theme.text_muted)
-                                },
-                                false,
-                                Some(if timestamps_active {
-                                    rgba((theme.accent << 8) | 0x26)
-                                } else {
-                                    rgba(0x00000000)
-                                }),
-                                "terminal-command-timestamps",
-                                timestamps_tooltip_title,
-                                |this, _event, _window, cx| {
-                                    this.toggle_active_terminal_timestamps(cx);
-                                    cx.stop_propagation();
-                                },
-                                cx,
-                            ))
-                            .child(self.terminal_command_action_button(
-                                LucideIcon::ArrowLeftRight,
-                                if long_line_view_active {
-                                    rgb(theme.accent)
-                                } else {
-                                    rgb(theme.text_muted)
-                                },
-                                false,
-                                Some(if long_line_view_active {
-                                    rgba((theme.accent << 8) | 0x26)
-                                } else {
-                                    rgba(0x00000000)
-                                }),
-                                "terminal-command-long-line-view",
-                                long_line_tooltip_title,
-                                |this, _event, _window, cx| {
-                                    this.toggle_active_terminal_long_line_view(cx);
-                                    cx.stop_propagation();
-                                },
-                                cx,
-                            ))
-                            .when(recording_active, |actions| {
+                            .child(group_divider())
+                            .when(long_line_view_active, |actions| {
+                                // Long-line view changes terminal wrapping/scrolling behavior,
+                                // so surface a one-click exit chip while it is active.
+                                let tooltip_title = long_line_disable_tooltip.clone();
                                 actions.child(
                                     div()
-                                        .h(px(20.0))
+                                        .id("terminal-command-long-line-view")
+                                        .h(px(22.0))
+                                        .px(px(6.0))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .rounded(px(self.tokens.radii.md))
+                                        .border_1()
+                                        .border_color(rgba((theme.accent << 8) | 0x4d))
+                                        .bg(rgba((theme.accent << 8) | 0x20))
+                                        .cursor_pointer()
+                                        .hover(|chip| chip.bg(rgba((theme.accent << 8) | 0x33)))
+                                        .text_size(px(11.0))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(rgb(theme.accent))
+                                        .child(Self::render_lucide_icon(
+                                            LucideIcon::ArrowLeftRight,
+                                            12.0,
+                                            rgb(theme.accent),
+                                        ))
+                                        .child(self.i18n.t("terminal.view_menu.long_line"))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _event, _window, cx| {
+                                                this.toggle_active_terminal_long_line_view(cx);
+                                                cx.stop_propagation();
+                                            }),
+                                        )
+                                        .on_mouse_move(cx.listener(
+                                            move |this, event: &MouseMoveEvent, _window, cx| {
+                                                this.queue_workspace_tooltip(
+                                                    "terminal-command-long-line-view",
+                                                    tooltip_title.clone(),
+                                                    f32::from(event.position.x) + 12.0,
+                                                    f32::from(event.position.y) + 16.0,
+                                                    cx,
+                                                );
+                                            },
+                                        ))
+                                        .on_hover(cx.listener(
+                                            |this, hovered: &bool, _window, cx| {
+                                                if !*hovered {
+                                                    this.clear_workspace_tooltip(
+                                                        "terminal-command-long-line-view",
+                                                        cx,
+                                                    );
+                                                }
+                                            },
+                                        )),
+                                )
+                            })
+                            .child(select_anchor_probe(
+                                SelectAnchorId::TerminalHighlightRuleSet,
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .child(self.terminal_command_action_button(
+                                        LucideIcon::Settings,
+                                        if options_popover_open {
+                                            rgb(theme.accent)
+                                        } else {
+                                            rgb(theme.text_muted)
+                                        },
+                                        false,
+                                        Some(if options_popover_open {
+                                            rgba((theme.accent << 8) | 0x26)
+                                        } else {
+                                            rgba(0x00000000)
+                                        }),
+                                        "terminal-command-view-options",
+                                        self.i18n.t("terminal.view_menu.title"),
+                                        |this, _event, _window, cx| {
+                                            this.toggle_terminal_options_popover(cx);
+                                            cx.stop_propagation();
+                                        },
+                                        cx,
+                                    ))
+                                    .when(options_has_active_indicator, |anchor| {
+                                        anchor.child(
+                                            div()
+                                                .absolute()
+                                                .top(px(3.0))
+                                                .right(px(3.0))
+                                                .size(px(5.0))
+                                                .rounded_full()
+                                                .bg(rgb(theme.accent)),
+                                        )
+                                    }),
+                                {
+                                    let workspace = workspace.clone();
+                                    move |anchor, _window, cx| {
+                                        let _ = workspace.update(cx, |this, cx| {
+                                            this.update_select_anchor(anchor, cx);
+                                        });
+                                    }
+                                },
+                            ))
+                            .when(recording_active, |actions| {
+                                // Recording pause/stop/discard actions live in the floating
+                                // recording control overlay; keep only elapsed status here.
+                                actions.child(
+                                    div()
+                                        .h(px(22.0))
                                         .px(px(6.0))
                                         .flex()
                                         .items_center()
@@ -578,11 +596,14 @@ impl WorkspaceApp {
                                         .border_1()
                                         .border_color(rgba((theme.error << 8) | 0x4d))
                                         .bg(rgba((theme.error << 8) | 0x1a))
+                                        .font_family(settings_mono_font_family(
+                                            self.settings_store.settings(),
+                                        ))
                                         .text_size(px(11.0))
                                         .text_color(rgb(theme.error))
                                         .child(Self::render_lucide_icon(
                                             LucideIcon::Circle,
-                                            10.0,
+                                            8.0,
                                             rgb(theme.error),
                                         ))
                                         .child(format_recording_elapsed(recording_status.elapsed)),
@@ -655,62 +676,6 @@ impl WorkspaceApp {
                                             anchor.child(self.render_terminal_recording_menu(cx))
                                         }),
                                 )
-                            })
-                            .when(recording_active, |actions| {
-                                actions.child(self.terminal_command_action_button(
-                                    if recording_status.state == TerminalRecordingState::Paused {
-                                        LucideIcon::Play
-                                    } else {
-                                        LucideIcon::Circle
-                                    },
-                                    rgb(theme.error),
-                                    false,
-                                    Some(rgba((theme.error << 8) | 0x26)),
-                                    "terminal-command-recording-toggle",
-                                    recording_toggle_tooltip_title.clone(),
-                                    move |this, _event, _window, cx| {
-                                        match recording_status.state {
-                                            TerminalRecordingState::Recording => {
-                                                this.pause_active_terminal_recording(cx)
-                                            }
-                                            TerminalRecordingState::Paused => {
-                                                this.resume_active_terminal_recording(cx)
-                                            }
-                                            TerminalRecordingState::Idle => {}
-                                        }
-                                        cx.stop_propagation();
-                                    },
-                                    cx,
-                                ))
-                            })
-                            .when(recording_active, |actions| {
-                                actions
-                                    .child(self.terminal_command_action_button(
-                                        LucideIcon::Square,
-                                        rgb(theme.error),
-                                        false,
-                                        None,
-                                        "terminal-command-recording-stop",
-                                        self.i18n.t("terminal.recording.stop"),
-                                        |this, _event, _window, cx| {
-                                            this.stop_active_terminal_recording(cx);
-                                            cx.stop_propagation();
-                                        },
-                                        cx,
-                                    ))
-                                    .child(self.terminal_command_action_button(
-                                        LucideIcon::Trash2,
-                                        rgb(theme.error),
-                                        false,
-                                        None,
-                                        "terminal-command-recording-discard",
-                                        self.i18n.t("terminal.recording.discard"),
-                                        |this, _event, _window, cx| {
-                                            this.discard_active_terminal_recording(cx);
-                                            cx.stop_propagation();
-                                        },
-                                        cx,
-                                    ))
                             }),
                     ),
             );

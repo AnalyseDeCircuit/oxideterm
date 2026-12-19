@@ -735,6 +735,14 @@
       "menu": "Vista righe lunghe (senza a capo)",
       "enable": "Attiva vista righe lunghe (scorrimento orizzontale)",
       "disable": "Disattiva vista righe lunghe (ripristina a capo)"
+    },
+    "view_menu": {
+      "title": "Vista e regole",
+      "section_view": "Vista",
+      "section_rules": "Regole",
+      "timestamps": "Timestamp per riga",
+      "long_line": "Vista righe lunghe",
+      "back": "Indietro"
     }
   },
   "search": {

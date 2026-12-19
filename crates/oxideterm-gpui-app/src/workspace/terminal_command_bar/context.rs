@@ -138,14 +138,12 @@ impl WorkspaceApp {
             .into_any_element()
     }
 
-    pub(super) fn render_terminal_indicators(
+    pub(super) fn render_terminal_latency_indicator(
         &self,
         target_label: String,
-        is_local_terminal: bool,
         visible: bool,
         cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<AnyElement>) {
-        let theme = self.tokens.ui;
+    ) -> Option<AnyElement> {
         let latency = self
             .active_ssh_terminal_node_id(cx)
             .filter(|_| {
@@ -160,18 +158,27 @@ impl WorkspaceApp {
                     .update(cx, |runtime, _| runtime.ssh_latency(&node, visible))
             });
         let chip_style = ContextChipOptions::new();
-        let icon = if is_local_terminal {
-            LucideIcon::Terminal
-        } else {
-            LucideIcon::Server
-        };
-        let with_tooltip = |chip: gpui::Div, tooltip_id: &'static str, title: String| {
-            chip.id(tooltip_id)
+        latency.map(|sample| {
+            let (label, tone, detail) = ssh_latency_display(sample, &self.i18n);
+            let tooltip_id = "terminal-command-ssh-latency";
+            let tooltip_title = format!("{target_label}\n{detail}");
+            div()
+                .id(tooltip_id)
+                .h(px(chip_style.height))
+                .px(px(2.0))
+                .flex_none()
+                .flex()
+                .items_center()
+                .whitespace_nowrap()
+                .font_family(settings_mono_font_family(self.settings_store.settings()))
+                .text_size(px(chip_style.font_size))
+                .text_color(oxideterm_gpui_ui::status_pill_colors(&self.tokens, tone, false).text)
+                .child(label)
                 .on_mouse_move(
                     cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
                         this.queue_workspace_tooltip(
                             tooltip_id,
-                            title.clone(),
+                            tooltip_title.clone(),
                             f32::from(event.position.x) + 12.0,
                             f32::from(event.position.y) + 16.0,
                             cx,
@@ -184,38 +191,7 @@ impl WorkspaceApp {
                     }
                 }))
                 .into_any_element()
-        };
-        let latency_chip = latency.map(|sample| {
-            let (label, tone, detail) = ssh_latency_display(sample, &self.i18n);
-            let chip = div()
-                .h(px(chip_style.height))
-                .px(px(2.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .font_family(settings_mono_font_family(self.settings_store.settings()))
-                .text_size(px(chip_style.font_size))
-                .text_color(oxideterm_gpui_ui::status_pill_colors(&self.tokens, tone, false).text)
-                .child(label);
-            with_tooltip(
-                chip,
-                "terminal-command-ssh-latency",
-                format!("{target_label}\n{detail}"),
-            )
-        });
-        let target = div()
-            .h(px(chip_style.height))
-            .w(px(28.0))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(Self::render_lucide_icon(icon, 12.0, rgb(theme.text_muted)));
-        (
-            with_tooltip(target, "terminal-command-target-indicator", target_label),
-            latency_chip,
-        )
+        })
     }
 
     pub(super) fn render_terminal_cwd_chip(

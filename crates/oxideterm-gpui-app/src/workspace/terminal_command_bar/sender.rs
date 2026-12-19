@@ -296,13 +296,8 @@ impl WorkspaceApp {
             .gap(px(8.0))
             .border_t_1()
             .border_color(rgba(
-                ((if focused { theme.accent } else { theme.border }) << 8)
-                    | TERMINAL_SENDER_COMPACT_BORDER_ALPHA,
+                (theme.border << 8) | TERMINAL_SENDER_COMPACT_BORDER_ALPHA,
             ))
-            .when_some(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
-                |row, radius| row.backdrop_blur(radius),
-            )
             .bg(background)
             .when(show_suggestions, |row| {
                 row.child(self.render_terminal_command_sender_suggestions(

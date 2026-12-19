@@ -930,23 +930,20 @@ impl WorkspaceApp {
             .read(cx)
             .available_height
             .clone();
-        div()
-            .size_full()
-            .relative()
+        let panel_own_height = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
+        let sender_own_height = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
+        let panel_own_height_writer = panel_own_height.clone();
+        let sender_own_height_writer = sender_own_height.clone();
+        // Composite the bottom dock stack behind one backdrop_blur pass instead of
+        // emitting separate full-pass-breaking blurs for the command bar and sender.
+        let bottom_dock = div()
+            .w_full()
+            .flex_none()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .child(terminal)
-                    .when(recording_active, |surface| {
-                        surface.child(self.render_terminal_recording_controls(recording_status, cx))
-                    })
-                    .when(plugin_overlay, |surface| {
-                        surface.child(self.render_plugin_overlay_panel(cx))
-                    }),
+            .when_some(
+                oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
+                |dock, radius| dock.backdrop_blur(radius),
             )
             .when(
                 self.settings_store
@@ -979,25 +976,42 @@ impl WorkspaceApp {
             // The toolbar is the sender header. Hidden, compact, and expanded
             // layouts all retain the same document and running jobs below it.
             .child(self.render_terminal_command_sender_panel(window, cx))
+            .on_children_prepainted(move |bounds, _, _| {
+                if bounds.len() >= 2 {
+                    panel_own_height_writer.set(f32::from(bounds[bounds.len() - 2].size.height));
+                    sender_own_height_writer.set(f32::from(bounds[bounds.len() - 1].size.height));
+                }
+            });
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .child(terminal)
+                    .when(recording_active, |surface| {
+                        surface.child(self.render_terminal_recording_controls(recording_status, cx))
+                    })
+                    .when(plugin_overlay, |surface| {
+                        surface.child(self.render_plugin_overlay_panel(cx))
+                    }),
+            )
+            .child(bottom_dock)
             // Measure the parent budget even when fixed-height children overflow it.
             .child(div().absolute().inset_0())
             .on_children_prepainted(move |bounds, window, _| {
-                if bounds.len() >= 5 {
+                if bounds.len() >= 3 {
                     let surface_height = f32::from(bounds.last().unwrap().size.height);
-                    let rows = &bounds[1..bounds.len() - 1];
-                    let fixed_height: f32 = rows.iter().map(|row| f32::from(row.size.height)).sum();
+                    let fixed_height = f32::from(bounds[1].size.height);
                     for (budget, own_height) in [
-                        (
-                            &panel_available_height,
-                            bounds[bounds.len() - 3].size.height,
-                        ),
-                        (
-                            &sender_available_height,
-                            bounds[bounds.len() - 2].size.height,
-                        ),
+                        (&panel_available_height, panel_own_height.get()),
+                        (&sender_available_height, sender_own_height.get()),
                     ] {
-                        let available =
-                            (surface_height - fixed_height + f32::from(own_height)).max(0.0);
+                        let available = (surface_height - fixed_height + own_height).max(0.0);
                         if (budget.get() - available).abs() > 0.5 {
                             budget.set(available);
                             window.refresh();

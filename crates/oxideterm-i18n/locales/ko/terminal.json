@@ -735,6 +735,14 @@
       "menu": "긴 줄 보기(자동 줄바꿈 끄기)",
       "enable": "긴 줄 보기 켜기(가로 스크롤)",
       "disable": "긴 줄 보기 끄기(자동 줄바꿈 복원)"
+    },
+    "view_menu": {
+      "title": "보기 및 규칙",
+      "section_view": "보기",
+      "section_rules": "규칙",
+      "timestamps": "줄 타임스탬프",
+      "long_line": "긴 줄 보기",
+      "back": "뒤로"
     }
   },
   "search": {

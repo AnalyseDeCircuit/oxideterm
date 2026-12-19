@@ -735,6 +735,14 @@
       "menu": "Modo linha longa (sem quebra)",
       "enable": "Ativar modo linha longa (rolagem horizontal)",
       "disable": "Desativar modo linha longa (restaurar quebra)"
+    },
+    "view_menu": {
+      "title": "Visualização e regras",
+      "section_view": "Visualização",
+      "section_rules": "Regras",
+      "timestamps": "Carimbo de hora por linha",
+      "long_line": "Modo linha longa",
+      "back": "Voltar"
     }
   },
   "search": {

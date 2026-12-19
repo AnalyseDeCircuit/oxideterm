@@ -735,6 +735,14 @@
       "menu": "長い行表示（折り返し無効）",
       "enable": "長い行表示を有効化（横スクロール）",
       "disable": "長い行表示を無効化（折り返し復元）"
+    },
+    "view_menu": {
+      "title": "表示とルール",
+      "section_view": "表示",
+      "section_rules": "ルール",
+      "timestamps": "行タイムスタンプ",
+      "long_line": "長行表示",
+      "back": "戻る"
     }
   },
   "search": {

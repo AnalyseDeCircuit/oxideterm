@@ -735,6 +735,14 @@
       "menu": "Long-line view (no wrap)",
       "enable": "Enable long-line view (horizontal scroll)",
       "disable": "Disable long-line view (restore wrapping)"
+    },
+    "view_menu": {
+      "title": "View & rules",
+      "section_view": "View",
+      "section_rules": "Rules",
+      "timestamps": "Line timestamps",
+      "long_line": "Long-line view",
+      "back": "Back"
     }
   },
   "search": {
