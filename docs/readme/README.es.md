@@ -338,12 +338,16 @@ La página de versiones incluye archivos portátiles, firmas y `sha256sums.txt` 
 ### macOS
 
 ```bash
-brew install --cask AnalyseDeCircuit/tap/oxideterm
+brew install --cask oxideterm
 ```
 
 ### Windows
 
 ```powershell
+# Winget
+winget install AnalyseDeCircuit.OxideTerm
+
+# Scoop
 scoop bucket add extras
 scoop install oxideterm
 ```
