@@ -106,12 +106,19 @@ interrupting another interaction in the same window.
 - Image loading: apply the upstream bounded file reader to rotated paths too;
   remote fetches use the upstream body limit and timeout. Preserve local
   animation budgets, sized decode and reloadable still backgrounds.
-- Linux XIM: the separate MIT patches resolve as `zed-xim` and
-  `zed-xim-ctext` 0.3.0 (xim-rs revision
+- Linux XIM: the separate MIT patches resolve as `zed-xim`,
+  `zed-xim-ctext` and `zed-xim-parser` 0.3.0 (xim-rs revision
   `79288e8e39c58620da46eb2be632b304e81b05bb`). Keep the checked segment parser, 7/8-bit Chinese
   and Korean, mixed Japanese/Chinese, ASCII suffixes, UTF-8 and ISO-8859
   designations. Malformed input must not panic, strand a synchronous commit,
   or disable subsequent input. Keep password-field XIM suppression independent.
+  The local parser carries the published runtime sources, not the bootstrap
+  generator. When updating generated `parser.rs`, preserve bit 0 of
+  [XIM_COMMIT](https://www.x.org/releases/current/doc/libX11/XIM/xim.html)
+  independently of Chars, Keysym or Both. Deliver text once for Chars and
+  Both; send exactly one XIM_SYNC_REPLY for each synchronous commit, even if
+  text decoding fails. Exercise the raw packets in the client regression,
+  not only constructed Request values.
 - The unchanged local directory names preserve fixture paths and the Apple
   shader generator's sibling lookup. Use the new package names in Cargo/CI
   and the new platform and renderer module names in log filters.

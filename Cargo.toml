@@ -114,6 +114,7 @@ members = [
   "crates/gpui-pre/gpui_windows",
   "crates/gpui-pre/gpui_d3d11",
   "crates/gpui-pre/xim-ctext",
+  "crates/gpui-pre/xim-parser",
   "crates/gpui-pre/zed-xim",
   "crates/russh-sftp",
 ]
@@ -122,6 +123,7 @@ resolver = "2"
 
 [patch.crates-io]
 zed-xim-ctext = { path = "crates/gpui-pre/xim-ctext" }
+zed-xim-parser = { path = "crates/gpui-pre/xim-parser" }
 zed-xim = { path = "crates/gpui-pre/zed-xim" }
 alacritty_terminal = { path = "crates/alacritty-terminal" }
 gpui = { path = "crates/gpui-pre/gpui" }

@@ -19,7 +19,7 @@ client = []
 server = []
 
 [dependencies]
-xim-parser = { package = "zed-xim-parser", version = "=0.3.0", default-features = false }
+xim-parser = { package = "zed-xim-parser", path = "../xim-parser", version = "=0.3.0", default-features = false }
 xim-ctext = { package = "zed-xim-ctext", path = "../xim-ctext", version = "=0.3.0", default-features = false }
 log = { version = "0.4", default-features = false }
 ahash = { version = "0.8", default-features = false, features = ["compile-time-rng"] }

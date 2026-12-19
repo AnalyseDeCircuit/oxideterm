@@ -16076,8 +16076,6 @@ dependencies = [
 [[package]]
 name = "zed-xim-parser"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7b566e80ae6f9f91310138a094e57664ad37915c165f8bff497dbd30cb22539d"
 dependencies = [
  "bitflags 2.13.2",
 ]

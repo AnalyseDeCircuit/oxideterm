@@ -114,6 +114,7 @@ def main() -> None:
     for name, directory, owner in (
         ("zed-xim", "zed-xim", "gpui_platform_linux"),
         ("zed-xim-ctext", "xim-ctext", "zed-xim"),
+        ("zed-xim-parser", "xim-parser", "zed-xim"),
     ):
         expected_path = (GPUI_VENDOR_DIR / directory).relative_to(ROOT_DIR).as_posix()
         packages = by_name.get(name, [])

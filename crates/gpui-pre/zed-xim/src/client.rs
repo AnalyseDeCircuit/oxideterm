@@ -183,34 +183,34 @@ pub fn handle_request<C: ClientCore>(
             input_method_id,
             input_context_id,
             data,
-        } => match data {
-            CommitData::Keysym { keysym: _, .. } => {
-                log::warn!("Keysym commit is not supported");
-                Ok(())
-            }
-            CommitData::Chars {
-                commited,
-                syncronous,
-            } => {
-                let result = decode_compound_text(&commited).and_then(|text| {
-                    handler.handle_commit(client, input_method_id, input_context_id, &text)
-                });
-
-                if syncronous {
-                    client.send_req(Request::SyncReply {
-                        input_method_id,
-                        input_context_id,
-                    })?;
+        } => {
+            let (synchronous, text) = match data {
+                CommitData::Chars {
+                    commited,
+                    syncronous,
                 }
-
-                // The server must be released even when a commit cannot be decoded.
-                result
+                | CommitData::Both {
+                    commited,
+                    syncronous,
+                    ..
+                } => (syncronous, Some(commited)),
+                // A keysym alone is not text. Do not synthesize a second key event.
+                CommitData::Keysym { syncronous, .. } => (syncronous, None),
+            };
+            let result = text.map_or(Ok(()), |bytes| {
+                decode_compound_text(&bytes).and_then(|text| {
+                    handler.handle_commit(client, input_method_id, input_context_id, &text)
+                })
+            });
+            // Release the server even when decoding or the text handler failed.
+            if synchronous {
+                client.send_req(Request::SyncReply {
+                    input_method_id,
+                    input_context_id,
+                })?;
             }
-            CommitData::Both { .. } => {
-                log::warn!("Both commit data is not supported");
-                Ok(())
-            }
-        },
+            result
+        }
         Request::Sync {
             input_method_id,
             input_context_id,
@@ -685,52 +685,76 @@ mod tests {
     fn commit_and_preedit_recover_after_invalid_compound_text() {
         let mut client = TestClient::default();
         let mut handler = TextHandler::default();
-        for preedit in [false, true] {
-            for (bytes, valid) in [
-                (&b"\x1b$(\x7fAB"[..], false),
-                (&b"\x1b$(AVPND\x1b%@"[..], true),
-            ] {
-                let request = if preedit {
-                    Request::PreeditDraw {
+        let invalid = &b"\x1b$(\x7fAB"[..];
+        let chinese = &b"\x1b$(AVPND\x1b%@"[..];
+        // Build native-endian XIM_COMMIT packets independently of the parser's writer.
+        for (flag, text, synchronous) in [
+            (3u16, invalid, true),
+            (3, chinese, true),
+            (2, chinese, false),
+            (5, &[][..], true),
+            (4, &[][..], false),
+            (7, invalid, true),
+            (7, chinese, true),
+            (6, chinese, false),
+        ] {
+            let mut packet = vec![63, 0, 0, 0];
+            for field in [7u16, 9, flag] {
+                packet.extend(field.to_ne_bytes());
+            }
+            if flag & 4 != 0 {
+                packet.extend([0, 0]);
+                packet.extend(0x41u32.to_ne_bytes());
+            }
+            if flag & 2 != 0 {
+                packet.extend((text.len() as u16).to_ne_bytes());
+                packet.extend_from_slice(text);
+            }
+            packet.resize((packet.len() + 3) & !3, 0);
+            let words = (packet.len() / 4 - 1) as u16;
+            packet[2..4].copy_from_slice(&words.to_ne_bytes());
+            let request = xim_parser::read(&packet).unwrap();
+            let result = handle_request(&mut client, &mut handler, request);
+            if text == invalid {
+                assert!(matches!(result, Err(ClientError::InvalidCompoundText(_))));
+            } else {
+                result.unwrap();
+            }
+            if synchronous {
+                assert!(matches!(
+                    client.sent.as_slice(),
+                    [Request::SyncReply {
                         input_method_id: 7,
-                        input_context_id: 9,
-                        caret: 2,
-                        chg_first: 0,
-                        chg_length: 0,
-                        preedit_string: bytes.to_vec(),
-                        status: PreeditDrawStatus::empty(),
-                        feedbacks: vec![],
-                    }
-                } else {
-                    Request::Commit {
-                        input_method_id: 7,
-                        input_context_id: 9,
-                        data: CommitData::Chars {
-                            commited: bytes.to_vec(),
-                            syncronous: true,
-                        },
-                    }
-                };
-                let result = handle_request(&mut client, &mut handler, request);
-                if valid {
-                    result.unwrap();
-                } else {
-                    assert!(matches!(result, Err(ClientError::InvalidCompoundText(_))));
-                }
+                        input_context_id: 9
+                    }]
+                ));
+                client.sent.clear();
+            } else {
+                assert!(client.sent.is_empty());
             }
         }
-        assert_eq!(handler.commits, vec![String::from("中文")]);
-        assert_eq!(handler.preedits, vec![String::from("中文")]);
-        assert_eq!(client.sent.len(), 2);
-        for reply in client.sent {
-            assert!(matches!(
-                reply,
-                Request::SyncReply {
-                    input_method_id: 7,
-                    input_context_id: 9
-                }
-            ));
+        assert_eq!(handler.commits, vec![String::from("中文"); 4]);
+
+        for bytes in [invalid, chinese] {
+            let request = Request::PreeditDraw {
+                input_method_id: 7,
+                input_context_id: 9,
+                caret: 2,
+                chg_first: 0,
+                chg_length: 0,
+                preedit_string: bytes.to_vec(),
+                status: PreeditDrawStatus::empty(),
+                feedbacks: vec![],
+            };
+            let result = handle_request(&mut client, &mut handler, request);
+            if bytes == invalid {
+                assert!(matches!(result, Err(ClientError::InvalidCompoundText(_))));
+            } else {
+                result.unwrap();
+            }
         }
+        assert_eq!(handler.preedits, vec![String::from("中文")]);
+        assert!(client.sent.is_empty());
     }
 
     #[test]

@@ -1226,7 +1226,7 @@ This section is a review prompt for binary distribution; it does not replace leg
 | zed-font-kit | 0.3.0 | MIT, Apache-2.0 | https://crates.io/crates/zed-font-kit |
 | zed-xim | 0.3.0 | MIT | vendored in repository |
 | zed-xim-ctext | 0.3.0 | MIT | vendored in repository |
-| zed-xim-parser | 0.3.0 | MIT | https://crates.io/crates/zed-xim-parser |
+| zed-xim-parser | 0.3.0 | MIT | vendored in repository |
 | zeno | 0.3.3 | Apache-2.0, MIT | https://crates.io/crates/zeno |
 | zerocopy | 0.8.48 | BSD-2-Clause, Apache-2.0, MIT | https://crates.io/crates/zerocopy |
 | zerocopy-derive | 0.8.48 | BSD-2-Clause, Apache-2.0, MIT | https://crates.io/crates/zerocopy-derive |
