@@ -74,7 +74,7 @@ struct SearchRow {
     len: usize,
     revision: u64,
     wrapped: bool,
-    history: bool,
+    line: i32,
     // ASCII columns are implicit; only width/UTF-8 deviations need coordinates.
     adjustments: Option<Box<ColumnMap>>,
 }
@@ -179,7 +179,7 @@ impl SearchRow {
                 len: text.len() - start,
                 revision: row.revision(),
                 wrapped,
-                history: false,
+                line: 0,
                 adjustments: None,
             };
         }
@@ -218,7 +218,7 @@ impl SearchRow {
             len: text.len() - start,
             revision: row.revision(),
             wrapped,
-            history: false,
+            line: 0,
             adjustments: (!adjustments.is_empty()).then(|| Box::new(adjustments)),
         }
     }
@@ -301,7 +301,9 @@ impl TerminalSearchResult {
             }
             if let Some(first) = ranges.first() {
                 self.matches.push(TerminalSearchMatch {
-                    line: first.line,
+                    // Ranges index the compact row list until resolution. Keep the
+                    // original physical coordinate in the otherwise redundant head.
+                    line: rows[first.line as usize - base].line,
                     start_col: first.start_col,
                     end_col: first.end_col,
                     ranges,
@@ -327,7 +329,7 @@ impl TerminalSearchResult {
             self.rows.extend(rows.drain(..).map(|row| MatchedRow {
                 identity: row.identity,
                 revision: row.revision,
-                live: (!row.history).then(|| {
+                live: (row.line >= 0).then(|| {
                     Box::new(LiveRow {
                         text: row.text(text).into(),
                         wrapped: row.wrapped,
@@ -395,7 +397,7 @@ impl ScrollbackScan {
                         self.query.across_lines,
                         &mut self.chunk_text,
                     );
-                    row.history = line < 0;
+                    row.line = line;
                     row
                 })
                 .collect::<Vec<_>>()
@@ -444,8 +446,25 @@ impl TerminalSearchResult {
         self,
         grid: impl FnOnce() -> G,
     ) -> Vec<TerminalSearchMatch> {
+        self.resolve_inner(grid, None, &|| false)
+    }
+
+    pub fn resolve_cancellable<T: EventListener, G: Deref<Target = Term<T>>>(
+        self,
+        grid: impl Fn() -> G,
+        is_cancelled: &dyn Fn() -> bool,
+    ) -> Vec<TerminalSearchMatch> {
+        self.resolve_inner(&grid, Some(&grid), is_cancelled)
+    }
+
+    fn resolve_inner<T: EventListener, G: Deref<Target = Term<T>>>(
+        self,
+        grid: impl FnOnce() -> G,
+        relock: Option<&dyn Fn() -> G>,
+        is_cancelled: &dyn Fn() -> bool,
+    ) -> Vec<TerminalSearchMatch> {
         let result = self;
-        if result.matches.is_empty() {
+        if result.matches.is_empty() || is_cancelled() {
             return Vec::new();
         }
         let row_count = result.rows.len();
@@ -457,44 +476,91 @@ impl TerminalSearchResult {
                 (first, last)
             }
         };
-        let mut needed = vec![false; result.rows.len()];
-        for hit in &result.matches {
+        let mut lines = vec![None; row_count];
+        for (index, hit) in result.matches.iter().enumerate() {
+            if index % 256 == 0 && is_cancelled() {
+                return Vec::new();
+            }
             let first = hit.ranges.first().unwrap().line as usize;
             let last = hit.ranges.last().unwrap().line as usize;
-            let (first, last) = context_bounds(first, last);
-            needed[first..=last].fill(true);
+            let (start, end) = context_bounds(first, last);
+            let origin = hit.line.saturating_sub((first - start) as i32);
+            for (offset, line) in lines[start..=end].iter_mut().enumerate() {
+                *line = Some(origin.saturating_add(offset as i32));
+            }
         }
-        let mut positions: std::collections::HashMap<_, Option<i32>> = result
-            .rows
-            .iter()
-            .zip(&needed)
-            .filter(|(_, needed)| **needed)
-            .map(|(row, _)| (row.identity, None))
-            .collect();
-        let term = grid();
+        let mut term = grid();
         if term.columns() != result.cols {
             return Vec::new();
         }
-        let top = -(term.total_lines().saturating_sub(term.screen_lines()) as i32);
-        let bottom = term.screen_lines() as i32;
-        for line in top..bottom {
-            if let Some(position) = positions.get_mut(&term.grid()[Line(line)].identity()) {
-                *position = Some(line);
+        let mut top = -(term.history_size() as i32);
+        let mut bottom = term.screen_lines() as i32;
+        // The usual case needs only the matched rows and their boundary context,
+        // not an identity lookup for every retained line.
+        let mut moved = false;
+        for (index, (&line, row)) in lines.iter().zip(&result.rows).enumerate() {
+            if index % 256 == 0 && is_cancelled() {
+                return Vec::new();
+            }
+            if let Some(line) = line
+                && (!(top..bottom).contains(&line)
+                    || term.grid()[Line(line)].identity() != row.identity)
+            {
+                moved = true;
+                break;
             }
         }
-        let lines = result
-            .rows
-            .iter()
-            .zip(needed)
-            .map(|(row, needed)| {
-                if !needed {
-                    return None;
+        let mut positions = std::collections::HashMap::new();
+        if moved {
+            // Don't charge a growing identity table to the parser's lock budget.
+            let mut index_rows = || {
+                for (index, (row, line)) in result.rows.iter().zip(&lines).enumerate() {
+                    if index % 256 == 0 && is_cancelled() {
+                        return false;
+                    }
+                    if line.is_some() {
+                        positions.insert(row.identity, None);
+                    }
                 }
-                let line = positions.get(&row.identity).copied().flatten()?;
-                if term.grid()[Line(line)].revision() == row.revision {
-                    return Some(line);
+                true
+            };
+            if let Some(relock) = relock {
+                drop(term);
+                if !index_rows() {
+                    return Vec::new();
                 }
-                let live = row.live.as_ref()?;
+                term = relock();
+                if term.columns() != result.cols {
+                    return Vec::new();
+                }
+                top = -(term.history_size() as i32);
+                bottom = term.screen_lines() as i32;
+            } else if !index_rows() {
+                return Vec::new();
+            }
+            for line in top..bottom {
+                if line % 256 == 0 && is_cancelled() {
+                    return Vec::new();
+                }
+                if let Some(position) = positions.get_mut(&term.grid()[Line(line)].identity()) {
+                    *position = Some(line);
+                }
+            }
+            for (line, row) in lines.iter_mut().zip(&result.rows) {
+                if line.is_some() {
+                    *line = positions[&row.identity];
+                }
+            }
+        }
+        for (index, (position, row)) in lines.iter_mut().zip(&result.rows).enumerate() {
+            if index % 256 == 0 && is_cancelled() {
+                return Vec::new();
+            }
+            let Some(line) = *position else { continue };
+            if term.grid()[Line(line)].revision() == row.revision {
+                continue;
+            }
+            if let Some(live) = &row.live {
                 let mut current_text = String::new();
                 let current = SearchRow::from_grid(
                     &term.grid()[Line(line)],
@@ -502,15 +568,19 @@ impl TerminalSearchResult {
                     result.across_lines,
                     &mut current_text,
                 );
-                (current.text(&current_text) == live.text.as_ref()
+                if current.text(&current_text) == live.text.as_ref()
                     && current.wrapped == live.wrapped
-                    && current.adjustments == live.adjustments)
-                    .then_some(line)
-            })
-            .collect::<Vec<_>>();
+                    && current.adjustments == live.adjustments
+                {
+                    continue;
+                }
+            }
+            *position = None;
+        }
         // All positions and boundary checks below refer to this captured revision.
         // Constructing, sorting and dropping potentially large result sets needs no grid lock.
         drop(term);
+        drop(positions);
         let mut matches: Vec<_> = result
             .matches
             .into_iter()
@@ -539,6 +609,9 @@ impl TerminalSearchResult {
                 Some(hit)
             })
             .collect();
+        if is_cancelled() {
+            return Vec::new();
+        }
         matches.sort_by_key(|hit| (hit.line, hit.start_col, hit.end_col));
         matches.dedup();
         matches
@@ -584,7 +657,7 @@ mod tests {
         };
         text.clear();
         let mut row = SearchRow::from_grid(&grid[Line(-1)], 80, false, &mut text);
-        row.history = true;
+        row.line = -1;
         result.scan_text(&mut text, &mut vec![row], &query, &|| false);
         assert_eq!(result.matches[0].ranges[0].start_col, 0);
         assert_eq!(result.matches[0].ranges[0].end_col, 1);

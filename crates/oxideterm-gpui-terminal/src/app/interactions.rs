@@ -1919,10 +1919,11 @@ impl TerminalPane {
             .selected_search_match
             .unwrap_or(0)
             .min(matches.len() - 1);
+        // Both choosing the anchor and revealing it use the same history origin.
+        let snapshot = self.terminal.lock().snapshot();
+        self.snapshot = self.stamp_snapshot(snapshot);
         self.selected_search_match =
             if std::mem::take(&mut self.search_navigation_needs_viewport_anchor) {
-                let snapshot = self.terminal.lock().snapshot();
-                self.snapshot = self.stamp_snapshot(snapshot);
                 self.nearest_search_match(&matches)
             } else {
                 Some(if forward {
@@ -1944,16 +1945,23 @@ impl TerminalPane {
             || self.displayed_absolute_line(self.snapshot.rows.saturating_sub(1)) as i64 - origin,
             |view| i64::from(view.physical_bottom_line),
         );
-        matches
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, hit)| {
-                let start = i64::from(hit.line);
-                let end = i64::from(hit.ranges.last().map_or(hit.line, |range| range.line));
-                // Every visible match has zero distance; buffer order breaks ties.
-                (top - end).max(start - bottom).max(0)
-            })
-            .map(|(index, _)| index)
+        // Resolved matches are ordered and non-overlapping. Only the last row
+        // above the viewport and the first match reaching past it can win.
+        let end = |hit: &TerminalSearchMatch| {
+            i64::from(hit.ranges.last().map_or(hit.line, |range| range.line))
+        };
+        let next = matches.partition_point(|hit| end(hit) < top);
+        if next == 0 {
+            return (!matches.is_empty()).then_some(0);
+        }
+        let previous_end = end(&matches[next - 1]);
+        if let Some(hit) = matches.get(next)
+            && i64::from(hit.line) - bottom < top - previous_end
+        {
+            return Some(next);
+        }
+        // Buffer order breaks ties, including multiple matches on one row.
+        Some(matches[..next].partition_point(|hit| end(hit) < previous_end))
     }
 
     pub(super) fn scroll_to_selected_search_match(&mut self, cx: &mut Context<Self>) {
@@ -1973,10 +1981,6 @@ impl TerminalPane {
         search_match: &TerminalSearchMatch,
         cx: &mut Context<Self>,
     ) {
-        // Search reads the live buffer, which can be ahead of the painted frame.
-        // Refresh its history origin before translating relative result lines.
-        let snapshot = self.terminal.lock().snapshot();
-        self.snapshot = self.stamp_snapshot(snapshot);
         if self.long_line_view_active() {
             self.reveal_long_line_match(search_match);
             cx.notify();

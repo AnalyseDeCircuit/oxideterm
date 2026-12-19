@@ -1,6 +1,6 @@
 use super::*;
 use std::sync::{
-    Mutex, OnceLock,
+    Mutex,
     atomic::{AtomicBool, Ordering},
 };
 use zeroize::Zeroizing;
@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 const CONTROL_BYTES: usize = 1024 * 1024;
 const CONTROL_COUNT: usize = 256;
 const EVENT_BYTES: usize = 1024 * 1024;
+const BACKGROUND_REDRAW_INTERVAL: Duration = Duration::from_millis(64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Order {
@@ -62,6 +63,7 @@ struct Shared {
     cancelled: AtomicBool,
     finished: AtomicBool,
     failed: AtomicBool,
+    background: AtomicBool,
     output_cancel: Mutex<Option<oxideterm_ssh::SshOutputCancellation>>,
     output_boundary: Mutex<Option<oxideterm_ssh::SshOutputBoundary>>,
     report: Mutex<TerminalDrainReport>,
@@ -78,13 +80,6 @@ struct Shared {
     ui: crate::activity::TerminalActivitySender,
 }
 
-// Completion tasks retain the runtime until their parser thread has joined.
-// The UI only removes finished tasks; it never joins an OS thread itself.
-struct ParserTask {
-    completion: tokio::task::JoinHandle<()>,
-    runtime: Arc<Runtime>,
-}
-static PARSER_TASKS: OnceLock<Mutex<Vec<ParserTask>>> = OnceLock::new();
 static STANDALONE_RUNTIME: Mutex<Option<Arc<Runtime>>> = Mutex::new(None);
 
 pub(super) fn standalone_runtime() -> Option<Arc<Runtime>> {
@@ -97,23 +92,10 @@ pub(super) fn standalone_runtime() -> Option<Arc<Runtime>> {
     owner.clone()
 }
 
-fn reap_workers() {
-    let mut tasks = PARSER_TASKS
-        .get_or_init(Default::default)
-        .lock()
-        .expect("SSH parser tasks");
-    let mut i = 0;
-    while i < tasks.len() {
-        if tasks[i].completion.is_finished() {
-            let task = tasks.swap_remove(i);
-            // If the application has also relinquished this runtime, all owned
-            // parser joins are complete. Shut it down without a UI-thread wait.
-            if let Ok(runtime) = Arc::try_unwrap(task.runtime) {
-                runtime.shutdown_background();
-            }
-        } else {
-            i += 1;
-        }
+fn release_parser_runtime(runtime: Arc<Runtime>) {
+    // The last completion may run on the runtime it owns. Never wait for itself.
+    if let Some(runtime) = Arc::into_inner(runtime) {
+        runtime.shutdown_background();
     }
 }
 
@@ -157,7 +139,6 @@ impl SshPtySession {
     }
 
     fn from_core(core: SshPtyCore) -> Self {
-        reap_workers();
         let runtime = core.runtime.clone();
         let (ui, activity) = crate::activity::terminal_activity_channel();
         let wake_rx = core.activity_receiver();
@@ -180,6 +161,7 @@ impl SshPtySession {
             cancelled: AtomicBool::new(false),
             finished: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            background: AtomicBool::new(false),
             output_cancel: Default::default(),
             output_boundary: Default::default(),
             report: Default::default(),
@@ -215,7 +197,7 @@ impl SshPtySession {
                 let _ = finished_tx.send(());
             }) {
             Ok(thread) => {
-                let completion = runtime.spawn(async move {
+                runtime.handle().clone().spawn(async move {
                     // Do not occupy a second OS thread while the parser is alive.
                     let _ = finished_rx.await;
                     let joined = tokio::task::spawn_blocking(move || {
@@ -227,32 +209,18 @@ impl SshPtySession {
                     if joined.is_err() {
                         tracing::error!("SSH parser completion task failed");
                     }
+                    release_parser_runtime(runtime);
                 });
-                PARSER_TASKS
-                    .get_or_init(Default::default)
-                    .lock()
-                    .expect("SSH parser tasks")
-                    .push(ParserTask {
-                        completion,
-                        runtime,
-                    });
             }
             Err(_) => {
                 shared.failed.store(true, Ordering::Release);
                 let failed = shared.clone();
-                let completion = runtime.spawn_blocking(move || {
+                runtime.handle().clone().spawn_blocking(move || {
                     finish_worker(&failed);
                     failed.finished.store(true, Ordering::Release);
                     failed.ui.notify();
+                    release_parser_runtime(runtime);
                 });
-                PARSER_TASKS
-                    .get_or_init(Default::default)
-                    .lock()
-                    .expect("SSH parser tasks")
-                    .push(ParserTask {
-                        completion,
-                        runtime,
-                    });
             }
         }
         Self { shared, activity }
@@ -366,6 +334,8 @@ impl Drop for SshPtySession {
 fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio::runtime::Handle) {
     let mut control: Option<(Control, u64)> = None;
     let mut slow_parser = false;
+    let mut last_background_redraw = None;
+    let mut redraw_pending = false;
     let mut writable_task: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         if shared.cancelled.load(Ordering::Acquire) || shared.failed.load(Ordering::Acquire) {
@@ -547,7 +517,32 @@ fn run_worker(shared: &Shared, wake_rx: TerminalActivityReceiver, runtime: tokio
                     .mark_changed();
             }
             core.worker_control_pending = control.is_some();
-            publish(shared, &mut core);
+            redraw_pending |= progress || !core.parser_state.pending_events.is_empty();
+            let urgent = publish(shared, &mut core);
+            if urgent || redraw_pending {
+                let background = shared.background.load(Ordering::Acquire);
+                if !background {
+                    last_background_redraw = None;
+                }
+                // Only idle waiting uses the deadline. Parsing never waits for a
+                // frame, and the last redraw survives even if the stream goes quiet.
+                let remaining = if !urgent && background {
+                    last_background_redraw.map_or(Duration::ZERO, |last: Instant| {
+                        BACKGROUND_REDRAW_INTERVAL.saturating_sub(last.elapsed())
+                    })
+                } else {
+                    Duration::ZERO
+                };
+                if remaining.is_zero() {
+                    shared.ui.notify();
+                    redraw_pending = false;
+                    if background {
+                        last_background_redraw = Some(Instant::now());
+                    }
+                } else {
+                    delay = Some(delay.map_or(remaining, |flush| flush.min(remaining)));
+                }
+            }
         }
         if let Some((sender, runtime)) = wait_writer {
             if writable_task.as_ref().is_none_or(|task| task.is_finished()) {
@@ -607,6 +602,7 @@ fn finish_worker(shared: &Shared) {
             shared.events.lock().expect("SSH parser events").clear();
             shared.event_bytes.store(0, Ordering::Release);
         }
+        // Shutdown always notifies below, even if the final frame was deferred.
         publish(shared, &mut core);
         (
             handle,
@@ -670,7 +666,9 @@ fn finish_worker(shared: &Shared) {
     drop(runtime);
 }
 
-fn publish(shared: &Shared, core: &mut SshPtyCore) {
+// Return true for state transitions and events that must bypass redraw pacing.
+fn publish(shared: &Shared, core: &mut SshPtyCore) -> bool {
+    let mut urgent = false;
     {
         let mut status = shared.status.lock().expect("SSH parser status");
         if let Some(title) = &core.parser_state.title {
@@ -684,6 +682,7 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) {
         status.shell_started = core.ssh_shell_started();
         let current = status.shell_readiness();
         if previous != current {
+            urgent = true;
             shared.shell_readiness.send_replace(current);
         }
         if !core.parser_state.shell_channel_active() {
@@ -701,6 +700,7 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) {
         let mut events = shared.events.lock().expect("SSH parser events");
         let mut prompts = 0u64;
         for event in core.take_events() {
+            urgent |= !matches!(event, TerminalEvent::Wakeup);
             if matches!(event, TerminalEvent::PrivilegePrompt(_)) {
                 prompts += 1;
             }
@@ -721,11 +721,7 @@ fn publish(shared: &Shared, core: &mut SshPtyCore) {
             status.interaction_changes = status.interaction_changes.wrapping_add(prompts);
         }
     }
-    if shared.report.lock().expect("SSH parser report").changed
-        || shared.event_bytes.load(Ordering::Acquire) > 0
-    {
-        shared.ui.notify();
-    }
+    urgent || shared.event_bytes.load(Ordering::Acquire) >= EVENT_BYTES
 }
 
 fn event_bytes(event: &TerminalEvent) -> usize {
@@ -806,7 +802,7 @@ impl TerminalSessionBackend for SshPtySession {
     }
 
     fn kind(&self) -> TerminalSessionKind {
-        self.shared.core.lock().kind()
+        TerminalSessionKind::SshPty
     }
 
     fn title(&self) -> Option<String> {
@@ -1380,7 +1376,6 @@ impl TerminalSessionBackend for SshPtySession {
     }
 
     fn read_pending_with_budget(&mut self, _budget: TerminalDrainBudget) -> TerminalDrainReport {
-        reap_workers();
         let mut report =
             std::mem::take(&mut *self.shared.report.lock().expect("SSH parser report"));
         report.budget_exhausted = false;
@@ -1391,17 +1386,24 @@ impl TerminalSessionBackend for SshPtySession {
         self.activity.clone()
     }
 
+    fn set_background_output(&self, background: bool) {
+        self.shared.background.store(background, Ordering::Release);
+    }
+
     fn take_events(&mut self) -> Vec<TerminalEvent> {
         if self.shared.cancelled.load(Ordering::Acquire) {
             return Vec::new();
         }
-        let events = {
-            let mut queue = self.shared.events.lock().expect("SSH parser events");
-            let events = std::mem::take(&mut *queue);
-            self.shared.event_bytes.store(0, Ordering::Release);
-            events
-        };
-        self.shared.wake.notify();
+        let mut queue = self.shared.events.lock().expect("SSH parser events");
+        if queue.is_empty() {
+            return Vec::new();
+        }
+        let events = std::mem::take(&mut *queue);
+        let was_full = self.shared.event_bytes.swap(0, Ordering::AcqRel) >= EVENT_BYTES;
+        drop(queue);
+        if was_full {
+            self.shared.wake.notify();
+        }
         events
     }
 

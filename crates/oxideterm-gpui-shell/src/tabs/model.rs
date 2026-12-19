@@ -1113,7 +1113,9 @@ impl<A: Eq + Hash + Clone, M> TabLayout<A, M> {
     }
 
     pub fn mark_unread(&mut self, tab_id: TabId) -> Option<TabId> {
-        if !self.terminal_output_highlight_enabled {
+        if !self.terminal_output_highlight_enabled
+            || self.tabs_with_unread_terminal_output.contains(&tab_id)
+        {
             return None;
         }
         if self.surface_is_visible(tab_id)

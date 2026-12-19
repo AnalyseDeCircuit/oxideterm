@@ -55,6 +55,10 @@ pub(super) struct CommandFolding {
 }
 
 impl CommandFolding {
+    pub(super) fn release_snapshot(&mut self) {
+        self.snapshot = None;
+    }
+
     pub(super) fn snapshot(&self) -> Option<&TerminalSnapshot> {
         self.snapshot.as_ref()
     }
@@ -1226,6 +1230,19 @@ mod semantic_context_tests {
             let (second_overscan, _, _) = pane.render_snapshot_for_smooth_scroll();
             assert!(Arc::ptr_eq(&second_overscan.lines[0].cells, &first_top_cells));
 
+            let before = pane.displayed_snapshot().lines.iter().map(|line| line.text()).collect::<Vec<_>>();
+            pane.set_render_cache_visible(false, cx);
+            assert!(pane.smooth_scroll_snapshot_cache.is_none());
+            assert!(pane.command_folding.snapshot().is_none());
+            pane.set_render_cache_visible(true, cx);
+            pane.refresh_command_folding();
+            assert_eq!(
+                pane.command_folding.snapshot().unwrap().lines.iter().map(|line| line.text()).collect::<Vec<_>>(),
+                before
+            );
+
+            let _ = pane.render_snapshot_for_smooth_scroll();
+            assert!(pane.smooth_scroll_snapshot_cache.is_some());
             pane.toggle_command_fold("cmd-fold", cx);
             assert!(pane.smooth_scroll_snapshot_cache.is_none());
         });

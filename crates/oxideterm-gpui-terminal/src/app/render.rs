@@ -61,6 +61,24 @@ fn copyable_command(mark: &TerminalCommandMark) -> Option<&str> {
 // Bound stale frames under continuous output when the parser repeatedly wins the lock.
 const MAX_SNAPSHOT_DEFER_DURATION: std::time::Duration = std::time::Duration::from_millis(32);
 
+// Sibling renders are synchronous within one window update. Keep one blocking
+// retry for secondary panes, without retaining any pane or a window registry.
+fn claim_secondary_snapshot_retry(window: &Window, cx: &mut App) -> bool {
+    thread_local! {
+        static CLAIMED: std::cell::Cell<Option<gpui::WindowId>> = const { std::cell::Cell::new(None) };
+    }
+    let id = window.window_handle().window_id();
+    if CLAIMED.replace(Some(id)) == Some(id) {
+        return false;
+    }
+    cx.defer(move |_| {
+        if CLAIMED.get() == Some(id) {
+            CLAIMED.set(None);
+        }
+    });
+    true
+}
+
 const TERMINAL_CONTEXT_MENU_WIDTH: f32 = 228.0;
 const TERMINAL_CONTROL_ROW_HEIGHT: f32 = 34.0;
 const SERIAL_CONTROL_BUTTON_RADIUS: f32 = 999.0;
@@ -259,25 +277,43 @@ fn cursor_trail_active(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
 
 impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.bind_host_window(window, cx);
         let current_scale_bits = window.scale_factor().to_bits();
         if self.metrics_dirty || self.metrics_scale_factor_bits != current_scale_bits {
             self.metrics = TerminalMetrics::measure_with_preferences(window, &self.preferences);
             self.metrics_scale_factor_bits = current_scale_bits;
             self.metrics_dirty = false;
         }
-        if self.snapshot_dirty {
+        if self.snapshot_dirty && self.is_presented() {
             // Hidden panes keep their emulator state current without copying the full grid. The
             // first visible render after activation materializes exactly one latest snapshot.
             let snapshot_started = Instant::now();
             #[cfg(feature = "bench")]
             let backend_snapshot_started = Instant::now();
-            let allow_defer = self.snapshot_deferred_since.is_none_or(|since| {
-                snapshot_started.duration_since(since) < MAX_SNAPSHOT_DEFER_DURATION
-            });
-            let next = self
-                .terminal
-                .lock()
-                .try_render_snapshot(&self.snapshot, allow_defer);
+            let wait = self
+                .snapshot_deferred_since
+                .map_or(std::time::Duration::ZERO, |since| {
+                    snapshot_started.duration_since(since)
+                });
+            let next = {
+                let terminal = self.terminal.lock();
+                terminal
+                    .try_render_snapshot(&self.snapshot, true)
+                    .or_else(|| {
+                        // Never spend the shared retry on an uncontended lock. The focused
+                        // pane keeps its deadline; a late sibling cannot starve indefinitely.
+                        if wait >= MAX_SNAPSHOT_DEFER_DURATION
+                            && self.is_presented()
+                            && ((self.focused && self.window_active)
+                                || wait >= MAX_SNAPSHOT_DEFER_DURATION * 2
+                                || claim_secondary_snapshot_retry(window, cx))
+                        {
+                            terminal.try_render_snapshot(&self.snapshot, false)
+                        } else {
+                            None
+                        }
+                    })
+            };
             #[cfg(feature = "bench")]
             {
                 self.benchmark_backend_snapshot_micros = backend_snapshot_started
@@ -313,7 +349,6 @@ impl Render for TerminalPane {
                 // The final wakeup may already have been drained. Keep damage pending and
                 // retry next frame even if the producer stops before releasing the lock.
                 self.snapshot_deferred_since.get_or_insert(snapshot_started);
-                window.request_animation_frame();
             }
         }
         if self.preferences.show_performance_overlay {
@@ -405,12 +440,13 @@ impl Render for TerminalPane {
                 (progress < 1.0).then_some(progress.clamp(0.0, 1.0))
             })
         };
-        if self.snapshot_dirty
-            || self.smooth_scroll_animation.is_some()
-            || fold_animating
-            || theme_transition_colors.is_some()
-            || self.theme_dilation_settle_row.is_some()
-            || bell_progress.is_some()
+        if self.is_presented()
+            && (self.snapshot_dirty
+                || self.smooth_scroll_animation.is_some()
+                || fold_animating
+                || theme_transition_colors.is_some()
+                || self.theme_dilation_settle_row.is_some()
+                || bell_progress.is_some())
         {
             window.request_animation_frame();
         }

@@ -390,11 +390,16 @@ impl WorkspaceTabHostEntity {
                 current: window_handle,
             },
         );
-        let subscription = cx.subscribe(&pane, move |tab_host, _pane, event, cx| {
-            if *event == TerminalPaneEvent::OutputActivity
-                && tab_host.mark_terminal_output_unread(session_id).is_some()
-            {
-                cx.emit(WorkspaceTabHostEvent::TerminalOutputUnread);
+        let subscription = cx.subscribe(&pane, move |tab_host, pane, event, cx| {
+            if *event == TerminalPaneEvent::OutputActivity {
+                if tab_host.mark_terminal_output_unread(session_id).is_some() {
+                    cx.emit(WorkspaceTabHostEvent::TerminalOutputUnread);
+                }
+                // Direct pane observers still see output. Only visible panes need
+                // the additional workspace delivery for active prompt tracking.
+                if !pane.read(cx).render_cache_visible() {
+                    return;
+                }
             } else if *event == TerminalPaneEvent::BellActivity
                 && tab_host.mark_terminal_bell(session_id).is_some()
             {

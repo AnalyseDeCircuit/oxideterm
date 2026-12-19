@@ -531,6 +531,7 @@ impl TerminalPane {
 
 impl Drop for TerminalPane {
     fn drop(&mut self) {
+        self.cancel_search_refresh();
         if let Some(log) = self.session_log.take() {
             // Pane teardown flushes its file sink without changing shared connection ownership.
             let _ = log.finish();

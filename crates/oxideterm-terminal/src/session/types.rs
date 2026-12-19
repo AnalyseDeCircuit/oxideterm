@@ -194,6 +194,8 @@ pub trait TerminalSessionBackend: Send {
         None
     }
     fn activity_receiver(&self) -> TerminalActivityReceiver;
+    /// Only independently draining backends can defer redraws without stalling I/O.
+    fn set_background_output(&self, _background: bool) {}
     fn take_events(&mut self) -> Vec<TerminalEvent>;
     fn shell_channel_owned(&self) -> bool {
         false

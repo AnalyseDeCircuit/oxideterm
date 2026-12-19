@@ -85,7 +85,6 @@ impl<T: TerminalSessionBackend> Drop for Fixture<T> {
         self.terminal.shutdown();
         (self.wait_shutdown)(&self.terminal);
         self.server.stop();
-        reap_workers();
     }
 }
 fn wait_until(mut ready: impl FnMut() -> bool) {
@@ -527,6 +526,7 @@ fn ssh_control_boundary_preserves_recording_encoding_resize_and_clear_order() {
 #[test]
 fn ssh_stalled_ui_bounds_events_and_close_unblocks_the_producer() {
     let mut fixture = Fixture::new();
+    fixture.terminal.set_background_output(true);
     fixture.terminal.set_output_events_enabled(true);
     fixture.barrier();
     fixture.terminal.take_events();
@@ -567,6 +567,10 @@ fn ssh_stalled_ui_bounds_events_and_close_unblocks_the_producer() {
             .0,
         b"\x03"
     );
+    // Draining a full queue must restart the producer without a new input edge.
+    drop(fixture.terminal.take_events());
+    wait_until(|| fixture.terminal.shared.event_bytes.load(Ordering::Acquire) >= EVENT_BYTES);
+    assert!(fixture.terminal.shared.core.lock().consumed_sequence > sequence);
     let started = Instant::now();
     fixture.terminal.shutdown();
     assert!(started.elapsed() < Duration::from_millis(100));
@@ -1059,7 +1063,6 @@ fn ssh_close_during_authentication_releases_the_startup_consumer() {
     );
     assert!(terminal.take_events().is_empty());
     assert!(peer.ready.try_recv().is_err());
-    reap_workers();
 }
 
 #[test]
@@ -1258,7 +1261,6 @@ fn ssh_deferred_shell_starts_after_layout_and_closes_without_stale_events() {
     assert_eq!(*readiness.borrow(), SshShellReadiness::Closed);
     wait_until(|| terminal.shared.finished.load(Ordering::Acquire));
     assert!(terminal.take_events().is_empty());
-    reap_workers();
 }
 
 #[test]
@@ -1320,7 +1322,6 @@ fn discovery_target_runs_its_startup_command_without_lending_a_single_terminal_t
     );
     terminal.shutdown();
     wait_until(|| terminal.shared.finished.load(Ordering::Acquire));
-    reap_workers();
 }
 
 #[test]

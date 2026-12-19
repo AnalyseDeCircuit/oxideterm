@@ -723,7 +723,8 @@ pub struct TerminalPane {
     pending_drop_upload: Option<PendingDropUpload>,
     drop_upload_generation: u64,
     drop_upload_timeout_task: Option<gpui::Task<()>>,
-    _subscriptions: Vec<Subscription>,
+    observed_window: gpui::WindowId,
+    window_subscriptions: [Subscription; 4],
 }
 
 #[derive(Clone, Debug)]
@@ -1335,24 +1336,12 @@ impl TerminalPane {
             NEXT_TRZSZ_OWNER_ID.fetch_add(1, Ordering::Relaxed)
         );
 
-        let focus_in = cx.on_focus_in(&focus_handle, window, |this, _window, cx| {
-            this.handle_focus_change(true, cx);
-        });
-        let focus_out = cx.on_focus_out(&focus_handle, window, |this, _event, _window, cx| {
-            this.handle_focus_change(false, cx);
-        });
-
-        // Stop drag selection and pause cursor blink / active process polling
-        // whenever the host window loses focus, minimizes, or is occluded.
-        let window_activation = cx.observe_window_activation(window, |this, window, cx| {
-            this.sync_window_state(window.is_window_active(), window.is_visible(), cx);
-        });
-        let window_visibility =
-            cx.observe_window_visibility(window, |this, visibility, window, cx| {
-                this.sync_window_state(window.is_window_active(), visibility.is_visible(), cx);
-            });
+        let window_subscriptions = Self::observe_host_window(&focus_handle, window, cx);
         let initial_window_active = window.is_window_active();
         let initial_window_visible = window.is_visible();
+        if !initial_window_visible {
+            terminal.lock().set_background_output(true);
+        }
 
         // GPUI unit tests use a deterministic single-thread scheduler, so real PTY threads must
         // not wake its local executor directly. Production builds keep the activity-driven path.
@@ -1686,7 +1675,8 @@ impl TerminalPane {
             pending_drop_upload: None,
             drop_upload_generation: 0,
             drop_upload_timeout_task: None,
-            _subscriptions: vec![focus_in, focus_out, window_activation, window_visibility],
+            observed_window: window.window_handle().window_id(),
+            window_subscriptions,
         };
         pane.sync_terminal_output_events_enabled();
         cx.on_release(|pane, cx| {
@@ -1782,12 +1772,18 @@ impl TerminalPane {
     fn suspend_render_caches(&mut self) -> Vec<Arc<gpui::RenderImage>> {
         // Protocol pixels and animation clocks survive; display resources can be rebuilt.
         self.layout_cache.borrow_mut().clear();
+        self.snapshot_deferred_since = None;
+        self.smooth_scroll_snapshot_cache = None;
+        self.command_folding.release_snapshot();
+        self.selection_highlight_cache = None;
+        self.memory_stats_dirty = true;
         let mut images = self.image_cache.suspend();
         images.extend(self.background_image_cache.suspend());
-        if !images.is_empty() {
-            self.memory_stats_dirty = true;
-        }
         images
+    }
+
+    fn is_presented(&self) -> bool {
+        self.render_cache_visible && self.window_visible
     }
 
     pub fn set_render_cache_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
@@ -1795,9 +1791,24 @@ impl TerminalPane {
             return;
         }
         self.render_cache_visible = visible;
-        if visible {
+        if self.window_visible {
+            self.presentation_changed(cx);
+        }
+    }
+
+    fn presentation_changed(&mut self, cx: &mut Context<Self>) {
+        let presented = self.is_presented();
+        self.terminal.lock().set_background_output(!presented);
+        self.wake_terminal_scheduler();
+        if presented {
+            // A background SSH redraw may still be pending when the tab is selected.
+            if self.session_kind == TerminalSessionKind::SshPty {
+                self.snapshot_dirty = true;
+            }
+            self.schedule_search_refresh(cx);
             cx.notify();
         } else {
+            self.cancel_search_refresh();
             let images = self.suspend_render_caches();
             if !images.is_empty() {
                 // Defer until the current window is back in App.windows too.
@@ -3265,8 +3276,7 @@ impl TerminalPane {
         selected_match: Option<usize>,
         cx: &mut Context<Self>,
     ) -> TerminalSearchStatus {
-        self.search_generation.fetch_add(1, Ordering::AcqRel);
-        self.search_task = None;
+        self.cancel_search_refresh();
         self.search_options = options;
         let compiled = query
             .as_deref()
@@ -3275,7 +3285,6 @@ impl TerminalPane {
         self.search_invalid_regex = compiled.as_ref().is_some_and(Result::is_err);
         self.search_pattern = compiled.and_then(Result::ok).map(Arc::new);
         self.search_query = query;
-        self.search_cache = None;
         self.selected_search_match = selected_match.or(Some(0));
         self.pending_search_reveal = true;
         self.search_navigation_needs_viewport_anchor = false;
@@ -3326,31 +3335,34 @@ impl TerminalPane {
         self.schedule_search_refresh(cx);
     }
 
+    fn cancel_search_refresh(&mut self) {
+        if self.search_task.is_some() {
+            self.search_generation.fetch_add(1, Ordering::AcqRel);
+            self.search_task = None;
+        }
+        self.search_cache = None;
+    }
+
     fn schedule_search_refresh(&mut self, cx: &mut Context<Self>) {
         // Output joins the pending refresh instead of postponing it indefinitely.
         // Query changes cancel the task before scheduling a replacement.
         if self.search_task.is_some() {
             return;
         }
-        let generation = self
-            .search_generation
-            .fetch_add(1, Ordering::AcqRel)
-            .wrapping_add(1);
-        self.search_task = None;
-        let Some(query) = self
-            .search_query
-            .as_deref()
-            .filter(|query| !query.is_empty())
-            .map(str::to_owned)
-        else {
+        let Some(query) = self.search_query.as_ref().filter(|query| !query.is_empty()) else {
             self.search_cache = None;
             self.selected_search_match = None;
             self.pending_search_reveal = false;
             return;
         };
+        if !self.is_presented() {
+            return;
+        }
         let Some(pattern) = self.search_pattern.clone() else {
             return;
         };
+        let query = query.clone();
+        let generation = self.search_generation.load(Ordering::Acquire);
         let cancellation = self.search_generation.clone();
         self.search_task = Some(cx.spawn(async move |weak, cx| {
             cx.background_executor()
@@ -3359,23 +3371,26 @@ impl TerminalPane {
             if cancellation.load(Ordering::Acquire) != generation {
                 return;
             }
-            let Ok(Some((search_source, content_revision))) = weak.update(cx, |this, _| {
-                this.terminal
-                    .lock()
-                    .search_source()
-                    .map(|source| (source, this.terminal_content_revision))
+            let Ok((terminal, content_revision)) = weak.update(cx, |this, _| {
+                (this.terminal.clone(), this.terminal_content_revision)
             }) else {
-                let _ = weak.update(cx, |this, _| this.search_task = None);
                 return;
             };
-            let worker_cancellation = cancellation.clone();
             let search_task = cx.background_executor().spawn(async move {
                 let started = Instant::now();
-                let is_cancelled = || worker_cancellation.load(Ordering::Acquire) != generation;
-                let matches = search_source.search(&pattern, &is_cancelled);
-                (matches, started.elapsed())
+                let is_cancelled = || cancellation.load(Ordering::Acquire) != generation;
+                let source = terminal.lock().search_source()?;
+                let matches = source.search_compiled(&pattern, &is_cancelled);
+                if is_cancelled() {
+                    return None;
+                }
+                let current = terminal.lock().search_source()?;
+                let resolved = source
+                    .same_grid(&current)
+                    .then(|| Arc::<[TerminalSearchMatch]>::from(matches));
+                Some((resolved, started.elapsed()))
             });
-            let (matches, elapsed) = search_task.await;
+            let result = search_task.await;
             let _ = weak.update(cx, |this, cx| {
                 if this.search_generation.load(Ordering::Acquire) != generation
                     || this.search_query.as_deref() != Some(query.as_str())
@@ -3383,14 +3398,14 @@ impl TerminalPane {
                     return;
                 }
                 this.search_task = None;
-                let dirty = this.terminal_content_revision != content_revision;
-                let source = this.terminal.lock().search_source();
-                let Some(source) = source else {
+                let Some((matches, elapsed)) = result else {
                     return;
                 };
-                // Reconcile by stable row identity instead of discarding every busy-buffer scan.
-                let matches: Arc<[TerminalSearchMatch]> =
-                    source.resolve_search_result(matches).into();
+                let Some(matches) = matches else {
+                    this.schedule_search_refresh(cx);
+                    return;
+                };
+                let dirty = this.terminal_content_revision != content_revision;
                 this.search_cache = Some(TerminalSearchCache {
                     query,
                     content_revision: this.terminal_content_revision,
@@ -4201,7 +4216,7 @@ impl TerminalPane {
         };
         self.last_drain_budget_exhausted = report.budget_exhausted;
         self.apply_terminal_drain_activity(&report, now, cx);
-        let render_stats_changed = self.update_render_stats(&report, now);
+        let render_stats_changed = self.is_presented() && self.update_render_stats(&report, now);
 
         let mut event_effect = TerminalEventEffect::default();
         for event in events {
@@ -4217,7 +4232,7 @@ impl TerminalPane {
         } else {
             false
         };
-        let mut needs_notify = event_effect.needs_notify || report.changed;
+        let mut needs_notify = event_effect.needs_notify || (report.changed && self.is_presented());
         // The parser can publish a new request before this pane sees the restart.
         // Leave it pending in the session until its own prompt is resolved.
         if !self.terminal_exited
@@ -4264,7 +4279,7 @@ impl TerminalPane {
             let terminal = self.terminal.lock();
             (
                 terminal.mode(),
-                terminal.kind() == TerminalSessionKind::SshPty && !terminal.is_interactive(),
+                self.session_kind == TerminalSessionKind::SshPty && !terminal.is_interactive(),
                 terminal.process_info_probe().is_some(),
                 terminal.pending_output_flush_delay(),
             )
@@ -4275,7 +4290,7 @@ impl TerminalPane {
                 && self.cwd_shell_integration_status != TerminalCwdShellIntegrationStatus::Active);
         let process_refresh_remaining = (self.focused
             && self.window_active
-            && self.window_visible
+            && self.is_presented()
             && needs_process_refresh
             && process_refresh_supported
             && !self.process_info_refresh_in_flight)
@@ -4292,7 +4307,9 @@ impl TerminalPane {
                 .saturating_sub(now.saturating_duration_since(integration.last_seen))
         });
         let base_interval = terminal_maintenance_interval(
-            !self.terminal_exited && (self.last_pty_resize.is_none() || ssh_still_connecting),
+            self.is_presented()
+                && !self.terminal_exited
+                && (self.last_pty_resize.is_none() || ssh_still_connecting),
             self.last_drain_budget_exhausted,
             if self.session_kind == TerminalSessionKind::SshPty {
                 SSH_DRAIN_BOOST_POLL_INTERVAL
@@ -4310,7 +4327,7 @@ impl TerminalPane {
         // throttle window or after a contended lock, schedule one bounded wakeup so idle
         // bursts never leave stale memory numbers behind.
         let memory_refresh_remaining = (self.preferences.show_performance_overlay
-            && self.render_cache_visible
+            && self.is_presented()
             && self.memory_stats_dirty)
             .then(|| {
                 self.last_memory_sample_at
@@ -4332,7 +4349,7 @@ impl TerminalPane {
     }
 
     fn request_active_process_info_refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.focused || !self.window_active || !self.window_visible {
+        if !self.focused || !self.window_active || !self.is_presented() {
             return;
         }
         let mode = self.terminal.lock().mode();
@@ -4738,7 +4755,9 @@ impl TerminalPane {
                 .detach();
                 TerminalEventEffect::notify()
             }
-            TerminalEvent::Wakeup => TerminalEventEffect::notify(),
+            TerminalEvent::Wakeup => TerminalEventEffect {
+                needs_notify: self.is_presented(),
+            },
             TerminalEvent::BlinkChanged(blinking) => {
                 self.cursor_blink_terminal_enabled = blinking;
                 self.reset_cursor_blink();
@@ -4749,6 +4768,8 @@ impl TerminalPane {
                 TerminalEventEffect::notify()
             }
             TerminalEvent::SessionRestarted => {
+                self.cancel_search_refresh();
+                self.schedule_search_refresh(cx);
                 tracing::info!(
                     session_kind = ?self.session_kind,
                     reconnect_generation = self.ssh_reconnect_generation,
@@ -5561,6 +5582,42 @@ impl TerminalPane {
             .map(|text| 0..text.encode_utf16().count())
     }
 
+    fn observe_host_window(
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 4] {
+        [
+            cx.on_focus_in(focus, window, |this, _, cx| {
+                this.handle_focus_change(true, cx)
+            }),
+            cx.on_focus_out(focus, window, |this, _, _, cx| {
+                this.handle_focus_change(false, cx)
+            }),
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.sync_window_state(window.is_window_active(), window.is_visible(), cx);
+            }),
+            cx.observe_window_visibility(window, |this, visibility, window, cx| {
+                this.sync_window_state(window.is_window_active(), visibility.is_visible(), cx);
+            }),
+        ]
+    }
+
+    fn bind_host_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = window.window_handle().window_id();
+        if self.observed_window == id {
+            return;
+        }
+        // A detached pane keeps its entity, but its old window no longer controls pacing.
+        self.observed_window = id;
+        self.window_subscriptions = Self::observe_host_window(&self.focus_handle, window, cx);
+        self.sync_window_state(window.is_window_active(), window.is_visible(), cx);
+        let focused = self.focus_handle.is_focused(window);
+        if self.focused != focused {
+            self.handle_focus_change(focused, cx);
+        }
+    }
+
     fn sync_window_state(&mut self, active: bool, visible: bool, cx: &mut Context<Self>) {
         let mut changed = false;
         if !active && self.selecting {
@@ -5574,15 +5631,20 @@ impl TerminalPane {
             }
             return;
         }
+        let was_presented = self.is_presented();
         self.window_active = active;
         self.window_visible = visible;
         self.reset_cursor_blink();
-        self.wake_terminal_scheduler();
-        cx.notify();
+        if was_presented != self.is_presented() {
+            self.presentation_changed(cx);
+        } else if self.is_presented() {
+            self.wake_terminal_scheduler();
+            cx.notify();
+        }
     }
 
     fn should_blink_cursor(&self) -> bool {
-        if !self.window_active || !self.window_visible {
+        if !self.window_active || !self.is_presented() {
             return false;
         }
         let alt_screen = self.terminal.lock().mode().contains(TermMode::ALT_SCREEN);
@@ -6054,6 +6116,11 @@ mod tests {
                 mode: TerminalSelectionMode::Simple,
             }));
             pane.set_render_cache_visible(false, cx);
+            assert_eq!(
+                pane.next_maintenance_interval(),
+                None,
+                "an unmeasured hidden pane must not poll for its first layout"
+            );
             pane.feed_recording_output(b"late", cx);
             let before = pane.terminal.lock().snapshot().display_offset;
             let history = pane

@@ -402,6 +402,53 @@ fn ssh_search_refreshes_during_output(cx: &mut TestAppContext) {
             vec![(0, 0, 8)]
         );
     });
+
+    pane.update(cx, |pane, cx| {
+        pane.set_render_cache_visible(false, cx);
+        assert!(pane.current_search_matches().is_empty());
+    });
+    peer.runtime
+        .block_on(sender.data(channel, b"hidden late-hit\r\n".to_vec()))
+        .unwrap();
+    peer.runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !pane.read_with(cx, |pane, _| {
+                pane.terminal
+                    .lock()
+                    .buffer_text()
+                    .contains("hidden late-hit")
+            }) {
+                assert!(activity.notified().await);
+            }
+        })
+        .await
+        .expect("the hidden parser must deliver the final output");
+    });
+    pane.update(cx, |pane, cx| pane.tick(cx));
+    cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+    cx.run_until_parked();
+    pane.update(cx, |pane, cx| pane.set_render_cache_visible(true, cx));
+    cx.run_until_parked();
+    cx.executor().advance_clock(TERMINAL_SEARCH_DEBOUNCE);
+    cx.run_until_parked();
+    pane.read_with(cx, |pane, _| {
+        assert_eq!(pane.search_status().query.as_deref(), Some("late-hit"));
+        assert!(pane.current_search_matches().is_empty());
+        assert!(pane.search_task.is_none());
+    });
+    cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+    cx.run_until_parked();
+    cx.executor().advance_clock(TERMINAL_SEARCH_DEBOUNCE);
+    cx.run_until_parked();
+    pane.read_with(cx, |pane, _| {
+        assert_eq!(
+            pane.current_search_matches()
+                .iter()
+                .map(|hit| (hit.line, hit.start_col, hit.end_col))
+                .collect::<Vec<_>>(),
+            vec![(0, 0, 8), (2, 7, 15)]
+        );
+    });
 }
 
 #[gpui::test]

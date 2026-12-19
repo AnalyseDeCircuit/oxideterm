@@ -25,6 +25,10 @@ impl TerminalSearchSource {
         (term.history_identity(), term.history_switches())
     }
 
+    pub fn same_grid(&self, other: &Self) -> bool {
+        self.cols == other.cols && Arc::ptr_eq(&self.term, &other.term)
+    }
+
     pub fn search_matches(
         &self,
         query: &str,
@@ -42,11 +46,16 @@ impl TerminalSearchSource {
         let Ok(query) = TerminalSearchQuery::new(query, options) else {
             return Vec::new();
         };
-        let result = self.search(&query, is_cancelled);
-        if is_cancelled() {
-            return Vec::new();
-        }
-        self.resolve_search_result(result)
+        self.search_compiled(&query, is_cancelled)
+    }
+
+    pub fn search_compiled(
+        &self,
+        query: &TerminalSearchQuery,
+        is_cancelled: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Vec<TerminalSearchMatch> {
+        self.search(query, is_cancelled)
+            .resolve_cancellable(|| self.term.lock(), is_cancelled)
     }
 
     pub fn search(
@@ -60,7 +69,7 @@ impl TerminalSearchSource {
     }
 
     pub fn resolve_search_result(&self, result: TerminalSearchResult) -> Vec<TerminalSearchMatch> {
-        result.resolve(|| self.term.lock())
+        result.resolve_cancellable(|| self.term.lock(), &|| false)
     }
 
     /// Non-blocking snapshot of the underlying terminal grid memory usage.
