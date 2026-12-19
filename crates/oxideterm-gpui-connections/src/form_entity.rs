@@ -38,6 +38,44 @@ pub struct ConnectionFormState {
 }
 
 impl ConnectionFormState {
+    pub fn owns_ssh_preflight(&self, target: &str) -> bool {
+        self.form
+            .as_ref()
+            .is_some_and(|form| form.transport == crate::NewConnectionTransport::Ssh)
+            && target
+                .strip_prefix("ssh-preflight-draft-")
+                .and_then(|s| s.parse::<u64>().ok())
+                == Some(self.draft_generation)
+    }
+
+    pub(crate) fn edit_proxy_hop(&mut self, index: usize, secondary: bool) {
+        use crate::{ConnectionRouteTarget, NewConnectionField};
+        let Some(form) = self.form.as_mut() else {
+            return;
+        };
+        let hops = if secondary {
+            &mut form.standalone_sftp_secondary.proxy_hops
+        } else {
+            &mut form.proxy_hops
+        };
+        if index >= hops.len() || form.jump_server_form.is_some() {
+            return;
+        }
+        // Move instead of cloning so temporary secret drafts have one owner.
+        form.jump_server_form = Some(hops.remove(index));
+        form.jump_server_edit_index = Some(index);
+        form.error = None;
+        form.jump_server_target = if secondary {
+            ConnectionRouteTarget::StandaloneSftpSecondary
+        } else {
+            ConnectionRouteTarget::Primary
+        };
+        form.field_focused = true;
+        form.focused_field = NewConnectionField::JumpHost;
+        form.selected_field = None;
+        self.jump_server_presence.reopen();
+    }
+
     pub fn new(ble_device_list_focus: gpui::FocusHandle) -> Self {
         Self {
             form: None,

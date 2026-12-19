@@ -309,7 +309,7 @@
       "auth_key": "SSH 키",
       "auth_certificate": "인증서",
       "auth_agent": "Agent",
-      "auth_2fa": "2FA",
+      "auth_2fa": "대화형",
       "password": "비밀번호",
       "save_password": "키체인에 비밀번호 저장",
       "key_file": "키 파일",

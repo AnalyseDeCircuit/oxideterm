@@ -8,6 +8,7 @@ mod tests {
         progress: f32,
     ) -> ConnectionTraceEvent {
         ConnectionTraceEvent {
+            diagnostic: None,
             attempt_id: "attempt-1".to_string(),
             node_id: NodeId::new("node-1"),
             stage,

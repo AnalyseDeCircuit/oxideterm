@@ -309,7 +309,7 @@
       "auth_key": "SSHキー",
       "auth_certificate": "証明書",
       "auth_agent": "エージェント",
-      "auth_2fa": "2FA",
+      "auth_2fa": "対話認証",
       "password": "パスワード",
       "save_password": "パスワードをキーチェーンに保存",
       "key_file": "キーファイル",

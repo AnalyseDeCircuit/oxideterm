@@ -316,6 +316,7 @@ impl WorkspaceApp {
             oxideterm_terminal::BleResolveStage::Ready => ConnectionTraceStage::BleReady,
         };
         let event = ConnectionTraceEvent {
+            diagnostic: None,
             attempt_id: attempt_id.to_string(),
             node_id: NodeId(target.node_id.clone()),
             stage,

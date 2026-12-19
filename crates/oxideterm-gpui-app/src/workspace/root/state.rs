@@ -74,6 +74,7 @@ pub(in crate::workspace) enum ReconnectWorkerResult {
     NodeConnectFailed {
         node_id: NodeId,
         connection_id: String,
+        diagnostic: Option<std::sync::Arc<oxideterm_ssh::SshFailureDiagnostic>>,
         error: String,
         attempt_id: runtime_entity::NodeTransportAttemptId,
         job_id: Option<String>,

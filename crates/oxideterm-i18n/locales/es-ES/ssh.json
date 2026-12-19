@@ -126,7 +126,7 @@
       "agent_endpoint": "Punto de conexión del agente SSH (opcional)",
       "agent_endpoint_placeholder": "SSH_AUTH_SOCK, $VARIABLE o ruta del punto de conexión",
       "agent_endpoint_hint": "Déjalo vacío para usar la detección automática. También puedes indicar un socket Unix o una canalización con nombre de Windows.",
-      "two_factor_desc": "Autenticación de dos factores (Keyboard-Interactive)",
+      "two_factor_desc": "Teclado interactivo (2FA)",
       "key_path_required": "La ruta de la clave SSH es obligatoria para la autenticación con clave.",
       "certificate_paths_required": "La autenticación con certificado requiere la ruta de la clave SSH y del certificado.",
       "proxy_jump_title": "Añadir servidor de salto",
@@ -201,7 +201,7 @@
       "proxy_command_configured_placeholder": "Guardado de forma segura; introduce un comando nuevo para sustituirlo",
       "proxy_command_hint": "Ejecuta directamente un programa mediante la entrada y salida estándar. Tiene prioridad sobre los servidores de salto y los proxies ascendentes, requiere autorización en Ajustes y se guarda en el almacén de credenciales del sistema. No se admiten operadores de shell, tuberías ni redirecciones.",
       "save_connection_hint": "Desactivado por defecto la primera vez; después se recordará tu elección.",
-      "two_factor_hint": "El servidor solicitará credenciales durante la conexión. Usos comunes: código TOTP, token de hardware, desafío-respuesta.",
+      "two_factor_hint": "Introduce la contraseña o el código que pida el servidor. No siempre hace falta un segundo factor.",
       "two_factor_warning": "Nota: las conexiones con 2FA no pueden reconectarse automáticamente. Tendrás que reconectar manualmente si la sesión se desconecta.",
       "managed_key": "Clave SSH gestionada",
       "managed_key_placeholder": "Selecciona una clave gestionada",
@@ -267,7 +267,7 @@
       "ssh_key": "Clave SSH",
       "certificate": "Certificado",
       "agent": "Agente",
-      "two_factor": "2FA",
+      "two_factor": "Interactivo",
       "managed_key": "Clave gestionada"
     },
     "host_key": {

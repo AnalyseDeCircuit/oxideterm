@@ -126,7 +126,7 @@
       "agent_endpoint": "SSH Agent 엔드포인트(선택 사항)",
       "agent_endpoint_placeholder": "SSH_AUTH_SOCK, $변수 또는 엔드포인트 경로",
       "agent_endpoint_hint": "비워 두면 자동으로 감지합니다. Unix 소켓 또는 Windows 명명된 파이프도 지정할 수 있습니다.",
-      "two_factor_desc": "이중 인증 (Keyboard-Interactive)",
+      "two_factor_desc": "키보드 대화형(2FA)",
       "key_path_required": "키 인증에는 SSH 키 경로가 필요합니다.",
       "certificate_paths_required": "인증서 인증에는 SSH 키 경로와 인증서 경로가 필요합니다.",
       "proxy_jump_title": "점프 서버 추가",
@@ -201,7 +201,7 @@
       "proxy_command_configured_placeholder": "안전하게 저장됨; 바꾸려면 새 명령을 입력하세요",
       "proxy_command_hint": "표준 입력과 출력을 통해 실행 파일 하나를 직접 실행합니다. 점프 서버와 업스트림 프록시보다 우선하며 설정에서 허용해야 합니다. 저장된 명령은 시스템 자격 증명 저장소에서 보호됩니다. 셸 연산자, 파이프 및 리디렉션은 지원하지 않습니다.",
       "save_connection_hint": "처음에는 기본적으로 꺼져 있으며, 이후 선택이 기억됩니다.",
-      "two_factor_hint": "연결 중 서버가 자격 증명을 요청합니다. 일반적인 용도: TOTP 코드, 하드웨어 토큰, 챌린지-응답.",
+      "two_factor_hint": "서버 안내에 따라 비밀번호나 코드를 입력하세요. 두 번째 인증이 필요하지 않을 수도 있습니다.",
       "two_factor_warning": "참고: 2FA 연결은 자동으로 다시 연결할 수 없습니다. 세션 연결이 끊기면 수동으로 다시 연결해야 합니다.",
       "managed_key": "관리형 SSH 키",
       "managed_key_placeholder": "관리형 키 선택",
@@ -267,7 +267,7 @@
       "ssh_key": "SSH 키",
       "certificate": "인증서",
       "agent": "에이전트",
-      "two_factor": "2FA",
+      "two_factor": "대화형",
       "managed_key": "관리형 키"
     },
     "host_key": {

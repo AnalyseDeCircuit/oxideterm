@@ -626,7 +626,7 @@ pub struct SshPtyHandle {
     pub command_tx: SshCommandSender,
     pub output_rx: SshOutputReceiver,
     auth_banners: AuthBannerSink,
-    shell_started: Arc<AtomicBool>,
+    shell_start: Arc<std::sync::OnceLock<Result<(), ConnectionTraceStage>>>,
     x11_status: Arc<parking_lot::Mutex<Option<X11ForwardingStatus>>>,
     ssh_connection: Option<SshConnectionHandle>,
     registry_release: Option<(SshConnectionRegistry, String, ConnectionConsumer)>,
@@ -1027,7 +1027,13 @@ impl SshPtyHandle {
     }
 
     pub fn shell_started(&self) -> bool {
-        self.shell_started.load(Ordering::Acquire)
+        matches!(self.shell_start.get(), Some(Ok(())))
+    }
+
+    pub fn failed_shell_stage(&self) -> Option<ConnectionTraceStage> {
+        self.shell_start
+            .get()
+            .and_then(|result| result.as_ref().err().copied())
     }
 
     pub fn ssh_connection_handle(&self) -> Option<SshConnectionHandle> {

@@ -362,6 +362,11 @@ impl SshPtyCore {
             Err(error) => {
                 self.lifecycle = TerminalLifecycle::Exited(None);
                 self.parser_state.finish_transport();
+                if let Some(stage) = oxideterm_ssh::SshFailureDiagnostic::shell_stage(&error) {
+                    self.parser_state
+                        .pending_events
+                        .push(TerminalEvent::SshShellFailed(stage));
+                }
                 self.parser_state.feed_utf8_terminal_output(
                     format!("\r\nSSH connection failed: {error}\r\n").as_bytes(),
                 );
@@ -534,6 +539,15 @@ impl SshPtyCore {
                         {
                             TerminalEvent::ChildExited(None)
                         } else {
+                            if let Some(stage) = self
+                                .handle
+                                .as_ref()
+                                .and_then(SshPtyHandle::failed_shell_stage)
+                            {
+                                self.parser_state
+                                    .pending_events
+                                    .push(TerminalEvent::SshShellFailed(stage));
+                            }
                             TerminalEvent::StartupFailed
                         };
                         self.parser_state.pending_events.push(event);

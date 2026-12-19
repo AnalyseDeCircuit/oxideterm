@@ -310,8 +310,8 @@ async fn open_interactive_shell_channel(
             shutdown,
             prepare_x11_material(policy, x11_connection_owner.as_ref()),
         )
-            .await
-            .ok_or_else(|| ("x11", shell_cancelled()))?
+        .await
+        .ok_or_else(|| ("x11", shell_cancelled()))?
         {
             Ok(prepared) => Some(prepared),
             Err(failure) => {
@@ -456,7 +456,15 @@ async fn open_plain_shell(
         &mut early,
     )
     .await
-    .map_err(|(_, error)| error)?;
+    .map_err(|(step, error)| {
+        if step == "request-pty"
+            && crate::SshFailureDiagnostic::shell_stage(&error.to_string()).is_none()
+        {
+            SshTransportError::Channel(format!("SSH PTY request failed: {error}"))
+        } else {
+            error
+        }
+    })?;
     // This marker belongs to this PTY channel, not the shared physical node.
     // Servers may reject optional environment requests; private editor OSC then
     // stays disabled while the regular shell and standard OSC 7 remain usable.
@@ -482,7 +490,9 @@ async fn open_plain_shell(
     };
     if let Err(error) = result {
         let _ = channel.close().await;
-        return Err(SshTransportError::Channel(error.to_string()));
+        return Err(SshTransportError::Channel(format!(
+            "SSH shell request failed: {error}"
+        )));
     }
     confirm_shell_channel_request(shutdown, &mut channel, "shell", &mut early).await?;
     Ok((channel, x11_route_guard, x11_status, early))
@@ -2125,10 +2135,10 @@ impl SshTransportClient {
                 .await?,
             )
         };
-        let shell_started = Arc::new(AtomicBool::new(false));
+        let shell_start = Arc::new(std::sync::OnceLock::new());
         let x11_status = Arc::new(parking_lot::Mutex::new(None));
         let task_x11_status = x11_status.clone();
-        let task_shell_started = shell_started.clone();
+        let task_shell_start = shell_start.clone();
         let mut deferred_request_config = deferred_pty.then_some(request_config);
 
         let audit = pooled.audit.clone();
@@ -2217,6 +2227,11 @@ impl SshTransportClient {
                         if shutdown.is_cancelled() {
                             return;
                         }
+                        if let Some(stage) =
+                            crate::SshFailureDiagnostic::shell_stage(&error.to_string())
+                        {
+                            let _ = task_shell_start.set(Err(stage));
+                        }
                         if ssh_channel_error_is_transport_lost(&error.to_string()) {
                             mark_transport_lost(format!("deferred shell startup failed: {error}"))
                                 .await;
@@ -2240,7 +2255,7 @@ impl SshTransportClient {
             }
             drop(early);
             *task_x11_status.lock() = forwarding_status;
-            task_shell_started.store(true, Ordering::Release);
+            let _ = task_shell_start.set(Ok(()));
             let callback = output_tx.activity_callback.read().clone();
             if let Some(callback) = callback {
                 callback();
@@ -2445,7 +2460,7 @@ impl SshTransportClient {
             command_tx,
             output_rx,
             auth_banners,
-            shell_started,
+            shell_start,
             x11_status,
             ssh_connection,
             registry_release,

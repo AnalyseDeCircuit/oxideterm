@@ -139,6 +139,7 @@ pub enum TerminalPaneEvent {
     InputActivity,
     LocalHistoryFile(oxideterm_terminal::LocalShellHistoryFile),
     X11ForwardingStatus(oxideterm_ssh::X11ForwardingStatus),
+    SshShellFailed(oxideterm_ssh::ConnectionTraceStage),
     Exited {
         exit_code: Option<i32>,
     },
@@ -4800,6 +4801,10 @@ impl TerminalPane {
             }
             TerminalEvent::X11ForwardingStatus(status) => {
                 cx.emit(TerminalPaneEvent::X11ForwardingStatus(status));
+                TerminalEventEffect::notify()
+            }
+            TerminalEvent::SshShellFailed(stage) => {
+                cx.emit(TerminalPaneEvent::SshShellFailed(stage));
                 TerminalEventEffect::notify()
             }
             TerminalEvent::StartupFailed => {

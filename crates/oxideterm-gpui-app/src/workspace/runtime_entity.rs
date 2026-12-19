@@ -1128,6 +1128,7 @@ impl WorkspaceRuntimeEntity {
                     let message =
                         oxideterm_terminal::pre_connect_failure_message(Some(&i18n), failure);
                     let _ = reconnect_tx.send(ReconnectWorkerResult::NodeConnectFailed {
+                        diagnostic: None,
                         node_id: worker_node_id,
                         connection_id: worker_connection_id,
                         error: message,
@@ -1139,7 +1140,7 @@ impl WorkspaceRuntimeEntity {
                 let client = SshTransportClient::new(config)
                     .with_prompt_handler(prompt_handler)
                     .with_managed_key_resolver(managed_key_resolver)
-                    .with_connection_progress(connection_progress);
+                    .with_connection_progress(connection_progress.clone());
                 let parent = if let Some((parent_id, expected_parent, _handoff)) = parent {
                     // Concurrent attempts must never release an ancestor lease owned by a sibling.
                     let parent_consumer = ConnectionConsumer::NodeRouter(format!(
@@ -1164,6 +1165,7 @@ impl WorkspaceRuntimeEntity {
                         Ok(parent) => Some((parent.handle, parent_consumer)),
                         Err(error) => {
                             let _ = reconnect_tx.send(ReconnectWorkerResult::NodeConnectFailed {
+                                diagnostic: None,
                                 node_id: worker_node_id,
                                 connection_id: worker_connection_id,
                                 error: error.to_string(),
@@ -1179,8 +1181,7 @@ impl WorkspaceRuntimeEntity {
                 let result = client
                     .establish_node_transport(&registry, &consumer, &node_handle, parent)
                     .await
-                    .map(|()| node_handle.connection_id().to_owned())
-                    .map_err(|error| error.to_string());
+                    .map(|()| node_handle.connection_id().to_owned());
                 let _ = match result {
                     Ok(connection_id) => reconnect_tx.send(ReconnectWorkerResult::NodeConnected {
                         node_id: worker_node_id,
@@ -1191,7 +1192,8 @@ impl WorkspaceRuntimeEntity {
                     Err(error) => reconnect_tx.send(ReconnectWorkerResult::NodeConnectFailed {
                         node_id: worker_node_id,
                         connection_id: worker_connection_id,
-                        error,
+                        diagnostic: Some(Arc::new(connection_progress.diagnose(&error))),
+                        error: error.to_string(),
                         attempt_id,
                         job_id: worker_job_id,
                     }),
@@ -2296,6 +2298,19 @@ impl WorkspaceRuntimeEntity {
     ) {
         self.connection_trace_state
             .begin(node_id.clone(), label, endpoint, plan);
+        // A reconnect plan can start after an already connected prefix.
+        if let Ok(path) = self.node_router.path_to_node(node_id)
+            && let Some(plan) = plan
+            && let Some(index) = plan.node_ids.iter().position(|id| id == node_id)
+            && path.len() > index + 1
+        {
+            let depth = path.len() as u32;
+            self.connection_trace_state.set_route_position(
+                node_id,
+                depth,
+                depth + (plan.node_ids.len() - index - 1) as u32,
+            );
+        }
         self.push_connection_trace_event(
             node_id,
             ConnectionTraceStage::Queued,
@@ -2342,20 +2357,10 @@ impl WorkspaceRuntimeEntity {
         if !self.connection_trace_state.contains(node_id) {
             return;
         }
-        let classified_stage = oxideterm_ssh::connection_trace_failure_stage(detail.as_deref());
         let stage = self
             .connection_trace_state
             .current_stage(node_id)
-            .map(|current_stage| {
-                if connection_trace_progress(current_stage)
-                    >= connection_trace_progress(classified_stage)
-                {
-                    current_stage
-                } else {
-                    classified_stage
-                }
-            })
-            .unwrap_or(classified_stage);
+            .unwrap_or(ConnectionTraceStage::Preparing);
         self.push_connection_trace_event(
             node_id,
             stage,
@@ -3293,6 +3298,7 @@ impl WorkspaceRuntimeEntity {
                         }
                         return self.reduce_reconnect_worker_result(
                             ReconnectWorkerResult::NodeConnectFailed {
+                                diagnostic: None,
                                 node_id,
                                 connection_id,
                                 attempt_id,
@@ -3362,6 +3368,7 @@ impl WorkspaceRuntimeEntity {
             ReconnectWorkerResult::NodeConnectFailed {
                 node_id,
                 connection_id,
+                diagnostic,
                 error,
                 attempt_id,
                 job_id,
@@ -3388,6 +3395,10 @@ impl WorkspaceRuntimeEntity {
                     &ConnectionConsumer::NodeRouter(node_id.0.clone()),
                     &error,
                 );
+                if let Some(diagnostic) = diagnostic {
+                    self.connection_trace_state
+                        .attach_failure(&node_id, diagnostic);
+                }
                 self.record_node_transport_start_failure(&node_id, error.clone(), cx);
                 let action = if self.reconnect_orchestrator.is_active(&node_id.0) {
                     let _ = self.reconnect_orchestrator.complete_phase(
@@ -4257,6 +4268,7 @@ mod tests {
             let effect = entity
                 .reduce_reconnect_worker_result(
                     ReconnectWorkerResult::NodeConnectFailed {
+                        diagnostic: None,
                         node_id,
                         connection_id: connection_id.to_string(),
                         error: "password=super-secret-value".to_string(),
@@ -5104,6 +5116,7 @@ mod tests {
         assert!(ssh_registry.get(&connection_id).is_none());
         sender
             .send(ReconnectWorkerResult::NodeConnectFailed {
+                diagnostic: None,
                 node_id: node_id.clone(),
                 connection_id,
                 error: "late authentication failure".to_string(),

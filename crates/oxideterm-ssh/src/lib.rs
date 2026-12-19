@@ -15,6 +15,8 @@ mod capability;
 mod config;
 mod connection_registry;
 mod connection_trace;
+mod diagnostic;
+pub use diagnostic::{SshFailureDiagnostic, SshFailureKind};
 mod host_key;
 mod local_paths;
 mod monitor;

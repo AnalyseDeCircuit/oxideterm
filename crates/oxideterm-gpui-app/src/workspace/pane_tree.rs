@@ -368,6 +368,33 @@ impl WorkspaceApp {
                     .clone();
                 pane.update(cx, |pane, cx| pane.bind_local_shell_history(history, cx));
             }
+            TerminalPaneEvent::SshShellFailed(stage) => {
+                let Some(node_id) = self
+                    .workspace_runtime
+                    .read(cx)
+                    .ssh_terminal_node_id(session_id)
+                else {
+                    return;
+                };
+                let Some(node) = self.ssh_nodes.get(&node_id) else {
+                    return;
+                };
+                // The failed PTY belongs to this consumer, not to the shared transport.
+                let mut event = oxideterm_gpui_connections::preflight::terminal_preflight_event(
+                    node_id,
+                    uuid::Uuid::new_v4().to_string(),
+                    node.title.clone(),
+                    format!(
+                        "{}@{}:{}",
+                        node.endpoint.username, node.endpoint.host, node.endpoint.port
+                    ),
+                    String::new(),
+                );
+                event.stage = stage;
+                event.status = ConnectionTraceStatus::Failed;
+                event.detail = None;
+                self.apply_workspace_runtime_connection_trace_event(event, cx);
+            }
             TerminalPaneEvent::X11ForwardingStatus(status) => {
                 self.push_workspace_notice(x11_forwarding_notice(status, &self.i18n), cx);
             }

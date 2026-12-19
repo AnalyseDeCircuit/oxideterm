@@ -309,7 +309,7 @@
       "auth_key": "SSH-Schlüssel",
       "auth_certificate": "Zertifikat",
       "auth_agent": "Agent",
-      "auth_2fa": "2FA",
+      "auth_2fa": "Interaktiv",
       "password": "Passwort",
       "save_password": "Passwort im Schlüsselbund speichern",
       "key_file": "Schlüsseldatei",

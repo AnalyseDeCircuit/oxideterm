@@ -496,6 +496,7 @@ impl WorkspaceApp {
                 &tokens,
                 oxideterm_gpui_ui::motion::MotionDuration::Control,
             );
+            let owner = cx.weak_entity();
             self.overlay.update(cx, |overlay, cx| {
                 overlay.set_control_exit_duration(control_exit_duration, cx);
                 overlay.render_layers(
@@ -503,7 +504,7 @@ impl WorkspaceApp {
                     i18n,
                     mono_font_family,
                     native_update_notification,
-                    show_connection_cards,
+                    show_connection_cards.then_some((&*self, owner)),
                     cx,
                 )
             })

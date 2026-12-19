@@ -1,4 +1,5 @@
 struct AuthenticationAudit {
+    facts: crate::diagnostic::AuthenticationFacts,
     context: Option<oxideterm_audit::AuditContext>,
     sequence: u32,
 }
@@ -28,6 +29,7 @@ impl AuthenticationAudit {
 
     fn new(context: Option<&oxideterm_audit::AuditContext>, parent: Option<&str>) -> Self {
         Self {
+            facts: Default::default(),
             context: context.cloned().map(|mut context| {
                 context.parent_id = parent.map(str::to_owned);
                 context
@@ -43,6 +45,7 @@ impl AuthenticationAudit {
         algorithm: Option<&str>,
     ) -> oxideterm_audit::AuditOperation {
         self.sequence += 1;
+        self.facts.begin(method);
         let detail = serde_json::json!({"method": method, "request": request,
             "sequence": self.sequence, "algorithm": algorithm})
         .to_string();
@@ -76,6 +79,13 @@ impl AuthenticationAudit {
     ) -> Result<client::AuthResult, E> {
         let operation = self.attempt(method, "authenticate", algorithm);
         let result = request.await;
+        if let Ok(client::AuthResult::Failure {
+            remaining_methods,
+            partial_success,
+        }) = &result
+        {
+            self.facts.rejected(remaining_methods, *partial_success);
+        }
         Self::finish(operation, result.as_ref().ok());
         result
     }
@@ -88,6 +98,13 @@ impl AuthenticationAudit {
         use oxideterm_audit::{AuditEvidence, AuditOutcome};
         let operation = self.attempt("keyboard-interactive", step, None);
         let result = request.await;
+        if let Ok(client::KeyboardInteractiveAuthResponse::Failure {
+            remaining_methods,
+            partial_success,
+        }) = &result
+        {
+            self.facts.rejected(remaining_methods, *partial_success);
+        }
         let outcome = match &result {
             Ok(client::KeyboardInteractiveAuthResponse::Success) => AuditOutcome::Succeeded,
             Ok(client::KeyboardInteractiveAuthResponse::Failure {

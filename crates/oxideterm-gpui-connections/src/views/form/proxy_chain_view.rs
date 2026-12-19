@@ -2954,33 +2954,7 @@ impl ConnectionFormView {
             },
             move |this, _event, window, cx| {
                 this.update_connection_form_state(cx, |state| {
-                    let Some(form) = state.form.as_mut() else {
-                        return;
-                    };
-                    let jump_server = {
-                        let proxy_hops = if secondary {
-                            &mut form.standalone_sftp_secondary.proxy_hops
-                        } else {
-                            &mut form.proxy_hops
-                        };
-                        if index >= proxy_hops.len() {
-                            return;
-                        }
-                        proxy_hops.remove(index)
-                    };
-                    // Move instead of clone so temporary secret drafts have one owner.
-                    form.jump_server_form = Some(jump_server);
-                    form.jump_server_edit_index = Some(index);
-                    form.error = None;
-                    form.jump_server_target = if secondary {
-                        ConnectionRouteTarget::StandaloneSftpSecondary
-                    } else {
-                        ConnectionRouteTarget::Primary
-                    };
-                    form.field_focused = true;
-                    form.focused_field = NewConnectionField::JumpHost;
-                    form.selected_field = None;
-                    state.jump_server_presence.reopen();
+                    state.edit_proxy_hop(index, secondary);
                 });
                 this.close_new_connection_select(cx);
                 this.show_active_input_caret(cx);

@@ -7,6 +7,8 @@ use oxideterm_gpui_settings_view::{SettingsSelectAnchorExt, settings_slider_anch
 use oxideterm_gpui_shell::overlays::transients::*;
 use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId};
 
+mod ssh_diagnostic;
+
 impl WorkspaceApp {
     pub(in crate::workspace) fn update_settings_select_anchor(
         &mut self,
@@ -363,6 +365,8 @@ struct ZenHint {
 #[derive(Clone, Debug)]
 struct ActiveConnectionCard {
     visible: bool,
+    details_open: bool,
+    copied: bool,
     // The physical node may be discarded after authentication fails. Keep the
     // original preflight identity independent of the bounded stage history.
     preflight_target: Option<NodeId>,
@@ -809,7 +813,7 @@ impl WorkspaceOverlayEntity {
         now: Instant,
     ) -> bool {
         let mut changed = false;
-        for event in coalesce_connection_trace_running_events(events) {
+        for mut event in coalesce_connection_trace_running_events(events) {
             let attempt_id = event.attempt_id.clone();
             if let Some(position) = self
                 .dismissed_connection_traces
@@ -852,8 +856,9 @@ impl WorkspaceOverlayEntity {
                 .entry(attempt_id.clone())
                 .or_insert_with(|| ActiveConnectionCard {
                     visible: false,
-                    preflight_target: (event.step_index.is_none()
-                        && event.stage == ConnectionTraceStage::Preparing)
+                    details_open: false,
+                    copied: false,
+                    preflight_target: (event.stage == ConnectionTraceStage::Preparing)
                         .then(|| event.node_id.clone()),
                     latest: event.clone(),
                     displayed: None,
@@ -865,6 +870,30 @@ impl WorkspaceOverlayEntity {
                     remove_at: None,
                     presence: oxideterm_gpui_ui::motion::ExitPresence::visible(),
                 });
+            // A routed preflight knows the whole chain; its transport may only know one hop.
+            if trace.latest.total_steps > event.total_steps
+                && trace.latest.total_steps > Some(1)
+                && trace.latest.mode == ConnectionTraceMode::Connect
+            {
+                event.step_index = trace.latest.step_index;
+                event.total_steps = trace.latest.total_steps;
+            }
+            if event.status == ConnectionTraceStatus::Failed
+                && matches!(connection_trace_transport(event.stage), TraceTransport::Ssh)
+                && event.diagnostic.is_none()
+            {
+                let diagnostic = oxideterm_ssh::SshFailureDiagnostic::from_detail(
+                    event.detail.as_deref().unwrap_or_default(),
+                    event.stage,
+                );
+                event.stage = diagnostic.stage(event.stage);
+                event.diagnostic = Some(Arc::new(diagnostic));
+            }
+            if event.status != ConnectionTraceStatus::Failed || trace.latest.status != event.status
+            {
+                trace.details_open = false;
+                trace.copied = false;
+            }
             if trace.presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Exiting {
                 trace.presence.reopen();
             }
@@ -1077,7 +1106,7 @@ impl WorkspaceOverlayEntity {
         i18n: &I18n,
         mono_font_family: SharedString,
         native_update: AnyElement,
-        show_connection_cards: bool,
+        card_host: Option<(&WorkspaceApp, WeakEntity<WorkspaceApp>)>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let mut layers = Vec::new();
@@ -1089,8 +1118,10 @@ impl WorkspaceOverlayEntity {
         }
         layers.push(self.render_toasts(tokens, native_update, cx));
         // Connection cards use a deferred layer and must yield while the MFA dialog owns input.
-        if show_connection_cards {
-            if let Some(connection_cards) = self.render_connection_cards(tokens, i18n, cx) {
+        if let Some((workspace, owner)) = card_host {
+            if let Some(connection_cards) =
+                self.render_connection_cards(tokens, i18n, workspace, owner, cx)
+            {
                 layers.push(connection_cards);
             }
         }
@@ -1171,6 +1202,8 @@ impl WorkspaceOverlayEntity {
         &self,
         tokens: &ThemeTokens,
         i18n: &I18n,
+        workspace: &WorkspaceApp,
+        owner: WeakEntity<WorkspaceApp>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let overlay = cx.entity();
@@ -1179,6 +1212,18 @@ impl WorkspaceOverlayEntity {
             .iter()
             .filter_map(|(attempt_id, trace)| {
                 let event = trace.displayed.as_ref()?;
+                let error = if let Some(diagnostic) = &event.diagnostic {
+                    Some(ssh_diagnostic::render(
+                        workspace,
+                        owner.clone(),
+                        trace,
+                        event,
+                        diagnostic,
+                        cx,
+                    ))
+                } else {
+                    render_connection_error_log(tokens, event)
+                };
                 Some(render_connection_card(
                     tokens,
                     i18n,
@@ -1187,6 +1232,7 @@ impl WorkspaceOverlayEntity {
                     &trace.history,
                     trace.presence.phase(),
                     overlay.clone(),
+                    error,
                 ))
             })
             .collect::<Vec<_>>();
@@ -1229,6 +1275,7 @@ fn render_connection_card(
     history: &VecDeque<ConnectionTraceEvent>,
     phase: oxideterm_gpui_ui::motion::ExitPhase,
     overlay: Entity<WorkspaceOverlayEntity>,
+    error_log: Option<AnyElement>,
 ) -> AnyElement {
     let theme = tokens.ui;
     let ready = event.status == ConnectionTraceStatus::Ready;
@@ -1396,7 +1443,7 @@ fn render_connection_card(
             tokens, i18n, attempt_id, event, history,
         ));
 
-    if let Some(error_log) = render_connection_error_log(tokens, event) {
+    if let Some(error_log) = error_log {
         body = body.child(error_log);
     } else if let Some(status_line) = status_text {
         body = body.child(
@@ -1946,25 +1993,49 @@ fn render_connection_error_log(
         return None;
     }
     let detail = event.detail.clone().filter(|detail| !detail.is_empty())?;
-    Some(
-        div()
-            .w_full()
-            .max_h(px(140.0))
-            .overflow_y_scrollbar()
-            .px(px(10.0))
-            .py(px(8.0))
-            .rounded(px(tokens.radii.md))
-            .border_1()
-            .border_color(rgba((tokens.ui.error << 8) | 0x66))
-            .bg(rgba((tokens.ui.error << 8) | 0x12))
-            .font_family(tokens.metrics.markdown_code_font_family)
-            .text_size(px(11.5))
-            .line_height(px(17.0))
-            .text_color(rgb(tokens.ui.error))
-            .whitespace_normal()
-            .child(detail)
-            .into_any_element(),
-    )
+    Some(error_log_surface(tokens, detail))
+}
+
+fn error_log_surface(tokens: &ThemeTokens, detail: String) -> AnyElement {
+    div()
+        .w_full()
+        .max_h(px(140.0))
+        .overflow_y_scrollbar()
+        .px(px(10.0))
+        .py(px(8.0))
+        .rounded(px(tokens.radii.md))
+        .border_1()
+        .border_color(rgba((tokens.ui.error << 8) | 0x66))
+        .bg(rgba((tokens.ui.error << 8) | 0x12))
+        .font_family(tokens.metrics.markdown_code_font_family)
+        .text_size(px(11.5))
+        .line_height(px(17.0))
+        .text_color(rgb(tokens.ui.error))
+        .whitespace_normal()
+        .child(detail)
+        .into_any_element()
+}
+
+fn diagnostic_detail_surface(tokens: &ThemeTokens, detail: String) -> AnyElement {
+    // Structured diagnostic details sit inside an error card that already signals
+    // failure in its rail and icon; neutral sunken ink keeps multi-line diffs legible.
+    div()
+        .w_full()
+        .max_h(px(156.0))
+        .overflow_y_scrollbar()
+        .px(px(10.0))
+        .py(px(8.0))
+        .rounded(px(tokens.radii.md))
+        .border_1()
+        .border_color(rgba((tokens.ui.border << 8) | 0x73))
+        .bg(rgba((tokens.ui.bg_sunken << 8) | 0xcc))
+        .font_family(tokens.metrics.markdown_code_font_family)
+        .text_size(px(11.0))
+        .line_height(px(16.0))
+        .text_color(rgb(tokens.ui.text_secondary))
+        .whitespace_normal()
+        .child(detail)
+        .into_any_element()
 }
 
 fn connection_trace_path_index(stage: ConnectionTraceStage) -> usize {
@@ -2139,6 +2210,13 @@ fn connection_trace_title(i18n: &I18n, event: &ConnectionTraceEvent) -> String {
         .zip(event.total_steps)
         .filter(|(_, total)| *total > 1);
     if event.status == ConnectionTraceStatus::Failed {
+        if let Some((current, total)) = chain_title {
+            return i18n
+                .t("connections.trace.failure.hop")
+                .replace("{{current}}", &current.to_string())
+                .replace("{{total}}", &total.to_string())
+                .replace("{{label}}", &label);
+        }
         return i18n
             .t("connections.trace.failed")
             .replace("{{label}}", &label);
@@ -2278,6 +2356,7 @@ mod tests {
 
     fn ble_trace_event(stage: ConnectionTraceStage) -> ConnectionTraceEvent {
         ConnectionTraceEvent {
+            diagnostic: None,
             attempt_id: "attempt-1".to_string(),
             node_id: NodeId::new("node-1"),
             stage,
@@ -2875,6 +2954,10 @@ mod tests {
             return;
         };
         cx.executor().allow_parking();
+        let mut settings = SettingsStore::load_from_path(default_settings_path()).unwrap();
+        settings.settings_mut().onboarding_completed = true;
+        settings.settings_mut().ssh_config.auto_load_hosts = false;
+        settings.save().unwrap();
         let (shell, cx) = cx.add_window_view(|window, cx| {
             let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
             WorkspaceWindowShell::new(workspace, window, cx)
@@ -2884,6 +2967,9 @@ mod tests {
             workspace.update(cx, |workspace, cx| {
                 // Enter at the verified boundary with a local gate that stops the actual node
                 // worker before dialing. Its terminal error must replace the preflight stage.
+                workspace
+                    .tokens
+                    .apply_motion(oxideterm_theme::UiMotionProfile::Off);
                 let config = SshConfig {
                     host: "handoff.invalid".into(),
                     username: "operator".into(),
@@ -2929,7 +3015,34 @@ mod tests {
                 .map(|event| (&event.attempt_id, &event.node_id, event.status))
                 .collect::<Vec<_>>();
             assert_eq!(cards, [(&attempt, &node_id, ConnectionTraceStatus::Failed)]);
+            // A local gate failed before any server could have rejected credentials.
+            let event = &overlay.connection_trace_cards[&attempt].latest;
+            assert_eq!(event.stage, ConnectionTraceStage::Preparing);
+            assert_eq!(
+                event.diagnostic.as_ref().unwrap().kind,
+                oxideterm_ssh::SshFailureKind::Unknown
+            );
         });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let toggle = cx.debug_bounds("ssh-diagnostic-details").unwrap();
+        cx.simulate_click(toggle.center(), gpui::Modifiers::default());
+        overlay.read_with(cx, |overlay, _| {
+            assert!(overlay.connection_trace_cards[&attempt].details_open)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let copy = cx.debug_bounds("ssh-diagnostic-copy").unwrap();
+        cx.simulate_click(copy.center(), gpui::Modifiers::default());
+        let report = cx.read_from_clipboard().unwrap().text().unwrap();
+        assert!(report.contains("Stage: Preparing\nDiagnostic: SSH_UNKNOWN"));
+        for private in [
+            "operator",
+            "handoff.invalid",
+            "exit 38",
+            &node_id.0,
+            &attempt,
+        ] {
+            assert!(!report.contains(private));
+        }
     }
 
     #[gpui::test]
@@ -3047,6 +3160,7 @@ mod tests {
         let overlay = cx.new(|cx| WorkspaceOverlayEntity::new(Duration::ZERO, cx));
         let event =
             |attempt_id: &str, node_id: &str, mode, stage, status, progress| ConnectionTraceEvent {
+                diagnostic: None,
                 attempt_id: attempt_id.to_string(),
                 node_id: NodeId::new(node_id),
                 stage,

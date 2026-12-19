@@ -309,7 +309,7 @@
       "auth_key": "SSH Key",
       "auth_certificate": "Chứng chỉ",
       "auth_agent": "Agent",
-      "auth_2fa": "2FA",
+      "auth_2fa": "Tương tác",
       "password": "Mật khẩu",
       "save_password": "Lưu mật khẩu vào keychain",
       "key_file": "File Key",

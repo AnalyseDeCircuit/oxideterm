@@ -391,6 +391,81 @@ impl WorkspaceApp {
         })
     }
 
+    pub(in crate::workspace) fn try_interactive_once(
+        &mut self,
+        saved: Option<&str>,
+        node: &NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use oxideterm_ssh::AuthMethod;
+        // Launch as a manual connection, never through the saved-password or
+        // reconnect path. The original profile and any shared transport stay intact.
+        let (mut config, title, options) = if let Some(profile) =
+            saved.and_then(|id| self.connection_store.get(id))
+        {
+            let Some(config) =
+                oxideterm_session_adapter::ssh_config_from_saved_connection_with_auth(
+                    &self.connection_store,
+                    self.settings_store.settings(),
+                    profile,
+                    Some(AuthMethod::KeyboardInteractive),
+                )
+            else {
+                return self.open_saved_connection_editor(&profile.id.clone(), None, window, cx);
+            };
+            let options = SshTerminalConnectionOptions {
+                terminal: profile.options.terminal.clone(),
+                dedicated_new_terminal_connection: profile
+                    .options
+                    .dedicated_new_terminal_connection,
+                sftp_on_connect_policy: profile.options.sftp_on_connect_policy(),
+                ssh_tools: profile.options.ssh_tools,
+                ssh_channel_strategy: profile.options.ssh_channel_strategy,
+                ..Default::default()
+            };
+            (config, profile.name.clone(), options)
+        } else {
+            let Some(snapshot) = self.node_router.node_runtime_snapshot(node) else {
+                return;
+            };
+            let Some(live) = self.ssh_nodes.get(node) else {
+                return;
+            };
+            if snapshot.parent_id.is_some() || snapshot.config.discovery_origin.is_some() {
+                return;
+            }
+            let options = SshTerminalConnectionOptions {
+                terminal: live.terminal_options.clone(),
+                dedicated_new_terminal_connection: live.dedicated_new_terminal_connection,
+                ssh_tools: snapshot.config.ssh_tools,
+                ssh_channel_strategy: live.ssh_channel_strategy,
+                ..Default::default()
+            };
+            (snapshot.config, live.title.clone(), options)
+        };
+        if config
+            .proxy_chain
+            .as_ref()
+            .is_some_and(|chain| !chain.is_empty())
+        {
+            return;
+        }
+        config.auth = AuthMethod::KeyboardInteractive;
+        config.totp = None;
+        config.pre_connect_completed = false;
+        config.trust_host_key = None;
+        config.host_key_replacement = None;
+        self.start_connection_preflight_plan(
+            config,
+            title,
+            SshConnectionIntent::Connect(options),
+            true,
+            window,
+            cx,
+        );
+    }
+
     fn start_connection_preflight_plan(
         &mut self,
         config: SshConfig,
@@ -616,7 +691,11 @@ impl WorkspaceApp {
         self.focus_connection_form(window, cx);
     }
 
-    pub(super) fn focus_connection_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::workspace) fn focus_connection_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.show_active_input_caret(cx);
         self.needs_active_pane_focus = false;
         window.focus(&self.focus_handle, cx);

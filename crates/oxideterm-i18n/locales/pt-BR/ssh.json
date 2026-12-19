@@ -126,7 +126,7 @@
       "agent_endpoint": "Endpoint do agente SSH (opcional)",
       "agent_endpoint_placeholder": "SSH_AUTH_SOCK, $VARIÁVEL ou caminho do endpoint",
       "agent_endpoint_hint": "Deixe vazio para usar a detecção automática. Você também pode informar um socket Unix ou um pipe nomeado do Windows.",
-      "two_factor_desc": "Autenticação de dois fatores (Keyboard-Interactive)",
+      "two_factor_desc": "Teclado interativo (2FA)",
       "key_path_required": "O caminho da chave SSH é obrigatório para autenticação por chave.",
       "certificate_paths_required": "A autenticação por certificado requer os caminhos da chave SSH e do certificado.",
       "proxy_jump_title": "Adicionar servidor de salto",
@@ -201,7 +201,7 @@
       "proxy_command_configured_placeholder": "Armazenado com segurança; digite um novo comando para substituir",
       "proxy_command_hint": "Executa diretamente um programa pela entrada e saída padrão. Tem prioridade sobre servidores de salto e proxies upstream, requer autorização nas Configurações e fica salvo no gerenciador de credenciais do sistema. Operadores de shell, pipes e redirecionamentos não são compatíveis.",
       "save_connection_hint": "Desativado por padrão na primeira vez; sua escolha será lembrada depois.",
-      "two_factor_hint": "O servidor solicitará credenciais durante a conexão. Usos comuns: código TOTP, token de hardware, desafio-resposta.",
+      "two_factor_hint": "Digite a senha ou o código solicitado pelo servidor. Nem sempre é preciso um segundo fator.",
       "two_factor_warning": "Observação: conexões com 2FA não podem reconectar automaticamente. Você precisará reconectar manualmente se a sessão cair.",
       "managed_key": "Chave SSH gerenciada",
       "managed_key_placeholder": "Selecionar uma chave gerenciada",
@@ -267,7 +267,7 @@
       "ssh_key": "Chave SSH",
       "certificate": "Certificado",
       "agent": "Agente",
-      "two_factor": "2FA",
+      "two_factor": "Interativo",
       "managed_key": "Chave gerenciada"
     },
     "host_key": {

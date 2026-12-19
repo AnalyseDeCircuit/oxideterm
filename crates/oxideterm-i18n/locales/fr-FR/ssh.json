@@ -126,7 +126,7 @@
       "agent_endpoint": "Point de connexion de l’agent SSH (facultatif)",
       "agent_endpoint_placeholder": "SSH_AUTH_SOCK, $VARIABLE ou chemin du point de connexion",
       "agent_endpoint_hint": "Laissez vide pour utiliser la détection automatique. Vous pouvez aussi indiquer un socket Unix ou un canal nommé Windows.",
-      "two_factor_desc": "Authentification à deux facteurs (Keyboard-Interactive)",
+      "two_factor_desc": "Clavier interactif (2FA)",
       "key_path_required": "Le chemin de la clé SSH est requis pour l’authentification par clé.",
       "certificate_paths_required": "L’authentification par certificat nécessite le chemin de la clé SSH et du certificat.",
       "proxy_jump_title": "Ajouter un serveur relais",
@@ -201,7 +201,7 @@
       "proxy_command_configured_placeholder": "Stockée de manière sécurisée ; saisissez une nouvelle commande pour la remplacer",
       "proxy_command_hint": "Exécute directement un programme via l’entrée et la sortie standard. Cette option est prioritaire sur les serveurs de rebond et les proxys en amont, nécessite une autorisation dans les paramètres et est stockée dans le gestionnaire d’identifiants du système. Les opérateurs shell, tubes et redirections ne sont pas pris en charge.",
       "save_connection_hint": "Désactivé par défaut la première fois ; votre choix sera mémorisé ensuite.",
-      "two_factor_hint": "Le serveur demandera des identifiants pendant la connexion. Usages courants : code TOTP, jeton matériel, défi-réponse.",
+      "two_factor_hint": "Saisissez le mot de passe ou le code demandé par le serveur. Un second facteur n’est pas toujours requis.",
       "two_factor_warning": "Remarque : les connexions 2FA ne peuvent pas se reconnecter automatiquement. Vous devrez vous reconnecter manuellement si la session est déconnectée.",
       "managed_key": "Clé SSH gérée",
       "managed_key_placeholder": "Sélectionner une clé gérée",
@@ -267,7 +267,7 @@
       "ssh_key": "Clé SSH",
       "certificate": "Certificat",
       "agent": "Agent",
-      "two_factor": "2FA",
+      "two_factor": "Interactif",
       "managed_key": "Clé gérée"
     },
     "host_key": {

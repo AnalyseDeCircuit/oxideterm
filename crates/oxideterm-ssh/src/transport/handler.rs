@@ -728,6 +728,11 @@ async fn authenticate_with_options(
     )
     .await;
     operation.result(&result);
+    if result.is_err()
+        && let Some(reporter) = connection_progress
+    {
+        reporter.authentication_failed(attempts.facts);
+    }
     if let Ok(configured_credentials_confirmed) = &result
         && let Some(handler) = prompt_handler
     {

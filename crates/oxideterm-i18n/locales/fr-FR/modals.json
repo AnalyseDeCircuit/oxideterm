@@ -309,7 +309,7 @@
       "auth_key": "Clé",
       "auth_certificate": "Cert",
       "auth_agent": "Agent",
-      "auth_2fa": "2FA",
+      "auth_2fa": "Interactif",
       "password": "Mot de passe",
       "save_password": "Enregistrer le mot de passe dans le trousseau",
       "key_file": "Fichier de clé",

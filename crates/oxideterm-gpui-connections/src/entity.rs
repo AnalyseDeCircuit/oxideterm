@@ -350,6 +350,11 @@ impl ConnectionFlowEntity {
         ))
     }
 
+    pub fn active_proxy_position(&self) -> Option<(u32, u32)> {
+        let plan = &self.active_proxy_connect_run.as_ref()?.plan;
+        Some((plan.current_index as u32 + 1, plan.steps.len() as u32))
+    }
+
     pub fn active_proxy_preflight_target(&self) -> Option<oxideterm_ssh::NodeId> {
         self.active_proxy_connect_run
             .as_ref()?
@@ -864,11 +869,15 @@ impl ConnectionFlowEntity {
         if self.path_picker_task.is_some() {
             return false;
         }
-        // Retain picker completion with the form owner so it cannot update a released root.
+        // A different connection may have replaced this draft while the picker was open.
+        let draft = self.form.draft_generation;
         self.path_picker_task = Some(cx.spawn(async move |connection_flow, cx| {
             let outcome = selection.await;
             let _ = connection_flow.update(cx, |connection_flow, cx| {
                 connection_flow.path_picker_task = None;
+                if connection_flow.form.draft_generation != draft {
+                    return;
+                }
                 let Some(form) = connection_flow.form.form.as_mut() else {
                     return;
                 };

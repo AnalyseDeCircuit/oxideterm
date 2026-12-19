@@ -309,7 +309,7 @@
       "auth_key": "SSH 金鑰",
       "auth_certificate": "憑證",
       "auth_agent": "Agent",
-      "auth_2fa": "2FA",
+      "auth_2fa": "互動驗證",
       "password": "密碼",
       "save_password": "將密碼儲存至鑰匙圈",
       "key_file": "金鑰檔案",

@@ -126,7 +126,7 @@
       "agent_endpoint": "Endpoint SSH Agent (opzionale)",
       "agent_endpoint_placeholder": "SSH_AUTH_SOCK, $VARIABILE o percorso dell'endpoint",
       "agent_endpoint_hint": "Lascia vuoto per usare il rilevamento automatico. Puoi anche specificare un socket Unix o una named pipe di Windows.",
-      "two_factor_desc": "Autenticazione a Due Fattori (Keyboard-Interactive)",
+      "two_factor_desc": "Tastiera interattiva (2FA)",
       "key_path_required": "Il percorso della chiave SSH è obbligatorio per l’autenticazione con chiave.",
       "certificate_paths_required": "L’autenticazione con certificato richiede il percorso della chiave SSH e del certificato.",
       "proxy_jump_title": "Aggiungi jump server",
@@ -201,7 +201,7 @@
       "proxy_command_configured_placeholder": "Salvato in modo sicuro; inserisci un nuovo comando per sostituirlo",
       "proxy_command_hint": "Esegue direttamente un programma tramite input e output standard. Ha priorità sui jump server e sui proxy upstream, richiede l’autorizzazione nelle Impostazioni ed è salvato nell’archivio credenziali di sistema. Operatori shell, pipe e reindirizzamenti non sono supportati.",
       "save_connection_hint": "Disattivato per impostazione predefinita al primo utilizzo; la scelta verrà ricordata dopo.",
-      "two_factor_hint": "Il server richiederà le credenziali durante la connessione. Usi comuni: codice TOTP, token hardware, challenge-response.",
+      "two_factor_hint": "Inserisci la password o il codice richiesto dal server. Il secondo fattore non è sempre necessario.",
       "two_factor_warning": "Nota: le connessioni 2FA non possono riconnettersi automaticamente. Dovrai riconnetterti manualmente se la sessione si disconnette.",
       "managed_key": "Chiave SSH gestita",
       "managed_key_placeholder": "Seleziona una chiave gestita",
@@ -267,7 +267,7 @@
       "ssh_key": "Chiave SSH",
       "certificate": "Certificato",
       "agent": "Agente",
-      "two_factor": "2FA",
+      "two_factor": "Interattivo",
       "managed_key": "Chiave gestita"
     },
     "host_key": {

@@ -126,7 +126,7 @@
       "agent_endpoint": "Điểm cuối SSH Agent (tùy chọn)",
       "agent_endpoint_placeholder": "SSH_AUTH_SOCK, $BIẾN hoặc đường dẫn điểm cuối",
       "agent_endpoint_hint": "Để trống để tự động phát hiện. Bạn cũng có thể chỉ định socket Unix hoặc named pipe của Windows.",
-      "two_factor_desc": "Xác thực hai yếu tố (Keyboard-Interactive)",
+      "two_factor_desc": "Bàn phím tương tác (2FA)",
       "key_path_required": "Đường dẫn SSH key là bắt buộc cho xác thực bằng key.",
       "certificate_paths_required": "Xác thực bằng chứng chỉ cần cả đường dẫn SSH key và chứng chỉ.",
       "proxy_jump_title": "Thêm máy chủ nhảy",
@@ -201,7 +201,7 @@
       "proxy_command_configured_placeholder": "Đã lưu an toàn; nhập lệnh mới để thay thế",
       "proxy_command_hint": "Chạy trực tiếp một chương trình qua đầu vào và đầu ra chuẩn. Tùy chọn này ưu tiên hơn máy chủ nhảy và proxy thượng nguồn, cần được cho phép trong Cài đặt và được lưu trong kho thông tin xác thực của hệ thống. Không hỗ trợ toán tử shell, pipe hoặc chuyển hướng.",
       "save_connection_hint": "Mặc định tắt ở lần đầu; lựa chọn của bạn sẽ được ghi nhớ sau đó.",
-      "two_factor_hint": "Máy chủ sẽ yêu cầu thông tin xác thực trong khi kết nối. Cách dùng phổ biến: mã TOTP, token phần cứng, hỏi-đáp xác thực.",
+      "two_factor_hint": "Nhập mật khẩu hoặc mã theo yêu cầu của máy chủ. Không phải lúc nào cũng cần yếu tố thứ hai.",
       "two_factor_warning": "Lưu ý: kết nối 2FA không thể tự động kết nối lại. Bạn cần kết nối lại thủ công nếu phiên bị ngắt.",
       "managed_key": "Khóa SSH được quản lý",
       "managed_key_placeholder": "Chọn khóa được quản lý",
@@ -267,7 +267,7 @@
       "ssh_key": "Khóa SSH",
       "certificate": "Chứng chỉ",
       "agent": "Đại lý",
-      "two_factor": "2FA",
+      "two_factor": "Tương tác",
       "managed_key": "Khóa quản lý"
     },
     "host_key": {

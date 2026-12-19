@@ -436,7 +436,7 @@ impl WorkspaceApp {
             && (!step.can_connect_without_preflight() || step.has_accepted_host_key())
             && let Some(node) = self.ssh_nodes.get(&step.node_id)
         {
-            let event = oxideterm_gpui_connections::preflight::terminal_preflight_event(
+            let mut event = oxideterm_gpui_connections::preflight::terminal_preflight_event(
                 flow.active_proxy_preflight_target()
                     .unwrap_or_else(|| step.node_id.clone()),
                 attempt_id,
@@ -448,6 +448,10 @@ impl WorkspaceApp {
                     "ssh.form.checking_host_key"
                 }),
             );
+            if let Some((index, total)) = flow.active_proxy_position() {
+                event.step_index = Some(index);
+                event.total_steps = Some(total);
+            }
             self.apply_workspace_runtime_connection_trace_event(event, cx);
         }
         if let Some(id) = retired {

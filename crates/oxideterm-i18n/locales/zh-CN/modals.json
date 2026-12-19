@@ -309,7 +309,7 @@
       "auth_key": "SSH 密钥",
       "auth_certificate": "证书",
       "auth_agent": "Agent",
-      "auth_2fa": "2FA",
+      "auth_2fa": "交互认证",
       "password": "密码",
       "save_password": "保存密码到钥匙串",
       "key_file": "密钥文件",

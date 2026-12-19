@@ -126,7 +126,7 @@
       "agent_endpoint": "SSH Agent エンドポイント（任意）",
       "agent_endpoint_placeholder": "SSH_AUTH_SOCK、$変数、またはエンドポイントのパス",
       "agent_endpoint_hint": "空欄の場合は自動検出します。Unix ソケットまたは Windows 名前付きパイプも指定できます。",
-      "two_factor_desc": "二要素認証（Keyboard-Interactive）",
+      "two_factor_desc": "キーボード対話式（2FA）",
       "key_path_required": "鍵認証には SSH キーのパスが必要です。",
       "certificate_paths_required": "証明書認証には SSH キーのパスと証明書のパスが必要です。",
       "proxy_jump_title": "ジャンプサーバーを追加",
@@ -201,7 +201,7 @@
       "proxy_command_configured_placeholder": "安全に保存済みです。置き換えるには新しいコマンドを入力してください",
       "proxy_command_hint": "標準入出力を介して 1 つの実行ファイルを直接起動します。ジャンプサーバーと上流プロキシより優先され、設定での許可が必要です。保存したコマンドはシステムの資格情報ストアで保護されます。シェル演算子、パイプ、リダイレクトには対応していません。",
       "save_connection_hint": "初回は既定でオフです。その後は選択が記憶されます。",
-      "two_factor_hint": "接続中にサーバーが認証情報を求めます。一般的な用途: TOTP コード、ハードウェアトークン、チャレンジレスポンス。",
+      "two_factor_hint": "サーバーの指示に従いパスワードやコードを入力します。二要素認証が不要な場合もあります。",
       "two_factor_warning": "注意: 2FA 接続は自動再接続できません。セッションが切断された場合は手動で再接続する必要があります。",
       "managed_key": "管理対象 SSH 鍵",
       "managed_key_placeholder": "管理対象鍵を選択",
@@ -267,7 +267,7 @@
       "ssh_key": "SSHキー",
       "certificate": "証明書",
       "agent": "エージェント",
-      "two_factor": "2FA",
+      "two_factor": "対話認証",
       "managed_key": "管理対象鍵"
     },
     "host_key": {

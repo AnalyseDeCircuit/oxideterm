@@ -187,6 +187,7 @@ pub fn terminal_preflight_event(
     checking: String,
 ) -> ConnectionTraceEvent {
     ConnectionTraceEvent {
+        diagnostic: None,
         node_id,
         attempt_id,
         stage: ConnectionTraceStage::Preparing,

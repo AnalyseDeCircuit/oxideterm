@@ -10,6 +10,8 @@ pub mod configuration;
 #[cfg(not(target_family = "wasm"))]
 pub mod conversion;
 #[cfg(not(target_family = "wasm"))]
+pub mod diagnostic;
+#[cfg(not(target_family = "wasm"))]
 pub mod entity;
 mod form_entity;
 pub mod form_model;

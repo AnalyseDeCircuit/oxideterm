@@ -1,5 +1,12 @@
 use super::*;
 use gpui::PathPromptOptions;
+
+impl ConnectionFlowEntity {
+    pub fn choose_private_key(flow: &Entity<Self>, i18n: &I18n, cx: &mut App) {
+        pick_path(flow, NewConnectionField::KeyPath, i18n, cx);
+    }
+}
+
 pub(super) fn pick_path(
     flow: &Entity<ConnectionFlowEntity>,
     field: NewConnectionField,

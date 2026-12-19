@@ -66,13 +66,23 @@ pub enum ConnectionTraceMode {
 pub struct ConnectionProgressReporter {
     // The transport publishes typed stages without retaining UI or connection owners.
     report: Arc<dyn Fn(ConnectionTraceStage) + Send + Sync>,
+    auth: Arc<std::sync::OnceLock<crate::diagnostic::AuthenticationFacts>>,
 }
 
 impl ConnectionProgressReporter {
     pub fn new(report: impl Fn(ConnectionTraceStage) + Send + Sync + 'static) -> Self {
         Self {
             report: Arc::new(report),
+            auth: Arc::default(),
         }
+    }
+
+    pub(crate) fn authentication_failed(&self, facts: crate::diagnostic::AuthenticationFacts) {
+        let _ = self.auth.set(facts);
+    }
+
+    pub fn diagnose(&self, error: &crate::SshTransportError) -> crate::SshFailureDiagnostic {
+        crate::SshFailureDiagnostic::transport(error, self.auth.get())
     }
 
     pub fn report(&self, stage: ConnectionTraceStage) {
@@ -90,6 +100,7 @@ impl fmt::Debug for ConnectionProgressReporter {
 
 #[derive(Clone, Debug)]
 pub struct ConnectionTraceEvent {
+    pub diagnostic: Option<Arc<crate::SshFailureDiagnostic>>,
     pub attempt_id: String,
     pub node_id: NodeId,
     pub stage: ConnectionTraceStage,
@@ -113,6 +124,7 @@ pub struct ConnectionTracePlan {
 
 #[derive(Clone, Debug)]
 struct ConnectionTraceNodeContext {
+    diagnostic: Option<Arc<crate::SshFailureDiagnostic>>,
     attempt_id: String,
     label: Option<String>,
     endpoint: Option<String>,
@@ -153,6 +165,7 @@ impl ConnectionTraceState {
         self.nodes.insert(
             node_id,
             ConnectionTraceNodeContext {
+                diagnostic: None,
                 attempt_id,
                 label,
                 endpoint,
@@ -164,6 +177,19 @@ impl ConnectionTraceState {
         );
     }
 
+    pub fn attach_failure(&mut self, node: &NodeId, diagnostic: Arc<crate::SshFailureDiagnostic>) {
+        if let Some(context) = self.nodes.get_mut(node) {
+            context.diagnostic = Some(diagnostic);
+        }
+    }
+
+    pub fn set_route_position(&mut self, node: &NodeId, index: u32, total: u32) {
+        if let Some(context) = self.nodes.get_mut(node) {
+            context.step_index = Some(index);
+            context.total_steps = Some(total);
+        }
+    }
+
     pub fn event(
         &mut self,
         node_id: &NodeId,
@@ -173,8 +199,22 @@ impl ConnectionTraceState {
         detail: Option<String>,
     ) -> Option<ConnectionTraceEvent> {
         let context = self.nodes.get_mut(node_id)?;
+        let diagnostic = if status == ConnectionTraceStatus::Failed {
+            Some(context.diagnostic.take().unwrap_or_else(|| {
+                Arc::new(crate::SshFailureDiagnostic::from_detail(
+                    detail.as_deref().unwrap_or_default(),
+                    stage,
+                ))
+            }))
+        } else {
+            None
+        };
+        let stage = diagnostic
+            .as_ref()
+            .map_or(stage, |failure| failure.stage(stage));
         context.last_stage = stage;
         Some(ConnectionTraceEvent {
+            diagnostic,
             attempt_id: context.attempt_id.clone(),
             node_id: node_id.clone(),
             stage,

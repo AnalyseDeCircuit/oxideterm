@@ -126,7 +126,7 @@
       "agent_endpoint": "SSH-Agent-Endpunkt (optional)",
       "agent_endpoint_placeholder": "SSH_AUTH_SOCK, $VARIABLE oder Endpunktpfad",
       "agent_endpoint_hint": "Leer lassen für die automatische Erkennung. Alternativ kann ein Unix-Socket oder eine Windows-Named-Pipe angegeben werden.",
-      "two_factor_desc": "Zwei-Faktor-Authentifizierung (Keyboard-Interactive)",
+      "two_factor_desc": "Tastaturinteraktiv (2FA)",
       "key_path_required": "Der SSH-Schlüsselpfad ist für die Schlüsselauthentifizierung erforderlich.",
       "certificate_paths_required": "Für die Zertifikatsauthentifizierung sind SSH-Schlüsselpfad und Zertifikatspfad erforderlich.",
       "proxy_jump_title": "Jump-Server hinzufügen",
@@ -201,7 +201,7 @@
       "proxy_command_configured_placeholder": "Sicher gespeichert; neuen Befehl zum Ersetzen eingeben",
       "proxy_command_hint": "Führt ein direktes Programm über Standardeingabe und -ausgabe aus. Es hat Vorrang vor Sprungservern und Upstream-Proxys, erfordert eine Freigabe in den Einstellungen und wird in der System-Anmeldeinformationsverwaltung gespeichert. Shell-Operatoren, Pipes und Umleitungen werden nicht unterstützt.",
       "save_connection_hint": "Beim ersten Mal standardmäßig aus; Ihre Auswahl wird danach gemerkt.",
-      "two_factor_hint": "Der Server fragt während der Verbindung nach Anmeldedaten. Häufige Verwendungen: TOTP-Code, Hardware-Token, Challenge-Response.",
+      "two_factor_hint": "Geben Sie nach Aufforderung ein Passwort oder einen Code ein. Ein zweiter Faktor ist nicht immer nötig.",
       "two_factor_warning": "Hinweis: 2FA-Verbindungen können nicht automatisch wiederverbunden werden. Sie müssen manuell neu verbinden, wenn die Sitzung getrennt wird.",
       "managed_key": "Verwalteter SSH-Schlüssel",
       "managed_key_placeholder": "Verwalteten Schlüssel auswählen",
@@ -267,7 +267,7 @@
       "ssh_key": "SSH-Schlüssel",
       "certificate": "Zertifikat",
       "agent": "Agent",
-      "two_factor": "2FA",
+      "two_factor": "Interaktiv",
       "managed_key": "Verwalteter Schlüssel"
     },
     "host_key": {
