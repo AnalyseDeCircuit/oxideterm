@@ -2740,7 +2740,8 @@ mod tests {
             );
         });
         let error_border: gpui::Hsla = workspace.read_with(cx, |workspace, _| {
-            rgba((workspace.tokens.ui.error << 8) | 0x80).into()
+            // Match the error card's 40% border, not the tinted icon badge.
+            rgba((workspace.tokens.ui.error << 8) | 0x66).into()
         });
         cx.update(|window, cx| {
             window.draw(cx).clear(cx);
@@ -2748,8 +2749,13 @@ mod tests {
             assert!(
                 quads.iter().any(|border_quad| {
                     border_quad.border_color == error_border.into()
+                        && border_quad.border_widths != gpui::Edges::default()
                         && quads.iter().any(|bg_quad| {
                             bg_quad.bounds == border_quad.bounds
+                                && bg_quad
+                                    .content_mask
+                                    .bounds
+                                    .contains(&bg_quad.bounds.center())
                                 && bg_quad.background.as_solid().is_some_and(|bg| bg.a >= 0.85)
                         })
                 }),
