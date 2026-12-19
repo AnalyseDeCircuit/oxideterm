@@ -317,6 +317,7 @@ mod preview_tests {
             session_id: "preview-test".into(),
             home: "/".into(),
             cwd: "/".into(),
+            request_timeout: SFTP_REQUEST_TIMEOUT,
         };
         let content = session.preview("/manual.pdf").await.unwrap();
         let PreviewContent::AssetFile {

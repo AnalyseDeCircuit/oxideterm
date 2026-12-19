@@ -403,6 +403,7 @@ mod clipboard_image_tests {
             session_id: "clipboard-image-test".into(),
             home: home.to_string(),
             cwd: home.to_string(),
+            request_timeout: SFTP_REQUEST_TIMEOUT,
         };
         (session, state)
     }

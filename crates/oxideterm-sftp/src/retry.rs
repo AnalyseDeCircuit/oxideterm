@@ -38,7 +38,8 @@ pub fn is_retryable_error(error: &SftpError) -> bool {
         | SftpError::ChannelOpenRejected(_)
         | SftpError::TransferError(_) => true,
         SftpError::ProtocolError(message) => {
-            message.contains("timeout") || message.contains("connection")
+            let lower = message.to_ascii_lowercase();
+            lower.contains("timeout") || lower.contains("connection")
         }
         _ => false,
     }

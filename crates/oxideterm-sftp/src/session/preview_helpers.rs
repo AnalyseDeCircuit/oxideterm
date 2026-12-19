@@ -243,10 +243,8 @@ impl SftpSession {
             path.to_string()
         } else if path == "~" || path.starts_with("~/") {
             let home = self
-                .sftp
-                .canonicalize(".")
-                .await
-                .map_err(|error| self.map_sftp_error(error, "."))?;
+                .run_metadata_rpc("canonicalize", ".", self.sftp.canonicalize("."))
+                .await?;
             if path == "~" {
                 home
             } else {
@@ -255,19 +253,19 @@ impl SftpSession {
         } else {
             join_remote_path(&self.cwd, path)
         };
-        self.sftp
-            .canonicalize(&path_to_resolve)
-            .await
-            .map_err(|error| self.map_sftp_error(error, &path_to_resolve))
+        self.run_metadata_rpc(
+            "canonicalize",
+            &path_to_resolve,
+            self.sftp.canonicalize(&path_to_resolve),
+        )
+        .await
     }
 
     async fn resolve_new_file_path(&self, path: &str) -> Result<String, SftpError> {
         let expanded = if path == "~" || path.starts_with("~/") {
             let home = self
-                .sftp
-                .canonicalize(".")
-                .await
-                .map_err(|error| self.map_sftp_error(error, "."))?;
+                .run_metadata_rpc("canonicalize", ".", self.sftp.canonicalize("."))
+                .await?;
             if path == "~" {
                 home
             } else {
@@ -291,7 +289,46 @@ impl SftpSession {
         Ok(join_remote_path(&canonical_parent, filename))
     }
 
+    async fn run_metadata_rpc<T, F>(
+        &self,
+        operation: &str,
+        path: &str,
+        future: F,
+    ) -> Result<T, SftpError>
+    where
+        F: Future<Output = Result<T, SftpErrorInner>>,
+    {
+        match tokio::time::timeout(self.request_timeout, future).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(SftpErrorInner::Timeout)) | Err(_) => Err(sftp_timeout_error(operation, path)),
+            Ok(Err(error)) => Err(self.map_sftp_error(error, path)),
+        }
+    }
+
+    async fn run_directory_list_rpc<T, F>(
+        &self,
+        operation: &str,
+        path: &str,
+        future: F,
+    ) -> Result<T, SftpError>
+    where
+        F: Future<Output = Result<T, SftpErrorInner>>,
+    {
+        // Multi-packet directory reads have a per-packet russh-sftp timeout equal to
+        // `request_timeout`; keep a wider overall deadline for large directories while
+        // still bounding a stalled outbound queue.
+        let deadline = self.request_timeout.saturating_mul(4);
+        match tokio::time::timeout(deadline, future).await {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(SftpErrorInner::Timeout)) | Err(_) => Err(sftp_timeout_error(operation, path)),
+            Ok(Err(error)) => Err(self.map_sftp_error(error, path)),
+        }
+    }
+
     fn map_sftp_error(&self, error: SftpErrorInner, path: &str) -> SftpError {
+        if matches!(error, SftpErrorInner::Timeout) {
+            return sftp_timeout_error("request", path);
+        }
         let message = error.to_string();
         let lower = message.to_lowercase();
         if lower.contains("permission denied") {
@@ -304,4 +341,11 @@ impl SftpSession {
             SftpError::ProtocolError(message)
         }
     }
+}
+
+fn sftp_timeout_error(operation: &str, path: &str) -> SftpError {
+    SftpError::IoError(std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        format!("SFTP {operation} timeout: {path}"),
+    ))
 }

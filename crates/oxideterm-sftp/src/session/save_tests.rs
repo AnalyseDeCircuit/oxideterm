@@ -10,6 +10,9 @@ struct Files {
     bytes: HashMap<String, Vec<u8>>,
     attributes: HashMap<String, (u32, u32, u32)>,
     deny_chown: bool,
+    chown_unsupported: bool,
+    stall_stat: bool,
+    stall_readdir: bool,
     atomic: bool,
     reject_install: bool,
     reject_restore: bool,
@@ -70,6 +73,9 @@ impl Handler for Server {
         })
     }
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
+        if self.files.lock().unwrap().stall_stat {
+            std::future::pending::<()>().await;
+        }
         let state = self.files.lock().unwrap();
         let (size, (uid, gid, permissions)) = if let Some(data) = state.bytes.get(&path) {
             (
@@ -176,18 +182,25 @@ impl Handler for Server {
         attrs: FileAttributes,
     ) -> Result<Status, StatusCode> {
         let mut state = self.files.lock().unwrap();
-        if state.deny_chown && attrs.uid.is_some() {
-            return Err(StatusCode::PermissionDenied);
+        if attrs.uid.is_some() {
+            if state.deny_chown {
+                return Err(StatusCode::PermissionDenied);
+            }
+            if state.chown_unsupported {
+                return Err(StatusCode::OpUnsupported);
+            }
         }
         let entry = state
             .attributes
             .entry(path)
             .or_insert((1000, 1000, 0o100600));
-        if let Some((uid, gid)) = attrs.uid.zip(attrs.gid) {
-            *entry = (uid, gid, entry.2 & !0o6000);
-        }
+        // Mirror OpenSSH sftp-server order (chmod before chown) so a combined
+        // single-packet SETSTAT clears setuid/setgid unless callers separate them.
         if let Some(mode) = attrs.permissions {
             entry.2 = 0o100000 | (mode & 0o7777);
+        }
+        if let Some((uid, gid)) = attrs.uid.zip(attrs.gid) {
+            *entry = (uid, gid, entry.2 & !0o6000);
         }
         Ok(ok(id))
     }
@@ -275,6 +288,9 @@ impl Handler for Server {
         })
     }
     async fn readdir(&mut self, id: u32, _: String) -> Result<Name, StatusCode> {
+        if self.files.lock().unwrap().stall_readdir {
+            std::future::pending::<()>().await;
+        }
         if self.listed {
             return Err(StatusCode::Eof);
         }
@@ -301,6 +317,13 @@ impl Handler for Server {
 }
 
 async fn session(files: Files) -> (SftpSession, Arc<Mutex<Files>>) {
+    session_with_timeout(files, SFTP_REQUEST_TIMEOUT).await
+}
+
+async fn session_with_timeout(
+    files: Files,
+    request_timeout: std::time::Duration,
+) -> (SftpSession, Arc<Mutex<Files>>) {
     let files = Arc::new(Mutex::new(files));
     let (client, server) = tokio::io::duplex(128 * 1024);
     tokio::spawn(russh_sftp::server::run(
@@ -321,6 +344,7 @@ async fn session(files: Files) -> (SftpSession, Arc<Mutex<Files>>) {
         session_id: "save-test".into(),
         home: "/".into(),
         cwd: "/".into(),
+        request_timeout,
     };
     (session, files)
 }
@@ -604,6 +628,7 @@ async fn openssh_preserves_raw_names_and_atomically_replaces_the_selected_file()
         session_id: "openssh-fixture".into(),
         home: directory.path().to_str().unwrap().into(),
         cwd: directory.path().to_str().unwrap().into(),
+        request_timeout: SFTP_REQUEST_TIMEOUT,
     };
     let entries = session.list_dir("", None).await.unwrap();
     assert_eq!(
@@ -651,4 +676,147 @@ async fn openssh_preserves_raw_names_and_atomically_replaces_the_selected_file()
     bridge.abort();
     process.kill().await.ok();
     process.wait().await.unwrap();
+}
+
+#[tokio::test]
+async fn ordinary_save_preserves_ownership_and_degrades_when_chown_is_rejected() {
+    // High-privilege save preserves uid/gid and reapplies permissions after chown so setgid survives.
+    let privileged_attrs = (1234, 2345, 0o102750);
+    let (sftp, state) = session(Files {
+        atomic: true,
+        bytes: HashMap::from([("/service.conf".into(), b"old".to_vec())]),
+        attributes: HashMap::from([("/service.conf".into(), privileged_attrs)]),
+        ..Default::default()
+    })
+    .await;
+    sftp.write_content("/service.conf", b"updated")
+        .await
+        .unwrap();
+    assert_eq!(state.lock().unwrap().bytes["/service.conf"], b"updated");
+    assert_eq!(
+        state.lock().unwrap().attributes["/service.conf"],
+        privileged_attrs
+    );
+
+    // Non-root or restricted servers returning PermissionDenied / OpUnsupported for chown
+    // still succeed on ordinary saves and keep file permissions.
+    for (deny_chown, chown_unsupported) in [(true, false), (false, true)] {
+        let (sftp, state) = session(Files {
+            atomic: true,
+            deny_chown,
+            chown_unsupported,
+            bytes: HashMap::from([("/shared.conf".into(), b"before".to_vec())]),
+            attributes: HashMap::from([("/shared.conf".into(), (1234, 2345, 0o100640))]),
+            ..Default::default()
+        })
+        .await;
+        sftp.write_content_checked("/shared.conf", b"after", None)
+            .await
+            .unwrap();
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.bytes["/shared.conf"], b"after");
+        assert_eq!(guard.attributes["/shared.conf"], (1000, 1000, 0o100640));
+    }
+
+    // Strict config replacement still fails when ownership cannot be preserved.
+    let (sftp, state) = session(Files {
+        atomic: true,
+        deny_chown: true,
+        bytes: HashMap::from([("/etc.conf".into(), b"keep".to_vec())]),
+        attributes: HashMap::from([("/etc.conf".into(), (0, 0, 0o100600))]),
+        ..Default::default()
+    })
+    .await;
+    let error = sftp
+        .replace_config_content("/etc.conf", b"new")
+        .await
+        .err()
+        .expect("config replacement must reject failed chown");
+    assert!(matches!(error, SftpError::WriteError(_)));
+    assert_eq!(state.lock().unwrap().bytes["/etc.conf"], b"keep");
+}
+
+#[tokio::test]
+async fn metadata_and_raw_session_operations_fail_with_timeout_when_server_stalls() {
+    let short_timeout = std::time::Duration::from_millis(50);
+    let assert_timed_out = |error: SftpError| {
+        assert!(
+            matches!(&error, SftpError::IoError(io) if io.kind() == std::io::ErrorKind::TimedOut),
+            "expected TimedOut IoError, got: {error:?}"
+        );
+        assert!(error.is_channel_recoverable());
+        assert!(crate::is_retryable_error(&error));
+    };
+
+    // Stalled channel open in `open_russh_sftp_session` fails with TimedOut.
+    let stalled_factory: SftpChannelFactory = Arc::new(|| Box::pin(std::future::pending()));
+    let open_err = open_russh_sftp_session(&stalled_factory, short_timeout)
+        .await
+        .err()
+        .expect("stalled channel open must time out");
+    assert_timed_out(open_err);
+
+    // Stalled `stat` and `symlink_stat`.
+    let (stat_sftp, _) = session_with_timeout(
+        Files {
+            stall_stat: true,
+            bytes: HashMap::from([("/file.txt".into(), b"a".to_vec())]),
+            ..Default::default()
+        },
+        short_timeout,
+    )
+    .await;
+    assert_timed_out(stat_sftp.stat("/file.txt").await.unwrap_err());
+
+    let (lstat_sftp, _) = session_with_timeout(
+        Files {
+            stall_stat: true,
+            bytes: HashMap::from([("/file.txt".into(), b"a".to_vec())]),
+            ..Default::default()
+        },
+        short_timeout,
+    )
+    .await;
+    assert_timed_out(lstat_sftp.symlink_stat("/file.txt").await.unwrap_err());
+
+    // Stalled `list_dir` (`readdir`).
+    let (list_sftp, _) = session_with_timeout(
+        Files {
+            stall_readdir: true,
+            bytes: HashMap::from([("/file.txt".into(), b"a".to_vec())]),
+            ..Default::default()
+        },
+        short_timeout,
+    )
+    .await;
+    assert_timed_out(list_sftp.list_dir("/", None).await.unwrap_err());
+
+    // Stalled `RawSftpSession` `readdir` in `list_dir_names_bounded_raw`.
+    let (raw_client, raw_server) = tokio::io::duplex(64 * 1024);
+    let raw_files = Arc::new(Mutex::new(Files {
+        stall_readdir: true,
+        bytes: HashMap::from([("/file.txt".into(), b"a".to_vec())]),
+        ..Default::default()
+    }));
+    tokio::spawn(russh_sftp::server::run(
+        raw_server,
+        Server {
+            files: raw_files,
+            listed: false,
+        },
+    ));
+    let raw = russh_sftp::client::RawSftpSession::new_with_config(
+        raw_client,
+        russh_sftp::client::Config {
+            request_timeout_secs: 1,
+            ..Default::default()
+        },
+    );
+    let (helper_sftp, _) = session_with_timeout(Files::default(), short_timeout).await;
+    let raw_err = helper_sftp
+        .list_dir_names_bounded_raw(&raw, "/", 10)
+        .await
+        .unwrap_err();
+    assert_timed_out(raw_err);
+    assert!(raw.is_closed());
 }

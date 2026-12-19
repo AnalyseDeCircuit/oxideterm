@@ -31,7 +31,6 @@ impl SftpSession {
         path: &str,
         max_entries: usize,
     ) -> Result<BoundedDirListing, SftpError> {
-        use russh_sftp::protocol::StatusCode;
         let mut listing = BoundedDirListing::default();
         if max_entries == 0 {
             listing.truncated = true;
@@ -45,18 +44,55 @@ impl SftpSession {
             ));
         }
         let dir = self.resolve_path(path).await?;
-        let channel = (self.channel_factory)().await?;
-        channel
-            .request_subsystem(true, "sftp")
+        let channel = tokio::time::timeout(self.request_timeout, (self.channel_factory)())
             .await
+            .map_err(|_| sftp_timeout_error("channel open", &dir))??;
+        tokio::time::timeout(self.request_timeout, channel.request_subsystem(true, "sftp"))
+            .await
+            .map_err(|_| sftp_timeout_error("subsystem request", &dir))?
             .map_err(|e| SftpError::SubsystemNotAvailable(e.to_string()))?;
-        let raw = russh_sftp::client::RawSftpSession::new(channel.into_stream());
-        let map = |error| self.map_sftp_error(error, &dir);
-        raw.init().await.map_err(map)?;
-        let handle = raw.opendir(&dir).await.map_err(map)?.handle;
+        let config = russh_sftp::client::Config {
+            request_timeout_secs: self.request_timeout.as_secs().max(1),
+            ..Default::default()
+        };
+        let raw = russh_sftp::client::RawSftpSession::new_with_config(
+            channel.into_stream(),
+            config,
+        );
+        self.list_dir_names_bounded_raw(&raw, &dir, max_entries)
+            .await
+    }
+
+    async fn list_dir_names_bounded_raw(
+        &self,
+        raw: &russh_sftp::client::RawSftpSession,
+        dir: &str,
+        max_entries: usize,
+    ) -> Result<BoundedDirListing, SftpError> {
+        use russh_sftp::protocol::StatusCode;
+        let mut listing = BoundedDirListing::default();
+        let timeout = self.request_timeout;
+        let map = |error| self.map_sftp_error(error, dir);
+        let init_result = tokio::time::timeout(timeout, raw.init()).await;
+        match init_result {
+            Ok(Ok(_)) => {}
+            Ok(Err(SftpErrorInner::Timeout)) | Err(_) => {
+                let _ = raw.close_session();
+                return Err(sftp_timeout_error("raw init", dir));
+            }
+            Ok(Err(error)) => return Err(map(error)),
+        }
+        let handle = match tokio::time::timeout(timeout, raw.opendir(dir)).await {
+            Ok(Ok(opened)) => opened.handle,
+            Ok(Err(SftpErrorInner::Timeout)) | Err(_) => {
+                let _ = raw.close_session();
+                return Err(sftp_timeout_error("opendir", dir));
+            }
+            Ok(Err(error)) => return Err(map(error)),
+        };
         'read: loop {
-            match raw.readdir(handle.as_str()).await {
-                Ok(batch) => {
+            match tokio::time::timeout(timeout, raw.readdir(handle.as_str())).await {
+                Ok(Ok(batch)) => {
                     if batch.files.is_empty() {
                         break;
                     }
@@ -76,12 +112,22 @@ impl SftpSession {
                         }
                     }
                 }
-                Err(SftpErrorInner::Status(s)) if s.status_code == StatusCode::Eof => break,
-                Err(e) => return Err(map(e)),
+                Ok(Err(SftpErrorInner::Status(s))) if s.status_code == StatusCode::Eof => break,
+                Ok(Err(SftpErrorInner::Timeout)) | Err(_) => {
+                    let _ = raw.close_session();
+                    return Err(sftp_timeout_error("readdir", dir));
+                }
+                Ok(Err(e)) => return Err(map(e)),
             }
         }
-        raw.close(handle).await.map_err(map)?;
-        Ok(listing)
+        match tokio::time::timeout(timeout, raw.close(handle)).await {
+            Ok(Ok(_)) => Ok(listing),
+            Ok(Err(SftpErrorInner::Timeout)) | Err(_) => {
+                let _ = raw.close_session();
+                Err(sftp_timeout_error("close", dir))
+            }
+            Ok(Err(error)) => Err(map(error)),
+        }
     }
 
     pub async fn leaf_path(&self, path: &str) -> Result<String, SftpError> {
@@ -99,10 +145,8 @@ impl SftpSession {
             self.leaf_path(path).await?
         };
         let attrs = self
-            .sftp
-            .symlink_metadata(&full)
-            .await
-            .map_err(|e| self.map_sftp_error(e, &full))?;
+            .run_metadata_rpc("lstat", &full, self.sftp.symlink_metadata(&full))
+            .await?;
         self.file_info(full, attrs).await
     }
 
@@ -119,7 +163,9 @@ impl SftpSession {
         let result = async {
             let full = self.leaf_path(path).await?;
             let map = |e| self.map_sftp_error(e, &full);
-            let attrs = self.sftp.symlink_metadata(&full).await.map_err(map)?;
+            let attrs = self
+                .run_metadata_rpc("lstat", &full, self.sftp.symlink_metadata(&full))
+                .await?;
             if directory != (attrs.is_dir() && !attrs.is_symlink()) {
                 return Err(SftpError::InvalidPath(format!(
                     "{path}: expected {}",
@@ -166,10 +212,8 @@ impl SftpSession {
             let full = self.resolve_path(path).await?;
             let mut attrs = FileAttributes::empty();
             attrs.permissions = Some(mode);
-            self.sftp
-                .set_metadata(full, attrs)
+            self.run_metadata_rpc("setstat", path, self.sftp.set_metadata(full, attrs))
                 .await
-                .map_err(|e| self.map_sftp_error(e, path))
         }
         .await;
         audit.result(&result);

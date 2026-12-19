@@ -20,11 +20,15 @@ impl SftpSession {
             let connection = connection.clone();
             Box::pin(async move { connection.open_sftp_channel().await })
         });
-        let sftp = open_russh_sftp_session(&channel_factory).await?;
-        let cwd = sftp
-            .canonicalize(".")
-            .await
-            .map_err(|error| SftpError::ProtocolError(error.to_string()))?;
+        let request_timeout = SFTP_REQUEST_TIMEOUT;
+        let sftp = open_russh_sftp_session(&channel_factory, request_timeout).await?;
+        let cwd = match tokio::time::timeout(request_timeout, sftp.canonicalize(".")).await {
+            Ok(Ok(cwd)) => cwd,
+            Ok(Err(SftpErrorInner::Timeout)) | Err(_) => {
+                return Err(sftp_timeout_error("canonicalize", "."));
+            }
+            Ok(Err(error)) => return Err(SftpError::ProtocolError(error.to_string())),
+        };
         info!("SFTP subsystem opened for session {session_id}");
         Ok(Self {
             audit,
@@ -35,6 +39,7 @@ impl SftpSession {
             session_id,
             home: cwd.clone(),
             cwd,
+            request_timeout,
         })
     }
 
@@ -73,6 +78,7 @@ impl SftpSession {
             session_id: self.session_id.clone(),
             home: self.home.clone(),
             cwd: self.cwd.clone(),
+            request_timeout: self.request_timeout,
         }
     }
 
@@ -87,7 +93,7 @@ impl SftpSession {
     }
 
     async fn open_sibling_sftp(&self) -> Result<RusshSftpSession, SftpError> {
-        open_russh_sftp_session(&self.channel_factory).await
+        open_russh_sftp_session(&self.channel_factory, self.request_timeout).await
     }
 
     pub fn cwd(&self) -> &str {
@@ -133,10 +139,8 @@ impl SftpSession {
     ) -> Result<Vec<FileInfo>, SftpError> {
         debug!("Listing SFTP directory: {canonical_path}");
         let read_dir = self
-            .sftp
-            .read_dir(canonical_path)
-            .await
-            .map_err(|error| self.map_sftp_error(error, canonical_path))?;
+            .run_directory_list_rpc("readdir", canonical_path, self.sftp.read_dir(canonical_path))
+            .await?;
         let mut entries = Vec::new();
 
         for entry in read_dir {
@@ -155,13 +159,21 @@ impl SftpSession {
             let metadata = entry.metadata();
             let entry_file_type = file_type_from_attrs(&metadata);
             let (symlink_target, target_file_type) = if entry_file_type == FileType::Symlink {
-                let symlink_target = self.sftp.read_link(&full_path).await.ok();
-                let target_file_type = self
-                    .sftp
-                    .metadata(&full_path)
-                    .await
-                    .ok()
-                    .map(|target_metadata| file_type_from_attrs(&target_metadata));
+                let symlink_target = tokio::time::timeout(
+                    self.request_timeout,
+                    self.sftp.read_link(&full_path),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok);
+                let target_file_type = tokio::time::timeout(
+                    self.request_timeout,
+                    self.sftp.metadata(&full_path),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|target_metadata| file_type_from_attrs(&target_metadata));
                 (symlink_target, target_file_type)
             } else {
                 (None, None)
@@ -203,10 +215,8 @@ impl SftpSession {
         canonical_path: &str,
     ) -> Result<Vec<RemoteTreeEntry>, SftpError> {
         let read_dir = self
-            .sftp
-            .read_dir(canonical_path)
-            .await
-            .map_err(|error| self.map_sftp_error(error, canonical_path))?;
+            .run_directory_list_rpc("readdir", canonical_path, self.sftp.read_dir(canonical_path))
+            .await?;
         let mut entries = Vec::new();
 
         for entry in read_dir {
@@ -234,10 +244,8 @@ impl SftpSession {
     pub async fn stat(&self, path: &str) -> Result<FileInfo, SftpError> {
         let canonical_path = self.resolve_path(path).await?;
         let metadata = self
-            .sftp
-            .metadata(&canonical_path)
-            .await
-            .map_err(|error| self.map_sftp_error(error, &canonical_path))?;
+            .run_metadata_rpc("stat", &canonical_path, self.sftp.metadata(&canonical_path))
+            .await?;
         self.file_info(canonical_path, metadata).await
     }
 
@@ -252,7 +260,10 @@ impl SftpSession {
             .unwrap_or_default();
         let file_type = file_type_from_attrs(&metadata);
         let symlink_target = if file_type == FileType::Symlink {
-            self.sftp.read_link(&canonical_path).await.ok()
+            tokio::time::timeout(self.request_timeout, self.sftp.read_link(&canonical_path))
+                .await
+                .ok()
+                .and_then(Result::ok)
         } else {
             None
         };
@@ -276,10 +287,8 @@ impl SftpSession {
     pub async fn read_file_bytes(&self, path: &str) -> Result<Vec<u8>, SftpError> {
         let canonical_path = self.resolve_path(path).await?;
         let metadata = self
-            .sftp
-            .metadata(&canonical_path)
-            .await
-            .map_err(|error| self.map_sftp_error(error, &canonical_path))?;
+            .run_metadata_rpc("stat", &canonical_path, self.sftp.metadata(&canonical_path))
+            .await?;
         if metadata.is_dir() {
             return Err(SftpError::DirectoryNotFound(canonical_path));
         }
@@ -299,10 +308,8 @@ impl SftpSession {
     ) -> Result<(String, u64, Zeroizing<Vec<u8>>), SftpError> {
         let canonical_path = self.resolve_path(path).await?;
         let metadata = self
-            .sftp
-            .metadata(&canonical_path)
-            .await
-            .map_err(|error| self.map_sftp_error(error, &canonical_path))?;
+            .run_metadata_rpc("stat", &canonical_path, self.sftp.metadata(&canonical_path))
+            .await?;
         if metadata.is_dir() {
             return Err(SftpError::DirectoryNotFound(canonical_path));
         }
@@ -383,10 +390,22 @@ impl SftpSession {
                 Ok(path) => path,
                 Err(_) => self.resolve_new_file_path(path).await?,
             };
-            let metadata = match self.sftp.metadata(&canonical_path).await {
-                Ok(metadata) => Some(metadata),
-                Err(SftpErrorInner::Status(status)) if status.status_code == russh_sftp::protocol::StatusCode::NoSuchFile => None,
-                Err(error) => return Err(self.map_sftp_error(error, &canonical_path)),
+            let metadata = match tokio::time::timeout(
+                self.request_timeout,
+                self.sftp.metadata(&canonical_path),
+            )
+            .await
+            {
+                Ok(Ok(metadata)) => Some(metadata),
+                Ok(Err(SftpErrorInner::Status(status)))
+                    if status.status_code == russh_sftp::protocol::StatusCode::NoSuchFile =>
+                {
+                    None
+                }
+                Ok(Err(SftpErrorInner::Timeout)) | Err(_) => {
+                    return Err(sftp_timeout_error("stat", &canonical_path));
+                }
+                Ok(Err(error)) => return Err(self.map_sftp_error(error, &canonical_path)),
             };
             let suffix = uuid::Uuid::new_v4().simple().to_string();
             let swap_path = format!("{canonical_path}.oxideterm-{suffix}.tmp");
@@ -402,24 +421,13 @@ impl SftpSession {
                     )));
                 }
             }
-            if let Some(metadata) = metadata.as_ref() {
-                let preserved = FileAttributes {
-                    uid: if config_replacement { metadata.uid } else { None },
-                    gid: if config_replacement { metadata.gid } else { None },
-                    permissions: metadata.permissions,
-                    ..FileAttributes::empty()
-                };
-                if let Err(error) = self.sftp.set_metadata(&swap_path, preserved).await {
-                    // Configuration replacement already promises metadata
-                    // preservation; ordinary saves also work on v3 servers
-                    // without SETSTAT, as they did before staging was fixed.
-                    if config_replacement || !matches!(&error, SftpErrorInner::Status(status) if status.status_code == russh_sftp::protocol::StatusCode::OpUnsupported) {
-                        let _ = self.sftp.remove_file(&swap_path).await;
-                        return Err(SftpError::WriteError(format!(
-                            "Failed to preserve metadata for {canonical_path}: {error}"
-                        )));
-                    }
-                }
+            if let Some(metadata) = metadata.as_ref()
+                && let Err(error) = self
+                    .preserve_staged_metadata(&swap_path, &canonical_path, metadata, config_replacement)
+                    .await
+            {
+                let _ = self.sftp.remove_file(&swap_path).await;
+                return Err(error);
             }
             if let Some(expected) = expected_version {
                 let current = self.file_content_version(&canonical_path).await;
@@ -499,28 +507,115 @@ impl SftpSession {
         }
         Ok(format!("sftp-sha256:{:x}", digest.finalize()))
     }
+
+    async fn preserve_staged_metadata(
+        &self,
+        swap_path: &str,
+        canonical_path: &str,
+        metadata: &FileAttributes,
+        config_replacement: bool,
+    ) -> Result<(), SftpError> {
+        use russh_sftp::protocol::StatusCode;
+
+        // Apply ownership before permissions because POSIX chown can clear
+        // setuid/setgid bits on the staged file.
+        if metadata.uid.zip(metadata.gid).is_some() {
+            let ownership = FileAttributes {
+                uid: metadata.uid,
+                gid: metadata.gid,
+                ..FileAttributes::empty()
+            };
+            match tokio::time::timeout(
+                self.request_timeout,
+                self.sftp.set_metadata(swap_path, ownership),
+            )
+            .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(SftpErrorInner::Timeout)) | Err(_) => {
+                    return Err(sftp_timeout_error("setstat", canonical_path));
+                }
+                Ok(Err(SftpErrorInner::Status(status)))
+                    if !config_replacement
+                        && matches!(
+                            status.status_code,
+                            StatusCode::OpUnsupported | StatusCode::PermissionDenied
+                        ) =>
+                {
+                    // Non-root users editing another owner's writable file or
+                    // servers without chown support degrade to permissions only.
+                    debug!(
+                        "Skipping uid/gid preservation for {canonical_path}: {}",
+                        status.status_code
+                    );
+                }
+                Ok(Err(error)) => {
+                    return Err(SftpError::WriteError(format!(
+                        "Failed to preserve metadata for {canonical_path}: {error}"
+                    )));
+                }
+            }
+        }
+
+        if metadata.permissions.is_some() {
+            let permissions = FileAttributes {
+                permissions: metadata.permissions,
+                ..FileAttributes::empty()
+            };
+            match tokio::time::timeout(
+                self.request_timeout,
+                self.sftp.set_metadata(swap_path, permissions),
+            )
+            .await
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(SftpErrorInner::Timeout)) | Err(_) => {
+                    return Err(sftp_timeout_error("setstat", canonical_path));
+                }
+                Ok(Err(SftpErrorInner::Status(status)))
+                    if !config_replacement && status.status_code == StatusCode::OpUnsupported => {}
+                Ok(Err(error)) => {
+                    return Err(SftpError::WriteError(format!(
+                        "Failed to preserve metadata for {canonical_path}: {error}"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 async fn open_russh_sftp_session(
     channel_factory: &SftpChannelFactory,
+    timeout: std::time::Duration,
 ) -> Result<RusshSftpSession, SftpError> {
-    let channel = channel_factory().await?;
-    channel
-        .request_subsystem(true, "sftp")
+    let channel = tokio::time::timeout(timeout, channel_factory())
         .await
+        .map_err(|_| sftp_timeout_error("channel open", "sftp"))??;
+    tokio::time::timeout(timeout, channel.request_subsystem(true, "sftp"))
+        .await
+        .map_err(|_| sftp_timeout_error("subsystem request", "sftp"))?
         .map_err(|error| {
             SftpError::SubsystemNotAvailable(format!("Failed to request SFTP subsystem: {error}"))
         })?;
     let (reader, writer) = channel.into_stream().into_split();
     let config = russh_sftp::client::Config {
+        request_timeout_secs: timeout.as_secs().max(1),
         // The live SFTP session owns this shared budget from queue admission
         // through acknowledgement, matching the existing upload in-flight cap.
         max_outbound_inflight_bytes: SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES,
         ..Default::default()
     };
-    RusshSftpSession::new_owned_with_config(reader, RusshOwnedSftpWriter(writer), config)
-        .await
-        .map_err(|error| SftpError::SubsystemNotAvailable(error.to_string()))
+    match tokio::time::timeout(
+        timeout,
+        RusshSftpSession::new_owned_with_config(reader, RusshOwnedSftpWriter(writer), config),
+    )
+    .await
+    {
+        Ok(Ok(session)) => Ok(session),
+        Ok(Err(SftpErrorInner::Timeout)) | Err(_) => Err(sftp_timeout_error("session init", "sftp")),
+        Ok(Err(error)) => Err(SftpError::SubsystemNotAvailable(error.to_string())),
+    }
 }
 
 struct RusshOwnedSftpWriter(russh::ChannelStreamWriter<russh::client::Msg>);

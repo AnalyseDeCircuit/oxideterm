@@ -149,6 +149,31 @@ jobs:
         with:
           ref: ${{ needs.validate-release-request.outputs.release_commit }}
 
+      - name: Exclude build paths from Windows Defender
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command Add-MpPreference -ErrorAction SilentlyContinue)) {
+            Write-Host 'Windows Defender PowerShell cmdlets are unavailable; skipping exclusions.'
+            exit 0
+          }
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+          $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
+          $paths = @(
+            $env:GITHUB_WORKSPACE,
+            $cargoHome,
+            $rustupHome,
+            $env:RUNNER_TEMP
+          ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -Unique
+          foreach ($path in $paths) {
+            try {
+              Add-MpPreference -ExclusionPath $path
+              Write-Host "Excluded from Windows Defender: $path"
+            } catch {
+              Write-Warning "Failed to exclude $path from Windows Defender: $_"
+            }
+          }
+
       - name: Install Python
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
@@ -325,6 +350,30 @@ jobs:
             echo "MACOS_NOTARY_KEY_ID=${MACOS_NOTARY_KEY_ID}"
             echo "MACOS_NOTARY_ISSUER_ID=${MACOS_NOTARY_ISSUER_ID}"
           } >> "${GITHUB_ENV}"
+
+      - name: Configure lld-link for Windows release builds
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $lld = Get-Command lld-link -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+          if (-not $lld) {
+            $candidates = @(
+              'C:\Program Files\LLVM\bin\lld-link.exe'
+            ) + (Get-ChildItem 'C:\Program Files\Microsoft Visual Studio\*\*\VC\Tools\Llvm\x64\bin\lld-link.exe' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
+            $lld = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $lld) {
+            Write-Warning 'lld-link was not found on the runner; falling back to default MSVC link.exe.'
+            exit 0
+          }
+          $lldDir = Split-Path -Parent $lld
+          $lldDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          @(
+            'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link',
+            'CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_LINKER=lld-link'
+          ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Using Windows linker: $lld"
+          & $lld --version
 
       - name: Package native app
         env:
