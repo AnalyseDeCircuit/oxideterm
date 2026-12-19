@@ -30,6 +30,7 @@ use oxideterm_gpui_ui::virtual_list::{
 
 pub(crate) const QUICK_COMMAND_LIST_INITIAL_ITEM_COUNT: usize = 0;
 pub(crate) const QUICK_COMMAND_LIST_ESTIMATED_HEIGHT: f32 = 56.0;
+pub(crate) const QUICK_COMMAND_LAUNCHER_ESTIMATED_HEIGHT: f32 = 34.0;
 pub(crate) const QUICK_COMMAND_LIST_OVERSCAN: usize = 6;
 
 pub const QUICK_COMMAND_TEXTAREA_LINE_HEIGHT: f32 = 22.0;
@@ -436,6 +437,8 @@ impl TerminalQuickCommandsState {
             false
         } else {
             self.open = true;
+            // Focus Search on open so typing and ArrowUp/ArrowDown/Enter work immediately.
+            self.store.focused_input = Some(QuickCommandInput::Search);
             true
         }
     }
@@ -776,6 +779,12 @@ impl TerminalQuickCommandsState {
             self.store.highlighted_command.as_deref(),
             direction,
         );
+        if let Some(index) = quick_command_highlighted_index(
+            &visible_commands,
+            self.store.highlighted_command.as_deref(),
+        ) {
+            self.list_state.scroll_to_reveal_item(index);
+        }
     }
 
     pub fn highlight_edge(&mut self, target: Option<&QuickCommandTargetContext>, end: bool) {
@@ -785,6 +794,12 @@ impl TerminalQuickCommandsState {
         } else {
             quick_command_highlight_at(&visible_commands, 0)
         };
+        if let Some(index) = quick_command_highlighted_index(
+            &visible_commands,
+            self.store.highlighted_command.as_deref(),
+        ) {
+            self.list_state.scroll_to_reveal_item(index);
+        }
     }
 
     pub fn highlighted_command(
@@ -1127,14 +1142,25 @@ impl TerminalQuickCommandsState {
             .iter()
             .map(quick_command_row_signature)
             .collect::<Vec<_>>();
-        let list_spec = TauriVirtualListSpec::new(
-            px(QUICK_COMMAND_LIST_ESTIMATED_HEIGHT),
-            QUICK_COMMAND_LIST_OVERSCAN,
-        );
+        // Separate list scope and row estimate between the compact launcher and
+        // the 3-line management modal so switching modes remeasures cleanly.
+        let (list_scope, estimated_height) = if self.manager_open {
+            (
+                "terminal-quick-commands-manager",
+                QUICK_COMMAND_LIST_ESTIMATED_HEIGHT,
+            )
+        } else {
+            (
+                "terminal-quick-commands-launcher",
+                QUICK_COMMAND_LAUNCHER_ESTIMATED_HEIGHT,
+            )
+        };
+        let list_spec =
+            TauriVirtualListSpec::new(px(estimated_height), QUICK_COMMAND_LIST_OVERSCAN);
         sync_tauri_variable_list_state_by_signatures(
             &self.list_state,
             &mut self.list_cache.borrow_mut(),
-            "terminal-quick-commands",
+            list_scope,
             &signatures,
             list_spec,
         );

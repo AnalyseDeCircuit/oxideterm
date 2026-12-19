@@ -34,6 +34,7 @@ pub(super) struct QuickField {
     placeholder: String,
     focused: bool,
     secret: bool,
+    height: f32,
     mono_font: Option<SharedString>,
 }
 
@@ -45,6 +46,7 @@ impl QuickField {
         focused: bool,
         placeholder: String,
         secret: bool,
+        height: f32,
         cx: &Context<QuickCommandsView>,
     ) -> Self {
         Self {
@@ -56,6 +58,7 @@ impl QuickField {
             placeholder,
             focused,
             secret,
+            height,
             mono_font: quick_command_input_uses_monospace(input).then(|| view.mono_font.clone()),
         }
     }
@@ -134,7 +137,7 @@ impl RenderOnce for QuickField {
             mounted.field.clone()
         });
         div()
-            .h(px(32.))
+            .h(px(self.height))
             .w_full()
             .when_some(self.mono_font, |e, font| e.font_family(font))
             .child(field)

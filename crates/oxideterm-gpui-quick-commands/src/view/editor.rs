@@ -744,7 +744,33 @@ impl QuickCommandsView {
         if input == QuickCommandInput::CommandText {
             return self.render_quick_command_multiline_input(input, focused_input, cx);
         }
-        self.render_quick_command_input(input, &value, focused_input, placeholder, false, cx)
+        self.render_quick_command_input_with_height(
+            input,
+            &value,
+            focused_input,
+            placeholder,
+            false,
+            32.0,
+            cx,
+        )
+    }
+
+    pub(super) fn render_quick_command_compact_search_input(
+        &self,
+        value: String,
+        focused_input: Option<QuickCommandInput>,
+        placeholder: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_quick_command_input_with_height(
+            QuickCommandInput::Search,
+            &value,
+            focused_input,
+            placeholder,
+            false,
+            26.0,
+            cx,
+        )
     }
 
     pub(super) fn render_quick_command_multiline_input(
@@ -795,22 +821,41 @@ impl QuickCommandsView {
         placeholder: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.render_quick_command_input(input, value, focused_input, placeholder, true, cx)
+        self.render_quick_command_input_with_height(
+            input,
+            value,
+            focused_input,
+            placeholder,
+            true,
+            32.0,
+            cx,
+        )
     }
 
-    pub(super) fn render_quick_command_input(
+    #[allow(clippy::too_many_arguments)]
+    fn render_quick_command_input_with_height(
         &self,
         input: QuickCommandInput,
         value: &str,
         focused_input: Option<QuickCommandInput>,
         placeholder: String,
         secret: bool,
+        height: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let focused = focused_input == Some(input);
         let Some(host) = &self.host_input else {
-            return field::QuickField::new(self, input, value, focused, placeholder, secret, cx)
-                .into_any_element();
+            return field::QuickField::new(
+                self,
+                input,
+                value,
+                focused,
+                placeholder,
+                secret,
+                height,
+                cx,
+            )
+            .into_any_element();
         };
         let ime = (host.ime)(input, cx);
         let viewport = self.state.read(cx).input_viewport(input);
@@ -830,7 +875,7 @@ impl QuickCommandsView {
             &viewport,
             ime.active_offset,
         )
-        .h(px(32.0))
+        .h(px(height))
         .when(quick_command_input_uses_monospace(input), |field| {
             field.font_family(self.mono_font.clone())
         })

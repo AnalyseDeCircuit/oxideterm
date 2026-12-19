@@ -11,15 +11,25 @@ impl QuickCommandsView {
             .flex_1()
             .h_full()
             .min_w(px(0.0))
+            .min_h(px(0.0))
             .overflow_hidden()
             .flex()
-            .flex_col()
-            .child(self.render_quick_command_toolbar(snapshot, cx));
+            .flex_col();
         if let Some(execution) = snapshot.pending_execution.as_ref() {
+            // Execution confirmation owns the full drawer height without the browse search bar.
             return body
+                .when(snapshot.managing, |body| {
+                    body.child(self.render_quick_command_toolbar(snapshot, cx))
+                })
                 .child(self.render_quick_command_execution(execution, snapshot, contexts, cx))
                 .into_any_element();
         }
+
+        let body = if snapshot.managing {
+            body.child(self.render_quick_command_toolbar(snapshot, cx))
+        } else {
+            body.child(self.render_quick_command_launcher_header(snapshot, cx))
+        };
 
         body.when_some(snapshot.category_editor.as_ref(), |body, _| {
             body.child(self.render_quick_command_category_editor(snapshot, cx))
@@ -28,7 +38,307 @@ impl QuickCommandsView {
             body.child(self.render_quick_command_editor(snapshot, cx))
         })
         .child(self.render_quick_command_rows(snapshot, cx))
+        .when(!snapshot.managing, |body| {
+            body.when_some(
+                self.render_launcher_context_strip(snapshot, cx),
+                |body, strip| body.child(strip),
+            )
+        })
         .into_any_element()
+    }
+
+    pub(super) fn render_quick_command_launcher_header(
+        &self,
+        snapshot: &QuickCommandsRenderSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let active_category = snapshot
+            .categories
+            .iter()
+            .find(|category| category.id == snapshot.active_category);
+        let active_name = active_category
+            .map(|category| category.name.as_str())
+            .unwrap_or("System");
+        let active_count = snapshot
+            .category_counts
+            .get(snapshot.active_category.as_str())
+            .copied()
+            .unwrap_or_default();
+        let trigger_label = format!("{active_name} ({active_count})");
+        let labels = snapshot
+            .categories
+            .iter()
+            .map(|category| {
+                let count = snapshot
+                    .category_counts
+                    .get(category.id.as_str())
+                    .copied()
+                    .unwrap_or_default();
+                format!("{} ({count})", category.name)
+            })
+            .collect::<Vec<_>>();
+        let trigger_width = oxideterm_gpui_ui::select::estimate_select_trigger_width(
+            &self.tokens,
+            116.0,
+            210.0,
+            labels.iter().map(String::as_str),
+        );
+        let anchor_slot = self.category_menu_anchor.clone();
+        let category_trigger = div()
+            .flex_none()
+            .child(
+                oxideterm_gpui_ui::select::select_trigger(
+                    &self.tokens,
+                    trigger_label,
+                    false,
+                    false,
+                )
+                .id("quick-commands-launcher-category")
+                .w(px(trigger_width))
+                .h(px(26.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.category_menu_open = !this.category_menu_open;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                ),
+            )
+            .on_children_prepainted(move |bounds, _, _| {
+                if let Some(first) = bounds.first().copied() {
+                    anchor_slot.set(Some(first));
+                }
+            });
+
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .border_b_1()
+            .border_color(rgba((theme.border << 8) | 0x80))
+            .px(px(10.0))
+            .py(px(4.0))
+            .child(category_trigger)
+            .child(div().flex_1().min_w(px(0.0)).child(
+                self.render_quick_command_compact_search_input(
+                    snapshot.query.clone(),
+                    snapshot.focused_input,
+                    self.i18n.t("terminal.quick_commands.search_placeholder"),
+                    cx,
+                ),
+            ))
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.0))
+                    .child(self.quick_command_tooltip_icon_button(
+                        LucideIcon::Settings,
+                        "quick-commands-launcher-manage",
+                        self.i18n.t("terminal.quick_commands.manage"),
+                        |this, _event, window, cx| {
+                            this.category_menu_open = false;
+                            this.dispatch(QuickCommandsRequest::OpenManager, Some(window), cx);
+                            cx.stop_propagation();
+                        },
+                        cx,
+                    ))
+                    .child(self.quick_command_pin_button(
+                        snapshot.pinned,
+                        |this, _event, _window, cx| {
+                            this.state
+                                .update(cx, |terminal, _cx| terminal.toggle_pinned());
+                            cx.stop_propagation();
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(self.quick_command_icon_button(
+                        LucideIcon::X,
+                        |this, _event, window, cx| {
+                            this.close_terminal_quick_commands_panel(cx);
+                            this.dispatch(QuickCommandsRequest::FocusPane, Some(window), cx);
+                            cx.stop_propagation();
+                            cx.notify();
+                        },
+                        cx,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    pub(crate) fn render_launcher_category_dropdown(
+        &self,
+        snapshot: &QuickCommandsRenderSnapshot,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use gpui::{AnchoredPositionMode, Corner, anchored, deferred, point};
+        use oxideterm_gpui_ui::{
+            modal::{TAURI_SELECT_LAYER_PRIORITY, popover_backdrop},
+            select::{
+                select_option_action, select_option_element, select_overlay_popup_with_max_height,
+            },
+        };
+
+        let Some(bounds) = self.category_menu_anchor.get() else {
+            return div().into_any_element();
+        };
+        let theme = self.tokens.ui;
+        let menu_width = f32::from(bounds.size.width).max(168.0);
+        let mut popup = select_overlay_popup_with_max_height(&self.tokens, menu_width, 220.0);
+        for category in &snapshot.categories {
+            let category_id = category.id.clone();
+            let selected = category.id == snapshot.active_category;
+            let count = snapshot
+                .category_counts
+                .get(category.id.as_str())
+                .copied()
+                .unwrap_or_default();
+            let icon_color = category
+                .icon_color
+                .as_deref()
+                .and_then(oxideterm_quick_commands::parse_icon_color)
+                .unwrap_or(if selected {
+                    theme.accent
+                } else {
+                    theme.text_muted
+                });
+            let row = div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(Self::render_lucide_icon(
+                            quick_command_lucide_icon(category.icon),
+                            13.0,
+                            rgb(icon_color),
+                        ))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .truncate()
+                                .child(category.name.clone()),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(theme.text_muted))
+                        .child(count.to_string()),
+                );
+            let option = select_option_action(
+                select_option_element(&self.tokens, row, selected),
+                false,
+                false,
+                cx.listener(move |this, _event, _window, cx| {
+                    this.category_menu_open = false;
+                    this.state.update(cx, |terminal, _cx| {
+                        terminal.select_category(&category_id);
+                        terminal.set_focused_input(QuickCommandInput::Search);
+                    });
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
+            popup = popup.child(option);
+        }
+
+        popover_backdrop()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _event, _window, cx| {
+                    this.category_menu_open = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _event, _window, cx| {
+                    this.category_menu_open = false;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .child(
+                deferred(
+                    anchored()
+                        .anchor(Corner::TopLeft)
+                        .position(bounds.bottom_left())
+                        .offset(point(px(0.0), px(4.0)))
+                        .position_mode(AnchoredPositionMode::Window)
+                        .snap_to_window_with_margin(px(8.0))
+                        .child(overlay_content_boundary(popup)),
+                )
+                .with_priority(TAURI_SELECT_LAYER_PRIORITY),
+            )
+            .into_any_element()
+    }
+
+    fn render_launcher_context_strip(
+        &self,
+        snapshot: &QuickCommandsRenderSnapshot,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let highlighted = snapshot
+            .highlighted_command
+            .as_deref()
+            .and_then(|id| {
+                snapshot
+                    .visible_commands
+                    .iter()
+                    .find(|command| command.id == id)
+            })
+            .or_else(|| snapshot.visible_commands.first())?;
+        let theme = self.tokens.ui;
+        let summary = match highlighted.description.as_deref().map(str::trim) {
+            Some(description) if !description.is_empty() => description.to_owned(),
+            _ => highlighted.command.clone(),
+        };
+        Some(
+            div()
+                .flex_none()
+                .h(px(24.0))
+                .px(px(12.0))
+                .border_t_1()
+                .border_color(rgba((theme.border << 8) | 0x66))
+                .bg(rgba((theme.bg_sunken << 8) | 0x70))
+                .flex()
+                .items_center()
+                .min_w_0()
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_color(rgb(theme.text_muted))
+                        .child(self.render_display_text_with_role(
+                            SelectableTextRole::NonSelectable,
+                            "quick-commands-launcher-context",
+                            highlighted.id.as_str(),
+                            summary,
+                            theme.text_muted,
+                            cx,
+                        )),
+                )
+                .into_any_element(),
+        )
     }
 
     pub(super) fn render_quick_command_toolbar(
@@ -373,16 +683,17 @@ impl QuickCommandsView {
         let theme = self.tokens.ui;
         if snapshot.visible_commands.is_empty() {
             return div()
-                .h(px(180.0))
+                .flex_1()
+                .min_h(px(96.0))
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(8.0))
+                .gap(px(6.0))
                 .text_color(rgb(theme.text_muted))
                 .child(Self::render_lucide_icon(
                     LucideIcon::Zap,
-                    20.0,
+                    18.0,
                     rgb(theme.text_muted),
                 ))
                 .child(self.render_display_text_with_role(
@@ -401,10 +712,12 @@ impl QuickCommandsView {
         }
 
         let state = snapshot.list_state.clone();
-        let spec = TauriVirtualListSpec::new(
-            px(QUICK_COMMAND_LIST_ESTIMATED_HEIGHT),
-            QUICK_COMMAND_LIST_OVERSCAN,
-        );
+        let estimated_height = if snapshot.managing {
+            QUICK_COMMAND_LIST_ESTIMATED_HEIGHT
+        } else {
+            QUICK_COMMAND_LAUNCHER_ESTIMATED_HEIGHT
+        };
+        let spec = TauriVirtualListSpec::new(px(estimated_height), QUICK_COMMAND_LIST_OVERSCAN);
         let workspace = cx.entity();
         let visible_commands = snapshot.visible_commands.clone();
         let pinned = snapshot.pinned;
@@ -448,6 +761,19 @@ impl QuickCommandsView {
         let Some(command) = visible_commands.get(index).cloned() else {
             return div().into_any_element();
         };
+        if !managing {
+            return div()
+                .px(px(6.0))
+                .when(index == 0, |item| item.pt(px(4.0)))
+                .pb(px(if index + 1 == total { 4.0 } else { 1.0 }))
+                .child(self.render_quick_command_launcher_row(
+                    command,
+                    pinned,
+                    highlighted_command,
+                    cx,
+                ))
+                .into_any_element();
+        }
         div()
             .px(px(8.0))
             .when(index == 0, |item| item.pt(px(8.0)))
@@ -457,6 +783,188 @@ impl QuickCommandsView {
                 pinned,
                 managing,
                 highlighted_command,
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    fn render_quick_command_launcher_row(
+        &self,
+        command: QuickCommand,
+        pinned: bool,
+        highlighted_command: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let risk = quick_command_risk_badge(&command.command);
+        let command_for_insert = command.command.clone();
+        let command_for_run = command.clone();
+        let command_id_for_hover = command.id.clone();
+        let highlighted = highlighted_command == Some(command.id.as_str());
+        let selection_group_id = selection_id("quick-command-launcher-row", command.id.as_str());
+        let name_color = if highlighted {
+            theme.text
+        } else {
+            theme.text_secondary
+        };
+        let command_color = if highlighted {
+            theme.accent
+        } else {
+            theme.text_muted
+        };
+        let command_alpha = if highlighted { 0.95 } else { 0.85 };
+        div()
+            .h(px(31.0))
+            .rounded(px(self.tokens.radii.sm))
+            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .bg(if highlighted {
+                rgba((theme.bg_hover << 8) | 0xb3)
+            } else {
+                rgba(0x00000000)
+            })
+            .hover(move |style| style.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+            .on_mouse_move(
+                cx.listener(move |this, _event: &gpui::MouseMoveEvent, _window, cx| {
+                    if this.state.update(cx, |terminal, _cx| {
+                        terminal.set_highlighted_command(command_id_for_hover.clone())
+                    }) {
+                        cx.notify();
+                    }
+                }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event, window, cx| {
+                            this.category_menu_open = false;
+                            this.insert_quick_command_into_command_bar(
+                                command_for_insert.clone(),
+                                pinned,
+                                window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .w(px(164.0))
+                            .flex_none()
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .font_weight(if highlighted {
+                                gpui::FontWeight::MEDIUM
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(rgb(name_color))
+                            .child(self.render_row_safe_selectable_display_text_in_group(
+                                selection_group_id,
+                                "quick-command-launcher-cell",
+                                ("name", command.id.as_str()),
+                                0,
+                                command.name.clone(),
+                                name_color,
+                                None,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .font_family(self.mono_font.clone())
+                            .text_color(rgba((command_color << 8) | (command_alpha * 255.0) as u32))
+                            .child(
+                                self.render_row_safe_selectable_display_text_in_group_with_alpha(
+                                    selection_group_id,
+                                    "quick-command-launcher-cell",
+                                    ("command", command.id.as_str()),
+                                    1,
+                                    command.command.clone(),
+                                    command_color,
+                                    command_alpha,
+                                    None,
+                                    cx,
+                                ),
+                            ),
+                    )
+                    .when(!command.send_enter, |row| {
+                        row.child(status_pill(
+                            &self.tokens,
+                            self.i18n.t("terminal.quick_commands.text_only_badge"),
+                            StatusPillOptions::new(StatusTone::Neutral).compact(),
+                        ))
+                    })
+                    .when_some(risk, |row, risk| {
+                        row.child(status_pill(
+                            &self.tokens,
+                            quick_command_risk_badge_label(&self.i18n, risk).to_uppercase(),
+                            StatusPillOptions::new(quick_command_risk_badge_tone(risk))
+                                .compact()
+                                .strong(),
+                        ))
+                    })
+                    .when_some(
+                        (!command.availability.host_patterns.is_empty()).then(|| {
+                            format!(
+                                "{}: {}",
+                                self.i18n.t(match command.availability.match_field {
+                                    QuickCommandMatchField::Host => {
+                                        "terminal.quick_commands.match_host"
+                                    }
+                                    QuickCommandMatchField::ConnectionName => {
+                                        "terminal.quick_commands.match_connection"
+                                    }
+                                    QuickCommandMatchField::All => {
+                                        "terminal.quick_commands.match_all"
+                                    }
+                                }),
+                                command.availability.host_patterns.join(", ")
+                            )
+                        }),
+                        |row, pattern| {
+                            row.child(
+                                status_pill(
+                                    &self.tokens,
+                                    pattern,
+                                    StatusPillOptions::new(StatusTone::Neutral).compact(),
+                                )
+                                .font_family(self.mono_font.clone()),
+                            )
+                        },
+                    ),
+            )
+            .child(self.quick_command_launcher_run_button(
+                if command.send_enter {
+                    LucideIcon::Play
+                } else {
+                    LucideIcon::Terminal
+                },
+                highlighted,
+                move |this, _event, window, cx| {
+                    this.category_menu_open = false;
+                    this.dispatch(
+                        QuickCommandsRequest::Run(command_for_run.clone()),
+                        Some(window),
+                        cx,
+                    );
+                    cx.stop_propagation();
+                },
                 cx,
             ))
             .into_any_element()

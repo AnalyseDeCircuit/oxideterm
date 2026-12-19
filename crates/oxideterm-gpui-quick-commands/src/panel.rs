@@ -9,8 +9,8 @@ use oxideterm_quick_commands::QuickCommandTargetContext;
 
 use crate::{bridge::QuickCommandsRequest, view::QuickCommandsView};
 
-const DEFAULT_HEIGHT: f32 = 260.0;
-const MIN_HEIGHT: f32 = 160.0;
+const DEFAULT_HEIGHT: f32 = 192.0;
+const MIN_HEIGHT: f32 = 136.0;
 const MIN_TERMINAL_HEIGHT: f32 = 180.0;
 const RESIZE_HOTZONE: f32 = 6.0;
 
@@ -70,7 +70,6 @@ fn panel_frame(
     tokens: &oxideterm_theme::ThemeTokens,
     has_background: bool,
     height: f32,
-    sidebar: AnyElement,
     body: AnyElement,
 ) -> gpui::Stateful<gpui::Div> {
     div()
@@ -81,6 +80,7 @@ fn panel_frame(
         .flex_none()
         .min_h_0()
         .flex()
+        .flex_col()
         .overflow_hidden()
         .border_t_1()
         .border_color(rgb(tokens.ui.border))
@@ -89,7 +89,6 @@ fn panel_frame(
         } else {
             rgb(tokens.ui.bg)
         })
-        .child(sidebar)
         .child(body)
 }
 
@@ -111,11 +110,12 @@ impl QuickCommandsView {
         let snapshot = open.then(|| self.quick_commands_render_snapshot(target, cx));
         let has_background = self.has_background;
         let content = snapshot.map(|snapshot| {
+            let category_menu = (self.category_menu_open && snapshot.pending_execution.is_none())
+                .then(|| self.render_launcher_category_dropdown(&snapshot, cx));
             let panel = panel_frame(
                 &tokens,
                 has_background,
                 height,
-                self.render_quick_command_category_sidebar(&snapshot, cx),
                 self.render_quick_command_body(&snapshot, execution_targets, cx),
             )
             .text_size(px(tokens.metrics.ui_text_sm))
@@ -123,6 +123,7 @@ impl QuickCommandsView {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_scroll(|_, _, cx| cx.stop_propagation())
+            .children(category_menu)
             .child(
                 div()
                     .id("quick-commands-resize")

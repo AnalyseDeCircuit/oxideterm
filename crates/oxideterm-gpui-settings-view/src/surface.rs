@@ -201,50 +201,79 @@ impl SettingsRouteOwner for SettingsSurfaceView {
 const TERMINAL_PAGE_SWITCHER: &str = "terminal-settings-page-switcher";
 
 fn page_switcher<T: SettingsRouteOwner, Page: Copy + Eq + 'static>(
-    navigation: &NavigationState,
     frame: &SettingsSurfaceFrame,
     id: &'static str,
     pages: &[Page],
     current: Page,
-    previous: Page,
     label: impl Fn(Page) -> &'static str,
     set_page: impl Fn(&mut T, Page, &mut Context<T>) -> bool + Copy + 'static,
     view: &WeakEntity<T>,
 ) -> AnyElement {
-    let active_index = pages.iter().position(|page| *page == current).unwrap_or(0);
-    let previous_index = pages
-        .iter()
-        .position(|page| *page == previous)
-        .unwrap_or(active_index);
     let tokens = frame.tokens;
+    let theme = tokens.ui;
+    let hover_alpha = if frame.has_background { 0x99 } else { 0xcc };
     let items = pages
         .iter()
         .copied()
-        .enumerate()
-        .map(|(index, page)| {
+        .map(|page| {
             let view = view.clone();
             let title = label(page);
-            oxideterm_gpui_ui::segmented_control_item(&tokens, frame.i18n.t(title), page == current)
+            let active = page == current;
+            // Settings sub-pages vary widely in label length; content-hugging
+            // ghost pills avoid the heavy full-width boxed segmented bar.
+            div()
+                .flex_none()
+                .px(px(tokens.spacing.three - 2.0))
+                .py(px(tokens.spacing.one + 1.0))
+                .rounded(px(tokens.radii.md))
+                .cursor_pointer()
+                .whitespace_nowrap()
+                .text_size(px(tokens.metrics.ui_text_sm))
+                .line_height(px(tokens.metrics.ui_text_sm + 4.0))
+                .font_weight(if active {
+                    gpui::FontWeight::MEDIUM
+                } else {
+                    gpui::FontWeight::NORMAL
+                })
+                .bg(if active {
+                    rgba((theme.accent << 8) | 0x24)
+                } else {
+                    rgba(0x00000000)
+                })
+                .text_color(if active {
+                    rgb(theme.accent)
+                } else {
+                    rgb(theme.text_muted)
+                })
+                .hover(move |pill| {
+                    if active {
+                        pill
+                    } else {
+                        pill.bg(rgba((theme.bg_hover << 8) | hover_alpha))
+                            .text_color(rgb(theme.text))
+                    }
+                })
                 .debug_selector(move || title.into())
                 .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                     let _ = view.update(cx, |view, cx| {
-                        if set_page(view, page, cx) {
-                            view.animate_route(id, &tokens, index, None, cx);
-                        }
+                        let _ = set_page(view, page, cx);
                     });
                 })
+                .child(frame.i18n.t(title))
                 .into_any_element()
         })
         .collect::<Vec<_>>();
-    oxideterm_gpui_ui::segmented_control(
-        &tokens,
-        id,
-        oxideterm_gpui_ui::SegmentedControlOptions::new(active_index, previous_index, pages.len())
-            .user_transition_active(navigation.motion.is_active_for(id, active_index))
-            .has_background_image(frame.has_background),
-        items,
-    )
-    .into_any_element()
+    div()
+        .id(id)
+        .w_full()
+        .min_w(px(0.0))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(tokens.spacing.one + 2.0))
+        .font_family(frame.ui_font.clone())
+        .children(items)
+        .into_any_element()
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -317,12 +346,10 @@ impl Render for SettingsSurfaceView {
                     let route = surface.settings.read(cx).route_snapshot();
                     if id == SettingsSectionId::ConnectionsPageSwitcher {
                         page_switcher(
-                            &surface.navigation,
                             frame,
                             "connections-settings-page-switcher",
                             ConnectionsSettingsPage::all(),
                             route.connections_page,
-                            route.previous_connections_page,
                             ConnectionsSettingsPage::label_key,
                             |view, page, cx| {
                                 view.settings.update(cx, |settings, cx| {
@@ -333,12 +360,10 @@ impl Render for SettingsSurfaceView {
                         )
                     } else if id == SettingsSectionId::TerminalPageSwitcher {
                         page_switcher(
-                            &surface.navigation,
                             frame,
                             TERMINAL_PAGE_SWITCHER,
                             TerminalSettingsPage::all(),
                             route.terminal_page,
-                            route.previous_terminal_page,
                             TerminalSettingsPage::label_key,
                             |view, page, cx| {
                                 view.settings
@@ -348,12 +373,10 @@ impl Render for SettingsSurfaceView {
                         )
                     } else {
                         page_switcher(
-                            &surface.navigation,
                             frame,
                             "ai-settings-page-switcher",
                             AiSettingsPage::all(),
                             route.ai_page,
-                            route.previous_ai_page,
                             AiSettingsPage::label_key,
                             |view, page, cx| {
                                 view.settings
@@ -393,6 +416,14 @@ fn settings_content(
     let content_max_width = tokens.metrics.settings_content_max_width;
     let count = state.item_count();
     let scrollbar = Scrollbar::for_list(&state).id("settings-content-scrollbar");
+    let has_page_switcher = matches!(
+        section_at(0),
+        Some(
+            SettingsSectionId::ConnectionsPageSwitcher
+                | SettingsSectionId::TerminalPageSwitcher
+                | SettingsSectionId::AiPageSwitcher
+        )
+    );
     let rows = tauri_virtual_list(
         state,
         SettingsSectionList::spec(tab),
@@ -402,7 +433,9 @@ fn settings_content(
                 .and_then(&section_at);
             let row = match section {
                 Some(id) => render_section(&frame, id, cx),
-                None if index == 0 => page_header(&frame, tab, &keybinding_note, cx),
+                None if index == 0 => {
+                    page_header(&frame, tab, !has_page_switcher, &keybinding_note, cx)
+                }
                 None => div().into_any_element(),
             };
             let padding = tokens.metrics.settings_content_padding;
@@ -413,6 +446,8 @@ fn settings_content(
                 .px(px(padding))
                 .pb(px(if index + 1 == count {
                     padding
+                } else if index == 0 && has_page_switcher {
+                    tokens.spacing.three
                 } else {
                     tokens.metrics.settings_page_gap
                 }))
@@ -477,6 +512,7 @@ fn settings_layout(
 fn page_header(
     frame: &SettingsSurfaceFrame,
     tab: SettingsTab,
+    show_divider: bool,
     keybinding_note: &dyn Fn(String, u32, &mut App) -> Option<AnyElement>,
     cx: &mut App,
 ) -> AnyElement {
@@ -533,12 +569,14 @@ fn page_header(
         .flex_col()
         .gap(px(tokens.spacing.three + tokens.spacing.one))
         .child(header)
-        .child(
-            div()
-                .h(px(1.0))
-                .w_full()
-                .bg(rgba((tokens.ui.border << 8) | 0x66)),
-        )
+        .when(show_divider, |container| {
+            container.child(
+                div()
+                    .h(px(1.0))
+                    .w_full()
+                    .bg(rgba((tokens.ui.border << 8) | 0x66)),
+            )
+        })
         .into_any_element()
 }
 

@@ -635,17 +635,17 @@ mod quick_command_tests {
         let snapshot = QuickCommandsSnapshot {
             version: QUICK_COMMANDS_SCHEMA_VERSION,
             categories: vec![QuickCommandCategory {
-                id: "files".to_string(),
-                name: "Files".to_string(),
-                icon: QuickCommandIcon::Folder,
+                id: "system".to_string(),
+                name: "System".to_string(),
+                icon: QuickCommandIcon::Server,
                 icon_color: None,
                 sort_order: 0,
             }],
             commands: vec![QuickCommand {
-                id: "qc-ls-la".to_string(),
-                name: "List Files".to_string(),
-                command: "exa -la".to_string(),
-                category: "files".to_string(),
+                id: "qc-free-h".to_string(),
+                name: "Memory Usage".to_string(),
+                command: "free -m".to_string(),
+                category: "system".to_string(),
                 description: None,
                 parameters: Vec::new(),
                 availability: oxideterm_quick_commands::QuickCommandAvailability::default(),
@@ -666,13 +666,13 @@ mod quick_command_tests {
             state
                 .commands
                 .iter()
-                .any(|command| command.command == "ls -la")
+                .any(|command| command.command == "free -h")
         );
         assert!(
             state
                 .commands
                 .iter()
-                .any(|command| command.command == "exa -la")
+                .any(|command| command.command == "free -m")
         );
         let _ = fs::remove_dir_all(settings_path.parent().unwrap());
     }

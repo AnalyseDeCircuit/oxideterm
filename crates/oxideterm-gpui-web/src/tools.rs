@@ -10,6 +10,7 @@ use oxideterm_gpui_settings_view::{
 };
 use oxideterm_i18n::I18n;
 use oxideterm_quick_commands::{
+    QuickCommand, QuickCommandAvailability, QuickCommandConfirmationPolicy,
     QuickCommandTargetContext, QuickCommandTargetProtocol, prepare_quick_command,
 };
 use oxideterm_theme::ThemeTokens;
@@ -198,10 +199,9 @@ impl Tools {
         });
         let mut quick = TerminalQuickCommandsState::load(Path::new("browser/settings"));
         if demo {
-            quick
-                .store
-                .commands
-                .retain(|c| matches!(c.command.as_str(), "pwd" | "ls -la" | "whoami"));
+            // Browser demo shell only emulates a small set of local builtins; keep
+            // demo quick commands self-contained instead of coupling to desktop defaults.
+            quick.store.commands = demo_quick_commands();
         }
         let read = owner.clone();
         let dispatch = owner.clone();
@@ -655,4 +655,49 @@ impl Workspace {
         }
         false
     }
+}
+
+fn demo_quick_commands() -> Vec<QuickCommand> {
+    [
+        (
+            "qc-demo-pwd",
+            "Print Working Directory",
+            "pwd",
+            "files",
+            "Show the current directory.",
+        ),
+        (
+            "qc-demo-ls-la",
+            "List Files",
+            "ls -la",
+            "files",
+            "List files with details.",
+        ),
+        (
+            "qc-demo-whoami",
+            "Current User",
+            "whoami",
+            "system",
+            "Show the current user.",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(
+        |(index, (id, name, command, category, description))| QuickCommand {
+            id: id.to_string(),
+            name: name.to_string(),
+            command: command.to_string(),
+            category: category.to_string(),
+            description: Some(description.to_string()),
+            parameters: Vec::new(),
+            availability: QuickCommandAvailability::default(),
+            confirmation: QuickCommandConfirmationPolicy::Inherit,
+            send_enter: true,
+            sort_order: index as i64,
+            created_at: 0,
+            updated_at: 0,
+        },
+    )
+    .collect()
 }

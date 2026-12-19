@@ -3,6 +3,7 @@ use std::{
     fs,
     hash::{Hash, Hasher},
     path::PathBuf,
+    rc::Rc,
 };
 
 use gpui::{
@@ -246,6 +247,8 @@ pub struct QuickCommandsView {
     host_input: Option<HostInput>,
     frame: QuickCommandsFrame,
     manager: bool,
+    pub(crate) category_menu_open: bool,
+    pub(crate) category_menu_anchor: Rc<std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
 }
 
 impl std::ops::Deref for QuickCommandsView {
@@ -268,6 +271,10 @@ impl gpui::Render for QuickCommandsView {
         if self.manager {
             self.render_quick_commands_manager_modal(target.as_ref(), cx)
         } else {
+            let state = self.state.read(cx);
+            if !state.is_open() || state.pending_execution.is_some() {
+                self.category_menu_open = false;
+            }
             self.render_terminal_quick_commands_panel(target.as_ref(), &execution_targets, cx)
         }
     }
@@ -329,6 +336,8 @@ impl QuickCommandsViews {
                 host_input: input.clone(),
                 frame: frame.clone(),
                 manager,
+                category_menu_open: false,
+                category_menu_anchor: Rc::new(std::cell::Cell::new(None)),
             })
         };
         Self {
@@ -377,7 +386,8 @@ impl QuickCommandsView {
         }
     }
 
-    fn close_terminal_quick_commands_panel(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn close_terminal_quick_commands_panel(&mut self, cx: &mut Context<Self>) {
+        self.category_menu_open = false;
         if self.state.update(cx, |state, _| state.close()) {
             self.dispatch(QuickCommandsRequest::ClearIme, None, cx);
             self.dispatch(QuickCommandsRequest::WindowLayoutChanged, None, cx);

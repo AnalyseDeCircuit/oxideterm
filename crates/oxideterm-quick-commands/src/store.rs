@@ -944,55 +944,81 @@ pub fn default_quick_command_categories() -> Vec<QuickCommandCategory> {
 }
 
 pub fn default_quick_commands() -> Vec<QuickCommand> {
+    // Keep index 0 parameter-free and keep all built-in defaults read-only or
+    // non-destructive so they run safely out of the box without risk prompts.
     let mut commands = vec![
-        quick_command(
-            "qc-pwd",
-            "Print Working Directory",
-            "pwd",
-            "files",
-            "Show the current directory.",
-        ),
-        quick_command(
-            "qc-ls-la",
-            "List Files",
-            "ls -la",
-            "files",
-            "List files with details.",
-        ),
+        // System (9)
         quick_command(
             "qc-df-h",
             "Disk Usage",
-            "df -h",
+            "df -hT --exclude-type=tmpfs",
             "system",
-            "Show mounted filesystem usage.",
+            "Show mounted filesystem usage and filesystem types.",
+        ),
+        quick_command(
+            "qc-df-ih",
+            "Inode Usage",
+            "df -ih",
+            "system",
+            "Check inode usage across mounted filesystems.",
         ),
         quick_command(
             "qc-free-h",
             "Memory Usage",
             "free -h",
             "system",
-            "Show memory usage.",
+            "Show memory and swap usage.",
         ),
         quick_command(
             "qc-uptime",
-            "Uptime",
-            "uptime",
+            "Uptime & Kernel",
+            "uptime && uname -a",
             "system",
-            "Show uptime and load average.",
+            "Show uptime, load average, and kernel version.",
         ),
         quick_command(
-            "qc-whoami",
-            "Current User",
-            "whoami",
+            "qc-top-cpu",
+            "Top CPU Processes",
+            "ps aux --sort=-%cpu | head -n 15",
             "system",
-            "Show the current user.",
+            "Show the top 15 processes by CPU usage.",
         ),
+        quick_command(
+            "qc-top-mem",
+            "Top Memory Processes",
+            "ps aux --sort=-%mem | head -n 15",
+            "system",
+            "Show the top 15 processes by memory usage.",
+        ),
+        quick_command(
+            "qc-failed-services",
+            "Failed Services",
+            "systemctl --failed --no-pager",
+            "system",
+            "List systemd units currently in a failed state.",
+        ),
+        quick_command(
+            "qc-journal-errors",
+            "Recent Journal Errors",
+            "journalctl -p err -n 50 --no-pager",
+            "system",
+            "Show the latest 50 system journal error entries.",
+        ),
+        quick_command_with_params(
+            "qc-journal-follow",
+            "Follow Service Logs",
+            "journalctl -u {{param.service | sh}} -n 100 -f",
+            "system",
+            "Tail the last 100 log lines of a systemd service.",
+            vec![required_text_param("service", "Service")],
+        ),
+        // Network (7)
         quick_command(
             "qc-ip-addr",
             "IP Addresses",
-            "ip addr",
+            "ip -br addr",
             "network",
-            "Show network interface addresses.",
+            "Show concise network interface addresses.",
         ),
         quick_command(
             "qc-ifconfig",
@@ -1002,25 +1028,134 @@ pub fn default_quick_commands() -> Vec<QuickCommand> {
             "Show network interfaces on systems without iproute2.",
         ),
         quick_command(
-            "qc-docker-ps",
-            "Docker Containers",
-            "docker ps",
-            "docker",
-            "List running containers.",
+            "qc-ss-ports",
+            "Listening Ports",
+            "ss -tulpn",
+            "network",
+            "List listening TCP and UDP sockets with owning processes.",
+        ),
+        quick_command(
+            "qc-tcp-states",
+            "TCP Connection States",
+            "ss -tan | awk 'NR>1 {print $1}' | sort | uniq -c | sort -rn",
+            "network",
+            "Summarize active TCP connections by state.",
+        ),
+        quick_command_with_params(
+            "qc-check-port",
+            "Check Port Listener",
+            "ss -tulpn | grep -F -- {{param.port | sh}}",
+            "network",
+            "Find which process is listening on a specific port.",
+            vec![required_text_param("port", "Port")],
+        ),
+        quick_command(
+            "qc-public-ip",
+            "Public IP",
+            "curl -sS ifconfig.me && echo",
+            "network",
+            "Query the host's outbound public IP address.",
+        ),
+        quick_command_with_params(
+            "qc-http-headers",
+            "HTTP Response Headers",
+            "curl -sSI {{param.url | sh}}",
+            "network",
+            "Fetch HTTP response headers for a URL.",
+            vec![required_text_param("url", "URL")],
+        ),
+        // Files (6)
+        quick_command(
+            "qc-largest-entries",
+            "Largest Directory Entries",
+            "du -sh * 2>/dev/null | sort -hr | head -n 20",
+            "files",
+            "Show the 20 largest files and directories in the current folder.",
+        ),
+        quick_command(
+            "qc-large-files",
+            "Files Over 100MB",
+            "find . -xdev -type f -size +100M -exec ls -lh {} + 2>/dev/null | sort -k5 -hr | head -n 20",
+            "files",
+            "Find files larger than 100MB on the current filesystem.",
+        ),
+        quick_command(
+            "qc-recent-files",
+            "Modified in Last 24h",
+            "find . -maxdepth 3 -mtime -1 -type f 2>/dev/null | head -n 30",
+            "files",
+            "List files modified within the last 24 hours up to 3 levels deep.",
+        ),
+        quick_command_with_params(
+            "qc-grep-text",
+            "Search Text in Files",
+            "grep -rn --color=auto -- {{param.pattern | sh}} .",
+            "files",
+            "Recursively search for a pattern under the current directory.",
+            vec![required_text_param("pattern", "Pattern")],
         ),
         quick_command(
             "qc-git-status",
-            "Git Status",
-            "git status",
+            "Git Status & Log",
+            "git status -sb && git log --oneline -n 8",
             "files",
-            "Show repository status.",
+            "Show short git status and recent commits.",
+        ),
+        quick_command_with_params(
+            "qc-tar-gz",
+            "Archive to tar.gz",
+            "tar -czvf {{param.archive | sh}}.tar.gz {{param.target | sh}}",
+            "files",
+            "Compress a file or directory into a .tar.gz archive.",
+            vec![
+                required_text_param("archive", "Archive Name"),
+                required_text_param("target", "Target Path"),
+            ],
+        ),
+        // Docker (6)
+        quick_command(
+            "qc-docker-ps",
+            "Running Containers",
+            "docker ps --format \"table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}\"",
+            "docker",
+            "List running containers in a compact table.",
         ),
         quick_command(
-            "qc-journal-errors",
-            "Recent Journal Errors",
-            "journalctl -xe --no-pager",
-            "system",
-            "Show recent system journal errors.",
+            "qc-docker-ps-all",
+            "All Containers",
+            "docker ps -a --format \"table {{.Names}}\\t{{.Status}}\\t{{.Image}}\"",
+            "docker",
+            "List all containers including stopped ones.",
+        ),
+        quick_command(
+            "qc-docker-stats",
+            "Container Resource Usage",
+            "docker stats --no-stream",
+            "docker",
+            "Show a one-shot snapshot of container CPU and memory usage.",
+        ),
+        quick_command(
+            "qc-docker-df",
+            "Docker Disk Usage",
+            "docker system df",
+            "docker",
+            "Show space used by images, containers, volumes, and build cache.",
+        ),
+        quick_command_with_params(
+            "qc-docker-logs",
+            "Follow Container Logs",
+            "docker logs --tail 100 -f {{param.container | sh}}",
+            "docker",
+            "Tail the last 100 log lines of a Docker container.",
+            vec![required_text_param("container", "Container")],
+        ),
+        quick_command_with_params(
+            "qc-docker-exec",
+            "Shell Into Container",
+            "docker exec -it {{param.container | sh}} sh",
+            "docker",
+            "Open an interactive shell inside a running container.",
+            vec![required_text_param("container", "Container")],
         ),
     ];
     for (index, command) in commands.iter_mut().enumerate() {
@@ -1051,19 +1186,41 @@ fn quick_command(
     category: &str,
     description: &str,
 ) -> QuickCommand {
+    quick_command_with_params(id, name, command, category, description, Vec::new())
+}
+
+fn quick_command_with_params(
+    id: &str,
+    name: &str,
+    command: &str,
+    category: &str,
+    description: &str,
+    parameters: Vec<QuickCommandParameter>,
+) -> QuickCommand {
     QuickCommand {
         id: id.to_string(),
         name: name.to_string(),
         command: command.to_string(),
         category: category.to_string(),
         description: Some(description.to_string()),
-        parameters: Vec::new(),
+        parameters,
         availability: QuickCommandAvailability::default(),
         confirmation: QuickCommandConfirmationPolicy::Inherit,
         send_enter: true,
         sort_order: 0,
         created_at: 0,
         updated_at: 0,
+    }
+}
+
+fn required_text_param(name: &str, label: &str) -> QuickCommandParameter {
+    QuickCommandParameter {
+        name: name.to_string(),
+        label: label.to_string(),
+        kind: QuickCommandParameterKind::Text,
+        default_value: None,
+        choices: Vec::new(),
+        required: true,
     }
 }
 
@@ -1429,6 +1586,87 @@ mod tests {
 
         let _ = fs::remove_dir_all(source_settings_path.parent().unwrap());
         let _ = fs::remove_dir_all(target_settings_path.parent().unwrap());
+    }
+
+    #[test]
+    fn default_quick_commands_have_unique_ids_valid_categories_and_valid_templates() {
+        use std::collections::BTreeMap;
+        use zeroize::Zeroizing;
+
+        use crate::{
+            QuickCommandContextValues, QuickCommandTargetContext, QuickCommandTargetProtocol,
+            prepare_quick_command,
+        };
+
+        let categories = default_quick_command_categories();
+        let category_ids = categories
+            .iter()
+            .map(|category| category.id.as_str())
+            .collect::<HashSet<_>>();
+        let commands = default_quick_commands();
+
+        assert!(!commands.is_empty());
+        assert!(
+            commands[0].parameters.is_empty(),
+            "first default command must stay parameter-free"
+        );
+
+        let target = [QuickCommandTargetContext {
+            target_id: "pane-1".to_string(),
+            label: "demo".to_string(),
+            protocol: Some(QuickCommandTargetProtocol::Ssh),
+            values: QuickCommandContextValues::default(),
+        }];
+        let mut seen_ids = HashSet::new();
+
+        for command in &commands {
+            assert!(
+                seen_ids.insert(command.id.as_str()),
+                "duplicate default quick command id: {}",
+                command.id
+            );
+            assert!(
+                category_ids.contains(command.category.as_str()),
+                "unknown category {} on {}",
+                command.category,
+                command.id
+            );
+            validate_quick_command_template(&command.command, &command.parameters)
+                .unwrap_or_else(|errors| panic!("invalid template for {}: {errors:?}", command.id));
+
+            let values = command
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter.name.clone(),
+                        Zeroizing::new("my value; id".to_string()),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            let prepared = prepare_quick_command(command, &target, &values)
+                .unwrap_or_else(|errors| panic!("prepare failed for {}: {errors:?}", command.id));
+            let rendered = prepared.targets[0].command.as_str();
+
+            assert_eq!(
+                prepared.targets[0].risk, None,
+                "built-in default {} should stay non-destructive",
+                command.id
+            );
+            if !command.parameters.is_empty() {
+                assert!(
+                    rendered.contains("'my value; id'"),
+                    "parameterized default {} must shell-quote arguments: {rendered}",
+                    command.id
+                );
+            }
+            if command.id == "qc-docker-ps" {
+                assert_eq!(
+                    rendered,
+                    "docker ps --format \"table {{.Names}}\\t{{.Image}}\\t{{.Status}}\\t{{.Ports}}\""
+                );
+            }
+        }
     }
 
     fn assert_no_temporary_files(directory: &Path) {

@@ -128,6 +128,31 @@ impl QuickCommandsView {
         )
     }
 
+    pub(super) fn quick_command_launcher_run_button(
+        &self,
+        icon: LucideIcon,
+        highlighted: bool,
+        listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let theme = self.tokens.ui;
+        self.workspace_icon_action_button(
+            icon,
+            13.0,
+            if highlighted {
+                rgb(theme.accent)
+            } else {
+                rgba((theme.text_muted << 8) | 0x80)
+            },
+            IconButtonOptions {
+                hover_background: Some(rgb(theme.bg_hover)),
+                ..IconButtonOptions::opaque_toolbar(22.0, ButtonRadius::Sm)
+            },
+            listener,
+            cx,
+        )
+    }
+
     pub(super) fn quick_command_text_button(
         &self,
         label: String,

@@ -33,7 +33,7 @@ fn quick_command_exact_id_takes_precedence_over_an_earlier_name() {
     let run = successful(isolated_cli());
     let created = run(&["create", "--name", "DemoDate", "--command", "date", "--yes"]);
     let id = created["changes"][0]["target"].as_str().unwrap();
-    run(&["edit", "qc-pwd", "--name", id, "--yes"]);
+    run(&["edit", "qc-df-h", "--name", id, "--yes"]);
 
     assert_eq!(run(&["show", id])["command"]["id"], id);
     let edit = run(&["edit", id, "--name", "Renamed", "--dry-run"]);
@@ -42,7 +42,7 @@ fn quick_command_exact_id_takes_precedence_over_an_earlier_name() {
     assert_eq!(delete["changes"][0]["target"], id);
     assert_eq!(
         run(&["show", &id.to_ascii_uppercase()])["command"]["id"],
-        "qc-pwd"
+        "qc-df-h"
     );
 }
 

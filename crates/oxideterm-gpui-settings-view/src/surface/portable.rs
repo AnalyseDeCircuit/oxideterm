@@ -1015,12 +1015,10 @@ impl Render for PortableSettingsSurface {
                         return div().into_any_element();
                     }
                     page_switcher(
-                        &state.navigation,
                         frame,
                         "settings-connections-page-switcher",
                         &visible,
                         route.connections_page,
-                        route.previous_connections_page,
                         ConnectionsSettingsPage::label_key,
                         |s: &mut PageState, page, cx| {
                             s.fields.blur();
@@ -1035,7 +1033,6 @@ impl Render for PortableSettingsSurface {
                     let state = owner.read(cx);
                     let route = state.route.route_snapshot();
                     page_switcher(
-                        &state.navigation,
                         frame,
                         TERMINAL_PAGE_SWITCHER,
                         &TerminalSettingsPage::all()
@@ -1055,7 +1052,6 @@ impl Render for PortableSettingsSurface {
                             })
                             .collect::<Vec<_>>(),
                         route.terminal_page,
-                        route.previous_terminal_page,
                         TerminalSettingsPage::label_key,
                         |s: &mut PageState, page, cx| {
                             s.fields.blur();
@@ -1070,7 +1066,6 @@ impl Render for PortableSettingsSurface {
                     let state = owner.read(cx);
                     let route = state.route.route_snapshot();
                     page_switcher(
-                        &state.navigation,
                         frame,
                         "settings-ai-page-switcher",
                         &AiSettingsPage::all()
@@ -1090,7 +1085,6 @@ impl Render for PortableSettingsSurface {
                             })
                             .collect::<Vec<_>>(),
                         route.ai_page,
-                        route.previous_ai_page,
                         AiSettingsPage::label_key,
                         |s: &mut PageState, page, cx| {
                             s.fields.blur();
