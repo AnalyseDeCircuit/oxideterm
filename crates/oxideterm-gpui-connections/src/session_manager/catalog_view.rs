@@ -50,6 +50,7 @@ pub use desktop::CatalogEnvironment;
 pub type CatalogEnvironment = CatalogFrame<CatalogRow, TunnelDisplayStatus>;
 
 mod group_dialogs;
+pub mod header;
 mod rows;
 mod surface;
 
@@ -104,7 +105,6 @@ pub(super) enum CatalogRequest {
     FocusSessionInput(SessionManagerInput, MouseDownEvent),
     DragInputSelection(MouseMoveEvent),
     ClearComposition,
-    #[cfg(not(target_family = "wasm"))]
     ToggleCatalogSidebarSearch,
     QueueTooltip {
         id: String,
@@ -164,18 +164,21 @@ pub enum CatalogAction {
 #[derive(Clone, Copy)]
 pub(crate) enum CatalogMount {
     Main,
-    #[cfg(not(target_family = "wasm"))]
     Rows,
     Dialogs,
-    #[cfg(not(target_family = "wasm"))]
     SidebarSearch,
-    #[cfg(not(target_family = "wasm"))]
     SidebarSearchButton,
+}
+
+pub(super) struct FileAction {
+    pub allowed: Box<dyn Fn(&str, &App) -> bool>,
+    pub open: Box<dyn Fn(String, &mut App)>,
 }
 
 pub(crate) struct CatalogView {
     pub(super) host_tools: bool,
-    mount: CatalogMount,
+    pub(super) mount: CatalogMount,
+    pub(super) open_files: Option<Box<FileAction>>,
     session_manager: Entity<SessionManagerState>,
     _observation: Subscription,
     tokens: ThemeTokens,
@@ -203,6 +206,7 @@ impl CatalogView {
         let observation = cx.observe(&manager, |_, _, cx| cx.notify());
         Self {
             host_tools: true,
+            open_files: None,
             mount,
             session_manager: manager,
             _observation: observation,
@@ -217,6 +221,20 @@ impl CatalogView {
             group_scroll: ScrollHandle::new(),
             ime,
         }
+    }
+
+    pub(super) fn sibling(&self, kind: CatalogMount, cx: &mut Context<Self>) -> Self {
+        let mut view = Self::mount(
+            kind,
+            self.session_manager.clone(),
+            self.theme.clone(),
+            self.query.clone(),
+            self.ime.clone(),
+            self.dispatch.clone(),
+            cx,
+        );
+        view.host_tools = self.host_tools;
+        view
     }
 
     fn action(&self, action: CatalogAction, window: Option<&mut Window>, cx: &mut App) {
@@ -311,7 +329,6 @@ impl CatalogView {
         );
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn render_sidebar_empty_state(
         &self,
         icon: LucideIcon,
@@ -384,7 +401,6 @@ impl CatalogView {
         (28.0_f32).max((self.tokens.metrics.ui_text_xs + 16.0).round())
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn render_session_tree_child_with_rails(
         &self,
         depth: usize,
@@ -652,7 +668,6 @@ impl CatalogView {
                 .items_center()
                 .when(search, |input| {
                     input.border_b_1().bg(match self.mount {
-                        #[cfg(not(target_family = "wasm"))]
                         CatalogMount::SidebarSearch => self.environment.sidebar_background,
                         _ => rgba(0),
                     })
@@ -809,7 +824,6 @@ impl CatalogView {
 }
 
 impl CatalogView {
-    #[cfg(not(target_family = "wasm"))]
     fn render_sidebar_search_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let open = self.session_manager.read(cx).sidebar_search_open;
         let theme = self.tokens.ui;
@@ -844,7 +858,6 @@ impl Render for CatalogView {
         };
         self.tokens = theme.tokens;
         self.i18n = theme.i18n;
-        #[cfg(not(target_family = "wasm"))]
         if matches!(self.mount, CatalogMount::SidebarSearchButton) {
             return self.render_sidebar_search_button(cx);
         }
@@ -857,7 +870,6 @@ impl Render for CatalogView {
         }
         let include_items = match self.mount {
             CatalogMount::Main => true,
-            #[cfg(not(target_family = "wasm"))]
             CatalogMount::Rows => true,
             _ => false,
         };
@@ -867,7 +879,6 @@ impl Render for CatalogView {
         self.environment = environment;
         match self.mount {
             CatalogMount::Main => self.render_session_manager_surface(window, cx),
-            #[cfg(not(target_family = "wasm"))]
             CatalogMount::Rows => self.render_session_manager_sidebar_surface(window, cx),
             CatalogMount::Dialogs => div()
                 .absolute()
@@ -875,9 +886,7 @@ impl Render for CatalogView {
                 .children(groups.then(|| self.render_group_manager_dialog(window, cx)))
                 .children(delete.then(|| self.render_session_manager_delete_confirm(cx)))
                 .into_any_element(),
-            #[cfg(not(target_family = "wasm"))]
             CatalogMount::SidebarSearchButton => unreachable!(),
-            #[cfg(not(target_family = "wasm"))]
             CatalogMount::SidebarSearch => self.render_session_text_input(
                 SessionManagerInput::Search,
                 &self.session_manager.read(cx).search_query,

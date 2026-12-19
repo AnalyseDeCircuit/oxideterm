@@ -19,6 +19,8 @@ use std::{
 };
 
 mod input;
+mod sidebar;
+pub use sidebar::CatalogLayout;
 
 #[derive(Clone, Default)]
 pub struct PortableCatalogData {
@@ -167,7 +169,21 @@ impl PortableCatalogView {
                 .iter()
                 .filter(|row| row.in_group(manager.selected_group.as_deref()))
                 .cloned();
-            catalog::filtered_catalog(items, manager)
+            let mut rows = catalog::filtered_catalog(items, manager);
+            if self.layout.is_some() {
+                for row in &mut rows {
+                    row.active = self.connected.contains(row.id());
+                    if row.protocol_badge.is_none() {
+                        row.protocol_badge = match &row.target {
+                            SessionManagerOpenTarget::Connection(_) => Some("SSH".into()),
+                            SessionManagerOpenTarget::StandaloneSftp(_) => Some("SFTP".into()),
+                            SessionManagerOpenTarget::Ble(_) => Some("BLE".into()),
+                            _ => None,
+                        };
+                    }
+                }
+            }
+            rows
         } else {
             Vec::new()
         };
@@ -178,8 +194,23 @@ impl PortableCatalogView {
             connectable_groups: self.data.connectable_groups.clone(),
             stored_groups: self.data.stored_groups.clone(),
             tunnel_status: self.data.tunnel_status.clone(),
-            ui_font: self.environment.tokens.metrics.font_family.into(),
-            chrome_divider: gpui::rgb(self.environment.tokens.ui.border),
+            ui_font: self
+                .layout
+                .as_ref()
+                .map(|l| l.font.clone())
+                .unwrap_or_else(|| self.environment.tokens.metrics.font_family.into()),
+            chrome_divider: self.layout.as_ref().map_or_else(
+                || gpui::rgb(self.environment.tokens.ui.border),
+                |l| l.divider,
+            ),
+            sidebar_background: self.layout.as_ref().map_or_else(
+                || gpui::rgb(self.environment.tokens.ui.shell_bg()),
+                |l| l.background,
+            ),
+            sidebar_sort_anchor: self.sidebar_sort_anchor,
+            show_protocol_badges: self.layout.as_ref().is_none_or(|l| l.show_badges),
+            horizontal_chrome_width: self.layout.as_ref().map_or(0., |l| l.chrome_width),
+            has_background: self.layout.as_ref().is_some_and(|l| l.wallpaper),
             ..Default::default()
         }
     }
@@ -187,6 +218,8 @@ impl PortableCatalogView {
 
 #[derive(Clone, Debug)]
 pub enum PortableCatalogEvent {
+    OpenInTab,
+    OpenFiles(String),
     Connect {
         target: SessionManagerOpenTarget,
         open_sftp: bool,
@@ -227,6 +260,11 @@ pub enum PortableCatalogEvent {
 /// Mount with `cx.new` and subscribe to [`PortableCatalogEvent`] on the returned entity.
 /// Replacing a snapshot keeps this mount's search, sort, and surviving selections.
 pub struct PortableCatalogView {
+    // Runtime presence is not part of the persisted catalog or its last-used ordering.
+    connected: HashSet<String>,
+    layout: Option<CatalogLayout>,
+    sidebar_sort_anchor: Option<oxideterm_gpui_ui::select::OverlayAnchor>,
+    sidebar: Option<sidebar::SidebarViews>,
     manager: Entity<SessionManagerState>,
     body: Entity<CatalogView>,
     dialogs: Entity<CatalogView>,
@@ -307,6 +345,10 @@ impl PortableCatalogView {
         })
         .detach();
         Self {
+            connected: HashSet::new(),
+            layout: None,
+            sidebar_sort_anchor: None,
+            sidebar: None,
             manager,
             body,
             dialogs,
@@ -318,6 +360,34 @@ impl PortableCatalogView {
             tooltip: None,
         }
     }
+    pub fn with_file_action(
+        self,
+        allowed: impl Fn(&str, &App) -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let owner = cx.weak_entity();
+        self.body.update(cx, |body, _| {
+            body.open_files = Some(Box::new(super::catalog_view::FileAction {
+                allowed: Box::new(allowed),
+                open: Box::new(move |id, cx| {
+                    let _ = owner.update(cx, |_, cx| cx.emit(PortableCatalogEvent::OpenFiles(id)));
+                }),
+            }));
+        });
+        self
+    }
+
+    pub fn set_node_connected(&mut self, id: &str, connected: bool, cx: &mut Context<Self>) {
+        let changed = if connected {
+            self.connected.insert(id.to_owned())
+        } else {
+            self.connected.remove(id)
+        };
+        if changed {
+            App::notify(cx, self.body.entity_id());
+        }
+    }
+
     pub fn set_catalog_data(&mut self, data: PortableCatalogData, cx: &mut Context<Self>) {
         self.data = data.into();
         self.manager.update(cx, |s, cx| {
@@ -408,6 +478,10 @@ impl PortableCatalogView {
     fn refresh(&self, cx: &mut Context<Self>) {
         App::notify(cx, self.body.entity_id());
         App::notify(cx, self.dialogs.entity_id());
+        if let Some(sidebar) = &self.sidebar {
+            App::notify(cx, sidebar.search.entity_id());
+            App::notify(cx, sidebar.button.entity_id());
+        }
         cx.notify();
     }
 
@@ -448,10 +522,8 @@ impl PortableCatalogView {
                 self.search.marked = None;
                 self.group_name.marked = None;
             }
-            #[cfg(not(target_family = "wasm"))]
             ToggleCatalogSidebarSearch => {
-                self.manager
-                    .update(cx, SessionManagerState::open_sidebar_search);
+                self.toggle_sidebar_search(window, cx);
             }
             QueueTooltip { id, label, x, y } => {
                 self.tooltip = Some((id, label, x, y));
@@ -603,9 +675,12 @@ impl PortableCatalogView {
                     None => return,
                 }
             }
-            // These transitions are completed by the shared view before dispatch.
-            A::CloseSidebarSort
-            | A::NewGroup
+            A::CloseSidebarSort => {
+                self.manager
+                    .update(cx, |s, cx| s.set_sidebar_sort_open(false, cx));
+                return;
+            }
+            A::NewGroup
             | A::NewSubgroup(_)
             | A::RenameGroup(_)
             | A::CloseGroupManager
@@ -618,7 +693,37 @@ impl PortableCatalogView {
 }
 
 impl Render for PortableCatalogView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sidebar = self
+            .layout
+            .as_ref()
+            .filter(|layout| layout.sidebar)
+            .cloned();
+        let content = if let Some(layout) = &sidebar {
+            self.render_sidebar(layout, cx)
+        } else {
+            self.body.clone().into_any_element()
+        };
+        let state = self.manager.read(cx);
+        let dialogs =
+            if sidebar.is_some() && (state.show_group_manager || state.delete_confirm.is_some()) {
+                let size = window.viewport_size();
+                gpui::deferred(
+                    gpui::anchored()
+                        .position_mode(gpui::AnchoredPositionMode::Window)
+                        .position(gpui::point(gpui::px(0.), gpui::px(0.)))
+                        .child(
+                            div()
+                                .relative()
+                                .w(size.width)
+                                .h(size.height)
+                                .child(self.dialogs.clone()),
+                        ),
+                )
+                .into_any_element()
+            } else {
+                self.dialogs.clone().into_any_element()
+            };
         let focus = self.focus.clone();
         let owner = cx.entity();
         div()
@@ -631,8 +736,8 @@ impl Render for PortableCatalogView {
                     .update(cx, SessionManagerState::clear_input_focus);
             }))
             .on_key_down(cx.listener(Self::key))
-            .child(self.body.clone())
-            .child(self.dialogs.clone())
+            .child(content)
+            .child(dialogs)
             .children(self.tooltip.as_ref().map(|(_, label, x, y)| {
                 gpui::deferred(
                     gpui::anchored()

@@ -163,17 +163,12 @@ pub struct Workspace {
     pub ble_profiles: HashMap<String, crate::ble::BleProfile>,
     pub expanded_nodes: HashSet<String>,
     session_host_view: bool,
+    session_group_expanded: HashSet<String>,
     session_sort_order: oxideterm_settings::SessionSortOrder,
     session_sort_menu_open: bool,
     session_sort_anchor: Option<Point<Pixels>>,
     session_search_open: bool,
     fields: Fields,
-    connections_sort_field: oxideterm_gpui_connections::session_manager::SessionSortField,
-    connections_sort_direction: oxideterm_gpui_connections::session_manager::SortDirection,
-    connections_sort_menu_open: bool,
-    connections_search_open: bool,
-    pub(super) selected_connection_id: Option<String>,
-    connection_context_menu: Option<(String, Point<Pixels>)>,
     pub pages: crate::pages::PagesState,
     pub knowledge: crate::knowledge::WebKnowledge,
     context_tools_menu: Option<ContextSidebarTool>,
@@ -313,12 +308,21 @@ impl Workspace {
             Err(()) => None,
         };
         let catalog_storage = connections::storage::CatalogStorage::new(baseline);
+        let catalog_host = cx.weak_entity();
         let catalog = cx.new(|cx| {
             PortableCatalogView::browser_workspace(
                 catalog_data.clone(),
                 ConnectionsEnvironment {
                     tokens,
                     i18n: i18n.clone(),
+                },
+                cx,
+            )
+            .with_file_action(
+                move |id, cx| {
+                    demo && catalog_host
+                        .upgrade()
+                        .is_some_and(|h| h.read(cx).node_allows_sftp(id))
                 },
                 cx,
             )
@@ -452,19 +456,12 @@ impl Workspace {
             ble_profiles,
             expanded_nodes: HashSet::from(["demo".to_string(), "local".to_string()]),
             session_host_view: false,
+            session_group_expanded: HashSet::new(),
             session_sort_order: oxideterm_settings::SessionSortOrder::Default,
             session_sort_menu_open: false,
             session_sort_anchor: None,
             session_search_open: false,
             fields,
-            connections_sort_field:
-                oxideterm_gpui_connections::session_manager::SessionSortField::Name,
-            connections_sort_direction:
-                oxideterm_gpui_connections::session_manager::SortDirection::Asc,
-            connections_sort_menu_open: false,
-            connections_search_open: false,
-            selected_connection_id: None,
-            connection_context_menu: None,
             pages: Default::default(),
             knowledge,
             context_tools_menu: None,
@@ -612,6 +609,10 @@ impl Workspace {
         self.notifications_notice(self.i18n.t(key), cx);
     }
     pub fn open_page(&mut self, kind: TabKind, key: &'static str, cx: &mut Context<Self>) {
+        if kind == TabKind::SessionManager && self.rails.section == SidebarSection::Connections {
+            self.rails
+                .select_section(SidebarSection::Sessions, &self.tokens);
+        }
         let existing = self
             .layout
             .tabs()
@@ -996,6 +997,32 @@ impl Workspace {
         let settings = self.settings.read(cx).settings(cx);
         let zen = settings.sidebar_ui.zen_mode;
         let tabbar_visible = !zen || settings.appearance.zen_mode_keep_tabbar;
+        let catalog_sidebar =
+            self.rails.section == SidebarSection::Connections && self.rails.left.mounted();
+        if self.demo
+            && (catalog_sidebar
+                || self.layout.active_tab().is_some_and(|tab| {
+                    matches!(tab.kind, TabKind::SessionManager | TabKind::Workspace)
+                }))
+        {
+            let layout = oxideterm_gpui_connections::session_manager::CatalogLayout {
+                sidebar: catalog_sidebar,
+                transition: self.rails.section_transition(SidebarSection::Connections),
+                background: self.chrome_fill(t.ui.shell_bg()),
+                divider: border,
+                font: self.ui_font.clone(),
+                chrome_width: self.occupied_rail_width(cx),
+                wallpaper: if catalog_sidebar {
+                    self.window_wallpaper().is_some()
+                } else {
+                    self.wallpaper
+                        .as_ref()
+                        .is_some_and(|bg| bg.includes(tab_background_key(&TabKind::SessionManager)))
+                },
+                show_badges: settings.sidebar_ui.show_connection_type_badges,
+            };
+            PortableCatalogView::sync_layout(&self.catalog, layout, cx);
+        }
         let env = ShellEnvironment {
             swap_sidebars: false,
             tokens: t,
@@ -1152,17 +1179,9 @@ impl Workspace {
             overlays.at(62);
             overlays.extend([menu]);
         }
-        if let Some(menu) = self.render_connections_sort_menu(cx) {
-            overlays.at(62);
-            overlays.extend([menu]);
-        }
         if let Some((_, menu)) = &self.tab_menu {
             overlays.at(65);
             overlays.extend([menu.clone().into_any_element()]);
-        }
-        if let Some(menu) = self.render_connection_context_menu(cx) {
-            overlays.at(64);
-            overlays.extend([menu]);
         }
         if let Some(menu) = self.topology_menu(w, cx) {
             overlays.at(65);
@@ -1371,15 +1390,12 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        if (self.session_sort_menu_open
-            || self.connections_sort_menu_open
-            || self.connection_context_menu.is_some())
-            && e.keystroke.key == "escape"
-        {
+        if self.catalog.read(cx).captures_keys(w, cx) {
+            return;
+        }
+        if self.session_sort_menu_open && e.keystroke.key == "escape" {
             self.context_tools_menu = None;
             self.session_sort_menu_open = false;
-            self.connections_sort_menu_open = false;
-            self.connection_context_menu = None;
             w.prevent_default();
             cx.stop_propagation();
             cx.notify();
@@ -1682,6 +1698,16 @@ impl ShellHost for Workspace {
                 self.collapse(side, close, cx);
             }
             ShellRequest::Select(section) => {
+                if section == SidebarSection::Connections
+                    && (!self.demo
+                        || self
+                            .layout
+                            .tabs()
+                            .iter()
+                            .any(|t| t.kind == TabKind::SessionManager))
+                {
+                    return;
+                }
                 let close = self.rails.section == section && !self.rails.left.collapsed();
                 if let Some(transition_gen) = self.rails.select_section(section, &self.tokens) {
                     let delay = settle_duration(&self.tokens, MotionDuration::Micro);

@@ -50,7 +50,7 @@ pub use catalog::{
 };
 #[cfg(not(target_family = "wasm"))]
 pub use catalog_native::*;
-pub use catalog_view::{CatalogAction, CatalogEnvironment};
+pub use catalog_view::{CatalogAction, CatalogEnvironment, header as catalog_header};
 #[cfg(not(target_family = "wasm"))]
 pub use group_connect::{
     GroupConnectDecision, GroupConnectLaunch, KnownHostsIndex, plan_group_connect,
@@ -79,7 +79,9 @@ pub use oxide_keys::OxideKeyScope;
 pub use oxide_models::*;
 #[cfg(not(target_family = "wasm"))]
 pub use oxide_transfer::OxideTransfer;
-pub use portable_catalog::{PortableCatalogData, PortableCatalogEvent, PortableCatalogView};
+pub use portable_catalog::{
+    CatalogLayout, PortableCatalogData, PortableCatalogEvent, PortableCatalogView,
+};
 pub use state::*;
 
 pub const BG_ACTIVE_THEME_ALPHA: u32 = 0x99; // Nested fills share the tab's sidebar-bounded tint budget.

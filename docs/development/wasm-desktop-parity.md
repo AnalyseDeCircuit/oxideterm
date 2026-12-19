@@ -60,6 +60,10 @@ The [activity rails](../../crates/oxideterm-gpui-shell/src/activity.rs) share na
 
 The [session panel](../../crates/oxideterm-gpui-shell/src/sessions.rs) and [session tree](../../crates/oxideterm-gpui-shell/src/sessions/tree.rs) use desktop row heights, selection colors, guides, and action groups. At default text sizes, nodes are 28 px tall and child rows are 24 px tall. Selection uses the accent color with alpha `0x1a`. Check that an empty search result preserves the footer total, and closing one terminal keeps its sibling usable. Desktop retains virtualization, multi-selection, and drag ordering.
 
+Both hosts [group SSH sessions](../../crates/oxideterm-gpui-shell/src/sessions/group.rs) by case-insensitive host and case-sensitive username. When a user has multiple connections, [member rows](../../crates/oxideterm-gpui-shell/src/sessions/group/rows.rs) distinguish names, ports and status. Commands still target the original node. Local terminals, BLE and sessions without SSH endpoint metadata remain separate.
+
+The saved-connections sidebar and Session Manager tab use the Rows and Main mounts of [CatalogView](../../crates/oxideterm-gpui-connections/src/session_manager/catalog_view.rs). They share search, sorting, group expansion, and selection. Check a round trip with a search query, context menus, multi-selection, and the online indicator when the last terminal for one connection closes. The browser SSH catalog remains Demo-only.
+
 Compare [shared tab events](../../crates/oxideterm-gpui-shell/src/tabs/strip.rs), the [shared tab menu](../../crates/oxideterm-gpui-shell/src/tabs/menu.rs), [shared pane events](../../crates/oxideterm-gpui-shell/src/panes.rs), [desktop navigation](../../crates/oxideterm-gpui-app/src/workspace/tabs/navigation.rs), [Web tab_request, pane_request, and key](../../crates/oxideterm-gpui-web/src/host.rs), and [both sidebars](../../crates/oxideterm-gpui-web/src/host/sidebar.rs).
 
 | ID | Difference | Handling |

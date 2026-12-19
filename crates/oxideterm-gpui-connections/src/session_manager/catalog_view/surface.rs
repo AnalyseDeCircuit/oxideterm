@@ -800,7 +800,6 @@ impl CatalogView {
     /// Renders the session manager as a tree-only panel inside the sidebar body.
     /// Reuses the tab's tree row renderer, context menu, and sort menu, but keeps
     /// its own virtual list state so the tab and sidebar don't fight over scroll.
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn render_session_manager_sidebar_surface(
         &mut self,
         window: &Window,
@@ -898,7 +897,6 @@ impl CatalogView {
             .into_any_element()
     }
 
-    #[cfg(not(target_family = "wasm"))]
     fn render_session_manager_sidebar_batch_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = self.tokens.ui;
         let (selected_count, total_count, select_all_state) = {

@@ -19,7 +19,6 @@ pub(crate) enum CloseTarget {
 pub(super) enum ConfirmationAction {
     Close(CloseTarget),
     ResetSettings,
-    DeleteProfile(oxideterm_gpui_connections::session_manager::SessionManagerSelectionTarget),
 }
 
 pub(super) struct Confirmation {
@@ -170,45 +169,6 @@ impl Workspace {
         );
     }
 
-    pub(super) fn request_profile_delete(
-        &mut self,
-        id: &str,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        use oxideterm_gpui_connections::session_manager::{
-            SessionManagerOpenTarget as Open, SessionManagerSelectionTarget as Target,
-        };
-        let Some(row) = self.catalog_data.items.iter().find(|r| r.id() == id) else {
-            return;
-        };
-        let (target, message) = match &row.target {
-            Open::Connection(id) => (
-                Target::Connection(id.clone()),
-                "sessionManager.actions.confirm_delete",
-            ),
-            Open::Ble(id) => (
-                Target::Ble(id.clone()),
-                "sessionManager.ble_profiles.confirm_delete",
-            ),
-            Open::StandaloneSftp(id) => (
-                Target::StandaloneSftp(id.clone()),
-                "sessionManager.standalone_sftp_profiles.confirm_delete",
-            ),
-            _ => return,
-        };
-        let detail = self.i18n.t(message).replace("{{name}}", &row.name);
-        let key = "sessionManager.actions.delete";
-        self.ask(
-            ConfirmationAction::DeleteProfile(target),
-            self.i18n.t(key),
-            detail,
-            key,
-            w,
-            cx,
-        );
-    }
-
     fn finish_confirmation(
         &mut self,
         action: ConfirmDialogAction,
@@ -224,11 +184,6 @@ impl Workspace {
                 ConfirmationAction::ResetSettings => self.settings.update(cx, |s, cx| {
                     s.edit_preferences(cx, |prefs| *prefs = Default::default());
                 }),
-                ConfirmationAction::DeleteProfile(target) => self.catalog_event(
-                    &oxideterm_gpui_connections::views::PortableCatalogEvent::Delete(vec![target]),
-                    w,
-                    cx,
-                ),
             }
         }
         if let Some(id) = self.active_session().and_then(|id| self.sessions.get(&id)) {

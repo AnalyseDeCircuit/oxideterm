@@ -483,6 +483,7 @@ impl Workspace {
                     s.view.update(cx, |v, cx| v.feed_bytes(line.as_bytes(), cx));
                     *device_name = info.device_name;
                     *slot = Some(link);
+                    h.sync_node_presence(&node_for_task, cx);
                     h.record_connection_use(&node_for_task, cx);
                     h.changed(cx);
                     true
@@ -524,6 +525,7 @@ impl Workspace {
                                     );
                                 });
                             }
+                            h.sync_node_presence(&node_for_task, cx);
                             h.changed(cx);
                             false
                         }
@@ -655,6 +657,8 @@ impl Workspace {
             self.paste_review = None;
         }
         if let Some(s) = self.sessions.remove(&session) {
+            self.sync_node_presence(&s.node, cx);
+            self.prune_host_groups();
             if let Some(files) = &mut self.files {
                 files.forget_file_terminal(&s.node, session, cx);
             }
@@ -663,6 +667,20 @@ impl Workspace {
             }
         }
     }
+    fn sync_node_presence(&self, node: &str, cx: &mut Context<Self>) {
+        if !self.demo || node == "local" {
+            return;
+        }
+        // Closing one pane must not clear the marker while a sibling is still running.
+        let connected = self
+            .sessions
+            .values()
+            .any(|s| s.node == node && s.connected(self.ready));
+        self.catalog.update(cx, |catalog, cx| {
+            catalog.set_node_connected(node, connected, cx)
+        });
+    }
+
     fn reject_open(&mut self, session: TerminalSessionId, cx: &mut Context<Self>) {
         let Some(s) = self.sessions.get_mut(&session) else {
             return;
@@ -718,9 +736,13 @@ impl Workspace {
                     }
                     v.feed_bytes(&bytes, cx);
                 });
-                if first_output && !s.unused_demo_preview {
+                if first_output {
                     let node = s.node.clone();
-                    self.record_connection_use(&node, cx);
+                    let preview = s.unused_demo_preview;
+                    self.sync_node_presence(&node, cx);
+                    if !preview {
+                        self.record_connection_use(&node, cx);
+                    }
                 }
                 if let Some(tab) = self.session_tab(id)
                     && (self.layout.mark_unread(tab).is_some() || first_output)

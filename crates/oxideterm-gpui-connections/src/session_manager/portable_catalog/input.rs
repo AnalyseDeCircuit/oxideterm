@@ -131,12 +131,14 @@ impl PortableCatalogView {
             }
         } else if key == "escape"
             && (state.row_action_menu.is_some()
+                || state.sidebar_sort_open
                 || state.sort_menu_open
                 || state.view_mode_menu_open
                 || state.show_batch_move)
         {
             self.manager.update(cx, |s, cx| {
                 close_session_menu_state(s);
+                s.sidebar_sort_open = false;
                 cx.notify();
             });
         } else if state.show_group_manager && state.group_editor.is_none() && key == "escape" {
@@ -154,11 +156,21 @@ impl PortableCatalogView {
                     && key == "f"
                     && !self.manager.read(cx).show_group_manager
                 {
+                    let sidebar = self.is_sidebar();
                     self.manager.update(cx, |s, cx| {
+                        if sidebar {
+                            s.sidebar_search_open = true;
+                        }
                         s.focused_input = Some(Search);
                         cx.notify();
                     });
                     self.search.edit_key("a", modifiers);
+                } else if key == "escape"
+                    && self.is_sidebar()
+                    && self.manager.read(cx).sidebar_search_open
+                    && !self.manager.read(cx).show_group_manager
+                {
+                    self.toggle_sidebar_search(Some(window), cx);
                 } else if key == "enter"
                     && self.manager.read(cx).focused_input == Some(SessionManagerInput::GroupName)
                 {

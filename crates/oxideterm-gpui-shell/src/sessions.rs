@@ -1,5 +1,6 @@
 //! Layout shared by native and browser session navigators. Inputs, list
 //! virtualization and node ownership stay with their respective hosts.
+pub mod group;
 pub mod tree;
 
 use gpui::{prelude::*, *};

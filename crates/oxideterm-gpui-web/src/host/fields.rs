@@ -8,7 +8,6 @@ use oxideterm_gpui_ui::{
 #[derive(Clone, Copy)]
 pub(super) enum Field {
     Sessions,
-    Connections,
     TabTitle,
     Marketplace,
 }
@@ -17,7 +16,6 @@ impl Field {
     fn placeholder(self) -> &'static str {
         match self {
             Self::Sessions => "sidebar.search.placeholder",
-            Self::Connections => "sessionManager.toolbar.search_placeholder",
             Self::TabTitle => "tabbar.rename_tab_placeholder",
             Self::Marketplace => "plugin.search_placeholder",
         }
@@ -26,7 +24,6 @@ impl Field {
 
 pub(super) struct Fields {
     sessions: Entity<LineField>,
-    connections: Entity<LineField>,
     title: Entity<LineField>,
     marketplace: Entity<LineField>,
     renaming: Option<TabId>,
@@ -56,7 +53,6 @@ impl Fields {
         };
         Self {
             sessions: mount(Field::Sessions),
-            connections: mount(Field::Connections),
             title: mount(Field::TabTitle),
             marketplace: mount(Field::Marketplace),
             renaming: None,
@@ -65,25 +61,19 @@ impl Fields {
     pub(super) fn view(&self, field: Field) -> &Entity<LineField> {
         match field {
             Field::Sessions => &self.sessions,
-            Field::Connections => &self.connections,
             Field::TabTitle => &self.title,
             Field::Marketplace => &self.marketplace,
         }
     }
     pub(super) fn environment(&self, t: ThemeTokens, i: &I18n, cx: &mut App) {
-        for field in [
-            Field::Sessions,
-            Field::Connections,
-            Field::TabTitle,
-            Field::Marketplace,
-        ] {
+        for field in [Field::Sessions, Field::TabTitle, Field::Marketplace] {
             self.view(field)
                 .update(cx, |v, cx| v.environment(t, i.t(field.placeholder()), cx));
         }
     }
     pub(super) fn owns_keys(&self, w: &Window, cx: &App) -> bool {
         self.renaming.is_some()
-            || [&self.connections, &self.sessions, &self.marketplace]
+            || [&self.sessions, &self.marketplace]
                 .into_iter()
                 .any(|v| v.read(cx).focus_handle(cx).is_focused(w))
     }
@@ -113,22 +103,12 @@ impl Workspace {
             (_, FieldEvent::Changed) => cx.notify(),
             (Field::TabTitle, FieldEvent::Submit) => self.end_tab_rename(true, w, cx),
             (Field::TabTitle, FieldEvent::Cancel) => self.end_tab_rename(false, w, cx),
-            (Field::Sessions | Field::Connections, FieldEvent::Cancel) => {
+            (Field::Sessions, FieldEvent::Cancel) => {
                 self.fields
                     .view(field)
                     .update(cx, |v, cx| v.reset("", false, cx));
-                let key = match field {
-                    Field::Sessions => {
-                        self.session_search_open = false;
-                        "sessions-search"
-                    }
-                    Field::Connections => {
-                        self.connections_search_open = false;
-                        "connections-search"
-                    }
-                    _ => unreachable!(),
-                };
-                self.begin_disclosure(key.into(), false, cx);
+                self.session_search_open = false;
+                self.begin_disclosure("session-search".into(), false, cx);
                 w.focus(&self.focus, cx);
                 self.changed(cx);
             }

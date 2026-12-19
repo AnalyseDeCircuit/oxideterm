@@ -193,6 +193,12 @@ impl Workspace {
     ) {
         use PortableCatalogEvent::*;
         match event {
+            OpenInTab => self.action(crate::host::Action::Catalog, w, cx),
+            OpenFiles(id) => {
+                if self.demo && self.node_allows_sftp(id) {
+                    self.open_node_sftp(id, cx);
+                }
+            }
             Connect {
                 target: SessionManagerOpenTarget::Connection(id),
                 open_sftp,
@@ -276,13 +282,6 @@ impl Workspace {
                     {
                         f.sftp_profiles.remove(id);
                     }
-                }
-                if self
-                    .selected_connection_id
-                    .as_ref()
-                    .is_some_and(|id| !self.catalog_data.items.iter().any(|row| row.id() == id))
-                {
-                    self.selected_connection_id = None;
                 }
                 self.refresh_catalog(cx);
             }
@@ -742,6 +741,7 @@ impl Workspace {
     }
 
     fn refresh_catalog(&mut self, cx: &mut Context<Self>) {
+        self.prune_host_groups();
         self.persist_catalog(cx);
         self.publish_catalog(cx);
     }

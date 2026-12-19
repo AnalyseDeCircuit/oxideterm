@@ -1,8 +1,11 @@
 use super::*;
 use gpui::{Div, StatefulInteractiveElement, point};
-use oxideterm_gpui_shell::sessions::tree::{
-    self, SESSION_ROW_SELECTED_BG_ALPHA, SESSION_TREE_CHILD_ICON_SIZE, SESSION_TREE_ICON_SIZE,
-    SessionActionVariant, session_row_accent_bar,
+use oxideterm_gpui_shell::sessions::{
+    group::{
+        self,
+        rows::{GroupHeader, MemberLabel},
+    },
+    tree::{self, SESSION_TREE_CHILD_ICON_SIZE, SESSION_TREE_ICON_SIZE, SessionActionVariant},
 };
 use oxideterm_remote_desktop::RemoteDesktopSessionStatus;
 use oxideterm_settings::SessionSortOrder;
@@ -268,16 +271,12 @@ struct SessionGroupRow {
 /// Nodes without a saved connection have no name to show; their title is
 /// `user@host` and would just repeat the row label.
 fn session_group_connection_name(members: &[ActiveSessionSidebarRow]) -> Option<String> {
-    let mut names = Vec::<&str>::new();
-    for member in members
-        .iter()
-        .filter(|member| member.saved_connection_id.is_some())
-    {
-        if !names.contains(&member.title.as_str()) {
-            names.push(member.title.as_str());
-        }
-    }
-    (!names.is_empty()).then(|| names.join(" · "))
+    group::connection_names(
+        members
+            .iter()
+            .filter(|member| member.saved_connection_id.is_some())
+            .map(|m| m.title.as_str()),
+    )
 }
 
 fn session_endpoint_label(username: &str, host: &str, port: u16) -> String {
@@ -543,23 +542,6 @@ const SESSION_HOST_GROUP_ID_PREFIX: &str = "session-host-group:";
 /// control character cannot appear in a DNS name or username, so ids stay
 /// collision-free against real node ids.
 const SESSION_HOST_GROUP_ID_SEPARATOR: char = '\u{1}';
-/// Placeholder label for SSH nodes without a username. Punctuation keeps it out
-/// of the locale catalogs.
-const SESSION_HOST_GROUP_UNKNOWN_USER: &str = "—";
-
-struct SessionUserGroup {
-    key: String,
-    label: String,
-    members: Vec<ActiveSessionSidebarRow>,
-}
-
-struct SessionHostGroup {
-    key: String,
-    label: String,
-    users: Vec<SessionUserGroup>,
-    user_indices: HashMap<String, usize>,
-}
-
 fn readiness_rank(readiness: &ActiveSessionReadiness) -> u8 {
     match readiness {
         ActiveSessionReadiness::Ready => 0,
@@ -643,57 +625,10 @@ fn group_active_session_rows_by_host_user(
         .iter()
         .map(|row| row.node_id.0.clone())
         .collect::<HashSet<_>>();
-    let mut host_indices = HashMap::<String, usize>::new();
-    let mut hosts = Vec::<SessionHostGroup>::new();
-    let mut passthrough = Vec::new();
-
-    for row in rows {
-        let host = row.host.trim();
-        let is_ssh_node = row.terminal_group.is_none() && row.standalone_session.is_none();
-        if !is_ssh_node || host.is_empty() {
-            // Local groups, local profiles, standalone connections, and jump
-            // hosts without a known endpoint keep their original row shape.
-            passthrough.push(row);
-            continue;
-        }
-        let host_key = host.to_lowercase();
-        let host_index = match host_indices.get(&host_key) {
-            Some(index) => *index,
-            None => {
-                hosts.push(SessionHostGroup {
-                    key: host_key.clone(),
-                    // First spelling seen wins so the header matches the label
-                    // the user typed for that connection.
-                    label: host.to_string(),
-                    users: Vec::new(),
-                    user_indices: HashMap::new(),
-                });
-                let index = hosts.len() - 1;
-                host_indices.insert(host_key, index);
-                index
-            }
-        };
-        let host_group = &mut hosts[host_index];
-        let user_key = row.username.clone();
-        let user_index = match host_group.user_indices.get(&user_key) {
-            Some(index) => *index,
-            None => {
-                host_group.users.push(SessionUserGroup {
-                    key: user_key.clone(),
-                    label: if user_key.is_empty() {
-                        SESSION_HOST_GROUP_UNKNOWN_USER.to_string()
-                    } else {
-                        user_key.clone()
-                    },
-                    members: Vec::new(),
-                });
-                let index = host_group.users.len() - 1;
-                host_group.user_indices.insert(user_key, index);
-                index
-            }
-        };
-        host_group.users[user_index].members.push(row);
-    }
+    let (hosts, passthrough) = group::cluster(rows, |row| {
+        (row.terminal_group.is_none() && row.standalone_session.is_none())
+            .then_some((row.host.as_str(), row.username.as_str()))
+    });
 
     let root_count = hosts.len() + passthrough.len();
     let host_count = hosts.len();
@@ -1239,10 +1174,6 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn session_tree_node_height(&self) -> f32 {
         tree::node_height(&self.tokens)
-    }
-
-    fn session_tree_item_height(&self) -> f32 {
-        tree::item_height(&self.tokens)
     }
 
     fn local_profile_session_icon(
@@ -2352,74 +2283,6 @@ impl WorkspaceApp {
             .unwrap_or(default_expanded)
     }
 
-    fn session_group_chevron(
-        &self,
-        node_id: NodeId,
-        expanded: bool,
-        default_expanded: bool,
-        label: String,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        self.session_group_toggle(
-            SharedString::from(format!("session-group-toggle-{}", node_id.0)),
-            node_id.clone(),
-            expanded,
-            default_expanded,
-            label,
-            cx,
-        )
-        .child(self.render_animated_chevron(
-            (
-                SharedString::from(format!("session-group-chevron-{}", node_id.0)),
-                expanded as usize,
-            ),
-            expanded,
-            12.0,
-            rgb(theme.text_muted),
-        ))
-        .into_any_element()
-    }
-
-    fn session_group_toggle(
-        &self,
-        id: SharedString,
-        node_id: NodeId,
-        expanded: bool,
-        default_expanded: bool,
-        label: String,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let theme = self.tokens.ui;
-        let expanded_target = !expanded;
-        div()
-            .id(id)
-            .w(px(12.0))
-            .h(px(20.0))
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .role(gpui::Role::Button)
-            .aria_label(label)
-            .focusable()
-            .tab_stop(true)
-            .focus_visible(move |style| style.border_1().border_color(rgb(theme.accent)))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_session_group_expanded(node_id.clone(), expanded_target, default_expanded);
-                // The user-level option block animates through the same
-                // disclosure set as tree nodes; host-level rows are separate
-                // virtual rows, so their motion key only resets state.
-                this.begin_disclosure_motion(
-                    format!("session-group:{}:children", node_id.0),
-                    expanded_target,
-                    cx,
-                );
-                cx.stop_propagation();
-                cx.notify();
-            }))
-    }
-
     fn set_session_group_expanded(
         &mut self,
         node_id: NodeId,
@@ -2515,16 +2378,7 @@ impl WorkspaceApp {
         let Some(group) = row.group.as_ref() else {
             return div().into_any_element();
         };
-        let theme = self.tokens.ui;
-        let node_height = self.session_tree_node_height();
-        let text_size = self.tokens.metrics.ui_text_xs;
-        let meta_text_size = self.tokens.metrics.ui_text_2xs;
         let expanded = self.session_group_row_expanded(row);
-        let chevron_label = self.i18n.t(if expanded {
-            "settings_view.tool_use_collapse"
-        } else {
-            "settings_view.tool_use_expand"
-        });
         let node_id = row.node_id.clone();
         // Group rows carry no selection target of their own. A folded
         // single-member user row is the record row's Host-view surface, so it
@@ -2541,108 +2395,32 @@ impl WorkspaceApp {
         let in_selection = member_target
             .as_ref()
             .is_some_and(|target| self.active_session_selection.contains(target));
-        let selected = focused || in_selection;
-        let motion_key = format!("session-group:{}:children", node_id.0);
         let default_expanded = !group.user_level;
-        let icon_selector = format!("session-header-icon-{}", node_id.0);
-        let title_selector = format!("session-header-title-{}", node_id.0);
-        // Both levels share the unified header geometry: 12px chevron, 6px gap,
-        // 14px centered icon slot, 6px gap, and medium-weight title.
-        let header = self
-            .session_sidebar_row(selected, in_selection, node_height)
-            .id(SharedString::from(format!(
-                "session-group-header-{}",
-                node_id.0
-            )))
-            .child(self.session_group_chevron(
-                node_id.clone(),
-                expanded,
-                default_expanded,
-                chevron_label,
-                cx,
-            ))
-            .child(
-                div()
-                    .ml(px(6.0))
-                    .w(px(14.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .debug_selector(move || icon_selector)
-                    // Tab ownership lights the host/user group icon too.
-                    .child(Self::render_lucide_icon(
-                        if group.user_level {
-                            LucideIcon::UserRound
-                        } else {
-                            LucideIcon::Server
-                        },
-                        SESSION_TREE_ICON_SIZE,
-                        if focused {
-                            rgb(theme.accent)
-                        } else {
-                            rgb(theme.text_muted)
-                        },
-                    )),
-            );
-        let header = if group.user_level {
-            let group_label = if self.privacy_mode {
-                "•••".to_string()
-            } else {
-                group.label.clone()
-            };
-            let masked_connection_name = group.connection_name.as_ref().map(|name| {
-                if self.privacy_mode {
-                    oxideterm_gpui_ui::mask_display_name(name, None)
-                } else {
-                    name.clone()
-                }
-            });
-            header
-                .child(
-                    div()
-                        .ml(px(6.0))
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(text_size))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgb(theme.text))
-                        .debug_selector(move || title_selector)
-                        .child(group_label),
-                )
-                .when_some(masked_connection_name, |header, connection_name| {
-                    header.child(
-                        div()
-                            .ml(px(6.0))
-                            .min_w(px(0.0))
-                            .truncate()
-                            .text_size(px(meta_text_size))
-                            .text_color(rgb(theme.text_muted))
-                            .debug_selector(|| "session-group-connection-name".to_string())
-                            .child(connection_name),
-                    )
-                })
-        } else {
-            let host_color = mix_rgb(theme.text, theme.text_muted, 0.2);
-            let host_label = if self.privacy_mode {
-                oxideterm_gpui_ui::mask_endpoint(&group.label)
-            } else {
-                group.label.clone()
-            };
-            header.child(
-                div()
-                    .ml(px(6.0))
-                    .min_w(px(0.0))
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(text_size))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(host_color))
-                    .debug_selector(move || title_selector)
-                    .child(host_label),
-            )
-        };
+        let chevron_id = node_id.clone();
+        let header = GroupHeader {
+            id: &node_id.0,
+            user_level: group.user_level,
+            label: &group.label,
+            connection_name: group.connection_name.as_deref(),
+            expanded,
+            focused,
+            selected: in_selection,
+            privacy_mode: self.privacy_mode,
+        }
+        .render(
+            &self.tokens,
+            &self.i18n,
+            cx.listener(move |this, _, _, cx| {
+                this.set_session_group_expanded(chevron_id.clone(), !expanded, default_expanded);
+                this.begin_disclosure_motion(
+                    format!("session-group:{}:children", chevron_id.0),
+                    !expanded,
+                    cx,
+                );
+                cx.stop_propagation();
+                cx.notify();
+            }),
+        );
         let toggle_id = node_id;
         let expanded_target = !expanded;
         let selection_target = member_target;
@@ -2698,77 +2476,30 @@ impl WorkspaceApp {
             return header;
         }
 
-        let mut items = Vec::new();
-        if self.disclosure_motions.retained(&motion_key, expanded) {
-            let user_outer_rails = [!row.is_last];
-            let member_count = group.members.len();
-            let multi_member = member_count > 1;
-            for (index, member) in group.members.iter().enumerate() {
-                let member_is_last = index + 1 == member_count;
-                if multi_member {
-                    // Two nodes on the same host and user would otherwise render
-                    // two identical option stacks, so label which node owns them.
-                    // The user-level rail stops at the last member label.
-                    items.push(self.render_session_tree_child_with_rails(
-                        2,
-                        &user_outer_rails,
-                        member_is_last,
-                        self.render_session_group_member_label(member, cx),
-                    ));
-                    let member_rails = [!row.is_last, !member_is_last];
-                    items.extend(self.session_node_option_items(
-                        &member.node_id,
-                        &member.node_view,
-                        member.saved_connection_id.as_deref(),
-                        3,
-                        &member_rails,
-                        false,
-                        cx,
-                    ));
-                } else {
-                    items.extend(self.session_node_option_items(
-                        &member.node_id,
-                        &member.node_view,
-                        member.saved_connection_id.as_deref(),
-                        2,
-                        &user_outer_rails,
-                        false,
-                        cx,
-                    ));
-                }
-            }
-        }
-
-        let mut container = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(self.render_session_tree_child_with_rails(row.depth, &[], row.is_last, header));
-        if !items.is_empty() {
-            // The inner id makes the rendered option stack observable in tests
-            // without depending on a private cache key.
-            container = container.child(
-                self.disclosure_motions.render(
-                    &motion_key,
-                    &self.tokens,
-                    div().w_full().flex().flex_col().child(
-                        div()
-                            .id(SharedString::from(format!(
-                                "session-group-options-{}",
-                                row.node_id.0
-                            )))
-                            .debug_selector(|| "session-group-options".to_string())
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .children(items)
-                            .into_any_element(),
-                    ),
-                    None,
-                ),
-            );
-        }
-        container.into_any_element()
+        group::rows::user_row(
+            &self.tokens,
+            &self.disclosure_motions,
+            &row.node_id.0,
+            expanded,
+            row.depth,
+            row.is_last,
+            header,
+            &group.members,
+            |member, depth, rails| {
+                let label = (group.members.len() > 1)
+                    .then(|| self.render_session_group_member_label(member, cx));
+                let options = self.session_node_option_items(
+                    &member.node_id,
+                    &member.node_view,
+                    member.saved_connection_id.as_deref(),
+                    depth,
+                    rails,
+                    false,
+                    cx,
+                );
+                (label, options)
+            },
+        )
     }
 
     fn session_group_member_route(&self, member: &ActiveSessionSidebarRow) -> Option<String> {
@@ -2795,10 +2526,6 @@ impl WorkspaceApp {
         member: &ActiveSessionSidebarRow,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let item_height = self.session_tree_item_height();
-        let text_size = self.tokens.metrics.ui_text_xs;
-        let meta_text_size = self.tokens.metrics.ui_text_2xs;
         let mono_font_family = settings_mono_font_family(self.settings_store.settings());
         let route = self.session_group_member_route(member).map(|r| {
             if self.privacy_mode {
@@ -2832,155 +2559,53 @@ impl WorkspaceApp {
         );
         let tooltip_id = format!("session-group-member-{}", member.node_id.0);
         let leave_id = tooltip_id.clone();
-        let icon_selector = format!("session-group-member-icon-{}", member.node_id.0);
-        let title_selector = format!("session-group-member-title-{}", member.node_id.0);
-        let port_selector = format!("session-group-member-port-{}", member.node_id.0);
-        let route_selector = format!("session-group-member-route-{}", member.node_id.0);
-        let lead_icon = if route.is_some() {
-            LucideIcon::Network
-        } else {
-            LucideIcon::Server
-        };
-        // The member label is the record row's Host-view surface when a user
-        // folds several nodes, so it carries the selection background, the
-        // accent bar, and the tab-ownership icon lighting of single-member
-        // user rows.
         let member_target = ActiveSessionSelectionTarget::Node(member.node_id.clone());
         let in_selection = self.active_session_selection.contains(&member_target);
         let owns_active_tab = self.session_node_row_is_focused(&member.node_id, cx);
-        let icon_color = if owns_active_tab {
-            rgb(theme.accent)
-        } else {
-            rgb(theme.text_muted)
-        };
-        div()
-            .id(SharedString::from(tooltip_id.clone()))
-            .relative()
-            .when(in_selection, |row| {
-                row.bg(rgba((theme.accent << 8) | SESSION_ROW_SELECTED_BG_ALPHA))
-                    .child(session_row_accent_bar(theme))
-            })
-            .w_full()
-            .min_w_0()
-            .pl(px(6.0))
-            .pr(px(8.0))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .h(px(item_height))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .w(px(14.0))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .debug_selector(move || icon_selector)
-                            .child(Self::render_lucide_icon(
-                                lead_icon,
-                                SESSION_TREE_CHILD_ICON_SIZE,
-                                icon_color,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .truncate()
-                            .text_size(px(text_size))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme.text))
-                            .debug_selector(move || title_selector)
-                            .child(member_title),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .debug_selector(move || port_selector)
-                            .child(oxideterm_gpui_ui::monospace_datum(
-                                &self.tokens,
-                                member_port_text,
-                                Some(mono_font_family),
-                                oxideterm_gpui_ui::MonospaceDatumOptions::new(
-                                    oxideterm_gpui_ui::MonospaceDatumTone::Muted,
-                                )
-                                .text_size(meta_text_size),
-                            )),
-                    )
-                    .child(self.render_session_status_dot(
-                        self.session_node_status(member.node_view.status()),
-                    )),
-            )
-            .when_some(route, |row, route| {
-                row.child(
-                    div()
-                        .h(px(item_height))
-                        .w_full()
-                        .min_w_0()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .w(px(14.0))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(Self::render_lucide_icon(
-                                    LucideIcon::ArrowDownRight,
-                                    SESSION_TREE_CHILD_ICON_SIZE,
-                                    rgb(theme.text_muted),
-                                )),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .truncate()
-                                .text_size(px(meta_text_size))
-                                .text_color(rgb(theme.text_muted))
-                                .debug_selector(move || route_selector)
-                                .child(route),
-                        ),
-                )
-            })
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                this.queue_workspace_tooltip(
-                    tooltip_id.clone(),
-                    tooltip.clone(),
-                    f32::from(event.position.x) + 12.0,
-                    f32::from(event.position.y) + 16.0,
-                    cx,
-                );
-            }))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                if !*hovered {
-                    this.clear_workspace_tooltip(&leave_id, cx);
-                }
-            }))
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                let gpui::ClickEvent::Mouse(click) = event else {
-                    return;
-                };
-                let modifiers = click.down.modifiers;
-                let mode = if modifiers.control {
-                    ActiveSessionSelectionMode::Toggle
-                } else if modifiers.shift {
-                    ActiveSessionSelectionMode::Range
-                } else {
-                    ActiveSessionSelectionMode::Single
-                };
-                this.apply_active_session_selection(member_target.clone(), mode, cx);
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .into_any_element()
+        MemberLabel {
+            id: &member.node_id.0,
+            member_title,
+            member_port_text,
+            route,
+            mono_font_family,
+            in_selection,
+            owns_active_tab,
+            dot_color: self
+                .session_node_status(member.node_view.status())
+                .dot_color,
+        }
+        .render(&self.tokens)
+        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+            this.queue_workspace_tooltip(
+                tooltip_id.clone(),
+                tooltip.clone(),
+                f32::from(event.position.x) + 12.0,
+                f32::from(event.position.y) + 16.0,
+                cx,
+            );
+        }))
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            if !*hovered {
+                this.clear_workspace_tooltip(&leave_id, cx);
+            }
+        }))
+        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            let gpui::ClickEvent::Mouse(click) = event else {
+                return;
+            };
+            let modifiers = click.down.modifiers;
+            let mode = if modifiers.control {
+                ActiveSessionSelectionMode::Toggle
+            } else if modifiers.shift {
+                ActiveSessionSelectionMode::Range
+            } else {
+                ActiveSessionSelectionMode::Single
+            };
+            this.apply_active_session_selection(member_target.clone(), mode, cx);
+            cx.stop_propagation();
+            cx.notify();
+        }))
+        .into_any_element()
     }
 
     pub(in crate::workspace) fn render_active_session_node_with_rails(

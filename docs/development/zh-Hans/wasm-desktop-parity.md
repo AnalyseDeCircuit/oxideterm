@@ -60,6 +60,10 @@
 
 [活动会话面板](../../../crates/oxideterm-gpui-shell/src/sessions.rs)和[会话树](../../../crates/oxideterm-gpui-shell/src/sessions/tree.rs)共用桌面的行高、选中样式、树线和操作分组。默认字号下节点高 28 px，子行高 24 px，选中底色使用强调色和 `0x1a` 透明通道。检查筛选无结果时底栏总数不变，关闭一个终端后同节点的另一个终端仍可用。桌面保留虚拟列表、批量选择和拖拽。
 
+两端的[主机视图](../../../crates/oxideterm-gpui-shell/src/sessions/group.rs)按主机名（忽略大小写）和用户名（区分大小写）分组。同一用户有多条连接时，[成员行](../../../crates/oxideterm-gpui-shell/src/sessions/group/rows.rs)分别显示名称、端口和状态。连接操作始终使用原节点标识；本地终端、BLE 和没有 SSH 端点信息的会话独立显示。
+
+已保存连接侧栏和会话管理器标签分别挂载 [CatalogView](../../../crates/oxideterm-gpui-connections/src/session_manager/catalog_view.rs) 的 Rows 和 Main，共用搜索、排序、分组展开和选择状态。检查带搜索词在两种形式间往返、右键菜单与多选、同一连接最后一个终端关闭时在线标记消失。Web 的 SSH 连接目录仍只在 Demo 中开放。
+
 对照：[共享标签事件](../../../crates/oxideterm-gpui-shell/src/tabs/strip.rs)、[共享标签菜单](../../../crates/oxideterm-gpui-shell/src/tabs/menu.rs)、[共享窗格事件](../../../crates/oxideterm-gpui-shell/src/panes.rs)、[桌面导航](../../../crates/oxideterm-gpui-app/src/workspace/tabs/navigation.rs)、[Web 的 tab_request、pane_request、key](../../../crates/oxideterm-gpui-web/src/host.rs)、[两侧栏](../../../crates/oxideterm-gpui-web/src/host/sidebar.rs)。
 
 | 编号 | 差异 | 处理 |

@@ -407,147 +407,60 @@ impl WorkspaceApp {
         }
         if panel_section == SidebarSection::Connections {
             let workspace = cx.entity();
-            // Match the tab form's sort trigger, which reflects the current
-            // sort direction instead of a static glyph.
-            let sort_direction = self.connections.session_manager.read(cx).sort_direction;
-            let sort_action = self.render_sidebar_action(
-                sort_direction.icon(),
-                SidebarActionKind::ToggleSessionSort,
-                cx,
-            );
-            let actions = div()
-                .flex()
-                .items_center()
-                .child(self.connections.session_manager_sidebar_search_button())
-                .child(
-                    div()
-                        .id("sidebar-session-manager-sort")
-                        .child(select_anchor_probe(
-                            SelectAnchorId::SessionManagerSidebarSort,
-                            sort_action,
-                            move |anchor, _window, cx| {
-                                let _ = workspace.update(cx, |this, cx| {
-                                    this.update_select_anchor(anchor, cx);
-                                });
-                            },
-                        )),
-                )
-                .child(self.render_sidebar_action(
-                    LucideIcon::ListChecks,
-                    SidebarActionKind::ToggleSessionMultiSelect,
-                    cx,
-                ))
-                .child(self.render_sidebar_action(
-                    LucideIcon::ExternalLink,
-                    SidebarActionKind::OpenSessionManagerTab,
-                    cx,
-                ))
-                .child(self.render_sidebar_action(
-                    LucideIcon::Plus,
-                    SidebarActionKind::NewConnection,
-                    cx,
-                ));
-            header = header.child(if let Some(transition_gen) = transition_gen {
-                oxideterm_gpui_ui::motion::fade_in(
-                    &self.tokens,
-                    ("sidebar-header-actions", transition_gen as usize),
-                    actions,
-                    oxideterm_gpui_ui::motion::MotionDuration::Micro,
-                )
-            } else {
-                actions.into_any_element()
-            });
-        }
-        header.into_any_element()
-    }
-
-    pub(in crate::workspace) fn render_sidebar_action(
-        &self,
-        icon: LucideIcon,
-        action: SidebarActionKind,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let label = match action {
-            SidebarActionKind::NewConnection => self.i18n.t("sidebar.tooltips.new_connection"),
-            SidebarActionKind::OpenSessionManagerTab => self.i18n.t("sidebar.tooltips.open_in_tab"),
-            SidebarActionKind::ToggleSessionSort => self.i18n.t("sidebar.tooltips.sort"),
-            SidebarActionKind::ToggleSessionMultiSelect => {
-                if self
-                    .connections
-                    .session_manager
-                    .read(cx)
-                    .is_multi_select_active()
-                {
-                    self.i18n.t("sessionManager.batch.done")
-                } else {
-                    self.i18n.t("sessionManager.batch.select")
-                }
-            }
-        };
-
-        let sort_active = action == SidebarActionKind::ToggleSessionSort
-            && self.connections.session_manager.read(cx).sidebar_sort_open;
-        let multi_select_active = action == SidebarActionKind::ToggleSessionMultiSelect
-            && self
-                .connections
-                .session_manager
-                .read(cx)
-                .is_multi_select_active();
-        let active = sort_active || multi_select_active;
-        let icon_color = if active {
-            rgb(theme.text)
-        } else {
-            rgb(theme.text_muted)
-        };
-
-        div()
-            .ml(px(2.0))
-            .child(self.workspace_tooltip_icon_button(
-                icon,
-                self.tokens.metrics.sidebar_action_icon_size,
-                icon_color,
-                IconButtonOptions {
-                    has_background: active,
-                    background: active.then_some(rgb(theme.bg_active)),
-                    hover_background: Some(rgb(theme.bg_hover)),
-                    ..IconButtonOptions::opaque_toolbar(
-                        self.tokens.metrics.sidebar_action_size,
-                        ButtonRadius::Md,
+            use oxideterm_gpui_connections::session_manager::catalog_header::{
+                self, Action as SidebarActionKind,
+            };
+            header = header.child(catalog_header::actions(
+                &self.tokens,
+                self.connections.session_manager.read(cx),
+                transition_gen,
+                self.connections.session_manager_sidebar_search_button(),
+                |button| {
+                    let action = button.action;
+                    self.workspace_tooltip_icon_button(
+                        button.icon,
+                        button.size,
+                        button.color,
+                        button.options,
+                        self.i18n.t(button.label_key),
+                        "sidebar-action",
+                        false,
+                        cx.listener(move |this, _event, window, cx| {
+                            match action {
+                                SidebarActionKind::NewConnection => {
+                                    this.open_new_connection_form(window, cx)
+                                }
+                                SidebarActionKind::OpenSessionManagerTab => {
+                                    // Jump to the tab form: move the sidebar body off the
+                                    // session manager so the two views stay mutually exclusive.
+                                    this.set_sidebar_section(SidebarSection::Sessions, cx);
+                                    this.open_session_manager_tab(window, cx);
+                                }
+                                SidebarActionKind::ToggleSessionSort => {
+                                    this.connections.session_manager.update(cx, |manager, cx| {
+                                        manager
+                                            .set_sidebar_sort_open(!manager.sidebar_sort_open, cx);
+                                    });
+                                    cx.notify();
+                                }
+                                SidebarActionKind::ToggleSessionMultiSelect => {
+                                    this.connections.session_manager.update(cx, |manager, cx| {
+                                        manager.toggle_multi_select_mode(cx)
+                                    });
+                                    cx.notify();
+                                }
+                            }
+                            cx.stop_propagation();
+                        }),
+                        cx.entity(),
                     )
                 },
-                label,
-                "sidebar-action",
-                false,
-                cx.listener(move |this, _event, window, cx| {
-                    match action {
-                        SidebarActionKind::NewConnection => {
-                            this.open_new_connection_form(window, cx)
-                        }
-                        SidebarActionKind::OpenSessionManagerTab => {
-                            // Jump to the tab form: move the sidebar body off the
-                            // session manager so the two views stay mutually exclusive.
-                            this.set_sidebar_section(SidebarSection::Sessions, cx);
-                            this.open_session_manager_tab(window, cx);
-                        }
-                        SidebarActionKind::ToggleSessionSort => {
-                            this.connections.session_manager.update(cx, |manager, cx| {
-                                manager.set_sidebar_sort_open(!manager.sidebar_sort_open, cx);
-                            });
-                            cx.notify();
-                        }
-                        SidebarActionKind::ToggleSessionMultiSelect => {
-                            this.connections
-                                .session_manager
-                                .update(cx, |manager, cx| manager.toggle_multi_select_mode(cx));
-                            cx.notify();
-                        }
-                    }
-                    cx.stop_propagation();
-                }),
-                cx.entity(),
-            ))
-            .into_any_element()
+                move |anchor, _, cx| {
+                    let _ = workspace.update(cx, |this, cx| this.update_select_anchor(anchor, cx));
+                },
+            ));
+        }
+        header.into_any_element()
     }
 
     pub(in crate::workspace) fn render_session_manager_search_input(
@@ -698,12 +611,4 @@ impl WorkspaceApp {
         );
         session_view::empty(&self.tokens, title, Some(subtitle))
     }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::workspace) enum SidebarActionKind {
-    NewConnection,
-    OpenSessionManagerTab,
-    ToggleSessionSort,
-    ToggleSessionMultiSelect,
 }

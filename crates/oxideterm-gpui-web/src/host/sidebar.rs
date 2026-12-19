@@ -1,7 +1,6 @@
+mod groups;
 use super::{chrome::glyph, *};
-use oxideterm_gpui_connections::session_manager::{
-    SessionManagerOpenTarget, SessionSortField, SortDirection,
-};
+use oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget;
 use oxideterm_gpui_host_tools::rail::{self, overflow_tools, view::ToolRail};
 use oxideterm_gpui_shell::{
     activity::{self, PRIMARY_SIDEBAR_CONTENT_TOP_INSET},
@@ -13,15 +12,14 @@ use oxideterm_gpui_shell::{
 };
 use oxideterm_gpui_ui::{
     button::{ButtonRadius, IconButtonOptions, icon_button},
-    modal::popover_backdrop,
-    motion::{MotionDuration, exit_settle_duration, fade_in, popover_zoom_enter, slide_fade_in_x},
-    select::{select_option, select_option_action, select_overlay_popup, select_separator},
+    motion::{MotionDuration, exit_settle_duration, fade_in},
 };
 use oxideterm_settings::SessionSortOrder;
 const MONITOR_EMERALD: u32 = 0x34d399;
 
 struct ActiveNodeGroup {
     node_id: String,
+    endpoint: Option<(String, String)>,
     title: String,
     subtitle: String,
     port: u32,
@@ -609,36 +607,6 @@ impl Workspace {
         Some(self.drawer(header, animated_content, None))
     }
 
-    fn sidebar_header_action(
-        &self,
-        id: impl Into<ElementId>,
-        icon: LucideIcon,
-        tooltip: String,
-        active: bool,
-        cx: &Context<Self>,
-        activate: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + Clone + 'static,
-    ) -> AnyElement {
-        let t = &self.tokens;
-        let btn = icon_button(
-            t,
-            glyph(
-                icon,
-                t.metrics.sidebar_action_icon_size,
-                if active { t.ui.text } else { t.ui.text_muted },
-            ),
-            IconButtonOptions {
-                has_background: active,
-                background: active.then_some(rgb(t.ui.bg_active)),
-                hover_background: Some(rgb(t.ui.bg_hover)),
-                ..IconButtonOptions::opaque_toolbar(t.metrics.sidebar_action_size, ButtonRadius::Md)
-            },
-        );
-        div()
-            .ml(px(2.0))
-            .child(self.bind_button(btn, id, tooltip, None, cx, activate))
-            .into_any_element()
-    }
-
     fn render_sidebar_search_bar(
         &self,
         id: &'static str,
@@ -707,329 +675,12 @@ impl Workspace {
         ))
     }
 
-    pub(super) fn render_connections_sort_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.connections_sort_menu_open
-            || self.rails.left.collapsed()
-            || self.rails.section != SidebarSection::Connections
-        {
-            return None;
-        }
-        let fields = [
-            SessionSortField::Name,
-            SessionSortField::Host,
-            SessionSortField::Port,
-            SessionSortField::Username,
-            SessionSortField::AuthType,
-            SessionSortField::Group,
-            SessionSortField::LastUsed,
-        ];
-        let mut popup = select_overlay_popup(&self.tokens, 220.0);
-        for field in fields {
-            let active = self.connections_sort_field == field;
-            let mut label = self.i18n.t(field.label_key());
-            if active {
-                label.push_str(match self.connections_sort_direction {
-                    SortDirection::Asc => " ↑",
-                    SortDirection::Desc => " ↓",
-                });
-            }
-            popup = popup.child(select_option_action(
-                select_option(&self.tokens, label, active),
-                false,
-                false,
-                cx.listener(move |h, _, _, cx| {
-                    if h.connections_sort_field == field {
-                        h.connections_sort_direction = match h.connections_sort_direction {
-                            SortDirection::Asc => SortDirection::Desc,
-                            SortDirection::Desc => SortDirection::Asc,
-                        };
-                    } else {
-                        h.connections_sort_field = field;
-                        h.connections_sort_direction = SortDirection::Asc;
-                    }
-                    h.connections_sort_menu_open = false;
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            ));
-        }
-        let m = self.tokens.metrics;
-        let anchor_x = m.activity_bar_width + self.rails.left.width() - 42.0;
-        let anchor_y = m.titlebar_height + m.tabbar_height + 4.0;
-        Some(
-            popover_backdrop()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|h, _, _, cx| {
-                        h.connections_sort_menu_open = false;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|h, _, _, cx| {
-                        h.connections_sort_menu_open = false;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .child(deferred(
-                    anchored()
-                        .anchor(Corner::TopRight)
-                        .position(point(px(anchor_x), px(anchor_y)))
-                        .position_mode(AnchoredPositionMode::Window)
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(popover_zoom_enter(
-                            &self.tokens,
-                            ("connections-sort-menu-motion", self.popover_generation),
-                            div().child(popup),
-                            -6.0,
-                            point(0.5, 0.0),
-                        )),
-                ))
-                .into_any_element(),
-        )
-    }
-
-    pub(super) fn render_connection_context_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let (node_id, pos) = self.connection_context_menu.clone()?;
-        let is_ble = crate::ble::is_ble_node(&node_id);
-        let connect_id = node_id.clone();
-        let edit_id = node_id.clone();
-        let delete_id = node_id.clone();
-        let mut popup = select_overlay_popup(&self.tokens, 176.0).child(select_option_action(
-            select_option(
-                &self.tokens,
-                self.i18n.t("sessionManager.actions.connect"),
-                false,
-            ),
-            false,
-            false,
-            cx.listener(move |h, _, w, cx| {
-                h.connection_context_menu = None;
-                h.connect_catalog_item(&connect_id, w, cx);
-                cx.stop_propagation();
-            }),
-        ));
-        if !is_ble
-            && self.demo
-            && !self
-                .files
-                .as_ref()
-                .is_some_and(|f| f.sftp_profiles.contains_key(&node_id))
-        {
-            let sftp_id = node_id.clone();
-            popup = popup.child(select_option_action(
-                select_option(
-                    &self.tokens,
-                    self.i18n.t("sessions.tree.actions.sftp"),
-                    false,
-                ),
-                false,
-                false,
-                cx.listener(move |h, _, _, cx| {
-                    h.connection_context_menu = None;
-                    h.open_node_sftp(&sftp_id, cx);
-                    cx.stop_propagation();
-                }),
-            ));
-        }
-        popup = popup
-            .child(select_separator(&self.tokens))
-            .child(select_option_action(
-                select_option(
-                    &self.tokens,
-                    self.i18n.t("sessionManager.actions.edit"),
-                    false,
-                ),
-                false,
-                false,
-                cx.listener(move |h, _, w, cx| {
-                    h.connection_context_menu = None;
-                    h.form(Some(&edit_id), None, w, cx);
-                    cx.stop_propagation();
-                }),
-            ))
-            .child(select_option_action(
-                select_option(
-                    &self.tokens,
-                    self.i18n.t("sessionManager.actions.delete"),
-                    false,
-                ),
-                false,
-                false,
-                cx.listener(move |h, _, w, cx| {
-                    h.connection_context_menu = None;
-                    h.request_profile_delete(&delete_id, w, cx);
-                    cx.stop_propagation();
-                }),
-            ));
-        Some(
-            popover_backdrop()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|h, _, _, cx| {
-                        h.connection_context_menu = None;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|h, _, _, cx| {
-                        h.connection_context_menu = None;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .child(deferred(
-                    anchored()
-                        .anchor(Corner::TopLeft)
-                        .position(pos)
-                        .position_mode(AnchoredPositionMode::Window)
-                        .snap_to_window_with_margin(px(8.0))
-                        .child(popover_zoom_enter(
-                            &self.tokens,
-                            ("connection-context-menu-motion", self.popover_generation),
-                            div().child(popup),
-                            -4.0,
-                            point(0.0, 0.0),
-                        )),
-                ))
-                .into_any_element(),
-        )
-    }
-
     pub(super) fn left_drawer(&self, cx: &Context<Self>) -> AnyElement {
         let t = self.tokens;
         let section = self.rails.section;
         let transition_gen = self.rails.section_transition(section.panel());
         if section == SidebarSection::Connections && self.demo {
-            let title_key = "sidebar.panels.connections_header";
-            let title_inner = div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(t.metrics.sidebar_title_font_size))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(t.ui.text_muted))
-                .child(self.i18n.t(title_key));
-            let title_element = if let Some(transition) = transition_gen {
-                fade_in(
-                    &t,
-                    ("sidebar-header-title", transition as usize),
-                    title_inner,
-                    MotionDuration::Micro,
-                )
-            } else {
-                title_inner.into_any_element()
-            };
-            let mut header = div().px(px(10.0)).gap(px(4.0)).child(title_element);
-
-            let sort_icon = self.connections_sort_direction.icon();
-            let actions = div()
-                .flex()
-                .items_center()
-                .child(self.sidebar_header_action(
-                    "sidebar-connections-search",
-                    LucideIcon::Search,
-                    self.i18n.t("sidebar.search.title"),
-                    self.connections_search_open,
-                    cx,
-                    |h, w, cx| {
-                        h.connections_sort_menu_open = false;
-                        h.connections_search_open = !h.connections_search_open;
-                        h.begin_disclosure(
-                            "connections-search".into(),
-                            h.connections_search_open,
-                            cx,
-                        );
-                        let view = h.fields.view(Field::Connections);
-                        if h.connections_search_open {
-                            w.focus(&view.read(cx).focus_handle(cx), cx);
-                        } else {
-                            view.update(cx, |v, cx| v.reset("", false, cx));
-                            w.focus(&h.focus, cx);
-                        }
-                        cx.notify();
-                    },
-                ))
-                .child(self.sidebar_header_action(
-                    "sidebar-connections-sort",
-                    sort_icon,
-                    self.i18n.t("sidebar.tooltips.sort"),
-                    self.connections_sort_menu_open,
-                    cx,
-                    |h, _, cx| {
-                        h.connections_sort_menu_open = !h.connections_sort_menu_open;
-                        if h.connections_sort_menu_open {
-                            h.popover_generation = h.popover_generation.wrapping_add(1);
-                        }
-                        h.session_sort_menu_open = false;
-                        cx.notify();
-                    },
-                ))
-                .child(self.sidebar_header_action(
-                    "sidebar-connections-open-tab",
-                    LucideIcon::ExternalLink,
-                    self.i18n.t("sidebar.tooltips.open_in_tab"),
-                    false,
-                    cx,
-                    |h, w, cx| h.action(Action::Catalog, w, cx),
-                ))
-                .child(self.sidebar_header_action(
-                    "sidebar-connections-new",
-                    LucideIcon::Plus,
-                    self.i18n.t("sidebar.tooltips.new_connection"),
-                    false,
-                    cx,
-                    |h, w, cx| h.action(Action::NewConnection, w, cx),
-                ));
-            header = header.child(if let Some(transition) = transition_gen {
-                fade_in(
-                    &t,
-                    ("sidebar-header-actions", transition as usize),
-                    actions,
-                    MotionDuration::Micro,
-                )
-            } else {
-                actions.into_any_element()
-            });
-            let body_col = div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .min_h_0()
-                .when(
-                    self.disclosure_motions
-                        .retained("connections-search", self.connections_search_open),
-                    |col| {
-                        col.child(self.disclosure_motions.render(
-                            "connections-search",
-                            &t,
-                            div().w_full().child(self.render_sidebar_search_bar(
-                                "connections-search-input",
-                                Field::Connections,
-                                cx,
-                            )),
-                            Some(36.0),
-                        ))
-                    },
-                )
-                .child(div().flex_1().min_h_0().child(self.connections_sidebar(cx)));
-            let body = if let Some(transition) = transition_gen {
-                slide_fade_in_x(
-                    &t,
-                    ("sidebar-section-body", transition as usize),
-                    body_col,
-                    -10.0,
-                    MotionDuration::Micro,
-                )
-            } else {
-                body_col.into_any_element()
-            };
-            return self.drawer(header, body, None);
+            return self.catalog.clone().into_any_element();
         }
 
         use session_view::HeaderAction::*;
@@ -1090,7 +741,6 @@ impl Workspace {
                             if h.session_sort_menu_open {
                                 h.popover_generation = h.popover_generation.wrapping_add(1);
                             }
-                            h.connections_sort_menu_open = false;
                             cx.notify();
                         }
                         View => {
@@ -1196,6 +846,9 @@ impl Workspace {
             .view(Field::Sessions)
             .update(cx, |v, cx| v.reset("", false, cx));
         self.expanded_nodes.insert(node.into());
+        if self.session_host_view {
+            self.reveal_host_group(node);
+        }
         if self.rails.section != SidebarSection::Sessions || self.rails.left.collapsed() {
             self.request(ShellRequest::Select(SidebarSection::Sessions), w, cx);
         }
@@ -1248,6 +901,11 @@ impl Workspace {
                     };
                     by_node.push(ActiveNodeGroup {
                         node_id: session.node.clone(),
+                        endpoint: if self.session_host_view && !ble_group && !local_group {
+                            profile.map(|r| (r.host.clone(), r.username.clone()))
+                        } else {
+                            None
+                        },
                         title,
                         subtitle,
                         port,
@@ -1324,32 +982,44 @@ impl Workspace {
             .flex()
             .flex_col();
 
-        for group in groups {
-            let expanded = self.expanded_nodes.contains(&group.node_id);
-            let owns_terminal = active_terminal.is_some_and(|active_id| {
-                group.terminals.iter().any(|(_, _, sid)| *sid == active_id)
-            });
-            let owns_tool_tab = tool_node.as_deref() == Some(group.node_id.as_str());
-            let owns_active_tab = owns_terminal || owns_tool_tab;
-            let header = self.render_session_node_header(group, expanded, owns_active_tab, cx);
-
-            let disc_key = format!("session-node:{}", group.node_id);
-            let show_children = self.disclosure_motions.retained(&disc_key, expanded);
-            let children = if show_children {
-                self.render_session_node_children(group, active_terminal, cx)
-            } else {
-                Vec::new()
-            };
-            list = list.child(session_view::list_item(tree::node(
-                &t,
-                &self.disclosure_motions,
-                &disc_key,
-                header,
-                children,
-            )));
+        let focused = |group: &ActiveNodeGroup| {
+            active_terminal.is_some_and(|id| group.terminals.iter().any(|(_, _, sid)| *sid == id))
+                || tool_node.as_deref() == Some(group.node_id.as_str())
+        };
+        if self.session_host_view {
+            return self.host_groups(list, groups, active_terminal, focused, cx);
         }
-
+        for group in groups {
+            list = list.child(self.session_node(group, focused(group), active_terminal, cx));
+        }
         list.into_any_element()
+    }
+    fn session_node(
+        &self,
+        group: &ActiveNodeGroup,
+        owns_active_tab: bool,
+        active_terminal: Option<TerminalSessionId>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let t = self.tokens;
+        let expanded = self.expanded_nodes.contains(&group.node_id);
+        let header = self.render_session_node_header(group, expanded, owns_active_tab, cx);
+
+        let disc_key = format!("session-node:{}", group.node_id);
+        let show_children = self.disclosure_motions.retained(&disc_key, expanded);
+        let children = if show_children {
+            self.render_session_node_children(group, active_terminal, 1, &[], cx)
+        } else {
+            Vec::new()
+        };
+        session_view::list_item(tree::node(
+            &t,
+            &self.disclosure_motions,
+            &disc_key,
+            header,
+            children,
+        ))
+        .into_any_element()
     }
 
     fn render_session_node_header(
@@ -1376,12 +1046,7 @@ impl Workspace {
         let connected = group.connected;
         let node_id = group.node_id.clone();
         let terminal_count = group.terminals.len();
-        let display_title = if self.session_host_view && !group.subtitle.is_empty() {
-            group.subtitle.clone()
-        } else {
-            group.title.clone()
-        };
-
+        let display_title = group.title.clone();
         let settings = self.settings.read(cx).settings(cx);
         let toggle = move |h: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
             let now_expanded = if h.expanded_nodes.insert(node_id.clone()) {
@@ -1433,6 +1098,8 @@ impl Workspace {
         &self,
         group: &ActiveNodeGroup,
         active_terminal: Option<TerminalSessionId>,
+        depth: usize,
+        rails: &[bool],
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         #[derive(Clone, Copy)]
@@ -1464,8 +1131,8 @@ impl Workspace {
         let lifecycle = (!group.local_group).then_some(Close);
         tree::segments(
             &self.tokens,
-            1,
-            &[],
+            depth,
+            rails,
             false,
             &group.terminals,
             tools.into_iter(),
@@ -1597,226 +1264,5 @@ impl Workspace {
                 )
             },
         )
-    }
-    fn connections_sidebar(&self, cx: &Context<Self>) -> AnyElement {
-        let t = self.tokens;
-        let theme = t.ui;
-        let query = self
-            .fields
-            .view(Field::Connections)
-            .read(cx)
-            .text()
-            .trim()
-            .to_lowercase();
-        let mut items: Vec<_> = self
-            .catalog_data
-            .items
-            .iter()
-            .filter_map(|row| match &row.target {
-                SessionManagerOpenTarget::Connection(id)
-                | SessionManagerOpenTarget::Ble(id)
-                | SessionManagerOpenTarget::StandaloneSftp(id)
-                    if query.is_empty()
-                        || row.name.to_lowercase().contains(&query)
-                        || row.subtitle.to_lowercase().contains(&query)
-                        || row.host.to_lowercase().contains(&query) =>
-                {
-                    Some((id.clone(), row))
-                }
-                _ => None,
-            })
-            .collect();
-        items.sort_by(|a, b| {
-            let ord = match self.connections_sort_field {
-                SessionSortField::Name => a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()),
-                SessionSortField::Host => a.1.host.to_lowercase().cmp(&b.1.host.to_lowercase()),
-                SessionSortField::Port => a.1.port.cmp(&b.1.port),
-                SessionSortField::Username => {
-                    a.1.username
-                        .to_lowercase()
-                        .cmp(&b.1.username.to_lowercase())
-                }
-                SessionSortField::AuthType => {
-                    crate::ble::is_ble_node(&a.0).cmp(&crate::ble::is_ble_node(&b.0))
-                }
-                SessionSortField::Group => a.1.group.cmp(&b.1.group),
-                SessionSortField::LastUsed => a.1.last_used.cmp(&b.1.last_used),
-            };
-            match self.connections_sort_direction {
-                SortDirection::Asc => ord,
-                SortDirection::Desc => ord.reverse(),
-            }
-        });
-
-        if items.is_empty() {
-            if !query.is_empty() {
-                return div()
-                    .p_4()
-                    .text_size(px(t.metrics.sidebar_title_font_size))
-                    .text_color(rgb(theme.text_muted))
-                    .child(self.i18n.t("sidebar.search.empty"))
-                    .into_any_element();
-            }
-            return div()
-                .id("connections-sidebar-empty")
-                .size_full()
-                .px_3()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .child(glyph(
-                    LucideIcon::LayoutList,
-                    t.metrics.empty_sidebar_icon_size,
-                    theme.text_muted,
-                ))
-                .child(
-                    div()
-                        .text_size(px(t.metrics.empty_sidebar_title_font_size))
-                        .text_color(rgb(theme.text_muted))
-                        .child(self.i18n.t("layout.empty.recent_connections_empty")),
-                )
-                .into_any_element();
-        }
-
-        div()
-            .id("connections-sidebar-list")
-            .size_full()
-            .overflow_y_scroll()
-            .pt(px(PRIMARY_SIDEBAR_CONTENT_TOP_INSET))
-            .px_1()
-            .flex()
-            .flex_col()
-            .gap(px(2.0))
-            .children(items.into_iter().map(|(node_id, row)| {
-                let is_ble = crate::ble::is_ble_node(&node_id);
-                let is_connected = self
-                    .sessions
-                    .values()
-                    .any(|s| s.node == node_id && s.connected(self.ready));
-                let is_selected = self.selected_connection_id.as_deref() == Some(node_id.as_str());
-                let semantic = if is_ble { theme.warning } else { theme.info };
-                let icon_box = div()
-                    .size(px(24.0))
-                    .flex_none()
-                    .rounded(px(t.radii.sm))
-                    .bg(rgba((semantic << 8) | 0x26))
-                    .when(!is_ble, |badge| {
-                        badge
-                            .border_1()
-                            .border_color(rgba((theme.text << 8) | 0x1a))
-                    })
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(glyph(
-                        if is_ble {
-                            LucideIcon::Bluetooth
-                        } else if matches!(row.target, SessionManagerOpenTarget::StandaloneSftp(_))
-                        {
-                            LucideIcon::FolderSync
-                        } else {
-                            LucideIcon::Server
-                        },
-                        14.0,
-                        semantic,
-                    ));
-                let click_id = node_id.clone();
-                let ctx_id = node_id.clone();
-                div()
-                    .id(SharedString::from(format!(
-                        "connections-sidebar-row-{node_id}"
-                    )))
-                    .relative()
-                    .w_full()
-                    .min_w_0()
-                    .px_2()
-                    .py(px(5.0))
-                    .rounded(px(t.radii.sm))
-                    .flex()
-                    .items_center()
-                    .gap(px(t.spacing.two))
-                    .cursor_pointer()
-                    .when(is_selected, |r| {
-                        r.bg(rgba((theme.accent << 8) | 0x1a)).child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .top(px(5.0))
-                                .bottom(px(5.0))
-                                .w(px(2.0))
-                                .rounded_full()
-                                .bg(rgb(theme.accent)),
-                        )
-                    })
-                    .when(!is_selected, |r| {
-                        r.hover(move |r| r.bg(rgb(theme.bg_hover)))
-                    })
-                    .child(icon_box)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .min_w_0()
-                                    .items_center()
-                                    .gap_1()
-                                    .when(is_connected, |title_row| {
-                                        title_row.child(
-                                            div()
-                                                .flex_none()
-                                                .size(px(6.0))
-                                                .rounded_full()
-                                                .bg(rgb(theme.success)),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(px(t.metrics.ui_text_xs))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(rgb(theme.text))
-                                            .child(row.name.clone()),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(t.metrics.ui_text_2xs))
-                                    .text_color(rgb(theme.text_muted))
-                                    .child(row.subtitle.clone()),
-                            ),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |h, e: &MouseDownEvent, w, cx| {
-                            h.selected_connection_id = Some(click_id.clone());
-                            if e.click_count >= 2 {
-                                h.connect_catalog_item(&click_id, w, cx);
-                            } else {
-                                cx.notify();
-                            }
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |h, e: &MouseDownEvent, _, cx| {
-                            h.selected_connection_id = Some(ctx_id.clone());
-                            h.popover_generation = h.popover_generation.wrapping_add(1);
-                            h.connection_context_menu = Some((ctx_id.clone(), e.position));
-                            cx.stop_propagation();
-                            cx.notify();
-                        }),
-                    )
-            }))
-            .into_any_element()
     }
 }

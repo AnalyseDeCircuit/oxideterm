@@ -19,7 +19,6 @@ const MANAGER_RECENT_ICON_SIZE: f32 = 28.0;
 const MANAGER_RECENT_ICON_GLYPH_SIZE: f32 = 14.0;
 const MANAGER_GRID_CARD_MIN_WIDTH: f32 = 260.0;
 const MANAGER_GRID_CARD_BASIS: f32 = 320.0;
-#[cfg(not(target_family = "wasm"))]
 const MANAGER_SIDEBAR_TREE_ESTIMATED_ROW_HEIGHT: f32 = 38.0;
 const MANAGER_ROW_ACTION_MENU_WIDTH: f32 = 176.0;
 const MANAGER_ROW_ACTION_MENU_CONNECTION_HEIGHT: f32 = 192.0;
@@ -136,7 +135,6 @@ impl CatalogView {
         )
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn session_manager_sidebar_tree_list_spec() -> TauriVirtualListSpec {
         TauriVirtualListSpec::new(
             px(MANAGER_SIDEBAR_TREE_ESTIMATED_ROW_HEIGHT),
@@ -199,7 +197,6 @@ impl CatalogView {
         );
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn sync_session_manager_sidebar_tree_list_state(
         &self,
         rows: &[SessionManagerTreeRow],
@@ -1092,7 +1089,6 @@ impl CatalogView {
         )
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn render_session_manager_sidebar_tree_row(
         &self,
         rows: &[SessionManagerTreeRow],
@@ -2906,6 +2902,17 @@ impl CatalogView {
             } else {
                 Vec::new()
             };
+        let files_target = match &menu.target {
+            SessionManagerRowActionTarget::Connection(id)
+                if self
+                    .open_files
+                    .as_ref()
+                    .is_some_and(|action| (action.allowed)(id, cx)) =>
+            {
+                Some(id.clone())
+            }
+            _ => None,
+        };
         let supports_sftp_console = self.environment.sftp_console_enabled
             && matches!(
                 &menu.target,
@@ -2913,7 +2920,11 @@ impl CatalogView {
                     | SessionManagerRowActionTarget::SshConfig(_)
                     | SessionManagerRowActionTarget::StandaloneSftp(_)
             );
-        let sftp_console_height = if supports_sftp_console { 32.0 } else { 0.0 };
+        let sftp_console_height = if supports_sftp_console || files_target.is_some() {
+            32.0
+        } else {
+            0.0
+        };
         let menu_height = match &menu.target {
             SessionManagerRowActionTarget::Connection(_) => {
                 MANAGER_ROW_ACTION_MENU_CONNECTION_HEIGHT + sftp_console_height
@@ -2993,6 +3004,9 @@ impl CatalogView {
                 }
                 SessionManagerRowActionTarget::Connection(_) => {
                     labels.push(self.i18n.t("sessionManager.actions.connect"));
+                    if files_target.is_some() {
+                        labels.push(self.i18n.t("sessions.tree.actions.sftp"));
+                    }
                     if supports_sftp_console {
                         labels.push(self.i18n.t("sessionManager.actions.open_sftp_console"));
                     }
@@ -3127,6 +3141,28 @@ impl CatalogView {
                 },
                 cx,
             ));
+            if let Some(id) = files_target {
+                popup = popup.child(self.render_session_manager_menu_action(
+                    oxideterm_gpui_ui::dropdown_menu::dropdown_menu_item_with_icon(
+                        &self.tokens,
+                        "lucide/folder-open.svg",
+                        self.i18n.t("sessions.tree.actions.sftp"),
+                        false,
+                        false,
+                    ),
+                    false,
+                    false,
+                    has_background,
+                    move |this, _, _, cx| {
+                        this.close_session_row_menus(cx);
+                        if let Some(action) = &this.open_files {
+                            (action.open)(id.clone(), cx);
+                        }
+                        cx.stop_propagation();
+                    },
+                    cx,
+                ));
+            }
             if supports_sftp_console {
                 popup = popup.child(self.render_session_manager_menu_action(
                     oxideterm_gpui_ui::dropdown_menu::dropdown_menu_item_with_icon(
@@ -3976,7 +4012,6 @@ impl CatalogView {
         )
     }
 
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn render_session_manager_sidebar_tree(
         &mut self,
         items: Vec<CatalogRow>,
