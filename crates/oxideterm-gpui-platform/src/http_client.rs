@@ -1,14 +1,36 @@
 use std::{
+    io,
+    pin::Pin,
     sync::{Arc, Mutex},
+    task::{Context, Poll},
     time::Duration,
 };
 
-use futures::{AsyncReadExt, future::BoxFuture};
+use futures::{AsyncRead, AsyncReadExt, TryStreamExt, future::BoxFuture};
 use gpui::http_client::{
     AsyncBody, HttpClient, RedirectPolicy, Request, RequestTimeout, Response, Url,
     http::HeaderValue,
 };
 use tokio_util::task::AbortOnDropHandle;
+
+// GPUI may poll the response from outside Tokio. Read on demand so dropping a
+// bounded image read also drops the network body without a detached producer.
+struct AssetBody<R> {
+    reader: R,
+    runtime: Arc<tokio::runtime::Runtime>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for AssetBody<R> {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        let body = self.get_mut();
+        let _guard = body.runtime.enter();
+        Pin::new(&mut body.reader).poll_read(cx, buffer)
+    }
+}
 
 struct LazyClient {
     client: Mutex<Option<reqwest::Client>>,
@@ -107,8 +129,9 @@ impl HttpClient for AssetHttpClient {
             let client = client.map_err(reqwest::Error::without_url)?;
             // GPUI polls assets outside Tokio. Keep the runtime alive for the request
             // and cancel network work when GPUI drops the asset future.
-            AbortOnDropHandle::new(runtime.spawn(async move {
-                tokio::time::timeout(timeout, async move {
+            let mut response = AbortOnDropHandle::new(runtime.spawn(async move {
+                let deadline = tokio::time::Instant::now() + timeout;
+                tokio::time::timeout_at(deadline, async move {
                     let (parts, mut body) = request.into_parts();
                     let has_body = !matches!(&body.0, gpui::http_client::Inner::Empty);
                     let mut bytes = zeroize::Zeroizing::new(Vec::new());
@@ -120,35 +143,34 @@ impl HttpClient for AssetHttpClient {
                         .request(parts.method, parts.uri.to_string())
                         .headers(parts.headers)
                         .version(parts.version)
-                        .timeout(timeout);
+                        // Reqwest carries this deadline through response streaming.
+                        .timeout(deadline.saturating_duration_since(tokio::time::Instant::now()));
                     if has_body {
                         request = request.body(bytes.to_vec());
                     }
                     let request = request.build().map_err(reqwest::Error::without_url)?;
                     drop(bytes);
-                    let response = client
+                    client
                         .execute(request)
                         .await
-                        .map_err(reqwest::Error::without_url)?;
-                    let status = response.status();
-                    let version = response.version();
-                    let headers = response.headers().clone();
-                    let body = response
-                        .bytes()
-                        .await
-                        .map_err(reqwest::Error::without_url)?
-                        .to_vec();
-                    let mut response = Response::builder()
-                        .status(status)
-                        .version(version)
-                        .body(AsyncBody::from(body))?;
-                    *response.headers_mut() = headers;
-                    Ok(response)
+                        .map_err(|error| anyhow::Error::new(error.without_url()))
                 })
                 .await
                 .map_err(|_| anyhow::anyhow!("Asset HTTP request timed out"))?
             }))
-            .await?
+            .await??;
+            let builder = Response::builder()
+                .status(response.status())
+                .version(response.version());
+            let headers = std::mem::take(response.headers_mut());
+            let reader = response
+                .bytes_stream()
+                .map_err(|error| io::Error::other(error.without_url()))
+                .into_async_read();
+            let mut response =
+                builder.body(AsyncBody::from_reader(AssetBody { reader, runtime }))?;
+            *response.headers_mut() = headers;
+            Ok(response)
         })
     }
 }
@@ -175,6 +197,8 @@ mod tests {
                 "/redirect",
                 "/image.svg",
                 "/payload",
+                "/prefix",
+                "/slow-body",
                 "/slow",
                 "/cancel",
             ] {
@@ -211,6 +235,13 @@ mod tests {
                     let mut body = [0; 13];
                     connection.read_exact(&mut body).unwrap();
                     assert_eq!(&body, b"asset-request");
+                }
+                if matches!(expected_path, "/prefix" | "/slow-body") {
+                    // Do not send the remainder. A buffered bridge cannot return
+                    // the prefix, and a headers-only deadline cannot stop this read.
+                    connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1024\r\nConnection: close\r\n\r\nok").unwrap();
+                    assert_eq!(connection.read(&mut byte).unwrap(), 0);
+                    continue;
                 }
                 if expected_path == "/slow" || expected_path == "/cancel" {
                     if expected_path == "/cancel" {
@@ -278,6 +309,27 @@ mod tests {
         let mut body = Vec::new();
         futures::executor::block_on(response.body_mut().read_to_end(&mut body)).unwrap();
         assert_eq!(body, image);
+        for path in ["/prefix", "/slow-body"] {
+            let request = Request::builder()
+                .uri(format!("http://{address}{path}"))
+                .timeout(Duration::from_millis(500))
+                .body(AsyncBody::empty())
+                .unwrap();
+            let mut response = futures::executor::block_on(client.send(request)).unwrap();
+            let mut prefix = [0; 2];
+            futures::executor::block_on(response.body_mut().read_exact(&mut prefix)).unwrap();
+            assert_eq!(&prefix, b"ok");
+            if path == "/slow-body" {
+                let error = futures::executor::block_on(response.body_mut().read(&mut prefix))
+                    .expect_err("the deadline must cover the response body");
+                assert!(
+                    error
+                        .get_ref()
+                        .and_then(|err| err.downcast_ref::<reqwest::Error>())
+                        .is_some_and(reqwest::Error::is_timeout)
+                );
+            }
+        }
         let request = Request::builder()
             .uri(format!("http://{address}/slow"))
             .timeout(Duration::from_millis(100))

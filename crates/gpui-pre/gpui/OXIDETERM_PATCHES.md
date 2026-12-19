@@ -112,6 +112,10 @@ interrupting another interaction in the same window.
 - Image loading: apply the upstream bounded file reader to rotated paths too;
   remote fetches use the upstream body limit and timeout. Preserve local
   animation budgets, sized decode and reloadable still backgrounds.
+  The desktop asset bridge streams reqwest bodies on demand under its Tokio
+  runtime; the original deadline covers the body. Browser fetch keeps a scoped
+  timer and the cancellation controller through body consumption without
+  requiring AbortSignal.any or AbortSignal.timeout.
 - Linux XIM: the separate MIT patches resolve as `zed-xim`,
   `zed-xim-ctext` and `zed-xim-parser` 0.3.0 (xim-rs revision
   `79288e8e39c58620da46eb2be632b304e81b05bb`). Keep the checked segment parser, 7/8-bit Chinese
