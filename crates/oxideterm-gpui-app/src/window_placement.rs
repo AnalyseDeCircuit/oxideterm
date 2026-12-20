@@ -151,11 +151,12 @@ fn fit_window_to_display(
     let minimum_height = metrics.window_min_height.min(display.height);
     let width = window.width.clamp(minimum_width, display.width);
     let height = window.height.clamp(minimum_height, display.height);
+    // Adding the origin first can round a full-span window's upper bound below the origin.
+    let max_x = display.x + (display.width - width);
+    let max_y = display.y + (display.height - height);
     LogicalWindowRect {
-        x: window.x.clamp(display.x, display.x + display.width - width),
-        y: window
-            .y
-            .clamp(display.y, display.y + display.height - height),
+        x: window.x.clamp(display.x, max_x),
+        y: window.y.clamp(display.y, max_y),
         width,
         height,
     }
@@ -292,6 +293,45 @@ mod tests {
                 restore_window_rect(saved, &[primary, secondary], Some(primary)),
                 expected,
                 "{name}",
+            );
+        }
+
+        // At 150% scaling, a full width or height must pin only that axis (#990).
+        let scaled = LogicalWindowRect {
+            x: 100.0 / 1.5,
+            y: -154.0 / 1.5,
+            width: 1280.0,
+            height: 1040.0 / 1.5,
+        };
+        for (width, height, expected) in [
+            (
+                1000,
+                694,
+                LogicalWindowRect {
+                    x: 100.0,
+                    width: 1000.0,
+                    ..scaled
+                },
+            ),
+            (
+                1280,
+                600,
+                LogicalWindowRect {
+                    y: -60.0,
+                    height: 600.0,
+                    ..scaled
+                },
+            ),
+        ] {
+            let saved = WindowGeometry {
+                x: 100,
+                y: -60,
+                width,
+                height,
+            };
+            assert_eq!(
+                restore_window_rect(Some(saved), &[scaled], Some(scaled)),
+                expected
             );
         }
     }
