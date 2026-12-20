@@ -24,14 +24,14 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CS_HREDRAW, CS_VREDRAW, CreatePopupMenu, CreateWindowExW,
                 DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos,
-                GetMessageW, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic, LR_DEFAULTSIZE,
-                LR_LOADFROMFILE, LR_SHARED, LoadImageW, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-                PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SW_HIDE, SW_RESTORE,
-                SW_SHOW, SendMessageW, SetForegroundWindow, ShowWindowAsync, TPM_NONOTIFY,
-                TPM_RETURNCMD, TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TranslateMessage,
-                WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
-                WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETICON, WNDCLASSW,
-                WS_OVERLAPPED,
+                GetMessageW, GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic,
+                LR_DEFAULTSIZE, LR_LOADFROMFILE, LR_SHARED, LoadImageW, MF_SEPARATOR, MF_STRING,
+                MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+                SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW,
+                SendMessageW, SetForegroundWindow, ShowWindowAsync, TPM_NONOTIFY, TPM_RETURNCMD,
+                TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TranslateMessage, WINDOW_EX_STYLE,
+                WINDOW_STYLE, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+                WM_NULL, WM_RBUTTONUP, WM_SETICON, WNDCLASSW, WS_OVERLAPPED,
             },
         },
     },
@@ -59,7 +59,13 @@ static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static KEEP_RUNNING_ON_CLOSE: AtomicBool = AtomicBool::new(true);
 static EVENT_TX: OnceLock<Mutex<Option<DesktopPresenceDeliverySender>>> = OnceLock::new();
 static MENU: OnceLock<Mutex<DesktopPresenceMenu>> = OnceLock::new();
-static APP_ICON_HANDLES: OnceLock<Mutex<Vec<isize>>> = OnceLock::new();
+#[derive(Clone, Copy)]
+struct AppIconHandles {
+    big: isize,
+    small: isize,
+}
+
+static APP_ICON_HANDLES: OnceLock<Mutex<Vec<AppIconHandles>>> = OnceLock::new();
 
 pub(crate) fn install_for_window(
     window: &mut Window,
@@ -147,24 +153,44 @@ pub(crate) fn request_quit() {
     }
 }
 
+fn load_file_icon_sized(
+    wide_path: &[u16],
+    width: i32,
+    height: i32,
+) -> anyhow::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
+    let (cx, cy, flags) = if width > 0 && height > 0 {
+        (width, height, LR_LOADFROMFILE)
+    } else {
+        (0, 0, LR_DEFAULTSIZE | LR_LOADFROMFILE)
+    };
+    let handle = unsafe {
+        LoadImageW(None, PCWSTR(wide_path.as_ptr()), IMAGE_ICON, cx, cy, flags)
+            .context("unable to load icon file")?
+    };
+    Ok(windows::Win32::UI::WindowsAndMessaging::HICON(handle.0))
+}
+
 pub(crate) fn set_application_icon(icon_path: &Path) -> anyhow::Result<()> {
     let wide_path = icon_path
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
-    let handle = unsafe {
-        LoadImageW(
-            None,
-            PCWSTR(wide_path.as_ptr()),
-            IMAGE_ICON,
-            0,
-            0,
-            LR_DEFAULTSIZE | LR_LOADFROMFILE,
+    let (big_w, big_h, small_w, small_h) = unsafe {
+        (
+            GetSystemMetrics(SM_CXICON),
+            GetSystemMetrics(SM_CYICON),
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
         )
-        .with_context(|| format!("unable to load icon {}", icon_path.display()))?
     };
-    let icon = windows::Win32::UI::WindowsAndMessaging::HICON(handle.0);
+    let big = load_file_icon_sized(&wide_path, big_w, big_h)
+        .with_context(|| format!("unable to load icon {}", icon_path.display()))?;
+    let small = load_file_icon_sized(&wide_path, small_w, small_h).unwrap_or(big);
+    let handles = AppIconHandles {
+        big: big.0 as isize,
+        small: small.0 as isize,
+    };
 
     // Win32 windows and the notification area retain the HICON by handle, so
     // keep every user-selected icon alive for the remainder of the process.
@@ -172,18 +198,18 @@ pub(crate) fn set_application_icon(icon_path: &Path) -> anyhow::Result<()> {
         .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
         .expect("application icon handle store poisoned")
-        .push(icon.0 as isize);
+        .push(handles);
 
     let main_hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as _);
     if !main_hwnd.is_invalid() {
-        apply_app_icon_to_window(main_hwnd, icon);
+        apply_app_icon_to_window(main_hwnd, handles);
     }
 
     let tray_hwnd = HWND(TRAY_HWND.load(Ordering::SeqCst) as _);
     if !tray_hwnd.is_invalid() {
         let mut data = base_notify_icon_data(tray_hwnd);
         data.uFlags = NIF_ICON;
-        data.hIcon = icon;
+        data.hIcon = small;
         unsafe {
             Shell_NotifyIconW(NIM_MODIFY, &data)
                 .as_bool()
@@ -195,35 +221,34 @@ pub(crate) fn set_application_icon(icon_path: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn current_app_icon() -> Option<windows::Win32::UI::WindowsAndMessaging::HICON> {
+fn current_app_icon() -> Option<AppIconHandles> {
     APP_ICON_HANDLES
         .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
         .expect("application icon handle store poisoned")
         .last()
         .copied()
-        .map(|handle| windows::Win32::UI::WindowsAndMessaging::HICON(handle as _))
 }
 
 fn apply_current_app_icon_to_window(hwnd: HWND) {
-    if let Some(icon) = current_app_icon() {
-        apply_app_icon_to_window(hwnd, icon);
+    if let Some(icons) = current_app_icon() {
+        apply_app_icon_to_window(hwnd, icons);
     }
 }
 
-fn apply_app_icon_to_window(hwnd: HWND, icon: windows::Win32::UI::WindowsAndMessaging::HICON) {
+fn apply_app_icon_to_window(hwnd: HWND, icons: AppIconHandles) {
     unsafe {
         let _ = SendMessageW(
             hwnd,
             WM_SETICON,
             Some(WPARAM(ICON_BIG as usize)),
-            Some(LPARAM(icon.0 as isize)),
+            Some(LPARAM(icons.big)),
         );
         let _ = SendMessageW(
             hwnd,
             WM_SETICON,
             Some(WPARAM(ICON_SMALL as usize)),
-            Some(LPARAM(icon.0 as isize)),
+            Some(LPARAM(icons.small)),
         );
     }
 }
@@ -409,7 +434,11 @@ fn add_tray_icon(hwnd: HWND) -> anyhow::Result<()> {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = TRAY_CALLBACK_MESSAGE;
     data.hIcon = current_app_icon()
-        .map(Ok)
+        .map(|icons| {
+            Ok(windows::Win32::UI::WindowsAndMessaging::HICON(
+                icons.small as _,
+            ))
+        })
         .unwrap_or_else(|| load_app_icon().context("failed to load tray icon resource"))?;
     set_tip(&mut data, &current_menu().app_name);
 
@@ -445,14 +474,21 @@ fn base_notify_icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
 
 fn load_app_icon() -> anyhow::Result<windows::Win32::UI::WindowsAndMessaging::HICON> {
     let module = unsafe { GetModuleHandleW(None).context("unable to get module handle")? };
+    let (small_w, small_h) =
+        unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+    let (cx, cy, flags) = if small_w > 0 && small_h > 0 {
+        (small_w, small_h, LR_SHARED)
+    } else {
+        (0, 0, LR_DEFAULTSIZE | LR_SHARED)
+    };
     let handle = unsafe {
         LoadImageW(
             Some(module.into()),
             PCWSTR(1 as _),
             IMAGE_ICON,
-            0,
-            0,
-            LR_DEFAULTSIZE | LR_SHARED,
+            cx,
+            cy,
+            flags,
         )
         .context("unable to load embedded icon")?
     };
@@ -516,9 +552,9 @@ mod tests {
     use windows::Win32::{
         Foundation::RECT,
         UI::WindowsAndMessaging::{
-            GetSystemMetrics, GetWindowRect, IsWindowVisible, IsZoomed, PM_REMOVE, PeekMessageW,
-            SM_CXSCREEN, SM_CYSCREEN, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWNORMAL, ShowWindow,
-            WS_OVERLAPPEDWINDOW, WS_POPUP,
+            GetWindowRect, IsWindowVisible, IsZoomed, PM_REMOVE, PeekMessageW, SM_CXSCREEN,
+            SM_CYSCREEN, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWNORMAL, ShowWindow, WS_OVERLAPPEDWINDOW,
+            WS_POPUP,
         },
     };
 
