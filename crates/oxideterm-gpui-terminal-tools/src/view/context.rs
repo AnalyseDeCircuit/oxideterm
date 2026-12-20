@@ -1,219 +1,11 @@
-// Copyright (C) 2026 AnalyseDeCircuit
+// Copyright (C) 2026 OxideTerm contributors.
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
-use oxideterm_gpui_command_sender::directory::{self, DirectoryAction};
-
-fn ssh_latency_display(
-    sample: oxideterm_ssh::SshLatencySnapshot,
-    i18n: &oxideterm_i18n::I18n,
-) -> (String, StatusTone, String) {
-    use oxideterm_ssh::SshLatencySnapshot::*;
-    let (label, tone, key) = match sample {
-        Measured {
-            millis,
-            measured_at,
-        } => {
-            let tone = match millis {
-                0..100 => StatusTone::Success,
-                100..300 => StatusTone::Warning,
-                _ => StatusTone::Error,
-            };
-            // Bound the toolbar label; the tooltip retains the exact measurement.
-            // Truncate tenths so 999.999 seconds does not round into an extra digit.
-            let label = match millis {
-                0..1000 => format!("{millis} ms"),
-                1000..1_000_000 => format!("{}.{:01} s", millis / 1000, millis % 1000 / 100),
-                _ => "≥1000 s".into(),
-            };
-            let detail = i18n
-                .t("terminal.ssh_latency.measured")
-                .replace("{{millis}}", &millis.to_string())
-                .replace("{{seconds}}", &measured_at.elapsed().as_secs().to_string());
-            return (label, tone, detail);
-        }
-        Timeout => (
-            format!(">{} s", oxideterm_ssh::SSH_LATENCY_TIMEOUT.as_secs()),
-            StatusTone::Error,
-            "terminal.ssh_latency.timeout",
-        ),
-        Pending => (
-            "…".into(),
-            StatusTone::Neutral,
-            "terminal.ssh_latency.pending",
-        ),
-        Unavailable => (
-            "—".into(),
-            StatusTone::Neutral,
-            "terminal.ssh_latency.unavailable",
-        ),
-        Unsupported => (
-            "—".into(),
-            StatusTone::Neutral,
-            "terminal.ssh_latency.unsupported",
-        ),
-        Stale => (
-            "—".into(),
-            StatusTone::Neutral,
-            "terminal.ssh_latency.stale",
-        ),
-    };
-    let detail = i18n.t(key).replace(
-        "{{seconds}}",
-        &oxideterm_ssh::SSH_LATENCY_TIMEOUT.as_secs().to_string(),
-    );
-    (label, tone, detail)
-}
-
-impl WorkspaceApp {
-    pub(super) fn terminal_command_action_button(
-        &self,
-        icon: LucideIcon,
-        icon_color: Rgba,
-        disabled: bool,
-        background: Option<Rgba>,
-        tooltip_id: &'static str,
-        tooltip_title: String,
-        listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        oxideterm_gpui_command_sender::toolbar::action_button(
-            &self.tokens,
-            icon,
-            icon_color,
-            disabled,
-            background,
-            tooltip_id,
-            tooltip_title,
-            listener,
-            Self::toolbar_hint,
-            cx,
-        )
-    }
-
-    pub(super) fn render_terminal_latency_indicator(
-        &self,
-        target_label: String,
-        visible: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let latency = self
-            .active_ssh_terminal_node_id(cx)
-            .filter(|_| {
-                self.settings_store
-                    .settings()
-                    .terminal
-                    .command_bar
-                    .ssh_latency
-            })
-            .map(|node| {
-                self.workspace_runtime
-                    .update(cx, |runtime, cx| runtime.ssh_latency(&node, visible, cx))
-            });
-        let chip_style = ContextChipOptions::new();
-        latency.map(|sample| {
-            let (label, tone, detail) = ssh_latency_display(sample, &self.i18n);
-            let tooltip_id = "terminal-command-ssh-latency";
-            let tooltip_title = format!("{target_label}\n{detail}");
-            div()
-                .id(tooltip_id)
-                .h(px(chip_style.height))
-                .px(px(2.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .whitespace_nowrap()
-                .font_family(settings_mono_font_family(self.settings_store.settings()))
-                .text_size(px(chip_style.font_size))
-                .text_color(oxideterm_gpui_ui::status_pill_colors(&self.tokens, tone, false).text)
-                .child(label)
-                .on_mouse_move(
-                    cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                        this.queue_workspace_tooltip(
-                            tooltip_id,
-                            tooltip_title.clone(),
-                            f32::from(event.position.x) + 12.0,
-                            f32::from(event.position.y) + 16.0,
-                            cx,
-                        );
-                    }),
-                )
-                .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                    if !*hovered {
-                        this.clear_workspace_tooltip(tooltip_id, cx);
-                    }
-                }))
-                .into_any_element()
-        })
-    }
-
-    pub(super) fn render_terminal_cwd_chip(
-        &self,
-        snapshot: Option<CurrentDirectorySnapshot>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let active = self.terminal.read(cx).cwd_picker_open();
-        let workspace = cx.entity();
-        let tooltip_id = "terminal-cwd-chip";
-        let tooltip_label = terminal_cwd_chip_tooltip(
-            snapshot.as_ref(),
-            self.active_terminal_cwd_host(cx),
-            &self.i18n,
-        );
-        let pending = self.active_terminal_cwd_is_pending(cx);
-        let path = snapshot
-            .as_ref()
-            .map(|snapshot| terminal_cwd_chip_label(snapshot.path()))
-            .unwrap_or_else(|| "...".to_string());
-        select_anchor_probe(
-            SelectAnchorId::TerminalCwdMenu,
-            directory::directory_chip(&self.tokens, path, active, pending)
-                .on_mouse_move(
-                    cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                        if this.terminal.read(cx).cwd_picker_open() {
-                            this.clear_workspace_tooltip(tooltip_id, cx);
-                            return;
-                        }
-                        this.queue_workspace_tooltip(
-                            tooltip_id,
-                            tooltip_label.clone(),
-                            f32::from(event.position.x) + 12.0,
-                            f32::from(event.position.y) + 16.0,
-                            cx,
-                        );
-                    }),
-                )
-                .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                    if !*hovered {
-                        this.clear_workspace_tooltip(tooltip_id, cx);
-                    }
-                }))
-                .font_family(settings_mono_font_family(self.settings_store.settings()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.clear_workspace_tooltip("terminal-cwd-chip", cx);
-                        if this.terminal.read(cx).cwd_picker_open() {
-                            this.close_terminal_cwd_picker(cx);
-                        } else {
-                            this.open_terminal_cwd_picker(cx);
-                        }
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                ),
-            move |anchor, _window, cx| {
-                let _ = workspace.update(cx, |this, cx| {
-                    this.update_select_anchor(anchor, cx);
-                });
-            },
-        )
-        .into_any_element()
-    }
-
+impl PanelView {
     pub(super) fn render_terminal_cwd_picker(&self, cx: &mut Context<Self>) -> AnyElement {
-        let left = self.terminal_cwd_picker_left();
-        let search = self.render_terminal_cwd_search(cx);
+        let left = self.left();
+        let search = self.host.input(PanelInput::Directory, cx);
         let context = self
             .terminal
             .read(cx)
@@ -280,9 +72,7 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let display_path = path.clone();
-        let current_terminal_cwd = self
-            .active_terminal_cwd_snapshot(cx)
-            .map(|snapshot| snapshot.path().to_string());
+        let current_terminal_cwd = &self.current_path;
         let browsed_elsewhere = current_terminal_cwd.as_deref() != Some(path.as_str());
         let scope = self.terminal.read(cx).cwd_snapshot_scope();
         let mut trailing = Vec::new();
@@ -295,12 +85,12 @@ impl WorkspaceApp {
                 directory::action_options(&self.tokens, true),
                 self.i18n.t("terminal.cwd.switch_to_directory"),
                 "terminal-cwd-context-switch",
-                true,
                 cx.listener(move |this, _event, window, cx| {
-                    this.select_terminal_cwd_path(switch_path.clone(), true, window, cx);
+                    this.host
+                        .dispatch(PanelAction::Switch(switch_path.clone(), true), window, cx);
                     cx.stop_propagation();
                 }),
-                cx.entity(),
+                cx,
             ));
         }
         trailing.push(self.render_terminal_cwd_context_action(
@@ -308,8 +98,9 @@ impl WorkspaceApp {
             self.i18n.t("terminal.cwd.copy_path"),
             {
                 let path = path.clone();
-                move |this, _event, _window, cx| {
-                    this.copy_terminal_cwd_path(path.clone(), cx);
+                move |this, _event, window, cx| {
+                    this.host
+                        .dispatch(PanelAction::Copy(path.clone()), window, cx);
                     cx.stop_propagation();
                 }
             },
@@ -322,7 +113,8 @@ impl WorkspaceApp {
                     self.i18n.t("terminal.cwd.open_file_manager"),
                     {
                         move |this, _event, window, cx| {
-                            this.open_terminal_cwd_path_in_file_manager(path.clone(), window, cx);
+                            this.host
+                                .dispatch(PanelAction::OpenLocal(path.clone()), window, cx);
                             cx.stop_propagation();
                         }
                     },
@@ -331,7 +123,7 @@ impl WorkspaceApp {
             }
             Some(CurrentDirectoryScope::SshNode(node_id)) => {
                 let target_node = NodeId::new(node_id);
-                if self.node_allows_sftp(&target_node) {
+                if self.allow_sftp {
                     trailing.push(self.render_terminal_cwd_context_action(
                         LucideIcon::Cloud,
                         self.i18n.t("terminal.cwd.open_sftp"),
@@ -339,9 +131,8 @@ impl WorkspaceApp {
                             let node_id = target_node.clone();
                             let path = path.clone();
                             move |this, _event, window, cx| {
-                                this.open_terminal_cwd_path_in_sftp(
-                                    node_id.clone(),
-                                    path.clone(),
+                                this.host.dispatch(
+                                    PanelAction::OpenSftp(node_id.clone(), path.clone()),
                                     window,
                                     cx,
                                 );
@@ -351,16 +142,16 @@ impl WorkspaceApp {
                         cx,
                     ));
                 }
-                if self.node_allows_ide(&target_node) {
+                if self.allow_ide {
                     trailing.push(self.render_terminal_cwd_context_action(
                         LucideIcon::FileCode,
                         self.i18n.t("terminal.cwd.open_ide"),
                         {
                             let node_id = target_node;
-                            move |this, _event, _window, cx| {
-                                this.open_terminal_cwd_path_in_ide(
-                                    node_id.clone(),
-                                    path.clone(),
+                            move |this, _event, window, cx| {
+                                this.host.dispatch(
+                                    PanelAction::OpenIde(node_id.clone(), path.clone()),
+                                    window,
                                     cx,
                                 );
                                 cx.stop_propagation();
@@ -372,12 +163,7 @@ impl WorkspaceApp {
             }
             None => {}
         }
-        directory::context_row(
-            &self.tokens,
-            settings_mono_font_family(self.settings_store.settings()),
-            display_path,
-            trailing,
-        )
+        directory::context_row(&self.tokens, self.mono_font.clone(), display_path, trailing)
     }
 
     pub(super) fn render_terminal_cwd_context_action(
@@ -394,37 +180,9 @@ impl WorkspaceApp {
             directory::action_options(&self.tokens, false),
             tooltip,
             "terminal-cwd-context-action",
-            true,
             cx.listener(listener),
-            cx.entity(),
-        )
-    }
-
-    pub(super) fn render_terminal_cwd_search(&self, cx: &mut Context<Self>) -> AnyElement {
-        let target = WorkspaceImeTarget::TerminalCwdSearch;
-        let selected_range = self.ime_selected_range_for_target(target, cx);
-        let marked_text = self.marked_text_for_target(target, cx);
-        let terminal = self.terminal.read(cx);
-        self.text_input_with_workspace_ime(
-            target,
-            self.workspace_text_input(
-                target,
-                TextInputView {
-                    value: terminal.cwd_query(),
-                    placeholder: self.i18n.t("terminal.cwd.search_directories"),
-                    focused: terminal.command_panel_input_focused && terminal.cwd_picker_open(),
-                    caret_visible: self.input_caret.visible(),
-                    secret: false,
-                    selected_all: false,
-                    selected_range,
-                    marked_text,
-                },
-            )
-            .h(px(28.0)),
-            Self::focus_command_panel_input,
             cx,
         )
-        .into_any_element()
     }
 
     pub(super) fn render_terminal_cwd_entry_row(
@@ -436,7 +194,7 @@ impl WorkspaceApp {
         directory::directory_entry(
             &self.tokens,
             &self.i18n,
-            settings_mono_font_family(self.settings_store.settings()),
+            self.mono_font.clone(),
             entry,
             active,
             Self::directory_action,
@@ -463,9 +221,13 @@ impl WorkspaceApp {
                 self.terminal
                     .update(cx, |terminal, cx| terminal.enter_cwd_directory(path, cx));
             }
-            DirectoryAction::Insert(path) => self.insert_terminal_cwd_file_path(path, cx),
+            DirectoryAction::Insert(path) => {
+                self.host
+                    .dispatch(PanelAction::InsertPath(path), window, cx)
+            }
             DirectoryAction::Switch(path, explicit) => {
-                self.select_terminal_cwd_path(path, explicit, window, cx)
+                self.host
+                    .dispatch(PanelAction::Switch(path, explicit), window, cx)
             }
             DirectoryAction::Hint(id, Some((label, p))) => {
                 self.queue_workspace_tooltip(id.to_owned(), label, p.x.into(), p.y.into(), cx)
@@ -487,202 +249,8 @@ impl WorkspaceApp {
         directory::directory_message(&self.tokens, icon, message)
     }
 
-    pub(super) fn render_terminal_git_chip(
-        &self,
-        snapshot: oxideterm_environment::GitRepositorySnapshot,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let label = if snapshot.branch.is_detached() {
-            format!("detached {}", snapshot.branch.display_text())
-        } else {
-            snapshot.branch.display_text().to_string()
-        };
-        let status = &snapshot.status;
-        let ahead = status.ahead();
-        let behind = status.behind();
-        let conflicts = status.conflicts();
-        let changed = status
-            .staged()
-            .saturating_add(status.modified())
-            .saturating_add(status.untracked());
-        let workspace = cx.entity();
-        let active = self.terminal.read(cx).git_panel_open();
-        let foreground = if active {
-            rgb(self.tokens.ui.accent)
-        } else {
-            rgba(0x86efacff)
-        };
-        let mut trailing: Vec<AnyElement> = Vec::new();
-        if ahead > 0 {
-            trailing.push(
-                self.render_terminal_git_status_badge(LucideIcon::ArrowUp, ahead, rgba(0x86efacff))
-                    .into_any_element(),
-            );
-        }
-        if behind > 0 {
-            trailing.push(
-                self.render_terminal_git_status_badge(
-                    LucideIcon::ArrowDown,
-                    behind,
-                    rgba(0x67e8f9ff),
-                )
-                .into_any_element(),
-            );
-        }
-        if changed > 0 {
-            trailing.push(
-                self.render_terminal_git_status_badge(
-                    LucideIcon::Pencil,
-                    changed,
-                    rgba(0xfbbf24ff),
-                )
-                .into_any_element(),
-            );
-        }
-        if conflicts > 0 {
-            trailing.push(
-                self.render_terminal_git_status_badge(
-                    LucideIcon::AlertTriangle,
-                    conflicts,
-                    rgba(0xf87171ff),
-                )
-                .into_any_element(),
-            );
-        }
-
-        select_anchor_probe(
-            SelectAnchorId::TerminalGitBranchMenu,
-            context_chip(
-                &self.tokens,
-                ContextChipOptions::new()
-                    .max_width(TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH)
-                    .radius(ButtonRadius::Sm)
-                    .border_color(rgba(0x00000000))
-                    .background_color(rgba(0x00000000))
-                    .text_color(foreground)
-                    .hover_background_color(rgba(0x22c55e26)),
-                Some(Self::render_lucide_icon(
-                    LucideIcon::GitFork,
-                    12.0,
-                    foreground,
-                )),
-                div()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .child(label)
-                    .into_any_element(),
-                trailing,
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    if this.terminal.read(cx).git_panel_open() {
-                        this.close_terminal_git_branch_picker(cx);
-                        cx.notify();
-                    } else {
-                        this.open_terminal_git_branch_picker(cx);
-                    }
-                    cx.stop_propagation();
-                }),
-            ),
-            move |anchor, _window, cx| {
-                let _ = workspace.update(cx, |this, cx| {
-                    this.update_select_anchor(anchor, cx);
-                });
-            },
-        )
-        .into_any_element()
-    }
-
-    pub(super) fn render_terminal_git_status_badge(
-        &self,
-        icon: LucideIcon,
-        count: u32,
-        color: Rgba,
-    ) -> gpui::Div {
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .text_color(color)
-            .child(Self::render_lucide_icon(icon, 10.0, color))
-            .child(count.to_string())
-    }
-
-    pub(super) fn render_terminal_project_chip(
-        &self,
-        snapshot: ProjectSnapshot,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let active = self.terminal.read(cx).project_panel_open();
-        let workspace = cx.entity();
-        let label = snapshot.display_label();
-        let task_count = snapshot.tasks().len();
-        let foreground = if active {
-            rgb(theme.accent)
-        } else {
-            rgba(0x7dd3fcff)
-        };
-        let mut trailing: Vec<AnyElement> = Vec::new();
-        if task_count > 0 {
-            trailing.push(
-                div()
-                    .flex_none()
-                    .px(px(4.0))
-                    .font_family(settings_mono_font_family(self.settings_store.settings()))
-                    .child(task_count.to_string())
-                    .into_any_element(),
-            );
-        }
-
-        select_anchor_probe(
-            SelectAnchorId::TerminalProjectMenu,
-            context_chip(
-                &self.tokens,
-                ContextChipOptions::new()
-                    .max_width(TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH)
-                    .radius(ButtonRadius::Sm)
-                    .border_color(rgba(0x00000000))
-                    .background_color(rgba(0x00000000))
-                    .text_color(foreground)
-                    .hover_background_color(rgba(0x38bdf826)),
-                Some(Self::render_lucide_icon(
-                    LucideIcon::ListChecks,
-                    12.0,
-                    foreground,
-                )),
-                div()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .child(label)
-                    .into_any_element(),
-                trailing,
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    if this.terminal.read(cx).project_panel_open() {
-                        this.close_terminal_project_panel(cx);
-                        cx.notify();
-                    } else {
-                        this.open_terminal_project_panel(cx);
-                    }
-                    cx.stop_propagation();
-                }),
-            ),
-            move |anchor, _window, cx| {
-                let _ = workspace.update(cx, |this, cx| {
-                    this.update_select_anchor(anchor, cx);
-                });
-            },
-        )
-        .into_any_element()
-    }
-
     pub(super) fn render_terminal_project_panel(&self, cx: &mut Context<Self>) -> AnyElement {
-        let left = self.terminal_project_panel_left();
+        let left = self.left();
         let git_root_disagreement = self
             .active_terminal_project_snapshot(cx)
             .and_then(|project| {
@@ -714,15 +282,16 @@ impl WorkspaceApp {
                 cx.stop_propagation();
             }),
         )
-        .child(self.render_terminal_project_search(cx));
+        .child(self.host.input(PanelInput::Project, cx));
 
         let body = if let Some(snapshot) = self.active_terminal_project_snapshot(cx) {
             panel = panel.child(
                 self.render_terminal_project_header(&snapshot, git_root_disagreement.as_deref()),
             );
             let tasks = self
-                .active_terminal_project_key(cx)
-                .map(|key| self.terminal.read(cx).visible_project_tasks(&key))
+                .project_key
+                .as_ref()
+                .map(|key| self.terminal.read(cx).visible_project_tasks(key))
                 .unwrap_or_default();
             if tasks.is_empty() {
                 self.render_terminal_project_message(
@@ -748,7 +317,7 @@ impl WorkspaceApp {
         git_root_disagreement: Option<&str>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let mono_font = settings_mono_font_family(self.settings_store.settings());
+        let mono_font = self.mono_font.clone();
         div()
             .w_full()
             .min_w_0()
@@ -806,33 +375,6 @@ impl WorkspaceApp {
             .into_any_element()
     }
 
-    pub(super) fn render_terminal_project_search(&self, cx: &mut Context<Self>) -> AnyElement {
-        let target = WorkspaceImeTarget::TerminalProjectSearch;
-        let selected_range = self.ime_selected_range_for_target(target, cx);
-        let marked_text = self.marked_text_for_target(target, cx);
-        let terminal = self.terminal.read(cx);
-        self.text_input_with_workspace_ime(
-            target,
-            self.workspace_text_input(
-                target,
-                TextInputView {
-                    value: terminal.project_query(),
-                    placeholder: self.i18n.t("terminal.project.search_tasks"),
-                    focused: terminal.command_panel_input_focused && terminal.project_panel_open(),
-                    caret_visible: self.input_caret.visible(),
-                    secret: false,
-                    selected_all: false,
-                    selected_range,
-                    marked_text,
-                },
-            )
-            .h(px(28.0)),
-            Self::focus_command_panel_input,
-            cx,
-        )
-        .into_any_element()
-    }
-
     pub(super) fn render_terminal_project_task_list(
         &self,
         tasks: Vec<ProjectTask>,
@@ -886,7 +428,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let mono_font = settings_mono_font_family(self.settings_store.settings());
+        let mono_font = self.mono_font.clone();
         let active = self.terminal.read(cx).project_task_highlighted(task.id());
         let task_id = task.id().to_string();
         let task_label = task.label().to_string();
@@ -924,8 +466,9 @@ impl WorkspaceApp {
             }))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
-                    this.run_terminal_project_task(row_task.clone(), cx);
+                cx.listener(move |this, _event: &MouseDownEvent, window, cx| {
+                    this.host
+                        .dispatch(PanelAction::Run(row_task.clone()), window, cx);
                     cx.stop_propagation();
                 }),
             )
@@ -1000,8 +543,8 @@ impl WorkspaceApp {
                                     MouseButton::Left,
                                     cx.listener(move |this, _event, window, cx| {
                                         this.clear_workspace_tooltip(&insert_tooltip_id, cx);
-                                        this.insert_terminal_project_task(
-                                            insert_task.clone(),
+                                        this.host.dispatch(
+                                            PanelAction::InsertTask(insert_task.clone()),
                                             window,
                                             cx,
                                         );
@@ -1057,5 +600,45 @@ impl WorkspaceApp {
             ))
             .child(message)
             .into_any_element()
+    }
+}
+
+fn terminal_project_git_root_disagreement(project_root: &str, git_root: &str) -> Option<String> {
+    let project_root = project_root.trim();
+    let git_root = git_root.trim();
+    if project_root.is_empty() || git_root.is_empty() {
+        return None;
+    }
+
+    // Project detection is manifest-based while Git detection is repository
+    // based. Compare normalized display paths so nested packages surface their
+    // distinct Git root without rewriting the project root.
+    (terminal_display_path_key(project_root) != terminal_display_path_key(git_root))
+        .then(|| git_root.to_string())
+}
+
+fn terminal_display_path_key(path: &str) -> String {
+    let mut path = path.trim().replace('\\', "/");
+    while path.len() > 1 && path.ends_with('/') {
+        path.pop();
+    }
+    path
+}
+
+#[cfg(test)]
+mod terminal_project_git_root_tests {
+    use super::*;
+
+    #[test]
+    fn project_git_root_disagreement_compares_normalized_roots() {
+        for (project, git, expected) in [
+            ("/repo/app/", "/repo/app", None),
+            ("/repo/app", "/repo", Some("/repo")),
+        ] {
+            assert_eq!(
+                terminal_project_git_root_disagreement(project, git).as_deref(),
+                expected
+            );
+        }
     }
 }

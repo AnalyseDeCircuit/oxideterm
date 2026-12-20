@@ -436,16 +436,11 @@ impl WorkspaceApp {
                 workspace.handle_sftp_surface_event(sftp::SftpSurfaceId::Sidebar, event, cx);
             },
         );
-        let terminal = cx.new(|cx| {
-            WorkspaceTerminalEntity::new(
-                forwarding_runtime.clone(),
-                node_router.clone(),
-                settings_store.path(),
-                cx,
-            )
-        });
+        let terminal = cx.new(|_| WorkspaceTerminalEntity::new(settings_store.path()));
+        let terminal_tools =
+            cx.new(|cx| TerminalTools::new(forwarding_runtime.clone(), node_router.clone(), cx));
         let terminal_subscription = cx.subscribe(
-            &terminal,
+            &terminal_tools,
             |workspace, _terminal, event: &WorkspaceTerminalEvent, cx| {
                 workspace.handle_workspace_terminal_event(event, cx);
             },
@@ -1052,14 +1047,10 @@ impl WorkspaceApp {
             privilege_credential_picker: None,
             pending_privilege_totp: None,
             privilege_prompt_sync_task: None,
-            terminal_options_popover: terminal_command_bar::TerminalOptionsPopoverPage::Closed,
+            terminal_options: Default::default(),
             terminal_trigger_runtime:
                 terminal_triggers_runtime::TerminalTriggerRuntimeState::default(),
             terminal_saved_connection_refs: HashMap::new(),
-            terminal_semantic_highlight_section_expanded: true,
-            terminal_rule_highlight_section_expanded: true,
-            terminal_command_context_highlight_section_expanded: true,
-            terminal_selection_highlight_section_expanded: true,
             terminal_command_sender,
             _terminal_command_sender_observation: terminal_command_sender_observation,
             local_terminal_histories: HashMap::new(),
@@ -1312,6 +1303,7 @@ impl WorkspaceApp {
             archive_command: None,
             ssh_tunnels: ssh_tunnels::SshTunnels::default(),
             terminal,
+            terminal_tools,
             _terminal_subscription: terminal_subscription,
             overlay,
             _overlay_observation: overlay_observation,

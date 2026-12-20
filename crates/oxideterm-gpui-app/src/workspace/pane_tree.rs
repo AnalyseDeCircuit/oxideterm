@@ -493,7 +493,7 @@ impl WorkspaceApp {
             }
             TerminalPaneEvent::CommandCompleted => {
                 if self.active_pane_id(cx) == Some(pane_id) {
-                    self.terminal
+                    self.terminal_tools
                         .update(cx, |terminal, cx| terminal.metadata_activity(cx));
                 }
             }
@@ -1726,20 +1726,11 @@ mod tests {
     fn broadcast_targets_skip_leased_source_and_sftp_console(cx: &mut gpui::TestAppContext) {
         use oxideterm_terminal::{TerminalSession, TerminalSessionKind};
 
-        let runtime = Arc::new(
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("create test runtime"),
-        );
-        let registry = SshConnectionRegistry::new(ConnectionPoolConfig::default());
-        let node_router = NodeRouter::new(registry);
         let settings_dir = tempfile::tempdir().expect("create temp settings dir");
         let settings_path = settings_dir.path().join("settings.json");
 
         let tab_host = cx.new(|_| tabs::WorkspaceTabHostEntity::new());
-        let terminal =
-            cx.new(|cx| WorkspaceTerminalEntity::new(runtime, node_router, &settings_path, cx));
+        let terminal = cx.new(|_| WorkspaceTerminalEntity::new(&settings_path));
         let ai_runtime =
             cx.new(|_| crate::workspace::ai_runtime_context::AiRuntimeContextEntity::new());
         let agent_resources = oxideterm_ai::agent::AgentResourceCoordinator::default();

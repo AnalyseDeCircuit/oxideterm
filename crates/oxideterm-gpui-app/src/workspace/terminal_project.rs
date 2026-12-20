@@ -2,33 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use oxideterm_environment::{
-    ProjectProbeKey, ProjectProbeOutcome, ProjectProbeScope, ProjectSnapshot, ProjectTask,
+    ProjectProbeKey, ProjectProbeScope, ProjectSnapshot, ProjectTask,
     remote_project_cwd_source_is_trusted,
 };
 
 use super::*;
-
-#[derive(Clone, Debug)]
-pub(in crate::workspace) enum TerminalProjectDelivery {
-    Probe {
-        key: ProjectProbeKey,
-        generation: u64,
-        outcome: ProjectProbeOutcome,
-    },
-}
-
-#[derive(Default)]
-pub(in crate::workspace) struct TerminalProjectPanelState {
-    pub(super) open: bool,
-    pub(super) query: String,
-    pub(super) highlighted_task_id: Option<String>,
-}
-
-impl TerminalProjectPanelState {
-    pub(super) fn close(&mut self) {
-        *self = Self::default();
-    }
-}
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn terminal_project_tasks_enabled(&self) -> bool {
@@ -41,7 +19,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> Option<ProjectSnapshot> {
         let key = self.active_terminal_project_key(cx)?;
-        self.terminal.read(cx).project_snapshot(&key)
+        self.terminal_tools.read(cx).project_snapshot(&key)
     }
 
     pub(in crate::workspace) fn open_terminal_project_panel(&mut self, cx: &mut Context<Self>) {
@@ -54,7 +32,7 @@ impl WorkspaceApp {
         self.dismiss_terminal_highlight_popover();
         self.close_terminal_cwd_picker(cx);
         self.close_terminal_git_branch_picker(cx);
-        self.terminal
+        self.terminal_tools
             .update(cx, |terminal, _cx| terminal.open_project_panel(&key));
         cx.notify();
     }
@@ -63,7 +41,7 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.terminal
+        self.terminal_tools
             .update(cx, |terminal, _cx| terminal.close_project_panel())
     }
 
@@ -75,7 +53,11 @@ impl WorkspaceApp {
         let Some(key) = self.active_terminal_project_key(cx) else {
             return;
         };
-        let Some(command) = self.terminal.read(cx).project_task_command(&key, &task) else {
+        let Some(command) = self
+            .terminal_tools
+            .read(cx)
+            .project_task_command(&key, &task)
+        else {
             return;
         };
         let Some(pane) = self.active_pane(cx) else {
@@ -97,7 +79,11 @@ impl WorkspaceApp {
         let Some(key) = self.active_terminal_project_key(cx) else {
             return;
         };
-        let Some(command) = self.terminal.read(cx).project_task_command(&key, &task) else {
+        let Some(command) = self
+            .terminal_tools
+            .read(cx)
+            .project_task_command(&key, &task)
+        else {
             return;
         };
         self.close_terminal_project_panel(cx);
@@ -112,7 +98,7 @@ impl WorkspaceApp {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        let terminal = self.terminal.read(cx);
+        let terminal = self.terminal_tools.read(cx);
         if !terminal.command_panel_input_focused || !terminal.project_panel_open() {
             return false;
         }
@@ -130,7 +116,7 @@ impl WorkspaceApp {
             }
             "up" | "arrowup" => {
                 if let Some(key) = self.active_terminal_project_key(cx) {
-                    self.terminal.update(cx, |terminal, _cx| {
+                    self.terminal_tools.update(cx, |terminal, _cx| {
                         terminal.step_project_task_highlight(&key, false);
                     });
                 }
@@ -139,7 +125,7 @@ impl WorkspaceApp {
             }
             "down" | "arrowdown" => {
                 if let Some(key) = self.active_terminal_project_key(cx) {
-                    self.terminal.update(cx, |terminal, _cx| {
+                    self.terminal_tools.update(cx, |terminal, _cx| {
                         terminal.step_project_task_highlight(&key, true);
                     });
                 }
@@ -148,7 +134,7 @@ impl WorkspaceApp {
             }
             "home" => {
                 if let Some(key) = self.active_terminal_project_key(cx) {
-                    self.terminal.update(cx, |terminal, _cx| {
+                    self.terminal_tools.update(cx, |terminal, _cx| {
                         terminal.highlight_project_task_edge(&key, false);
                     });
                 }
@@ -157,7 +143,7 @@ impl WorkspaceApp {
             }
             "end" => {
                 if let Some(key) = self.active_terminal_project_key(cx) {
-                    self.terminal.update(cx, |terminal, _cx| {
+                    self.terminal_tools.update(cx, |terminal, _cx| {
                         terminal.highlight_project_task_edge(&key, true);
                     });
                 }
@@ -167,7 +153,7 @@ impl WorkspaceApp {
             "enter" => {
                 let task = self
                     .active_terminal_project_key(cx)
-                    .and_then(|key| self.terminal.read(cx).selected_project_task(&key));
+                    .and_then(|key| self.terminal_tools.read(cx).selected_project_task(&key));
                 if let Some(task) = task {
                     self.run_terminal_project_task(task, cx);
                     return true;

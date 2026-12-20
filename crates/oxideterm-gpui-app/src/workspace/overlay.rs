@@ -75,11 +75,11 @@ impl WorkspaceApp {
             || (anchor.id == SelectAnchorId::TerminalCommandBar
                 && self.terminal.read(cx).quick_commands.is_open())
             || (anchor.id == SelectAnchorId::TerminalCwdMenu
-                && self.terminal.read(cx).cwd_picker_open())
+                && self.terminal_tools.read(cx).cwd_picker_open())
             || (anchor.id == SelectAnchorId::TerminalGitBranchMenu
-                && self.terminal.read(cx).git_panel_open())
+                && self.terminal_tools.read(cx).git_panel_open())
             || (anchor.id == SelectAnchorId::TerminalProjectMenu
-                && self.terminal.read(cx).project_panel_open())
+                && self.terminal_tools.read(cx).project_panel_open())
             || (anchor.id == SelectAnchorId::SessionManagerViewMode
                 && self
                     .connections

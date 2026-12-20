@@ -7863,6 +7863,7 @@ dependencies = [
  "oxideterm-gpui-sftp",
  "oxideterm-gpui-shell",
  "oxideterm-gpui-terminal",
+ "oxideterm-gpui-terminal-tools",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
  "oxideterm-ide-core",
@@ -7892,6 +7893,7 @@ dependencies = [
  "oxideterm-ssh-launch",
  "oxideterm-terminal",
  "oxideterm-terminal-recording",
+ "oxideterm-terminal-tools",
  "oxideterm-terminal-triggers",
  "oxideterm-theme",
  "oxideterm-topology",
@@ -8402,6 +8404,30 @@ dependencies = [
  "unicode-width",
  "uuid",
  "vte",
+ "zeroize",
+]
+
+[[package]]
+name = "oxideterm-gpui-terminal-tools"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "oxideterm-ai",
+ "oxideterm-editor-core",
+ "oxideterm-environment",
+ "oxideterm-gpui-command-sender",
+ "oxideterm-gpui-terminal",
+ "oxideterm-gpui-ui",
+ "oxideterm-i18n",
+ "oxideterm-settings",
+ "oxideterm-ssh",
+ "oxideterm-terminal",
+ "oxideterm-terminal-recording",
+ "oxideterm-terminal-tools",
+ "oxideterm-theme",
+ "oxideterm-workspace",
+ "tempfile",
+ "tokio",
  "zeroize",
 ]
 
@@ -9227,6 +9253,22 @@ dependencies = [
  "roxmltree 0.20.0",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "oxideterm-terminal-tools"
+version = "0.1.0"
+dependencies = [
+ "oxideterm-ai",
+ "oxideterm-connections",
+ "oxideterm-environment",
+ "oxideterm-sftp",
+ "oxideterm-ssh",
+ "oxideterm-terminal",
+ "oxideterm-terminal-triggers",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

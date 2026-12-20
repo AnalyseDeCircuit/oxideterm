@@ -207,7 +207,7 @@ impl WorkspaceApp {
 
     pub(in crate::workspace) fn focus_command_panel_input(&mut self, cx: &mut Context<Self>) {
         self.blur_compact_terminal_command_sender(cx);
-        self.terminal.update(cx, |terminal, _| {
+        self.terminal_tools.update(cx, |terminal, _| {
             terminal.command_panel_input_focused = true
         });
         cx.notify();
@@ -221,7 +221,7 @@ impl WorkspaceApp {
         if target == Some(WorkspaceImeTarget::TerminalCommandSenderCompact) {
             return;
         }
-        self.terminal.update(cx, |terminal, _| {
+        self.terminal_tools.update(cx, |terminal, _| {
             terminal.command_panel_input_focused = false
         });
         self.blur_workspace_fields(cx);

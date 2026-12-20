@@ -1,10 +1,5 @@
 use super::*;
 use crate::workspace::terminal_command_sender::CompactSuggestionMode;
-use oxideterm_terminal::{
-    command_completion::{terminal_command_fig_suggestions, terminal_fig_specs},
-    tokenize_terminal_command_line,
-};
-
 impl WorkspaceApp {
     pub(in crate::workspace) fn terminal_command_sender_spec_suggestions(
         &self,
@@ -17,19 +12,15 @@ impl WorkspaceApp {
             .terminal
             .command_bar
             .smart_completion
-            || input.trim().is_empty()
-            || input.contains(['\n', '\r'])
         {
             return Vec::new();
         }
-        let parsed = tokenize_terminal_command_line(input, cursor);
-        if !parsed.reliable {
-            return Vec::new();
-        }
-        let specs = terminal_fig_specs(self.settings_store.path());
-        terminal_command_fig_suggestions(&parsed, &specs)
+        oxideterm_terminal_tools::completion::spec_suggestions(
+            self.settings_store.path(),
+            input,
+            cursor,
+        )
     }
-
     pub(in crate::workspace) fn terminal_command_sender_visible_history_suggestions(
         &self,
         input: &str,

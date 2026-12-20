@@ -1,63 +1,39 @@
-use oxideterm_gpui_command_sender::{
-    directory::{TERMINAL_CWD_MENU_MARGIN, terminal_cwd_browse_element_id},
-    toolbar::{
-        TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH,
-        TERMINAL_COMMAND_TOOLBAR_HEIGHT,
-    },
-};
+use oxideterm_gpui_command_sender::toolbar::TERMINAL_COMMAND_TOOLBAR_HEIGHT;
 
 use super::actions::TerminalBroadcastMenuPlacement;
 use super::ime::WorkspaceImeTarget;
-use super::terminal_git::{
-    TerminalGitAiCommitError, TerminalGitBranchError, TerminalGitPanelSection,
-    TerminalGitPathAction, TerminalGitRepositoryAction, terminal_git_path_action_label_key,
-    terminal_git_repository_action_label_key,
-};
+use super::terminal_git::TerminalGitPanelSection;
 use super::*;
 use oxideterm_connections::{
     LOCAL_SHELL_PRIVILEGE_CONNECTION_ID, SSH_COMMON_PRIVILEGE_SCOPE_ID,
     privilege_host_scope_matches,
 };
-use oxideterm_environment::{
-    CurrentDirectoryScope, CurrentDirectorySnapshot, CurrentDirectorySource, GitChangedPath,
-    GitRepositoryStatus, ProjectSnapshot, ProjectTask, ProjectTaskGroup,
-};
-use oxideterm_gpui_ui::button::{ButtonRadius, IconButtonOptions};
+use oxideterm_environment::CurrentDirectoryScope;
+use oxideterm_gpui_ui::button::IconButtonOptions;
 use oxideterm_gpui_ui::context_menu::{
     ContextMenuActionableStyle, context_menu_event_boundary, context_menu_pointer_event_boundary,
 };
 use oxideterm_gpui_ui::text_input::{
     TextInputView, text_input_anchor_probe, text_input_with_viewport_and_ghost_text,
 };
-use oxideterm_gpui_ui::{
-    ActionChipOptions, ActionChipTextTone, CommandPanelOptions, ContextChipOptions,
-    MonospaceDatumOptions, MonospaceDatumTone, StatusPillOptions, StatusTone, SurfacePadding,
-    action_chip, action_chip_foreground, command_panel, command_panel_body, context_chip,
-    monospace_datum, status_pill,
-};
-use oxideterm_terminal_recording::format_recording_elapsed;
+use oxideterm_gpui_ui::{CommandPanelOptions, command_panel};
 
 pub(in crate::workspace) mod completion;
 
 mod bar;
-mod context;
-mod git;
 mod highlight;
 mod history;
+mod panels;
 mod privilege;
 mod sender;
 
-pub(in crate::workspace) use highlight::TerminalOptionsPopoverPage;
+struct ToolWindow(gpui::WeakEntity<WorkspaceApp>);
+
 pub(in crate::workspace) use history::{SavedConsoleProfileKind, delete_saved_console_profile};
 
 const TERMINAL_BROADCAST_MENU_WIDTH: f32 = 340.0;
 const TERMINAL_BROADCAST_MENU_MAX_HEIGHT: f32 = 520.0;
-const TERMINAL_GIT_BRANCH_MENU_WIDTH: f32 = 440.0;
-const TERMINAL_GIT_BRANCH_MENU_BODY_MAX_HEIGHT: f32 = 360.0;
-const TERMINAL_GIT_BRANCH_MENU_MARGIN: f32 = 12.0;
-const TERMINAL_PROJECT_MENU_WIDTH: f32 = 500.0;
-const TERMINAL_PROJECT_MENU_BODY_MAX_HEIGHT: f32 = 360.0;
-const TERMINAL_PROJECT_MENU_MARGIN: f32 = 12.0;
+
 pub(in crate::workspace) const TERMINAL_SYNC_HEADER_HEIGHT: f32 = 26.0;
 const PRIVILEGE_PROMPT_DEBUG_ENV: &str = "OXIDETERM_PRIVILEGE_DEBUG";
 
@@ -122,79 +98,6 @@ fn tab_kind_allows_privilege_prompt_helper(tab_kind: &TabKind) -> bool {
 fn log_privilege_prompt_helper(args: std::fmt::Arguments<'_>) {
     if std::env::var_os(PRIVILEGE_PROMPT_DEBUG_ENV).is_some() {
         eprintln!("[oxideterm:privilege] {args}");
-    }
-}
-
-fn terminal_git_section_icon(section: TerminalGitPanelSection) -> LucideIcon {
-    match section {
-        TerminalGitPanelSection::Branches => LucideIcon::GitFork,
-        TerminalGitPanelSection::Changes => LucideIcon::Pencil,
-        TerminalGitPanelSection::Resolve => LucideIcon::AlertTriangle,
-        TerminalGitPanelSection::More => LucideIcon::MoreVertical,
-    }
-}
-
-fn terminal_git_action_icon(action: TerminalGitRepositoryAction) -> LucideIcon {
-    match action {
-        TerminalGitRepositoryAction::Fetch => LucideIcon::RefreshCw,
-        TerminalGitRepositoryAction::FetchAll => LucideIcon::RefreshCw,
-        TerminalGitRepositoryAction::Pull => LucideIcon::Download,
-        TerminalGitRepositoryAction::Push
-        | TerminalGitRepositoryAction::Publish
-        | TerminalGitRepositoryAction::PushTags => LucideIcon::Upload,
-        TerminalGitRepositoryAction::Status => LucideIcon::ListChecks,
-        TerminalGitRepositoryAction::Diff | TerminalGitRepositoryAction::DiffStaged => {
-            LucideIcon::FileText
-        }
-        TerminalGitRepositoryAction::Log
-        | TerminalGitRepositoryAction::LogStat
-        | TerminalGitRepositoryAction::Reflog => LucideIcon::History,
-        TerminalGitRepositoryAction::Stash => LucideIcon::Archive,
-        TerminalGitRepositoryAction::StashList => LucideIcon::ListTree,
-        TerminalGitRepositoryAction::StashPop => LucideIcon::Inbox,
-        TerminalGitRepositoryAction::StashShowLatest => LucideIcon::FileText,
-        TerminalGitRepositoryAction::StashApplyLatest => LucideIcon::Inbox,
-        TerminalGitRepositoryAction::StashDropLatest => LucideIcon::Trash2,
-        TerminalGitRepositoryAction::StageAll => LucideIcon::Plus,
-        TerminalGitRepositoryAction::UnstageAll => LucideIcon::RotateCcw,
-        TerminalGitRepositoryAction::Commit
-        | TerminalGitRepositoryAction::CommitVerbose
-        | TerminalGitRepositoryAction::CommitSignoff => LucideIcon::CheckCircle,
-        TerminalGitRepositoryAction::Amend | TerminalGitRepositoryAction::AmendNoEdit => {
-            LucideIcon::Pencil
-        }
-        TerminalGitRepositoryAction::RebasePull
-        | TerminalGitRepositoryAction::RebaseInteractive => LucideIcon::GitFork,
-        TerminalGitRepositoryAction::BranchVerbose => LucideIcon::GitFork,
-        TerminalGitRepositoryAction::RemoteList => LucideIcon::Network,
-        TerminalGitRepositoryAction::TagList => LucideIcon::Hash,
-        TerminalGitRepositoryAction::WorktreeList => LucideIcon::FolderOpen,
-        TerminalGitRepositoryAction::ConflictFiles => LucideIcon::AlertTriangle,
-        TerminalGitRepositoryAction::Continue(_) => LucideIcon::Check,
-        TerminalGitRepositoryAction::Abort(_) => LucideIcon::X,
-        TerminalGitRepositoryAction::Skip(_) => LucideIcon::ArrowRight,
-    }
-}
-
-fn terminal_project_group_icon(group: ProjectTaskGroup) -> LucideIcon {
-    match group {
-        ProjectTaskGroup::Develop => LucideIcon::Rocket,
-        ProjectTaskGroup::Test => LucideIcon::CheckCircle,
-        ProjectTaskGroup::Build => LucideIcon::FileCode,
-        ProjectTaskGroup::Run => LucideIcon::Play,
-        ProjectTaskGroup::Docker => LucideIcon::HardDrive,
-        ProjectTaskGroup::Custom => LucideIcon::ListChecks,
-    }
-}
-
-fn terminal_project_group_label_key(group: ProjectTaskGroup) -> &'static str {
-    match group {
-        ProjectTaskGroup::Develop => "terminal.project.group_develop",
-        ProjectTaskGroup::Test => "terminal.project.group_test",
-        ProjectTaskGroup::Build => "terminal.project.group_build",
-        ProjectTaskGroup::Run => "terminal.project.group_run",
-        ProjectTaskGroup::Docker => "terminal.project.group_docker",
-        ProjectTaskGroup::Custom => "terminal.project.group_custom",
     }
 }
 
@@ -330,44 +233,6 @@ fn privilege_prompt_matches_custom_patterns(
         .iter()
         .map(|pattern| pattern.trim().to_ascii_lowercase())
         .any(|pattern| !pattern.is_empty() && prompt_text.contains(&pattern))
-}
-
-use oxideterm_gpui_command_sender::cwd::chip_label as terminal_cwd_chip_label;
-
-fn terminal_cwd_chip_tooltip(
-    snapshot: Option<&CurrentDirectorySnapshot>,
-    host: Option<String>,
-    i18n: &I18n,
-) -> String {
-    let Some(snapshot) = snapshot else {
-        return i18n.t("terminal.cwd.unavailable");
-    };
-    let scope = match snapshot.scope() {
-        CurrentDirectoryScope::Local => i18n.t("terminal.cwd.scope_local"),
-        CurrentDirectoryScope::SshNode(_) => i18n.t("terminal.cwd.scope_ssh"),
-    };
-    let source = match snapshot.source() {
-        CurrentDirectorySource::ProcessFallback => i18n.t("terminal.cwd.source_process"),
-        CurrentDirectorySource::SessionDefault => i18n.t("terminal.cwd.source_manual"),
-        CurrentDirectorySource::UserAction => i18n.t("terminal.cwd.source_manual"),
-        CurrentDirectorySource::VisibleText => i18n.t("terminal.cwd.source_manual"),
-        CurrentDirectorySource::ShellIntegration => i18n.t("terminal.cwd.source_shell"),
-    };
-    let quality = match snapshot.source() {
-        CurrentDirectorySource::ProcessFallback => i18n.t("terminal.cwd.quality_process"),
-        CurrentDirectorySource::SessionDefault => i18n.t("terminal.cwd.quality_manual"),
-        CurrentDirectorySource::UserAction => i18n.t("terminal.cwd.quality_manual"),
-        CurrentDirectorySource::VisibleText => i18n.t("terminal.cwd.quality_manual"),
-        CurrentDirectorySource::ShellIntegration => i18n.t("terminal.cwd.quality_cwd_only"),
-    };
-    let mut lines = vec![
-        snapshot.path().to_string(),
-        format!("{scope} · {source} · {quality}"),
-    ];
-    if let Some(host) = host.filter(|host| !host.trim().is_empty()) {
-        lines.push(format!("{}: {host}", i18n.t("terminal.cwd.host")));
-    }
-    lines.join("\n")
 }
 
 /// Credential sources for one terminal scope. Precedence is resolved after
@@ -591,46 +456,6 @@ fn detect_custom_prompt_from_credentials<'a>(
 
 fn terminal_broadcast_menu_left_for_trigger_right(trigger_right: f32) -> f32 {
     (trigger_right - TERMINAL_BROADCAST_MENU_WIDTH).max(12.0)
-}
-
-fn terminal_project_git_root_disagreement(project_root: &str, git_root: &str) -> Option<String> {
-    let project_root = project_root.trim();
-    let git_root = git_root.trim();
-    if project_root.is_empty() || git_root.is_empty() {
-        return None;
-    }
-
-    // Project detection is manifest-based while Git detection is repository
-    // based. Compare normalized display paths so nested packages surface their
-    // distinct Git root without rewriting the project root.
-    (terminal_display_path_key(project_root) != terminal_display_path_key(git_root))
-        .then(|| git_root.to_string())
-}
-
-fn terminal_display_path_key(path: &str) -> String {
-    let mut path = path.trim().replace('\\', "/");
-    while path.len() > 1 && path.ends_with('/') {
-        path.pop();
-    }
-    path
-}
-
-#[cfg(test)]
-mod terminal_project_git_root_tests {
-    use super::*;
-
-    #[test]
-    fn project_git_root_disagreement_compares_normalized_roots() {
-        for (project, git, expected) in [
-            ("/repo/app/", "/repo/app", None),
-            ("/repo/app", "/repo", Some("/repo")),
-        ] {
-            assert_eq!(
-                terminal_project_git_root_disagreement(project, git).as_deref(),
-                expected
-            );
-        }
-    }
 }
 
 #[cfg(test)]

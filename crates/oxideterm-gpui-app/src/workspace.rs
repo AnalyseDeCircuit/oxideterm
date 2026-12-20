@@ -251,7 +251,7 @@ use self::root::{background::*, helpers::*};
 use self::session_manager::{SessionManagerInput, SessionManagerWorkspaceEvent};
 use self::sidebar::{ActiveSessionSidebarViewMode, SidebarSection};
 use self::tabs::{TabRemovalTransition, TerminalLocation};
-use self::terminal_entity::{WorkspaceTerminalEntity, WorkspaceTerminalEvent};
+use self::terminal_entity::WorkspaceTerminalEntity;
 use self::window_intent::WorkspaceWindowIntentEntity;
 use crate::{
     CloseOtherTabs, ClosePane, CloseSearch, CloseTab, CommandPalette, Copy, Cut, DuplicateTerminal,
@@ -274,6 +274,7 @@ use oxideterm_gpui_markdown::{
     MarkdownCodeBlockActions, MarkdownMermaidZoomHandler, MarkdownOptions,
     MarkdownVirtualListScrollHandle,
 };
+use oxideterm_gpui_terminal_tools::{TerminalTools, ToolEvent as WorkspaceTerminalEvent};
 
 const MERMAID_MODAL_RASTER_SCALE: f32 = 3.0;
 
@@ -446,16 +447,12 @@ pub(crate) struct WorkspaceApp {
     privilege_credential_picker: Option<terminal_command_bar::PrivilegeCredentialPicker>,
     pending_privilege_totp: Option<terminal_command_bar::PendingPrivilegeTotp>,
     privilege_prompt_sync_task: Option<Task<()>>,
-    terminal_options_popover: terminal_command_bar::TerminalOptionsPopoverPage,
+    terminal_options: oxideterm_gpui_terminal_tools::options::OptionsState,
     // Settings keep the source pane stable while editing session-only trigger overrides.
     terminal_trigger_runtime: terminal_triggers_runtime::TerminalTriggerRuntimeState,
     // Runtime panes share one stable saved-profile identity index across triggers and broadcasts.
     terminal_saved_connection_refs:
         HashMap<TerminalSessionId, oxideterm_terminal_triggers::SavedConnectionRef>,
-    terminal_semantic_highlight_section_expanded: bool,
-    terminal_rule_highlight_section_expanded: bool,
-    terminal_command_context_highlight_section_expanded: bool,
-    terminal_selection_highlight_section_expanded: bool,
     terminal_command_sender: Entity<terminal_command_sender::TerminalCommandSenderEntity>,
     _terminal_command_sender_observation: Subscription,
     local_terminal_histories:
@@ -672,6 +669,7 @@ pub(crate) struct WorkspaceApp {
     archive_command: Option<terminal_archive::ArchiveCommandPreview>,
     ssh_tunnels: ssh_tunnels::SshTunnels,
     terminal: Entity<WorkspaceTerminalEntity>,
+    terminal_tools: Entity<TerminalTools>,
     _terminal_subscription: Subscription,
     overlay: Entity<WorkspaceOverlayEntity>,
     _overlay_observation: Subscription,

@@ -33,6 +33,8 @@ members = [
   "crates/oxideterm-gpui-platform",
   "crates/oxideterm-gpui-settings-view",
   "crates/oxideterm-gpui-terminal",
+  "crates/oxideterm-gpui-terminal-tools",
+  "crates/oxideterm-terminal-tools",
   "crates/oxideterm-gpui-terminal-view",
   "crates/oxideterm-gpui-ui",
   "crates/oxideterm-gpui-shell",

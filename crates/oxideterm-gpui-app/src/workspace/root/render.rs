@@ -1929,7 +1929,7 @@ impl WorkspaceApp {
             }
             WorkspaceTerminalEvent::ProjectMetadataChanged => {
                 if let Some(key) = self.active_terminal_project_key(cx) {
-                    self.terminal.update(cx, |terminal, _cx| {
+                    self.terminal_tools.update(cx, |terminal, _cx| {
                         terminal.ensure_project_task_highlight(&key);
                     });
                 }

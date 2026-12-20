@@ -100,61 +100,9 @@ impl WorkspaceApp {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let cache_key_for_task = cache_key.clone();
         runtime.spawn(async move {
-            let result = tokio::time::timeout(std::time::Duration::from_millis(800), async {
-                let shared = node_router
-                    .acquire_sftp(&node_id)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                let first_result = {
-                    let sftp = shared.lock().await;
-                    sftp.list_dir_with_cwd(
-                        &directory,
-                        Some(ListFilter {
-                            show_hidden: true,
-                            pattern: None,
-                            sort: SortOrder::Name,
-                        }),
-                    )
-                    .await
-                };
-                let (_, entries) = match first_result {
-                    Ok(entries) => entries,
-                    Err(error) if error.is_channel_recoverable() => {
-                        // Remote completion uses the same read-only SFTP
-                        // semantics as Tauri node_sftp_list_dir: rebuild a
-                        // stale channel once before dropping suggestions.
-                        let rebuilt = node_router
-                            .invalidate_and_reacquire_sftp(&node_id)
-                            .await
-                            .map_err(|route_error| route_error.to_string())?;
-                        let sftp = rebuilt.lock().await;
-                        sftp.list_dir_with_cwd(
-                            &directory,
-                            Some(ListFilter {
-                                show_hidden: true,
-                                pattern: None,
-                                sort: SortOrder::Name,
-                            }),
-                        )
-                        .await
-                        .map_err(|retry_error| retry_error.to_string())?
-                    }
-                    Err(error) => return Err(error.to_string()),
-                };
-                Ok::<Vec<TerminalPathEntry>, String>(
-                    entries
-                        .into_iter()
-                        .map(|entry| TerminalPathEntry {
-                            name: entry.name,
-                            path: entry.path,
-                            is_directory: entry.file_type == RemotePathFileType::Directory,
-                        })
-                        .collect(),
-                )
-            })
-            .await
-            .ok()
-            .and_then(Result::ok);
+            let result =
+                oxideterm_terminal_tools::completion::remote_paths(node_router, node_id, directory)
+                    .await;
             let _ = tx.send(result);
             clear_terminal_path_request_pending(&cache_key_for_task);
         });

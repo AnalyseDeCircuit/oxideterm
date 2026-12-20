@@ -1,0 +1,89 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use gpui::{AnyElement, Div, prelude::*, px};
+use oxideterm_gpui_terminal::{TerminalSessionLogState, TerminalSessionLogStatus};
+use oxideterm_gpui_ui::context_menu::context_menu_event_boundary;
+use oxideterm_gpui_ui::dropdown_menu::{
+    DropdownMenuItemKind, dropdown_menu_content, dropdown_menu_item, dropdown_menu_separator,
+};
+use oxideterm_i18n::I18n;
+use oxideterm_theme::ThemeTokens;
+
+const TERMINAL_RECORDING_MENU_WIDTH: f32 = 220.0;
+const TERMINAL_RECORDING_MENU_BOTTOM: f32 = 30.0;
+
+#[derive(Clone, Copy)]
+pub enum CaptureAction {
+    Record,
+    OpenCast,
+    StartLog,
+    PauseLog,
+    ResumeLog,
+    StopLog,
+    OpenLog,
+    OpenFolder,
+}
+
+pub fn capture_menu(
+    tokens: &ThemeTokens,
+    i18n: &I18n,
+    session_log_status: TerminalSessionLogStatus,
+    session_log_available: bool,
+    mut bind: impl FnMut(Div, bool, CaptureAction) -> Div,
+) -> AnyElement {
+    use CaptureAction::*;
+    let start_label = i18n.t("terminal.recording.start");
+    let open_label = i18n.t("terminal.recording.open_cast");
+    let log_labels = match session_log_status.state {
+        TerminalSessionLogState::Idle => vec![(i18n.t("terminal.session_log.start"), StartLog)],
+        TerminalSessionLogState::Logging => vec![
+            (i18n.t("terminal.session_log.pause"), PauseLog),
+            (i18n.t("terminal.session_log.stop"), StopLog),
+        ],
+        TerminalSessionLogState::Paused => vec![
+            (i18n.t("terminal.session_log.resume"), ResumeLog),
+            (i18n.t("terminal.session_log.stop"), StopLog),
+        ],
+    };
+    let menu_width = oxideterm_gpui_ui::estimate_menu_width(
+        tokens,
+        TERMINAL_RECORDING_MENU_WIDTH,
+        340.0,
+        false,
+        [start_label.as_str(), open_label.as_str()]
+            .into_iter()
+            .chain(log_labels.iter().map(|(label, _)| label.as_str())),
+    );
+    let menu = context_menu_event_boundary(
+        dropdown_menu_content(tokens)
+            .absolute()
+            .bottom(px(TERMINAL_RECORDING_MENU_BOTTOM))
+            .right(px(0.0))
+            .w(px(menu_width))
+            .occlude(),
+    );
+    let mut row = |label: String, action: CaptureAction| {
+        let disabled = matches!(action, StartLog) && !session_log_available;
+        bind(
+            dropdown_menu_item(tokens, label, DropdownMenuItemKind::Plain, false, disabled),
+            disabled,
+            action,
+        )
+    };
+    let mut menu = menu
+        .child(row(start_label, Record))
+        .child(row(open_label, OpenCast))
+        .child(dropdown_menu_separator(tokens));
+    for (label, action) in log_labels {
+        menu = menu.child(row(label, action));
+    }
+    if session_log_status.path.is_some() {
+        menu = menu.child(row(i18n.t("terminal.session_log.open_file"), OpenLog));
+    }
+    menu.child(row(
+        i18n.t("terminal.session_log.open_directory"),
+        OpenFolder,
+    ))
+    .into_any_element()
+}

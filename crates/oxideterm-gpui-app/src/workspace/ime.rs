@@ -1575,7 +1575,7 @@ impl WorkspaceApp {
 
         let terminal_tab_visible = self.keyboard_content_tab(cx).is_some_and(is_terminal_tab);
         if terminal_tab_visible {
-            let panel_focused = self.terminal.read(cx).command_panel_input_focused;
+            let panel_focused = self.terminal_tools.read(cx).command_panel_input_focused;
             if panel_focused && self.terminal.read(cx).broadcast_group_editor().is_some() {
                 return Some(WorkspaceImeTarget::TerminalBroadcastGroupName);
             }
@@ -1590,12 +1590,12 @@ impl WorkspaceApp {
                 return Some(WorkspaceImeTarget::QuickCommand(input));
             }
 
-            if panel_focused && self.terminal.read(cx).cwd_picker_open() {
+            if panel_focused && self.terminal_tools.read(cx).cwd_picker_open() {
                 return Some(WorkspaceImeTarget::TerminalCwdSearch);
             }
 
-            if panel_focused && self.terminal.read(cx).git_panel_open() {
-                return match self.terminal.read(cx).git_panel_active_section() {
+            if panel_focused && self.terminal_tools.read(cx).git_panel_open() {
+                return match self.terminal_tools.read(cx).git_panel_active_section() {
                     TerminalGitPanelSection::Branches => {
                         Some(WorkspaceImeTarget::TerminalGitBranchSearch)
                     }
@@ -1606,7 +1606,7 @@ impl WorkspaceApp {
                 };
             }
 
-            if panel_focused && self.terminal.read(cx).project_panel_open() {
+            if panel_focused && self.terminal_tools.read(cx).project_panel_open() {
                 return Some(WorkspaceImeTarget::TerminalProjectSearch);
             }
         }
@@ -2684,25 +2684,25 @@ impl WorkspaceApp {
                 .active_compact_draft()
                 .map(str::to_string),
             WorkspaceImeTarget::TerminalCwdSearch => {
-                let terminal = self.terminal.read(cx);
+                let terminal = self.terminal_tools.read(cx);
                 terminal
                     .cwd_picker_open()
                     .then(|| terminal.cwd_query().to_string())
             }
             WorkspaceImeTarget::TerminalGitBranchSearch => {
-                let terminal = self.terminal.read(cx);
+                let terminal = self.terminal_tools.read(cx);
                 terminal
                     .git_panel_open()
                     .then(|| terminal.git_panel_query().to_string())
             }
             WorkspaceImeTarget::TerminalGitCommitMessage => {
-                let terminal = self.terminal.read(cx);
+                let terminal = self.terminal_tools.read(cx);
                 terminal
                     .git_panel_open()
                     .then(|| terminal.git_commit_message().to_string())
             }
             WorkspaceImeTarget::TerminalProjectSearch => {
-                let terminal = self.terminal.read(cx);
+                let terminal = self.terminal_tools.read(cx);
                 terminal
                     .project_panel_open()
                     .then(|| terminal.project_query().to_string())
@@ -3768,7 +3768,7 @@ impl WorkspaceApp {
                 cx.notify();
             }
             WorkspaceImeTarget::TerminalCwdSearch => {
-                if self.terminal.update(cx, |terminal, _cx| {
+                if self.terminal_tools.update(cx, |terminal, _cx| {
                     terminal.replace_cwd_query(replacement_range, text)
                 }) {
                     self.show_active_input_caret(cx);
@@ -3776,7 +3776,7 @@ impl WorkspaceApp {
                 }
             }
             WorkspaceImeTarget::TerminalGitBranchSearch => {
-                if self.terminal.update(cx, |terminal, _cx| {
+                if self.terminal_tools.update(cx, |terminal, _cx| {
                     terminal.replace_git_panel_query(replacement_range, text)
                 }) {
                     self.show_active_input_caret(cx);
@@ -3784,7 +3784,7 @@ impl WorkspaceApp {
                 }
             }
             WorkspaceImeTarget::TerminalGitCommitMessage => {
-                if self.terminal.update(cx, |terminal, _cx| {
+                if self.terminal_tools.update(cx, |terminal, _cx| {
                     terminal.replace_git_commit_message(replacement_range, text)
                 }) {
                     self.show_active_input_caret(cx);
@@ -3792,9 +3792,9 @@ impl WorkspaceApp {
                 }
             }
             WorkspaceImeTarget::TerminalProjectSearch => {
-                if self.terminal.read(cx).project_panel_open()
+                if self.terminal_tools.read(cx).project_panel_open()
                     && let Some(key) = self.active_terminal_project_key(cx)
-                    && self.terminal.update(cx, |terminal, _cx| {
+                    && self.terminal_tools.update(cx, |terminal, _cx| {
                         terminal.replace_project_query(&key, replacement_range, text)
                     })
                 {

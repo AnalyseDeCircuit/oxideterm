@@ -1,10 +1,9 @@
 use super::actions::classify_command_risk;
 use super::*;
 use oxideterm_ai::infer_ai_cwd;
-use oxideterm_sftp::{FileType as RemotePathFileType, ListFilter, SortOrder};
 use oxideterm_terminal::TerminalShellParseResult;
 use oxideterm_terminal::command_completion::{
-    TerminalFigArgType, TerminalHistoryEntry, TerminalHistorySource, TerminalPathEntry,
+    TerminalFigArgType, TerminalHistoryEntry, TerminalHistorySource,
     clear_terminal_path_request_pending, get_cached_terminal_path_entries,
     infer_terminal_ssh_identity_from_buffer, mark_terminal_path_request_pending,
     normalize_terminal_path_token, put_cached_terminal_path_entries, put_terminal_history_entry,

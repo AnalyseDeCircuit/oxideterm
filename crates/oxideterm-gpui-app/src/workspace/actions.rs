@@ -1864,7 +1864,7 @@ impl WorkspaceApp {
         let key = event.keystroke.key.as_str();
         let modifiers = event.keystroke.modifiers;
 
-        if self.terminal.read(cx).command_panel_input_focused
+        if self.terminal_tools.read(cx).command_panel_input_focused
             && self.terminal.read(cx).broadcast_group_editor().is_some()
             && !modifiers.platform
             && !modifiers.control
@@ -4018,6 +4018,8 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.terminal_tools
+            .update(cx, |tools, _| tools.command_panel_input_focused = true);
         self.terminal.update(cx, |terminal, _cx| {
             terminal.begin_broadcast_group_create();
         });
@@ -4041,6 +4043,8 @@ impl WorkspaceApp {
         else {
             return;
         };
+        self.terminal_tools
+            .update(cx, |tools, _| tools.command_panel_input_focused = true);
         self.terminal.update(cx, |terminal, _cx| {
             terminal.begin_broadcast_group_rename(group_id, name);
         });
