@@ -22,7 +22,7 @@
 | 远程桌面与音频 | 协议和帧队列用 `oxideterm-remote-desktop`；会话、查看器或输入用 `oxideterm-gpui-remote-desktop`；PCM 路由用 `oxideterm-pcm-audio`。功能需要协商时，用原生查看器测试受影响的辅助插件和服务端。 |
 | Public MCP 或插件 | 验证实际派发边界：Public MCP 要检查获准的请求和预期目标；插件要检查兼容包的发现或真实宿主能力。使用负责该行为的运行时或适配器测试，不要只重复测试辅助函数。 |
 | 浏览器 / Wasm | `cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown`；按[本地浏览器环境配置](local-development.md#浏览器wasm)验证受影响的浏览器路径。原生构建不检查此目标。 |
-| 框架或原生集成 | 在目标宿主上检查受影响的后端，见 [GPUI 维护](gpui-pre.md)。实际操作发生变化的原生窗口、输入、合成器或渲染器路径。 |
+| 框架或原生集成 | 在目标宿主上检查受影响的后端，见 [GPUI 维护](gpui.md)。实际操作发生变化的原生窗口、输入、合成器或渲染器路径。 |
 | 仓库脚本和打包 | 在 [`scripts/tests/`](../../../scripts/tests/) 或 [`scripts/quality/tests/`](../../../scripts/quality/tests/) 中运行对应测试；flake、Nix 或 Git 依赖改动按 [Nix 打包流程](../../../nix/README.md#package-verification)验证。 |
 
 运行时性能改动要在同一机器、环境和负载下对比改动前后的结果。参见[性能与基准测试](performance-and-benchmarking.md)。

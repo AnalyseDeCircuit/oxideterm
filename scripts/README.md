@@ -49,7 +49,7 @@ The same options are available through `just stats`, for example
 
 The script counts tracked files and non-ignored local files. Project source is
 reported separately from documentation/configuration. `--include-vendor` adds a
-separate table for GPUI-CE, Alacritty, russh-sftp, and vte, including their local
+separate table for Zed GPUI, Alacritty, russh-sftp, and vte, including their local
 patches; it does not add those lines to the project-source total. External Cargo
 dependencies, including the standalone russh repository, are outside the scan.
 Nested Cargo packages such as `fernomade/*` and the standalone `agent` are resolved

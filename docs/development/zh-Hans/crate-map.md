@@ -14,7 +14,7 @@
 | `terminal/`、`connection/`、`transfer/`、`desktop/` | 终端内核与工具、连接与转发、文件与传输、远程桌面 |
 | `editor/`、`ai/`、`plugin/` | 编辑器与 IDE、AI 与 MCP、插件运行时与管理 |
 | `security/`、`settings/`、`media/`、`foundation/` | 凭据与审计、设置与同步、媒体、公共基础设施 |
-| `vendor/`、`gpui-pre/`、`fernomade/` | 自行维护的 Alacritty、VTE 和 russh-sftp 分支；GPUI 和 Fernomade 保留各自的目录结构 |
+| `vendor/`、`gpui/`、`fernomade/` | 自行维护的 Alacritty、VTE 和 russh-sftp 分支；GPUI 和 Fernomade 保留各自的目录结构 |
 
 在根清单登记工作区成员及内部依赖路径。调用方用 `workspace = true` 继承依赖，并在使用处保留平台条件、可选依赖标记和 feature 选择。
 
@@ -35,7 +35,7 @@
 
 - **桌面端：**[应用启动](../../../crates/app/oxideterm-gpui-app/src/main.rs)挂载[原生工作区窗口](../../../crates/app/oxideterm-gpui-app/src/workspace/window_shell.rs)。[标签页状态](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs)跟踪页面、窗格和窗口挂载。[工作区模型](../../../crates/foundation/oxideterm-workspace/src/lib.rs)定义 `TabKind` 和 `PaneNode`，[共享外壳](../../../crates/ui/oxideterm-gpui-shell/src/panes.rs)渲染分屏树。
 - **浏览器端：**[启动入口](../../../crates/app/oxideterm-gpui-web/src/boot.rs)通过[平台选择](../../../crates/ui/oxideterm-gpui-platform/src/lib.rs)挂载浏览器[工作区宿主](../../../crates/app/oxideterm-gpui-web/src/host.rs)。没有网关 URL 时进入 Demo；有网关时使用 [WSS 消息适配器](../../../crates/app/oxideterm-gpui-web/src/transport.rs)。浏览器授权的本地目录与 [BLE](../../../crates/app/oxideterm-gpui-web/src/ble.rs)不依赖该套接字。即使共用视图，宿主提供的服务也可能不同。
-- **框架：**[GPUI 第三方依赖维护](gpui-pre.md)说明了本地修改的核心、平台和渲染包，以及 Linux XIM crate。产品行为应从所属的产品层开始排查。工作区清单中的 `russh` 补丁指向外部 Git 修订；[`russh-sftp`](../../../crates/vendor/russh-sftp) 和 [`vte`](../../../crates/vendor/vte) 则是本地工作区包。
+- **框架：**[GPUI 第三方依赖维护](gpui.md)说明了本地修改的核心、平台和渲染包，以及 Linux XIM crate。产品行为应从所属的产品层开始排查。工作区清单中的 `russh` 补丁指向外部 Git 修订；[`russh-sftp`](../../../crates/vendor/russh-sftp) 和 [`vte`](../../../crates/vendor/vte) 则是本地工作区包。
 
 ## 从视图追到所属服务
 

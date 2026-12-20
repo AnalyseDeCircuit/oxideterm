@@ -16,7 +16,7 @@
 | 容器引擎或 Redis，包括本地和 SSH 执行目标 | [主机工具](host-tools.md) |
 | AI 父级与子级运行、ACP 或 Public MCP 服务 | [OxideSens 智能体与 Public MCP](ai-agents.md) |
 | 翻译键、占位符或产品文案 | [国际化与产品文案](i18n-and-product-copy.md) |
-| 带补丁的 GPUI 框架、原生窗口系统或渲染器 | [GPUI 框架维护](gpui-pre.md) |
+| 带补丁的 GPUI 框架、原生窗口系统或渲染器 | [GPUI 框架维护](gpui.md) |
 
 ## 终端与文件处理
 

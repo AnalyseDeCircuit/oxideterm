@@ -22,7 +22,7 @@ Verify the contract that changed on the target that owns it. A clean crate check
 | Remote desktop and audio | Use `oxideterm-remote-desktop` for protocol and frame queue, `oxideterm-gpui-remote-desktop` for session, viewer or input, and `oxideterm-pcm-audio` for PCM routing. For negotiated features, test the affected helper plugin and server with the native viewer. |
 | Public MCP or plugins | Verify the actual dispatch boundary: approved request and intended target for Public MCP, compatible package discovery or real host capability for plugins. Use the owning runtime/adapter test rather than retesting a helper alone. |
 | Browser / Wasm | `cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown`; run the affected browser route using the [local browser setup](local-development.md#browser-wasm). A native build does not check this target. |
-| Framework or native integration | Check the affected backend on its target host; see [GPUI maintenance](gpui-pre.md). Exercise the native window, input, compositor or renderer path that changed. |
+| Framework or native integration | Check the affected backend on its target host; see [GPUI maintenance](gpui.md). Exercise the native window, input, compositor or renderer path that changed. |
 | Repository scripts and packages | Run the matching test in [`scripts/tests/`](../../scripts/tests/) or [`scripts/quality/tests/`](../../scripts/quality/tests/); use the [Nix packaging procedure](../../nix/README.md#package-verification) for flake, Nix or Git-dependency changes. |
 
 For runtime performance changes, compare the before and after runs on the same machine, environment and workload. See [performance and benchmarking](performance-and-benchmarking.md).

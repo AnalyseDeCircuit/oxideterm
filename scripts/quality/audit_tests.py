@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 DEFAULT_SOURCE_ROOT = Path("crates")
-VENDORED_CRATE_DIRS = frozenset({"fernomade", "gpui-pre", "vendor"})
+VENDORED_CRATE_DIRS = frozenset({"fernomade", "gpui", "vendor"})
 
 TEST_ATTR_RE = re.compile(
     r"^#\[\s*(?:test|gpui::test|tokio::test|async_std::test|rstest)\b"

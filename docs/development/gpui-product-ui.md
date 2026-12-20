@@ -2,7 +2,7 @@
 
 [简体中文](zh-Hans/gpui-product-ui.md)
 
-Put state, rendering, and interaction in the crate that owns the feature. The desktop app mounts that feature and connects it to the window and shared runtimes. Read the nearest complete interaction before extending it; use the [GPUI maintenance guide](gpui-pre.md) for changes to the framework itself.
+Put state, rendering, and interaction in the crate that owns the feature. The desktop app mounts that feature and connects it to the window and shared runtimes. Read the nearest complete interaction before extending it; use the [GPUI maintenance guide](gpui.md) for changes to the framework itself.
 
 ## Choose the Owner Before Writing the View
 

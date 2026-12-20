@@ -1912,4 +1912,4 @@ The CC BY-SA 4.0 text is from the Rocky Linux branding repository LICENSE at com
 - Multi-license policy: where a crate offers multiple licenses, OxideTerm uses the most permissive compatible option available.
 - License data is generated from crate metadata through cargo-deny and may include multiple licenses per crate.
 - This notice list is for attribution and compliance tracking. It does not replace upstream license texts.
-- GPUI-CE's complete Apache-2.0 text is shipped as `GPUI-CE-LICENSE-APACHE`.
+- The Apache-2.0 license for Zed GPUI and retained GPUI-CE contributions is shipped as `GPUI-LICENSE-APACHE`.

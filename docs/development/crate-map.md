@@ -14,7 +14,7 @@ Start in `crates/<domain>/<package>`. A feature's GPUI views and backend live in
 | `terminal/`, `connection/`, `transfer/`, `desktop/` | Terminal engine and tools, transports and forwarding, files and transfers, remote desktops |
 | `editor/`, `ai/`, `plugin/` | Editor and IDE, AI and MCP, plugin runtime and management |
 | `security/`, `settings/`, `media/`, `foundation/` | Credentials and audit, preferences and sync, media, shared infrastructure |
-| `vendor/`, `gpui-pre/`, `fernomade/` | Maintained forks of Alacritty, VTE and russh-sftp; GPUI and Fernomade retain their own layouts |
+| `vendor/`, `gpui/`, `fernomade/` | Maintained forks of Alacritty, VTE and russh-sftp; GPUI and Fernomade retain their own layouts |
 
 Register members and local dependency paths in the root manifest. In callers, inherit dependencies with `workspace = true` and keep platform conditions, optional flags and feature selection at the usage site.
 
@@ -35,7 +35,7 @@ Some desktop integrations still live in the app, including [plugin management](.
 
 - **Desktop:** [app startup](../../crates/app/oxideterm-gpui-app/src/main.rs) mounts the [native workspace window](../../crates/app/oxideterm-gpui-app/src/workspace/window_shell.rs). [Tab state](../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs) tracks pages, panes and window mounts. The [workspace model](../../crates/foundation/oxideterm-workspace/src/lib.rs) defines `TabKind` and `PaneNode`; the [shared shell](../../crates/ui/oxideterm-gpui-shell/src/panes.rs) renders the split tree.
 - **Browser:** [boot](../../crates/app/oxideterm-gpui-web/src/boot.rs) mounts the browser [workspace host](../../crates/app/oxideterm-gpui-web/src/host.rs) using [platform selection](../../crates/ui/oxideterm-gpui-platform/src/lib.rs). Without a gateway URL it starts Demo; with a gateway it uses the [WSS message adapter](../../crates/app/oxideterm-gpui-web/src/transport.rs). Browser-granted local directories and [BLE](../../crates/app/oxideterm-gpui-web/src/ble.rs) are independent of that socket. Shared views do not imply shared service availability.
-- **Framework:** [GPUI vendor maintenance](gpui-pre.md) explains the locally patched core, platform/render packages and Linux XIM crates. Start in the owning product layer for product behavior. The `russh` patch is an external Git revision in the workspace manifest; [`russh-sftp`](../../crates/vendor/russh-sftp) and [`vte`](../../crates/vendor/vte) are local workspace packages.
+- **Framework:** [GPUI vendor maintenance](gpui.md) explains the locally patched core, platform/render packages and Linux XIM crates. Start in the owning product layer for product behavior. The `russh` patch is an external Git revision in the workspace manifest; [`russh-sftp`](../../crates/vendor/russh-sftp) and [`vte`](../../crates/vendor/vte) are local workspace packages.
 
 ## Follow a feature from the view to its service
 

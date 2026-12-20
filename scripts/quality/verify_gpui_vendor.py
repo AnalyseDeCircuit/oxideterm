@@ -13,10 +13,12 @@ from pathlib import Path
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-GPUI_VENDOR_DIR = ROOT_DIR / "crates" / "gpui-pre"
+GPUI_VENDOR_DIR = ROOT_DIR / "crates" / "gpui"
 BASELINE_PATH = GPUI_VENDOR_DIR / "gpui" / "UPSTREAM_BASELINE.toml"
-CANONICAL_LICENSE = ROOT_DIR / "licenses/third-party/GPUI-CE-LICENSE-APACHE"
-ROOT_UPSTREAM_LICENSE = GPUI_VENDOR_DIR / "gpui/GPUI_CE_ROOT_LICENSE.md"
+CANONICAL_LICENSE = ROOT_DIR / "licenses/third-party/GPUI-LICENSE-APACHE"
+HISTORICAL_CE_LICENSE = GPUI_VENDOR_DIR / "gpui/GPUI_CE_ROOT_LICENSE.md"
+PATCH_LEDGER = GPUI_VENDOR_DIR / "gpui/OXIDETERM_PATCHES.md"
+UPSTREAM_DIFF = GPUI_VENDOR_DIR / "gpui/UPSTREAM_DIFF.md"
 MICROSOFT_TERMINAL_LICENSE = (
     ROOT_DIR / "licenses/third-party/MICROSOFT-TERMINAL-LICENSE-MIT"
 )
@@ -30,7 +32,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--registry-archives",
         type=Path,
-        help="Optional directory containing the eight pristine <package-name>.crate archives.",
+        help="Verify the source inventory against eight pristine <package-name>.crate archives.",
     )
     parser.add_argument(
         "--gpui-ce-checkout",
@@ -70,9 +72,69 @@ def normalized_markdown_lines(content: bytes) -> list[bytes]:
     return [line.rstrip(b" \t") for line in content.splitlines()]
 
 
+def package_delta(
+    archive: tarfile.TarFile, prefix: str, directory: Path
+) -> dict[str, str]:
+    # Only compare regular files. Never use archive names to open local paths.
+    def included(path: str) -> bool:
+        return not path.startswith("examples/") and path not in {
+            ".cargo_vcs_info.json", "Cargo.lock", "Cargo.toml.orig",
+            HISTORICAL_CE_LICENSE.name, PATCH_LEDGER.name, UPSTREAM_DIFF.name, BASELINE_PATH.name,
+        }
+
+    local = {
+        path.relative_to(directory).as_posix(): path
+        for path in directory.rglob("*")
+        if path.is_file() and not path.is_symlink()
+        and included(path.relative_to(directory).as_posix())
+    }
+    changes = {}
+    for member in archive:
+        if not member.isfile() or not member.name.startswith(prefix + "/"):
+            continue
+        name = member.name.removeprefix(prefix + "/")
+        if not included(name):
+            continue
+        path = local.pop(name, None)
+        if path is None:
+            changes[name] = "Omitted"
+        else:
+            source = archive.extractfile(member)
+            if source is None:
+                raise RuntimeError(f"unreadable archive member: {member.name}")
+            if source.read() != path.read_bytes():
+                changes[name] = "Changed"
+    changes.update(dict.fromkeys(local, "Added"))
+    return {f"{directory.name}/{name}": kind for name, kind in changes.items()}
+
+
+def verify_inventory(actual: dict[str, str]) -> None:
+    recorded = {}
+    for line in UPSTREAM_DIFF.read_text(encoding="utf-8").splitlines():
+        if not line.startswith("| `"):
+            continue
+        _, path, kind, _ = line.split("|", 3)
+        path = path.strip().strip("`")
+        if path in recorded:
+            raise RuntimeError(f"duplicate GPUI inventory entry: {path}")
+        recorded[path] = kind.strip()
+    if recorded != actual:
+        gaps = sorted(actual.items() - recorded.items())
+        stale = sorted(recorded.items() - actual.items())
+        raise RuntimeError(f"update {UPSTREAM_DIFF.name}: missing {gaps}; stale {stale}")
+
+
 def main() -> None:
     args = parse_args()
     baseline = load_toml(BASELINE_PATH)
+    for key, path in (
+        ("historical_gpui_ce_root_license", HISTORICAL_CE_LICENSE),
+        ("packaged_license", CANONICAL_LICENSE),
+        ("local_patch_ledger", PATCH_LEDGER),
+        ("upstream_diff", UPSTREAM_DIFF),
+    ):
+        if baseline[key] != path.relative_to(ROOT_DIR).as_posix() or not path.is_file():
+            raise RuntimeError(f"invalid GPUI baseline path: {key}")
     crates = baseline["crates"]
     names = {entry["name"] for entry in crates}
     paths = {entry["local_path"] for entry in crates}
@@ -92,7 +154,6 @@ def main() -> None:
         raise RuntimeError("root crates.io patches differ from the eight recorded GPUI paths")
 
     canonical_license = CANONICAL_LICENSE.read_bytes()
-    ROOT_UPSTREAM_LICENSE.read_bytes()
     microsoft_license_digest = hashlib.sha256(
         MICROSOFT_TERMINAL_LICENSE.read_bytes()
     ).hexdigest()
@@ -127,6 +188,7 @@ def main() -> None:
             or name not in owners[0].get("dependencies", [])
         ):
             raise RuntimeError(f"{owner} must use OxideTerm's patched {name}")
+    changes = {}
     for entry in crates:
         directory = ROOT_DIR / entry["local_path"]
         verify_package(load_toml(directory / "Cargo.toml"), entry, baseline)
@@ -162,7 +224,11 @@ def main() -> None:
                 )
                 if license_file.read() != canonical_license:
                     raise RuntimeError(f"registry license differs from canonical copy: {archive_path}")
+                changes.update(package_delta(archive, prefix, directory))
 
+    if args.registry_archives is not None:
+        verify_inventory(changes)
+        print(f"verified {len(changes)} GPUI file differences against the registry archives")
     if args.gpui_ce_checkout is not None:
         revision = baseline["gpui_ce_commit"]
         if canonical_license != upstream_file_bytes(
@@ -170,7 +236,7 @@ def main() -> None:
         ):
             raise RuntimeError("canonical GPUI license differs from historical GPUI-CE")
         if normalized_markdown_lines(
-            ROOT_UPSTREAM_LICENSE.read_bytes()
+            HISTORICAL_CE_LICENSE.read_bytes()
         ) != normalized_markdown_lines(
             upstream_file_bytes(args.gpui_ce_checkout, revision, "LICENSE.md")
         ):

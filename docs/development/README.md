@@ -16,7 +16,7 @@ Start with the [crate map](crate-map.md) to find who owns the behavior, then use
 | Container engines or Redis, including local and SSH execution targets | [Host tools](host-tools.md) |
 | Parent/child AI runs, ACP, or the Public MCP service | [OxideSens agents and Public MCP](ai-agents.md) |
 | Translation keys, placeholders, or product copy | [Internationalization and product copy](i18n-and-product-copy.md) |
-| The patched framework, native windowing or renderer | [GPUI vendor maintenance](gpui-pre.md) |
+| The patched framework, native windowing or renderer | [GPUI vendor maintenance](gpui.md) |
 
 ## Terminal and file internals
 

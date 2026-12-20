@@ -50,17 +50,19 @@ licenses/third-party/MATERIAL-ICON-THEME-LICENSE-MIT and is shipped with binarie
 Source hashes and SVG sizing adjustments are recorded in
 crates/ui/oxideterm-gpui-ui/resources/material-icons/SOURCE.md.
 
-GPUI / GPUI-CE
+GPUI (Zed Industries)
 Copyright 2022-2025 Zed Industries, Inc.
-Additional GPUI-CE contributions are included under the same license.
 Licensed under the Apache License, Version 2.0.
 Based on the GPUI 0.3.0 packages published by Zed Industries from
 https://github.com/zed-industries/gpui at commit
-531fd5df2f7fb9c6f8406f885c5254dfa5755ba9, retaining OxideTerm modifications
-to the previous Longbridge gpui-pre baseline and selected GPUI-CE capabilities
-from https://github.com/gpui-ce/gpui-ce at commit
-9949f8b2d27bb1d6dbc1efe90be039634cf1fb6b. OxideTerm modifications are
-recorded in crates/gpui-pre/gpui/OXIDETERM_PATCHES.md.
+531fd5df2f7fb9c6f8406f885c5254dfa5755ba9. OxideTerm retains modifications
+from its previous Longbridge gpui-pre baseline.
+
+GPUI-CE contributions retained under the same Apache License, Version 2.0:
+https://github.com/gpui-ce/gpui-ce at commit
+9949f8b2d27bb1d6dbc1efe90be039634cf1fb6b.
+See GPUI-LICENSE-APACHE for the license text and
+crates/gpui/gpui/OXIDETERM_PATCHES.md for the modifications.
 
 IBM Plex Sans and Lilex
 The GPUI regression suite includes IBM Plex Sans and Lilex test fonts.

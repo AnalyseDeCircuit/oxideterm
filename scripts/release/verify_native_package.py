@@ -33,7 +33,7 @@ from package_native import (
 
 
 REQUIRED_DOCUMENTS = {
-    "GPUI-CE-LICENSE-APACHE",
+    "GPUI-LICENSE-APACHE",
     "LICENSE",
     "MICROSOFT-TERMINAL-LICENSE-MIT",
     "NOTICE",

@@ -7,7 +7,7 @@ on:
     paths:
       - 'crates/media/oxideterm-background-media/**'
       - 'crates/media/oxideterm-gpui-background/**'
-      - 'crates/gpui-pre/**'
+      - 'crates/gpui/**'
       - 'Cargo.lock'
       - 'Cargo.toml'
       - '.github/workflows/background-media.yml'

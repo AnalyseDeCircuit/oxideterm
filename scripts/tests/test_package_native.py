@@ -597,7 +597,7 @@ class ReleaseDocumentTests(unittest.TestCase):
                 {path.name for path in destination.iterdir()},
                 {
                     "BACKGROUND-ASSETS-LICENSE.md",
-                    "GPUI-CE-LICENSE-APACHE",
+                    "GPUI-LICENSE-APACHE",
                     "LICENSE",
                     "MATERIAL-ICON-THEME-LICENSE-MIT",
                     "MICROSOFT-TERMINAL-LICENSE-MIT",
@@ -1050,7 +1050,7 @@ class LinuxPackagingTests(unittest.TestCase):
 
             release_documents = []
             for name in (
-                "GPUI-CE-LICENSE-APACHE",
+                "GPUI-LICENSE-APACHE",
                 "LICENSE",
                 "MICROSOFT-TERMINAL-LICENSE-MIT",
                 "NOTICE",

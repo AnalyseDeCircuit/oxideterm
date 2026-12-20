@@ -441,7 +441,7 @@ crates/
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
 ├── oxideterm-i18n/            # Locale catalogs for the 11 interface languages
-└── gpui-pre/                   # Patched copy of GPUI
+└── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 
 继续阅读：[开发指南](../../docs/development/zh-Hans/README.md)、[crate 地图](../../docs/development/zh-Hans/crate-map.md)和[架构概览](../../docs/user-guide/zh-Hans/architecture.md)。

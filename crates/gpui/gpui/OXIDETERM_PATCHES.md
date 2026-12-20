@@ -3,8 +3,9 @@
 OxideTerm uses [Zed's standalone GPUI v0.3.0](https://github.com/zed-industries/gpui/tree/v0.3.0)
 at `531fd5df2f7fb9c6f8406f885c5254dfa5755ba9`, the default runtime selected
 by GPUI Kit 1.0.0. OxideTerm consumes GPUI directly, without adding the Kit.
-The existing `crates/gpui-pre/` directory is a source location, not a package
-name or a second runtime.
+The [file inventory](./UPSTREAM_DIFF.md) compares the local packages in
+`crates/gpui/` with those releases. Use it to distinguish source changes
+from upstream behavior and historical notes below.
 
 The local `gpui` manifest inherits `oxideterm-image-decoder` from
 `[workspace.dependencies]`. Keep that dependency when refreshing upstream;
@@ -18,8 +19,10 @@ checksums and each archive's original directory and revision from
 The previous hybrid inputs remain historical provenance:
 Zed `0969b0dba3f3411592fce801d00f8d81b8dcf902`, GPUI-CE
 `9949f8b2d27bb1d6dbc1efe90be039634cf1fb6b`, and OxideTerm import parent
-`f462f86a7bcbc5d2803b55b118f6763a3b7c89b6`. Preserve the GPUI-CE root
-license and packaged Apache license because community-derived code remains.
+`f462f86a7bcbc5d2803b55b118f6763a3b7c89b6`. The retained
+[GPUI-CE root license](./GPUI_CE_ROOT_LICENSE.md) documents that earlier input.
+The packaged [GPUI-LICENSE-APACHE](../../../licenses/third-party/GPUI-LICENSE-APACHE)
+matches `LICENSE-APACHE` in each of the eight Zed releases.
 
 Registry checksums describe pristine publication archives; they are not hashes
 of OxideTerm's modified directories. Cargo.lock records the complete resolved
@@ -32,14 +35,14 @@ Eight published GPUI packages are patched to local workspace members:
 
 | Published package | Local directory |
 | --- | --- |
-| `gpui` | `crates/gpui-pre/gpui` |
-| `gpui_platform_apple` | `crates/gpui-pre/gpui_apple` |
-| `gpui_platform_macos` | `crates/gpui-pre/gpui_macos` |
-| `gpui_renderer_d3d11` | `crates/gpui-pre/gpui_d3d11` |
-| `gpui_platform_windows` | `crates/gpui-pre/gpui_windows` |
-| `gpui_platform_linux` | `crates/gpui-pre/gpui_linux` |
-| `gpui_renderer_wgpu` | `crates/gpui-pre/gpui_wgpu` |
-| `gpui_platform_web` | `crates/gpui-pre/gpui_web` |
+| `gpui` | `crates/gpui/gpui` |
+| `gpui_platform_apple` | `crates/gpui/gpui_apple` |
+| `gpui_platform_macos` | `crates/gpui/gpui_macos` |
+| `gpui_renderer_d3d11` | `crates/gpui/gpui_d3d11` |
+| `gpui_platform_windows` | `crates/gpui/gpui_windows` |
+| `gpui_platform_linux` | `crates/gpui/gpui_linux` |
+| `gpui_renderer_wgpu` | `crates/gpui/gpui_wgpu` |
+| `gpui_platform_web` | `crates/gpui/gpui_web` |
 
 The root `[patch.crates-io]` mapping makes the product and registry platform
 packages use the same eight patched packages. Other GPUI dependencies are
@@ -52,7 +55,8 @@ The old 18-directory CE closure is not the new dependency boundary.
 | Category | Disposition |
 | --- | --- |
 | Eight package sources and manifests | Adopt the published 0.3.0 source and package metadata; reconcile local integration changes against that source |
-| CE backdrop/content filters, extended colors, and window capabilities | Retain as community-derived local patches; preserve their original license and attribution |
+| GPUI-CE contributions | Preserve attribution for filters, alpha blending, transitions, key bindings, haptics, kinetic scrolling and keyring labels; see the file inventory for scope |
+| Zed APIs | Use upstream `Rgba`, `Hsla`, `WindowControls` and `window_controls()`; do not attribute these shared types and methods to a local patch |
 | Framework and native fixes described below | Preserve the product contract in the corresponding patched core/backend; use upstream equivalents only when the complete contract is present |
 | Utility/platform dependencies outside the eight packages | Use registry implementations instead of carrying the old local CE package layout |
 | Product API differences | Adapt product call sites to 0.3.0; do not introduce unused framework compatibility code |
@@ -133,7 +137,7 @@ interrupting another interaction in the same window.
   Both; send exactly one XIM_SYNC_REPLY for each synchronous commit, even if
   text decoding fails. Exercise the raw packets in the client regression,
   not only constructed Request values.
-- The unchanged local directory names preserve fixture paths and the Apple
+- The package directory names within `crates/gpui/` preserve fixture paths and the Apple
   shader generator's sibling lookup. Use the new package names in Cargo/CI
   and the new platform and renderer module names in log filters.
 
@@ -215,22 +219,22 @@ Software mode selects CPU adapters. On Linux, `OXIDETERM_DISPLAY_PROTOCOL=auto|w
 selects the display protocol. If the requested protocol was not built in or its
 display environment variable is unset or empty, GPUI uses automatic selection.
 
-Backdrop and content filtering, extended color support, and the associated
-window capabilities originated in the prior GPUI-CE layer. They must remain
-available after moving to standalone GPUI through the locally patched core and
-renderers; they are not guaranteed by the pristine GPUI publication.
+The CE-derived filter path includes `Style::filter`, `Style::backdrop_filter`,
+`Filter` and `Window::paint_backdrop_filter`. This attribution does not cover
+all window APIs or OxideTerm's terminal-specific post-processing.
 Retain the style-to-scene and shader/backend behavior together, with the
 community source attribution and license.
 
 Public `Rgba` and `Hsla` use GPUI's native types and conversions so the
 published macro crate and GPUI Kit share the same color API. Palette remains
-an implementation detail of the retained CE alpha-compositing equations;
+an implementation detail of the retained CE `ColorExt` alpha-compositing
+equations (`OneMinusSourceAlpha`, `SourceAlpha`);
 it is no longer exported as the public color representation. `SceneHsla`
 continues to encode the renderer's four-scalar shader layout.
 
 ### WGPU shader-transfer contract
 
-`crates/gpui-pre/gpui_wgpu/src/wgpu_renderer.rs` must not upload scene structures as raw
+`crates/gpui/gpui_wgpu/src/wgpu_renderer.rs` must not upload scene structures as raw
 memory. Scene structures can contain Rust enums, booleans, private fields, or
 padding that do not share WGSL's representation. Preserve these rules:
 
@@ -297,7 +301,7 @@ numbers are intentionally omitted because upstream refreshes move code.
 
 ### Benchmark frame-cost reporting
 
-`crates/gpui-pre/gpui/src/app/bench_context.rs` extends renderer benchmark reports with the
+`crates/gpui/gpui/src/app/bench_context.rs` extends renderer benchmark reports with the
 platform presentation duration and final-frame scene primitive, GPU batch, and replay-operation
 counts. Scene accounting runs after Criterion's timed iteration loop because walking the batch
 iterator again is diagnostic work rather than product rendering. Preserve that separation so
@@ -308,17 +312,17 @@ setup has settled. Named stage samples are merged only after a timed iterator re
 histogram aggregation outside the measurement while allowing product benchmarks to split their
 own synchronous pipelines.
 
-The 0.3.7 benchmark dispatcher delivers scheduled frames and activates benchmark windows.
+The benchmark platform uses a thread-local `ThreadedDispatcher`.
 Terminal fixtures let the next-frame viewport update and resize debounce finish before
 calibration; the warm-cache benchmark checks that its grid remains unchanged across measurement.
 Compare performance only after both versions have settled at the same viewport and grid size.
 
 ### Pointer capture and Windows cursor recovery
 
-`crates/gpui-pre/gpui/src/window.rs` cancels logical pointer capture and application drag state when
+`crates/gpui/gpui/src/window.rs` cancels logical pointer capture and application drag state when
 a platform window loses focus or hover ownership. Native platforms may revoke capture without a
 final mouse-up event, and retaining the old hitbox makes a text input remain globally hovered and
-consume later clicks. `crates/gpui-pre/gpui_windows/src/events.rs` immediately applies a changed
+consume later clicks. `crates/gpui/gpui_windows/src/events.rs` immediately applies a changed
 cursor handle to the currently hovered window while respecting cursor hiding, clears an unreleased
 non-client caption press when the pointer leaves the window, and converts `WM_CAPTURECHANGED` or
 `WM_CANCELMODE` into exactly one deferred mouse-up event. The deferred delivery is required because
@@ -345,7 +349,7 @@ DirectWrite alone, without requiring a GPU or optional language font packs.
 
 ### Windows DirectX blur state restoration
 
-`crates/gpui-pre/gpui_d3d11/src/directx_renderer.rs` restores the scene batch constant buffer
+`crates/gpui/gpui_d3d11/src/directx_renderer.rs` restores the scene batch constant buffer
 after each completed blur composite. The blur shaders and ordinary scene vertex shaders both use
 constant-buffer slot `b1`; leaving `BlurParams` bound makes primitives after a backdrop read an
 invalid batch offset, so a modal backdrop can appear while its foreground panel is blank. Preserve
@@ -375,8 +379,8 @@ blocking, causing the parent window to reject all later input.
 
 ### Optional continuous Bézier corners
 
-`crates/gpui-pre/gpui/src/scene.rs` defines `CornerShape`, and
-`crates/gpui-pre/gpui/src/window.rs` exposes `Window::set_corner_shape`.
+`crates/gpui/gpui/src/scene.rs` defines `CornerShape`, and
+`crates/gpui/gpui/src/window.rs` exposes `Window::set_corner_shape`.
 Circular corners remain the default. The application maps its persisted
 `appearance.cornerStyle` setting to this window-local option for both main and
 detached windows; the existing radius setting continues to control corner size.
@@ -412,7 +416,7 @@ equal- and unequal-width borders. Settings persistence, the selector, and its
 
 ### Transparent border-only quad overdraw
 
-`crates/gpui-pre/gpui/src/window.rs` limits transparent, border-only quads to four clipped
+`crates/gpui/gpui/src/window.rs` limits transparent, border-only quads to four clipped
 border regions before inserting them into the scene:
 
 - the quad retains its original bounds, corner radii, border widths, and border style so the
@@ -439,51 +443,38 @@ Queue-category filters such as `PM_QS_INPUT` are distinct from message-number ra
 not retrieve a pending quit; the forwarding regression test uses an unfiltered read. Native Windows regression tests cover frame-message coalescing, suppression
 of in-draw animation wakeups, and propagation of the quit code to the main loop.
 
-### Native Windows thread-pool dispatch
+### Native Windows thread-pool dispatch — upstream, ownership gap
 
-The gpui-pre 0.3.7 source already uses the native Win32 thread-pool APIs and
-priority mapping. Its failed-submission path permits a raw runnable leak;
-OxideTerm's explicit failed-submission and failed-timer cleanup remains a
-local ownership patch rather than an upstream-equivalent replacement.
-
-`crates/gpui-pre/gpui_windows/src/dispatcher.rs` schedules background work with the native
-Win32 thread-pool API instead of the WinRT `Windows::System::Threading` projection:
-
-- immediate tasks use `TrySubmitThreadpoolCallback` with the requested Win32 callback priority;
-- delayed tasks use a one-shot `CreateThreadpoolTimer` deadline expressed as a negative
-  100-nanosecond interval;
-- exactly one callback reconstructs and runs each raw `RunnableVariant`;
-- failed submission or timer creation reconstructs and drops the runnable immediately so raw
-  task ownership is never leaked;
-- timer callbacks close their native timer after execution;
-- the existing GPUI task timing records and main-thread priority queue remain unchanged.
-
-The unused workspace `System_Threading` feature is removed from `Cargo.toml`;
-`Win32_System_Threading` remains required. This avoids the extra WinRT work-item wrapper and its
-internal synchronization on the Windows hot path. Preserve these ownership and priority rules
-during vendor refreshes. The behavior is an independent implementation informed by
-`zed-industries/zed#60917`.
+`crates/gpui/gpui_windows/src/dispatcher.rs` matches Zed 0.3.0. It uses
+`TrySubmitThreadpoolCallback` with Win32 priorities and one-shot
+`CreateThreadpoolTimer` timers. Only callbacks reconstruct the raw runnable.
+Submission failure is logged; timer creation failure skips scheduling. Neither
+failure path reconstructs the runnable. The earlier claim of local cleanup
+does not apply. Review cancellation and awaiting tasks before changing this:
+dropping a scheduled runnable can cancel a task whose result is still awaited.
 
 ### Re-entrant draw and element-arena lifetime
 
 Windows can synchronously re-enter its window procedure while GPUI is drawing, including through
 cross-thread messages and nested COM/OLE loops used by clipboard and drag-and-drop operations.
-OxideTerm therefore carries one coordinated draw-lifetime patch across the generic GPUI and
-Windows platform layers:
+Zed 0.3.0 already supplies nested arena scopes, the App-validated clear
+token and the Windows draw coordinator. OxideTerm adds reclamation of
+underused arena chunks, coalesced redraw requests and deferred renderer
+recovery. Keep these changes compatible with the upstream lifetime rules:
 
-- `crates/gpui-pre/gpui/src/arena.rs` counts active draw scopes. `clear` defers while any
+- `crates/gpui/gpui/src/arena.rs` counts active draw scopes. `clear` defers while any
   enclosing scope remains active, and `Drop` force-clears only when the arena itself is destroyed.
   Allocation bounds are checked in address space before a pointer is constructed, avoiding an
   out-of-bounds pointer on chunk spill.
-- `crates/gpui-pre/gpui/src/window.rs` enters and exits the App-owned arena scope for every draw.
+- `crates/gpui/gpui/src/window.rs` enters and exits the App-owned arena scope for every draw.
   Scope teardown is a guard operation so normal return and panic unwinding both balance the
   nesting count. The resulting clear token validates the owning App before clearing.
 - The generic `on_request_frame` callback rejects a request received while a GPUI draw is already
   on the current thread's stack. A deferred forced render remains pending across both re-entry
   and frame throttling.
-- `crates/gpui-pre/gpui_windows/src/events.rs`,
-  `crates/gpui-pre/gpui_windows/src/platform.rs`, and
-  `crates/gpui-pre/gpui_windows/src/window.rs` share one platform-owned draw coordinator across all
+- `crates/gpui/gpui_windows/src/events.rs`,
+  `crates/gpui/gpui_windows/src/platform.rs`, and
+  `crates/gpui/gpui_windows/src/window.rs` share one platform-owned draw coordinator across all
   windows. A nested Windows paint validates the update region to prevent a `WM_PAINT` busy loop;
   the existing vsync thread invalidates all windows again on the next tick. External redraw wakeups
   use one coalesced posted message per window so input-triggered redraws do not depend on
@@ -491,17 +482,17 @@ Windows platform layers:
   the existing vsync provider invalidates windows for the next frame. Reposting from an animation
   callback would keep the posted-message queue nonempty and starve Win32 hardware input.
   Forced device-recovery renders remain pending until a draw acquires the coordinator.
-- Synchronous draw helpers in `crates/gpui-pre/gpui/src/app.rs`,
-  `crates/gpui-pre/gpui/src/app/test_app.rs`,
-  `crates/gpui-pre/gpui/src/app/test_context.rs`, and
-  `crates/gpui-pre/gpui/src/elements/div.rs` clear through the same App-validated token. Product
+- Synchronous draw helpers in `crates/gpui/gpui/src/app.rs`,
+  `crates/gpui/gpui/src/app/test_app.rs`,
+  `crates/gpui/gpui/src/app/test_context.rs`, and
+  `crates/gpui/gpui/src/elements/div.rs` clear through the same App-validated token. Product
   benchmark and test helpers in `oxideterm-gpui-ui`, `oxideterm-gpui-editor`,
   `oxideterm-gpui-ide`, and `oxideterm-gpui-app` pass their App context through the same API.
 
-Arena unit tests cover nested clear deferral and unbalanced scopes. A GPUI integration test opens
+Arena unit tests cover nested clear deferral and unbalanced scopes. A GPUI window test opens
 a second window during the outer window's paint and proves that elements allocated before the
-nested draw remain valid afterward. A Windows-only unit test covers coordinator lease release.
-The behavior is an independent implementation informed by `zed-industries/zed#60295`; do not
+nested draw remain valid afterward. The Windows frame-request test checks that
+requests yield during a draw. See `zed-industries/zed#60295` for context. Do not
 reduce it to a window-local boolean because the safety invariant spans arena allocation, generic
 frame dispatch, presentation, IME updates, and multiple windows.
 
@@ -526,7 +517,7 @@ invalidates retention. Other native renderers use their existing path implementa
 
 ### Metal intermediate texture lifetime
 
-`crates/gpui-pre/gpui_apple/src/metal_renderer.rs` allocates its full-window intermediate
+`crates/gpui/gpui_apple/src/metal_renderer.rs` allocates its full-window intermediate
 textures lazily. Preserve these lifecycle rules:
 
 - updating the drawable size records the valid size and invalidates intermediates created for a
@@ -552,10 +543,9 @@ merely to simplify resize handling.
 
 ### macOS text-system feature
 
-`crates/ui/oxideterm-gpui-platform/Cargo.toml` must enable the vendored
-`gpui_platform/font-kit` feature through the `gpui_platform` crate.
-The target already forwards this feature to its macOS backend. Without it,
-both the previous CE source and the target construct
+`crates/ui/oxideterm-gpui-platform/Cargo.toml` enables `font-kit` on the
+registry facade `gpui_platform`, which forwards it to the local macOS backend.
+Without it the backend constructs
 `NoopTextSystem` on macOS: layout surfaces and SVG assets remain visible, but
 all glyph-backed text and icons disappear.
 
@@ -563,7 +553,7 @@ all glyph-backed text and icons disappear.
 
 Terminal row caches retain `Arc<LineLayout>` rather than `ShapedLine`, whose
 32-entry inline decoration storage is too large for hundreds of cached rows.
-`crates/gpui-pre/gpui/src/text_system/line.rs`, `scene.rs`, and `window.rs`
+`crates/gpui/gpui/src/text_system/line.rs`, `scene.rs`, and `window.rs`
 provide a separate `LinePaintCache` that retains prepared atlas tiles and
 relative glyph bounds without putting decorations back into the layout cache.
 
@@ -590,7 +580,7 @@ in the quad fragment stage without glyph textures or an extra render pass.
 
 ### Scheduler-owned animation clock
 
-`crates/gpui-pre/gpui/src/elements/animation.rs` advances ordinary and spring
+Upstream `gpui` 0.3.0 already advances ordinary and spring
 animations with the platform background executor's clock. Production platforms
 still use monotonic wall time, while `TestAppContext` can advance the same clock
 deterministically. Do not restore direct `Instant::now` or `Instant::elapsed`
@@ -608,23 +598,19 @@ moving between, and leaving rows, including repeated movement without extra redr
 existing hover style. Keep the duplicate registration assertion on `hover` for callers that
 do not explicitly compose styles.
 
-### Nested scroll ownership
+### Nested scroll ownership — behavior to recheck
 
-OxideTerm contains nested ordinary overflow regions and virtual lists. Preserve the event
-ownership rules in `crates/gpui-pre/gpui/src/elements/div.rs` and
-`crates/gpui-pre/gpui/src/elements/list.rs`:
-
-- the innermost hovered scroll region consumes a wheel event when its offset changes;
-- an event continues bubbling only when that region is already at its boundary;
-- virtual-list scrolling reports whether it actually moved so the event handler can apply the
-  same rule.
-
-Without this patch, one macOS trackpad event can move both a child and its scrollable ancestor,
-which makes the GPUI-CE build feel substantially more sensitive than the previous GPUI build.
+In `crates/gpui/gpui/src/elements/div.rs` the overflow wheel handler notifies
+the view when the offset changes, but does not stop propagation on that basis.
+`crates/gpui/gpui/src/elements/list.rs` matches Zed 0.3.0: `scroll` returns
+unit and its wheel listener does not consume the event based on movement.
+A child can still explicitly stop propagation. The previous description of
+automatic handoff to an ancestor only at a boundary is not implemented by
+these handlers. Check nested regions with a trackpad before relying on it.
 
 ### SVG font sources and character fallback
 
-`crates/gpui-pre/gpui/src/svg_renderer.rs` loads only the font asset paths returned
+`crates/gpui/gpui/src/svg_renderer.rs` loads only the font asset paths returned
 by `AssetSource::list("fonts")`. The application supplies JetBrainsMono and
 MapleMono regular faces through `NativeAssets`; MapleMono uses the existing
 decompression path. Do not restore hard-coded IBM Plex Sans or Lilex asset
@@ -639,7 +625,7 @@ fonts and fonts without the requested glyph are excluded. Successful fallback
 uses debug logging; asset listing/loading failures and usvg's unresolved-glyph
 warnings remain visible.
 
-`crates/gpui-pre/gpui_apple/src/text_system.rs` logs successful PostScript-name
+`crates/gpui/gpui_apple/src/text_system.rs` logs successful PostScript-name
 deduplication at debug level. Invalid-font and missing-required-glyph diagnostics
 remain warnings.
 
@@ -656,7 +642,7 @@ same-name faces that swap glyph IDs. It also checks reuse at different sizes.
 
 ### Zero-area SVG paint semantics
 
-`crates/gpui-pre/gpui/src/window.rs` treats SVG bounds that become empty after device-pixel
+`crates/gpui/gpui/src/window.rs` treats SVG bounds that become empty after device-pixel
 snapping as a successful no-op before consulting the sprite atlas or SVG rasterizer. Product
 layout transitions can intentionally collapse a clipping viewport to zero while its content
 remains mounted, so an empty paint has no visible work and is not a renderer failure. Keep the
@@ -668,11 +654,11 @@ at the window paint boundary, where logical layout bounds have been snapped to d
 Preserve the explicit temporary bindings that release internal locks before processing owned
 results or entering later dispatch work:
 
-- `crates/gpui-pre/gpui_apple/src/text_system.rs` releases the font database read lock before
+- `crates/gpui/gpui_apple/src/text_system.rs` releases the font database read lock before
   extending the family-name result;
-- `crates/gpui-pre/gpui_macos/src/window.rs` releases the window-state lock before returning from
+- `crates/gpui/gpui_macos/src/window.rs` releases the window-state lock before returning from
   the input method command branches;
-- `crates/gpui-pre/gpui/src/text_system/line_layout.rs` releases the previous-frame cache lock
+- `crates/gpui/gpui/src/text_system/line_layout.rs` releases the previous-frame cache lock
   before promoting a cached line or shaping a replacement.
 
 These are semantic lock-scope safeguards migrated from the previous GPUI vendor tree. Do not
@@ -680,7 +666,7 @@ collapse the bindings back into `if let` scrutinee temporaries during cleanup.
 
 ### macOS frame callbacks during window teardown
 
-`crates/gpui-pre/gpui_macos/src/window.rs` marks the window closed and disposes of its
+`crates/gpui/gpui_macos/src/window.rs` marks the window closed and disposes of its
 frame source before renderer destruction or asynchronous AppKit close. The native close
 entry point also stops the frame source immediately. Display-link startup must reject
 closed windows.
@@ -696,27 +682,17 @@ Preserve these teardown boundaries across vendor refreshes (see #599).
 
 ### Windows DirectWrite callback and glyph readback safety
 
-`crates/gpui-pre/gpui_windows/src/direct_write.rs` carries the Windows text-rendering hardening
-landed in `zed-industries/zed@89e8a4b9ec7e` after the historical GPUI-CE baseline:
+In `crates/gpui/gpui_windows/src/direct_write.rs`, Zed 0.3.0 already passes
+a mutable renderer context to `IDWriteTextLayout::Draw` using `&raw mut`
+and reads glyph arrays through `slice_from_nullable`. The current color
+glyph path builds a `ColorGlyphBitmap`; the old staging-texture unmap note
+does not describe that code.
 
-- the renderer context passed to `IDWriteTextLayout::Draw` is a mutable binding and the callback
-  pointer is derived from `&raw mut`, because `DrawGlyphRun` appends shaped runs and advances the
-  measured width through that pointer;
-- DirectWrite glyph arrays are converted with a null-aware helper, so a zero-length null array is
-  accepted without constructing an invalid Rust slice and a nonzero null array is rejected;
-- draw-local font-face cache entries retain the DirectWrite callback face whose COM identity
-  supplies the pointer-address key, preventing a released fallback face address from being reused
-  for a different CJK face and resolving glyph IDs through the wrong cached font;
-- color-glyph staging textures are unmapped immediately after their rows are copied.
-
-The mutable-pointer provenance fix prevents optimized Windows builds from treating callback writes
-as undefined behavior, which can otherwise surface as missing, stale, or misplaced terminal glyphs.
-The pristine gpui-pre 0.3.7 source already contains mutable callback-pointer
-provenance, null-aware glyph-array conversion, and staging-texture unmapping.
-Those parts use upstream equivalents. Its font-face cache still stores only
-the resolved font ID under a pointer-address key; retaining the callback COM
-face identity remains an OxideTerm local patch. Check these parts separately
-when refreshing instead of treating the entire category as already upstream.
+OxideTerm's change is the retained shaping face. The cache maps a COM
+identity address to a font ID. On a miss, `FontInfo::from_shaping_face`
+stores the callback face in the text system's font collection instead of
+looking it up again by name. This keeps the face alive and ensures that
+fallback glyph IDs refer to the face that produced them.
 
 ### DynamicTexture and renderer resource generations
 
@@ -725,14 +701,14 @@ of rebuilding many immutable `RenderImage` tiles.
 
 Core changes:
 
-- `crates/gpui-pre/gpui/src/assets.rs`
+- `crates/gpui/gpui/src/assets.rs`
   - defines `DynamicTextureId`, hidden `DynamicTextureParams`, and
     `DynamicTexture` with a stable identity and fixed device-pixel size;
-- `crates/gpui-pre/gpui/src/platform.rs`
+- `crates/gpui/gpui/src/platform.rs`
   - adds `AtlasKey::DynamicTexture` as a polychrome atlas entry;
   - adds `PlatformAtlas::update` for relative dirty-region uploads;
   - adds `PlatformAtlas::resource_generation` for GPU-resource invalidation;
-- `crates/gpui-pre/gpui/src/window.rs`
+- `crates/gpui/gpui/src/window.rs`
   - validates positive dimensions, bounds, overflow, and exact four-byte BGRA
     upload length;
   - exposes `update_dynamic_texture`, `paint_dynamic_texture`,
@@ -740,7 +716,7 @@ Core changes:
   - records the atlas generation used by every rendered scene, forces a full
     repaint after a generation change, and refuses to present a stale scene;
   - creates a blank stable atlas entry when an update precedes first paint;
-- `crates/gpui-pre/gpui/src/platform/test/window.rs`
+- `crates/gpui/gpui/src/platform/test/window.rs`
   - records dynamic texture allocations and uploads in the test atlas;
   - exposes a controllable test resource generation.
 
@@ -756,21 +732,21 @@ The public upload contract is strict:
 
 Backend changes:
 
-- `crates/gpui-pre/gpui_wgpu/src/wgpu_atlas.rs`
+- `crates/gpui/gpui_wgpu/src/wgpu_atlas.rs`
   - uses exact-size dedicated WGPU allocations for dynamic textures;
   - queues and validates sub-region uploads;
   - advances `resource_generation` whenever atlas resources are invalidated,
     including device recovery;
-- `crates/gpui-pre/gpui_macos/src/metal_atlas.rs`
+- `crates/gpui/gpui_apple/src/metal_atlas.rs`
   - uses exact-size dedicated Metal textures and relative region uploads;
   - currently returns generation `0` because the Metal atlas is not recreated
     by the current backend;
-- `crates/gpui-pre/gpui_d3d11/src/directx_atlas.rs`
+- `crates/gpui/gpui_d3d11/src/directx_atlas.rs`
   - uses exact-size dedicated Direct3D textures and `UpdateSubresource`-style
     relative region uploads;
   - clears ordinary and dynamic atlas resources through one reset path on
     device loss and advances `resource_generation` exactly once per reset;
-- `crates/gpui-pre/gpui/src/platform/test/window.rs`
+- `crates/gpui/gpui/src/platform/test/window.rs`
   - provides the deterministic headless implementation used by GPUI tests.
 
 Any future backend that replaces or clears resources behind a stable
@@ -783,7 +759,7 @@ generation of zero.
 
 The locally patched WGPU path carries OxideTerm-specific VM and recovery behavior:
 
-- `crates/gpui-pre/gpui_wgpu/src/wgpu_context.rs`
+- `crates/gpui/gpui_wgpu/src/wgpu_context.rs`
   - recognizes the case-insensitive
     `OXIDETERM_GPU_BACKEND=auto|vulkan|opengl` contract and safely falls back
     to auto after warning about an invalid value;
@@ -794,7 +770,7 @@ The locally patched WGPU path carries OxideTerm-specific VM and recovery behavio
   - ranks explicit device, compositor match, device type, and backend in a
     deterministic order;
   - tests real surface configuration before accepting an adapter;
-- `crates/gpui-pre/gpui_wgpu/src/wgpu_renderer.rs`
+- `crates/gpui/gpui_wgpu/src/wgpu_renderer.rs`
   - coordinates device recovery across windows;
   - uses exponential retry backoff from 100 milliseconds to 5 seconds without
     sleeping on the render thread;
@@ -803,18 +779,18 @@ The locally patched WGPU path carries OxideTerm-specific VM and recovery behavio
   - clears recoverable frame resources without terminating the application;
   - recreates resources transactionally and notifies the atlas only after a
     replacement context succeeds;
-- `crates/gpui-pre/gpui_wgpu/src/gpui_wgpu.rs`
+- `crates/gpui/gpui_wgpu/src/gpui_renderer_wgpu.rs`
   - exports the recovery status contract consumed by platform render loops;
-- `crates/gpui-pre/gpui_linux/src/linux/wayland/client.rs`,
-  `crates/gpui-pre/gpui_linux/src/linux/x11/client.rs`, and
-  `crates/gpui-pre/gpui_windows/src/window.rs`
+- `crates/gpui/gpui_linux/src/linux/wayland/client.rs`,
+  `crates/gpui/gpui_linux/src/linux/x11/client.rs`, and
+  `crates/gpui/gpui_windows/src/window.rs`
   - initialize the shared WGPU context and recovery state through the
     OxideTerm recovery-aware context wrapper;
-- `crates/gpui-pre/gpui_linux/src/linux/wayland/window.rs` and
-  `crates/gpui-pre/gpui_linux/src/linux/x11/window.rs`
+- `crates/gpui/gpui_linux/src/linux/wayland/window.rs` and
+  `crates/gpui/gpui_linux/src/linux/x11/window.rs`
   - request another frame after recovered or deferred attempts and stop the
     automatic frame loop after terminal recovery exhaustion;
-- `crates/gpui-pre/gpui_wgpu/src/wgpu_atlas.rs`
+- `crates/gpui/gpui_wgpu/src/wgpu_atlas.rs`
   - drops stale uploads and advances the renderer resource generation when the
     WGPU resources are cleared or replaced.
 
@@ -882,20 +858,20 @@ compositor-constrained windows.
 Remote desktop must be able to hide the local system pointer while painting a
 remote cursor. Preserve `CursorStyle::None` across the full platform split:
 
-- `crates/gpui-pre/gpui/src/platform.rs` defines the public variant;
-- `crates/gpui-pre/gpui/src/window.rs` exposes the resolved cursor under the
+- `crates/gpui/gpui/src/platform.rs` defines the public variant;
+- `crates/gpui/gpui/src/window.rs` exposes the resolved cursor under the
   test-support feature so product interaction tests observe the painted result;
-- `crates/gpui-pre/gpui_linux/src/linux/wayland.rs` and
-  `crates/gpui-pre/gpui_linux/src/linux/wayland/client.rs` preserve explicit hiding
+- `crates/gpui/gpui_linux/src/linux/wayland.rs` and
+  `crates/gpui/gpui_linux/src/linux/wayland/client.rs` preserve explicit hiding
   across Wayland pointer events: apply a null cursor surface with the latest
   pointer-enter serial on style changes, entry, and restoration after a temporary hide;
-- `crates/gpui-pre/gpui_linux/src/linux/x11/client.rs` uses the cached transparent X11
+- `crates/gpui/gpui_linux/src/linux/x11/client.rs` uses the cached transparent X11
   cursor with an explicitly cleared one-bit mask for both explicit and temporary hiding;
-- `crates/gpui-pre/gpui_linux/src/linux/platform.rs` rejects accidental generic mapping
+- `crates/gpui/gpui_linux/src/linux/platform.rs` rejects accidental generic mapping
   after the Linux clients have handled the variant;
-- `crates/gpui-pre/gpui_macos/src/window.rs` registers a cached transparent
+- `crates/gpui/gpui_macos/src/window.rs` registers a cached transparent
   `NSCursor` in the view's cursor rect so mouse motion does not reveal an arrow;
-- `crates/gpui-pre/gpui_windows/src/util.rs` maps the variant to a null Win32 cursor
+- `crates/gpui/gpui_windows/src/util.rs` maps the variant to a null Win32 cursor
   handle; `gpui_windows/src/events.rs` applies that handle and returns TRUE
   for a handled `WM_SETCURSOR`, leaving native resize borders to Windows.
 
@@ -906,27 +882,27 @@ while the local cursor stays anchored. Preserve the whole chain, because the
 platform layers can only see platform-local motion once the core type carries
 it:
 
-- `crates/gpui-pre/gpui/src/platform.rs` adds `PlatformMouseCapture` and the
+- `crates/gpui/gpui/src/platform.rs` adds `PlatformMouseCapture` and the
   `PlatformWindow::capture_relative_mouse` default that fails on backends
   without support;
-- `crates/gpui-pre/gpui/src/window.rs` forwards `Window::capture_relative_mouse`
+- `crates/gpui/gpui/src/window.rs` forwards `Window::capture_relative_mouse`
   to the platform window;
-- `crates/gpui-pre/gpui/src/interactive.rs` adds
+- `crates/gpui/gpui/src/interactive.rs` adds
   `MouseMoveEvent::relative_delta`, an `Option<Point<Pixels>>` that is only
   populated by a captured backend; macOS reports `NSEvent` deltas for dragged
   and moved events regardless of capture, so consumers must gate on their own
   capture state instead of the option;
-- `crates/gpui-pre/gpui_macos/src/window.rs` associates the cursor with the
+- `crates/gpui/gpui_macos/src/window.rs` associates the cursor with the
   AppKit window during capture, returns an owned guard that restores it, and
   releases on key-window loss, close, and teardown;
-- `crates/gpui-pre/gpui_windows/src/events.rs` switches to anchor-warped motion
+- `crates/gpui/gpui_windows/src/events.rs` switches to anchor-warped motion
   and `relative_delta` dispatch, and releases on window deactivation, while
-  `crates/gpui-pre/gpui_windows/src/window.rs` owns the cursor/position rollback;
-- `crates/gpui-pre/gpui_linux/src/linux/wayland/client.rs` binds
+  `crates/gpui/gpui_windows/src/window.rs` owns the cursor/position rollback;
+- `crates/gpui/gpui_linux/src/linux/wayland/client.rs` binds
   `zwp_relative_pointer_manager_v1` and `zwp_pointer_constraints_v1`, reports
   `RelativeMotion` deltas as `MouseMoveEvent`, and releases on pointer leave and
   capture drop;
-- `crates/gpui-pre/gpui_linux/src/linux/x11/client.rs` grabs the pointer into a
+- `crates/gpui/gpui_linux/src/linux/x11/client.rs` grabs the pointer into a
   one-pixel input-only confinement window and converts XI2 `RawMotion` deltas,
   releasing on focus loss, window teardown, and capture drop.
 
@@ -939,11 +915,11 @@ platform reports an active capture.
 OxideTerm render policy must distinguish virtual adapters from CPU software
 rasterizers and physical GPUs.
 
-- `crates/gpui-pre/gpui/src/gpui.rs` adds the serde-defaulted
+- `crates/gpui/gpui/src/gpui.rs` adds the serde-defaulted
   `GpuSpecs::is_virtual_gpu` field;
-- `crates/gpui-pre/gpui_wgpu/src/wgpu_renderer.rs` maps WGPU
+- `crates/gpui/gpui_wgpu/src/wgpu_renderer.rs` maps WGPU
   `DeviceType::VirtualGpu` directly;
-- `crates/gpui-pre/gpui_d3d11/src/directx_renderer.rs` recognizes the maintained PCI
+- `crates/gpui/gpui_d3d11/src/directx_renderer.rs` recognizes the maintained PCI
   vendor ID set for common hypervisor adapters;
 - `crates/ui/oxideterm-gpui-platform/src/rendering.rs` converts the metadata into
   product render-policy input;
@@ -956,7 +932,7 @@ adapter classification.
 
 ### UniformList overscan
 
-`crates/gpui-pre/gpui/src/elements/uniform_list.rs` adds `with_overscan` and expands the
+`crates/gpui/gpui/src/elements/uniform_list.rs` adds `with_overscan` and expands the
 visible range by a bounded number of rows on both sides. The default is zero,
 which preserves upstream behavior. Keep the clamping and edge-range unit test;
 this patch prevents empty edges during fast scrolling without changing the
@@ -964,12 +940,12 @@ list's ownership of scrolling.
 
 ### Timer, Instant, and Corner compatibility exports
 
-`crates/gpui-pre/gpui/src/gpui.rs` temporarily re-exports:
+`crates/gpui/gpui/src/gpui.rs` temporarily re-exports:
 
 - `smol::Timer` as `gpui::Timer` on non-`wasm` targets (`#[cfg(not(target_family = "wasm"))]`) for existing asynchronous delays; the `smol` dependency is gated to `not(target_family = "wasm")` so `gpui` does not pull `async-io` / `errno` into `wasm32-unknown-unknown` builds;
 - `geometry::Anchor` as `gpui::Corner` for existing anchored overlays.
 
-`crates/gpui-pre/gpui/src/executor.rs` also re-exports `gpui_scheduler::Instant` as `gpui::Instant` so cross-platform UI crates can name the return type of `BackgroundExecutor::now()` on both native (`std::time::Instant`) and `wasm` (`web_time::Instant`). `crates/gpui-pre/gpui/src/gpu_submission.rs` uses `gpui_scheduler::Instant` for the same reason, and `crates/gpui-pre/gpui_wgpu/src/wgpu_renderer.rs` gates its native `std::thread::spawn` submission-polling loop to `not(target_family = "wasm")`.
+`crates/gpui/gpui/src/executor.rs` also re-exports `gpui_scheduler::Instant` as `gpui::Instant` so cross-platform UI crates can name the return type of `BackgroundExecutor::now()` on both native (`std::time::Instant`) and `wasm` (`web_time::Instant`). `crates/gpui/gpui/src/gpu_submission.rs` uses `gpui_scheduler::Instant` for the same reason, and `crates/gpui/gpui_wgpu/src/wgpu_renderer.rs` gates its native `std::thread::spawn` submission-polling loop to `not(target_family = "wasm")`.
 
 The `Timer` and `Corner` aliases are migration compatibility layers, not new GPUI abstractions.
 Remove either alias only after all OxideTerm call sites have moved to the
@@ -977,7 +953,7 @@ GPUI API and the full workspace builds without it.
 
 ### Web platform (`gpui_web`) compatibility
 
-`crates/gpui-pre/gpui_web` adapts the upstream `gpui_platform_web` 0.3.0 backend to OxideTerm's local `gpui` extensions and stable single-threaded WASM builds:
+`crates/gpui/gpui_web` adapts the upstream `gpui_platform_web` 0.3.0 backend to OxideTerm's local `gpui` extensions and stable single-threaded WASM builds:
 
 - `src/text_system.rs` forwards `FontRun.letter_spacing` when mapping canvas fallback runs to the underlying `CosmicTextSystem`;
 - `src/platform.rs` maps `CursorStyle::None` to CSS `"none"`;
@@ -1040,7 +1016,10 @@ python3 scripts/quality/verify_gpui_vendor.py --registry-archives /path/to/prist
 ```
 
 The archive directory contains `<package-name>.crate` files for the eight listed
-packages. The optional `--gpui-ce-checkout` argument verifies the retained
+packages. This mode also checks the path and change type of every file in
+the [inventory](./UPSTREAM_DIFF.md) against the archives. Review attribution
+and behavioral changes manually even if the file list stays the same.
+The optional `--gpui-ce-checkout` argument verifies the retained
 historical root and Apache licenses against the recorded CE commit.
 
 ```sh

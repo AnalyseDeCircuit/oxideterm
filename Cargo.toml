@@ -60,17 +60,17 @@ members = [
   "crates/foundation/oxideterm-notification-center",
   "crates/foundation/oxideterm-workspace",
 
-  "crates/gpui-pre/gpui",
-  "crates/gpui-pre/gpui_apple",
-  "crates/gpui-pre/gpui_d3d11",
-  "crates/gpui-pre/gpui_linux",
-  "crates/gpui-pre/gpui_macos",
-  "crates/gpui-pre/gpui_web",
-  "crates/gpui-pre/gpui_wgpu",
-  "crates/gpui-pre/gpui_windows",
-  "crates/gpui-pre/xim-ctext",
-  "crates/gpui-pre/xim-parser",
-  "crates/gpui-pre/zed-xim",
+  "crates/gpui/gpui",
+  "crates/gpui/gpui_apple",
+  "crates/gpui/gpui_d3d11",
+  "crates/gpui/gpui_linux",
+  "crates/gpui/gpui_macos",
+  "crates/gpui/gpui_web",
+  "crates/gpui/gpui_wgpu",
+  "crates/gpui/gpui_windows",
+  "crates/gpui/xim-ctext",
+  "crates/gpui/xim-parser",
+  "crates/gpui/zed-xim",
 
   "crates/media/oxideterm-background-media",
   "crates/media/oxideterm-gpui-background",
@@ -142,18 +142,18 @@ default-members = ["crates/app/oxideterm-gpui-app"]
 resolver = "2"
 
 [patch.crates-io]
-zed-xim-ctext = { path = "crates/gpui-pre/xim-ctext" }
-zed-xim-parser = { path = "crates/gpui-pre/xim-parser" }
-zed-xim = { path = "crates/gpui-pre/zed-xim" }
+zed-xim-ctext = { path = "crates/gpui/xim-ctext" }
+zed-xim-parser = { path = "crates/gpui/xim-parser" }
+zed-xim = { path = "crates/gpui/zed-xim" }
 alacritty_terminal = { path = "crates/vendor/alacritty-terminal" }
-gpui = { path = "crates/gpui-pre/gpui" }
-gpui_platform_apple = { path = "crates/gpui-pre/gpui_apple" }
-gpui_platform_macos = { path = "crates/gpui-pre/gpui_macos" }
-gpui_renderer_d3d11 = { path = "crates/gpui-pre/gpui_d3d11" }
-gpui_platform_windows = { path = "crates/gpui-pre/gpui_windows" }
-gpui_platform_linux = { path = "crates/gpui-pre/gpui_linux" }
-gpui_platform_web = { path = "crates/gpui-pre/gpui_web" }
-gpui_renderer_wgpu = { path = "crates/gpui-pre/gpui_wgpu" }
+gpui = { path = "crates/gpui/gpui" }
+gpui_platform_apple = { path = "crates/gpui/gpui_apple" }
+gpui_platform_macos = { path = "crates/gpui/gpui_macos" }
+gpui_renderer_d3d11 = { path = "crates/gpui/gpui_d3d11" }
+gpui_platform_windows = { path = "crates/gpui/gpui_windows" }
+gpui_platform_linux = { path = "crates/gpui/gpui_linux" }
+gpui_platform_web = { path = "crates/gpui/gpui_web" }
+gpui_renderer_wgpu = { path = "crates/gpui/gpui_wgpu" }
 # Keep the SSH protocol fork independent from application lint and test targets.
 russh = { git = "https://github.com/AnalyseDeCircuit/russh", rev = "d35ab25f6e4123347cfc47fd8fd1a19dde4a0f61" }
 ssh-key = { git = "https://github.com/AnalyseDeCircuit/SSH", rev = "b75c7a5de65e6a974af7cf06980266fce9d494b9" }
@@ -172,7 +172,7 @@ version = "2.5.5"
 # Local packages. Opt into defaults at the call site for dependencies shared
 # by native and reduced-feature builds.
 fernomade-predict = { path = "crates/fernomade/predict" }
-gpui_apple = { package = "gpui_platform_apple", path = "crates/gpui-pre/gpui_apple" }
+gpui_apple = { package = "gpui_platform_apple", path = "crates/gpui/gpui_apple" }
 oxideterm-acp-host-tools = { path = "crates/ai/oxideterm-acp-host-tools" }
 oxideterm-ai = { path = "crates/ai/oxideterm-ai" }
 oxideterm-ai-tasks = { path = "crates/ai/oxideterm-ai-tasks" }

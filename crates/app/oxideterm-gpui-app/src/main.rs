@@ -235,7 +235,7 @@ fn main() {
         );
         #[cfg(target_os = "windows")]
         {
-            // Keep Windows on the proven grayscale path until GPUI-CE subpixel repainting is stable.
+            // Keep Windows on the proven grayscale path until GPUI subpixel repainting is stable.
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
         }
         app_icon::install_startup_app_icon(startup_settings.appearance.app_icon);

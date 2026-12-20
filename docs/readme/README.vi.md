@@ -441,7 +441,7 @@ crates/
 ├── oxideterm-ai/              # OxideSens: providers, MCP, RAG
 ├── oxideterm-cli/             # The oxideterm command
 ├── oxideterm-i18n/            # Locale catalogs for the 11 interface languages
-└── gpui-pre/                   # Patched copy of GPUI
+└── gpui/                      # Patched Zed GPUI and Linux XIM
 ```
 
 Đọc thêm (tiếng Anh): [phát triển](../../docs/development/README.md), [bản đồ crate](../../docs/development/crate-map.md), [kiến trúc](../../docs/user-guide/en/architecture.md).

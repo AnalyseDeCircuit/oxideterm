@@ -1,4 +1,4 @@
-schema_version = 5
+schema_version = 6
 primary_upstream = "gpui"
 publisher = "Zed Industries"
 registry = "https://crates.io"
@@ -13,62 +13,63 @@ previous_upstream = "Longbridge gpui-pre 0.3.16"
 previous_zed_repository = "https://github.com/zed-industries/zed.git"
 previous_zed_commit = "344bcda06a42124147911e689684d48a8853ef6b"
 upstream_license = "Apache-2.0"
-upstream_root_license = "crates/gpui-pre/gpui/GPUI_CE_ROOT_LICENSE.md"
-packaged_license = "licenses/third-party/GPUI-CE-LICENSE-APACHE"
+historical_gpui_ce_root_license = "crates/gpui/gpui/GPUI_CE_ROOT_LICENSE.md"
+packaged_license = "licenses/third-party/GPUI-LICENSE-APACHE"
 previous_imported_on = "2026-12-13"
 imported_on = "2026-12-19"
 migration_parent_commit = "5a860d917fca8318059bfd8a9d8e1cd9e3cdd074"
 oxideterm_import_parent_commit = "f462f86a7bcbc5d2803b55b118f6763a3b7c89b6"
 oxideterm_rust_toolchain = "1.100.1"
 oxideterm_cargo_resolver = "2"
-local_patch_ledger = "crates/gpui-pre/gpui/OXIDETERM_PATCHES.md"
+local_patch_ledger = "crates/gpui/gpui/OXIDETERM_PATCHES.md"
+upstream_diff = "crates/gpui/gpui/UPSTREAM_DIFF.md"
 
 # Checksums identify pristine crates.io archives, not the locally patched trees.
 
 [[crates]]
 name = "gpui"
-local_path = "crates/gpui-pre/gpui"
+local_path = "crates/gpui/gpui"
 path_in_vcs = "crates/gpui"
 registry_checksum = "92c8921628e3982138048a3f759d156040a440ca299c99977a8472e4c311035c"
 
 [[crates]]
 name = "gpui_platform_apple"
-local_path = "crates/gpui-pre/gpui_apple"
+local_path = "crates/gpui/gpui_apple"
 path_in_vcs = "crates/gpui_platform_apple"
 registry_checksum = "40c66e5c761edd470af0006b280667165bc660767e4baf1f426eed6315ee7c52"
 
 [[crates]]
 name = "gpui_platform_macos"
-local_path = "crates/gpui-pre/gpui_macos"
+local_path = "crates/gpui/gpui_macos"
 path_in_vcs = "crates/gpui_platform_macos"
 registry_checksum = "c824aeadb7d718d6407c7cb61912844a89e948085419446b641af737657d3afd"
 
 [[crates]]
 name = "gpui_platform_windows"
-local_path = "crates/gpui-pre/gpui_windows"
+local_path = "crates/gpui/gpui_windows"
 path_in_vcs = "crates/gpui_platform_windows"
 registry_checksum = "95287a8a84146797f782a341fabb59650cb433cb24c5b02711406c3a5b30b700"
 
 [[crates]]
 name = "gpui_platform_linux"
-local_path = "crates/gpui-pre/gpui_linux"
+local_path = "crates/gpui/gpui_linux"
 path_in_vcs = "crates/gpui_platform_linux"
 registry_checksum = "661f1ddbc3dd778f083f4bdffc931dfc13ad02c6d4c1b6b434c4b85dbcf12f51"
 
 [[crates]]
 name = "gpui_renderer_wgpu"
-local_path = "crates/gpui-pre/gpui_wgpu"
+local_path = "crates/gpui/gpui_wgpu"
 path_in_vcs = "crates/gpui_renderer_wgpu"
 registry_checksum = "4e18c61ed6fc8c58788a14d847138a601f80e35298c7a51c03e5063624ab1a60"
 
 [[crates]]
 name = "gpui_platform_web"
-local_path = "crates/gpui-pre/gpui_web"
+local_path = "crates/gpui/gpui_web"
 path_in_vcs = "crates/gpui_platform_web"
 registry_checksum = "2d7d976cfb355527f06b3b5733649b0f0403dbf4187b8fb4c28bd2ce835cf5fa"
 
 [[crates]]
 name = "gpui_renderer_d3d11"
-local_path = "crates/gpui-pre/gpui_d3d11"
+local_path = "crates/gpui/gpui_d3d11"
 path_in_vcs = "crates/gpui_renderer_d3d11"
 registry_checksum = "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447"

@@ -46,7 +46,7 @@ oxideterm report --bundle ./oxideterm-report.json --json
 | 插件找不到、已安装但未加载，或不兼容 | 区分从源目录发现插件或判断兼容性的问题，以及已安装插件包启动或宿主能力的问题。先看[插件发现](../../../crates/plugin/oxideterm-gpui-plugins/src/plugin_entity/discovery.rs)和[插件生命周期](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_lifecycle/mod.rs)。 |
 | Public MCP 配对、引用或权限失败 | 对照已配对的客户端、请求的工具、目标引用和审批状态。检查 [Public MCP 宿主端点状态](../../../crates/ai/oxideterm-public-mcp-host/src/endpoint.rs)和 [AI 与 Public MCP 的边界](ai-agents.md)；不要附上未经处理的会话秘密或终端输出。 |
 | 终端单元格、图像或光标异常 | 先将原始合成字节序列与解析器和网格的输出对照，再看视口快照。记录终端尺寸、备用屏幕、主题和字体。见 [SSH 终端解析](ssh-terminal-parsing.md)、[Kitty 图形](kitty-graphics-compatibility.md)和 [Sixel](sixel-graphics-compatibility.md)。 |
-| 窗口、输入法、指针捕获或渲染器故障 | 对于渲染问题，用同一构建设置 `OXIDETERM_RENDER_PROFILE=compatibility` 做对照。对于指针或输入法问题，记录焦点和事件顺序；在 Linux 上同时记录 Wayland 或 X11，以及 GPU 和驱动。找到问题所在层后，查阅 [GPUI 平台归属一览](gpui-pre.md#平台归属一览)。 |
+| 窗口、输入法、指针捕获或渲染器故障 | 对于渲染问题，用同一构建设置 `OXIDETERM_RENDER_PROFILE=compatibility` 做对照。对于指针或输入法问题，记录焦点和事件顺序；在 Linux 上同时记录 Wayland 或 X11，以及 GPU 和驱动。找到问题所在层后，查阅 [GPUI 平台归属一览](gpui.md#平台归属一览)。 |
 
 ## 追踪远程桌面卡住的问题
 
