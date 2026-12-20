@@ -150,7 +150,9 @@ impl AiAssistantSidebarView {
             .tooltip(move |_, cx| {
                 oxideterm_gpui_ui::tooltip::tooltip_view(tokens, label.clone(), None, cx)
             });
-        Some(
+        // Exempt the sticky header from the sidebar's enclosing tab_surface tint
+        // budget so its frosted tint or opaque fallback is not clamped transparent.
+        Some(oxideterm_gpui_ui::opaque_control_surface(
             material_surface(&tokens, div(), MaterialRole::StickyHeader)
                 .w_full()
                 .px(px(tokens.spacing.three))
@@ -163,8 +165,7 @@ impl AiAssistantSidebarView {
                     cx.notify();
                     cx.stop_propagation();
                 }))
-                .child(button)
-                .into_any_element(),
-        )
+                .child(button),
+        ))
     }
 }

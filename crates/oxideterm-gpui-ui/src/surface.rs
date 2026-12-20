@@ -162,12 +162,9 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
     const FLOATING_OVERLAY_MIN_ALPHA: f32 = 0.72;
     if crate::modal::in_app_frosted_glass_enabled() {
         let glass_opacity = crate::modal::in_app_frosted_glass_opacity();
-        // StickyHeader sits inside an already-blurred sidebar directly over scrolling
-        // content; a second backdrop_blur breaks the render pass every frame and bleeds
-        // underlying text through the pinned header.
         let (color, opacity, blur) = match role {
             MaterialRole::StickyHeader => {
-                (tokens.ui.bg, (glass_opacity + 0.16).clamp(0.88, 1.0), 0.0)
+                (tokens.ui.bg, (glass_opacity + 0.08).clamp(0.55, 1.0), 10.0)
             }
             MaterialRole::Popover => (
                 tokens.ui.bg_elevated,
@@ -180,22 +177,30 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
                 16.0,
             ),
         };
-        if blur > 0.0
-            && let Some(radius) = crate::modal::in_app_frosted_glass_blur(blur)
-        {
+        if let Some(radius) = crate::modal::in_app_frosted_glass_blur(blur) {
             return surface
                 .backdrop_blur(radius)
                 .bg(rgba((color << 8) | (opacity * 255.0).round() as u32));
         }
-        if crate::modal::backdrop_blur_allowed() || role == MaterialRole::StickyHeader {
+        // Without a backdrop blur pass, StickyHeader must stay opaque so scrolled
+        // transcript content underneath never bleeds sharply through the pinned prompt.
+        if role == MaterialRole::StickyHeader {
+            return surface.bg(rgb(color));
+        }
+        if crate::modal::backdrop_blur_allowed() {
             return surface.bg(rgba((color << 8) | (opacity * 255.0).round() as u32));
         }
         return surface.bg(rgb(color));
     }
     let (color, opacity, blur) = match role {
-        // Keep sticky headers opaque without an extra framebuffer blur pass so
-        // scrolling text stays cleanly occluded and GPU passes stay minimal.
-        MaterialRole::StickyHeader => (tokens.ui.bg, 1.0, 0.0),
+        MaterialRole::StickyHeader => (
+            tokens.ui.bg,
+            tokens
+                .metrics
+                .sidebar_vibrancy_alpha
+                .max(FLOATING_OVERLAY_MIN_ALPHA),
+            8.0,
+        ),
         MaterialRole::Popover => (
             tokens.ui.bg_elevated,
             tokens
