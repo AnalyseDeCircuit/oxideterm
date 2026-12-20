@@ -20,12 +20,7 @@ mod state;
 pub(in crate::workspace) use affinity::{TabAffinity, TabScope};
 pub(in crate::workspace) use helpers::effective_shortcut_label;
 
-// A trace ID is optional even after verification. Only the session tree
-// opens a disconnected root without having run the form's host-key check.
-pub(in crate::workspace) enum SshOpenPreflight<'a> {
-    SessionTree,
-    Verified(Option<&'a str>),
-}
+pub(in crate::workspace) use oxideterm_gpui_ssh_runtime::runtime::terminal_open::SshOpenPreflight;
 
 pub(in crate::workspace) use entity::{
     TabCloseConfirmKeyAction, TabCloseProcessProbe, TabDetachTransition, TabMountCleanupPlan,

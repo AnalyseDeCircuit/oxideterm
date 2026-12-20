@@ -457,13 +457,7 @@ impl WorkspaceApp {
                             }
                         }
                     }
-                    let cleanup_node_id = self
-                        .workspace_runtime
-                        .read(cx)
-                        .pending_ssh_terminal_open_cleanup_for_node(&node_id);
-                    self.workspace_runtime.update(cx, |runtime, _cx| {
-                        runtime.remove_pending_ssh_terminal_opens_for_node(&node_id);
-                    });
+let cleanup_node_id=self.workspace_runtime.update(cx,|runtime,_|runtime.discard_failed_opens(&node_id));
                     if let Some(cleanup_node_id) = cleanup_node_id {
                         self.cleanup_temporary_session_tree_node(&cleanup_node_id, cx);
                         if !connection_chain_node {
@@ -495,31 +489,9 @@ impl WorkspaceApp {
                         cx,
                     );
                     self.resolve_connection_notifications_for_node(&node_id);
-                    let recovered_node_ids = self.workspace_runtime.update(cx, |runtime, _cx| {
-                        runtime.apply_grace_recovery(
-                            &node_id,
-                            &connection_id,
-                            recovered_connections,
-                        )
-                    });
-                    for recovered_node_id in &recovered_node_ids {
-                        let projected_readiness = self
-                            .node_router
-                            .node_state(recovered_node_id)
-                            .map(|snapshot| snapshot.state.readiness)
-                            .unwrap_or(NodeReadiness::Disconnected);
-                        if let Some(node) = self.ssh_nodes.get_mut(recovered_node_id) {
-                            node.readiness = projected_readiness;
-                        }
-                        // Drain any queued terminal reconnect intents (e.g. Enter pressed
-                        // during the grace window) so waiting panes never stay stuck.
-                        self.workspace_runtime.update(cx, |runtime, cx| {
-                            runtime.publish_ssh_terminal_opens_for_connected_node(
-                                recovered_node_id,
-                                cx,
-                            );
-                        });
-                    }
+self.workspace_runtime.update(cx, |runtime,cx|{
+runtime.resume_recovered_terminals(&node_id,&connection_id,recovered_connections,&mut self.ssh_nodes,cx);
+});
                     self.restore_forwarding_session_for_node(&node_id, cx);
                     changed = true;
                 }
@@ -880,43 +852,12 @@ impl WorkspaceApp {
     }
 
     pub(super) fn ensure_workspace_ssh_node_from_runtime(&mut self, node_id: &NodeId) -> bool {
-        if self.ssh_nodes.contains_key(node_id) {
-            return false;
+        oxideterm_gpui_ssh_runtime::nodes::SavedNodeIndex {
+            ssh_nodes: &mut self.ssh_nodes,
+            saved_ssh_nodes: &mut self.saved_ssh_nodes,
+            node_router: &self.node_router,
         }
-        let Some(snapshot) = self.node_router.node_metadata(node_id) else {
-            return false;
-        };
-        let title = snapshot
-            .origin
-            .saved_connection_id()
-            .and_then(|id| self.connection_store.get(id))
-            .map(|connection| new_connection::ssh_connection_display_title(&connection.name))
-            .unwrap_or_else(|| format!("{}@{}", snapshot.username, snapshot.host));
-        let ssh_channel_strategy = snapshot
-            .origin
-            .saved_connection_id()
-            .and_then(|id| self.connection_store.get(id))
-            .map(|connection| connection.options.ssh_channel_strategy)
-            .unwrap_or_default();
-        self.ssh_nodes.insert(
-            node_id.clone(),
-            WorkspaceSshNode {
-                saved_connection_id: snapshot.origin.saved_connection_id().map(str::to_string),
-                endpoint: WorkspaceSshNodeEndpoint {
-                    host: snapshot.host,
-                    port: snapshot.port,
-                    username: snapshot.username,
-                },
-                title,
-                terminal_options: ConnectionTerminalOptions::default(),
-                dedicated_new_terminal_connection: false,
-                ssh_channel_strategy,
-                terminal_ids: Vec::new(),
-                readiness: snapshot.readiness,
-                pending_auth_save_target: None,
-            },
-        );
-        true
+        .ensure_from_runtime(node_id, &self.connection_store)
     }
 
     /// Bridges real NodeRouter lifecycle events into AI authority. Snapshot

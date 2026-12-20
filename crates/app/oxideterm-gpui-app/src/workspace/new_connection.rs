@@ -36,7 +36,7 @@ pub(super) use oxideterm_gpui_connections::ble::{
 pub(in crate::workspace) use password_prompt::SavedAuthSaveTarget;
 pub(super) use ssh_flow::{
     EtConnectionOptions, MoshConnectionOptions, SshConnectionIntent, SshConnectionWorkerResult,
-    SshTerminalConnectionOptions, mosh_options_from_profile,
+    mosh_options_from_profile,
 };
 
 pub(super) use oxideterm_gpui_connections::preflight::ssh_connection_display_title;

@@ -177,9 +177,11 @@ use oxideterm_sftp::{
     BackgroundTransferState, LazyProgressStore, ProgressStore, SftpTransferManager,
 };
 #[cfg(test)]
+use oxideterm_ssh::ConnectionConsumer;
+#[cfg(test)]
 use oxideterm_ssh::DedicatedConnectionLease;
 use oxideterm_ssh::{
-    AuthMethod, ConnectionConsumer, ConnectionConsumerLease, ConnectionPoolConfig, ConnectionState,
+    AuthMethod, ConnectionConsumerLease, ConnectionPoolConfig, ConnectionState,
     ConnectionTraceEvent, ConnectionTraceMode, ConnectionTracePlan, ConnectionTraceStage,
     ConnectionTraceStatus, ManagedKeyResolver, NodeId, NodeOrigin, NodeReadiness, NodeRouter,
     NodeRuntimeStore, NodeStateEvent, NodeTreeExpansion, NodeTreePersistenceSnapshot, PhaseResult,

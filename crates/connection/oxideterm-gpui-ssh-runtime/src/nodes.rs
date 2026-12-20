@@ -59,6 +59,24 @@ pub struct WorkspaceSshNode {
 }
 
 impl WorkspaceSshNode {
+    pub fn apply_saved_terminal_policy(&mut self, store: &ConnectionStore, id: &str) {
+        (
+            self.terminal_options,
+            self.dedicated_new_terminal_connection,
+            self.ssh_channel_strategy,
+        ) = store
+            .get(id)
+            .map(|saved| {
+                let options = &saved.options;
+                (
+                    options.terminal.clone(),
+                    options.dedicated_new_terminal_connection,
+                    options.ssh_channel_strategy,
+                )
+            })
+            .unwrap_or_default();
+    }
+
     pub fn new(
         saved_connection_id: Option<String>,
         config: &SshConfig,
@@ -262,6 +280,44 @@ pub struct SavedNodeIndex<'a> {
 }
 
 impl SavedNodeIndex<'_> {
+    pub fn ensure_from_runtime(&mut self, node_id: &NodeId, store: &ConnectionStore) -> bool {
+        if self.ssh_nodes.contains_key(node_id) {
+            return false;
+        }
+        let Some(snapshot) = self.node_router.node_metadata(node_id) else {
+            return false;
+        };
+        let saved = snapshot
+            .origin
+            .saved_connection_id()
+            .and_then(|id| store.get(id));
+        let title = saved
+            .map(|connection| ssh_connection_display_title(&connection.name))
+            .unwrap_or_else(|| format!("{}@{}", snapshot.username, snapshot.host));
+        let ssh_channel_strategy = saved
+            .map(|connection| connection.options.ssh_channel_strategy)
+            .unwrap_or_default();
+        self.ssh_nodes.insert(
+            node_id.clone(),
+            WorkspaceSshNode {
+                saved_connection_id: snapshot.origin.saved_connection_id().map(str::to_string),
+                endpoint: WorkspaceSshNodeEndpoint {
+                    host: snapshot.host,
+                    port: snapshot.port,
+                    username: snapshot.username,
+                },
+                title,
+                terminal_options: ConnectionTerminalOptions::default(),
+                dedicated_new_terminal_connection: false,
+                ssh_channel_strategy,
+                terminal_ids: Vec::new(),
+                readiness: snapshot.readiness,
+                pending_auth_save_target: None,
+            },
+        );
+        true
+    }
+
     /// A changed owner must be persisted by the workspace.
     pub fn associate(&mut self, node_id: &NodeId, saved_connection_id: &str) -> bool {
         let saved_connection_id = saved_connection_id.trim();

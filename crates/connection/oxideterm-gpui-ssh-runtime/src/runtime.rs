@@ -45,6 +45,7 @@ mod recovery;
 mod reducer;
 mod scheduler;
 mod shell;
+pub mod terminal_open;
 #[cfg(test)]
 mod tests;
 mod transport;

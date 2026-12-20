@@ -30,13 +30,6 @@ fn failure_message(i18n: &I18n, error: &DiscoveryFailure) -> String {
 }
 
 impl WorkspaceApp {
-    pub(in crate::workspace) fn node_ssh_tools(
-        &self,
-        node_id: &NodeId,
-    ) -> oxideterm_connections::ConnectionSshTools {
-        self.node_router.node_ssh_tools(node_id).unwrap_or_default()
-    }
-
     pub(in crate::workspace) fn node_allows_sftp(&self, node_id: &NodeId) -> bool {
         self.node_router
             .available_node_ssh_tools(node_id)
