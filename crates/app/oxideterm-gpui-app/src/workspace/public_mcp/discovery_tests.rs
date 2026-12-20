@@ -15,14 +15,20 @@ fn wait_for(
     description: &str,
     mut ready: impl FnMut(&mut TestAppContext) -> bool,
 ) {
+    eprintln!("MCP discovery: {description}");
     let deadline = Instant::now() + Duration::from_secs(10);
+    let executor = cx.executor();
     loop {
-        cx.run_until_parked();
+        // A live provider and PTY can keep scheduling work. Check the deadline
+        // between dispatches rather than requiring the entire app to go idle.
+        let dispatched = executor.tick();
+        assert!(Instant::now() < deadline, "timed out: {description}");
         if ready(cx) {
             return;
         }
-        assert!(Instant::now() < deadline, "timed out: {description}");
-        std::thread::sleep(Duration::from_millis(5));
+        if !dispatched {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 
@@ -114,6 +120,7 @@ fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(cx: &mut TestA
     let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_MCP_DISCOVERY_WINDOW") else {
         return;
     };
+    eprintln!("MCP discovery: initializing isolated inventory and workspace");
     install_inventory();
     cx.executor().allow_parking();
     let origin = cx.add_window(|window, cx| {
@@ -185,6 +192,9 @@ fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(cx: &mut TestA
         ));
         let response = std::thread::spawn(move || {
             let mut socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            socket
+                .set_write_timeout(Some(Duration::from_secs(12)))
+                .unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(12)))
                 .unwrap();
@@ -300,6 +310,7 @@ fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(cx: &mut TestA
                 .is_some_and(|f| f.discovery_origin.is_some())
         })
     });
+    eprintln!("MCP discovery: attaching pending session and independent challenge");
     let (undelivered, mut answer) = origin
         .update(cx, |_, window, cx| {
             ws.update(cx, |ws, cx| {
@@ -343,11 +354,17 @@ fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(cx: &mut TestA
             })
         })
         .unwrap();
+    eprintln!("MCP discovery: opening survivor and closing origin");
     let _survivor = cx.add_window(|window, cx| WorkspaceWindowShell::new(ws.clone(), window, cx));
     origin
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
-    cx.run_until_parked();
+    wait_for(cx, "origin window cleanup", |cx| {
+        ws.read_with(cx, |ws, cx| {
+            ws.terminal_pane_for_session(undelivered, cx).is_none()
+                && ws.connection_form_state(cx).form.is_none()
+        })
+    });
     assert_eq!(operation(cx, &pending)["stage"], "cancelled");
     assert_eq!(terminal(cx)["lifecycle"], "running");
     ws.update(cx, |ws, cx| {
@@ -366,6 +383,7 @@ fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(cx: &mut TestA
         });
     });
     assert_eq!(answer.try_recv().unwrap().unwrap().as_slice(), ["answer"]);
+    eprintln!("MCP discovery: withdrawing the source");
     ws.update(cx, |ws, cx| {
         ws.settings_store.replace_discovery_sources(vec![]).unwrap();
         ws.reconcile_discovery_sources(cx);
@@ -374,4 +392,5 @@ fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(cx: &mut TestA
         call(cx, &owner, "terminals_open", open(ssh), false)["outcome"],
         "failed"
     );
+    eprintln!("MCP discovery: shutting down the fixture");
 }

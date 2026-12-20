@@ -591,32 +591,13 @@ mod tests {
     use super::*;
     #[gpui::test]
     fn plugin_manager_fields_receive_platform_text(cx: &mut gpui::TestAppContext) {
-        let executable = std::env::current_exe().unwrap();
-        let fixture_key = "OXIDETERM_PLUGIN_INPUT_TEST_DIR";
-        let Some(fixture_dir) = std::env::var_os(fixture_key) else {
-            // Workspace startup must not discover the user's settings or installed plugins.
-            let directory = tempfile::tempdir_in(executable.parent().unwrap()).unwrap();
-            let child = directory.path().join(executable.file_name().unwrap());
-            std::fs::hard_link(&executable, &child).unwrap();
-            std::fs::write(directory.path().join("portable"), []).unwrap();
-            let output = std::process::Command::new(child)
-                .arg(cx.test_function_name().unwrap())
-                .arg("--nocapture")
-                .env(fixture_key, directory.path())
-                .env_remove("APPIMAGE")
-                .current_dir(directory.path())
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "plugin input regression failed:\n{}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
+        use crate::workspace::session_manager::tests::isolated_workspace_fixture;
+        let Some(_dir) = isolated_workspace_fixture(cx, "OXIDETERM_PLUGIN_INPUT_TEST_DIR") else {
             return;
         };
+        // Editing the plugin settings can wake GPUI through the native file watcher.
+        cx.executor().allow_parking();
         let settings_path = default_settings_path();
-        assert!(settings_path.starts_with(std::path::PathBuf::from(fixture_dir)));
         let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
         settings.settings_mut().ssh_config.auto_load_hosts = false;
         settings.settings_mut().onboarding_completed = true;

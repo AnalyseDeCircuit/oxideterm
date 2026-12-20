@@ -21,19 +21,50 @@ pub(in crate::workspace) fn isolated_workspace_fixture(
     let child = directory.path().join(executable.file_name().unwrap());
     std::fs::hard_link(&executable, &child).unwrap();
     std::fs::write(directory.path().join("portable"), []).unwrap();
-    let output = std::process::Command::new(child)
-        .arg(cx.test_function_name().unwrap())
-        .arg("--nocapture")
-        .env(fixture_key, directory.path())
-        .env_remove("APPIMAGE")
-        .current_dir(directory.path())
-        .output()
-        .unwrap();
+    // A blocked UI callback cannot enforce its own deadline. Keep the watchdog
+    // and both pipe readers in the parent, independent of the GPUI scheduler.
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+    let name = cx.test_function_name().unwrap();
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let result = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let mut child = tokio::process::Command::new(child)
+                .arg(name)
+                .arg("--nocapture")
+                .env(fixture_key, directory.path())
+                .env_remove("APPIMAGE")
+                .current_dir(directory.path())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let mut out = child.stdout.take().unwrap();
+            let mut err = child.stderr.take().unwrap();
+            let result = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+                tokio::try_join!(
+                    child.wait(),
+                    out.read_to_end(&mut stdout),
+                    err.read_to_end(&mut stderr)
+                )
+            })
+            .await;
+            if result.is_err() {
+                let _ = child.kill().await;
+            }
+            result
+        });
     assert!(
-        output.status.success(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        matches!(&result, Ok(Ok((status, _, _))) if status.success()),
+        "isolated workspace test {name} failed (45s deadline): {result:?}\n{}\n{}",
+        String::from_utf8_lossy(&stdout),
+        String::from_utf8_lossy(&stderr)
     );
     None
 }
@@ -41,6 +72,9 @@ fn workspace_with_console_profiles<'a>(
     cx: &'a mut TestAppContext,
     fixture_dir: &std::path::Path,
 ) -> (Entity<WorkspaceApp>, &'a mut TestAppContext) {
+    // The native settings watcher wakes GPUI from an OS thread even when
+    // the test only exercises a dialog, not a network connection.
+    cx.executor().allow_parking();
     let settings_path = default_settings_path();
     let mut settings = SettingsStore::load_from_path(settings_path).unwrap();
     settings.settings_mut().ssh_config.auto_load_hosts = false;
@@ -182,7 +216,6 @@ fn selected_tunnels_share_host_auth_and_leave_manager_active(cx: &mut TestAppCon
     let Some(dir) = isolated_workspace_fixture(cx, "OXIDETERM_TUNNEL_BATCH_TEST_DIR") else {
         return;
     };
-    cx.executor().allow_parking();
     let (workspace, cx) = workspace_with_console_profiles(cx, &dir);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let mut host = saved_connection_fixture(SavedAuth::Password {
@@ -296,8 +329,6 @@ fn ide_access_prompt_defers_tab_creation_and_excludes_discovery_terminal_tools(
     else {
         return;
     };
-    // Confirming access starts a Tokio backend task that can wake GPUI from another thread.
-    cx.executor().allow_parking();
     let (workspace, cx) = workspace_with_console_profiles(cx, &fixture_dir);
     let window_handle = cx.windows()[0];
     let node_id = NodeId::new("ide-choice-host");
@@ -669,7 +700,6 @@ fn session_manager_sidebar_loads_ssh_config_without_opening_a_tab(cx: &mut TestA
         "Host sidebar-fixture\n    HostName server.invalid\n    User demo\n",
     )
     .unwrap();
-    cx.executor().allow_parking();
     let (workspace, cx) = workspace_with_console_profiles(cx, &fixture_dir);
     let (loaded, receiver) = tokio::sync::oneshot::channel();
     let (observation, runtime) = workspace.update(cx, |workspace, cx| {
