@@ -20,7 +20,11 @@ unicode-segmentation.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 oxideterm-audit.workspace = true
 oxideterm-ide-fs.workspace = true
+oxideterm-settings.workspace = true
 oxideterm-ssh.workspace = true
+oxideterm-terminal.workspace = true
+oxideterm-workspace.workspace = true
+parking_lot.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]

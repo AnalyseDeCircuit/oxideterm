@@ -9,6 +9,7 @@
 mod error;
 mod model;
 pub mod session;
+pub mod vnc;
 pub mod wsl;
 pub mod wslg;
 

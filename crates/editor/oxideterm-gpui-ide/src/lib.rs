@@ -11,6 +11,8 @@ mod labels;
 #[cfg(target_family = "wasm")]
 pub mod portable;
 mod surface;
+#[cfg(not(target_family = "wasm"))]
+pub mod workspace;
 
 pub use labels::IdeLabels;
 pub use oxideterm_ide_core::{IdePluginFileSnapshot, IdePluginProjectSnapshot, IdePluginSnapshot};

@@ -442,24 +442,6 @@ impl WorkspaceApp {
             expanded,
         )
     }
-
-    pub(in crate::workspace) fn render_loading_icon(
-        &self,
-        id: impl Into<gpui::ElementId>,
-        size: f32,
-        color: Rgba,
-    ) -> AnyElement {
-        // Spinner frames are requested only while callers render a genuine
-        // loading state; static status icons continue using render_lucide_icon.
-        oxideterm_gpui_ui::motion::animated_spinner(
-            &self.tokens,
-            id,
-            svg()
-                .path(LucideIcon::LoaderCircle.path())
-                .size(px(size))
-                .text_color(color),
-        )
-    }
 }
 
 pub(in crate::workspace) fn native_plugin_sidebar_activity_id(

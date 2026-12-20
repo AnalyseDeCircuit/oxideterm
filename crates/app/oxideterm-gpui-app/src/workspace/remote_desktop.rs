@@ -1,15 +1,12 @@
 use super::*;
 use oxideterm_gpui_remote_desktop::{
-    DesktopWindowAction, PendingRemoteDesktopSshTunnel, RemoteDesktopCertificateAcceptance,
-    RemoteDesktopCertificateChallengeState, RemoteDesktopPanelAppearance, RemoteDesktopPanelView,
-    RemoteDesktopSessionEvent, desktop_connection_audit, preview_remote_desktop_profile,
-    remote_desktop_audit_context, remote_desktop_tab_visible,
-    resize::remote_desktop_scale_factor_percent,
+    DesktopWindowAction, PendingRemoteDesktopSshTunnel, RemoteDesktopPanelAppearance,
+    RemoteDesktopPanelView, RemoteDesktopSessionEvent, preview_remote_desktop_profile,
+    remote_desktop_tab_visible, resize::remote_desktop_scale_factor_percent,
 };
 use oxideterm_remote_desktop::{
-    RemoteDesktopConnectionProfile, RemoteDesktopFileTransferFailureKind,
-    RemoteDesktopFrameDeliverySlot, RemoteDesktopProtocol, RemoteDesktopProviderManifest,
-    RemoteDesktopSecret, builtin_preview_provider_registry,
+    RemoteDesktopConnectionProfile, RemoteDesktopFileTransferFailureKind, RemoteDesktopProtocol,
+    RemoteDesktopProviderManifest, RemoteDesktopSecret, builtin_preview_provider_registry,
 };
 use oxideterm_workspace::{Tab, TabKind, TabTitleSource};
 use zeroize::Zeroizing;
@@ -18,7 +15,6 @@ pub(in crate::workspace) use oxideterm_gpui_remote_desktop::{
     RemoteDesktopSessionEntity, RemoteDesktopSshTunnelLease, RemoteDesktopWorkspaceEntity,
 };
 
-mod certificate;
 mod interaction;
 mod session;
 mod view;

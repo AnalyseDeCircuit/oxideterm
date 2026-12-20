@@ -6,6 +6,7 @@
 //! The app routes windows and tabs. This crate owns reusable presentation,
 //! remote resize policy, and the per-session helper worker.
 
+pub mod graphics;
 mod input;
 pub mod resize;
 mod session;

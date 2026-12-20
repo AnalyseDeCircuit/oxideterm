@@ -506,8 +506,13 @@ impl WorkspaceApp {
             GraphicsWorkspaceEntity::new(graphics_backend, forwarding_runtime.clone(), cx)
         });
         let graphics_owner = cx.weak_entity();
-        let graphics_surface =
-            cx.new(|cx| graphics::GraphicsSurfaceView::new(graphics.clone(), graphics_owner, cx));
+        let graphics_surface = cx.new(|cx| {
+            graphics::GraphicsSurfaceView::new(
+                graphics.clone(),
+                graphics::WorkspaceGraphicsHost(graphics_owner),
+                cx,
+            )
+        });
         let graphics_subscription = cx.subscribe(
             &graphics,
             |workspace, _graphics, event: &graphics::GraphicsWorkspaceEvent, cx| match event {

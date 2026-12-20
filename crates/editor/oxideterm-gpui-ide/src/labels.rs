@@ -284,6 +284,26 @@ impl Default for IdeLabels {
 }
 
 impl IdeLabels {
+    pub fn editor_search_labels(
+        i18n: &oxideterm_i18n::I18n,
+    ) -> oxideterm_gpui_editor::EditorSearchLabels {
+        oxideterm_gpui_editor::EditorSearchLabels {
+            find_placeholder: i18n.t("ide.find_placeholder"),
+            replace_placeholder: i18n.t("ide.replace_placeholder"),
+            find_next: i18n.t("ide.find_next"),
+            find_previous: i18n.t("ide.find_previous"),
+            match_case: i18n.t("ide.match_case"),
+            toggle_replace: i18n.t("ide.toggle_replace"),
+            insert_newline: i18n.t("ide.insert_newline"),
+            close_search: i18n.t("ide.close_search"),
+            replace_btn: i18n.t("ide.replace_btn"),
+            replace_all_btn: i18n.t("ide.replace_all_btn"),
+            use_regex: i18n.t("ide.use_regex"),
+            invalid_regex: i18n.t("search.invalid_regex"),
+            no_results: i18n.t("search.no_results"),
+        }
+    }
+
     pub fn localized(i18n: &oxideterm_i18n::I18n) -> Self {
         IdeLabels {
             markdown_edit: i18n.t("ide.markdown_edit"),
@@ -354,21 +374,7 @@ impl IdeLabels {
             discard: i18n.t("ide.discard"),
             cancel: i18n.t("ide.cancel"),
             confirm: i18n.t("common.actions.confirm"),
-            editor_search: oxideterm_gpui_editor::EditorSearchLabels {
-                find_placeholder: i18n.t("ide.find_placeholder"),
-                replace_placeholder: i18n.t("ide.replace_placeholder"),
-                find_next: i18n.t("ide.find_next"),
-                find_previous: i18n.t("ide.find_previous"),
-                match_case: i18n.t("ide.match_case"),
-                toggle_replace: i18n.t("ide.toggle_replace"),
-                insert_newline: i18n.t("ide.insert_newline"),
-                close_search: i18n.t("ide.close_search"),
-                replace_btn: i18n.t("ide.replace_btn"),
-                replace_all_btn: i18n.t("ide.replace_all_btn"),
-                use_regex: i18n.t("ide.use_regex"),
-                invalid_regex: i18n.t("search.invalid_regex"),
-                no_results: i18n.t("search.no_results"),
-            },
+            editor_search: Self::editor_search_labels(i18n),
             editor_copy: i18n.t("menu.copy"),
             editor_cut: i18n.t("fileManager.cut"),
             editor_paste: i18n.t("menu.paste"),

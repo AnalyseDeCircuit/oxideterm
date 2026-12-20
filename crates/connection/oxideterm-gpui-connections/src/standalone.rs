@@ -265,7 +265,40 @@ pub struct StandaloneConnectionRegistry {
     snapshot_path: Option<PathBuf>,
 }
 
+impl StandaloneConnectionLaunch {
+    /// Saved desktops reacquire credentials from the profile. Only an ad-hoc
+    /// launch needs its own zeroizing credential for a later reconnect.
+    pub fn remote_desktop(
+        store: &ConnectionStore,
+        profile: &RemoteDesktopConnectionProfile,
+        provider: &RemoteDesktopProviderManifest,
+        password: Option<&RemoteDesktopSecret>,
+        ssh_gateway_connection_id: Option<&str>,
+    ) -> Self {
+        if let Some(saved) = store.get_remote_desktop_profile(&profile.id) {
+            return Self::SavedRemoteDesktop {
+                profile_id: saved.id.clone(),
+            };
+        }
+        Self::RemoteDesktop {
+            profile: profile.clone(),
+            provider: provider.clone(),
+            password: password.map(RemoteDesktopSecret::duplicate_for_reauthentication),
+            ssh_gateway_connection_id: ssh_gateway_connection_id.map(str::to_owned),
+        }
+    }
+}
+
 impl StandaloneConnectionKind {
+    pub fn remote_desktop(protocol: oxideterm_remote_desktop::RemoteDesktopProtocol) -> Self {
+        use oxideterm_remote_desktop::RemoteDesktopProtocol;
+        match protocol {
+            RemoteDesktopProtocol::Rdp => Self::Rdp,
+            RemoteDesktopProtocol::Vnc => Self::Vnc,
+            RemoteDesktopProtocol::Spice => Self::Spice,
+        }
+    }
+
     pub fn icon(self) -> LucideIcon {
         match self {
             StandaloneConnectionKind::Mosh => LucideIcon::Wifi,

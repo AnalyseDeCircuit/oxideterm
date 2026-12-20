@@ -1,20 +1,15 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 use gpui::Window;
 use oxideterm_gpui_terminal::TerminalPane;
 use oxideterm_workspace::PaneId;
 
-enum ShellOpenError {
-    Failed,
-    Unsupported,
-}
-
-struct AbortShellOpen(tokio::task::AbortHandle);
-impl Drop for AbortShellOpen {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
+use gpui::Entity;
+use oxideterm_gpui_ide::workspace::ShellOpenError;
+use oxideterm_ide_fs::NodeAgentIdeFileSystem;
+use std::sync::Arc;
 impl WorkspaceApp {
     pub(in crate::workspace) fn request_shell_ide(
         &mut self,
@@ -29,20 +24,13 @@ impl WorkspaceApp {
         let existing = self
             .ide_workspace
             .read(cx)
-            .shell_sources
-            .iter()
-            .find(|(_, source)| **source == pane_id)
-            .map(|(tab, _)| *tab);
+            .shell_surface_for_pane(pane_id)
+            .map(|(tab, _)| tab);
         if let Some(tab) = existing {
             self.activate_shell_ide(tab, cx);
             return;
         }
-        if self
-            .ide_workspace
-            .read(cx)
-            .shell_open_tasks
-            .contains_key(&pane_id)
-        {
+        if self.ide_workspace.read(cx).shell_open_pending(pane_id) {
             return;
         }
         let Some(_) = self
@@ -77,8 +65,7 @@ impl WorkspaceApp {
             cx,
         );
         let weak_pane = pane.downgrade();
-        let fs = self.ide_workspace.read(cx).fs.clone();
-        let runtime = self.ide_workspace.read(cx).backend_runtime.clone();
+        let opener = self.ide_workspace.read(cx).shell_opener();
         let (progress_tx, mut progress_rx) =
             tokio::sync::watch::channel(oxideterm_ide_fs::AgentInstallProgress::Checking);
         let labels = self.ide_labels();
@@ -125,35 +112,15 @@ impl WorkspaceApp {
                         Ok(result)
                     })
                     .map_err(|_| ShellOpenError::Failed)??;
-                let owner = source_session.clone();
-                let job = runtime.spawn(async move {
-                    let mut channel =
-                        tokio::time::timeout(std::time::Duration::from_secs(10), acquisition)
-                            .await
-                            .map_err(|_| ShellOpenError::Failed)?
-                            .map_err(|_| ShellOpenError::Failed)?
-                            .map_err(|_| ShellOpenError::Failed)?;
-                    // The IDE keeps this exact terminal consumer alive through agent shutdown.
-                    channel.retain_terminal(owner);
-                    let mut released = channel.release_receiver();
-                    let opened = fs
-                        .from_shell_channel(channel, access, fallback_cwd, Some(progress_tx))
-                        .await;
-                    if opened.is_err() {
-                        // A transport error can precede its asynchronous PTY cleanup.
-                        // Keep startup pending until this terminal can accept input or has closed.
-                        let _ = released.wait_for(|released| *released).await;
-                    }
-                    opened.map_err(|error| {
-                        if error.kind == oxideterm_ide_core::IdeFileErrorKind::Unsupported {
-                            ShellOpenError::Unsupported
-                        } else {
-                            ShellOpenError::Failed
-                        }
-                    })
-                });
-                let _cancel = AbortShellOpen(job.abort_handle());
-                let opened = job.await.map_err(|_| ShellOpenError::Failed)??;
+                let opened = opener
+                    .open(
+                        source_session,
+                        acquisition,
+                        access,
+                        fallback_cwd,
+                        progress_tx,
+                    )
+                    .await?;
                 Ok::<_, ShellOpenError>(Some(opened))
             }
             .await;
@@ -162,7 +129,7 @@ impl WorkspaceApp {
                     pane.update(cx, |pane, cx| pane.set_shell_ide_preparing(false, cx));
                 }
                 this.ide_workspace.update(cx, |registry, _| {
-                    registry.shell_open_tasks.remove(&pane_id);
+                    registry.finish_shell_open(pane_id);
                 });
                 match result {
                     Ok(Some((fs, cwd))) => this.open_shell_ide_surface(fs, cwd, pane_id, cx),
@@ -180,7 +147,7 @@ impl WorkspaceApp {
             });
         });
         self.ide_workspace.update(cx, |registry, _| {
-            registry.shell_open_tasks.insert(pane_id, task);
+            registry.track_shell_open(pane_id, task);
         });
     }
 
@@ -198,20 +165,13 @@ impl WorkspaceApp {
         let Some(id) = fs.terminal_session_id().map(str::to_owned) else {
             return;
         };
-        let node_id = NodeId::new(id.clone());
         let tab_id = self.alloc_tab_id(cx);
         let tokens = self.tokens;
         let labels = self.ide_labels();
-        let mut settings = self.ide_runtime_settings();
-        settings.agent_mode = NodeAgentMode::Enabled;
-        // The registry key identifies this surface without creating another tab or pane.
-        // The original terminal entity and layout remain owned by the tab host.
+        let settings = self.ide_runtime_settings();
         self.ide_workspace.update(cx, |registry, cx| {
-            let runtime = registry.backend_runtime.clone();
-            let surface = cx.new(|cx| IdeSurface::new(fs, tokens, labels, settings, runtime, cx));
-            surface.update(cx, |surface, cx| surface.open_remote_project(id, cwd, cx));
-            registry.register_surface(tab_id, node_id, surface, cx);
-            registry.shell_sources.insert(tab_id, pane_id);
+            registry
+                .create_shell_surface(tab_id, pane_id, fs, id, cwd, tokens, labels, settings, cx)
         });
         self.activate_shell_ide(tab_id, cx);
         cx.notify();
@@ -246,12 +206,7 @@ impl WorkspaceApp {
     }
 
     fn activate_shell_ide(&mut self, surface_id: TabId, cx: &mut Context<Self>) {
-        let pane = self
-            .ide_workspace
-            .read(cx)
-            .shell_sources
-            .get(&surface_id)
-            .copied();
+        let pane = self.ide_workspace.read(cx).shell_source(surface_id);
         if let Some(pane) = pane {
             self.activate_shell_terminal(pane, cx);
         }
@@ -291,9 +246,7 @@ impl WorkspaceApp {
 
     pub(super) fn finish_shell_ide_return(&mut self, surface_id: TabId, cx: &mut Context<Self>) {
         let source = self.ide_workspace.update(cx, |registry, cx| {
-            let source = registry.shell_sources.get(&surface_id).copied();
-            registry.close_surface(surface_id, IdeSurfaceCloseReason::UserProjectClose, cx);
-            source
+            registry.finish_shell_return(surface_id, cx)
         });
         if let Some(pane) = source {
             self.activate_shell_terminal(pane, cx);
@@ -305,11 +258,7 @@ impl WorkspaceApp {
         pane: PaneId,
         cx: &mut Context<Self>,
     ) {
-        self.ide_workspace.update(cx, |registry, cx| {
-            registry.shell_open_tasks.remove(&pane);
-            if let Some((id, _)) = registry.shell_surface_for_pane(pane) {
-                registry.close_surface(id, IdeSurfaceCloseReason::TransientFolderPickerCancel, cx);
-            }
-        });
+        self.ide_workspace
+            .update(cx, |registry, cx| registry.release_shell_pane(pane, cx));
     }
 }

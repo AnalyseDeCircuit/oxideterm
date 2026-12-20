@@ -1143,7 +1143,7 @@ fn connected_frames_notify_the_panel_without_notifying_session_observers(cx: &mu
                     has_background: false,
                 })
             },
-            |_, _, _, _| None,
+            |_| SharedString::default(),
             |_, _, _| {},
             app,
         );

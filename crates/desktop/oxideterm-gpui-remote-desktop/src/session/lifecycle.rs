@@ -4,6 +4,39 @@
 use super::*;
 
 impl RemoteDesktopSessionEntity {
+    /// The session must own the tunnel and its release handler before any
+    /// subscriber or panel can start negotiating with the helper.
+    pub fn open(
+        tab_id: TabId,
+        profile: RemoteDesktopConnectionProfile,
+        provider: RemoteDesktopProviderManifest,
+        password: Option<RemoteDesktopSecret>,
+        ssh_tunnel: Option<RemoteDesktopSshTunnelLease>,
+        settings_path: &std::path::Path,
+        lookup: impl Fn(&str, &App) -> Option<RemoteDesktopProviderManifest> + 'static,
+        window: AnyWindowHandle,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let store = oxideterm_remote_desktop::RemoteDesktopCertificateStore::path_next_to_settings(
+            settings_path,
+        );
+        cx.new(|cx| {
+            let mut session = Self::new(
+                tab_id,
+                profile,
+                provider,
+                password,
+                store,
+                RemoteDesktopFrameDeliverySlot::new(),
+                window,
+            );
+            session.use_plugin_provider(lookup);
+            session.attach_tunnel(ssh_tunnel);
+            session.install_release_handler(cx);
+            session
+        })
+    }
+
     fn refresh_plugin_provider(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(lookup) = self.provider_lookup.as_ref() else {
             return true;

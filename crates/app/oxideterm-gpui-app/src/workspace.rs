@@ -19,7 +19,6 @@ mod discovery;
 mod file_manager;
 mod forwards;
 mod graphics;
-mod graphics_vnc;
 mod history_quit;
 pub(crate) use history_quit::request_app_quit;
 mod acp_plugins;

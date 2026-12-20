@@ -27,6 +27,7 @@ use oxideterm_gpui_ui::{
 };
 use oxideterm_i18n::I18n;
 
+mod certificate;
 use super::*;
 use crate::remote_desktop_surface_with_appearance;
 
@@ -46,6 +47,7 @@ pub enum DesktopWindowAction {
     Reconnect(TabId),
     Disconnect(TabId),
     DismissOverlays,
+    CertificateSaveFailed,
     ShowCapabilityTooltip {
         text: String,
         position: Point<Pixels>,
@@ -64,14 +66,13 @@ pub(super) struct DesktopChrome<'a> {
 }
 
 type DesktopAppearance = Box<dyn Fn(&App) -> Option<RemoteDesktopPanelAppearance>>;
-type DesktopCertificate =
-    Box<dyn Fn(TabId, u64, RemoteDesktopCertificateChallengeState, &mut App) -> Option<AnyElement>>;
+type CertificateFont = Box<dyn Fn(&App) -> SharedString>;
 
 pub struct RemoteDesktopPanelView {
     session: WeakEntity<RemoteDesktopSessionEntity>,
     desktops: WeakEntity<RemoteDesktopWorkspaceEntity>,
     appearance: DesktopAppearance,
-    certificate: DesktopCertificate,
+    certificate_font: CertificateFont,
     window_action: WindowActionHandler,
     _session_changed: Subscription,
 }
@@ -81,13 +82,7 @@ impl RemoteDesktopPanelView {
         session: &Entity<RemoteDesktopSessionEntity>,
         desktops: &Entity<RemoteDesktopWorkspaceEntity>,
         appearance: impl Fn(&App) -> Option<RemoteDesktopPanelAppearance> + 'static,
-        certificate: impl Fn(
-            TabId,
-            u64,
-            RemoteDesktopCertificateChallengeState,
-            &mut App,
-        ) -> Option<AnyElement>
-        + 'static,
+        certificate_font: impl Fn(&App) -> SharedString + 'static,
         window_action: impl Fn(DesktopWindowAction, &mut Window, &mut App) + 'static,
         cx: &mut App,
     ) {
@@ -97,7 +92,7 @@ impl RemoteDesktopPanelView {
                 session: session.downgrade(),
                 desktops: desktops.downgrade(),
                 appearance: Box::new(appearance),
-                certificate: Box::new(certificate),
+                certificate_font: Box::new(certificate_font),
                 window_action: Rc::new(window_action),
                 _session_changed: session_changed,
             }
@@ -117,13 +112,7 @@ impl Render for RemoteDesktopPanelView {
         };
         let tab_id = session.read(cx).tab_id;
         let resize_menu_open = desktops.read(cx).resize_menu_open(tab_id);
-        let certificate_dialog =
-            session
-                .read(cx)
-                .certificate_prompt()
-                .and_then(|(generation, challenge)| {
-                    (self.certificate)(tab_id, generation, challenge, cx)
-                });
+
         let chrome = DesktopChrome {
             tokens: &appearance.tokens,
             i18n: &appearance.i18n,
@@ -131,6 +120,19 @@ impl Render for RemoteDesktopPanelView {
             desktops,
             window_action: self.window_action.clone(),
         };
+        let certificate_dialog =
+            session
+                .read(cx)
+                .certificate_prompt()
+                .map(|(generation, challenge)| {
+                    chrome.render_remote_desktop_certificate_dialog(
+                        tab_id,
+                        generation,
+                        challenge,
+                        self.certificate_font.as_ref(),
+                        cx,
+                    )
+                });
         session.update(cx, |session, cx| {
             session.bind_local_clipboard(window, cx);
             chrome.render(session, window, cx, resize_menu_open, certificate_dialog)

@@ -52,6 +52,7 @@ mod lifecycle;
 mod panel;
 mod public_mcp;
 mod spice;
+mod tunnel;
 mod vendor_files;
 
 pub use certificate::{RemoteDesktopCertificateAcceptance, RemoteDesktopCertificateChallengeState};
@@ -363,96 +364,6 @@ pub struct PendingRemoteDesktopSshTunnel {
     connect_audit: Option<oxideterm_audit::AuditOperation>,
     cleanup: Option<Box<dyn FnOnce() + Send>>,
     worker: Option<tokio::task::JoinHandle<Result<RemoteDesktopEndpoint, String>>>,
-}
-
-impl PendingRemoteDesktopSshTunnel {
-    pub fn new(
-        cleanup: impl FnOnce() + Send + 'static,
-        worker: tokio::task::JoinHandle<Result<RemoteDesktopEndpoint, String>>,
-        audit_context: Option<oxideterm_audit::AuditContext>,
-        connect_audit: Option<oxideterm_audit::AuditOperation>,
-    ) -> Self {
-        Self {
-            audit_context,
-            connect_audit,
-            cleanup: Some(Box::new(cleanup)),
-            worker: Some(worker),
-        }
-    }
-
-    pub async fn finish(
-        mut self,
-    ) -> Result<(RemoteDesktopEndpoint, RemoteDesktopSshTunnelLease), String> {
-        // Retain the handle while awaiting so cancellation of this future
-        // still aborts setup through the pending owner's Drop implementation.
-        let worker = self
-            .worker
-            .as_mut()
-            .expect("pending remote desktop tunnel owns one worker");
-        let endpoint = match worker
-            .await
-            .map_err(|error| error.to_string())
-            .and_then(|result| result)
-        {
-            Ok(endpoint) => endpoint,
-            Err(error) => {
-                if let Some(audit) = self.connect_audit.take() {
-                    audit.finish(
-                        oxideterm_audit::AuditOutcome::Failed,
-                        oxideterm_audit::AuditEvidence::Protocol,
-                        None,
-                        None,
-                    );
-                }
-                return Err(error);
-            }
-        };
-        let lease = RemoteDesktopSshTunnelLease {
-            cleanup: self.cleanup.take(),
-            audit_context: self.audit_context.take(),
-            connect_audit: self.connect_audit.take(),
-        };
-        Ok((endpoint, lease))
-    }
-}
-
-impl Drop for PendingRemoteDesktopSshTunnel {
-    fn drop(&mut self) {
-        if let Some(audit) = self.connect_audit.take() {
-            audit.finish(
-                oxideterm_audit::AuditOutcome::Cancelled,
-                oxideterm_audit::AuditEvidence::Lifecycle,
-                None,
-                None,
-            );
-        }
-        if let Some(worker) = self.worker.take() {
-            worker.abort();
-        }
-        // Cancellation may race with listener creation, so the shared lease
-        // registry remains the authoritative cleanup boundary.
-        if let Some(cleanup) = self.cleanup.take() {
-            cleanup();
-        }
-    }
-}
-
-impl Drop for RemoteDesktopSshTunnelLease {
-    fn drop(&mut self) {
-        if let Some(audit) = self.connect_audit.take() {
-            audit.finish(
-                oxideterm_audit::AuditOutcome::Cancelled,
-                oxideterm_audit::AuditEvidence::Lifecycle,
-                None,
-                None,
-            );
-        }
-        // The lease stops only its hidden listener; NodeRouter retains the
-        // physical SSH node for every other registered consumer.
-        if let Some(cleanup) = self.cleanup.take() {
-            cleanup();
-        }
-    }
 }
 
 pub struct RemoteDesktopSessionEntity {

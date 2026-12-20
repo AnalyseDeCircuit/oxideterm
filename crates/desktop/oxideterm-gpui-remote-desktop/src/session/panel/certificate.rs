@@ -9,8 +9,17 @@ use oxideterm_remote_desktop::RemoteDesktopServerIdentityKind;
 
 use super::*;
 
-impl WorkspaceApp {
-    pub(super) fn toggle_remote_desktop_certificate_remember(
+impl RemoteDesktopPanelView {
+    fn remote_desktop_session_entity(
+        &self,
+        tab_id: TabId,
+        cx: &App,
+    ) -> Option<Entity<RemoteDesktopSessionEntity>> {
+        let session = self.desktops.upgrade()?.read(cx).session(tab_id)?;
+        // A dialog left in an old frame must not authorize a replacement session.
+        (self.session.upgrade()? == session).then_some(session)
+    }
+    fn toggle_remote_desktop_certificate_remember(
         &mut self,
         tab_id: TabId,
         challenge_id: &str,
@@ -23,12 +32,13 @@ impl WorkspaceApp {
         }
     }
 
-    pub(super) fn accept_remote_desktop_certificate(
+    fn accept_remote_desktop_certificate(
         &mut self,
         tab_id: TabId,
         generation: u64,
         challenge_id: &str,
         fingerprint: &str,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(session) = self.remote_desktop_session_entity(tab_id, cx) {
@@ -36,17 +46,12 @@ impl WorkspaceApp {
                 session.accept_certificate(generation, challenge_id, fingerprint, cx)
             });
             if acceptance == RemoteDesktopCertificateAcceptance::StoreFailed {
-                self.push_command_palette_toast(
-                    self.i18n.t("remote_desktop.certificate_save_failed"),
-                    None,
-                    TerminalNoticeVariant::Error,
-                    cx,
-                );
+                (self.window_action)(DesktopWindowAction::CertificateSaveFailed, window, cx);
             }
         }
     }
 
-    pub(super) fn reject_remote_desktop_certificate(
+    fn reject_remote_desktop_certificate(
         &mut self,
         tab_id: TabId,
         generation: u64,
@@ -59,18 +64,21 @@ impl WorkspaceApp {
             });
         }
     }
-
+}
+impl DesktopChrome<'_> {
     pub(super) fn render_remote_desktop_certificate_dialog(
         &self,
         tab_id: TabId,
         generation: u64,
         challenge: RemoteDesktopCertificateChallengeState,
-        cx: &mut Context<Self>,
+        certificate_font: &dyn Fn(&App) -> SharedString,
+        cx: &mut Context<RemoteDesktopPanelView>,
     ) -> AnyElement {
         if !challenge.certificate.identity_kind.can_pin() {
             return self
                 .render_remote_desktop_weak_security_dialog(tab_id, generation, challenge, cx);
         }
+        let font = certificate_font(cx);
         let certificate_changed = challenge.expected_fingerprint.is_some();
         let title_key = if certificate_changed {
             "remote_desktop.certificate_changed_title"
@@ -112,7 +120,7 @@ impl WorkspaceApp {
                     .rounded(px(self.tokens.radii.sm))
                     .bg(rgb(self.tokens.ui.bg))
                     .p_3()
-                    .font_family(settings_mono_font_family(self.settings_store.settings()))
+                    .font_family(font.clone())
                     .text_size(px(self.tokens.metrics.ui_text_xs))
                     .child(fingerprint),
             )
@@ -127,9 +135,7 @@ impl WorkspaceApp {
                                 .rounded(px(self.tokens.radii.sm))
                                 .bg(rgb(self.tokens.ui.bg))
                                 .p_3()
-                                .font_family(settings_mono_font_family(
-                                    self.settings_store.settings(),
-                                ))
+                                .font_family(font)
                                 .text_size(px(self.tokens.metrics.ui_text_xs))
                                 .child(expected_fingerprint),
                         )
@@ -137,7 +143,7 @@ impl WorkspaceApp {
             )
             .child(
                 checkbox_with(
-                    &self.tokens,
+                    self.tokens,
                     format!("certificate-remember-{tab_id:?}-{remember_challenge_id}"),
                     self.i18n.t("remote_desktop.certificate_remember"),
                     challenge.remember,
@@ -158,7 +164,7 @@ impl WorkspaceApp {
             .into_any_element();
 
         confirm_dialog(
-            &self.tokens,
+            self.tokens,
             ConfirmDialogView {
                 variant: if certificate_changed {
                     ConfirmDialogVariant::Danger
@@ -183,12 +189,13 @@ impl WorkspaceApp {
                 );
                 cx.stop_propagation();
             }),
-            cx.listener(move |this, _event, _window, cx| {
+            cx.listener(move |this, _event, window, cx| {
                 this.accept_remote_desktop_certificate(
                     tab_id,
                     generation,
                     &accept_challenge_id,
                     &accept_fingerprint,
+                    window,
                     cx,
                 );
                 cx.stop_propagation();
@@ -201,7 +208,7 @@ impl WorkspaceApp {
         tab_id: TabId,
         generation: u64,
         challenge: RemoteDesktopCertificateChallengeState,
-        cx: &mut Context<Self>,
+        cx: &mut Context<RemoteDesktopPanelView>,
     ) -> AnyElement {
         let (title_key, description_key) = match challenge.certificate.identity_kind {
             RemoteDesktopServerIdentityKind::AnonymousTls => (
@@ -252,7 +259,7 @@ impl WorkspaceApp {
         let reject_challenge_id = challenge_id.clone();
 
         confirm_dialog(
-            &self.tokens,
+            self.tokens,
             ConfirmDialogView {
                 variant: ConfirmDialogVariant::Danger,
                 title: div().child(self.i18n.t(title_key)).into_any_element(),
@@ -273,12 +280,13 @@ impl WorkspaceApp {
                 );
                 cx.stop_propagation();
             }),
-            cx.listener(move |this, _event, _window, cx| {
+            cx.listener(move |this, _event, window, cx| {
                 this.accept_remote_desktop_certificate(
                     tab_id,
                     generation,
                     &challenge_id,
                     &fingerprint,
+                    window,
                     cx,
                 );
                 cx.stop_propagation();

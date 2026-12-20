@@ -42,13 +42,13 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
-        if self.remote_desktop_provider(profile.protocol, cx).is_none() {
+        let Some(provider) = self.remote_desktop_provider(profile.protocol, cx) else {
             if let Some(attempt) = connection_attempt_id.as_deref() {
                 self.standalone_connections.mark_attempt_error(attempt);
             }
             self.show_missing_remote_desktop_plugin(profile.protocol, cx);
             return None;
-        }
+        };
         if let Some(command) = profile.pre_connect_command.take() {
             // The desktop provider must not open before the local precondition
             // succeeds; the attempt continues through the same path afterwards.
@@ -93,28 +93,13 @@ impl WorkspaceApp {
             return None;
         }
         if let Some(attempt) = connection_attempt_id.as_deref() {
-            let launch = if self
-                .connection_store
-                .get_remote_desktop_profile(&profile.id)
-                .is_some()
-            {
-                standalone_connections::StandaloneConnectionLaunch::SavedRemoteDesktop {
-                    profile_id: profile.id.clone(),
-                }
-            } else if let Some(provider) = self.remote_desktop_provider(profile.protocol, cx) {
-                standalone_connections::StandaloneConnectionLaunch::RemoteDesktop {
-                    profile: profile.clone(),
-                    provider,
-                    password: password
-                        .as_ref()
-                        .map(RemoteDesktopSecret::duplicate_for_reauthentication),
-                    ssh_gateway_connection_id: ssh_gateway_connection_id.clone(),
-                }
-            } else {
-                self.standalone_connections.mark_attempt_error(attempt);
-                self.show_missing_remote_desktop_plugin(profile.protocol, cx);
-                return None;
-            };
+            let launch = standalone_connections::StandaloneConnectionLaunch::remote_desktop(
+                &self.connection_store,
+                &profile,
+                &provider,
+                password.as_ref(),
+                ssh_gateway_connection_id.as_deref(),
+            );
             self.standalone_connections.replace_launch_for_attempt(
                 attempt,
                 profile.label.clone(),
@@ -135,35 +120,15 @@ impl WorkspaceApp {
         // Gateway transport has one route owner; never proxy the loopback tunnel again.
         profile.socks_proxy = None;
         if connection_attempt_id.is_none() {
-            let saved_profile_id = self
-                .connection_store
-                .get_remote_desktop_profile(&profile.id)
-                .map(|saved| saved.id.clone());
-            let kind = match profile.protocol {
-                RemoteDesktopProtocol::Rdp => standalone_connections::StandaloneConnectionKind::Rdp,
-                RemoteDesktopProtocol::Vnc => standalone_connections::StandaloneConnectionKind::Vnc,
-                RemoteDesktopProtocol::Spice => {
-                    standalone_connections::StandaloneConnectionKind::Spice
-                }
-            };
-            let launch = if let Some(profile_id) = saved_profile_id {
-                standalone_connections::StandaloneConnectionLaunch::SavedRemoteDesktop {
-                    profile_id,
-                }
-            } else {
-                let Some(provider) = self.remote_desktop_provider(profile.protocol, cx) else {
-                    self.show_missing_remote_desktop_plugin(profile.protocol, cx);
-                    return None;
-                };
-                standalone_connections::StandaloneConnectionLaunch::RemoteDesktop {
-                    profile: profile.clone(),
-                    provider,
-                    password: password
-                        .as_ref()
-                        .map(RemoteDesktopSecret::duplicate_for_reauthentication),
-                    ssh_gateway_connection_id: Some(ssh_gateway_connection_id.clone()),
-                }
-            };
+            let kind =
+                standalone_connections::StandaloneConnectionKind::remote_desktop(profile.protocol);
+            let launch = standalone_connections::StandaloneConnectionLaunch::remote_desktop(
+                &self.connection_store,
+                &profile,
+                &provider,
+                password.as_ref(),
+                Some(&ssh_gateway_connection_id),
+            );
             connection_attempt_id = Some(self.standalone_connections.insert_pending(
                 kind,
                 profile.label.clone(),
@@ -234,17 +199,8 @@ impl WorkspaceApp {
         profile: &RemoteDesktopConnectionProfile,
         cx: &mut Context<Self>,
     ) -> Result<PendingRemoteDesktopSshTunnel, String> {
-        let audit_context = remote_desktop_audit_context(profile);
-        let mut connect_audit =
-            desktop_connection_audit(audit_context.as_ref(), "desktop_connect", None);
-        let mut target_endpoint = profile.endpoint.clone();
-        if profile.protocol == RemoteDesktopProtocol::Spice
-            && profile.session_options.spice.proxy.trim().is_empty()
-            && let Some(tls_port) = profile.session_options.spice.tls_port.filter(|&p| p > 0)
-        {
-            target_endpoint.port = tls_port;
-        }
-        let result = (|| {
+        let runtime = self.forwarding_runtime.clone();
+        PendingRemoteDesktopSshTunnel::start(profile, &runtime, |target_endpoint| {
             let Some(gateway) = self
                 .connection_store
                 .get(&ssh_gateway_connection_id)
@@ -296,50 +252,24 @@ impl WorkspaceApp {
             let forwarding_service = self.forwarding_service.clone();
             let worker_service = forwarding_service.clone();
             let worker_lease_id = lease_id.clone();
-            let tunnel_context = audit_context.clone().map(|mut context| {
-                context.parent_id = connect_audit
-                    .as_ref()
-                    .and_then(|audit| audit.id())
-                    .map(str::to_owned);
-                context
-            });
-            let worker =
-                self.forwarding_runtime
-                    .spawn(oxideterm_audit::AuditContext::scope_optional(
-                        tunnel_context,
-                        async move {
-                            worker_service
-                                .open_remote_desktop_tunnel(
-                                    worker_lease_id,
-                                    &node_id,
-                                    &ssh_gateway_connection_id,
-                                    target_endpoint.host,
-                                    target_endpoint.port,
-                                )
-                                .await
-                                .map(|(host, port)| {
-                                    oxideterm_remote_desktop::RemoteDesktopEndpoint::new(host, port)
-                                })
-                        },
-                    ));
-            Ok(PendingRemoteDesktopSshTunnel::new(
-                move || forwarding_service.close_remote_desktop_tunnel(lease_id),
-                worker,
-                audit_context,
-                connect_audit.take(),
-            ))
-        })();
-        if result.is_err() {
-            if let Some(audit) = connect_audit.take() {
-                audit.finish(
-                    oxideterm_audit::AuditOutcome::Failed,
-                    oxideterm_audit::AuditEvidence::Request,
-                    None,
-                    None,
-                );
-            }
-        }
-        result
+            let open = async move {
+                worker_service
+                    .open_remote_desktop_tunnel(
+                        worker_lease_id,
+                        &node_id,
+                        &ssh_gateway_connection_id,
+                        target_endpoint.host,
+                        target_endpoint.port,
+                    )
+                    .await
+                    .map(|(host, port)| {
+                        oxideterm_remote_desktop::RemoteDesktopEndpoint::new(host, port)
+                    })
+            };
+            Ok((open, move || {
+                forwarding_service.close_remote_desktop_tunnel(lease_id)
+            }))
+        })
     }
 
     fn report_remote_desktop_ssh_gateway_error(&mut self, detail: String, cx: &mut Context<Self>) {
@@ -488,37 +418,27 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> TabId {
         let tab_id = self.alloc_tab_id(cx);
-        let saved_profile_id = self
-            .connection_store
-            .get_remote_desktop_profile(&profile.id)
-            .map(|saved| saved.id.clone());
-        let reconnect_profile = profile.clone();
-        let reconnect_provider = provider.clone();
-        let reconnect_password = saved_profile_id
-            .is_none()
-            .then(|| {
-                password
-                    .as_ref()
-                    .map(RemoteDesktopSecret::duplicate_for_reauthentication)
-            })
-            .flatten();
-        let frame_slot = RemoteDesktopFrameDeliverySlot::new();
-        let certificate_store_path =
-            oxideterm_remote_desktop::RemoteDesktopCertificateStore::path_next_to_settings(
-                self.settings_store.path(),
-            );
-        let session = cx.new(|cx| {
-            let mut session = RemoteDesktopSessionEntity::new(
-                tab_id,
-                profile,
-                provider,
-                password,
-                certificate_store_path,
-                frame_slot,
-                window.window_handle(),
-            );
-            let plugins = self.plugin_entity.downgrade();
-            session.use_plugin_provider(move |id, cx| {
+        let registration = connection_attempt_id.is_none().then(|| {
+            (
+                standalone_connections::StandaloneConnectionKind::remote_desktop(profile.protocol),
+                standalone_connections::StandaloneConnectionLaunch::remote_desktop(
+                    &self.connection_store,
+                    &profile,
+                    &provider,
+                    password.as_ref(),
+                    ssh_gateway_connection_id.as_deref(),
+                ),
+            )
+        });
+        let plugins = self.plugin_entity.downgrade();
+        let session = RemoteDesktopSessionEntity::open(
+            tab_id,
+            profile,
+            provider,
+            password,
+            ssh_tunnel,
+            self.settings_store.path(),
+            move |id, cx| {
                 plugins.upgrade().and_then(|plugins| {
                     plugins
                         .read(cx)
@@ -526,11 +446,10 @@ impl WorkspaceApp {
                         .into_iter()
                         .find(|provider| provider.id == id)
                 })
-            });
-            session.attach_tunnel(ssh_tunnel);
-            session.install_release_handler(cx);
-            session
-        });
+            },
+            window.window_handle(),
+            cx,
+        );
         let session_subscription = cx.subscribe(
             &session,
             move |workspace, session, event: &RemoteDesktopSessionEvent, cx| {
@@ -573,26 +492,7 @@ impl WorkspaceApp {
         if let Some(connection_attempt_id) = connection_attempt_id {
             self.standalone_connections
                 .bind_surface_for_attempt(&connection_attempt_id, surface);
-        } else {
-            let kind = match reconnect_profile.protocol {
-                RemoteDesktopProtocol::Rdp => standalone_connections::StandaloneConnectionKind::Rdp,
-                RemoteDesktopProtocol::Vnc => standalone_connections::StandaloneConnectionKind::Vnc,
-                RemoteDesktopProtocol::Spice => {
-                    standalone_connections::StandaloneConnectionKind::Spice
-                }
-            };
-            let launch = if let Some(profile_id) = saved_profile_id {
-                standalone_connections::StandaloneConnectionLaunch::SavedRemoteDesktop {
-                    profile_id,
-                }
-            } else {
-                standalone_connections::StandaloneConnectionLaunch::RemoteDesktop {
-                    profile: reconnect_profile,
-                    provider: reconnect_provider,
-                    password: reconnect_password,
-                    ssh_gateway_connection_id,
-                }
-            };
+        } else if let Some((kind, launch)) = registration {
             self.standalone_connections
                 .insert(kind, title, launch, surface);
         }
@@ -655,17 +555,22 @@ impl WorkspaceApp {
                     has_background: app.background_surface_active("remote_desktop"),
                 })
             },
-            move |tab_id, generation, challenge, cx| {
+            move |cx| {
                 certificate_owner
-                    .update(cx, |app, cx| {
-                        app.render_remote_desktop_certificate_dialog(
-                            tab_id, generation, challenge, cx,
-                        )
+                    .upgrade()
+                    .map(|owner| {
+                        settings_mono_font_family(owner.read(cx).settings_store.settings())
                     })
-                    .ok()
+                    .unwrap_or_default()
             },
             move |action, window, cx| {
                 let _ = owner.update(cx, |app, cx| match action {
+                    DesktopWindowAction::CertificateSaveFailed => app.push_command_palette_toast(
+                        app.i18n.t("remote_desktop.certificate_save_failed"),
+                        None,
+                        TerminalNoticeVariant::Error,
+                        cx,
+                    ),
                     DesktopWindowAction::FocusKeyboard(tab_id) => {
                         app.focus_remote_desktop_keyboard(tab_id, window, cx)
                     }
