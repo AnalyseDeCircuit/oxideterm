@@ -7,6 +7,7 @@
 //! Syntax, project ownership, and remote save semantics belong to later crates
 //! in `docs/native-editor-ide-plan.md`.
 
+pub mod field_edit;
 mod languages;
 pub mod line_edit;
 mod metrics;

@@ -212,7 +212,9 @@ impl WorkspaceApp {
             }
             HostToolsWindowIntent::BeginRedisPasswordSelection(event) => {
                 self.begin_host_tools_ime_selection(
-                    WorkspaceImeTarget::HostRedisPassword,
+                    WorkspaceImeTarget::Host(
+                        oxideterm_gpui_host_tools::HostToolsTextInput::RedisPassword,
+                    ),
                     &event,
                     window,
                     cx,

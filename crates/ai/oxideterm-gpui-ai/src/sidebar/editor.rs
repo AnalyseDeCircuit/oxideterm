@@ -433,6 +433,32 @@ pub fn ai_input_measured_visual_lines<'a>(
     lines
 }
 
+pub fn ai_edit_vertical_destination(
+    text: &str,
+    lines: &[AiInputVisualLine<'_>],
+    focus: usize,
+    down: bool,
+) -> usize {
+    use oxideterm_editor_core::utf16::{byte_index_for_utf16, utf16_offset_for_byte_index};
+    let index = ai_input_line_index_for_offset(lines, focus);
+    let current = lines[index].utf16_range();
+    let next_index = if down {
+        index + 1
+    } else {
+        let Some(previous) = index.checked_sub(1) else {
+            return 0;
+        };
+        previous
+    };
+    let Some(next) = lines.get(next_index).map(|line| line.utf16_range()) else {
+        return text.encode_utf16().count();
+    };
+    let offset = next.start
+        + focus
+            .saturating_sub(current.start)
+            .min(next.end - next.start);
+    utf16_offset_for_byte_index(text, byte_index_for_utf16(text, offset))
+}
 pub fn ai_input_line_index_for_offset(lines: &[AiInputVisualLine<'_>], offset: usize) -> usize {
     lines
         .iter()

@@ -152,8 +152,12 @@ struct HostToolsWindow(WeakEntity<WorkspaceApp>);
 impl HostToolsWindow {
     fn dialog_target(input: HostToolsTextInput) -> WorkspaceImeTarget {
         match input {
-            HostToolsTextInput::TmuxDialog => WorkspaceImeTarget::HostTmuxDialogInput,
-            HostToolsTextInput::MuxDialog => WorkspaceImeTarget::HostMuxDialog,
+            HostToolsTextInput::TmuxDialog => {
+                WorkspaceImeTarget::Host(HostToolsTextInput::TmuxDialog)
+            }
+            HostToolsTextInput::MuxDialog => {
+                WorkspaceImeTarget::Host(HostToolsTextInput::MuxDialog)
+            }
             _ => workspace_ime_target_for_plain_host_tools_input(input)
                 .expect("dialog field must have a workspace IME target"),
         }
@@ -234,7 +238,7 @@ impl HostToolsPanelWindow for HostToolsWindow {
             .upgrade()
             .expect("the mounted panel belongs to a window");
         let app = owner.read(cx);
-        let target = WorkspaceImeTarget::HostRedisPassword;
+        let target = WorkspaceImeTarget::Host(HostToolsTextInput::RedisPassword);
         let anchor_id = target.anchor_id();
         let anchors = app.text_input_anchors.clone();
         HostToolsSecretImeFrame {

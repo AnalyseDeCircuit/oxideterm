@@ -4,40 +4,7 @@ use super::super::root::modal_owner::{
     HostRedisDialogKind as Redis,
 };
 use super::*;
-pub(super) fn host_target(input: HostToolsTextInput) -> WorkspaceImeTarget {
-    match input {
-        HostToolsTextInput::ProcessSearch => WorkspaceImeTarget::HostProcessSearch,
-        HostToolsTextInput::ProcessRenice => WorkspaceImeTarget::HostProcessRenice,
-        HostToolsTextInput::ServiceSearch => WorkspaceImeTarget::HostServiceSearch,
-        HostToolsTextInput::LogSearch => WorkspaceImeTarget::HostLogSearch,
-        HostToolsTextInput::TmuxSearch => WorkspaceImeTarget::HostTmuxSearch,
-        HostToolsTextInput::TmuxDialog => WorkspaceImeTarget::HostTmuxDialogInput,
-        HostToolsTextInput::MuxDialog => WorkspaceImeTarget::HostMuxDialog,
-        HostToolsTextInput::PortSearch => WorkspaceImeTarget::HostPortSearch,
-        HostToolsTextInput::ScheduleSearch => WorkspaceImeTarget::HostScheduleSearch,
-        HostToolsTextInput::FilesystemSearch => WorkspaceImeTarget::HostFilesystemSearch,
-        HostToolsTextInput::PackageSearch => WorkspaceImeTarget::HostPackageSearch,
-        HostToolsTextInput::ContainerSearch => WorkspaceImeTarget::HostContainerSearch,
-        HostToolsTextInput::ContainerDialog => WorkspaceImeTarget::HostContainerDialog,
-        HostToolsTextInput::ContainerDialogRegistry => {
-            WorkspaceImeTarget::HostContainerDialogRegistry
-        }
-        HostToolsTextInput::ContainerRunName => WorkspaceImeTarget::HostContainerRunName,
-        HostToolsTextInput::ContainerRunPorts => WorkspaceImeTarget::HostContainerRunPorts,
-        HostToolsTextInput::ContainerRunVolumes => WorkspaceImeTarget::HostContainerRunVolumes,
-        HostToolsTextInput::ContainerRunCommand => WorkspaceImeTarget::HostContainerRunCommand,
-        HostToolsTextInput::RedisPassword => WorkspaceImeTarget::HostRedisPassword,
-        HostToolsTextInput::RedisRename => WorkspaceImeTarget::HostRedisRename,
-        HostToolsTextInput::RedisSetValue => WorkspaceImeTarget::HostRedisSetValue,
-        HostToolsTextInput::RedisSetValueField => WorkspaceImeTarget::HostRedisSetValueField,
-        HostToolsTextInput::RedisCreateKeyName => WorkspaceImeTarget::HostRedisCreateKeyName,
-        HostToolsTextInput::RedisCreateKeyValue => WorkspaceImeTarget::HostRedisCreateKeyValue,
-        HostToolsTextInput::RedisCreateKeyField => WorkspaceImeTarget::HostRedisCreateKeyField,
-        HostToolsTextInput::RedisCreateKeyTtl => WorkspaceImeTarget::HostRedisCreateKeyTtl,
-        HostToolsTextInput::RedisTtl => WorkspaceImeTarget::HostRedisTtl,
-        HostToolsTextInput::RedisSearch => WorkspaceImeTarget::HostRedisSearch,
-    }
-}
+
 impl WorkspaceApp {
     pub(super) fn modal_ime_target(&self, owner: Owner, cx: &App) -> Option<WorkspaceImeTarget> {
         use WorkspaceImeTarget as Target;
@@ -164,36 +131,43 @@ impl WorkspaceApp {
             | Owner::HostMuxInput
             | Owner::HostRedisPassword
             | Owner::HostRedisDialog(_) => {
-                let t = host_target(self.host_tools.read(cx).ui.focused_input?);
+                let t = Target::Host(self.host_tools.read(cx).ui.focused_input?);
                 matches!(
                     (owner, t),
                     (
                         Owner::HostContainerInput,
-                        Target::HostContainerDialog
-                            | Target::HostContainerDialogRegistry
-                            | Target::HostContainerRunName
-                            | Target::HostContainerRunPorts
-                            | Target::HostContainerRunVolumes
-                            | Target::HostContainerRunCommand
-                    ) | (Owner::HostTmuxInput, Target::HostTmuxDialogInput)
-                        | (Owner::HostMuxInput, Target::HostMuxDialog)
-                        | (Owner::HostRedisPassword, Target::HostRedisPassword)
-                        | (
-                            Owner::HostRedisDialog(Redis::Rename),
-                            Target::HostRedisRename
-                        )
-                        | (Owner::HostRedisDialog(Redis::Ttl), Target::HostRedisTtl)
-                        | (
-                            Owner::HostRedisDialog(Redis::SetValue),
-                            Target::HostRedisSetValue | Target::HostRedisSetValueField
-                        )
-                        | (
-                            Owner::HostRedisDialog(Redis::CreateKey),
-                            Target::HostRedisCreateKeyName
-                                | Target::HostRedisCreateKeyValue
-                                | Target::HostRedisCreateKeyField
-                                | Target::HostRedisCreateKeyTtl
-                        )
+                        Target::Host(HostToolsTextInput::ContainerDialog)
+                            | Target::Host(HostToolsTextInput::ContainerDialogRegistry)
+                            | Target::Host(HostToolsTextInput::ContainerRunName)
+                            | Target::Host(HostToolsTextInput::ContainerRunPorts)
+                            | Target::Host(HostToolsTextInput::ContainerRunVolumes)
+                            | Target::Host(HostToolsTextInput::ContainerRunCommand)
+                    ) | (
+                        Owner::HostTmuxInput,
+                        Target::Host(HostToolsTextInput::TmuxDialog)
+                    ) | (
+                        Owner::HostMuxInput,
+                        Target::Host(HostToolsTextInput::MuxDialog)
+                    ) | (
+                        Owner::HostRedisPassword,
+                        Target::Host(HostToolsTextInput::RedisPassword)
+                    ) | (
+                        Owner::HostRedisDialog(Redis::Rename),
+                        Target::Host(HostToolsTextInput::RedisRename)
+                    ) | (
+                        Owner::HostRedisDialog(Redis::Ttl),
+                        Target::Host(HostToolsTextInput::RedisTtl)
+                    ) | (
+                        Owner::HostRedisDialog(Redis::SetValue),
+                        Target::Host(HostToolsTextInput::RedisSetValue)
+                            | Target::Host(HostToolsTextInput::RedisSetValueField)
+                    ) | (
+                        Owner::HostRedisDialog(Redis::CreateKey),
+                        Target::Host(HostToolsTextInput::RedisCreateKeyName)
+                            | Target::Host(HostToolsTextInput::RedisCreateKeyValue)
+                            | Target::Host(HostToolsTextInput::RedisCreateKeyField)
+                            | Target::Host(HostToolsTextInput::RedisCreateKeyTtl)
+                    )
                 )
                 .then_some(t)
             }

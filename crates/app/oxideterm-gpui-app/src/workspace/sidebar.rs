@@ -38,8 +38,8 @@ pub(in crate::workspace) use titlebar::{
 };
 
 pub(in crate::workspace) use ai::{
-    AiChatPromptKeyAction, AiInputVisualLine, ai_chat_prompt_key_action,
-    ai_input_line_index_for_offset, ai_input_visual_lines,
+    AiChatPromptKeyAction, ai_chat_prompt_key_action, ai_input_line_index_for_offset,
+    ai_input_visual_lines,
 };
 use helpers::*;
 pub(in crate::workspace) use oxideterm_gpui_shell::clamp_responsive_sidebar_width;

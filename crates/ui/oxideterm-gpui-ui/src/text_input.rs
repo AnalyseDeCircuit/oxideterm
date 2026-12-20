@@ -1,4 +1,4 @@
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, CursorStyle, Div, Element, ElementId, GlobalElementId, HighlightStyle,
@@ -7,6 +7,40 @@ use gpui::{
 };
 use oxideterm_theme::ThemeTokens;
 
+#[derive(Clone, Default)]
+pub struct TextInputAnchorStore {
+    anchors: Rc<RefCell<HashMap<TextInputAnchorId, TextInputAnchor>>>,
+    viewports: Rc<RefCell<HashMap<TextInputAnchorId, TextInputViewport>>>,
+}
+
+impl TextInputAnchorStore {
+    pub fn viewport(&self, id: TextInputAnchorId) -> TextInputViewport {
+        self.viewports.borrow_mut().entry(id).or_default().clone()
+    }
+
+    pub fn rendered_viewport(&self, id: TextInputAnchorId) -> Option<TextInputViewport> {
+        self.viewports.borrow().get(&id).cloned()
+    }
+    pub fn get(&self, id: TextInputAnchorId) -> Option<TextInputAnchor> {
+        self.anchors.borrow().get(&id).copied()
+    }
+
+    pub fn changed(&self, anchor: TextInputAnchor) -> bool {
+        self.get(anchor.id) != Some(anchor)
+    }
+
+    pub fn update(&self, anchor: TextInputAnchor) {
+        if self.changed(anchor) {
+            // Anchor probes run during layout, so geometry updates must not
+            // trigger a second render loop.
+            self.anchors.borrow_mut().insert(anchor.id, anchor);
+        }
+    }
+
+    pub fn bounds(&self, id: TextInputAnchorId) -> Option<Bounds<Pixels>> {
+        self.get(id).map(|anchor| anchor.bounds)
+    }
+}
 const TEXT_INPUT_SELECTION_BG_ALPHA: u32 = 0x40; // Tauri ::selection uses theme-selection at ~25%.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]

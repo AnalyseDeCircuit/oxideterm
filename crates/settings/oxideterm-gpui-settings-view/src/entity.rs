@@ -2364,6 +2364,41 @@ impl SettingsWorkspaceEntity {
         true
     }
 
+    pub fn owns_text_field(&self, input: SettingsInput) -> bool {
+        crate::terminal_triggers::is_terminal_trigger_input(input)
+            || crate::highlight_page::is_highlight_input(input)
+            || self.settings_entity_input_value(input).is_some()
+    }
+
+    /// Return whether focus also affects chrome outside the settings entity.
+    pub fn focus_text_field(
+        &mut self,
+        input: SettingsInput,
+        current_value: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::components::{is_connection_key_input, is_surface_input};
+        if crate::highlight_page::is_highlight_input(input) {
+            self.focus_highlight_input(input, current_value, cx);
+            return false;
+        }
+        self.focus_settings_entity_input(input, cx);
+        !crate::terminal_triggers::is_terminal_trigger_input(input)
+            && !crate::theme_editor::is_theme_editor_input(input)
+            && !is_surface_input(input)
+            && !crate::ai::providers::is_provider_draft(input)
+            && !input.is_ai_mcp()
+            && !input.is_vault_password()
+            && !is_connection_key_input(input)
+            && !matches!(
+                input,
+                SettingsInput::TerminalCommandSpecsJson
+                    | SettingsInput::PortableCurrentPassword
+                    | SettingsInput::PortableNewPassword
+                    | SettingsInput::PortableConfirmPassword
+            )
+    }
+
     pub fn settings_entity_input_value(&self, input: SettingsInput) -> Option<&str> {
         if input.is_ai_mcp() {
             return self.ai_mcp.input(input);

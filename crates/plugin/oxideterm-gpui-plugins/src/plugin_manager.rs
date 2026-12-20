@@ -159,6 +159,25 @@ pub struct NativePluginManagerState {
 }
 
 impl NativePluginManagerState {
+    pub fn input_value(
+        &self,
+        input: oxideterm_gpui_settings_view::SettingsInput,
+    ) -> Option<String> {
+        use oxideterm_gpui_settings_view::{SettingsInput::*, plugin_manager::tab_index};
+        let page = |tab| self.pagination[tab_index(tab)];
+        use NativePluginManagerTab::{Installed, Marketplace};
+        Some(match input {
+            NativePluginInstallUrl => self.install_url_draft.clone(),
+            NativePluginInstallChecksum => self.install_checksum_draft.clone(),
+            NativePluginRegistryUrl => self.registry_url_draft.clone(),
+            NativePluginMarketplaceSearch => self.marketplace_search_draft.clone(),
+            NativePluginInstalledPageSize => page(Installed).page_size.to_string(),
+            NativePluginMarketplacePageSize => page(Marketplace).page_size.to_string(),
+            NativePluginInstalledPageJump => (page(Installed).page + 1).to_string(),
+            NativePluginMarketplacePageJump => (page(Marketplace).page + 1).to_string(),
+            _ => return None,
+        })
+    }
     pub fn change_page(
         &mut self,
         tab: NativePluginManagerTab,

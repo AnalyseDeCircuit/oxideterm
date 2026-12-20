@@ -348,14 +348,6 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    pub(in crate::workspace) fn plugin_page_size(
-        &self,
-        tab: NativePluginManagerTab,
-        cx: &Context<Self>,
-    ) -> usize {
-        self.plugin_manager_state(cx).pagination[native_plugin_manager_tab_index(tab)].page_size
-    }
-
     pub(in crate::workspace) fn commit_plugin_page_size(&mut self, cx: &mut Context<Self>) {
         let tab = match self.focused_settings_input {
             Some(SettingsInput::NativePluginInstalledPageSize) => NativePluginManagerTab::Installed,
@@ -371,14 +363,6 @@ impl WorkspaceApp {
             self.change_plugin_page(tab, 0, Some(size), cx);
         }
         cx.notify();
-    }
-
-    pub(in crate::workspace) fn plugin_page_number(
-        &self,
-        tab: NativePluginManagerTab,
-        cx: &Context<Self>,
-    ) -> usize {
-        self.plugin_manager_state(cx).pagination[native_plugin_manager_tab_index(tab)].page + 1
     }
 
     pub(in crate::workspace) fn commit_plugin_page_jump(&mut self, cx: &mut Context<Self>) {

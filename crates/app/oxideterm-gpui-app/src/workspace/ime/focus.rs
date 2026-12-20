@@ -469,49 +469,19 @@ impl WorkspaceApp {
     ) {
         let dismissed_select = self.open_settings_select.is_some();
         self.close_settings_select();
-        let trigger_input = is_terminal_trigger_input(input);
-        let highlight_input =
-            oxideterm_gpui_settings_view::highlight_page::is_highlight_input(input);
-        let entity_owned_input = trigger_input
-            || highlight_input
-            || self
-                .settings_workspace
-                .read(cx)
-                .settings_entity_input_value(input)
-                .is_some();
-        if entity_owned_input {
+        if self.settings_workspace.read(cx).owns_text_field(input) {
             self.knowledge_page(cx).update(cx, |ai, cx| {
                 ai.blur_settings_input(cx);
             });
             if let Some(previous_input) = self.focused_settings_input.take() {
                 self.clear_settings_input_draft(previous_input);
             }
-            self.settings_workspace.update(cx, |settings, cx| {
-                if highlight_input {
-                    settings.focus_highlight_input(input, current_value, cx);
-                } else {
-                    settings.focus_settings_entity_input(input, cx);
-                }
+            let affects_window = self.settings_workspace.update(cx, |settings, cx| {
+                settings.focus_text_field(input, current_value, cx)
             });
             self.clear_ime_selection();
             self.show_active_input_caret(cx);
-            if (!trigger_input
-                && !highlight_input
-                && !oxideterm_gpui_settings_view::theme_editor::is_theme_editor_input(input)
-                && !is_surface_input(input)
-                && !oxideterm_gpui_settings_view::ai::providers::is_provider_draft(input)
-                && !input.is_ai_mcp()
-                && !input.is_vault_password()
-                && !is_connection_key_input(input)
-                && !matches!(
-                    input,
-                    SettingsInput::TerminalCommandSpecsJson
-                        | SettingsInput::PortableCurrentPassword
-                        | SettingsInput::PortableNewPassword
-                        | SettingsInput::PortableConfirmPassword
-                ))
-                || dismissed_select
-            {
+            if affects_window || dismissed_select {
                 cx.notify();
             }
             return;
@@ -701,74 +671,7 @@ impl WorkspaceApp {
         }
         match input {
             SettingsInput::PublicMcpPort => self.public_mcp.port_draft().to_owned(),
-            SettingsInput::NativePluginInstallUrl => {
-                self.plugin_manager_state(cx).install_url_draft.clone()
-            }
-            SettingsInput::NativePluginInstallChecksum => {
-                self.plugin_manager_state(cx).install_checksum_draft.clone()
-            }
-            SettingsInput::NativePluginRegistryUrl => {
-                self.plugin_manager_state(cx).registry_url_draft.clone()
-            }
-            SettingsInput::NativePluginMarketplaceSearch => self
-                .plugin_manager_state(cx)
-                .marketplace_search_draft
-                .clone(),
-            SettingsInput::NativePluginInstalledPageSize => self
-                .plugin_page_size(plugin_manager::NativePluginManagerTab::Installed, cx)
-                .to_string(),
-            SettingsInput::NativePluginMarketplacePageSize => self
-                .plugin_page_size(plugin_manager::NativePluginManagerTab::Marketplace, cx)
-                .to_string(),
-            SettingsInput::NativePluginInstalledPageJump => self
-                .plugin_page_number(plugin_manager::NativePluginManagerTab::Installed, cx)
-                .to_string(),
-            SettingsInput::NativePluginMarketplacePageJump => self
-                .plugin_page_number(plugin_manager::NativePluginManagerTab::Marketplace, cx)
-                .to_string(),
-            SettingsInput::PortableCurrentPassword
-            | SettingsInput::PortableNewPassword
-            | SettingsInput::PortableConfirmPassword
-            | SettingsInput::VaultCurrentPassword
-            | SettingsInput::VaultNewPassword
-            | SettingsInput::VaultConfirmPassword => String::new(),
-            SettingsInput::AppLockCurrentPassword
-            | SettingsInput::AppLockNewPassword
-            | SettingsInput::AppLockConfirmPassword => String::new(),
-            SettingsInput::ManagedKeyFilePath
-            | SettingsInput::ManagedKeyFileName
-            | SettingsInput::ManagedKeyFilePassphrase
-            | SettingsInput::ManagedKeyPasteName
-            | SettingsInput::ManagedKeyPastePrivateKey
-            | SettingsInput::ManagedKeyPastePassphrase
-            | SettingsInput::ManagedKeyRenameName
-            | SettingsInput::ManagedKeyGenerateName
-            | SettingsInput::ManagedKeyGenerateComment
-            | SettingsInput::ManagedKeyGeneratePassphrase
-            | SettingsInput::DiscoverySecret(_)
-            | SettingsInput::DiscoveryField(_)
-            | SettingsInput::DiscoveryMultiline(_)
-            | SettingsInput::ConnectionImportTargetGroup
-            | SettingsInput::ConnectionImportMasterPassword
-            | SettingsInput::ConnectionImportAiText
-            | SettingsInput::ConnectionImportAiDocUrl
-            | SettingsInput::ConnectionImportAiDocText => String::new(),
-            SettingsInput::LocalPrivilegeLabel
-            | SettingsInput::LoginName
-            | SettingsInput::LoginKey
-            | SettingsInput::LoginAgentEndpoint
-            | SettingsInput::LoginCertificate
-            | SettingsInput::LoginSecret
-            | SettingsInput::TotpName
-            | SettingsInput::TotpSecret
-            | SettingsInput::TotpPattern
-            | SettingsInput::TotpPeriod
-            | SettingsInput::LocalPrivilegeUsernameHint
-            | SettingsInput::LocalPrivilegeSecret
-            | SettingsInput::LocalPrivilegePromptPatterns
-            | SettingsInput::LocalPrivilegeHostPatterns
-            | SettingsInput::LocalPrivilegeSecondFactorPatterns
-            | SettingsInput::LocalPrivilegeSecondFactorUserHint => String::new(),
+
             SettingsInput::PluginSetting(index) => self
                 .plugin_entity
                 .read(cx)
@@ -784,7 +687,10 @@ impl WorkspaceApp {
                 })
                 .map(|value| plugin_setting_input_value(&value))
                 .unwrap_or_default(),
-            _ => String::new(),
+            _ => self
+                .plugin_manager_state(cx)
+                .input_value(input)
+                .unwrap_or_default(),
         }
     }
 }

@@ -1525,7 +1525,7 @@ pub struct HostTmuxInputDialog {
     pub kind: HostTmuxInputDialogKind,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum HostToolsTextInput {
     ProcessSearch,
     ProcessRenice,
@@ -1555,6 +1555,99 @@ pub enum HostToolsTextInput {
     RedisCreateKeyTtl,
     RedisTtl,
     RedisSearch,
+}
+impl HostToolsTextInput {
+    pub fn anchor_key(self) -> u64 {
+        match self {
+            Self::ProcessSearch => 6,
+            Self::ProcessRenice => 7,
+            Self::ServiceSearch => 9,
+            Self::LogSearch => 10,
+            Self::TmuxSearch => 11,
+            Self::TmuxDialog => 12,
+            Self::MuxDialog => 45,
+            Self::PortSearch => 13,
+            Self::ScheduleSearch => 14,
+            Self::FilesystemSearch => 15,
+            Self::PackageSearch => 16,
+            Self::ContainerSearch => 36,
+            Self::ContainerDialog => 37,
+            Self::ContainerDialogRegistry => 38,
+            Self::ContainerRunName => 41,
+            Self::ContainerRunPorts => 42,
+            Self::ContainerRunVolumes => 43,
+            Self::ContainerRunCommand => 44,
+            Self::RedisPassword => 28,
+            Self::RedisRename => 29,
+            Self::RedisSetValue => 30,
+            Self::RedisSetValueField => 35,
+            Self::RedisCreateKeyName => 31,
+            Self::RedisCreateKeyValue => 32,
+            Self::RedisCreateKeyField => 33,
+            Self::RedisCreateKeyTtl => 34,
+            Self::RedisTtl => 39,
+            Self::RedisSearch => 40,
+        }
+    }
+    pub fn in_dialog(self) -> bool {
+        match self {
+            Self::ProcessSearch
+            | Self::ProcessRenice
+            | Self::ServiceSearch
+            | Self::LogSearch
+            | Self::TmuxSearch
+            | Self::PortSearch
+            | Self::ScheduleSearch
+            | Self::FilesystemSearch
+            | Self::PackageSearch
+            | Self::ContainerSearch
+            | Self::RedisPassword
+            | Self::RedisSearch => false,
+            Self::TmuxDialog
+            | Self::MuxDialog
+            | Self::ContainerDialog
+            | Self::ContainerDialogRegistry
+            | Self::ContainerRunName
+            | Self::ContainerRunPorts
+            | Self::ContainerRunVolumes
+            | Self::ContainerRunCommand
+            | Self::RedisRename
+            | Self::RedisSetValue
+            | Self::RedisSetValueField
+            | Self::RedisCreateKeyName
+            | Self::RedisCreateKeyValue
+            | Self::RedisCreateKeyField
+            | Self::RedisCreateKeyTtl
+            | Self::RedisTtl => true,
+        }
+    }
+    pub fn accepts_newline(self) -> bool {
+        matches!(
+            self,
+            Self::RedisSetValue | Self::ContainerRunPorts | Self::ContainerRunVolumes
+        )
+    }
+    pub fn is_command_dialog(self) -> bool {
+        matches!(self, Self::TmuxDialog | Self::MuxDialog)
+    }
+    // Redis editor data needs composition, but must never expose plaintext to platform snapshots.
+    pub fn protects_snapshot(self) -> bool {
+        self.is_command_dialog()
+            || matches!(
+                self,
+                Self::RedisPassword
+                    | Self::RedisRename
+                    | Self::RedisSetValue
+                    | Self::RedisSetValueField
+                    | Self::RedisCreateKeyName
+                    | Self::RedisCreateKeyValue
+                    | Self::RedisCreateKeyField
+                    | Self::RedisCreateKeyTtl
+            )
+    }
+    pub fn uses_plain_frame(self) -> bool {
+        !self.is_command_dialog() && self != Self::RedisPassword
+    }
 }
 
 pub struct HostTmuxState {

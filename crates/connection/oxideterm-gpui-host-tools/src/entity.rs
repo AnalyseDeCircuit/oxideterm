@@ -405,6 +405,13 @@ impl HostToolsEntity {
         }
     }
 
+    pub fn focused_input_value(&self, input: HostToolsTextInput) -> Option<&str> {
+        if input == HostToolsTextInput::FilesystemSearch {
+            self.filesystem_search_value()
+        } else {
+            self.ui.input_value(input)
+        }
+    }
     pub fn filesystem_search_value(&self) -> Option<&str> {
         self.ui
             .input_is_focused(HostToolsTextInput::FilesystemSearch)

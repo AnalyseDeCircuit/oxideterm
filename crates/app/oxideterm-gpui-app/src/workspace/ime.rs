@@ -1,4 +1,4 @@
-use std::{cell::RefCell, collections::HashMap, fmt, ops::Range, rc::Rc, time::Instant};
+use std::{fmt, ops::Range, rc::Rc, time::Instant};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, Entity, FocusHandle,
@@ -7,12 +7,9 @@ use gpui::{
     UTF16Selection, Window, font, point, px, rgb,
 };
 use oxideterm_editor_core::utf16::{
-    byte_index_for_utf16, control_k_delete_end, floor_char_boundary, line_end_for_utf16_offset,
-    line_range_for_utf16_offset, line_ranges_utf16, line_start_for_utf16_offset,
-    next_utf16_boundary, next_word_boundary, previous_utf16_boundary, previous_word_boundary,
+    byte_index_for_utf16, floor_char_boundary, line_range_for_utf16_offset, line_ranges_utf16,
     replace_utf16, transpose_text_at_utf16_offset, utf16_offset_for_byte_index,
-    utf16_offset_for_char_index, utf16_slice, vertical_line_navigation_destination,
-    word_range_for_utf16_offset,
+    utf16_offset_for_char_index, utf16_slice, word_range_for_utf16_offset,
 };
 
 use super::WorkspaceApp;
@@ -40,19 +37,21 @@ use oxideterm_gpui_ui::{
     tauri_ui_font_family,
     text_input::{
         TextInputAnchor, TextInputAnchorId, TextInputAnchorProbe, TextInputContentAlign,
-        TextInputView, TextInputViewport, text_input_anchor_probe, text_input_secret_mask,
-        text_input_visual_range, text_input_with_viewport_and_content_align,
+        TextInputView, text_input_anchor_probe, text_input_secret_mask, text_input_visual_range,
+        text_input_with_viewport_and_content_align,
     },
 };
 use zeroize::{Zeroize, Zeroizing};
 
 mod focus;
-mod history;
-mod modal;
-use history::{InputHistory, InputSnapshot};
 
-const READ_ONLY_TEXT_EM_WIDTH: f32 = 16.0;
-const READ_ONLY_TEXT_LINE_HEIGHT_ESTIMATE: f32 = 28.0;
+mod modal;
+use oxideterm_gpui_ai::sidebar::editor::ai_edit_vertical_destination;
+use oxideterm_gpui_editor::field_edit::{
+    self, selection_anchor, selection_from_anchor, soft_wrapped_line_ranges_utf16,
+};
+type InputHistory = field_edit::InputHistory<WorkspaceImeTarget>;
+type InputSnapshot = field_edit::InputSnapshot<WorkspaceImeTarget>;
 const SECRET_IME_BMP_PROXY: char = '\u{2022}';
 const SECRET_IME_ASTRAL_PROXY: char = '\u{1f512}';
 const CARET_BLINK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(530);
@@ -95,40 +94,7 @@ fn session_manager_ime_text(
 }
 
 /// Shares layout-only text input anchors without retaining the workspace entity.
-#[derive(Clone, Default)]
-pub(super) struct TextInputAnchorStore {
-    anchors: Rc<RefCell<HashMap<TextInputAnchorId, TextInputAnchor>>>,
-    viewports: Rc<RefCell<HashMap<TextInputAnchorId, TextInputViewport>>>,
-}
-
-impl TextInputAnchorStore {
-    pub(super) fn viewport(&self, id: TextInputAnchorId) -> TextInputViewport {
-        self.viewports.borrow_mut().entry(id).or_default().clone()
-    }
-
-    fn rendered_viewport(&self, id: TextInputAnchorId) -> Option<TextInputViewport> {
-        self.viewports.borrow().get(&id).cloned()
-    }
-    pub(super) fn get(&self, id: TextInputAnchorId) -> Option<TextInputAnchor> {
-        self.anchors.borrow().get(&id).copied()
-    }
-
-    pub(super) fn changed(&self, anchor: TextInputAnchor) -> bool {
-        self.get(anchor.id) != Some(anchor)
-    }
-
-    pub(super) fn update(&self, anchor: TextInputAnchor) {
-        if self.changed(anchor) {
-            // Anchor probes run during layout, so geometry updates must not
-            // trigger a second render loop.
-            self.anchors.borrow_mut().insert(anchor.id, anchor);
-        }
-    }
-
-    pub(super) fn bounds(&self, id: TextInputAnchorId) -> Option<Bounds<Pixels>> {
-        self.get(id).map(|anchor| anchor.bounds)
-    }
-}
+pub(super) use oxideterm_gpui_ui::text_input::TextInputAnchorStore;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(super) enum WorkspaceImeTarget {
@@ -145,34 +111,7 @@ pub(super) enum WorkspaceImeTarget {
     TerminalProjectSearch,
     TerminalBroadcastGroupName,
     TerminalCastSearch,
-    HostProcessSearch,
-    HostProcessRenice,
-    HostServiceSearch,
-    HostLogSearch,
-    HostTmuxSearch,
-    HostTmuxDialogInput,
-    HostMuxDialog,
-    HostPortSearch,
-    HostScheduleSearch,
-    HostFilesystemSearch,
-    HostPackageSearch,
-    HostContainerSearch,
-    HostContainerDialog,
-    HostContainerDialogRegistry,
-    HostContainerRunName,
-    HostContainerRunPorts,
-    HostContainerRunVolumes,
-    HostContainerRunCommand,
-    HostRedisPassword,
-    HostRedisRename,
-    HostRedisSetValue,
-    HostRedisSetValueField,
-    HostRedisCreateKeyName,
-    HostRedisCreateKeyValue,
-    HostRedisCreateKeyField,
-    HostRedisCreateKeyTtl,
-    HostRedisTtl,
-    HostRedisSearch,
+    Host(HostToolsTextInput),
     QuickCommand(QuickCommandInput),
     Settings(SettingsInput),
     SessionManager(SessionManagerInput),
@@ -398,68 +337,12 @@ impl WorkspaceInputEntity {
 pub(super) fn workspace_ime_target_for_plain_host_tools_input(
     input: HostToolsTextInput,
 ) -> Option<WorkspaceImeTarget> {
-    match input {
-        HostToolsTextInput::ProcessSearch => Some(WorkspaceImeTarget::HostProcessSearch),
-        HostToolsTextInput::ProcessRenice => Some(WorkspaceImeTarget::HostProcessRenice),
-        HostToolsTextInput::ServiceSearch => Some(WorkspaceImeTarget::HostServiceSearch),
-        HostToolsTextInput::LogSearch => Some(WorkspaceImeTarget::HostLogSearch),
-        HostToolsTextInput::TmuxSearch => Some(WorkspaceImeTarget::HostTmuxSearch),
-        HostToolsTextInput::TmuxDialog => None,
-        // The shared multiplexer search reuses the tmux frame; the mux dialog
-        // carries user-authored text and never crosses the plain-text boundary.
-        HostToolsTextInput::MuxDialog => None,
-        HostToolsTextInput::PortSearch => Some(WorkspaceImeTarget::HostPortSearch),
-        HostToolsTextInput::ScheduleSearch => Some(WorkspaceImeTarget::HostScheduleSearch),
-        HostToolsTextInput::FilesystemSearch => Some(WorkspaceImeTarget::HostFilesystemSearch),
-        HostToolsTextInput::PackageSearch => Some(WorkspaceImeTarget::HostPackageSearch),
-        HostToolsTextInput::ContainerSearch => Some(WorkspaceImeTarget::HostContainerSearch),
-        HostToolsTextInput::ContainerDialog => Some(WorkspaceImeTarget::HostContainerDialog),
-        HostToolsTextInput::ContainerDialogRegistry => {
-            Some(WorkspaceImeTarget::HostContainerDialogRegistry)
-        }
-        HostToolsTextInput::ContainerRunName => Some(WorkspaceImeTarget::HostContainerRunName),
-        HostToolsTextInput::ContainerRunPorts => Some(WorkspaceImeTarget::HostContainerRunPorts),
-        HostToolsTextInput::ContainerRunVolumes => {
-            Some(WorkspaceImeTarget::HostContainerRunVolumes)
-        }
-        HostToolsTextInput::ContainerRunCommand => {
-            Some(WorkspaceImeTarget::HostContainerRunCommand)
-        }
-        HostToolsTextInput::RedisPassword => None,
-        HostToolsTextInput::RedisRename => Some(WorkspaceImeTarget::HostRedisRename),
-        HostToolsTextInput::RedisSetValue => Some(WorkspaceImeTarget::HostRedisSetValue),
-        HostToolsTextInput::RedisSetValueField => Some(WorkspaceImeTarget::HostRedisSetValueField),
-        HostToolsTextInput::RedisCreateKeyName => Some(WorkspaceImeTarget::HostRedisCreateKeyName),
-        HostToolsTextInput::RedisCreateKeyValue => {
-            Some(WorkspaceImeTarget::HostRedisCreateKeyValue)
-        }
-        HostToolsTextInput::RedisCreateKeyField => {
-            Some(WorkspaceImeTarget::HostRedisCreateKeyField)
-        }
-        HostToolsTextInput::RedisCreateKeyTtl => Some(WorkspaceImeTarget::HostRedisCreateKeyTtl),
-        HostToolsTextInput::RedisTtl => Some(WorkspaceImeTarget::HostRedisTtl),
-        HostToolsTextInput::RedisSearch => Some(WorkspaceImeTarget::HostRedisSearch),
-    }
+    input
+        .uses_plain_frame()
+        .then_some(WorkspaceImeTarget::Host(input))
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct WorkspaceImeSelection {
-    target: WorkspaceImeTarget,
-    range: Range<usize>,
-    reversed: bool,
-}
-
-impl WorkspaceImeSelection {
-    /// Returns the moving edge that a text viewport must keep visible.
-    fn active_offset(&self) -> usize {
-        if self.reversed {
-            self.range.start
-        } else {
-            self.range.end
-        }
-    }
-}
-
+pub(super) type WorkspaceImeSelection = field_edit::InputSelection<WorkspaceImeTarget>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct WorkspaceImeDragSelection {
     target: WorkspaceImeTarget,
@@ -537,34 +420,7 @@ impl WorkspaceImeTarget {
             Self::TerminalProjectSearch => 19,
             Self::TerminalBroadcastGroupName => 21,
             Self::TerminalCastSearch => 3,
-            Self::HostProcessSearch => 6,
-            Self::HostProcessRenice => 7,
-            Self::HostServiceSearch => 9,
-            Self::HostLogSearch => 10,
-            Self::HostTmuxSearch => 11,
-            Self::HostTmuxDialogInput => 12,
-            Self::HostMuxDialog => 45,
-            Self::HostPortSearch => 13,
-            Self::HostScheduleSearch => 14,
-            Self::HostFilesystemSearch => 15,
-            Self::HostPackageSearch => 16,
-            Self::HostContainerSearch => 36,
-            Self::HostContainerDialog => 37,
-            Self::HostContainerDialogRegistry => 38,
-            Self::HostContainerRunName => 41,
-            Self::HostContainerRunPorts => 42,
-            Self::HostContainerRunVolumes => 43,
-            Self::HostContainerRunCommand => 44,
-            Self::HostRedisPassword => 28,
-            Self::HostRedisRename => 29,
-            Self::HostRedisSetValue => 30,
-            Self::HostRedisSetValueField => 35,
-            Self::HostRedisCreateKeyName => 31,
-            Self::HostRedisCreateKeyValue => 32,
-            Self::HostRedisCreateKeyField => 33,
-            Self::HostRedisCreateKeyTtl => 34,
-            Self::HostRedisTtl => 39,
-            Self::HostRedisSearch => 40,
+            Self::Host(input) => input.anchor_key(),
             Self::QuickCommand(input) => 500 + input.anchor_key(),
             Self::Settings(input) => 1_000 + input.anchor_key(),
             Self::SessionManager(input) => 1_500 + input.anchor_key(),
@@ -702,7 +558,7 @@ impl WorkspaceInputHandler {
                 input.is_secret() && input != SettingsInput::CloudSyncBasicUsername
             }
             WorkspaceImeTarget::SessionManager(input) => input.is_secret(),
-            WorkspaceImeTarget::HostRedisPassword
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisPassword)
             | WorkspaceImeTarget::PluginControl { secret: true, .. } => true,
             _ => false,
         }
@@ -1307,38 +1163,12 @@ impl WorkspaceApp {
 
     pub(super) fn notify_ime_target(&self, target: WorkspaceImeTarget, cx: &mut Context<Self>) {
         match target {
-            WorkspaceImeTarget::HostProcessSearch
-            | WorkspaceImeTarget::HostProcessRenice
-            | WorkspaceImeTarget::HostServiceSearch
-            | WorkspaceImeTarget::HostLogSearch
-            | WorkspaceImeTarget::HostTmuxSearch
-            | WorkspaceImeTarget::HostPortSearch
-            | WorkspaceImeTarget::HostScheduleSearch
-            | WorkspaceImeTarget::HostFilesystemSearch
-            | WorkspaceImeTarget::HostPackageSearch
-            | WorkspaceImeTarget::HostContainerSearch
-            | WorkspaceImeTarget::HostRedisSearch
-            | WorkspaceImeTarget::HostRedisPassword => {
-                App::notify(cx, self.host_tools_panel.entity_id());
-                return;
-            }
-            WorkspaceImeTarget::HostContainerDialog
-            | WorkspaceImeTarget::HostContainerDialogRegistry
-            | WorkspaceImeTarget::HostContainerRunName
-            | WorkspaceImeTarget::HostContainerRunPorts
-            | WorkspaceImeTarget::HostContainerRunVolumes
-            | WorkspaceImeTarget::HostContainerRunCommand
-            | WorkspaceImeTarget::HostTmuxDialogInput
-            | WorkspaceImeTarget::HostMuxDialog
-            | WorkspaceImeTarget::HostRedisRename
-            | WorkspaceImeTarget::HostRedisTtl
-            | WorkspaceImeTarget::HostRedisSetValue
-            | WorkspaceImeTarget::HostRedisSetValueField
-            | WorkspaceImeTarget::HostRedisCreateKeyName
-            | WorkspaceImeTarget::HostRedisCreateKeyValue
-            | WorkspaceImeTarget::HostRedisCreateKeyField
-            | WorkspaceImeTarget::HostRedisCreateKeyTtl => {
-                App::notify(cx, self.host_tool_dialogs.entity_id());
+            WorkspaceImeTarget::Host(input) => {
+                if input.in_dialog() {
+                    App::notify(cx, self.host_tool_dialogs.entity_id());
+                } else {
+                    App::notify(cx, self.host_tools_panel.entity_id());
+                }
                 return;
             }
             WorkspaceImeTarget::CommandPalette => {
@@ -1570,7 +1400,7 @@ impl WorkspaceApp {
         if self.host_tools_visibility(cx).main_window_is_visible()
             && let Some(input) = self.host_tools.read(cx).ui.focused_input
         {
-            return Some(modal::host_target(input));
+            return Some(WorkspaceImeTarget::Host(input));
         }
 
         let terminal_tab_visible = self.keyboard_content_tab(cx).is_some_and(is_terminal_tab);
@@ -2320,7 +2150,9 @@ impl WorkspaceApp {
             WorkspaceImeTarget::NewConnection(NewConnectionField::Notes) => {
                 px(CONNECTION_NOTES_LINE_HEIGHT)
             }
-            WorkspaceImeTarget::HostRedisSetValue => px(HOST_REDIS_VALUE_EDITOR_LINE_HEIGHT),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisSetValue) => {
+                px(HOST_REDIS_VALUE_EDITOR_LINE_HEIGHT)
+            }
             WorkspaceImeTarget::QuickCommand(QuickCommandInput::CommandText) => {
                 px(QUICK_COMMAND_TEXTAREA_LINE_HEIGHT)
             }
@@ -2360,7 +2192,9 @@ impl WorkspaceApp {
             WorkspaceImeTarget::NewConnection(NewConnectionField::Notes) => {
                 px(CONNECTION_NOTES_VERTICAL_PADDING)
             }
-            WorkspaceImeTarget::HostRedisSetValue => px(HOST_REDIS_VALUE_EDITOR_VERTICAL_PADDING),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisSetValue) => {
+                px(HOST_REDIS_VALUE_EDITOR_VERTICAL_PADDING)
+            }
             WorkspaceImeTarget::QuickCommand(QuickCommandInput::CommandText) => {
                 px(QUICK_COMMAND_TEXTAREA_VERTICAL_PADDING)
             }
@@ -2653,30 +2487,7 @@ impl WorkspaceApp {
                 .get(&id)
                 .cloned()
                 .or_else(|| self.selectable_text_group_text(id)),
-            WorkspaceImeTarget::HostContainerRunName => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ContainerRunName)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostContainerRunPorts => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ContainerRunPorts)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostContainerRunVolumes => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ContainerRunVolumes)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostContainerRunCommand => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ContainerRunCommand)
-                .map(str::to_string),
+
             WorkspaceImeTarget::CommandPalette => {
                 Some(self.command_palette.read(cx).query().to_string())
             }
@@ -2725,148 +2536,10 @@ impl WorkspaceApp {
                 .read(cx)
                 .cast_search_query()
                 .map(str::to_string),
-            WorkspaceImeTarget::HostProcessSearch => self
+            WorkspaceImeTarget::Host(input) => self
                 .host_tools
                 .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ProcessSearch)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostProcessRenice => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ProcessRenice)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostServiceSearch => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ServiceSearch)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostLogSearch => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::LogSearch)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostTmuxSearch => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::TmuxSearch)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostTmuxDialogInput => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::TmuxDialog)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostMuxDialog => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::MuxDialog)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostPortSearch => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::PortSearch)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostScheduleSearch => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ScheduleSearch)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostFilesystemSearch => self
-                .host_tools
-                .read(cx)
-                .filesystem_search_value()
-                .map(str::to_string),
-            WorkspaceImeTarget::HostPackageSearch => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::PackageSearch)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostContainerSearch => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ContainerSearch)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostContainerDialog => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ContainerDialog)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostContainerDialogRegistry => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::ContainerDialogRegistry)
-                .map(str::to_string),
-            WorkspaceImeTarget::HostRedisPassword => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisPassword)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostRedisRename => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisRename)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostRedisSetValue => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisSetValue)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostRedisSetValueField => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisSetValueField)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostRedisCreateKeyName => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisCreateKeyName)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostRedisCreateKeyValue => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisCreateKeyValue)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostRedisCreateKeyField => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisCreateKeyField)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostRedisCreateKeyTtl => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisCreateKeyTtl)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostRedisTtl => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisTtl)
-                .map(|value| ime_text_snapshot(target, value)),
-            WorkspaceImeTarget::HostRedisSearch => self
-                .host_tools
-                .read(cx)
-                .ui
-                .input_value(HostToolsTextInput::RedisSearch)
+                .focused_input_value(input)
                 .map(|value| ime_text_snapshot(target, value)),
             WorkspaceImeTarget::QuickCommand(input) => self.quick_command_input_value(input, cx),
             WorkspaceImeTarget::Settings(input) => {
@@ -3144,9 +2817,12 @@ impl WorkspaceApp {
             range
         } else if let Some(caret) = self.ime_selection_range_for_target(target, cx) {
             let caret = caret.start.min(text.encode_utf16().count());
-            let Some(range) =
-                self.text_input_delete_range_for_caret(target, &text, caret, keystroke)
-            else {
+            let Some(range) = field_edit::delete_range(
+                &text,
+                caret,
+                keystroke,
+                ime_target_accepts_newline(target),
+            ) else {
                 return false;
             };
             range
@@ -3500,11 +3176,8 @@ impl WorkspaceApp {
         keystroke: &Keystroke,
         cx: &App,
     ) -> Option<usize> {
-        let text_len = text.encode_utf16().count();
         let key = keystroke.key.as_str();
-        let focus = selection_focus(selection);
-        let has_selection = selection.range.start < selection.range.end;
-        let is_multiline = ime_target_accepts_newline(target);
+        let focus = selection.active_offset();
         if target == WorkspaceImeTarget::AiMessageEdit
             && !keystroke.modifiers.control
             && !keystroke.modifiers.alt
@@ -3519,130 +3192,12 @@ impl WorkspaceApp {
                 matches!(key, "down" | "arrowdown"),
             ));
         }
-        let destination = match key {
-            "a" if keystroke.modifiers.control => {
-                if is_multiline {
-                    line_start_for_utf16_offset(text, focus)
-                } else {
-                    0
-                }
-            }
-            "e" if keystroke.modifiers.control => {
-                if is_multiline {
-                    line_end_for_utf16_offset(text, focus)
-                } else {
-                    text_len
-                }
-            }
-            "b" if keystroke.modifiers.control => previous_utf16_boundary(text, focus),
-            "f" if keystroke.modifiers.control => next_utf16_boundary(text, focus),
-            "p" if keystroke.modifiers.control && is_multiline => {
-                vertical_line_navigation_destination(text, focus, false)
-            }
-            "n" if keystroke.modifiers.control && is_multiline => {
-                vertical_line_navigation_destination(text, focus, true)
-            }
-            "left" | "arrowleft" if keystroke.modifiers.platform && is_multiline => {
-                line_start_for_utf16_offset(text, focus)
-            }
-            "right" | "arrowright" if keystroke.modifiers.platform && is_multiline => {
-                line_end_for_utf16_offset(text, focus)
-            }
-            "left" | "arrowleft" if keystroke.modifiers.platform => 0,
-            "right" | "arrowright" if keystroke.modifiers.platform => text_len,
-            "left" | "arrowleft" if keystroke.modifiers.alt || keystroke.modifiers.control => {
-                previous_word_boundary(text, focus)
-            }
-            "right" | "arrowright" if keystroke.modifiers.alt || keystroke.modifiers.control => {
-                next_word_boundary(text, focus)
-            }
-            "left" | "arrowleft" if !keystroke.modifiers.shift && has_selection => {
-                selection.range.start
-            }
-            "right" | "arrowright" if !keystroke.modifiers.shift && has_selection => {
-                selection.range.end
-            }
-            "left" | "arrowleft" => previous_utf16_boundary(text, focus),
-            "right" | "arrowright" => next_utf16_boundary(text, focus),
-            "up" | "arrowup" if keystroke.modifiers.platform => 0,
-            "down" | "arrowdown" if keystroke.modifiers.platform => text_len,
-            "pageup" => 0,
-            "pagedown" => text_len,
-            "up" | "arrowup" if is_multiline => {
-                vertical_line_navigation_destination(text, focus, false)
-            }
-            "down" | "arrowdown" if is_multiline => {
-                vertical_line_navigation_destination(text, focus, true)
-            }
-            "up" | "arrowup" => 0,
-            "down" | "arrowdown" => text_len,
-            "home" if is_multiline => line_start_for_utf16_offset(text, focus),
-            "end" if is_multiline => line_end_for_utf16_offset(text, focus),
-            "home" => 0,
-            "end" => text_len,
-            _ => return None,
-        };
-        Some(destination.min(text_len))
-    }
-
-    fn text_input_delete_range_for_caret(
-        &self,
-        target: WorkspaceImeTarget,
-        text: &str,
-        caret: usize,
-        keystroke: &Keystroke,
-    ) -> Option<Range<usize>> {
-        let text_len = text.encode_utf16().count();
-        let is_multiline = ime_target_accepts_newline(target);
-        match keystroke.key.as_str() {
-            "backspace" if keystroke.modifiers.platform && is_multiline => {
-                let line_start = line_start_for_utf16_offset(text, caret);
-                Some(line_start..caret)
-            }
-            "delete" if keystroke.modifiers.platform && is_multiline => {
-                let line_end = line_end_for_utf16_offset(text, caret);
-                Some(caret..line_end)
-            }
-            "backspace" if keystroke.modifiers.platform && caret > 0 => Some(0..caret),
-            "delete" if keystroke.modifiers.platform && caret < text_len => Some(caret..text_len),
-            "h" if keystroke.modifiers.control && caret > 0 => {
-                Some(previous_utf16_boundary(text, caret)..caret)
-            }
-            "d" if keystroke.modifiers.control && caret < text_len => {
-                Some(caret..next_utf16_boundary(text, caret))
-            }
-            "k" if keystroke.modifiers.control && caret < text_len => {
-                Some(caret..control_k_delete_end(text, caret))
-            }
-            "u" if keystroke.modifiers.control => {
-                Some(line_start_for_utf16_offset(text, caret)..caret)
-            }
-            "backspace"
-                if (keystroke.modifiers.alt || keystroke.modifiers.control) && caret > 0 =>
-            {
-                Some(previous_word_boundary(text, caret)..caret)
-            }
-            "delete"
-                if (keystroke.modifiers.alt || keystroke.modifiers.control) && caret < text_len =>
-            {
-                Some(caret..next_word_boundary(text, caret))
-            }
-            "backspace"
-                if !keystroke.modifiers.platform && !keystroke.modifiers.control && caret > 0 =>
-            {
-                Some(previous_utf16_boundary(text, caret)..caret)
-            }
-            "delete"
-                if !keystroke.modifiers.platform
-                    && !keystroke.modifiers.control
-                    && caret < text_len =>
-            {
-                Some(caret..next_utf16_boundary(text, caret))
-            }
-            "backspace" | "delete" => Some(caret..caret),
-            "h" | "d" | "k" | "u" if keystroke.modifiers.control => Some(caret..caret),
-            _ => None,
-        }
+        field_edit::navigation_destination(
+            text,
+            selection,
+            keystroke,
+            ime_target_accepts_newline(target),
+        )
     }
 
     fn replace_host_tools_text_input(
@@ -3828,229 +3383,8 @@ impl WorkspaceApp {
                     cx.notify();
                 }
             }
-            WorkspaceImeTarget::HostProcessSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ProcessSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostProcessRenice => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ProcessRenice,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostServiceSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ServiceSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostLogSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::LogSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostTmuxSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::TmuxSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostTmuxDialogInput => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::TmuxDialog,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostMuxDialog => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::MuxDialog,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostPortSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::PortSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostScheduleSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ScheduleSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostFilesystemSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::FilesystemSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostPackageSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::PackageSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostContainerSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ContainerSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostContainerDialog => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ContainerDialog,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostContainerDialogRegistry => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ContainerDialogRegistry,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostContainerRunName => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ContainerRunName,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostContainerRunPorts => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ContainerRunPorts,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostContainerRunVolumes => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ContainerRunVolumes,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostContainerRunCommand => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::ContainerRunCommand,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisPassword => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisPassword,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisRename => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisRename,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisSetValue => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisSetValue,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisSetValueField => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisSetValueField,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisCreateKeyName => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisCreateKeyName,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisCreateKeyValue => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisCreateKeyValue,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisCreateKeyField => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisCreateKeyField,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisCreateKeyTtl => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisCreateKeyTtl,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisTtl => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisTtl,
-                    replacement_range,
-                    text,
-                    cx,
-                );
-            }
-            WorkspaceImeTarget::HostRedisSearch => {
-                self.replace_host_tools_text_input(
-                    HostToolsTextInput::RedisSearch,
-                    replacement_range,
-                    text,
-                    cx,
-                );
+            WorkspaceImeTarget::Host(input) => {
+                self.replace_host_tools_text_input(input, replacement_range, text, cx)
             }
             WorkspaceImeTarget::QuickCommand(input) => {
                 if self.terminal.update(cx, |terminal, _cx| {
@@ -4300,12 +3634,7 @@ fn ime_target_accepts_newline(target: WorkspaceImeTarget) -> bool {
         WorkspaceImeTarget::ReadOnlyText(_) => true,
         WorkspaceImeTarget::Settings(input) => input.accepts_newline(),
         WorkspaceImeTarget::AiChatInput | WorkspaceImeTarget::AiMessageEdit => true,
-        // Redis values are multi-line text; the inline editor wraps them.
-        WorkspaceImeTarget::HostRedisSetValue => true,
-        // Run-dialog ports and volumes are one spec per line.
-        WorkspaceImeTarget::HostContainerRunPorts | WorkspaceImeTarget::HostContainerRunVolumes => {
-            true
-        }
+        WorkspaceImeTarget::Host(input) => input.accepts_newline(),
         WorkspaceImeTarget::NewConnection(NewConnectionField::Notes) => true,
         WorkspaceImeTarget::QuickCommand(QuickCommandInput::CommandText) => true,
         WorkspaceImeTarget::SessionManager(SessionManagerInput::OxideExportDescription) => true,
@@ -4318,22 +3647,9 @@ fn ime_target_is_read_only(target: WorkspaceImeTarget) -> bool {
 }
 
 fn ime_target_is_secret(target: WorkspaceImeTarget) -> bool {
-    matches!(
-        target,
-        WorkspaceImeTarget::KeyboardInteractive(_)
-            | WorkspaceImeTarget::HostTmuxDialogInput
-            | WorkspaceImeTarget::HostMuxDialog
-            // Every Redis editor buffer that holds server data is zeroizing;
-            // the platform text-input state must only ever see the mask.
-            | WorkspaceImeTarget::HostRedisPassword
-            | WorkspaceImeTarget::HostRedisRename
-            | WorkspaceImeTarget::HostRedisSetValue
-            | WorkspaceImeTarget::HostRedisSetValueField
-            | WorkspaceImeTarget::HostRedisCreateKeyName
-            | WorkspaceImeTarget::HostRedisCreateKeyValue
-            | WorkspaceImeTarget::HostRedisCreateKeyField
-            | WorkspaceImeTarget::HostRedisCreateKeyTtl
-    ) || matches!(target, WorkspaceImeTarget::NewConnection(field) if field.is_secret())
+    matches!(target, WorkspaceImeTarget::KeyboardInteractive(_))
+        || matches!(target,WorkspaceImeTarget::Host(input) if input.protects_snapshot())
+        || matches!(target,WorkspaceImeTarget::NewConnection(field) if field.is_secret())
         || matches!(target, WorkspaceImeTarget::Settings(input) if input.is_secret())
         || matches!(target, WorkspaceImeTarget::SessionManager(input) if input.is_secret())
         || matches!(
@@ -4347,8 +3663,7 @@ fn ime_target_is_secret(target: WorkspaceImeTarget) -> bool {
 /// still paint the draft itself, which is why geometry may not use the mask.
 fn host_tools_dialog_input(target: WorkspaceImeTarget) -> Option<HostToolsTextInput> {
     match target {
-        WorkspaceImeTarget::HostTmuxDialogInput => Some(HostToolsTextInput::TmuxDialog),
-        WorkspaceImeTarget::HostMuxDialog => Some(HostToolsTextInput::MuxDialog),
+        WorkspaceImeTarget::Host(input) if input.is_command_dialog() => Some(input),
         _ => None,
     }
 }
@@ -4393,73 +3708,6 @@ fn copy_shortcut_owner_for_target(
 }
 
 // Mirrors the browser selection shape used by Shift+navigation and mouse drag.
-fn selection_from_anchor(
-    target: WorkspaceImeTarget,
-    anchor: usize,
-    index: usize,
-) -> WorkspaceImeSelection {
-    if anchor == index {
-        WorkspaceImeSelection {
-            target,
-            range: index..index,
-            reversed: false,
-        }
-    } else if index < anchor {
-        WorkspaceImeSelection {
-            target,
-            range: index..anchor,
-            reversed: true,
-        }
-    } else {
-        WorkspaceImeSelection {
-            target,
-            range: anchor..index,
-            reversed: false,
-        }
-    }
-}
-
-fn selection_focus(selection: &WorkspaceImeSelection) -> usize {
-    if selection.reversed {
-        selection.range.start
-    } else {
-        selection.range.end
-    }
-}
-
-fn selection_anchor(selection: &WorkspaceImeSelection) -> usize {
-    if selection.reversed {
-        selection.range.end
-    } else {
-        selection.range.start
-    }
-}
-
-fn ai_edit_vertical_destination(
-    text: &str,
-    lines: &[super::sidebar::AiInputVisualLine<'_>],
-    focus: usize,
-    down: bool,
-) -> usize {
-    let index = ai_input_line_index_for_offset(lines, focus);
-    let current = lines[index].utf16_range();
-    let next_index = if down {
-        index + 1
-    } else {
-        let Some(previous) = index.checked_sub(1) else {
-            return 0;
-        };
-        previous
-    };
-    let Some(next) = lines.get(next_index).map(|line| line.utf16_range()) else {
-        return text.encode_utf16().count();
-    };
-    let offset = next.start
-        + focus
-            .saturating_sub(current.start)
-            .min(next.end - next.start);
-    utf16_offset_for_byte_index(text, byte_index_for_utf16(text, offset))
-}
 
 fn multiline_ime_line_ranges(
     target: WorkspaceImeTarget,
@@ -4482,96 +3730,6 @@ fn multiline_ime_line_ranges(
         )
     } else {
         line_ranges_utf16(text)
-    }
-}
-
-fn soft_wrapped_line_ranges_utf16(
-    value: &str,
-    max_width_px: f32,
-    bounds_height_px: f32,
-) -> Vec<Range<usize>> {
-    let hard_ranges = line_ranges_utf16(value);
-    if value.is_empty() || max_width_px <= 1.0 {
-        return hard_ranges;
-    }
-
-    let target_lines = (bounds_height_px / READ_ONLY_TEXT_LINE_HEIGHT_ESTIMATE)
-        .round()
-        .max(hard_ranges.len() as f32) as usize;
-    let mut scale = 1.0;
-    for _ in 0..8 {
-        let lines = soft_wrapped_line_ranges_with_scale(value, max_width_px, scale);
-        if lines.len() == target_lines || target_lines <= hard_ranges.len() {
-            return lines;
-        }
-        if lines.len() < target_lines {
-            scale *= 1.12;
-        } else {
-            scale *= 0.92;
-        }
-    }
-    soft_wrapped_line_ranges_with_scale(value, max_width_px, scale)
-}
-
-fn soft_wrapped_line_ranges_with_scale(
-    value: &str,
-    max_width_px: f32,
-    scale: f32,
-) -> Vec<Range<usize>> {
-    let mut lines = Vec::new();
-    let mut line_start = 0usize;
-    let mut line_width = 0.0f32;
-    let mut offset = 0usize;
-    let mut last_break: Option<(usize, f32)> = None;
-
-    for ch in value.chars() {
-        let char_len = ch.len_utf16();
-        if ch == '\n' {
-            lines.push(line_start..offset);
-            offset += char_len;
-            line_start = offset;
-            line_width = 0.0;
-            last_break = None;
-            continue;
-        }
-
-        let char_width = estimated_read_only_char_width(ch) * scale;
-        if line_width + char_width > max_width_px && offset > line_start {
-            if let Some((break_offset, break_width)) = last_break.take()
-                && break_offset > line_start
-            {
-                lines.push(line_start..break_offset);
-                line_start = break_offset;
-                line_width = (line_width - break_width).max(0.0);
-            } else {
-                lines.push(line_start..offset);
-                line_start = offset;
-                line_width = 0.0;
-            }
-        }
-
-        line_width += char_width;
-        offset += char_len;
-        if ch.is_whitespace() || matches!(ch, '-' | '/' | '\\' | ',' | '.' | ';' | ':') {
-            last_break = Some((offset, line_width));
-        }
-    }
-
-    lines.push(line_start..offset);
-    lines
-}
-
-fn estimated_read_only_char_width(ch: char) -> f32 {
-    if ch == '\t' {
-        READ_ONLY_TEXT_EM_WIDTH * 1.8
-    } else if ch.is_whitespace() {
-        READ_ONLY_TEXT_EM_WIDTH * 0.35
-    } else if ch.is_ascii() {
-        READ_ONLY_TEXT_EM_WIDTH * 0.58
-    } else if ch.len_utf16() > 1 {
-        READ_ONLY_TEXT_EM_WIDTH * 1.1
-    } else {
-        READ_ONLY_TEXT_EM_WIDTH
     }
 }
 
@@ -4840,7 +3998,7 @@ mod tests {
     fn plain_host_tools_ime_frame_rejects_credential_and_command_inputs() {
         assert_eq!(
             workspace_ime_target_for_plain_host_tools_input(HostToolsTextInput::ProcessRenice),
-            Some(WorkspaceImeTarget::HostProcessRenice)
+            Some(WorkspaceImeTarget::Host(HostToolsTextInput::ProcessRenice))
         );
         for input in [
             HostToolsTextInput::TmuxDialog,
@@ -4961,15 +4119,15 @@ mod tests {
                 NewConnectionField::StandaloneSftpSecondaryUpstreamProxyPassword,
             ),
             WorkspaceImeTarget::KeyboardInteractive(0),
-            WorkspaceImeTarget::HostTmuxDialogInput,
-            WorkspaceImeTarget::HostRedisPassword,
-            WorkspaceImeTarget::HostRedisRename,
-            WorkspaceImeTarget::HostRedisSetValue,
-            WorkspaceImeTarget::HostRedisSetValueField,
-            WorkspaceImeTarget::HostRedisCreateKeyName,
-            WorkspaceImeTarget::HostRedisCreateKeyValue,
-            WorkspaceImeTarget::HostRedisCreateKeyField,
-            WorkspaceImeTarget::HostRedisCreateKeyTtl,
+            WorkspaceImeTarget::Host(HostToolsTextInput::TmuxDialog),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisPassword),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisRename),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisSetValue),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisSetValueField),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisCreateKeyName),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisCreateKeyValue),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisCreateKeyField),
+            WorkspaceImeTarget::Host(HostToolsTextInput::RedisCreateKeyTtl),
             WorkspaceImeTarget::PluginControl {
                 key: 42,
                 secret: true,
@@ -4998,11 +4156,11 @@ mod tests {
         // platform projection — never their geometry — is masked.
         for (target, input) in [
             (
-                WorkspaceImeTarget::HostTmuxDialogInput,
+                WorkspaceImeTarget::Host(HostToolsTextInput::TmuxDialog),
                 HostToolsTextInput::TmuxDialog,
             ),
             (
-                WorkspaceImeTarget::HostMuxDialog,
+                WorkspaceImeTarget::Host(HostToolsTextInput::MuxDialog),
                 HostToolsTextInput::MuxDialog,
             ),
         ] {
@@ -5014,7 +4172,7 @@ mod tests {
             WorkspaceImeTarget::NewConnection(NewConnectionField::Password),
             WorkspaceImeTarget::KeyboardInteractive(0),
             WorkspaceImeTarget::Settings(SettingsInput::AiProviderApiKey(0)),
-            WorkspaceImeTarget::HostTmuxSearch,
+            WorkspaceImeTarget::Host(HostToolsTextInput::TmuxSearch),
         ] {
             assert_eq!(
                 ime_geometry_uses_secret_mask(target),
