@@ -8,12 +8,12 @@
 
 | 改动 | 对应测试位置 | 应验证的可观察行为 |
 | --- | --- | --- |
-| 节点路由、消费者租约与 SSH 传输 | [`oxideterm-ssh` 路由测试](../../../crates/oxideterm-ssh/src/router/tests.rs)、[注册表](../../../crates/oxideterm-ssh/src/connection_registry.rs)和[传输](../../../crates/oxideterm-ssh/src/transport.rs) | 关闭或取消指定消费者，验证涉及的共享连接、仍在使用的消费者或资源清理是否符合预期。 |
-| 终端视图、选区、布局与绘制 | [`oxideterm-gpui-terminal-view` 测试](../../../crates/oxideterm-gpui-terminal-view/src/tests)和[绘制测试](../../../crates/oxideterm-gpui-terminal-view/src/element/paint/tests.rs) | 执行用户可见的交互，检查选区内容、视口位置或绘制结果。 |
-| 终端会话集成与 Windows 按键事件传递 | [`oxideterm-gpui-terminal` SSH 工作任务测试](../../../crates/oxideterm-gpui-terminal/src/app/ssh_worker_tests.rs)和[终端输入测试](../../../crates/oxideterm-gpui-terminal/src/terminal_view/tests/input_tests.rs) | 检查会话的输出、派发或编码后的输入；消息传递用真实的 ConPTY 夹具验证。 |
-| 设置视图与工作区路由 | [设置实体所有权测试](../../../crates/oxideterm-gpui-settings-view/src/entity/ownership_tests.rs)和[工作区根视图测试](../../../crates/oxideterm-gpui-app/src/workspace/root/tests.rs) | 在功能自己的实体中检查功能状态。外壳层测试用于验证弹窗路由等真实集成，不要在外壳层再调用一次相同的功能辅助函数。 |
-| 远程桌面协议与基准帧恢复 | [协议数据模型](../../../crates/oxideterm-remote-desktop/src/model.rs)和[帧队列](../../../crates/oxideterm-remote-desktop/src/frame_queue.rs) | 验证协议编码值，或验证基准帧被接受、过期增量帧被拒绝且发出恢复请求。 |
-| 编辑器语法或媒体解码 | [编辑器夹具说明](../../../crates/oxideterm-editor-syntax/tests/fixtures/README.md)和[媒体夹具说明](../../../crates/oxideterm-background-media/tests/fixtures/README.md) | 使用现有夹具类型，覆盖发生改动的语言、格式或解码器路径。 |
+| 节点路由、消费者租约与 SSH 传输 | [`oxideterm-ssh` 路由测试](../../../crates/connection/oxideterm-ssh/src/router/tests.rs)、[注册表](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs)和[传输](../../../crates/connection/oxideterm-ssh/src/transport.rs) | 关闭或取消指定消费者，验证涉及的共享连接、仍在使用的消费者或资源清理是否符合预期。 |
+| 终端视图、选区、布局与绘制 | [`oxideterm-gpui-terminal-view` 测试](../../../crates/terminal/oxideterm-gpui-terminal-view/src/tests)和[绘制测试](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element/paint/tests.rs) | 执行用户可见的交互，检查选区内容、视口位置或绘制结果。 |
+| 终端会话集成与 Windows 按键事件传递 | [`oxideterm-gpui-terminal` SSH 工作任务测试](../../../crates/terminal/oxideterm-gpui-terminal/src/app/ssh_worker_tests.rs)和[终端输入测试](../../../crates/terminal/oxideterm-gpui-terminal/src/terminal_view/tests/input_tests.rs) | 检查会话的输出、派发或编码后的输入；消息传递用真实的 ConPTY 夹具验证。 |
+| 设置视图与工作区路由 | [设置实体所有权测试](../../../crates/settings/oxideterm-gpui-settings-view/src/entity.rs)和[工作区根视图测试](../../../crates/app/oxideterm-gpui-app/src/workspace/root/tests.rs) | 在功能自己的实体中检查功能状态。外壳层测试用于验证弹窗路由等真实集成，不要在外壳层再调用一次相同的功能辅助函数。 |
+| 远程桌面协议与基准帧恢复 | [协议数据模型](../../../crates/desktop/oxideterm-remote-desktop/src/model.rs)和[帧队列](../../../crates/desktop/oxideterm-remote-desktop/src/frame_queue.rs) | 验证协议编码值，或验证基准帧被接受、过期增量帧被拒绝且发出恢复请求。 |
+| 编辑器语法或媒体解码 | [编辑器夹具说明](../../../crates/editor/oxideterm-editor-syntax/tests/fixtures/README.md)和[媒体夹具说明](../../../crates/media/oxideterm-background-media/tests/fixtures/README.md) | 使用现有夹具类型，覆盖发生改动的语言、格式或解码器路径。 |
 
 GPUI 测试可以触发焦点切换、弹窗按键路由和选区操作，并验证视图状态。原生输入法、AppKit/Win32 事件、Wayland/X11 行为和 GPU 呈现需要在实际宿主上运行。如果功能 crate 已有 GPUI 测试上下文，就使用它；不要用假的操作系统提示代替应用自己管理的对话框。即使共享辅助函数已有原生单元测试，浏览器验证仍需要 Wasm 目标。测试独立的远程 Agent 时使用 [`agent/Cargo.toml`](../../../agent/Cargo.toml)，不要用桌面程序代替。
 

@@ -123,7 +123,7 @@ version = "=0.3.0"
 features = ["test-support"]
 
 [dependencies.oxideterm-image-decoder]
-path = "../../oxideterm-image-decoder"
+workspace = true
 
 [dependencies.fast_image_resize]
 version = "6.0"

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 
-DEFAULT_LOCALE_ROOT = Path("crates/oxideterm-i18n/locales")
+DEFAULT_LOCALE_ROOT = Path("crates/foundation/oxideterm-i18n/locales")
 DEFAULT_SOURCE_ROOTS = (Path("crates"),)
 PLACEHOLDER_RE = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
 RUST_KEY_PATTERNS = (

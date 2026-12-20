@@ -167,8 +167,8 @@ rustPlatform.buildRustPackage {
     install -d "$resource_root/icons"
     install -d "$resource_root/cli-bin/$target_triple"
 
-    cp -R crates/oxideterm-gpui-app/resources/agents/. "$resource_root/agents/"
-    cp -R crates/oxideterm-gpui-app/resources/icons/. "$resource_root/icons/"
+    cp -R crates/app/oxideterm-gpui-app/resources/agents/. "$resource_root/agents/"
+    cp -R crates/app/oxideterm-gpui-app/resources/icons/. "$resource_root/icons/"
 
     printf 'nix\n' > "$out/bin/PACKAGE_KIND"
     install -Dm644 LICENSE "$out/share/licenses/oxideterm/LICENSE"
@@ -176,13 +176,13 @@ rustPlatform.buildRustPackage {
     install -Dm644 THIRD_PARTY_NOTICES.md "$out/share/licenses/oxideterm/THIRD_PARTY_NOTICES.md"
     install -Dm644 README.md "$out/share/doc/oxideterm/README.md"
 
-    install -Dm644 crates/oxideterm-gpui-app/resources/icons/32x32.png \
+    install -Dm644 crates/app/oxideterm-gpui-app/resources/icons/32x32.png \
       "$out/share/icons/hicolor/32x32/apps/oxideterm.png"
-    install -Dm644 crates/oxideterm-gpui-app/resources/icons/64x64.png \
+    install -Dm644 crates/app/oxideterm-gpui-app/resources/icons/64x64.png \
       "$out/share/icons/hicolor/64x64/apps/oxideterm.png"
-    install -Dm644 crates/oxideterm-gpui-app/resources/icons/128x128.png \
+    install -Dm644 crates/app/oxideterm-gpui-app/resources/icons/128x128.png \
       "$out/share/icons/hicolor/128x128/apps/oxideterm.png"
-    install -Dm644 crates/oxideterm-gpui-app/resources/icons/128x128@2x.png \
+    install -Dm644 crates/app/oxideterm-gpui-app/resources/icons/128x128@2x.png \
       "$out/share/icons/hicolor/256x256/apps/oxideterm.png"
 
     wrapProgram "$out/bin/oxideterm" \

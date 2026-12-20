@@ -8,11 +8,11 @@ Desktop SSH terminals run stream processing on one dedicated parser thread per t
 
 | Boundary | Owner |
 | --- | --- |
-| Physical transport and terminal lease | [SSH connection registry and routing](runtime-ownership.md); the [SSH transport](../../crates/oxideterm-ssh/src/transport.rs) publishes ordered raw chunks. |
-| Startup, controls and cancellation | [`SshPtySession` worker](../../crates/oxideterm-terminal/src/session/ssh_worker.rs) owns the sequencing loop; [`SshPtyCore`](../../crates/oxideterm-terminal/src/session/ssh_pty.rs) retains startup, the consumer, the receiver and partially consumed output. |
-| Stream protocols and display | [`SshParser`](../../crates/oxideterm-terminal/src/session/ssh_parser.rs) drives decoding, modem/trzsz, the VT processor, private OSC filtering, graphics, triggers, prompts and tmux. |
-| Recording delivery | The [recording output path](../../crates/oxideterm-terminal/src/recording_output.rs) handles recording pressure separately from painting. |
-| Snapshot and presentation | [Worker snapshot access](../../crates/oxideterm-terminal/src/session/ssh_worker.rs) captures grid, graphics, mode and selection together; the [terminal frontend](../../crates/oxideterm-gpui-terminal/src/app.rs) owns interaction, prompts and painting decisions. |
+| Physical transport and terminal lease | [SSH connection registry and routing](runtime-ownership.md); the [SSH transport](../../crates/connection/oxideterm-ssh/src/transport.rs) publishes ordered raw chunks. |
+| Startup, controls and cancellation | [`SshPtySession` worker](../../crates/terminal/oxideterm-terminal/src/session/ssh_worker.rs) owns the sequencing loop; [`SshPtyCore`](../../crates/terminal/oxideterm-terminal/src/session/ssh_pty.rs) retains startup, the consumer, the receiver and partially consumed output. |
+| Stream protocols and display | [`SshParser`](../../crates/terminal/oxideterm-terminal/src/session/ssh_parser.rs) drives decoding, modem/trzsz, the VT processor, private OSC filtering, graphics, triggers, prompts and tmux. |
+| Recording delivery | The [recording output path](../../crates/terminal/oxideterm-terminal/src/recording_output.rs) handles recording pressure separately from painting. |
+| Snapshot and presentation | [Worker snapshot access](../../crates/terminal/oxideterm-terminal/src/session/ssh_worker.rs) captures grid, graphics, mode and selection together; the [terminal frontend](../../crates/terminal/oxideterm-gpui-terminal/src/app.rs) owns interaction, prompts and painting decisions. |
 
 Transport batching preserves raw bytes. Modem and trzsz see them before text transforms; only the text path buffers incomplete UTF-8. A transfer CRC ending in a UTF-8-looking suffix must reach the transfer consumer without waiting for another packet. Recording filters private OSC content and publishes output events only when requested by its consumer.
 
@@ -40,7 +40,7 @@ Application terminals borrow a retained runtime; standalone users share a proces
 
 ## Pick a regression that crosses the relevant boundary
 
-[Loopback SSH worker fixtures](../../crates/oxideterm-terminal/src/session/ssh_worker_tests.rs) cover parsing/replies without UI drains, packet-split grid and graphics state, backpressure and cancellation, transfer writer wakeups, final snapshot readiness, and a live forward surviving parser closure. Use the exact fixture that exercises the ownership or ordering at risk. For a graphics symptom, isolate the parser/placement behavior from visual paint geometry using the [Sixel guide](sixel-graphics-compatibility.md). See [verification](verification.md) for package-scoped checks.
+[Loopback SSH worker fixtures](../../crates/terminal/oxideterm-terminal/src/session/ssh_worker_tests.rs) cover parsing/replies without UI drains, packet-split grid and graphics state, backpressure and cancellation, transfer writer wakeups, final snapshot readiness, and a live forward surviving parser closure. Use the exact fixture that exercises the ownership or ordering at risk. For a graphics symptom, isolate the parser/placement behavior from visual paint geometry using the [Sixel guide](sixel-graphics-compatibility.md). See [verification](verification.md) for package-scoped checks.
 
 ## Performance comparison
 

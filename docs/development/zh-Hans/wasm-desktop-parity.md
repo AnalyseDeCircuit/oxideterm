@@ -8,9 +8,9 @@
 
 | 要排查的动作 | 从哪里开始 |
 | --- | --- |
-| 标签、菜单、分屏、重命名 | [共享标签栏](../../../crates/oxideterm-gpui-shell/src/tabs/strip.rs) → [Web 工作区分派](../../../crates/oxideterm-gpui-web/src/host.rs) → [当前标签菜单](../../../crates/oxideterm-gpui-web/src/host/tab_menu.rs)。当前重命名入口是标签菜单。 |
-| Demo 终端、WSS 或 BLE 的输入去向 | [Web 终端会话](../../../crates/oxideterm-gpui-web/src/terminal.rs)；WSS 的请求与事件以[网关消息枚举](../../../crates/oxideterm-gpui-web/src/transport.rs)为准。 |
-| SFTP、文件管理和 IDE 是否真的能读写 | [Web 文件入口](../../../crates/oxideterm-gpui-web/src/files.rs)与 [IDE 项目路由](../../../crates/oxideterm-gpui-web/src/files/projects.rs)。Demo 有模拟节点；支持目录选择的浏览器可在两种模式访问授权目录；WSS 没有远端文件读写服务。 |
+| 标签、菜单、分屏、重命名 | [共享标签栏](../../../crates/ui/oxideterm-gpui-shell/src/tabs/strip.rs) → [Web 工作区分派](../../../crates/app/oxideterm-gpui-web/src/host.rs) → [当前标签菜单](../../../crates/app/oxideterm-gpui-web/src/host/tab_menu.rs)。当前重命名入口是标签菜单。 |
+| Demo 终端、WSS 或 BLE 的输入去向 | [Web 终端会话](../../../crates/app/oxideterm-gpui-web/src/terminal.rs)；WSS 的请求与事件以[网关消息枚举](../../../crates/app/oxideterm-gpui-web/src/transport.rs)为准。 |
+| SFTP、文件管理和 IDE 是否真的能读写 | [Web 文件入口](../../../crates/app/oxideterm-gpui-web/src/files.rs)与 [IDE 项目路由](../../../crates/app/oxideterm-gpui-web/src/files/projects.rs)。Demo 有模拟节点；支持目录选择的浏览器可在两种模式访问授权目录；WSS 没有远端文件读写服务。 |
 | 桌面宿主才有的能力 | [远程桌面](remote-desktop.md)、[主机工具](host-tools.md)和 [AI / Public MCP](ai-agents.md)分别说明帧、主机命令、插件进程和授权服务的实际所有者。 |
 
 以下保留差异编号方便引用。☑ 已按该条的处理范围修复；☐ 待处理或仅完成一部分。Demo 的勾选不代表 WSS 提供同一服务。
@@ -19,13 +19,13 @@
 - **接服务**：界面可以共享，数据、授权或副作用需要网关、浏览器 API 或持久化适配。没有相应能力时不展示执行入口。
 - **演示**：只改变本页示例数据。允许在明确标记的 Demo 中展示；不能报成真实远端成功。
 - **原生隐藏**：只有桌面宿主才能兑现的原操作。仅隐藏该操作，不连带隐藏整页。详见末节。
-- 页级入口见[工作区标签枚举](../../../crates/oxideterm-workspace/src/lib.rs)、[桌面内容路由](../../../crates/oxideterm-gpui-app/src/workspace/tabs/detach.rs)、[Web 工作台](../../../crates/oxideterm-gpui-web/src/host.rs)。[附录](wasm-desktop-parity-inventory.md)按源码枚举列出标签、设置分区和快捷键入口，防止只审到默认首屏。
+- 页级入口见[工作区标签枚举](../../../crates/foundation/oxideterm-workspace/src/lib.rs)、[桌面内容路由](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/detach.rs)、[Web 工作台](../../../crates/app/oxideterm-gpui-web/src/host.rs)。[附录](wasm-desktop-parity-inventory.md)按源码枚举列出标签、设置分区和快捷键入口，防止只审到默认首屏。
 
 ## 1. 工作台、欢迎页与窗口外观
 
-对照：[桌面标题栏](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs)、[共享欢迎页](../../../crates/oxideterm-gpui-shell/src/welcome.rs)、[桌面入口](../../../crates/oxideterm-gpui-app/src/workspace/tabs/render.rs)、[桌面最近连接](../../../crates/oxideterm-gpui-app/src/workspace/tabs/helpers.rs)、[Web 入口](../../../crates/oxideterm-gpui-web/src/host/chrome.rs)、[Web 启动](../../../crates/oxideterm-gpui-web/src/boot.rs)。
+对照：[桌面标题栏](../../../crates/app/oxideterm-gpui-app/src/workspace/sidebar/titlebar.rs)、[共享欢迎页](../../../crates/ui/oxideterm-gpui-shell/src/welcome.rs)、[桌面入口](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/render.rs)、[桌面最近连接](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/helpers.rs)、[Web 入口](../../../crates/app/oxideterm-gpui-web/src/host/chrome.rs)、[Web 启动](../../../crates/app/oxideterm-gpui-web/src/boot.rs)。
 
-[共享标题栏](../../../crates/oxideterm-gpui-shell/src/titlebar.rs)依次排列命令面板、禅模式和主题按钮。默认密度下栏高 30 px，按钮 24 px，两侧各留 2 px。检查两侧控件宽度不同时[标签范围选择器](../../../crates/oxideterm-gpui-shell/src/tabs/scope.rs)是否居中；无标签且未筛选时应隐藏，筛选结果为空时仍能「显示全部」。桌面保留窗口控件、拖动区域和后台任务，Web 保留网关状态。
+[共享标题栏](../../../crates/ui/oxideterm-gpui-shell/src/titlebar.rs)依次排列命令面板、禅模式和主题按钮。默认密度下栏高 30 px，按钮 24 px，两侧各留 2 px。检查两侧控件宽度不同时[标签范围选择器](../../../crates/ui/oxideterm-gpui-shell/src/tabs/scope.rs)是否居中；无标签且未筛选时应隐藏，筛选结果为空时仍能「显示全部」。桌面保留窗口控件、拖动区域和后台任务，Web 保留网关状态。
 
 欢迎页以迁移前的桌面实现（`ef3241c6c`）为基准。对照时使用相同主题、语言和内容区逻辑宽度，分别检查有无背景图：
 
@@ -56,27 +56,27 @@
 
 ## 2. 标签、分屏、面板和键盘
 
-[活动栏](../../../crates/oxideterm-gpui-shell/src/activity.rs)统一排列两侧入口；[工具列与溢出菜单](../../../crates/oxideterm-gpui-host-tools/src/rail/view.rs)按可用高度分配空间。缩短窗口时检查「更多工具」能访问末尾项目。桌面还要为应用锁预留空间，并保留插件入口与后台终端弹层。
+[活动栏](../../../crates/ui/oxideterm-gpui-shell/src/activity.rs)统一排列两侧入口；[工具列与溢出菜单](../../../crates/connection/oxideterm-gpui-host-tools/src/rail/view.rs)按可用高度分配空间。缩短窗口时检查「更多工具」能访问末尾项目。桌面还要为应用锁预留空间，并保留插件入口与后台终端弹层。
 
-[活动会话面板](../../../crates/oxideterm-gpui-shell/src/sessions.rs)和[会话树](../../../crates/oxideterm-gpui-shell/src/sessions/tree.rs)共用桌面的行高、选中样式、树线和操作分组。默认字号下节点高 28 px，子行高 24 px，选中底色使用强调色和 `0x1a` 透明通道。检查筛选无结果时底栏总数不变，关闭一个终端后同节点的另一个终端仍可用。两端都使用虚拟列表和批量选择菜单。Web 用 Ctrl/Cmd 点选、Shift 连选；确认时只关闭选定组内的目标终端，不删除连接配置。拖动排序仍由桌面提供。
+[活动会话面板](../../../crates/ui/oxideterm-gpui-shell/src/sessions.rs)和[会话树](../../../crates/ui/oxideterm-gpui-shell/src/sessions/tree.rs)共用桌面的行高、选中样式、树线和操作分组。默认字号下节点高 28 px，子行高 24 px，选中底色使用强调色和 `0x1a` 透明通道。检查筛选无结果时底栏总数不变，关闭一个终端后同节点的另一个终端仍可用。两端都使用虚拟列表和批量选择菜单。Web 用 Ctrl/Cmd 点选、Shift 连选；确认时只关闭选定组内的目标终端，不删除连接配置。拖动排序仍由桌面提供。
 
-两端的[主机视图](../../../crates/oxideterm-gpui-shell/src/sessions/group.rs)按主机名（忽略大小写）和用户名（区分大小写）分组。同一用户有多条连接时，[成员行](../../../crates/oxideterm-gpui-shell/src/sessions/group/rows.rs)分别显示名称、端口和状态。连接操作始终使用原节点标识；本地终端、BLE 和没有 SSH 端点信息的会话独立显示。
+两端的[主机视图](../../../crates/ui/oxideterm-gpui-shell/src/sessions/group.rs)按主机名（忽略大小写）和用户名（区分大小写）分组。同一用户有多条连接时，[成员行](../../../crates/ui/oxideterm-gpui-shell/src/sessions/group/rows.rs)分别显示名称、端口和状态。连接操作始终使用原节点标识；本地终端、BLE 和没有 SSH 端点信息的会话独立显示。
 
-已保存连接侧栏和会话管理器标签分别挂载 [CatalogView](../../../crates/oxideterm-gpui-connections/src/session_manager/catalog_view.rs) 的 Rows 和 Main，共用搜索、排序、分组展开和选择状态。检查带搜索词在两种形式间往返、右键菜单与多选、同一连接最后一个终端关闭时在线标记消失。Web 的 SSH 连接目录仍只在 Demo 中开放。
+已保存连接侧栏和会话管理器标签分别挂载 [CatalogView](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/catalog_view.rs) 的 Rows 和 Main，共用搜索、排序、分组展开和选择状态。检查带搜索词在两种形式间往返、右键菜单与多选、同一连接最后一个终端关闭时在线标记消失。Web 的 SSH 连接目录仍只在 Demo 中开放。
 
-对照：[共享标签事件](../../../crates/oxideterm-gpui-shell/src/tabs/strip.rs)、[共享标签菜单](../../../crates/oxideterm-gpui-shell/src/tabs/menu.rs)、[共享窗格事件](../../../crates/oxideterm-gpui-shell/src/panes.rs)、[桌面导航](../../../crates/oxideterm-gpui-app/src/workspace/tabs/navigation.rs)、[Web 的 tab_request、pane_request、key](../../../crates/oxideterm-gpui-web/src/host.rs)、[两侧栏](../../../crates/oxideterm-gpui-web/src/host/sidebar.rs)。
+对照：[共享标签事件](../../../crates/ui/oxideterm-gpui-shell/src/tabs/strip.rs)、[共享标签菜单](../../../crates/ui/oxideterm-gpui-shell/src/tabs/menu.rs)、[共享窗格事件](../../../crates/ui/oxideterm-gpui-shell/src/panes.rs)、[桌面导航](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/navigation.rs)、[Web 的 tab_request、pane_request、key](../../../crates/app/oxideterm-gpui-web/src/host.rs)、[两侧栏](../../../crates/app/oxideterm-gpui-web/src/host/sidebar.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
-| ☑ T01 | 从标签右键菜单重命名，不用双击。 | 两端共用[重命名弹窗](../../../crates/oxideterm-gpui-shell/src/tabs/rename.rs)，保留各自的输入法处理。打开时选中原名，空白名称不可提交，Enter 提交、Esc 取消；改名不重建终端。 |
-| ☑ T02 | 桌面与网页使用[同一个标签右键菜单](../../../crates/oxideterm-gpui-shell/src/tabs/menu.rs)：共用菜单顺序、合并目标子菜单、方向键、Enter 和 Esc。宿主只提供可用动作与执行方式。 | 桌面交互测试和 Chrome 均通过右键重命名合并后的工作区；单个窗格保留原名。「拆成独立桌面窗口」仅桌面提供。 |
+| ☑ T01 | 从标签右键菜单重命名，不用双击。 | 两端共用[重命名弹窗](../../../crates/ui/oxideterm-gpui-shell/src/tabs/rename.rs)，保留各自的输入法处理。打开时选中原名，空白名称不可提交，Enter 提交、Esc 取消；改名不重建终端。 |
+| ☑ T02 | 桌面与网页使用[同一个标签右键菜单](../../../crates/ui/oxideterm-gpui-shell/src/tabs/menu.rs)：共用菜单顺序、合并目标子菜单、方向键、Enter 和 Esc。宿主只提供可用动作与执行方式。 | 桌面交互测试和 Chrome 均通过右键重命名合并后的工作区；单个窗格保留原名。「拆成独立桌面窗口」仅桌面提供。 |
 | ☑ T03 | 关闭按钮过去忽略 select_first；批量关闭也直接移除标签。 | 关闭按钮、快捷键和命令面板现在保留原目标，遵从 SSH 关闭确认设置，取消后恢复原焦点；知识库编辑器复用桌面的未保存内容保护。关窗格只释放该会话。 |
 | ☐ T04 | ☑ 未接受声明时，引导标签不可关闭，其他标签不能切换；引导不能拖入窗格。铃声、未读和关闭动画使用真实标签身份。 | 网关未提供节点重连进度，标签不画虚构的重连状态。 |
 | ☑ T05 | 原先只能在标签栏内重排。 | 拖过目标标签可切换到该页，拖入目标窗格边缘时预览分屏；松手按实际落点合并。拖出为系统窗口仍隐藏。 |
 | ☑ T06 | Web 水平分屏、拖分隔线和重置原本可用。 | 命令面板与快捷键现支持两个分屏方向；BLE 和无可用终端不提供该动作。 |
 | ☑ T07 | 原先只有终端窗格能移为同窗口标签。 | 页面和终端均可移出或单独关闭；页面沿用原有内容和目标节点，剩下单个窗格时恢复为普通标签。 |
 | ☐ T08 | ☑ 命令发送栏切换窗格不丢草稿；☑ 终端搜索框和结果属于各自窗格。 | 其余状态提示和工具栏见 E07–E10。 |
-| ☐ T09 | 桌面和 Web 从同一份[命令目录](../../../crates/oxideterm-gpui-shell/src/palette/catalog.rs)绑定各自可用的动作。Web 面板支持中文组合输入，支持隐私模式、重置分屏和在 Demo 中按原目录复制终端。 | 命令面板和工作台快捷键执行相同动作。各控件自行处理的快捷键见附录。 |
+| ☐ T09 | 桌面和 Web 从同一份[命令目录](../../../crates/ui/oxideterm-gpui-shell/src/palette/catalog.rs)绑定各自可用的动作。Web 面板支持中文组合输入，支持隐私模式、重置分屏和在 Demo 中按原目录复制终端。 | 命令面板和工作台快捷键执行相同动作。各控件自行处理的快捷键见附录。 |
 | ☐ T10 | ☑ 已保存的 SSH、独立 SFTP 和 BLE 按各自类型打开。Demo 快速连接先打开预填表单，支持 IPv6 和 SSH URI；结果标签只显示用户名、主机和端口，取消不创建终端。 | WSS 可按目标标识打开终端，没有传递 SSH 密码的协议。插件命令、动态发现目标尚未接入。 |
 | ☐ T11 | ☑ Demo 只报告模拟终端中已收到输出的数量，不把 BLE 设备算作模拟终端；WSS 不再按套接字状态报告远端健康。 | 网关协议还没有逐节点探测。桌面的菜单实际汇总运行中的终端生命周期，也不是一次网络探测。 |
 | ☑ T12 | 事件日志快捷键曾实际打开只能看通知的页面。 | 命令面板现在明确显示“通知”，不再给它挂事件日志快捷键。完整事件视图仍见 P06。 |
@@ -91,7 +91,7 @@
 
 ## 3. 网关、连接库、会话树与协议
 
-对照：[协议消息](../../../crates/oxideterm-gpui-web/src/transport.rs)、[Web 表单提交](../../../crates/oxideterm-gpui-web/src/connections.rs)、[可移植连接草稿](../../../crates/oxideterm-gpui-connections/src/views/portable_form/draft.rs)、[目录事件](../../../crates/oxideterm-gpui-connections/src/session_manager/portable_catalog.rs)、[桌面会话树](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/sessions.rs)、[Web Bluetooth](../../../crates/oxideterm-gpui-web/src/ble.rs)、[BLE 会话登记、断开与输入分派](../../../crates/oxideterm-gpui-web/src/terminal.rs)。
+对照：[协议消息](../../../crates/app/oxideterm-gpui-web/src/transport.rs)、[Web 表单提交](../../../crates/app/oxideterm-gpui-web/src/connections.rs)、[可移植连接草稿](../../../crates/connection/oxideterm-gpui-connections/src/views/portable_form/draft.rs)、[目录事件](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/portable_catalog.rs)、[桌面会话树](../../../crates/app/oxideterm-gpui-app/src/workspace/sidebar/sessions.rs)、[Web Bluetooth](../../../crates/app/oxideterm-gpui-web/src/ble.rs)、[BLE 会话登记、断开与输入分派](../../../crates/app/oxideterm-gpui-web/src/terminal.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -102,19 +102,19 @@
 | ☑ C05 | 连接表单只列出当前宿主能打开的协议。Demo 有模拟 SSH、独立 SFTP；浏览器提供 Web Bluetooth 时可选 BLE。WSS 不提供 SSH 配置表单。 | 协议切换、直接打开及提交使用同一能力判断。FTP、Telnet、RDP/VNC/SPICE 等没有对应的 Web 连接服务。 |
 | ☑ C06 | 浏览器连接表单不再显示测试连接、本机路径选择、协议插件或钥匙串密码读取按钮。 | 保留手动输入；浏览器不派发不可用的表单动作。桌面和受管宿主继续沿用自己的控件。 |
 | ☑ C07 | 在支持 Web Bluetooth 的安全页面上，点击扫描打开设备选择器。选中支持通知或写入的服务后才能新建配置，已保存的设备可不扫描就编辑配置。重新连接时须选回原设备。 | Chrome 用模拟 GATT 设备验证了从扫描到保存，以及刷新后保留服务、换行、回显与 MTU，未自动配对。取消、权限、服务读取失败和并发释放另有测试；未做实体设备联调。 |
-| ☐ C08 | ☑ Demo 目录可复制 SSH 配置、移动记录、重命名分组树；删除分组保留连接。☑ 欢迎页、目录和设置页都可打开[共享导入预览](../../../crates/oxideterm-gpui-settings-view/src/ssh_import.rs)，从所选 OpenSSH 文件导入主机，允许逐项或批量选择，不覆盖同名记录。 | 只读取单文件中的连接元数据，不读取密钥、展开 Include 或执行命令。多客户端格式与按模板批量添加待接入。无探测服务不显示测试连接。 |
+| ☐ C08 | ☑ Demo 目录可复制 SSH 配置、移动记录、重命名分组树；删除分组保留连接。☑ 欢迎页、目录和设置页都可打开[共享导入预览](../../../crates/settings/oxideterm-gpui-settings-view/src/ssh_import.rs)，从所选 OpenSSH 文件导入主机，允许逐项或批量选择，不覆盖同名记录。 | 只读取单文件中的连接元数据，不读取密钥、展开 Include 或执行命令。多客户端格式与按模板批量添加待接入。无探测服务不显示测试连接。 |
 | ☑ C09 | 基准版从会话树或连接目录打开 SFTP 时丢失目标节点。 | 第二批已改：这些入口传入所点节点的 ID，不跟随当前终端焦点。 |
 | ☐ C10 | Web 设置保留「发现源」页面和搜索入口。缺少发现服务时相关操作禁用并说明原因。 | 列举、刷新和编辑发现源仍需宿主提供服务。网页不启动桌面的 Process 插件。 |
 | ☐ C11 | Web 终端结束时发送 Unsubscribe；关闭消费会话不同于断开共享节点。 | 「关闭终端」现在按目标节点确认并仅关闭该节点的会话，包括混合窗格。真实节点断开、重连、跳板父连接和独立 SFTP 的生命周期仍需网关支持。 |
-| ☐ C12 | ☑ 保存的 SSH、独立 SFTP、BLE 配置和空分组在刷新后保留。Demo 和网关模式的目录分开；保存 BLE 设备标识不会恢复蓝牙授权或自动连接。目录不存密码、私钥或终端内容。 | Chrome 实测刷新后双端 SFTP 仍按各自的用户、端口和初始路径打开；删除的示例连接不会重新出现。两页可分别修改不同连接；同一连接发生冲突时提示并保留先保存的版本。桌面还会[恢复断开的节点树](../../../crates/oxideterm-gpui-app/src/workspace/root/helpers.rs)，清除旧运行时标识；Web 尚无这份记录。 |
+| ☐ C12 | ☑ 保存的 SSH、独立 SFTP、BLE 配置和空分组在刷新后保留。Demo 和网关模式的目录分开；保存 BLE 设备标识不会恢复蓝牙授权或自动连接。目录不存密码、私钥或终端内容。 | Chrome 实测刷新后双端 SFTP 仍按各自的用户、端口和初始路径打开；删除的示例连接不会重新出现。两页可分别修改不同连接；同一连接发生冲突时提示并保留先保存的版本。桌面还会[恢复断开的节点树](../../../crates/app/oxideterm-gpui-app/src/workspace/root/helpers.rs)，清除旧运行时标识；Web 尚无这份记录。 |
 | ☑ C13 | 基准版按当前有无 GATT 链路决定输入目标，BLE 配对中或设备断开后可能把按键发到已连接的 WSS。 | 第一批已改：输入按会话的传输类型分派。没有设备链路时不发送；网关输出也不会写入 BLE 窗格。 |
 | ☑ C14 | 基准版从 BLE 窗格分屏会进入通用 Open 路径；网关模式保存 BLE 配置又会打开被常规入口禁用的会话管理器。 | 第一批已改：BLE 不提供分屏；网关模式单独保存设备后留在当前页，Demo 保留返回目录。 |
 
 ## 4. 终端、命令发送、任务反馈
 
-桌面和 Web 从同一个[终端视图](../../../crates/oxideterm-gpui-terminal-view/src/surface.rs)设置内容边距、焦点和键鼠事件，并共用[搜索栏](../../../crates/oxideterm-gpui-terminal-view/src/search_bar.rs)。搜索栏负责显示结果、切换匹配模式和识别导航键。宿主负责查找历史、恢复对应窗格的焦点，以及处理文件拖放、剪贴板和输入法。
+桌面和 Web 从同一个[终端视图](../../../crates/terminal/oxideterm-gpui-terminal-view/src/surface.rs)设置内容边距、焦点和键鼠事件，并共用[搜索栏](../../../crates/terminal/oxideterm-gpui-terminal-view/src/search_bar.rs)。搜索栏负责显示结果、切换匹配模式和识别导航键。宿主负责查找历史、恢复对应窗格的焦点，以及处理文件拖放、剪贴板和输入法。
 
-对照：[Web 终端](../../../crates/oxideterm-gpui-web/src/terminal.rs)、[Demo shell](../../../crates/oxideterm-gpui-web/src/demo.rs)、[Web 工具动作](../../../crates/oxideterm-gpui-web/src/tools.rs)、[桌面终端窗格](../../../crates/oxideterm-gpui-terminal/src/app.rs)、[共享命令发送器](../../../crates/oxideterm-gpui-command-sender/src/lib.rs)。
+对照：[Web 终端](../../../crates/app/oxideterm-gpui-web/src/terminal.rs)、[Demo shell](../../../crates/app/oxideterm-gpui-web/src/demo.rs)、[Web 工具动作](../../../crates/app/oxideterm-gpui-web/src/tools.rs)、[桌面终端窗格](../../../crates/terminal/oxideterm-gpui-terminal/src/app.rs)、[共享命令发送器](../../../crates/terminal/oxideterm-gpui-command-sender/src/lib.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -132,7 +132,7 @@
 
 ## 5. 文件管理、SFTP、IDE
 
-对照：[页面构造](../../../crates/oxideterm-gpui-web/src/files.rs)、[示例文件桥](../../../crates/oxideterm-gpui-web/src/files/memory.rs)、[授权本机目录](../../../crates/oxideterm-gpui-web/src/files/device.rs)、[SFTP 宿主](../../../crates/oxideterm-gpui-web/src/files/sftp.rs)、[IDE 文件桥](../../../crates/oxideterm-gpui-web/src/files/ide.rs)、[桌面 SFTP](../../../crates/oxideterm-gpui-app/src/workspace/sftp)、[桌面 IDE](../../../crates/oxideterm-gpui-app/src/workspace/ide.rs)。
+对照：[页面构造](../../../crates/app/oxideterm-gpui-web/src/files.rs)、[示例文件桥](../../../crates/app/oxideterm-gpui-web/src/files/memory.rs)、[授权本机目录](../../../crates/app/oxideterm-gpui-web/src/files/device.rs)、[SFTP 宿主](../../../crates/app/oxideterm-gpui-web/src/files/sftp.rs)、[IDE 文件桥](../../../crates/app/oxideterm-gpui-web/src/files/ide.rs)、[桌面 SFTP](../../../crates/app/oxideterm-gpui-app/src/workspace/sftp)、[桌面 IDE](../../../crates/app/oxideterm-gpui-app/src/workspace/ide.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -152,15 +152,15 @@
 | ☑ F14 | 基准版项目搜索忽略文件过滤器、拒绝正则请求；点击结果也会跳到文档第一次匹配。 | 两端的项目搜索框都提交字面量，文档查找另有正则开关。内存文件桥现支持正则、大小写、包含和排除规则，跳过隐藏／二进制文件；打开结果按实际行与 UTF-8 字节列选中对应匹配。 |
 | ☑ F15 | 基准版按标签种类复用 SFTP 页面。 | 第二批已改：同目标再次打开会选中原标签，不同目标各自保留路径、选择和传输记录。IDE 的项目路由另见 F12。 |
 
-有项目内容的 IDE 复用[按文件名快速打开](../../../crates/oxideterm-gpui-ide/src/surface/quick_open.rs)（默认 Ctrl/Cmd+P）；Demo 节点目录和浏览器授权本机目录分别走自己的文件接口。桌面远端项目的[单文件上传和下载](../../../crates/oxideterm-gpui-ide/src/surface/transfer.rs)使用原生选择器和当前远端后端，不等于浏览器已拥有这条传输路径。
+有项目内容的 IDE 复用[按文件名快速打开](../../../crates/editor/oxideterm-gpui-ide/src/surface/quick_open.rs)（默认 Ctrl/Cmd+P）；Demo 节点目录和浏览器授权本机目录分别走自己的文件接口。桌面远端项目的[单文件上传和下载](../../../crates/editor/oxideterm-gpui-ide/src/surface/transfer.rs)使用原生选择器和当前远端后端，不等于浏览器已拥有这条传输路径。
 
 ## 6. 运行时、转发、主机工具、图形桌面
 
-对照：[Web 运行时](../../../crates/oxideterm-gpui-web/src/pages/topology.rs)、[Web 转发](../../../crates/oxideterm-gpui-web/src/tools.rs)、[监控数据源](../../../crates/oxideterm-gpui-web/src/tools/monitor.rs)、[桌面节点拓扑](../../../crates/oxideterm-gpui-app/src/workspace/connection_monitor/canvas_bridge.rs)、[远程桌面交互](../../../crates/oxideterm-gpui-remote-desktop/src/session)。
+对照：[Web 运行时](../../../crates/app/oxideterm-gpui-web/src/pages/topology.rs)、[Web 转发](../../../crates/app/oxideterm-gpui-web/src/tools.rs)、[监控数据源](../../../crates/app/oxideterm-gpui-web/src/tools/monitor.rs)、[桌面节点拓扑](../../../crates/app/oxideterm-gpui-app/src/workspace/connection_monitor/canvas_bridge.rs)、[远程桌面交互](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
-| ☑ R01 | 仪表盘和独立的连接矩阵标签都使用[桌面连接画布](../../../crates/oxideterm-gpui-host-tools/src/canvas/view.rs)。两者共用缩放、平移和筛选状态。 | Demo 双击或右击节点打开操作菜单。独立文件端点返回所属文件页，不显示部署公钥或断开 SSH。 |
+| ☑ R01 | 仪表盘和独立的连接矩阵标签都使用[桌面连接画布](../../../crates/connection/oxideterm-gpui-host-tools/src/canvas/view.rs)。两者共用缩放、平移和筛选状态。 | Demo 双击或右击节点打开操作菜单。独立文件端点返回所属文件页，不显示部署公钥或断开 SSH。 |
 | ☐ R02 | ☑ Demo 按工作台中的实际使用者汇总。两个终端可以共用一个节点；关闭终端不会抹去 SFTP 或 IDE 仍在使用的节点。蓝牙会话与 SSH 分开显示。 | Demo 不报告连接池空闲数或正在运行的转发数。网关仍需提供连接池、跳板关系和订阅快照。 |
 | ☐ R03 | ConnectionPool 无独立 Web 宿主页。 | 池的空闲、占用、断开是网关状态，不用标签是否存在代替。 |
 | ☐ R04 | ☑ Demo 转发规则按节点保存于当前工作台；同一节点复用标签，不同节点各自编辑。创建、编辑地址和端口和删除只改草稿，表单明确说明不打开端口。已移除假运行状态、快捷启动、健康检查与端口扫描。 | 实际监听、启停或探测仍需网关确认。 |
@@ -172,9 +172,9 @@
 
 ## 7. 插件、云同步、通知与引导
 
-[插件管理器](../../../crates/oxideterm-gpui-settings-view/src/plugin_manager.rs)和[云同步](../../../crates/oxideterm-gpui-settings-view/src/cloud_sync.rs)共用桌面页面。浏览器只提供[目录浏览](../../../crates/oxideterm-gpui-web/src/pages/catalog.rs)和 [Demo 配置预览](../../../crates/oxideterm-gpui-web/src/pages/cloud.rs)；安装、凭据和实际同步仍由桌面端处理。
+[插件管理器](../../../crates/settings/oxideterm-gpui-settings-view/src/plugin_manager.rs)和[云同步](../../../crates/settings/oxideterm-gpui-settings-view/src/cloud_sync.rs)共用桌面页面。浏览器只提供[目录浏览](../../../crates/app/oxideterm-gpui-web/src/pages/catalog.rs)和 [Demo 配置预览](../../../crates/app/oxideterm-gpui-web/src/pages/cloud.rs)；安装、凭据和实际同步仍由桌面端处理。
 
-对照：[Web 页面及 PagesState](../../../crates/oxideterm-gpui-web/src/pages.rs)、[桌面插件管理](../../../crates/oxideterm-gpui-app/src/workspace/plugin_manager.rs)、[桌面云同步](../../../crates/oxideterm-gpui-app/src/workspace/cloud_sync/surface.rs)、[通知中心](../../../crates/oxideterm-gpui-app/src/workspace/notification_center.rs)、[Web 引导](../../../crates/oxideterm-gpui-web/src/tools.rs)。
+对照：[Web 页面及 PagesState](../../../crates/app/oxideterm-gpui-web/src/pages.rs)、[桌面插件管理](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_manager.rs)、[桌面云同步](../../../crates/app/oxideterm-gpui-app/src/workspace/cloud_sync/surface.rs)、[通知中心](../../../crates/app/oxideterm-gpui-app/src/workspace/notification_center.rs)、[Web 引导](../../../crates/app/oxideterm-gpui-web/src/tools.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -190,9 +190,9 @@
 
 ## 8. AI 与知识库
 
-新问题和历史消息编辑共用[输入视图](../../../crates/oxideterm-gpui-ai/src/sidebar/editor.rs)。输入框、选区、组合文字和光标按同一套换行规则绘制。Web 的[输入适配](../../../crates/oxideterm-gpui-web/src/ai/composer.rs)保留编辑器的撤销记录和浏览器输入法事件，只有确认后的文字才写入草稿。发送快捷键读取当前绑定。
+新问题和历史消息编辑共用[输入视图](../../../crates/ai/oxideterm-gpui-ai/src/sidebar/editor.rs)。输入框、选区、组合文字和光标按同一套换行规则绘制。Web 的[输入适配](../../../crates/app/oxideterm-gpui-web/src/ai/composer.rs)保留编辑器的撤销记录和浏览器输入法事件，只有确认后的文字才写入草稿。发送快捷键读取当前绑定。
 
-对照：[Web AI 视图与请求](../../../crates/oxideterm-gpui-web/src/ai.rs)、[Web 历史](../../../crates/oxideterm-gpui-web/src/ai/history.rs)、[Web 可选服务](../../../crates/oxideterm-gpui-web/src/ai/services.rs)、[Web 知识库](../../../crates/oxideterm-gpui-web/src/knowledge.rs)、[桌面 AI 工作区](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/ai)、[桌面知识库宿主](../../../crates/oxideterm-gpui-app/src/workspace/knowledge.rs)。
+对照：[Web AI 视图与请求](../../../crates/app/oxideterm-gpui-web/src/ai.rs)、[Web 历史](../../../crates/app/oxideterm-gpui-web/src/ai/history.rs)、[Web 可选服务](../../../crates/app/oxideterm-gpui-web/src/ai/services.rs)、[Web 知识库](../../../crates/app/oxideterm-gpui-web/src/knowledge.rs)、[桌面 AI 工作区](../../../crates/app/oxideterm-gpui-app/src/workspace/sidebar/ai)、[桌面知识库宿主](../../../crates/app/oxideterm-gpui-app/src/workspace/knowledge.rs)。
 
 | 编号 | 差异 | 处理 |
 |---|---|---|
@@ -209,7 +209,7 @@
 
 ## 9. 设置：能看到的卡片，和真正生效的设置
 
-对照：[桌面设置](../../../crates/oxideterm-gpui-app/src/workspace/settings)、[共用导航](../../../crates/oxideterm-settings-model/src/navigation.rs)、[Web 分区筛选](../../../crates/oxideterm-gpui-settings-view/src/surface/portable.rs)、[卡片及操作](../../../crates/oxideterm-gpui-settings-view/src/surface/portable/pages.rs)、[宿主回调](../../../crates/oxideterm-gpui-settings-view/src/surface/portable/host.rs)。[附录](wasm-desktop-parity-inventory.md)分别列出每个分区，不把“能导航到”当作“已生效”。
+对照：[桌面设置](../../../crates/app/oxideterm-gpui-app/src/workspace/settings)、[共用导航](../../../crates/settings/oxideterm-settings-model/src/navigation.rs)、[Web 分区筛选](../../../crates/settings/oxideterm-gpui-settings-view/src/surface/portable.rs)、[卡片及操作](../../../crates/settings/oxideterm-gpui-settings-view/src/surface/portable/pages.rs)、[宿主回调](../../../crates/settings/oxideterm-gpui-settings-view/src/surface/portable/host.rs)。[附录](wasm-desktop-parity-inventory.md)分别列出每个分区，不把“能导航到”当作“已生效”。
 
 | 编号 | 用户可见的差异 | 处理 |
 |---|---|---|

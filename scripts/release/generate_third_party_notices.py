@@ -171,7 +171,7 @@ def crate_table(crates: list[CrateNotice]) -> str:
 def bundled_asset_notices(cwd: Path) -> list[BundledAssetNotice]:
     # The native app embeds decompressed terminal font subsets. Keep asset
     # notices here so binary distributions do not omit their attribution.
-    fonts_dir = cwd / "crates" / "oxideterm-gpui-app" / "resources" / "fonts"
+    fonts_dir = cwd / "crates" / "app" / "oxideterm-gpui-app" / "resources" / "fonts"
     candidates = [
         (
             "JetBrains Mono Subset",

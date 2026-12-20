@@ -1,0 +1,31 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-terminal-tools"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+
+[dependencies]
+gpui.workspace = true
+oxideterm-ai.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-environment.workspace = true
+oxideterm-gpui-command-sender.workspace = true
+oxideterm-gpui-terminal.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-terminal.workspace = true
+oxideterm-terminal-recording.workspace = true
+oxideterm-terminal-tools.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+tokio.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3.23"

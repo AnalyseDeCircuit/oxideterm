@@ -1,0 +1,159 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-app"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[features]
+default = ["plugin-wasm-runtime"]
+plugin-wasm-runtime = ["oxideterm-gpui-plugins/plugin-wasm-runtime","oxideterm-plugin-host-api/wasm-runtime"]
+
+[[bin]]
+name = "oxideterm-native"
+path = "src/main.rs"
+
+[dependencies]
+oxideterm-background-media.workspace = true
+oxideterm-gpui-background.workspace = true
+oxideterm-ftp.workspace = true
+futures-util.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+chrono.workspace = true
+fs2.workspace = true
+gpui.workspace = true
+image.workspace = true
+oxideterm-ai.workspace = true
+oxideterm-gpui-ai.workspace = true
+oxideterm-ai-tasks.workspace = true
+oxideterm-atomic-file.workspace = true
+oxideterm-ble.workspace = true
+oxideterm-app-lock.workspace = true
+oxideterm-cloud-sync = { workspace = true, default-features = true }
+oxideterm-connection-monitor.workspace = true
+oxideterm-connections.workspace = true
+oxideterm-discovery.workspace = true
+oxideterm-desktop-presence.workspace = true
+oxideterm-docker.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-forwarding = { workspace = true, default-features = true }
+oxideterm-gpui-cloud-sync.workspace = true
+oxideterm-gpui-audit.workspace = true
+oxideterm-gpui-connections.workspace = true
+oxideterm-gpui-forwards.workspace = true
+oxideterm-gpui-editor.workspace = true
+oxideterm-gpui-host-tools.workspace = true
+oxideterm-gpui-ide.workspace = true
+oxideterm-gpui-markdown.workspace = true
+oxideterm-gpui-file-manager.workspace = true
+oxideterm-gpui-sftp.workspace = true
+oxideterm-gpui-onboarding.workspace = true
+oxideterm-gpui-quick-commands.workspace = true
+oxideterm-gpui-command-sender.workspace = true
+oxideterm-gpui-platform.workspace = true
+oxideterm-gpui-remote-desktop.workspace = true
+oxideterm-gpui-settings-view.workspace = true
+oxideterm-gpui-terminal.workspace = true
+oxideterm-gpui-terminal-tools.workspace = true
+oxideterm-terminal-tools.workspace = true
+oxideterm-gpui-palette.workspace = true
+oxideterm-gpui-plugins.workspace = true
+oxideterm-gpui-shell.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-editor-syntax.workspace = true
+oxideterm-environment.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-ide-core.workspace = true
+oxideterm-ide-fs.workspace = true
+oxideterm-local-files.workspace = true
+oxideterm-mosh.workspace = true
+oxideterm-et = { workspace = true, default-features = true }
+oxideterm-audit.workspace = true
+oxideterm-notification-center.workspace = true
+oxideterm-network-proxy.workspace = true
+oxideterm-plugin-host-api.workspace = true
+oxideterm-plugin-protocol.workspace = true
+oxideterm-plugin-registry.workspace = true
+oxideterm-portable-runtime.workspace = true
+oxideterm-preview.workspace = true
+oxideterm-public-mcp.workspace = true
+oxideterm-public-mcp-host.workspace = true
+oxideterm-gpui-public-mcp.workspace = true
+oxideterm-quick-commands.workspace = true
+oxideterm-remote-desktop.workspace = true
+oxideterm-render-policy.workspace = true
+oxideterm-secret-store.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-settings-model.workspace = true
+oxideterm-skills.workspace = true
+oxideterm-session-adapter.workspace = true
+oxideterm-sftp.workspace = true
+oxideterm-sftp-console.workspace = true
+oxideterm-ssh-launch.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-terminal.workspace = true
+oxideterm-terminal-triggers.workspace = true
+oxideterm-terminal-recording.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-topology.workspace = true
+oxideterm-update.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+oxideterm-wsl-graphics.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tempfile = "3.23"
+tracing.workspace = true
+tracing-appender.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+url.workspace = true
+whoami.workspace = true
+zeroize.workspace = true
+zstd = "0.13"
+
+[build-dependencies]
+embed-resource.workspace = true
+zstd = "0.13"
+
+[dev-dependencies]
+rand10.workspace = true
+russh.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+ttf-parser = "0.25"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+raw-window-handle.workspace = true
+windows = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.4"
+objc2-app-kit = { workspace = true }
+objc2-foundation = { workspace = true }
+raw-window-handle.workspace = true
+
+[package.metadata.bundle]
+identifier = "com.analysecircuit.OxideTerm"
+name = "OxideTerm"
+icon = [
+    "resources/icons/32x32.png",
+    "resources/icons/64x64.png",
+    "resources/icons/128x128.png",
+    "resources/icons/128x128@2x.png",
+    "resources/icons/icon.icns",
+    "resources/icons/icon.ico",
+]
+osx_minimum_system_version = "13.0"
+osx_info_plist_exts = ["resources/info/*"]
+osx_entitlements = "resources/OxideTerm.entitlements"
+resources = ["resources/agents", "resources/cli-bin", "resources/icons"]

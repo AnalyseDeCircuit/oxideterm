@@ -1,0 +1,19 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-shell"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+gpui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+oxideterm-notification-center.workspace = true
+oxideterm-editor-core.workspace = true
+web-time.workspace = true
+oxideterm-workspace.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-i18n.workspace = true

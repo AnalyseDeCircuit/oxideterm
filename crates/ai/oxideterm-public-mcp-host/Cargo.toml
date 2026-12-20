@@ -1,0 +1,50 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-public-mcp-host"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+chrono.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tempfile = "3.23"
+zeroize.workspace = true
+oxideterm-atomic-file.workspace = true
+oxideterm-audit.workspace = true
+oxideterm-cloud-sync = { workspace = true, default-features = true }
+oxideterm-connection-monitor.workspace = true
+oxideterm-connections.workspace = true
+oxideterm-discovery.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-forwarding = { workspace = true, default-features = true }
+oxideterm-ide-core.workspace = true
+oxideterm-ide-fs.workspace = true
+oxideterm-plugin-registry.workspace = true
+oxideterm-public-mcp.workspace = true
+oxideterm-quick-commands.workspace = true
+oxideterm-sftp.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+oxideterm-remote-desktop.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-terminal-recording.workspace = true
+oxideterm-session-adapter.workspace = true
+oxideterm-terminal.workspace = true
+image.workspace = true
+
+[dev-dependencies]
+oxideterm-x11-forwarding.workspace = true
+rand10.workspace = true
+russh.workspace = true
+russh-sftp.workspace = true

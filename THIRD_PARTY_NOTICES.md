@@ -1265,9 +1265,9 @@ This section is a review prompt for binary distribution; it does not replace leg
 
 | Asset | Files | License | License File |
 |---|---:|---|---|
-| JetBrains Mono Subset | 4 | SIL Open Font License 1.1 | crates/oxideterm-gpui-app/resources/fonts/JetBrainsMono/OFL.txt |
-| Meslo Nerd Font Subset | 4 | Apache License 2.0 | crates/oxideterm-gpui-app/resources/fonts/Meslo/LICENSE.txt |
-| Maple Mono NF CN Subset | 4 | SIL Open Font License 1.1 | crates/oxideterm-gpui-app/resources/fonts/MapleMono/LICENSE.txt |
+| JetBrains Mono Subset | 4 | SIL Open Font License 1.1 | crates/app/oxideterm-gpui-app/resources/fonts/JetBrainsMono/OFL.txt |
+| Meslo Nerd Font Subset | 4 | Apache License 2.0 | crates/app/oxideterm-gpui-app/resources/fonts/Meslo/LICENSE.txt |
+| Maple Mono NF CN Subset | 4 | SIL Open Font License 1.1 | crates/app/oxideterm-gpui-app/resources/fonts/MapleMono/LICENSE.txt |
 
 ## Distribution Icon Assets
 
@@ -1297,7 +1297,7 @@ identify an Ubuntu system; OxideTerm is not affiliated with Canonical.
 - Brand and trademark policy: https://canonical.com/legal/intellectual-property-policy
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/b86d5c9a0bdd4f3f5c30898a63654dd32f39fd76/DISCLAIMER.md
 - Change: added root fill `#E95420`, the Ubuntu color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/ubuntu.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/ubuntu.svg`.
 - SHA-256: `05908333dce000b0775603cdc3d14b4a7d315d3625c9fa0b374804d6753643c3`.
 
 Simple Icons' CC0 project license is not asserted as a license to Ubuntu's mark.
@@ -1313,7 +1313,7 @@ identify an Arch Linux system; OxideTerm is not affiliated with the project.
 - Trademark policy and logo guidelines: https://terms.archlinux.org/docs/trademark-policy/
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/b86d5c9a0bdd4f3f5c30898a63654dd32f39fd76/DISCLAIMER.md
 - Change: added root fill `#1793D1`, the Arch Linux color in Simple Icons' icon metadata. The source SVG's trademark symbol remains in the path.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/archlinux.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/archlinux.svg`.
 - SHA-256: `1d45fa365b8308aa408565a649e6646232d43e4ccbc02b106021b8b2dcd65a4d`.
 
 Simple Icons' CC0 project license is not asserted as a license to Arch Linux's mark.
@@ -1329,7 +1329,7 @@ Copyright (c) 1999 Software in the Public Interest, Inc.
 - License selected from the offered alternatives: **CC BY-SA 3.0 Unported**.
 - License: https://creativecommons.org/licenses/by-sa/3.0/
 - Complete license supplied as `CC-BY-SA-3.0.txt`.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/debian.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/debian.svg`.
 - SHA-256: `89a3ca1a1bc91610edcc637457e7275a159309f4621829b2a0170e28970cac20`.
 
 This is the Open Use Logo, not Debian's separate Restricted Use Logo.
@@ -1345,7 +1345,7 @@ This is the Open Use Logo, not Debian's separate Restricted Use Logo.
 - Usage guidance: https://www.gentoo.org/inside-gentoo/foundation/name-logo-guidelines.html
 - License: **CC BY-SA 2.5 Generic**, https://creativecommons.org/licenses/by-sa/2.5/
 - Complete license supplied as `CC-BY-SA-2.5.txt`.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/gentoo.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/gentoo.svg`.
 - SHA-256: `a6ee658fe701dc7efa42fc88644b02a9d188db49aded0784c4db1940583362f8`.
 
 The name/logo usage guidelines allow service and supported-platform identification
@@ -1364,7 +1364,7 @@ revisions and is maintained by the NixOS Marketing Team.
 - Usage guidance: https://nixos.org/branding/
 - License: **CC BY 4.0 International**, https://creativecommons.org/licenses/by/4.0/
 - Complete license supplied as `CC-BY-4.0.txt`.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/nixos.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/nixos.svg`.
 - SHA-256: `e37b5a1c11e81496e9d46af04908951ada6babaa416d670aaae4934cce912eb2`.
 
 The branding repository explicitly confirms CC BY 4.0 for historical logo versions.
@@ -1382,7 +1382,7 @@ OxideTerm.
 - Usage guidance: https://github.com/rocky-linux/brand-kit#trademark-usage-policy
 - License: **CC BY-SA 4.0 International**, https://creativecommons.org/licenses/by-sa/4.0/
 - Complete license supplied as `CC-BY-SA-4.0.txt`.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/rocky.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/rocky.svg`.
 - SHA-256: `ae166824dca5ec506404d89b79683f2285572fe7ae735856f56e887748dbcbca`.
 
 ## Linux Mint
@@ -1399,7 +1399,7 @@ OxideTerm.
   or MIT license.
 - OxideTerm displays the unchanged badge solely as an operating-system identifier.
   OxideTerm is not affiliated with or endorsed by Linux Mint.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/linuxmint.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/linuxmint.svg`.
 - SHA-256: `dee702dc5e28aafa4e6c033a6f7381b178036c460c7cfe9dc32c7fde0ccf0387`.
 
 ## AlmaLinux
@@ -1414,7 +1414,7 @@ OxideTerm is not affiliated with or endorsed by the AlmaLinux OS Foundation.
 - Trademark policy: https://almalinux.org/p/the-almalinux-os-trademark-usage-policy/
 - License: **CC BY-SA 4.0 International**, https://creativecommons.org/licenses/by-sa/4.0/
 - Complete license supplied as `CC-BY-SA-4.0.txt`.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/almalinux.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/almalinux.svg`.
 - SHA-256: `106896500ec6d31b86d54d8c3ca20aeda1deab794aa1dac6a1cbc4cf635a07f9`.
 
 ## openSUSE
@@ -1429,7 +1429,7 @@ not affiliated with or endorsed by SUSE or the openSUSE project.
 - Artwork guidelines: https://en.opensuse.org/Portal:Artwork
 - License: **CC BY-SA 3.0 Unported**, https://creativecommons.org/licenses/by-sa/3.0/
 - Complete license supplied as `CC-BY-SA-3.0.txt`.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/opensuse.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/opensuse.svg`.
 - SHA-256: `7754061f5183be382cec88d7f017607c4211f86e1da7a248a98c97e8d3822621`.
 
 ## Alpine Linux
@@ -1442,7 +1442,7 @@ identify a matching Alpine Linux system; OxideTerm is not affiliated with or end
 - Original icon source listed by Simple Icons: https://alpinelinux.org
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#0D597F`, the Alpine Linux color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/alpine.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/alpine.svg`.
 - SHA-256: `bad184f006a759abe6c02f71caa0f7b157b22c48a9469ec6e931c087beb74dac`.
 
 Simple Icons' CC0 project license is not asserted as a license to Alpine Linux's mark.
@@ -1458,7 +1458,7 @@ identify a matching Fedora system; OxideTerm is not affiliated with or endorsed 
 - Brand and trademark policy: https://fedoraproject.org/wiki/Legal:Trademark_guidelines
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#51A2DA`, the Fedora color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/fedora.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/fedora.svg`.
 - SHA-256: `dafd9d19355dc0c89e8a14aac3740b224e2eb0e2fb42db050ba3832acaa7b106`.
 
 Simple Icons' CC0 project license is not asserted as a license to Fedora's mark.
@@ -1473,7 +1473,7 @@ identify a matching CentOS system; OxideTerm is not affiliated with or endorsed 
 - Original icon source listed by Simple Icons: https://wiki.centos.org/ArtWork/Brand/Logo
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#262577`, the CentOS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/centos.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/centos.svg`.
 - SHA-256: `a0e28a0ca3a08fdd08dc42e09c8b0b5860b2afdf8f413aff708bc3195bab0368`.
 
 Simple Icons' CC0 project license is not asserted as a license to CentOS's mark.
@@ -1489,7 +1489,7 @@ identify a matching Kali Linux system; OxideTerm is not affiliated with or endor
 - Brand and trademark policy: https://www.kali.org/docs/policy/trademark/
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#557C94`, the Kali Linux color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/kali.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/kali.svg`.
 - SHA-256: `25236df8876da5d15b72283b0dcf6c752980fe9271bb7eb303d0fae9be5c8b2e`.
 
 Simple Icons' CC0 project license is not asserted as a license to Kali Linux's mark.
@@ -1504,7 +1504,7 @@ identify a matching Manjaro system; OxideTerm is not affiliated with or endorsed
 - Original icon source listed by Simple Icons: https://manjaro.org
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#35BFA4`, the Manjaro color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/manjaro.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/manjaro.svg`.
 - SHA-256: `da3aa09c0c86f777453438600d400a26a8373fc294d0391699c86960ebf55f38`.
 
 Simple Icons' CC0 project license is not asserted as a license to Manjaro's mark.
@@ -1519,7 +1519,7 @@ identify a matching EndeavourOS system; OxideTerm is not affiliated with or endo
 - Original icon source listed by Simple Icons: https://github.com/endeavouros-team/endeavouros-theming/blob/135f642c980ed8d8fc212783eb478f96226f6c72/endeavouros-logo-text.svg
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#7F7FFF`, the EndeavourOS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/endeavouros.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/endeavouros.svg`.
 - SHA-256: `1f79ce92f028c7afb92ab8ca6a4abf10ec2cdec52cd2e2369355bd4629f04c58`.
 
 Simple Icons' CC0 project license is not asserted as a license to EndeavourOS's mark.
@@ -1534,7 +1534,7 @@ identify a matching CachyOS system; OxideTerm is not affiliated with or endorsed
 - Original icon source listed by Simple Icons: https://commons.wikimedia.org/wiki/File:CachyOS_Logo.svg
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#00AA88`, the CachyOS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/cachyos.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/cachyos.svg`.
 - SHA-256: `a6a187aa038660013aa2b3af4635b61f9f61127bd839651b59322e202441fbe7`.
 
 Simple Icons' CC0 project license is not asserted as a license to CachyOS's mark.
@@ -1549,7 +1549,7 @@ identify a matching Void Linux system; OxideTerm is not affiliated with or endor
 - Original icon source listed by Simple Icons: https://alpha.de.repo.voidlinux.org/logos/void-dark2.svg
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#478061`, the Void Linux color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/void.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/void.svg`.
 - SHA-256: `0fd75a671d147f5a6d3869ee11d2adcc378f996605d8dab227322a6539dab84e`.
 
 Simple Icons' CC0 project license is not asserted as a license to Void Linux's mark.
@@ -1564,7 +1564,7 @@ identify a matching Deepin system; OxideTerm is not affiliated with or endorsed 
 - Original icon source listed by Simple Icons: https://commons.wikimedia.org/wiki/File:Deepin_logo.svg
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#007CFF`, the Deepin color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/deepin.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/deepin.svg`.
 - SHA-256: `37bb6c9ca32773d96d8c1e17fcd6ebc9a4574caebf10245218ec74dc1f41b077`.
 
 Simple Icons' CC0 project license is not asserted as a license to Deepin's mark.
@@ -1579,7 +1579,7 @@ identify a matching Pop!_OS system; OxideTerm is not affiliated with or endorsed
 - Original icon source listed by Simple Icons: https://github.com/system76/brand/blob/7a31740b54f929b62a165baa61dfb0b5164261e8/Pop_OS%20branding/Pop_icon.svg
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#48B9C7`, the Pop!_OS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/popos.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/popos.svg`.
 - SHA-256: `80e90f9720ce685b10c324a90556804b5d749136af3e1b5937b1946ac7692034`.
 
 Simple Icons' CC0 project license is not asserted as a license to Pop!_OS's mark.
@@ -1594,7 +1594,7 @@ identify a matching elementary OS system; OxideTerm is not affiliated with or en
 - Original icon source listed by Simple Icons: https://elementary.io/brand
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#64BAFF`, the elementary OS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/elementary.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/elementary.svg`.
 - SHA-256: `bda5f26b2726b180279feca2238bb35dbb616a353b3ce6696a7e17c084fc75a5`.
 
 Simple Icons' CC0 project license is not asserted as a license to elementary OS's mark.
@@ -1609,7 +1609,7 @@ identify a matching Zorin OS system; OxideTerm is not affiliated with or endorse
 - Original icon source listed by Simple Icons: https://zorin.com/press
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#15A6F0`, the Zorin OS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/zorin.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/zorin.svg`.
 - SHA-256: `c08d061b6aad1987e3d2e031412c7eedc8f59e4cc80403f07ec6c06a20bf245c`.
 
 Simple Icons' CC0 project license is not asserted as a license to Zorin OS's mark.
@@ -1624,7 +1624,7 @@ identify a matching Artix Linux system; OxideTerm is not affiliated with or endo
 - Original icon source listed by Simple Icons: https://gitea.artixlinux.org/artix/artwork/src/commit/256432e3d06b3e9024bfd6912768e80281ea3746/icons/logo-gray.svg
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#10A0CC`, the Artix Linux color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/artix.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/artix.svg`.
 - SHA-256: `2861c69c6a41b7e03b66d35fc9a2d5cce2a75dd51ff1b75396210303f5a830ba`.
 
 Simple Icons' CC0 project license is not asserted as a license to Artix Linux's mark.
@@ -1639,7 +1639,7 @@ identify a matching FreeBSD system; OxideTerm is not affiliated with or endorsed
 - Original icon source listed by Simple Icons: https://www.freebsdfoundation.org/about/project/
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#AB2B28`, the FreeBSD color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/freebsd.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/freebsd.svg`.
 - SHA-256: `8e579ec1ae6164ba5f9284231cb465b1be0807c05cc0f5fd55d24a80f5202fb7`.
 
 Simple Icons' CC0 project license is not asserted as a license to FreeBSD's mark.
@@ -1654,7 +1654,7 @@ identify a matching OpenBSD system; OxideTerm is not affiliated with or endorsed
 - Original icon source listed by Simple Icons: https://en.wikipedia.org/wiki/OpenBSD
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#F2CA30`, the OpenBSD color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/openbsd.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/openbsd.svg`.
 - SHA-256: `0c2c06e1e612c2a1a5b58cad205f3546dfdfbd9830718cf02f0517773fcddc13`.
 
 Simple Icons' CC0 project license is not asserted as a license to OpenBSD's mark.
@@ -1670,7 +1670,7 @@ identify a matching OpenWrt system; OxideTerm is not affiliated with or endorsed
 - Brand and trademark policy: https://openwrt.org/docs/guide-graphic-designer/openwrt-logo
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#00B5E2`, the OpenWrt color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/openwrt.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/openwrt.svg`.
 - SHA-256: `4f530ba15b8fec4bc281412778a573dd0464026db5217ad000b766f27226f5c5`.
 
 Simple Icons' CC0 project license is not asserted as a license to OpenWrt's mark.
@@ -1686,7 +1686,7 @@ identify a matching Proxmox VE system; OxideTerm is not affiliated with or endor
 - Brand and trademark policy: https://www.proxmox.com/en/news/media-kit
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#E57000`, the Proxmox VE color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/proxmox.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/proxmox.svg`.
 - SHA-256: `6cac1715d1b2509dfd1506a9e63254d67792f0c1fd944cb0914396c64b9846c7`.
 
 Simple Icons' CC0 project license is not asserted as a license to Proxmox VE's mark.
@@ -1701,7 +1701,7 @@ identify a matching TrueNAS system; OxideTerm is not affiliated with or endorsed
 - Original icon source listed by Simple Icons: https://www.truenas.com
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#0095D5`, the TrueNAS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/truenas.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/truenas.svg`.
 - SHA-256: `ba112d207955e1fe16ad3eb6a070751887a19ae4c85d975c96eecd396ecfc164`.
 
 Simple Icons' CC0 project license is not asserted as a license to TrueNAS's mark.
@@ -1716,7 +1716,7 @@ identify a matching Unraid system; OxideTerm is not affiliated with or endorsed 
 - Original icon source listed by Simple Icons: https://unraid.net
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#F15A2C`, the Unraid color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/unraid.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/unraid.svg`.
 - SHA-256: `b986f0c314a62e99fea31a7d3c5156dbba88125342fe1b4d05c04f244c24db35`.
 
 Simple Icons' CC0 project license is not asserted as a license to Unraid's mark.
@@ -1732,7 +1732,7 @@ identify a matching Raspberry Pi OS system; OxideTerm is not affiliated with or 
 - Brand and trademark policy: https://www.raspberrypi.org/trademark-rules
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#A22846`, the Raspberry Pi OS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/raspberrypi.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/raspberrypi.svg`.
 - SHA-256: `e590634edc47b919ff6d3b101f9d6a5aee65a783f9be0f59875b70527f2e791a`.
 
 Simple Icons' CC0 project license is not asserted as a license to Raspberry Pi OS's mark.
@@ -1748,7 +1748,7 @@ identify a matching NetBSD system; OxideTerm is not affiliated with or endorsed 
 - Brand and trademark policy: https://www.netbsd.org/about/disclaimer.html
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#FF6600`, the NetBSD color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/netbsd.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/netbsd.svg`.
 - SHA-256: `1add0c6d51a6c1481673ad33a10d105398fd1453743591cda66c9fe9986a1b88`.
 
 Simple Icons' CC0 project license is not asserted as a license to NetBSD's mark.
@@ -1764,7 +1764,7 @@ identify a matching OPNsense system; OxideTerm is not affiliated with or endorse
 - License: BSD-2-Clause (upstream opnsense/core repository)
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#E44A20`, the OPNsense color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/opnsense.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/opnsense.svg`.
 - SHA-256: `0eea6982af06eabae39c35623728f437d7bce28e563fd3657d6114b02310c938`.
 
 Simple Icons' CC0 project license is not asserted as a license to OPNsense's mark.
@@ -1780,7 +1780,7 @@ identify a matching Talos Linux system; OxideTerm is not affiliated with or endo
 - License: MPL-2.0 (upstream siderolabs/talos repository)
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#FF7300`, the Talos Linux color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/talos.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/talos.svg`.
 - SHA-256: `ba7937d93193ecf87ee3fbc457d25191210ebdc3ca518cbb0e58874cbda30f53`.
 
 Simple Icons' CC0 project license is not asserted as a license to Talos Linux's mark.
@@ -1795,7 +1795,7 @@ identify a matching Parrot OS system; OxideTerm is not affiliated with or endors
 - Original icon source listed by Simple Icons: https://gitlab.com/parrotsec/project/documentation/-/blob/d1d426b9cb3ea0efd16a2b34056c1ebb21bb9af9/static/img/parrot-logo.svg
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#15E0ED`, the Parrot OS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/parrot.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/parrot.svg`.
 - SHA-256: `6df60d3fe71509f09d8ecd718984061b8f343d6da1fef823945e223acab6dea2`.
 
 Simple Icons' CC0 project license is not asserted as a license to Parrot OS's mark.
@@ -1812,7 +1812,7 @@ identify a matching Qubes OS system; OxideTerm is not affiliated with or endorse
 - License: CC BY-SA 4.0 International (per Qubes OS Visual Style Guide; supplied as `CC-BY-SA-4.0.txt`)
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#3874D8`, the Qubes OS color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/qubesos.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/qubesos.svg`.
 - SHA-256: `793a9faab9cb2b6523593282c0d6c7afcbae28f75392c5c8e7828a52f7054e00`.
 
 Simple Icons' CC0 project license is not asserted as a license to Qubes OS's mark.
@@ -1828,7 +1828,7 @@ identify a matching Solus system; OxideTerm is not affiliated with or endorsed b
 - Brand and trademark policy: https://getsol.us/branding/
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#5294E2`, the Solus color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/solus.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/solus.svg`.
 - SHA-256: `c6baedd78edccf6e433b81a61872c8c4b7c4f1465708416e6dbd0a45a3d88e2e`.
 
 Simple Icons' CC0 project license is not asserted as a license to Solus's mark.
@@ -1844,7 +1844,7 @@ identify a matching Kubuntu system; OxideTerm is not affiliated with or endorsed
 - Brand and trademark policy: https://canonical.com/legal/intellectual-property-policy
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#0079C1`, the Kubuntu color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/kubuntu.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/kubuntu.svg`.
 - SHA-256: `86855fb6590c95b072628a1cf79e02694c53468245b677a31a95a272119746fb`.
 
 Simple Icons' CC0 project license is not asserted as a license to Kubuntu's mark.
@@ -1860,7 +1860,7 @@ identify a matching Xubuntu system; OxideTerm is not affiliated with or endorsed
 - Brand and trademark policy: https://canonical.com/legal/intellectual-property-policy
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#0044AA`, the Xubuntu color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/xubuntu.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/xubuntu.svg`.
 - SHA-256: `8243a959926ce816f7de49343db8bd84ddf38b34be8b791dbd56faeda4c5a3ef`.
 
 Simple Icons' CC0 project license is not asserted as a license to Xubuntu's mark.
@@ -1876,7 +1876,7 @@ identify a matching Lubuntu system; OxideTerm is not affiliated with or endorsed
 - Brand and trademark policy: https://canonical.com/legal/intellectual-property-policy
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#0068C8`, the Lubuntu color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/lubuntu.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/lubuntu.svg`.
 - SHA-256: `0878fe56050199da9133c6608205be193f113eb8e0a36623694ca56ac040738b`.
 
 Simple Icons' CC0 project license is not asserted as a license to Lubuntu's mark.
@@ -1893,7 +1893,7 @@ identify a matching Android system; OxideTerm is not affiliated with or endorsed
 - License: **CC BY 3.0 Unported**, https://creativecommons.org/licenses/by/3.0/ (complete license supplied as `CC-BY-3.0.txt`)
 - Simple Icons disclaimer: https://github.com/simple-icons/simple-icons/blob/190fe16760025093e7500181a188d59e2702a321/DISCLAIMER.md
 - Change: added root fill `#3DDC84`, the Android color in Simple Icons' icon metadata.
-- Bundled file: `crates/oxideterm-gpui-app/resources/distro-icons/android.svg`.
+- Bundled file: `crates/app/oxideterm-gpui-app/resources/distro-icons/android.svg`.
 - SHA-256: `51d4ae61989350eac5f8fd945b100947f9bb3426be719874794eddd0fca1535b`.
 
 The Android robot is reproduced or modified from work created and shared by Google and used according to terms described in the Creative Commons 3.0 Attribution License.

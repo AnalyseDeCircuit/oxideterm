@@ -67,7 +67,7 @@ gh workflow run native-package.yml \
 
 检查 GitHub Release 的渠道、标签、发布说明、六组平台与架构资产、校验和，以及 `latest.json` 中带签名的平台条目。Native Package 在上传后验证资产及校验和覆盖情况；生成清单后会移除签名辅助文件。为支持 1.x 升级，稳定版必须包含兼容 Tauri 的 macOS `.app.tar.gz` 资产和更新清单中对应的键。[Promote Native Stable](../../../.github/workflows/promote-native-stable.yml)可以验证已经发布的正式标签并将其标为 Latest，但不能构建或发布缺失的安装包。
 
-[当前客户端的更新渠道代码](../../../crates/oxideterm-update/src/channel.rs)从 Latest 读取稳定版，从 `updater-beta/latest.json` 读取 Beta 版。打包工作流将 `latest.json` 写入对应版本的 Release，并把旧版 GPUI 预览清单镜像到 `updater-gpui-preview`。该工作流不会更新 Beta 别名；确认 Beta 已通过应用内更新渠道发布前，单独验证该别名。
+[当前客户端的更新渠道代码](../../../crates/app/oxideterm-update/src/channel.rs)从 Latest 读取稳定版，从 `updater-beta/latest.json` 读取 Beta 版。打包工作流将 `latest.json` 写入对应版本的 Release，并把旧版 GPUI 预览清单镜像到 `updater-gpui-preview`。该工作流不会更新 Beta 别名；确认 Beta 已通过应用内更新渠道发布前，单独验证该别名。
 
 ## 保持已发布标签不变并恢复发布
 

@@ -8,11 +8,11 @@ Sixel 解析、VT 光标行为和 GPU 绘制分属不同模块。排查图像异
 
 | 边界 | 实现与契约 |
 | --- | --- |
-| DCS 分帧与取消 | [图形入口](../../../crates/oxideterm-terminal-graphics/src/graphics/ingress.rs)识别 Sixel，其余 DCS 查询交给 ANSI 处理。CAN/SUB 和原始 C1 DCS/ST 可跨输入分块识别；字节值落在 C1 范围内的 UTF-8 续字节仍按文本处理。 |
-| 前置检查、像素与调色板 | [Sixel 解码路径](../../../crates/oxideterm-terminal-graphics/src/graphics/sixel.rs)在分配像素前校验画布、重复次数和光栅尺寸。它保留原生尺寸和宏定义或光栅属性给出的宽高比，支持 RGB/HLS 和私有或共享颜色寄存器，并区分透明像素与通过调色板取色的不透明背景。共享调色板按需创建，最多 256 项。 |
-| 模式查询与光标 | [VT 模式和网格操作](../../../crates/alacritty-terminal/src/term/mod.rs)与[图形状态](../../../crates/alacritty-terminal/src/term/graphics.rs)处理主设备属性查询（DA）、DECRQM 和 XTSMGRAPHICS，仅在 Sixel 启用时报告支持，并通过网格操作移动光标，不额外插入文本。 |
-| 滚动、编辑与历史 | [Sixel 网格放置](../../../crates/oxideterm-terminal-graphics/src/graphics/sixel_grid.rs)随全域或局部滚动、裁切、备用屏幕、重排、裁减、清屏和重置更新。文本覆盖和擦除会从可见区域切去矩形；ICH/DCH 与插入模式移动剩余片段，但不改变源坐标。 |
-| 合成与绘制 | [Tmux 合成](../../../crates/oxideterm-terminal/src/tmux.rs)把每个片段裁切到各自的窗格内。[GPUI 终端绘制](../../../crates/oxideterm-gpui-terminal-view/src/element/paint.rs)裁切不完整的单元格，并仅做一次从协议设备像素到 GPUI 逻辑坐标的转换。 |
+| DCS 分帧与取消 | [图形入口](../../../crates/terminal/oxideterm-terminal-graphics/src/graphics/ingress.rs)识别 Sixel，其余 DCS 查询交给 ANSI 处理。CAN/SUB 和原始 C1 DCS/ST 可跨输入分块识别；字节值落在 C1 范围内的 UTF-8 续字节仍按文本处理。 |
+| 前置检查、像素与调色板 | [Sixel 解码路径](../../../crates/terminal/oxideterm-terminal-graphics/src/graphics/sixel.rs)在分配像素前校验画布、重复次数和光栅尺寸。它保留原生尺寸和宏定义或光栅属性给出的宽高比，支持 RGB/HLS 和私有或共享颜色寄存器，并区分透明像素与通过调色板取色的不透明背景。共享调色板按需创建，最多 256 项。 |
+| 模式查询与光标 | [VT 模式和网格操作](../../../crates/vendor/alacritty-terminal/src/term/mod.rs)与[图形状态](../../../crates/vendor/alacritty-terminal/src/term/graphics.rs)处理主设备属性查询（DA）、DECRQM 和 XTSMGRAPHICS，仅在 Sixel 启用时报告支持，并通过网格操作移动光标，不额外插入文本。 |
+| 滚动、编辑与历史 | [Sixel 网格放置](../../../crates/terminal/oxideterm-terminal-graphics/src/graphics/sixel_grid.rs)随全域或局部滚动、裁切、备用屏幕、重排、裁减、清屏和重置更新。文本覆盖和擦除会从可见区域切去矩形；ICH/DCH 与插入模式移动剩余片段，但不改变源坐标。 |
+| 合成与绘制 | [Tmux 合成](../../../crates/terminal/oxideterm-terminal/src/tmux.rs)把每个片段裁切到各自的窗格内。[GPUI 终端绘制](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element/paint.rs)裁切不完整的单元格，并仅做一次从协议设备像素到 GPUI 逻辑坐标的转换。 |
 
 基础格式遵循 [DEC VT330/VT340 图形手册](https://vt100.net/docs/vt3xx-gp/chapter14.html)，能力查询和扩展遵循 [XTerm 控制序列](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html)。模式 80 有意沿用 XTerm 的语义：置位表示固定显示，复位表示随内容滚动。模式 1070 控制私有颜色寄存器，模式 8452 将光标移到图像右侧。
 
@@ -22,9 +22,9 @@ Sixel 解析、VT 光标行为和 GPU 绘制分属不同模块。排查图像异
 
 ## 分别验证像素、光标、应答和可见片段
 
-- [图形协议用例](../../../crates/oxideterm-terminal-graphics/src/graphics/tests.rs)覆盖前置检查拒绝、分块输入和取消、非 Sixel 的 DCS、调色板的精确像素以及网格放置。改动入口时，使用覆盖分块边界的输入记录。
-- [本地终端用例](../../../crates/oxideterm-terminal/src/local/tests.rs)核对精确的能力和模式应答；[真实环回 SSH 用例](../../../crates/oxideterm-terminal/src/session/ssh_worker_tests.rs)检查数据包拆分后的屏幕、像素、录制和应答。如果客户端退出原始模式后，颜色或尺寸应答变成了 shell 输入，先排查 PTY 读取器或 SSH 解析器是否及时投递了应答，再看 UI 的事件处理。
-- [绘制几何用例](../../../crates/oxideterm-gpui-terminal-view/src/element/paint/tests.rs)覆盖不完整单元格的裁切。在 2× 显示器上，一幅 40×40 设备像素的图像应占 20×20 逻辑像素，且源裁切区域不应被拉伸。验证原生渲染改动时，要覆盖不透明和透明图像、反复滚动以及窗格边界。
+- [图形协议用例](../../../crates/terminal/oxideterm-terminal-graphics/src/graphics/tests.rs)覆盖前置检查拒绝、分块输入和取消、非 Sixel 的 DCS、调色板的精确像素以及网格放置。改动入口时，使用覆盖分块边界的输入记录。
+- [本地终端用例](../../../crates/terminal/oxideterm-terminal/src/local/tests.rs)核对精确的能力和模式应答；[真实环回 SSH 用例](../../../crates/terminal/oxideterm-terminal/src/session/ssh_worker_tests.rs)检查数据包拆分后的屏幕、像素、录制和应答。如果客户端退出原始模式后，颜色或尺寸应答变成了 shell 输入，先排查 PTY 读取器或 SSH 解析器是否及时投递了应答，再看 UI 的事件处理。
+- [绘制几何用例](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element/paint/tests.rs)覆盖不完整单元格的裁切。在 2× 显示器上，一幅 40×40 设备像素的图像应占 20×20 逻辑像素，且源裁切区域不应被拉伸。验证原生渲染改动时，要覆盖不透明和透明图像、反复滚动以及窗格边界。
 
 改动批处理时，让输入超过进入快速路径的门槛，同时确保模式 80 复位后仍有固定图像可见。改动文本编辑时，同时断言最终文本和精确的片段矩形：过大的 DCH 必须限制在从光标到行尾的范围内，第二行的向上擦除（ED-above）必须包含第一行。
 
@@ -47,7 +47,7 @@ Sixel 解析、VT 光标行为和 GPU 绘制分属不同模块。排查图像异
 
 后续的文本擦除对比以首个集成 Sixel 的候选版本为基线，平均耗时分别为 4.001→3.532 ms（纯文本）、4.830→4.227 ms（ANSI）、5.146→4.779 ms（Unicode）和 4.414→4.027 ms（长 CSI）。两次运行的机器状态并不固定，因此较低的耗时不能说明文本擦除带来了加速。定向用例验证了一幅 16×6 图像的四个片段共享原始的 384 字节 RGBA 缓冲区。
 
-验证新的性能改动时，在同一环境中使用 [`graphics_ingress`](../../../crates/oxideterm-terminal-graphics/benches/graphics_ingress.rs)成对测量改动前后的表现，选择能覆盖改动路径的负载：
+验证新的性能改动时，在同一环境中使用 [`graphics_ingress`](../../../crates/terminal/oxideterm-terminal-graphics/benches/graphics_ingress.rs)成对测量改动前后的表现，选择能覆盖改动路径的负载：
 
 ```sh
 cargo bench -p oxideterm-terminal-graphics --bench graphics_ingress -- \

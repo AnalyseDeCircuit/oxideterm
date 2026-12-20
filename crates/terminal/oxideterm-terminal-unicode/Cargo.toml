@@ -1,0 +1,12 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-terminal-unicode"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+oxideterm-terminal-model.workspace = true
+unicode-bidi.workspace = true
+unicode-segmentation.workspace = true

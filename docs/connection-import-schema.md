@@ -4,7 +4,7 @@ This document defines the canonical JSON format accepted by OxideTerm's **Extern
 
 External AI assistants and local conversion scripts should follow this schema so exported connections import cleanly in one pass.
 
-- **Authoritative parser implementation**: [`crates/oxideterm-connections/src/connection_import/ai_import/clipboard.rs`](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/crates/oxideterm-connections/src/connection_import/ai_import/clipboard.rs) — web-capable agents may read this file directly to verify exact validation rules, aliases, and edge cases.
+- **Authoritative parser implementation**: [`crates/connection/oxideterm-connections/src/connection_import/ai_import/clipboard.rs`](https://raw.githubusercontent.com/AnalyseDeCircuit/oxideterm/main/crates/connection/oxideterm-connections/src/connection_import/ai_import/clipboard.rs) — web-capable agents may read this file directly to verify exact validation rules, aliases, and edge cases.
 - **Unfamiliar source formats**: When converting from or writing a script for another client whose export format is unfamiliar, web-capable agents should inspect the source client's public repository source code or official public documentation first rather than guessing field names or crypto parameters from memory. Never include user connection data, hostnames, usernames, or secrets in web searches or requests.
 
 ---

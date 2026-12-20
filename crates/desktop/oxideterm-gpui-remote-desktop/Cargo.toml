@@ -1,0 +1,29 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-remote-desktop"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+chrono.workspace = true
+gpui.workspace = true
+image.workspace = true
+oxideterm-audit.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-pcm-audio.workspace = true
+oxideterm-public-mcp.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-remote-desktop.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+tokio.workspace = true
+tracing.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3.23"

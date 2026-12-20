@@ -1,0 +1,32 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-settings"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+oxideterm-environment.workspace = true
+anyhow.workspace = true
+oxideterm-plugin-manifest.workspace = true
+oxideterm-render-policy.workspace = true
+oxideterm-terminal-semantic.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sys-locale.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+web-time.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+oxideterm-audit.workspace = true
+oxideterm-atomic-file.workspace = true
+oxideterm-portable-runtime.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
+
+[dev-dependencies]
+tempfile = "3.23"

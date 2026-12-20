@@ -24,7 +24,7 @@ project artwork rather than third-party assets. Oxide Nocturne and Oxide
 Verdant were generated for the project with OpenAI image generation and then
 selected, edited, and encoded by OxideTerm contributors. Detailed provenance
 and file hashes are recorded in
-crates/oxideterm-gpui-app/resources/backgrounds/LICENSE.md and shipped as
+crates/app/oxideterm-gpui-app/resources/backgrounds/LICENSE.md and shipped as
 BACKGROUND-ASSETS-LICENSE.md.
 
 Alacritty
@@ -48,7 +48,7 @@ Version 5.38.1 SVG assets and file/folder associations are used across native
 file lists. Full license text is in
 licenses/third-party/MATERIAL-ICON-THEME-LICENSE-MIT and is shipped with binaries.
 Source hashes and SVG sizing adjustments are recorded in
-crates/oxideterm-gpui-ui/resources/material-icons/SOURCE.md.
+crates/ui/oxideterm-gpui-ui/resources/material-icons/SOURCE.md.
 
 GPUI / GPUI-CE
 Copyright 2022-2025 Zed Industries, Inc.

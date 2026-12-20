@@ -2,7 +2,7 @@
 
 [English](../gpui-pre.md)
 
-产品行为应由对应的功能 crate 实现。OxideTerm 的共享组件放在 [`oxideterm-gpui-ui`](../../../crates/oxideterm-gpui-ui/)，桌面端和平台集成放在应用外壳或 [`oxideterm-gpui-platform`](../../../crates/oxideterm-gpui-platform/)。只有当最小复现表明问题出在这些层无法负责的框架或后端契约时，才修改 GPUI。[产品界面开发指南](gpui-product-ui.md)说明了功能状态和渲染应放在哪里。
+产品行为应由对应的功能 crate 实现。OxideTerm 的共享组件放在 [`oxideterm-gpui-ui`](../../../crates/ui/oxideterm-gpui-ui/)，桌面端和平台集成放在应用外壳或 [`oxideterm-gpui-platform`](../../../crates/ui/oxideterm-gpui-platform/)。只有当最小复现表明问题出在这些层无法负责的框架或后端契约时，才修改 GPUI。[产品界面开发指南](gpui-product-ui.md)说明了功能状态和渲染应放在哪里。
 
 ## 平台归属一览
 
@@ -15,7 +15,7 @@
 | WGPU 着色器、GPU 上传或资源恢复 | [`gpui_renderer_wgpu`](../../../crates/gpui-pre/gpui_wgpu/src/) | 区分合成器或窗口的异常表现与渲染器输入、上传及呈现环节的问题。 |
 | 浏览器后端或 Web API 行为 | [`gpui_platform_web`](../../../crates/gpui-pre/gpui_web/src/) | 在浏览器中复现，并通过实际浏览器宿主执行 `wasm32-unknown-unknown` 编译。 |
 
-相对指针出现问题时，从 [GPUI 平台契约](../../../crates/gpui-pre/gpui/src/platform.rs)追到对应的操作系统后端，再回到消费方。平台负责获取和释放捕获守卫，远程桌面会话负责守卫的生命周期。仅有 `MouseMoveEvent::relative_delta` 不能证明捕获已生效，因为 macOS 未捕获指针时也会上报位移。在受影响的宿主上检查守卫析构和焦点丢失。帧缓冲区或纹理出现问题时，先查产品层的[帧状态](../../../crates/oxideterm-gpui-remote-desktop/src/state.rs)、[查看器上传](../../../crates/oxideterm-gpui-remote-desktop/src/view.rs)和[会话生命周期](../../../crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs)。应用的[远程桌面集成层](../../../crates/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs)将会话绑定到窗口并提供产品服务，帧缓冲区策略不归它管理。
+相对指针出现问题时，从 [GPUI 平台契约](../../../crates/gpui-pre/gpui/src/platform.rs)追到对应的操作系统后端，再回到消费方。平台负责获取和释放捕获守卫，远程桌面会话负责守卫的生命周期。仅有 `MouseMoveEvent::relative_delta` 不能证明捕获已生效，因为 macOS 未捕获指针时也会上报位移。在受影响的宿主上检查守卫析构和焦点丢失。帧缓冲区或纹理出现问题时，先查产品层的[帧状态](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/state.rs)、[查看器上传](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/view.rs)和[会话生命周期](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs)。应用的[远程桌面集成层](../../../crates/app/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs)将会话绑定到窗口并提供产品服务，帧缓冲区策略不归它管理。
 
 ## 维护已记录的上游差异
 

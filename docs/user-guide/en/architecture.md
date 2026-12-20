@@ -89,13 +89,13 @@ flowchart TB
 
 ### Native Desktop and Web/WASM Target
 
-OxideTerm's main product is the native desktop application. Its host, `oxideterm-gpui-app`, manages native windows, SSH nodes and local processes. [`oxideterm-gpui-web`](../../../crates/oxideterm-gpui-web/src/boot.rs) is a separate Web/WASM build target that runs in a web browser; it is not a browser embedded in the desktop app. Both targets use [`WorkspaceShell`](../../../crates/oxideterm-gpui-shell/src/frame.rs) for tab strips, rails and pane layout. Each host provides the pages and routes input or close requests to the correct session.
+OxideTerm's main product is the native desktop application. Its host, `oxideterm-gpui-app`, manages native windows, SSH nodes and local processes. [`oxideterm-gpui-web`](../../../crates/app/oxideterm-gpui-web/src/boot.rs) is a separate Web/WASM build target that runs in a web browser; it is not a browser embedded in the desktop app. Both targets use [`WorkspaceShell`](../../../crates/ui/oxideterm-gpui-shell/src/frame.rs) for tab strips, rails and pane layout. Each host provides the pages and routes input or close requests to the correct session.
 
 Both targets share the terminal emulator and canvas. `oxideterm-terminal-emulator` parses bytes and produces grid snapshots; `oxideterm-gpui-terminal-view` handles layout, painting and input. The desktop `TerminalPane` implements `TerminalCanvasHost` while a native session reads and writes the PTY or SSH channel. The Web/WASM frontend mounts a standalone `TerminalView` and routes input, protocol replies and resize events to its own session.
 
 Both hosts use the shared tab context menu and supply the actions each target can execute. The Web/WASM frontend can use local directories authorized through Web APIs for file management and IDE. Its WSS gateway does not provide remote SFTP, an IDE file bridge, or remote desktop. See the [desktop–WASM parity audit](../../development/wasm-desktop-parity.md).
 
-Without a gateway, the Web/WASM demo's terminal and file pages use in-memory sample data; its Host Tools shows sample captures. With `?gateway=wss://…`, the terminal requests sessions over the [WebSocket protocol](../../../crates/oxideterm-gpui-web/src/transport.rs); a failed connection does not switch back to the demo. Where Web Bluetooth is available, the frontend connects directly to the selected BLE device's GATT service. The native Wasm plugin runtime is separate from this build target.
+Without a gateway, the Web/WASM demo's terminal and file pages use in-memory sample data; its Host Tools shows sample captures. With `?gateway=wss://…`, the terminal requests sessions over the [WebSocket protocol](../../../crates/app/oxideterm-gpui-web/src/transport.rs); a failed connection does not switch back to the demo. Where Web Bluetooth is available, the frontend connects directly to the selected BLE device's GATT service. The native Wasm plugin runtime is separate from this build target.
 
 ### Native Desktop Runtime Overview
 
@@ -388,7 +388,7 @@ flowchart TB
 
 The two input paths are separate: ordinary typing does not pass through management approval. Management outcomes update their owning surface; they are not all terminal output. Persistence is a durable boundary used by control operations, not a stage in every terminal frame.
 
-Implementation: [workspace](../../../crates/oxideterm-gpui-app/src/workspace.rs), [terminal_entity](../../../crates/oxideterm-gpui-app/src/workspace/terminal_entity.rs).
+Implementation: [workspace](../../../crates/app/oxideterm-gpui-app/src/workspace.rs), [terminal_entity](../../../crates/app/oxideterm-gpui-app/src/workspace/terminal_entity.rs).
 
 ---
 
@@ -410,12 +410,12 @@ Responsibilities:
 Representative modules:
 
 ```text
-crates/oxideterm-gpui-app/src/workspace.rs
-crates/oxideterm-gpui-app/src/workspace/tabs/
-crates/oxideterm-gpui-shell/src/panes.rs
-crates/oxideterm-gpui-app/src/workspace/sidebar/
-crates/oxideterm-gpui-app/src/workspace/settings/
-crates/oxideterm-gpui-app/src/workspace/knowledge.rs
+crates/app/oxideterm-gpui-app/src/workspace.rs
+crates/app/oxideterm-gpui-app/src/workspace/tabs/
+crates/ui/oxideterm-gpui-shell/src/panes.rs
+crates/app/oxideterm-gpui-app/src/workspace/sidebar/
+crates/app/oxideterm-gpui-app/src/workspace/settings/
+crates/app/oxideterm-gpui-app/src/workspace/knowledge.rs
 ```
 
 ### Layer Dependency Shape
@@ -468,7 +468,7 @@ flowchart TB
 
 This is a responsibility-layer map, not an exhaustive Cargo dependency graph. App owners connect the views to domain APIs; reusable text/project models remain transport-free. Forward listeners, graphics helpers and samplers have concrete runtime owners described in their chapters. Saved connection files belong to the connections store rather than the SSH transport crate.
 
-Implementation: [workspace](../../../crates/oxideterm-gpui-app/src/workspace.rs), [lib](../../../crates/oxideterm-ide-core/src/lib.rs), [lib](../../../crates/oxideterm-connections/src/lib.rs).
+Implementation: [workspace](../../../crates/app/oxideterm-gpui-app/src/workspace.rs), [lib](../../../crates/editor/oxideterm-ide-core/src/lib.rs), [lib](../../../crates/connection/oxideterm-connections/src/lib.rs).
 
 ### Layer 2: Domain Crates
 
@@ -655,7 +655,7 @@ flowchart TB
 
 Scope filtering changes presentation, while layout operations move existing resources after validation. Neither is an implicit reconnect. Mixed tabs retain all pane memberships instead of being split by a filter.
 
-Implementation: [entity](../../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs), [scope](../../../crates/oxideterm-gpui-app/src/workspace/tabs/scope.rs), [split_drop](../../../crates/oxideterm-gpui-app/src/workspace/tabs/split_drop.rs).
+Implementation: [entity](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs), [scope](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/scope.rs), [split_drop](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/split_drop.rs).
 
 ### Workspace Shell
 
@@ -694,7 +694,7 @@ Tab scopes are window-local filters: all tabs, global pages, local terminals, a 
 
 `WorkspaceTabHostEntity` owns terminal entities, subscriptions, window mounts and session-to-pane locations. Tiling moves 2 to 16 existing terminal panes into one layout while preserving their pane IDs, sessions and runtime consumers. Pane zoom changes which pane is visible without replacing the underlying pane tree. Extraction moves an existing pane into another tab. These operations do not reconnect the terminal transport.
 
-See the [pane model](../../../crates/oxideterm-workspace/src/lib.rs) and [tab host](../../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs) for layout limits, validation and ownership transitions.
+See the [pane model](../../../crates/foundation/oxideterm-workspace/src/lib.rs) and [tab host](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs) for layout limits, validation and ownership transitions.
 
 ### Activity Bar
 
@@ -704,7 +704,7 @@ The left activity bar opens connection management and global pages. The right ba
 
 Knowledge is a first-class central tab with its own internal split layout. Its left navigator owns collection and document browsing; its right pane owns Markdown editing. It is not a global companion-sidebar panel and it is not implemented as a stack of Settings cards.
 
-Source and read-only Preview share one Markdown draft. `TextEditorView` owns editing and undo; `oxideterm-gpui-markdown` renders the preview. The [knowledge workspace](../../../crates/oxideterm-gpui-ai/src/knowledge/workspace.rs) coordinates selection, asynchronous loads, autosave, conflicts and background indexing. When the user tries to leave an unsaved document, the feature handles the save or discard decision and the app handles the tab or window action. The RAG store persists collections, document revisions, chunks and search indexes.
+Source and read-only Preview share one Markdown draft. `TextEditorView` owns editing and undo; `oxideterm-gpui-markdown` renders the preview. The [knowledge workspace](../../../crates/ai/oxideterm-gpui-ai/src/knowledge/workspace.rs) coordinates selection, asynchronous loads, autosave, conflicts and background indexing. When the user tries to leave an unsaved document, the feature handles the save or discard decision and the app handles the tab or window action. The RAG store persists collections, document revisions, chunks and search indexes.
 
 Knowledge settings configure embedding and retrieval; document navigation and editing stay in the Knowledge workspace.
 
@@ -746,7 +746,7 @@ flowchart TB
 
 Source and Preview use the same draft. A preview switch does not create another editable copy; indexing is derived work after document storage, and an old load must not replace a newly selected document.
 
-Implementation: [knowledge](../../../crates/oxideterm-gpui-app/src/workspace/knowledge.rs), [operations](../../../crates/oxideterm-gpui-ai/src/knowledge/workspace/operations.rs).
+Implementation: [knowledge](../../../crates/app/oxideterm-gpui-app/src/workspace/knowledge.rs), [operations](../../../crates/ai/oxideterm-gpui-ai/src/knowledge/workspace/operations.rs).
 
 
 ---
@@ -865,7 +865,7 @@ Terminal drawing passes through these boundaries:
 
 For glyphs that share a baseline and use integer vertical rasterization, the batch anchor is the rounded device baseline. Vertical scrolling can then translate the batch without repeating glyph preparation or changing rasterized positions. Glyphs with additional vertical shaping offsets retain device-phase invalidation. Prepared colors normalize hue once, while each draw applies current opacity. Blank cells avoid unused foreground conversion, and theme-default backgrounds reuse the converted background color.
 
-The [row layout](../../../crates/oxideterm-gpui-terminal-view/src/element.rs), [GPUI glyph painter](../../../crates/gpui-pre/gpui/src/text_system/line.rs), [image cache](../../../crates/oxideterm-gpui-terminal/src/app/image_cache.rs) and [graphics/grid synchronization](../../../crates/oxideterm-terminal-graphics/src/graphics/grid.rs) own these boundaries.
+The [row layout](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element.rs), [GPUI glyph painter](../../../crates/gpui-pre/gpui/src/text_system/line.rs), [image cache](../../../crates/terminal/oxideterm-gpui-terminal/src/app/image_cache.rs) and [graphics/grid synchronization](../../../crates/terminal/oxideterm-terminal-graphics/src/graphics/grid.rs) own these boundaries.
 
 ### Privilege And File-Transfer Helpers
 
@@ -927,7 +927,7 @@ flowchart TB
 
 The release path is based on registered consumers and connection identity, not foreground-tab visibility. A jump child retains its parent route while it needs that transport. Native OxideSens and plugin hooks are not separate `ConnectionConsumer` variants; an external Public MCP node lease is.
 
-Implementation: [connection_registry](../../../crates/oxideterm-ssh/src/connection_registry.rs), [runtime_entity](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs).
+Implementation: [connection_registry](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs), [runtime_entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs).
 
 The SSH connection pool keeps remote runtime state separate from UI tabs.
 
@@ -1032,7 +1032,7 @@ flowchart TB
 
 The paths distinguish periodic observations from user-requested results. Sampling traffic must not delay an operation result. Hiding a page changes sampling activity; it does not transfer SSH ownership to the page.
 
-Implementation: [Host Tools state](../../../crates/oxideterm-gpui-host-tools/src/entity.rs), [desktop capture target](../../../crates/oxideterm-gpui-host-tools/src/entity/desktop.rs), [container discovery](../../../crates/oxideterm-connection-monitor/src/container/discovery.rs), [Redis operations](../../../crates/oxideterm-connection-monitor/src/redis.rs).
+Implementation: [Host Tools state](../../../crates/connection/oxideterm-gpui-host-tools/src/entity.rs), [desktop capture target](../../../crates/connection/oxideterm-gpui-host-tools/src/entity/desktop.rs), [container discovery](../../../crates/connection/oxideterm-connection-monitor/src/container/discovery.rs), [Redis operations](../../../crates/connection/oxideterm-connection-monitor/src/redis.rs).
 
 
 ---
@@ -1077,7 +1077,7 @@ flowchart TB
 
 Browsing and previews on the node use SFTP. SCP uses an exec channel on the transfer route. The manager owns transfer controls, and the progress store preserves resumable or retryable records independently of the visible progress row.
 
-Implementation: [file-view state](../../../crates/oxideterm-gpui-sftp/src/state.rs), [route selection](../../../crates/oxideterm-gpui-app/src/workspace/sftp/runtime.rs), [SSH transfer executor](../../../crates/oxideterm-sftp/src/ssh_transfer.rs), [transfer manager](../../../crates/oxideterm-sftp/src/transfer_manager.rs).
+Implementation: [file-view state](../../../crates/transfer/oxideterm-gpui-sftp/src/state.rs), [route selection](../../../crates/app/oxideterm-gpui-app/src/workspace/sftp/runtime.rs), [SSH transfer executor](../../../crates/transfer/oxideterm-sftp/src/ssh_transfer.rs), [transfer manager](../../../crates/transfer/oxideterm-sftp/src/transfer_manager.rs).
 
 The diagram shows the node-backed path. Standalone SFTP and FTP/FTPS reuse the file view but supply their own endpoint runtime. On an SSH route in Auto mode, SFTP is preferred; legacy SCP is selected only if the SFTP subsystem is unavailable and the host supports SCP. Users can also explicitly select SCP for transfers on a compatible route.
 
@@ -1142,7 +1142,7 @@ flowchart TB
 
 Directory strategies are not interchangeable with single-file streaming. Capability caches are connection-scoped. SCP validates protocol names and destination containment before writes, and never interprets a persisted byte count as a resume offset.
 
-Implementation: [directory_scheduler](../../../crates/oxideterm-sftp/src/session/directory_scheduler.rs), [tar_transfer](../../../crates/oxideterm-sftp/src/tar_transfer.rs), [paths](../../../crates/oxideterm-sftp/src/scp/paths.rs).
+Implementation: [directory_scheduler](../../../crates/transfer/oxideterm-sftp/src/session/directory_scheduler.rs), [tar_transfer](../../../crates/transfer/oxideterm-sftp/src/tar_transfer.rs), [paths](../../../crates/transfer/oxideterm-sftp/src/scp/paths.rs).
 
 
 ---
@@ -1271,7 +1271,7 @@ flowchart TB
 
 The diagram shows explicitly selected file backends. SFTP is one implementation of file access; project state and editor buffers remain in the IDE owners. The core defines synchronous and asynchronous file-system contracts for reads, directory listings, version checks and writes. `LocalIdeFileSystem` also implements the local-disk contract, but the project surface shown here is wired through `NodeAgentIdeFileSystem`.
 
-File-tree upload and download use the [same transfer entry point](../../../crates/oxideterm-ide-fs/src/agent/transfer.rs) across SFTP, Commands and Agent. The [IDE surface](../../../crates/oxideterm-gpui-ide/src/surface/transfer.rs) owns the progress and cancel controls; an older Agent needs the `single-file-transfer` capability before running a transfer.
+File-tree upload and download use the [same transfer entry point](../../../crates/editor/oxideterm-ide-fs/src/agent/transfer.rs) across SFTP, Commands and Agent. The [IDE surface](../../../crates/editor/oxideterm-gpui-ide/src/surface/transfer.rs) owns the progress and cancel controls; an older Agent needs the `single-file-transfer` capability before running a transfer.
 
 | Access path | Environment and capabilities |
 |-------------|------------------------------|
@@ -1329,7 +1329,7 @@ File contents travel with their encoding, BOM and line-ending format, plus a sav
 
 Reconnect snapshots are runtime recovery state, not proof that unsaved text has been written to disk. Generation checks prevent stale project/search/syntax completions from being applied to a replacement owner or newer request.
 
-Implementation references: [app registry and reconnect](../../../crates/oxideterm-gpui-app/src/workspace/ide.rs), [surface lifecycle](../../../crates/oxideterm-gpui-ide/src/surface/lifecycle.rs), [editor actions and save completion](../../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs), [syntax scheduling](../../../crates/oxideterm-gpui-editor/src/surface/syntax_task.rs), [file-system contract](../../../crates/oxideterm-ide-core/src/filesystem.rs), and [backend binding](../../../crates/oxideterm-ide-fs/src/agent/binding.rs).
+Implementation references: [app registry and reconnect](../../../crates/app/oxideterm-gpui-app/src/workspace/ide.rs), [surface lifecycle](../../../crates/editor/oxideterm-gpui-ide/src/surface/lifecycle.rs), [editor actions and save completion](../../../crates/editor/oxideterm-gpui-ide/src/surface/editor_actions.rs), [syntax scheduling](../../../crates/editor/oxideterm-gpui-editor/src/surface/syntax_task.rs), [file-system contract](../../../crates/editor/oxideterm-ide-core/src/filesystem.rs), and [backend binding](../../../crates/editor/oxideterm-ide-fs/src/agent/binding.rs).
 
 ### User Rule
 
@@ -1381,7 +1381,7 @@ flowchart TB
 
 The service owns live listeners independently of UI mounts. Closing a terminal or hiding the forwarding page does not stop a rule. Stopping a saved rule does not connect its host just to perform cleanup; reconnect restoration must use the new connection identity.
 
-Implementation: [runtime service](../../../crates/oxideterm-gpui-app/src/workspace/forwards/runtime_service.rs), [forwarding manager](../../../crates/oxideterm-forwarding/src/manager.rs), [view mount](../../../crates/oxideterm-gpui-app/src/workspace/forwards/mount.rs), [reconnect](../../../crates/oxideterm-gpui-app/src/workspace/forwards/reconnect.rs).
+Implementation: [runtime service](../../../crates/connection/oxideterm-forwarding/src/service.rs), [forwarding manager](../../../crates/connection/oxideterm-forwarding/src/manager.rs), [view mount](../../../crates/app/oxideterm-gpui-app/src/workspace/forwards/mount.rs), [reconnect](../../../crates/connection/oxideterm-forwarding/src/service/reconnect.rs).
 
 Port forwarding is a connection-level capability.
 
@@ -1509,7 +1509,7 @@ flowchart TB
 
 The frame queue keeps input dispatch independent of rendering. The viewer waits for a base frame in the new graphics epoch and discards events from retired workers. An active Public MCP frame observer keeps frame delivery enabled even when the viewer is hidden. A helper is retired before its executable is replaced.
 
-Implementation: [worker](../../../crates/oxideterm-remote-desktop/src/worker.rs), [frame queue](../../../crates/oxideterm-remote-desktop/src/frame_queue.rs), [session lifecycle](../../../crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs), [viewer frame state](../../../crates/oxideterm-gpui-remote-desktop/src/state.rs), [workspace session bridge](../../../crates/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs).
+Implementation: [worker](../../../crates/desktop/oxideterm-remote-desktop/src/worker.rs), [frame queue](../../../crates/desktop/oxideterm-remote-desktop/src/frame_queue.rs), [session lifecycle](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs), [viewer frame state](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/state.rs), [workspace session bridge](../../../crates/app/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs).
 
 ### Remote Layout Versus Local Fitting
 
@@ -1540,7 +1540,7 @@ flowchart TB
 
 In single-monitor mode, a fixed resolution stops automatic viewport following. In multi-monitor mode, a change in active displays recomputes the topology; a transient empty layout during hotplug leaves the last layout in place.
 
-Implementation: [layout and resize lifecycle](../../../crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs), [viewer controls](../../../crates/oxideterm-gpui-remote-desktop/src/session/panel.rs), [layout model](../../../crates/oxideterm-remote-desktop/src/model.rs).
+Implementation: [layout and resize lifecycle](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs), [viewer controls](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/panel.rs), [layout model](../../../crates/desktop/oxideterm-remote-desktop/src/model.rs).
 
 
 ---
@@ -1594,7 +1594,7 @@ flowchart TB
 
 The runtime coordinates recovery and rejects late results after cancellation or job replacement. A discovered SSH node uses an explicit provider re-resolution path rather than the saved-connection grace retry. AI and plugin callers reacquire resources through their own runtime boundaries.
 
-Implementation: [reconnect owner](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [SSH recovery stages](../../../crates/oxideterm-gpui-app/src/workspace/tabs/nodes.rs), [discovered SSH reconnect](../../../crates/oxideterm-gpui-app/src/workspace/discovery/open.rs).
+Implementation: [reconnect owner](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [SSH recovery stages](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/nodes.rs), [discovered SSH reconnect](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs).
 
 Reconnect is a workflow across several subsystems, not a terminal-only event.
 
@@ -1667,7 +1667,7 @@ flowchart TB
 
 Shared persistence does not mean an external CLI mutation immediately changes every mounted view. The desktop must load and apply the new state. Secret values use their own store; settings retain only the safe metadata or reference.
 
-Implementation: [settings view](../../../crates/oxideterm-gpui-settings-view/src/lib.rs), [store](../../../crates/oxideterm-settings/src/store.rs), [normalization](../../../crates/oxideterm-settings/src/normalize.rs), [desktop runtime apply](../../../crates/oxideterm-gpui-app/src/workspace/root/runtime_settings.rs), [CLI settings](../../../crates/oxideterm-cli/src/settings.rs).
+Implementation: [settings view](../../../crates/settings/oxideterm-gpui-settings-view/src/lib.rs), [store](../../../crates/settings/oxideterm-settings/src/store.rs), [normalization](../../../crates/settings/oxideterm-settings/src/normalize.rs), [desktop runtime apply](../../../crates/app/oxideterm-gpui-app/src/workspace/root/runtime_settings.rs), [CLI settings](../../../crates/app/oxideterm-cli/src/settings.rs).
 
 Settings are durable application state. The desktop Settings surface is the primary way to edit them interactively.
 
@@ -1751,7 +1751,7 @@ flowchart TB
 
 Cloud Sync v3 applies local values and publishes remote data separately. It rereads live stores before merging, so edits made during network work participate in the merge. Each v3 publication is a replica snapshot encrypted with the sync password. Sync can read older structured backups for migration. A download does not write to the remote backend; if publication fails after local apply, the staged publication remains available for retry.
 
-Implementation: [prepare, apply and publish](../../../crates/oxideterm-cloud-sync/src/operation/synchronize.rs), [v3 publication format](../../../crates/oxideterm-cloud-sync/src/sync_v3/publication.rs), [recovery journal](../../../crates/oxideterm-cloud-sync/src/sync_v3/recovery.rs), [desktop causal sync](../../../crates/oxideterm-gpui-cloud-sync/src/runtime/causal.rs).
+Implementation: [prepare, apply and publish](../../../crates/settings/oxideterm-cloud-sync/src/operation/synchronize.rs), [v3 publication format](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/publication.rs), [recovery journal](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/recovery.rs), [desktop causal sync](../../../crates/settings/oxideterm-gpui-cloud-sync/src/runtime/causal.rs).
 
 Cloud sync, backups, and `.oxide` bundles operate on persisted state, not on live terminal bytes.
 
@@ -1822,14 +1822,14 @@ flowchart TB
 
 Portable import checkpoints the connection store before applying connection and credential changes. Restoring a Cloud Sync rollback backup is a separate preview-and-apply path; the backup is distinct from the Cloud Sync v3 recovery journal.
 
-Implementation: [portable import view and workers](../../../crates/oxideterm-gpui-connections/src/session_manager/oxide_transfer.rs), [connection import](../../../crates/oxideterm-connections/src/oxide_file/transfer/import.rs), [desktop import stores](../../../crates/oxideterm-gpui-app/src/workspace/session_manager/oxide_actions.rs), [Cloud Sync restore](../../../crates/oxideterm-gpui-cloud-sync/src/runtime/operations.rs).
+Implementation: [portable import view and workers](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/oxide_transfer.rs), [connection import](../../../crates/connection/oxideterm-connections/src/oxide_file/transfer/import.rs), [desktop import stores](../../../crates/app/oxideterm-gpui-app/src/workspace/session_manager/oxide_actions.rs), [Cloud Sync restore](../../../crates/settings/oxideterm-gpui-cloud-sync/src/runtime/operations.rs).
 
 
 ---
 
 ## OxideSens AI Architecture
 
-The [conversation view](../../../crates/oxideterm-gpui-ai/src/conversation.rs) presents tool approvals, choices and usage. The [tool loop](../../../crates/oxideterm-ai/src/tool_loop/mod.rs) coordinates provider turns and child tasks. A child asks its parent for input; tool permissions still apply when a turn resumes.
+The [conversation view](../../../crates/ai/oxideterm-gpui-ai/src/conversation.rs) presents tool approvals, choices and usage. The [tool loop](../../../crates/ai/oxideterm-ai/src/tool_loop/mod.rs) coordinates provider turns and child tasks. A child asks its parent for input; tool permissions still apply when a turn resumes.
 
 ```mermaid
 %%{init: {"layout": "dagre", "flowchart": {"nodeSpacing": 45, "rankSpacing": 75, "curve": "basis"}}}%%
@@ -1869,7 +1869,7 @@ flowchart TB
 
 Native provider requests and ACP sessions use separate prompt builders and transports. ACP reasoning options remain session configuration. The ACP host-tools bridge accepts calls for the active turn and passes them through the same application tool policy as provider tool rounds. This bridge is independent of the Public MCP endpoint for external clients.
 
-Implementation: [provider turns](../../../crates/oxideterm-gpui-ai/src/conversation/provider.rs), [ACP turns](../../../crates/oxideterm-gpui-ai/src/conversation/acp_turn.rs), [ACP workspace](../../../crates/oxideterm-gpui-ai/src/acp.rs), [ACP host tools](../../../crates/oxideterm-acp-host-tools/src/runtime.rs).
+Implementation: [provider turns](../../../crates/ai/oxideterm-gpui-ai/src/conversation/provider.rs), [ACP turns](../../../crates/ai/oxideterm-gpui-ai/src/conversation/acp_turn.rs), [ACP workspace](../../../crates/ai/oxideterm-gpui-ai/src/acp.rs), [ACP host tools](../../../crates/ai/oxideterm-acp-host-tools/src/runtime.rs).
 
 OxideSens is a workspace-aware assistant. It uses configured providers and local app context; it does not require an OxideTerm account.
 
@@ -1962,7 +1962,7 @@ flowchart TB
 
 Approval and capability validation answer different questions. Permission to attempt an action does not make an old target reference current. A denial or stale reference terminates the execution branch; the transcript can still record that outcome.
 
-Implementation: [provider tool rounds](../../../crates/oxideterm-ai/src/tool_loop/round.rs), [ACP tool calls](../../../crates/oxideterm-ai/src/tool_loop/acp.rs), [policy](../../../crates/oxideterm-ai/src/policy.rs), [live target authority](../../../crates/oxideterm-ai/src/runtime_context/authority.rs).
+Implementation: [provider tool rounds](../../../crates/ai/oxideterm-ai/src/tool_loop/round.rs), [ACP tool calls](../../../crates/ai/oxideterm-ai/src/tool_loop/acp.rs), [policy](../../../crates/ai/oxideterm-ai/src/policy.rs), [live target authority](../../../crates/ai/oxideterm-ai/src/runtime_context/authority.rs).
 
 
 ---
@@ -2009,7 +2009,7 @@ flowchart TB
 
 Editors consume language resources, ordinary extensions run through the plugin host, and specialized helpers are started and stopped by the features that use them. Process discovery providers populate a device-local catalog; when a target opens an SSH session, the desktop node runtime owns its transport. Compatibility checks apply both to installed packages and marketplace version selection.
 
-Implementation: [runtime classification](../../../crates/oxideterm-plugin-registry/src/validation.rs), [compatibility](../../../crates/oxideterm-plugin-registry/src/compatibility.rs), [plugin lifecycle](../../../crates/oxideterm-gpui-app/src/workspace/plugin_entity.rs), [discovery runtime](../../../crates/oxideterm-gpui-app/src/workspace/plugin_entity/discovery.rs), [editor resources](../../../crates/oxideterm-editor-syntax/src/plugin.rs).
+Implementation: [runtime classification](../../../crates/plugin/oxideterm-plugin-registry/src/validation.rs), [compatibility](../../../crates/plugin/oxideterm-plugin-registry/src/compatibility.rs), [plugin lifecycle](../../../crates/plugin/oxideterm-gpui-plugins/src/plugin_entity.rs), [discovery runtime](../../../crates/plugin/oxideterm-gpui-plugins/src/plugin_entity/discovery.rs), [editor resources](../../../crates/editor/oxideterm-editor-syntax/src/plugin.rs).
 
 Plugins extend the app through manifest-declared capabilities and host-provided surfaces.
 
@@ -2068,7 +2068,7 @@ flowchart TB
 
 Host snapshots do not grant unrestricted access to the app. Calls are capability-scoped, late results from retired instances are rejected, and settings remain separate from secrets. A visible plugin panel is not an SSH transport owner.
 
-Implementation: [host API snapshot](../../../crates/oxideterm-gpui-app/src/workspace/plugin_lifecycle/host_api_snapshot.rs), [runtime host](../../../crates/oxideterm-plugin-host-api/src/runtime.rs), [scoped delivery and cleanup](../../../crates/oxideterm-gpui-app/src/workspace/plugin_entity.rs).
+Implementation: [host API snapshot](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_lifecycle/host_api_snapshot.rs), [runtime host](../../../crates/plugin/oxideterm-plugin-host-api/src/runtime.rs), [scoped delivery and cleanup](../../../crates/plugin/oxideterm-gpui-plugins/src/plugin_entity.rs).
 
 ### Dynamic Plugin Discovery Data Flow
 
@@ -2104,7 +2104,7 @@ Both views open targets by source and target ID. The workspace can reuse an elig
 
 Source settings can persist, but discovered targets and their session origins live only in memory. Refreshing or removing a source changes its catalog independently of saved connections; opening or reconnecting a target does not write a profile to the persistent connection store.
 
-Implementation: [in-memory catalog](../../../crates/oxideterm-discovery/src/catalog.rs), [workspace publication](../../../crates/oxideterm-gpui-app/src/workspace/discovery.rs), [session tree catalog](../../../crates/oxideterm-gpui-connections/src/session_manager/catalog.rs), [command palette](../../../crates/oxideterm-gpui-app/src/workspace/command_palette.rs), [open and reconnect](../../../crates/oxideterm-gpui-app/src/workspace/discovery/open.rs), [plugin launch and PTY replacement](../../../crates/oxideterm-gpui-app/src/workspace/plugin_entity/discovery/open.rs).
+Implementation: [in-memory catalog](../../../crates/connection/oxideterm-discovery/src/catalog.rs), [workspace publication](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs), [session tree catalog](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/catalog.rs), [command palette](../../../crates/app/oxideterm-gpui-app/src/workspace/command_palette.rs), [open and reconnect](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs), [plugin launch and PTY replacement](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_discovery.rs).
 
 ---
 
@@ -2164,7 +2164,7 @@ flowchart TB
 
 Management commands operate on persisted stores. A GUI launch hands the request to the desktop; the desktop owns the connection and any authentication prompts. Public MCP authenticates and scopes client requests before dispatching to the host. The host routes background work and actions that need a live desktop window separately, while SSH operations reuse the app's node router.
 
-Implementation: [CLI commands](../../../crates/oxideterm-cli/src/main.rs), [stdio bridge](../../../crates/oxideterm-cli/src/mcp.rs), [Public MCP service](../../../crates/oxideterm-public-mcp/src/service.rs), [host dispatch](../../../crates/oxideterm-public-mcp-host/src/background.rs), [desktop window adapter](../../../crates/oxideterm-gpui-app/src/workspace/public_mcp.rs).
+Implementation: [CLI commands](../../../crates/app/oxideterm-cli/src/main.rs), [stdio bridge](../../../crates/app/oxideterm-cli/src/mcp.rs), [Public MCP service](../../../crates/ai/oxideterm-public-mcp/src/service.rs), [host dispatch](../../../crates/ai/oxideterm-public-mcp-host/src/background.rs), [desktop window adapter](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp.rs).
 
 The `oxideterm` CLI companion shares configuration and data paths with the desktop app, but it is not the primary interactive interface.
 
@@ -2230,7 +2230,7 @@ The host dispatches terminal and remote desktop actions through the GPUI workspa
 
 A remote desktop gesture validates `graphics_epoch` before sending input, as it sends each event, and before returning a matching frame. Local keyboard or mouse input in that desktop interrupts the active gesture and releases pressed keys and buttons before taking over; the interrupted task cannot send further input or release keys belonging to the user.
 
-Implementation: [stdio bridge](../../../crates/oxideterm-cli/src/mcp.rs), [endpoint and client policy](../../../crates/oxideterm-public-mcp-host/src/endpoint.rs), [request policy and approval](../../../crates/oxideterm-public-mcp/src/service.rs), [background dispatch and operations](../../../crates/oxideterm-public-mcp-host/src/background.rs), [desktop adapter](../../../crates/oxideterm-gpui-app/src/workspace/public_mcp/desktops.rs), [gesture execution](../../../crates/oxideterm-gpui-remote-desktop/src/session/gesture.rs).
+Implementation: [stdio bridge](../../../crates/app/oxideterm-cli/src/mcp.rs), [endpoint and client policy](../../../crates/ai/oxideterm-public-mcp-host/src/endpoint.rs), [request policy and approval](../../../crates/ai/oxideterm-public-mcp/src/service.rs), [background dispatch and operations](../../../crates/ai/oxideterm-public-mcp-host/src/background.rs), [desktop adapter](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp/desktops.rs), [gesture execution](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/gesture.rs).
 
 ---
 
@@ -2271,9 +2271,9 @@ flowchart TB
 
 Cloud Sync v3 encrypts the entire publication. Credentials appear as separately scoped records only when sensitive credential sync is enabled. The Public MCP client registry also has its own boundary: it stores a digest of each bearer credential rather than a reusable token.
 
-[`oxideterm-security-key`](../../../crates/oxideterm-security-key/src/lib.rs) delegates SSH signing to a FIDO2 hardware key through a signing helper: the private key stays on the device, and the PIN is held in short-lived zeroizing buffers and never written to disk. [`oxideterm-app-lock`](../../../crates/oxideterm-app-lock/src/lib.rs) stores an Argon2id verifier rather than the unlock password and supports unlocking through the system's biometric prompt where available.
+[`oxideterm-security-key`](../../../crates/security/oxideterm-security-key/src/lib.rs) delegates SSH signing to a FIDO2 hardware key through a signing helper: the private key stays on the device, and the PIN is held in short-lived zeroizing buffers and never written to disk. [`oxideterm-app-lock`](../../../crates/security/oxideterm-app-lock/src/lib.rs) stores an Argon2id verifier rather than the unlock password and supports unlocking through the system's biometric prompt where available.
 
-Implementation: [connection credential storage](../../../crates/oxideterm-connections/src/keychain.rs), [v3 publication](../../../crates/oxideterm-cloud-sync/src/sync_v3/publication.rs), [Public MCP client authentication](../../../crates/oxideterm-public-mcp/src/auth.rs).
+Implementation: [connection credential storage](../../../crates/connection/oxideterm-connections/src/keychain.rs), [v3 publication](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/publication.rs), [Public MCP client authentication](../../../crates/ai/oxideterm-public-mcp/src/auth.rs).
 
 ### Secret Categories
 
@@ -2340,7 +2340,7 @@ flowchart TB
 
 These are separate cost centers: parsing, snapshot generation, layout, scene construction and presentation. Cache reuse depends on content, style and metrics; visibility controls presentation resources rather than transport ownership. CPU microbenchmarks cannot establish whole-window latency or cross-platform gains.
 
-Implementation: [terminal pane](../../../crates/oxideterm-gpui-terminal/src/app.rs), [view rendering](../../../crates/oxideterm-gpui-terminal-view/src/element/frame.rs), [tab visibility](../../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs), [delivery](../../../crates/oxideterm-gpui-app/src/workspace/delivery.rs).
+Implementation: [terminal pane](../../../crates/terminal/oxideterm-gpui-terminal/src/app.rs), [view rendering](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element/frame.rs), [tab visibility](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs), [delivery](../../../crates/app/oxideterm-gpui-app/src/workspace/delivery.rs).
 
 ### Terminal Responsiveness
 
@@ -2421,7 +2421,7 @@ flowchart TB
 
 This map locates implementation responsibilities. The tables below identify the concrete files; the subsystem diagrams explain channel acquisition, mutation and cleanup. A line to a domain family is not permission for every UI module to open a transport directly.
 
-Implementation: [workspace](../../../crates/oxideterm-gpui-app/src/workspace.rs), [runtime_entity](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [entity](../../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs).
+Implementation: [workspace](../../../crates/app/oxideterm-gpui-app/src/workspace.rs), [runtime_entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [entity](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs).
 
 ### GPUI Workspace Modules
 
@@ -2991,7 +2991,7 @@ flowchart TB
 
 Idle is a transport-pool state: a node binding can keep the transport addressable, but a jump child or other active consumer prevents idle retirement. A grace probe can recover the existing transport; a rebuild restores consumers against the replacement. Discovery-backed reconnects can refresh their resolved target rather than enter the ordinary grace-probe path.
 
-Implementation: [connection registry](../../../crates/oxideterm-ssh/src/connection_registry.rs), [runtime entity](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [reconnect policy](../../../crates/oxideterm-gpui-app/src/workspace/tabs/nodes.rs).
+Implementation: [connection registry](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs), [runtime entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [reconnect policy](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/nodes.rs).
 
 | State | Meaning | User Impact |
 |---|---|---|
@@ -3048,7 +3048,7 @@ flowchart TB
 
 Pause and resume act on the existing transfer control. An interruption can end the attempt even when it was paused; reconnection starts another attempt only for progress eligible for restart resume. User cancellation has a separate final state.
 
-Implementation: [transfer_manager](../../../crates/oxideterm-sftp/src/transfer_manager.rs).
+Implementation: [transfer_manager](../../../crates/transfer/oxideterm-sftp/src/transfer_manager.rs).
 
 | State | Meaning | Recovery or next action |
 |---|---|---|
@@ -3141,7 +3141,7 @@ flowchart TB
 
 The tool loop checks availability and arguments before policy. The workspace then validates any live handle at dispatch, after approval if required.
 
-Implementation: [tool loop](../../../crates/oxideterm-ai/src/tool_loop/round.rs), [runtime authority](../../../crates/oxideterm-ai/src/runtime_context/authority.rs), [workspace dispatch](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/ai/actions/tools/snapshot.rs).
+Implementation: [tool loop](../../../crates/ai/oxideterm-ai/src/tool_loop/round.rs), [runtime authority](../../../crates/ai/oxideterm-ai/src/runtime_context/authority.rs), [workspace dispatch](../../../crates/app/oxideterm-gpui-app/src/workspace/sidebar/ai/actions/tools/snapshot.rs).
 
 | State | Meaning | User Impact |
 |---|---|---|
@@ -3258,7 +3258,7 @@ flowchart TB
 
 Each lane has its own delivery and cleanup. Notifications come from the consumer that handles the event, such as the workspace bridge handling a pending Public MCP approval.
 
-Implementation: [node runtime entity](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [Host Tools delivery](../../../crates/oxideterm-gpui-host-tools/src/delivery.rs), [discovery workspace bridge](../../../crates/oxideterm-gpui-app/src/workspace/discovery.rs), and [Public MCP workspace bridge](../../../crates/oxideterm-gpui-app/src/workspace/public_mcp.rs).
+Implementation: [node runtime entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [Host Tools delivery](../../../crates/connection/oxideterm-gpui-host-tools/src/delivery.rs), [discovery workspace bridge](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs), and [Public MCP workspace bridge](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp.rs).
 
 ### Event Sources
 
@@ -3341,7 +3341,7 @@ flowchart TB
 
 A bounded drain limits dequeue work per UI wakeup. Wakeup coalescing leaves queued values intact; the consumer decides whether each value still belongs to the active request or target. For example, Host Tools keeps the latest GPU snapshot for the selected connection in each batch and drains action results separately.
 
-Implementation: [shared delivery primitives](../../../crates/oxideterm-workspace/src/delivery.rs) and [Host Tools delivery](../../../crates/oxideterm-gpui-host-tools/src/delivery.rs).
+Implementation: [shared delivery primitives](../../../crates/foundation/oxideterm-workspace/src/delivery.rs) and [Host Tools delivery](../../../crates/connection/oxideterm-gpui-host-tools/src/delivery.rs).
 
 
 ---

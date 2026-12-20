@@ -1,0 +1,35 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-palette"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+
+[dependencies]
+gpui.workspace = true
+oxideterm-connections.workspace = true
+oxideterm-discovery.workspace = true
+oxideterm-forwarding = { workspace = true, default-features = true }
+oxideterm-gpui-connections.workspace = true
+oxideterm-gpui-host-tools.workspace = true
+oxideterm-gpui-quick-commands.workspace = true
+oxideterm-gpui-shell.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-plugin-registry.workspace = true
+oxideterm-quick-commands.workspace = true
+oxideterm-remote-desktop.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-ssh-launch.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+tokio.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3.23"
+chrono.workspace = true
+serde_json.workspace = true

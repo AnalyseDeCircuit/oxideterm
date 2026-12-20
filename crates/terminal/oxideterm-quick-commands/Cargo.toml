@@ -1,0 +1,18 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-quick-commands"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+oxideterm-atomic-file.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+web-time.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies]
+oxideterm-audit.workspace = true

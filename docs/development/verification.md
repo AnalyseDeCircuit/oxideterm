@@ -14,7 +14,7 @@ Verify the contract that changed on the target that owns it. A clean crate check
 | Change area | Focused evidence |
 | --- | --- |
 | Documentation | Validate relative paths and section anchors, then run `git diff --check` on the edited docs. No Rust compilation. |
-| Locale keys or new translation calls | Update all [11 locale catalogs](../../crates/oxideterm-i18n/locales/), then run [`python3 scripts/quality/audit_i18n.py`](../../scripts/quality/audit_i18n.py) once. Inspect the rendered strings if wording, placeholders or fit changed. A locale-only audit does not need a crate build. |
+| Locale keys or new translation calls | Update all [11 locale catalogs](../../crates/foundation/oxideterm-i18n/locales/), then run [`python3 scripts/quality/audit_i18n.py`](../../scripts/quality/audit_i18n.py) once. Inspect the rendered strings if wording, placeholders or fit changed. A locale-only audit does not need a crate build. |
 | New or modified Rust test | Run [`python3 scripts/quality/audit_tests.py`](../../scripts/quality/audit_tests.py) once, then the relevant test or test group; confirm a nonzero match. |
 | Feature UI, settings, IDE or host tools | Start in the owning `oxideterm-gpui-*` crate. Check the real action, selection and result. For IDE changes, exercise the affected local/SFTP/agent file backend. For host tools, confirm the operation is bound to the selected host/runtime. Test the desktop shell only when its integration changed. |
 | Terminal behavior or graphics | Choose `oxideterm-gpui-terminal-view` for view layout, selection or paint, `oxideterm-gpui-terminal` for session and transport integration, and the owning parser/model crate for byte semantics. Exercise the affected shell, TUI or graphics fixture. |

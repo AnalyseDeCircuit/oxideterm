@@ -84,7 +84,7 @@ oxideterm oxide import ./profile.oxide --strategy rename --password-env OXIDE_PA
 
 ## `.oxide` 格式规范与自主解包
 
-出于安全原则，OxideTerm 界面不提供一键明文批量导出密码和私钥的功能；但 `.oxide` 并非私有黑盒——文件结构、加密参数和字段定义全部开源公开（源码位于 `crates/oxideterm-connections/src/oxide_file/`）。使用你自己在导出时设置的密码即可随时离线解包，并将连接、密码、内嵌/托管私钥转换为其他工具所需的任意格式。
+出于安全原则，OxideTerm 界面不提供一键明文批量导出密码和私钥的功能；但 `.oxide` 并非私有黑盒——文件结构、加密参数和字段定义全部开源公开（源码位于 `crates/connection/oxideterm-connections/src/oxide_file/`）。使用你自己在导出时设置的密码即可随时离线解包，并将连接、密码、内嵌/托管私钥转换为其他工具所需的任意格式。
 
 ### 二进制结构
 

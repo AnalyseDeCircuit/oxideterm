@@ -13,6 +13,7 @@ ROOT_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = (
     ROOT_DIR
     / "crates"
+    / "app"
     / "oxideterm-gpui-app"
     / "resources"
     / "macos"
@@ -21,6 +22,7 @@ DEFAULT_OUTPUT = (
 DEFAULT_DMG_BACKGROUND = (
     ROOT_DIR
     / "crates"
+    / "app"
     / "oxideterm-gpui-app"
     / "resources"
     / "macos"
@@ -29,6 +31,7 @@ DEFAULT_DMG_BACKGROUND = (
 APP_ICON = (
     ROOT_DIR
     / "crates"
+    / "app"
     / "oxideterm-gpui-app"
     / "resources"
     / "icons"

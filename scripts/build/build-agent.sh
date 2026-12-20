@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 AGENT_MANIFEST="$ROOT_DIR/agent/Cargo.toml"
-OUT_DIR="$ROOT_DIR/crates/oxideterm-gpui-app/resources/agents"
+OUT_DIR="$ROOT_DIR/crates/app/oxideterm-gpui-app/resources/agents"
 TARGETS=(
   "x86_64-unknown-linux-musl:x86_64-linux-musl"
   "aarch64-unknown-linux-musl:aarch64-linux-musl"

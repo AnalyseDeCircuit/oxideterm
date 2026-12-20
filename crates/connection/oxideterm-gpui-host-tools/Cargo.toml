@@ -1,0 +1,42 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-host-tools"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+chrono.workspace = true
+gpui.workspace = true
+oxideterm-connection-monitor.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-topology.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+serde_json.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+oxideterm-audit.workspace = true
+oxideterm-ssh.workspace = true
+tokio.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+chrono = { workspace = true, features = ["wasmbind"] }
+futures-util.workspace = true
+web-time.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3.23"
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }

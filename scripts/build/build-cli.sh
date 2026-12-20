@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OUT_ROOT="$ROOT_DIR/crates/oxideterm-gpui-app/resources/cli-bin"
+OUT_ROOT="$ROOT_DIR/crates/app/oxideterm-gpui-app/resources/cli-bin"
 TARGET_TRIPLE="${1:-}"
 PROFILE="${OXIDETERM_CLI_PROFILE:-release}"
 BIN_NAME="oxideterm"

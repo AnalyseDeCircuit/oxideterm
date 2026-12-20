@@ -1,0 +1,29 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-network-proxy"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[features]
+default = ["app"]
+app = [
+  "dep:oxideterm-connections",
+  "dep:oxideterm-settings",
+  "dep:parking_lot",
+  "dep:reqwest",
+  "dep:rustls",
+]
+
+[dependencies]
+tokio.workspace = true
+base64.workspace = true
+oxideterm-connections = { workspace = true, optional = true }
+oxideterm-settings = { workspace = true, optional = true }
+parking_lot = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+thiserror.workspace = true
+tracing.workspace = true
+zeroize.workspace = true

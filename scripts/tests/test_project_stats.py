@@ -43,8 +43,8 @@ class ProjectStatsTests(unittest.TestCase):
                 "README.md": "# Docs\n",
                 "target/build.rs": "fn generated() {}\n",
                 "private/scratch.rs": "fn private() {}\n",
-                "crates/oxideterm-theme/src/generated.rs": "fn table() {}\n",
-                "crates/oxideterm-gpui-ui/resources/icons.json": '{}\n',
+                "crates/ui/oxideterm-theme/src/generated.rs": "fn table() {}\n",
+                "crates/ui/oxideterm-gpui-ui/resources/icons.json": '{}\n',
                 "deleted.rs": "fn removed() {}\n",
             }
             for name, content in fixtures.items():

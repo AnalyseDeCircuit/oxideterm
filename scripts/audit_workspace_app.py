@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Iterable
 
 
-WORKSPACE_FILE = Path("crates/oxideterm-gpui-app/src/workspace.rs")
-WORKSPACE_DIRECTORY = Path("crates/oxideterm-gpui-app/src/workspace")
+WORKSPACE_FILE = Path("crates/app/oxideterm-gpui-app/src/workspace.rs")
+WORKSPACE_DIRECTORY = Path("crates/app/oxideterm-gpui-app/src/workspace")
 ROOT_RENDER_FILE = WORKSPACE_DIRECTORY / "root/render.rs"
 WINDOW_SHELL_FILE = WORKSPACE_DIRECTORY / "window_shell.rs"
 ROOT_INIT_FILE = WORKSPACE_DIRECTORY / "root/init.rs"

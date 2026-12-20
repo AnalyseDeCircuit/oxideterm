@@ -8,7 +8,7 @@ desktop
 
 ## Stack
 
-Rust + GPUI native desktop framework targeting macOS, Windows, and Linux (`crates/oxideterm-theme`, `crates/oxideterm-gpui-ui`, `crates/oxideterm-gpui-app`, `crates/oxideterm-gpui-ide`, `crates/oxideterm-gpui-terminal`, `crates/oxideterm-gpui-editor`, `crates/oxideterm-gpui-remote-desktop`, `crates/oxideterm-gpui-settings-view`, `crates/oxideterm-gpui-cloud-sync`).
+Rust + GPUI native desktop framework targeting macOS, Windows, and Linux (`crates/ui/oxideterm-theme`, `crates/ui/oxideterm-gpui-ui`, `crates/app/oxideterm-gpui-app`, `crates/editor/oxideterm-gpui-ide`, `crates/terminal/oxideterm-gpui-terminal`, `crates/editor/oxideterm-gpui-editor`, `crates/desktop/oxideterm-gpui-remote-desktop`, `crates/settings/oxideterm-gpui-settings-view`, `crates/settings/oxideterm-gpui-cloud-sync`).
 
 ## Users
 

@@ -1,0 +1,33 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-editor"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[features]
+default = []
+# Opt-in gate for manual memory/throughput benchmark tests in surface/performance.rs.
+bench = []
+
+[dependencies]
+gpui.workspace = true
+oxideterm-gpui-ui.workspace = true
+tracing.workspace = true
+zeroize.workspace = true
+serde.workspace = true
+regex.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-editor-syntax.workspace = true
+oxideterm-plugin-manifest.workspace = true
+oxideterm-theme.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+zip.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+gpui = { workspace = true, features = ["test-support"] }

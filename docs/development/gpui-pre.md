@@ -2,7 +2,7 @@
 
 [简体中文](zh-Hans/gpui-pre.md)
 
-A product behavior belongs in its owning feature crate. Shared OxideTerm components belong in [`oxideterm-gpui-ui`](../../crates/oxideterm-gpui-ui/), while desktop and platform wiring belongs in the application shell or [`oxideterm-gpui-platform`](../../crates/oxideterm-gpui-platform/). Patch GPUI only when a minimal reproduction reaches a framework or backend contract that those layers cannot own. The [product UI guide](gpui-product-ui.md) describes where to place feature state and rendering.
+A product behavior belongs in its owning feature crate. Shared OxideTerm components belong in [`oxideterm-gpui-ui`](../../crates/ui/oxideterm-gpui-ui/), while desktop and platform wiring belongs in the application shell or [`oxideterm-gpui-platform`](../../crates/ui/oxideterm-gpui-platform/). Patch GPUI only when a minimal reproduction reaches a framework or backend contract that those layers cannot own. The [product UI guide](gpui-product-ui.md) describes where to place feature state and rendering.
 
 ## Platform Ownership Map
 
@@ -15,7 +15,7 @@ A product behavior belongs in its owning feature crate. Shared OxideTerm compone
 | WGPU shader, GPU upload or resource recovery | [`gpui_renderer_wgpu`](../../crates/gpui-pre/gpui_wgpu/src/) | Separate a compositor/window symptom from renderer input, upload and presentation. |
 | Browser backend or Web API behavior | [`gpui_platform_web`](../../crates/gpui-pre/gpui_web/src/) | Browser reproduction and `wasm32-unknown-unknown` compilation through the actual browser host. |
 
-For relative-pointer bugs, trace from [the GPUI platform contract](../../crates/gpui-pre/gpui/src/platform.rs) into the matching OS backend and back to the consumer. The platform acquires and releases the capture guard; the remote-desktop session owns its lifetime. `MouseMoveEvent::relative_delta` alone is not proof of capture because macOS reports deltas outside capture as well. Check guard drop and focus loss on the affected host. For framebuffer or texture bugs, start with the product [frame state](../../crates/oxideterm-gpui-remote-desktop/src/state.rs), [viewer uploads](../../crates/oxideterm-gpui-remote-desktop/src/view.rs) and [session lifecycle](../../crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs). The app's [remote-desktop glue](../../crates/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs) binds sessions to windows and supplies product services; it does not own framebuffer policy.
+For relative-pointer bugs, trace from [the GPUI platform contract](../../crates/gpui-pre/gpui/src/platform.rs) into the matching OS backend and back to the consumer. The platform acquires and releases the capture guard; the remote-desktop session owns its lifetime. `MouseMoveEvent::relative_delta` alone is not proof of capture because macOS reports deltas outside capture as well. Check guard drop and focus loss on the affected host. For framebuffer or texture bugs, start with the product [frame state](../../crates/desktop/oxideterm-gpui-remote-desktop/src/state.rs), [viewer uploads](../../crates/desktop/oxideterm-gpui-remote-desktop/src/view.rs) and [session lifecycle](../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs). The app's [remote-desktop glue](../../crates/app/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs) binds sessions to windows and supplies product services; it does not own framebuffer policy.
 
 ## Maintain The Recorded Vendor Delta
 

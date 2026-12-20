@@ -417,7 +417,7 @@ cargo run
 ./scripts/build/build-agent.sh
 ```
 
-使用 Nix 时，可以运行 `nix build .#oxideterm`、`nix run .#oxideterm` 或 `nix develop`。CLI 的构建产物位于 `crates/oxideterm-gpui-app/resources/cli-bin/<target-triple>/oxideterm`。
+使用 Nix 时，可以运行 `nix build .#oxideterm`、`nix run .#oxideterm` 或 `nix develop`。CLI 的构建产物位于 `crates/app/oxideterm-gpui-app/resources/cli-bin/<target-triple>/oxideterm`。
 
 ### 整体结构
 

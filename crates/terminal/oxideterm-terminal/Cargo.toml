@@ -1,0 +1,80 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-terminal"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+
+[features]
+default = []
+bench = []
+
+[dependencies]
+oxideterm-environment.workspace = true
+oxideterm-audit.workspace = true
+alacritty_terminal.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+btleplug.workspace = true
+crossbeam-channel.workspace = true
+dunce.workspace = true
+futures-util.workspace = true
+fernomade-predict.workspace = true
+libc.workspace = true
+memchr.workspace = true
+regex.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-ble.workspace = true
+oxideterm-docker.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-local-command.workspace = true
+oxideterm-modem-transfer.workspace = true
+oxideterm-mosh.workspace = true
+oxideterm-et = { workspace = true, default-features = true }
+oxideterm-network-proxy.workspace = true
+oxideterm-terminal-emulator.workspace = true
+oxideterm-terminal-encoding.workspace = true
+oxideterm-terminal-graphics.workspace = true
+oxideterm-terminal-model.workspace = true
+oxideterm-terminal-triggers.workspace = true
+oxideterm-tmux.workspace = true
+oxideterm-trzsz.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+parking_lot.workspace = true
+polling.workspace = true
+serialport.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tempfile = "3.23"
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true }
+
+[dev-dependencies]
+oxideterm-discovery.workspace = true
+russh.workspace = true
+rand10.workspace = true
+criterion.workspace = true
+foldhash = "0.2"
+
+[[bench]]
+name = "terminal_pipeline"
+harness = false
+required-features = ["bench"]
+
+[[bench]]
+name = "privilege_prompt_stream"
+harness = false
+required-features = ["bench"]
+
+[[bench]]
+name = "history_search"
+harness = false
+required-features = ["bench"]

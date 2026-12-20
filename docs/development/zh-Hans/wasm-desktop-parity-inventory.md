@@ -6,7 +6,7 @@
 
 ## 工作区全部标签类型
 
-依据：[标签类型](../../../crates/oxideterm-workspace/src/lib.rs)、[桌面标签内容分派](../../../crates/oxideterm-gpui-app/src/workspace/tabs/detach.rs)、[Web 的 action、page 与窗格挂载](../../../crates/oxideterm-gpui-web/src/host.rs)、[Web 终端创建](../../../crates/oxideterm-gpui-web/src/terminal.rs)、[文件页分派](../../../crates/oxideterm-gpui-web/src/files.rs)。表中的“无入口”指通常的页面动作；例外单列。欢迎空态、右栏、弹窗不是新的标签类型。
+依据：[标签类型](../../../crates/foundation/oxideterm-workspace/src/lib.rs)、[桌面标签内容分派](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/detach.rs)、[Web 的 action、page 与窗格挂载](../../../crates/app/oxideterm-gpui-web/src/host.rs)、[Web 终端创建](../../../crates/app/oxideterm-gpui-web/src/terminal.rs)、[文件页分派](../../../crates/app/oxideterm-gpui-web/src/files.rs)。表中的“无入口”指通常的页面动作；例外单列。欢迎空态、右栏、弹窗不是新的标签类型。
 
 | TabKind | 桌面用途 | 浏览器 Demo | 浏览器 WSS |
 |---|---|---|---|
@@ -34,7 +34,7 @@
 
 ## 设置：13 个一级页，89 种分区
 
-页面和顺序由[桌面与 Web 共用的路由](../../../crates/oxideterm-settings-model/src/navigation.rs)决定。[浏览器能力限制](../../../crates/oxideterm-gpui-settings-view/src/surface/portable/availability.rs)只影响操作，不移除页面和搜索入口。“列入”不代表所有子操作均可用。文档、错误和快捷键范围按运行状态显示。
+页面和顺序由[桌面与 Web 共用的路由](../../../crates/settings/oxideterm-settings-model/src/navigation.rs)决定。[浏览器能力限制](../../../crates/settings/oxideterm-gpui-settings-view/src/surface/portable/availability.rs)只影响操作，不移除页面和搜索入口。“列入”不代表所有子操作均可用。文档、错误和快捷键范围按运行状态显示。
 
 | 分区 ID | Web 页面 | 实际行为或缺口 |
 |---|---|---|
@@ -130,7 +130,7 @@
 
 ## 快捷键：共享动作目录与 Web 实际入口
 
-来源：[共享目录](../../../crates/oxideterm-gpui-shell/src/shortcuts/definitions.rs)、[Web 根键盘处理](../../../crates/oxideterm-gpui-web/src/host.rs)、[Web 命令面板](../../../crates/oxideterm-gpui-web/src/palette.rs)。目录包括按平台或终端状态生效的动作。以下对照的是 **Web 工作台根处理器**，不是浏览器默认键或控件内部的事件；例如终端能够粘贴、IDE 能编辑，不能因为根处理器没消费对应 ID 就判定功能不存在。
+来源：[共享目录](../../../crates/ui/oxideterm-gpui-shell/src/shortcuts/definitions.rs)、[Web 根键盘处理](../../../crates/app/oxideterm-gpui-web/src/host.rs)、[Web 命令面板](../../../crates/app/oxideterm-gpui-web/src/palette.rs)。目录包括按平台或终端状态生效的动作。以下对照的是 **Web 工作台根处理器**，不是浏览器默认键或控件内部的事件；例如终端能够粘贴、IDE 能编辑，不能因为根处理器没消费对应 ID 就判定功能不存在。
 
 **已由 Web 工作台派发：** 新建终端/连接、关闭当前或其他标签、上/下一标签及 `app.goToTab1…9`、设置、命令面板、左栏、隐私模式（`app.privacyMode`）、Demo 复制终端（`terminal.duplicate`）、禅模式、全屏、后退/前进、水平/垂直分屏、切换与关闭窗格、终端搜索、字号增减与重置、快捷键设置、AI 侧栏。文件页与预览另按当前控件解析改键，包括打开、预览、翻页、缩放和旋转。命令面板和快捷键执行同一动作；连接、分屏及助手取决于宿主和当前会话。
 

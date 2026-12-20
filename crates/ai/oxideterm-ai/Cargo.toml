@@ -1,0 +1,66 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-ai"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+oxideterm-settings.workspace = true
+parking_lot.workspace = true
+regex.workspace = true
+rust-stemmers = "1"
+rmp-serde.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+url.workspace = true
+web-time.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+bytes.workspace = true
+flate2.workspace = true
+agent-client-protocol.workspace = true
+async-process.workspace = true
+image.workspace = true
+chrono.workspace = true
+libc.workspace = true
+instant-distance = { version = "0.6.1", features = ["with-serde"] }
+eventsource-stream = "0.2.3"
+futures-util.workspace = true
+futures.workspace = true
+oxideterm-acp-host-tools.workspace = true
+oxideterm-audit.workspace = true
+oxideterm-connections.workspace = true
+oxideterm-forwarding.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+oxideterm-ssh.workspace = true
+oxideterm-sftp.workspace = true
+oxideterm-ide-fs.workspace = true
+oxideterm-atomic-file.workspace = true
+oxideterm-network-proxy.workspace = true
+oxideterm-portable-runtime.workspace = true
+oxideterm-secret-store.workspace = true
+rand.workspace = true
+redb = "2.1"
+reqwest.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+whoami.workspace = true
+zstd = "0.13"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+uuid = { workspace = true, features = ["js"] }
+
+[dev-dependencies]
+tempfile = "3.23"
+
+[target.'cfg(windows)'.dependencies]
+oxideterm-local-command.workspace = true
+windows = { workspace = true }

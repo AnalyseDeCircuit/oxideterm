@@ -1,0 +1,17 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-onboarding"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+gpui.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-theme.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

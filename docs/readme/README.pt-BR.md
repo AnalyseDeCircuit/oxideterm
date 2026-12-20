@@ -417,7 +417,7 @@ cargo run
 ./scripts/build/build-agent.sh
 ```
 
-Com Nix: `nix build .#oxideterm`, `nix run .#oxideterm` ou `nix develop`. A CLI é preparada em `crates/oxideterm-gpui-app/resources/cli-bin/<target-triple>/oxideterm`.
+Com Nix: `nix build .#oxideterm`, `nix run .#oxideterm` ou `nix develop`. A CLI é preparada em `crates/app/oxideterm-gpui-app/resources/cli-bin/<target-triple>/oxideterm`.
 
 ### Arquitetura
 

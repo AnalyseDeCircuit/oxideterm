@@ -417,7 +417,7 @@ cargo run
 ./scripts/build/build-agent.sh
 ```
 
-Nix では `nix build .#oxideterm`、`nix run .#oxideterm`、`nix develop` を使用します。CLI は `crates/oxideterm-gpui-app/resources/cli-bin/<target-triple>/oxideterm` に配置されます。
+Nix では `nix build .#oxideterm`、`nix run .#oxideterm`、`nix develop` を使用します。CLI は `crates/app/oxideterm-gpui-app/resources/cli-bin/<target-triple>/oxideterm` に配置されます。
 
 ### 全体の構成
 

@@ -1,0 +1,21 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-session-adapter"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+oxideterm-remote-desktop.workspace = true
+oxideterm-connections.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-sftp.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-terminal.workspace = true
+
+[dev-dependencies]
+chrono.workspace = true
+
+[target.'cfg(not(target_os = "macos"))'.dev-dependencies]
+keyring.workspace = true

@@ -6,7 +6,7 @@ This routing reference accompanies the [main audit](wasm-desktop-parity.md). It 
 
 ## All workspace tab types
 
-Sources: [tab types](../../crates/oxideterm-workspace/src/lib.rs), [desktop tab content dispatch](../../crates/oxideterm-gpui-app/src/workspace/tabs/detach.rs), [Web action, page, and pane mounting](../../crates/oxideterm-gpui-web/src/host.rs), [Web terminal creation](../../crates/oxideterm-gpui-web/src/terminal.rs), and [file page dispatch](../../crates/oxideterm-gpui-web/src/files.rs). “No entry point” refers to ordinary page actions; exceptions are listed separately. The welcome empty state, right sidebar, and dialogs are not additional tab types.
+Sources: [tab types](../../crates/foundation/oxideterm-workspace/src/lib.rs), [desktop tab content dispatch](../../crates/app/oxideterm-gpui-app/src/workspace/tabs/detach.rs), [Web action, page, and pane mounting](../../crates/app/oxideterm-gpui-web/src/host.rs), [Web terminal creation](../../crates/app/oxideterm-gpui-web/src/terminal.rs), and [file page dispatch](../../crates/app/oxideterm-gpui-web/src/files.rs). “No entry point” refers to ordinary page actions; exceptions are listed separately. The welcome empty state, right sidebar, and dialogs are not additional tab types.
 
 | TabKind | Desktop use | Browser Demo | Browser WSS |
 |---|---|---|---|
@@ -34,7 +34,7 @@ Sources: [tab types](../../crates/oxideterm-workspace/src/lib.rs), [desktop tab 
 
 ## Settings: 13 tabs and 89 section types
 
-Desktop and Web use the same [section routes and order](../../crates/oxideterm-settings-model/src/navigation.rs). [Browser restrictions](../../crates/oxideterm-gpui-settings-view/src/surface/portable/availability.rs) apply to actions, not page visibility or search. Listed sections may have limited actions. Documents, errors, and shortcut scopes depend on runtime state.
+Desktop and Web use the same [section routes and order](../../crates/settings/oxideterm-settings-model/src/navigation.rs). [Browser restrictions](../../crates/settings/oxideterm-gpui-settings-view/src/surface/portable/availability.rs) apply to actions, not page visibility or search. Listed sections may have limited actions. Documents, errors, and shortcut scopes depend on runtime state.
 
 | Section ID | Web page | Actual behavior or gap |
 |---|---|---|
@@ -130,7 +130,7 @@ Desktop and Web use the same [section routes and order](../../crates/oxideterm-s
 
 ## Shortcuts: shared action catalog and actual Web entry points
 
-Sources: the [shared catalog](../../crates/oxideterm-gpui-shell/src/shortcuts/definitions.rs), [Web root keyboard handler](../../crates/oxideterm-gpui-web/src/host.rs), and [Web command palette](../../crates/oxideterm-gpui-web/src/palette.rs). The catalog includes actions that depend on the platform or terminal state. This comparison covers the **Web workspace root handler**, not browser defaults or internal control events. For example, terminals can paste and the IDE can edit even if the root handler does not consume the corresponding IDs.
+Sources: the [shared catalog](../../crates/ui/oxideterm-gpui-shell/src/shortcuts/definitions.rs), [Web root keyboard handler](../../crates/app/oxideterm-gpui-web/src/host.rs), and [Web command palette](../../crates/app/oxideterm-gpui-web/src/palette.rs). The catalog includes actions that depend on the platform or terminal state. This comparison covers the **Web workspace root handler**, not browser defaults or internal control events. For example, terminals can paste and the IDE can edit even if the root handler does not consume the corresponding IDs.
 
 **Dispatched by the Web workspace:** New Terminal/Connection, close the current tab or other tabs, previous/next tab and `app.goToTab1…9`, Settings, command palette, left sidebar, privacy mode (`app.privacyMode`), duplicate terminal in Demo (`terminal.duplicate`), Zen Mode, fullscreen, back/forward, horizontal and vertical splits, switch and close panes, terminal search, increase/decrease/reset font size, shortcut settings, and the AI sidebar. File pages and previews resolve rebindings in the active control for actions including opening, previewing, paging, zooming, and rotating. The palette and shortcuts run the same actions. Connections, splits, and the assistant depend on the host and current session.
 

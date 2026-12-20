@@ -84,7 +84,7 @@ oxideterm oxide import ./profile.oxide --strategy rename --password-env OXIDE_PA
 
 ## `.oxide` Format Specification and Offline Unpacking
 
-For security reasons, OxideTerm does not provide a one-click plaintext dump of saved server passwords and private keys in the UI. However, `.oxide` is not a proprietary black box: its binary layout, cryptography, and schema are fully open source (see `crates/oxideterm-connections/src/oxide_file/`). With the encryption password you chose at export time, you can decrypt an archive offline at any time and convert connections, passwords, and embedded or managed private keys into any format you need.
+For security reasons, OxideTerm does not provide a one-click plaintext dump of saved server passwords and private keys in the UI. However, `.oxide` is not a proprietary black box: its binary layout, cryptography, and schema are fully open source (see `crates/connection/oxideterm-connections/src/oxide_file/`). With the encryption password you chose at export time, you can decrypt an archive offline at any time and convert connections, passwords, and embedded or managed private keys into any format you need.
 
 ### Binary Layout
 

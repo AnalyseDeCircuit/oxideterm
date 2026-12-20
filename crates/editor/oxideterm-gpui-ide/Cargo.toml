@@ -1,0 +1,27 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-ide"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+gpui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-editor-syntax.workspace = true
+oxideterm-gpui-editor.workspace = true
+oxideterm-gpui-markdown.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-ide-core.workspace = true
+oxideterm-theme.workspace = true
+unicode-segmentation.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+oxideterm-audit.workspace = true
+oxideterm-ide-fs.workspace = true
+oxideterm-ssh.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

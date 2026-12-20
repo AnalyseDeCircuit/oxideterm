@@ -1,0 +1,51 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-plugin-host-api"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[features]
+default = []
+wasm-runtime = ["dep:oxideterm-plugin-wasm-runtime"]
+
+[dependencies]
+anyhow.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+oxideterm-notification-center.workspace = true
+oxideterm-quick-commands.workspace = true
+oxideterm-environment.workspace = true
+base64.workspace = true
+chrono.workspace = true
+oxideterm-ai.workspace = true
+oxideterm-audit.workspace = true
+oxideterm-connection-monitor.workspace = true
+oxideterm-connections.workspace = true
+oxideterm-ide-core.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-forwarding = { workspace = true, default-features = true }
+oxideterm-network-proxy.workspace = true
+oxideterm-plugin-manifest.workspace = true
+oxideterm-plugin-protocol.workspace = true
+oxideterm-plugin-registry.workspace = true
+oxideterm-plugin-wasm-runtime = { workspace = true, optional = true }
+oxideterm-settings.workspace = true
+oxideterm-sftp.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-terminal.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+wat = "1.250.0"
+
+[target.'cfg(windows)'.dependencies]
+oxideterm-local-command.workspace = true

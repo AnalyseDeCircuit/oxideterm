@@ -8,9 +8,9 @@ Before changing a runtime hot path, capture its baseline on the environment that
 
 | Symptom | Starting point | What it measures |
 | --- | --- | --- |
-| Output takes too long to reach the terminal grid | [`terminal_pipeline`](../../crates/oxideterm-terminal/benches/terminal_pipeline.rs), [`history`](../../crates/alacritty-terminal/benches/history.rs), or [process-to-PTY workload](#terminal-benchmark-workloads) | Separate parser/grid time, recording-playback pipeline time, and process-to-PTY throughput. None measures physical display presentation. |
-| Scrolling, selection, or a warmed redraw hitches | [`terminal_render`](../../crates/oxideterm-gpui-terminal/benches/terminal_render.rs), then the affected native renderer | Headless layout and scene work; verify the frame users actually see on the affected platform. |
-| Image bursts or animation retain too much memory | [`graphics_ingress`](../../crates/oxideterm-terminal-graphics/benches/graphics_ingress.rs) and [`image_cache`](../../crates/oxideterm-gpui-terminal/benches/image_cache.rs) | Protocol scanning and host-side cache work. Measure GPU memory and playback power separately. |
+| Output takes too long to reach the terminal grid | [`terminal_pipeline`](../../crates/terminal/oxideterm-terminal/benches/terminal_pipeline.rs), [`history`](../../crates/vendor/alacritty-terminal/benches/history.rs), or [process-to-PTY workload](#terminal-benchmark-workloads) | Separate parser/grid time, recording-playback pipeline time, and process-to-PTY throughput. None measures physical display presentation. |
+| Scrolling, selection, or a warmed redraw hitches | [`terminal_render`](../../crates/terminal/oxideterm-gpui-terminal/benches/terminal_render.rs), then the affected native renderer | Headless layout and scene work; verify the frame users actually see on the affected platform. |
+| Image bursts or animation retain too much memory | [`graphics_ingress`](../../crates/terminal/oxideterm-terminal-graphics/benches/graphics_ingress.rs) and [`image_cache`](../../crates/terminal/oxideterm-gpui-terminal/benches/image_cache.rs) | Protocol scanning and host-side cache work. Measure GPU memory and playback power separately. |
 | SSH output or file operations wait on I/O | [SSH parser stages](ssh-terminal-parsing.md) or the affected [runtime owner](runtime-ownership.md) | Distinguish channel delivery, worker completion, UI application and presentation. For file operations, record the endpoint, file sizes and network conditions. |
 | Editor allocations rise with file size or tab count | [Native editor memory](native-editor-memory.md) | Separate retained text, snapshots, syntax/layout caches and temporary allocations. |
 
@@ -39,12 +39,12 @@ Use the same fixture size, warm-up count, measured-run count, terminal dimension
 
 ### Where terminal output work happens
 
-- [VTE](../../crates/vte/src/lib.rs) can dispatch contiguous printable UTF-8 and complete eligible CRLF lines in batches. Control sequences and split UTF-8 still take the parser paths that preserve their semantics.
-- [Terminal grid](../../crates/alacritty-terminal/src/term/mod.rs) batches mixed text and uses equivalent fast width lookups for common characters. Insert mode, combining marks, wrap boundaries, and existing wide cells keep the handling required by their state. When the fast-path constraints allow it, lines that leave the viewport within the same batch can go directly to history through [Grid](../../crates/alacritty-terminal/src/grid/mod.rs).
-- [Packed history](../../crates/alacritty-terminal/src/term/cell/history.rs) stores compact text runs or indexed cells. The text form represents wide spacers separately from style changes so contiguous CJK text need not exhaust the style-run budget. Dense changes and cells with extra data still have their owning fallbacks. There is no cross-line compression tier.
-- The [GPUI terminal view](../../crates/oxideterm-gpui-terminal-view/src/element/paint.rs) shapes and paints visible rows separately from parser and history work. Measure new mixed-script rows separately from warmed rows; cache reuse does not remove the shaping and font fallback cost of new content.
+- [VTE](../../crates/vendor/vte/src/lib.rs) can dispatch contiguous printable UTF-8 and complete eligible CRLF lines in batches. Control sequences and split UTF-8 still take the parser paths that preserve their semantics.
+- [Terminal grid](../../crates/vendor/alacritty-terminal/src/term/mod.rs) batches mixed text and uses equivalent fast width lookups for common characters. Insert mode, combining marks, wrap boundaries, and existing wide cells keep the handling required by their state. When the fast-path constraints allow it, lines that leave the viewport within the same batch can go directly to history through [Grid](../../crates/vendor/alacritty-terminal/src/grid/mod.rs).
+- [Packed history](../../crates/vendor/alacritty-terminal/src/term/cell/history.rs) stores compact text runs or indexed cells. The text form represents wide spacers separately from style changes so contiguous CJK text need not exhaust the style-run budget. Dense changes and cells with extra data still have their owning fallbacks. There is no cross-line compression tier.
+- The [GPUI terminal view](../../crates/terminal/oxideterm-gpui-terminal-view/src/element/paint.rs) shapes and paints visible rows separately from parser and history work. Measure new mixed-script rows separately from warmed rows; cache reuse does not remove the shaping and font fallback cost of new content.
 
-The [settings default](../../crates/oxideterm-settings/src/model/base.rs) is 10,000 scrollback lines; a fixture with an explicit 1,000-line limit is measuring a different working set.
+The [settings default](../../crates/settings/oxideterm-settings/src/model/base.rs) is 10,000 scrollback lines; a fixture with an explicit 1,000-line limit is measuring a different working set.
 
 ## Dated performance investigations
 
@@ -299,7 +299,7 @@ were removed after extraction. Formatting and diff whitespace checks passed.
 ### Native Terminal Drawing On Windows (2026-11-03)
 
 The `terminal_internal_*` cases in
-[`terminal_render.rs`](../../crates/oxideterm-gpui-terminal/benches/terminal_render.rs)
+[`terminal_render.rs`](../../crates/terminal/oxideterm-gpui-terminal/benches/terminal_render.rs)
 measure one terminal's row layout, native text shaping, glyph preparation and
 scene construction. They cover plain output, ANSI styles, mixed CJK/combining/RTL
 text, unchanged text, and identical unchanged text with or without underline and

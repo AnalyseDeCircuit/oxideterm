@@ -163,8 +163,8 @@ test('blocks automation control files and isolates sensitive product paths', () 
   const result = policy.classifyChangedPaths([
     '.github/workflows/issue-automation.yml',
     'scripts/automation/maintenance_policy.cjs',
-    'crates/oxideterm-secret-store/src/lib.rs',
-    'crates/oxideterm-gpui-terminal/src/app.rs',
+    'crates/security/oxideterm-secret-store/src/lib.rs',
+    'crates/terminal/oxideterm-gpui-terminal/src/app.rs',
   ]);
 
   assert.deepEqual(result.protected, [
@@ -172,10 +172,10 @@ test('blocks automation control files and isolates sensitive product paths', () 
     'scripts/automation/maintenance_policy.cjs',
   ]);
   assert.deepEqual(result.humanReview, [
-    'crates/oxideterm-secret-store/src/lib.rs',
+    'crates/security/oxideterm-secret-store/src/lib.rs',
   ]);
   assert.deepEqual(result.allowed, [
-    'crates/oxideterm-gpui-terminal/src/app.rs',
+    'crates/terminal/oxideterm-gpui-terminal/src/app.rs',
   ]);
 });
 

@@ -1,0 +1,76 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-terminal"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[features]
+bench = ["oxideterm-gpui-terminal-view/bench"]
+
+[dependencies]
+oxideterm-environment.workspace = true
+uuid.workspace = true
+oxideterm-audit.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+futures.workspace = true
+gpui.workspace = true
+oxideterm-background-media.workspace = true
+oxideterm-gpui-background.workspace = true
+oxideterm-gpui-terminal-view.workspace = true
+image.workspace = true
+oxideterm-render-policy.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-gpui-editor.workspace = true
+oxideterm-modem-transfer.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-ble.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-terminal.workspace = true
+oxideterm-terminal-recording.workspace = true
+oxideterm-terminal-triggers.workspace = true
+oxideterm-terminal-semantic = { workspace = true, default-features = true, features = ["shell-syntax"] }
+oxideterm-terminal-unicode.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-trzsz.workspace = true
+parking_lot.workspace = true
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde_json.workspace = true
+tempfile = "3.23"
+tokio-util.workspace = true
+tracing.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+vte.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+russh.workspace = true
+rand10.workspace = true
+tokio.workspace = true
+crossbeam-channel.workspace = true
+criterion = { version = "0.8.2", features = ["html_reports"] }
+gpui = { workspace = true, features = ["bench", "test-support"] }
+gpui_platform = { workspace = true, features = ["font-kit", "bench-support"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_apple = { workspace = true, features = ["font-kit"] }
+
+[[bench]]
+name = "terminal_render"
+harness = false
+required-features = ["bench"]
+
+[[bench]]
+name = "image_cache"
+harness = false
+required-features = ["bench"]
+
+[[example]]
+name = "terminal_echo_latency"
+required-features = ["bench"]

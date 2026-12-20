@@ -582,7 +582,7 @@ class ReleaseDocumentTests(unittest.TestCase):
                 "android",
             ],
         )
-        asset_directory = package_native.ROOT_DIR / "crates/oxideterm-gpui-app/resources/distro-icons"
+        asset_directory = package_native.ROOT_DIR / "crates/app/oxideterm-gpui-app/resources/distro-icons"
         self.assertEqual({Path(path).name for path, _ in assets}, {path.name for path in asset_directory.glob("*.svg")})
         for path, expected_hash in assets:
             with self.subTest(asset=path):

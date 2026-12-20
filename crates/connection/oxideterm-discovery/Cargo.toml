@@ -1,0 +1,26 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-discovery"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+anyhow.workspace = true
+async-trait.workspace = true
+oxideterm-atomic-file.workspace = true
+oxideterm-plugin-protocol.workspace = true
+oxideterm-settings.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+oxideterm-connections.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

@@ -1,0 +1,33 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-file-manager"
+edition.workspace = true
+version = "0.1.0"
+license.workspace = true
+
+[dependencies]
+gpui.workspace = true
+chrono.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-gpui-editor.workspace = true
+oxideterm-gpui-markdown.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-local-files.workspace = true
+oxideterm-preview.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+oxideterm-audit.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+chrono = { workspace = true, features = ["wasmbind"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3.23"
+serde_json.workspace = true

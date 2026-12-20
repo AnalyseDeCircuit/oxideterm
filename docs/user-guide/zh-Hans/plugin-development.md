@@ -781,9 +781,9 @@ WebAssembly 解析器、高亮查询、各自的 SHA-256 校验值、宿主版�
 必须捕获 `injection.content`。子解析与高亮限定在所选区域内，编辑后仍使用原文档字节坐标。
 嵌入语法不注册独立文件关联，也不要求单独安装子语言包。每份文档管理自己的嵌入解析状态与取消。
 
-实现参考：[清单类型](../../../crates/oxideterm-plugin-manifest/src/manifest.rs)、
-[文件匹配](../../../crates/oxideterm-gpui-editor/src/languages.rs)与
-[校验后的语法加载](../../../crates/oxideterm-editor-syntax/src/plugin.rs)。
+实现参考：[清单类型](../../../crates/plugin/oxideterm-plugin-manifest/src/manifest.rs)、
+[文件匹配](../../../crates/editor/oxideterm-gpui-editor/src/languages.rs)与
+[校验后的语法加载](../../../crates/editor/oxideterm-editor-syntax/src/plugin.rs)。
 
 
 ## 进程运行时插件
@@ -1745,7 +1745,7 @@ interface NativePluginDeclarativeUiControl {
 | `terminal.writeLocal` | `terminal.write` | 将 `text` 显示在指定的 `terminalId` 中；省略时用当前终端。不发送到传输通道，也不写入会话日志。 |
 | `toolbar.reportActionState` | `ui.write` | 对指定的 `actionId` 和数字 `paneId` 报告解析后的 `stateId`。 |
 
-[宿主接口目录](../../../crates/oxideterm-plugin-host-api/src/catalog.rs)列出了每个直接调用的访问级别与所需权限。
+[宿主接口目录](../../../crates/plugin/oxideterm-plugin-host-api/src/catalog.rs)列出了每个直接调用的访问级别与所需权限。
 
 所有宿主 API 使用同一种调用结构：
 

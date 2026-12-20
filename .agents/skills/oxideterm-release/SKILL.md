@@ -248,7 +248,7 @@ git remote get-url origin
 For an official `AnalyseDeCircuit/oxideterm` release, keep the official links, updater endpoints, and About attribution. For a fork release, all three checks below are blocking:
 
 1. **Release-note ownership and provenance.** The notes must clearly state that the build is a community fork. In both language blocks, they must separately identify changes inherited from official upstream and changes implemented by the fork, following the provenance rules in the changelog-writing section. Compare the release range with official upstream history rather than inferring ownership from author names or commit-message wording. Support, documentation, issue, download, and changelog links must resolve to resources owned by the fork, not `AnalyseDeCircuit/oxideterm/issues`, the upstream changelog, upstream release downloads, or `oxideterm.app` documentation. The stable download composer currently derives upstream asset URLs from `.github/scripts/compose_release_notes.py`; a fork must redirect that source as well as the visible base-note links.
-2. **In-app updater ownership.** Every update channel exposed by the forked application must resolve to a fork-owned signed manifest and fork-owned release assets. The compiled endpoints currently live in `crates/oxideterm-update/src/channel.rs`; they must not contain `github.com/AnalyseDeCircuit/oxideterm/releases`. A fork may instead disable an update channel, but then the application must not offer or contact that channel. Never ship a fork that can update itself to an official OxideTerm build.
+2. **In-app updater ownership.** Every update channel exposed by the forked application must resolve to a fork-owned signed manifest and fork-owned release assets. The compiled endpoints currently live in `crates/app/oxideterm-update/src/channel.rs`; they must not contain `github.com/AnalyseDeCircuit/oxideterm/releases`. A fork may instead disable an update channel, but then the application must not offer or contact that channel. Never ship a fork that can update itself to an official OxideTerm build.
 3. **Help & About attribution.** Keep the existing `Copyright © <year> AnalyseDeCircuit` attribution; a fork must not replace or remove it. Add an adjacent small, localized line that clearly identifies the application as a fork and names the fork maintainer or project. Render it in the Help & About legal footer and add the corresponding key to all 11 locale catalogs.
 
 Why this rule exists: users cannot tell an official release from a fork build when the fork reuses the same name, version numbers, and release notes. Unmarked fork releases route bug reports and support traffic into the upstream repository, confuse downloads, and misattribute defects to the upstream maintainers. A short fork-attribution line and fork-owned support links prevent that confusion at no cost to the fork, and they are the standard expectation for any GPL redistribution.
@@ -257,10 +257,10 @@ Why this rule exists: users cannot tell an official release from a fork build wh
 gh release list --repo <fork-owner>/oxideterm --limit 3
 rg -n 'AnalyseDeCircuit/oxideterm|oxideterm\.app' \
   <composed-release-notes> <base-notes> .github/scripts/compose_release_notes.py
-rg -n 'github\.com/AnalyseDeCircuit/oxideterm/releases' crates/oxideterm-update/src
+rg -n 'github\.com/AnalyseDeCircuit/oxideterm/releases' crates/app/oxideterm-update/src
 rg -n 'settings_view\.help\.copyright|AnalyseDeCircuit|fork' \
-  crates/oxideterm-gpui-app/src/workspace/settings/pages/help.rs \
-  crates/oxideterm-i18n/locales/*/settings_view.json
+  crates/app/oxideterm-gpui-app/src/workspace/settings/pages/help.rs \
+  crates/foundation/oxideterm-i18n/locales/*/settings_view.json
 cargo test -p oxideterm-i18n locale_catalogs_have_the_same_complete_key_set
 ```
 

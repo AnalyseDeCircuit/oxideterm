@@ -8,17 +8,17 @@
 
 | 什么在增长 | 去哪里查 | 必须保留的行为 |
 | --- | --- | --- |
-| 文本内容、快照、编辑或撤销历史 | [TextBuffer](../../../crates/oxideterm-editor-core/src/buffer.rs) 及其[分片表](../../../crates/oxideterm-editor-core/src/piece_table.rs) | 共享文本和快照描述符可避免在接受分片的接口处拼接整段文本。后续编辑不会改变已有快照；撤销与重做会准确恢复原有范围和已保存的修订状态。连续的 `text_snapshot` 仍可能一次性生成整篇文档。 |
-| 打开、保存或工作区同步 | [IDE 编辑器操作](../../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs)、[工作区模型](../../../crates/oxideterm-ide-core/src/model.rs)和[文件系统文本转换](../../../crates/oxideterm-ide-fs/src/text.rs) | 当前文本、已保存文本和正在保存的文本可能按设计各不相同。共享不可变分片，同时保留保存前置条件、编码与换行符、关闭未保存文档时的行为以及文件大小限制。编辑器的内存探针不测量文件打开、转换或写入时的内存峰值。 |
-| 编辑、语法定义变更或切换标签页后的语法解析 | [语法任务](../../../crates/oxideterm-gpui-editor/src/surface/syntax_task.rs)、[解析器输入](../../../crates/oxideterm-editor-syntax/src/source.rs)和[语法会话](../../../crates/oxideterm-editor-syntax/src/session.rs) | 原生解析直接读取共享分片。增量解析复用上一次的语法树；完整重置则在重建前释放过时的运行时状态。丢弃代次或缓冲区版本已经过时的结果，保留多行解析和注入语言的行为。 |
-| 搜索、行布局或平台输入 | [编辑器搜索](../../../crates/oxideterm-gpui-editor/src/surface/search.rs)、[紧凑的匹配结果](../../../crates/oxideterm-editor-core/src/find_matches.rs)、[换行和折叠](../../../crates/oxideterm-gpui-editor/src/surface/wrap.rs)、[横向布局](../../../crates/oxideterm-gpui-editor/src/surface/segments.rs) | 搜索结果和可编辑状态并非视口缓存。保留重叠匹配、选区和撤销行为。各片段的几何位置不一致时，确保仍能正确执行整行字形整形；保留[平台输入](../../../crates/oxideterm-gpui-editor/src/surface/input.rs)中的 UTF-16 和 IME 行为。 |
-| 隐藏的编辑器或 Markdown 预览 | [IDE 预览生命周期](../../../crates/oxideterm-gpui-ide/src/surface/markdown_preview.rs)和 [Markdown 布局](../../../crates/oxideterm-gpui-markdown/src/layout.rs) | 释放编辑器缓存和预览解析缓存，同时保留草稿、历史以及有效的滚动和展开状态。独立显示的可见界面也算活跃；过时的解析结果不得重新填充已隐藏视图的缓存。 |
+| 文本内容、快照、编辑或撤销历史 | [TextBuffer](../../../crates/editor/oxideterm-editor-core/src/buffer.rs) 及其[分片表](../../../crates/editor/oxideterm-editor-core/src/piece_table.rs) | 共享文本和快照描述符可避免在接受分片的接口处拼接整段文本。后续编辑不会改变已有快照；撤销与重做会准确恢复原有范围和已保存的修订状态。连续的 `text_snapshot` 仍可能一次性生成整篇文档。 |
+| 打开、保存或工作区同步 | [IDE 编辑器操作](../../../crates/editor/oxideterm-gpui-ide/src/surface/editor_actions.rs)、[工作区模型](../../../crates/editor/oxideterm-ide-core/src/model.rs)和[文件系统文本转换](../../../crates/editor/oxideterm-ide-fs/src/text.rs) | 当前文本、已保存文本和正在保存的文本可能按设计各不相同。共享不可变分片，同时保留保存前置条件、编码与换行符、关闭未保存文档时的行为以及文件大小限制。编辑器的内存探针不测量文件打开、转换或写入时的内存峰值。 |
+| 编辑、语法定义变更或切换标签页后的语法解析 | [语法任务](../../../crates/editor/oxideterm-gpui-editor/src/surface/syntax_task.rs)、[解析器输入](../../../crates/editor/oxideterm-editor-syntax/src/source.rs)和[语法会话](../../../crates/editor/oxideterm-editor-syntax/src/session.rs) | 原生解析直接读取共享分片。增量解析复用上一次的语法树；完整重置则在重建前释放过时的运行时状态。丢弃代次或缓冲区版本已经过时的结果，保留多行解析和注入语言的行为。 |
+| 搜索、行布局或平台输入 | [编辑器搜索](../../../crates/editor/oxideterm-gpui-editor/src/surface/search.rs)、[紧凑的匹配结果](../../../crates/editor/oxideterm-editor-core/src/find_matches.rs)、[换行和折叠](../../../crates/editor/oxideterm-gpui-editor/src/surface/wrap.rs)、[横向布局](../../../crates/editor/oxideterm-gpui-editor/src/surface/segments.rs) | 搜索结果和可编辑状态并非视口缓存。保留重叠匹配、选区和撤销行为。各片段的几何位置不一致时，确保仍能正确执行整行字形整形；保留[平台输入](../../../crates/editor/oxideterm-gpui-editor/src/surface/input.rs)中的 UTF-16 和 IME 行为。 |
+| 隐藏的编辑器或 Markdown 预览 | [IDE 预览生命周期](../../../crates/editor/oxideterm-gpui-ide/src/surface/markdown_preview.rs)和 [Markdown 布局](../../../crates/ui/oxideterm-gpui-markdown/src/layout.rs) | 释放编辑器缓存和预览解析缓存，同时保留草稿、历史以及有效的滚动和展开状态。独立显示的可见界面也算活跃；过时的解析结果不得重新填充已隐藏视图的缓存。 |
 
-浏览器复用了编辑行为，但没有使用原生语法后端。[Wasm 语法适配器](../../../crates/oxideterm-editor-syntax/src/wasm_stub.rs)会报告原生解析不可用，但仍支持语言检测和括号匹配。不要用原生语法解析的测量结果估算浏览器内存。
+浏览器复用了编辑行为，但没有使用原生语法后端。[Wasm 语法适配器](../../../crates/editor/oxideterm-editor-syntax/src/wasm_stub.rs)会报告原生解析不可用，但仍支持语言检测和括号匹配。不要用原生语法解析的测量结果估算浏览器内存。
 
 ## 选择可比的探针
 
-只运行与改动所涉及的所有者对应的探针。[编辑器探针](../../../crates/oxideterm-gpui-editor/src/surface/performance.rs)覆盖搜索、编辑、布局、滚动、成对的语法重置测量和碎片化快照。[IDE 保存同步](../../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs)、[文件转换](../../../crates/oxideterm-ide-fs/src/text.rs)和 [Markdown 渲染](../../../crates/oxideterm-gpui-markdown/src/render.rs)旁的探针分别测量缓冲区之外的工作。确切的命令和测试数据参数见下文各项测量。
+只运行与改动所涉及的所有者对应的探针。[编辑器探针](../../../crates/editor/oxideterm-gpui-editor/src/surface/performance.rs)覆盖搜索、编辑、布局、滚动、成对的语法重置测量和碎片化快照。[IDE 保存同步](../../../crates/editor/oxideterm-gpui-ide/src/surface/editor_actions.rs)、[文件转换](../../../crates/editor/oxideterm-ide-fs/src/text.rs)和 [Markdown 渲染](../../../crates/ui/oxideterm-gpui-markdown/src/render.rs)旁的探针分别测量缓冲区之外的工作。确切的命令和测试数据参数见下文各项测量。
 
 前后两次测量使用相同的版本输入、主机、开发构建配置、窗口参数和测试数据。记录基线时哪些所有者已经初始化、结果反映的是仍在使用的堆内存还是采样峰值，以及计时止于任务派发、后台任务完成还是绘制。测量隐藏与返回时，同时记录隐藏后保留的堆内存和恢复耗时：一项改善时，另一项可能变差。滚动响应、字形整形、IME 和 GPU 工作应在原生界面验收，无界面帧探针不涉及这些开销。比较与报告的约定见[性能与基准测试](performance-and-benchmarking.md)。
 
@@ -650,12 +650,12 @@ macOS arm64、Rust 1.97.0、开发测试配置。两个对照版本使用现有�
 
 ### 第二批的改动
 
-- **字面量搜索：**[search.rs](../../../crates/oxideterm-editor-core/src/search.rs) 用 64 KiB 窗口读取分片表，保留查询长度的重叠区域和相邻 Unicode 字符。保留重叠匹配、跨行匹配、ASCII 不区分大小写匹配和整词边界。字面量全部替换也走这条路径。扫描内存由分片大小和查询长度限定，与结果内存分别计算。
-- **正则表达式：**[surface/search.rs](../../../crates/oxideterm-gpui-editor/src/surface/search.rs) 临时使用连续文本。正则引擎仍需完整的输入字符串，但该操作不再把它设为持久的缓冲区缓存。
-- **平台输入：**[surface/input.rs](../../../crates/oxideterm-gpui-editor/src/surface/input.rs) 跨分片转换 UTF-16 坐标，只复制请求范围。读取输入法组合文本时合并所需的前缀、标记文本和后缀，不构建整篇组合文档。Unicode 代理项边界和替换与撤销仍有测试覆盖。
-- **光标和词读取：**[buffer.rs](../../../crates/oxideterm-editor-core/src/buffer.rs) 将字素上下文限制在相关物理行，CRLF 导航时包含该行的换行符。词查找只读相关行，而非整个快照。
-- **行偏移：**[line_index.rs](../../../crates/oxideterm-editor-core/src/line_index.rs) 在能表示时存储 32 位偏移，必要时扩宽且不截断。精确按行数分配初始索引，删除后释放过多的容量。
-- **显示宽度：**[surface/wrap.rs](../../../crates/oxideterm-gpui-editor/src/surface/wrap.rs) 将常规宽度存为 32 位值，并精确分配初始容量。异常的宽行使用现有显式表示。折叠与换行的语义不变。
+- **字面量搜索：**[search.rs](../../../crates/editor/oxideterm-editor-core/src/search.rs) 用 64 KiB 窗口读取分片表，保留查询长度的重叠区域和相邻 Unicode 字符。保留重叠匹配、跨行匹配、ASCII 不区分大小写匹配和整词边界。字面量全部替换也走这条路径。扫描内存由分片大小和查询长度限定，与结果内存分别计算。
+- **正则表达式：**[surface/search.rs](../../../crates/editor/oxideterm-gpui-editor/src/surface/search.rs) 临时使用连续文本。正则引擎仍需完整的输入字符串，但该操作不再把它设为持久的缓冲区缓存。
+- **平台输入：**[surface/input.rs](../../../crates/editor/oxideterm-gpui-editor/src/surface/input.rs) 跨分片转换 UTF-16 坐标，只复制请求范围。读取输入法组合文本时合并所需的前缀、标记文本和后缀，不构建整篇组合文档。Unicode 代理项边界和替换与撤销仍有测试覆盖。
+- **光标和词读取：**[buffer.rs](../../../crates/editor/oxideterm-editor-core/src/buffer.rs) 将字素上下文限制在相关物理行，CRLF 导航时包含该行的换行符。词查找只读相关行，而非整个快照。
+- **行偏移：**[line_index.rs](../../../crates/editor/oxideterm-editor-core/src/line_index.rs) 在能表示时存储 32 位偏移，必要时扩宽且不截断。精确按行数分配初始索引，删除后释放过多的容量。
+- **显示宽度：**[surface/wrap.rs](../../../crates/editor/oxideterm-gpui-editor/src/surface/wrap.rs) 将常规宽度存为 32 位值，并精确分配初始容量。异常的宽行使用现有显式表示。折叠与换行的语义不变。
 - **保留第一批的改动：**布局与高亮缓存的估算预算仍为 1 MiB，并保留当前正在渲染的行；搜索使用排序后的结果，不为文档的每一行单独建立索引。
 
 ### 第二批留给后续批次的工作

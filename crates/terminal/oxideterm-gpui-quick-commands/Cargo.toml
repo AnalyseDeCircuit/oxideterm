@@ -1,0 +1,24 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-quick-commands"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+gpui.workspace = true
+oxideterm-atomic-file.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-gpui-editor.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-quick-commands.workspace = true
+oxideterm-theme.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+oxideterm-settings.workspace = true
+serde_json.workspace = true
+tempfile = "3.23"

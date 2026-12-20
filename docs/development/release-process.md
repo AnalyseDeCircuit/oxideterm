@@ -67,7 +67,7 @@ For an artifacts-only run, select the source ref, omit `release_tag` and use `up
 
 Check the GitHub release's channel, tag, notes, six platform/architecture groups, checksums and the signed platform entries in `latest.json`. Native Package verifies assets and checksum coverage after upload; the signature helper files are removed after manifest generation. Stable must have the Tauri-compatible macOS `.app.tar.gz` assets and corresponding updater keys for supported 1.x upgrades. [Promote Native Stable](../../.github/workflows/promote-native-stable.yml) can validate and mark an already published final tag as Latest; it cannot build or publish a missing package.
 
-The [current client's update channel code](../../crates/oxideterm-update/src/channel.rs) reads stable from Latest and beta from `updater-beta/latest.json`. The package workflow writes `latest.json` to the individual version release and mirrors the legacy GPUI preview manifest to `updater-gpui-preview`. It does not update the Beta alias. Verify that alias separately before declaring an in-app beta rollout complete.
+The [current client's update channel code](../../crates/app/oxideterm-update/src/channel.rs) reads stable from Latest and beta from `updater-beta/latest.json`. The package workflow writes `latest.json` to the individual version release and mirrors the legacy GPUI preview manifest to `updater-gpui-preview`. It does not update the Beta alias. Verify that alias separately before declaring an in-app beta rollout complete.
 
 ## Recover Without Moving Published Tags
 

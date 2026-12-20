@@ -1,0 +1,19 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-audit"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+chrono.workspace = true
+gpui.workspace = true
+oxideterm-audit.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-gpui-terminal.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-theme.workspace = true
+parking_lot.workspace = true
+zeroize.workspace = true

@@ -7,13 +7,13 @@ description: Preserve OxideTerm plugin compatibility when changing host plugin A
 
 Read the relevant implementation before assigning a compatibility boundary:
 
-- `crates/oxideterm-plugin-manifest/src/registry.rs`: catalog release and correction data.
-- `crates/oxideterm-plugin-registry/src/registry.rs` and `compatibility.rs`: version selection, cached requirements, and startup discovery.
-- `crates/oxideterm-plugin-registry/src/install.rs`: package installation checks.
-- `crates/oxideterm-gpui-plugins/src/plugin_entity.rs` and `crates/oxideterm-gpui-plugins/src/plugin_entity/`: refresh, activation gating, and task ownership.
+- `crates/plugin/oxideterm-plugin-manifest/src/registry.rs`: catalog release and correction data.
+- `crates/plugin/oxideterm-plugin-registry/src/registry.rs` and `compatibility.rs`: version selection, cached requirements, and startup discovery.
+- `crates/plugin/oxideterm-plugin-registry/src/install.rs`: package installation checks.
+- `crates/plugin/oxideterm-gpui-plugins/src/plugin_entity.rs` and `crates/plugin/oxideterm-gpui-plugins/src/plugin_entity/`: refresh, activation gating, and task ownership.
 - The specific host API, runtime, or grammar loader affected by the change.
-- `crates/oxideterm-editor-syntax/src/plugin.rs` and
-  `crates/oxideterm-gpui-editor/src/languages.rs` for lazy grammar loading and open-document refresh.
+- `crates/editor/oxideterm-editor-syntax/src/plugin.rs` and
+  `crates/editor/oxideterm-gpui-editor/src/languages.rs` for lazy grammar loading and open-document refresh.
 
 ## Host-side contract
 

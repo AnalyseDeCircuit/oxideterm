@@ -8,11 +8,11 @@
 
 | 边界 | 所有者 |
 | --- | --- |
-| 实际传输与终端租约 | [SSH 连接注册表与路由](runtime-ownership.md)；[SSH 传输](../../../crates/oxideterm-ssh/src/transport.rs)按序发布原始数据块。 |
-| 启动、控制与取消 | [`SshPtySession` 后台任务](../../../crates/oxideterm-terminal/src/session/ssh_worker.rs)负责把操作按序执行；[`SshPtyCore`](../../../crates/oxideterm-terminal/src/session/ssh_pty.rs)持有启动状态、消费者、接收器和消费了一部分的输出。 |
-| 字节流协议与显示 | [`SshParser`](../../../crates/oxideterm-terminal/src/session/ssh_parser.rs)驱动解码、modem/trzsz、VT 处理器、私有 OSC 过滤、图形、触发器、提示和 tmux。 |
-| 录制交付 | [录制输出路径](../../../crates/oxideterm-terminal/src/recording_output.rs)独立于绘制处理录制压力。 |
-| 快照与显示 | [后台任务的快照接口](../../../crates/oxideterm-terminal/src/session/ssh_worker.rs)同时采集网格、图形、模式与选区；[终端前端](../../../crates/oxideterm-gpui-terminal/src/app.rs)负责交互、提示和绘制决策。 |
+| 实际传输与终端租约 | [SSH 连接注册表与路由](runtime-ownership.md)；[SSH 传输](../../../crates/connection/oxideterm-ssh/src/transport.rs)按序发布原始数据块。 |
+| 启动、控制与取消 | [`SshPtySession` 后台任务](../../../crates/terminal/oxideterm-terminal/src/session/ssh_worker.rs)负责把操作按序执行；[`SshPtyCore`](../../../crates/terminal/oxideterm-terminal/src/session/ssh_pty.rs)持有启动状态、消费者、接收器和消费了一部分的输出。 |
+| 字节流协议与显示 | [`SshParser`](../../../crates/terminal/oxideterm-terminal/src/session/ssh_parser.rs)驱动解码、modem/trzsz、VT 处理器、私有 OSC 过滤、图形、触发器、提示和 tmux。 |
+| 录制交付 | [录制输出路径](../../../crates/terminal/oxideterm-terminal/src/recording_output.rs)独立于绘制处理录制压力。 |
+| 快照与显示 | [后台任务的快照接口](../../../crates/terminal/oxideterm-terminal/src/session/ssh_worker.rs)同时采集网格、图形、模式与选区；[终端前端](../../../crates/terminal/oxideterm-gpui-terminal/src/app.rs)负责交互、提示和绘制决策。 |
 
 传输可以批量交付，但会保留原始字节。modem 与 trzsz 在文本转换前收到这些字节；只有文本路径会缓存不完整的 UTF-8。若传输 CRC 的末尾看起来像未完成的 UTF-8 序列，它仍须立即到达传输消费者，不能等下一包。录制会过滤私有 OSC 内容，并且只在消费者请求时发布输出事件。
 
@@ -40,7 +40,7 @@
 
 ## 选择覆盖实际边界的回归用例
 
-[回环 SSH 后台任务测试夹具](../../../crates/oxideterm-terminal/src/session/ssh_worker_tests.rs)覆盖不依赖 UI 取出事件的解析与应答、跨包的网格和图形状态、背压与取消、传输写入器唤醒、最终快照就绪，以及解析器关闭后转发仍可用。选择确实覆盖相关所有权或顺序风险的夹具。遇到图形问题时，参考 [Sixel 指南](sixel-graphics-compatibility.md)，分开检查解析或放置行为与实际绘制几何。按包检查的方法见[验证指南](verification.md)。
+[回环 SSH 后台任务测试夹具](../../../crates/terminal/oxideterm-terminal/src/session/ssh_worker_tests.rs)覆盖不依赖 UI 取出事件的解析与应答、跨包的网格和图形状态、背压与取消、传输写入器唤醒、最终快照就绪，以及解析器关闭后转发仍可用。选择确实覆盖相关所有权或顺序风险的夹具。遇到图形问题时，参考 [Sixel 指南](sixel-graphics-compatibility.md)，分开检查解析或放置行为与实际绘制几何。按包检查的方法见[验证指南](verification.md)。
 
 ## 性能比较
 

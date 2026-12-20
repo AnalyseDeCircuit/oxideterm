@@ -1,0 +1,43 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-cli"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "oxideterm"
+path = "src/main.rs"
+
+[dependencies]
+oxideterm-environment.workspace = true
+oxideterm-audit.workspace = true
+chrono.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+fs2.workspace = true
+oxideterm-ai.workspace = true
+oxideterm-cloud-sync.workspace = true
+oxideterm-connections.workspace = true
+oxideterm-forwarding.workspace = true
+oxideterm-portable-runtime.workspace = true
+oxideterm-quick-commands.workspace = true
+oxideterm-secret-store.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-ssh-launch.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true }
+zeroize.workspace = true
+uuid.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true
+
+[dev-dependencies]
+tempfile = "3.23"

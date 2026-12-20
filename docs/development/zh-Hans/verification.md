@@ -14,7 +14,7 @@
 | 改动范围 | 重点验证内容 |
 | --- | --- |
 | 文档 | 检查相对路径和章节锚点，再对改过的文档运行 `git diff --check`。不编译 Rust。 |
-| 翻译键或新增翻译调用 | 更新[全部 11 个语言包](../../../crates/oxideterm-i18n/locales/)，再运行一次 [`python3 scripts/quality/audit_i18n.py`](../../../scripts/quality/audit_i18n.py)。文案、占位符或排版发生变化时，检查实际渲染的字符串。只校验语言包不需要构建 crate。 |
+| 翻译键或新增翻译调用 | 更新[全部 11 个语言包](../../../crates/foundation/oxideterm-i18n/locales/)，再运行一次 [`python3 scripts/quality/audit_i18n.py`](../../../scripts/quality/audit_i18n.py)。文案、占位符或排版发生变化时，检查实际渲染的字符串。只校验语言包不需要构建 crate。 |
 | 新增或修改 Rust 测试 | 运行一次 [`python3 scripts/quality/audit_tests.py`](../../../scripts/quality/audit_tests.py)，再运行相应测试或测试组，确认实际匹配到用例。 |
 | 功能界面、设置、IDE 或主机工具 | 从负责该功能的 `oxideterm-gpui-*` crate 入手，检查实际操作、选中项和结果。IDE 改动要操作受影响的本地、SFTP 或 Agent 文件后端。主机工具要确认操作绑定到选定的主机和运行时。只有桌面外壳的集成发生变化时才测试外壳。 |
 | 终端行为或图形 | 视图布局、选区或绘制用 `oxideterm-gpui-terminal-view`；会话和传输集成用 `oxideterm-gpui-terminal`；字节语义用负责解析或模型的 crate。操作受影响的 Shell、TUI 或图形夹具。 |

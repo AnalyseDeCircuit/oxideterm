@@ -1,0 +1,55 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-connections"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+gpui.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-gpui-editor.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-gpui-settings-view.workspace = true
+oxideterm-gpui-shell.workspace = true
+oxideterm-plugin-protocol.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-quick-commands.workspace = true
+oxideterm-remote-desktop.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-settings-model.workspace = true
+oxideterm-theme.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+oxideterm-atomic-file.workspace = true
+oxideterm-audit.workspace = true
+oxideterm-ble.workspace = true
+oxideterm-connections.workspace = true
+oxideterm-discovery.workspace = true
+oxideterm-et = { workspace = true, default-features = true }
+oxideterm-docker.workspace = true
+oxideterm-forwarding = { workspace = true, default-features = true }
+oxideterm-ftp.workspace = true
+oxideterm-local-files.workspace = true
+oxideterm-mosh.workspace = true
+oxideterm-portable-runtime.workspace = true
+oxideterm-secret-store.workspace = true
+oxideterm-session-adapter.workspace = true
+oxideterm-ssh.workspace = true
+oxideterm-terminal.workspace = true
+oxideterm-terminal-triggers.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+tokio.workspace = true
+tokio-util.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3.23"

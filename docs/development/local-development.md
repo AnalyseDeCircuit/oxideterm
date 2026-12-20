@@ -14,13 +14,13 @@ cargo run -p oxideterm-gpui-app --bin oxideterm-native
 
 Use that launch for a manual desktop check, not as a compile check. Rerun the existing `target/debug/oxideterm-native` (or `.exe` on Windows) for repeated observations under the same build. Use `cargo check -p <owning-crate>` when compilation alone answers the question; for instance, editing a component in `oxideterm-gpui-ui` does not require linking the desktop app. The shared dev profile in the workspace manifest already uses incremental builds, line-table debug info and higher optimization for selected rendering and parsing dependencies. Keep the same target/profile across related work; `cargo clean` discards reusable artifacts.
 
-The CLI binary is named `oxideterm` and is owned by [`oxideterm-cli`](../../crates/oxideterm-cli/Cargo.toml). To check an isolated fixture with the companion:
+The CLI binary is named `oxideterm` and is owned by [`oxideterm-cli`](../../crates/app/oxideterm-cli/Cargo.toml). To check an isolated fixture with the companion:
 
 ```sh
 cargo run -p oxideterm-cli --bin oxideterm -- --config-dir ./fixture-config doctor --strict
 ```
 
-[CLI path resolution](../../crates/oxideterm-cli/src/paths.rs) supports `--config-dir` and a `--profile` below the chosen base. Commands that route into the running GUI (`connections open`, `terminal`) reject that CLI-only context and use the desktop's active data directory. For installed mode, use Settings to identify the effective data directory; portable mode uses its own `data` directory. See [settings and migrations](settings-data-and-migrations.md) before copying or changing either.
+[CLI path resolution](../../crates/app/oxideterm-cli/src/paths.rs) supports `--config-dir` and a `--profile` below the chosen base. Commands that route into the running GUI (`connections open`, `terminal`) reject that CLI-only context and use the desktop's active data directory. For installed mode, use Settings to identify the effective data directory; portable mode uses its own `data` directory. See [settings and migrations](settings-data-and-migrations.md) before copying or changing either.
 
 Run [`scripts/build/build-cli.sh`](../../scripts/build/build-cli.sh) only when bundling the release CLI into the desktop resources. The [remote agent](../../agent/Cargo.toml) is a separate Cargo project, not a root workspace member. [`scripts/build/build-agent.sh`](../../scripts/build/build-agent.sh) stages the x86_64 and AArch64 Linux musl `oxideterm-agent` binaries under the app's `resources/agents` directory; use the standalone agent manifest for agent-only source checks.
 
@@ -33,7 +33,7 @@ rustup target add wasm32-unknown-unknown
 cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown
 ```
 
-To run the browser demo, use [`crates/oxideterm-gpui-web/dev.sh`](../../crates/oxideterm-gpui-web/dev.sh). It builds offline, so first make the Cargo dependencies available and install the script's matching `wasm-bindgen-cli` (currently 0.2.130, the locked dependency version) and Python 3. The server binds to `127.0.0.1:8000`; set `PORT` to change the port. Without a `gateway` query parameter the browser exercises the in-memory demo. With one, use a compatible WSS gateway: the development script only serves static assets. See the [browser boundary](wasm-desktop-parity.md) for what a native or browser run can establish.
+To run the browser demo, use [`crates/app/oxideterm-gpui-web/dev.sh`](../../crates/app/oxideterm-gpui-web/dev.sh). It builds offline, so first make the Cargo dependencies available and install the script's matching `wasm-bindgen-cli` (currently 0.2.130, the locked dependency version) and Python 3. The server binds to `127.0.0.1:8000`; set `PORT` to change the port. Without a `gateway` query parameter the browser exercises the in-memory demo. With one, use a compatible WSS gateway: the development script only serves static assets. See the [browser boundary](wasm-desktop-parity.md) for what a native or browser run can establish.
 
 ## Native Platform Setup
 
@@ -47,7 +47,7 @@ If startup or rendering fails under the normal profile, compare the same binary 
 
 ### Stage ConPTY On Windows
 
-The [PTY loader](../../crates/alacritty-terminal/src/tty/windows/conpty.rs) looks for `resources/conpty` beside the executable; it does not pick up an arbitrary DLL from `PATH`. Installers and portable packages stage this resource automatically. For a standard x64 development build:
+The [PTY loader](../../crates/vendor/alacritty-terminal/src/tty/windows/conpty.rs) looks for `resources/conpty` beside the executable; it does not pick up an arbitrary DLL from `PATH`. Installers and portable packages stage this resource automatically. For a standard x64 development build:
 
 ```sh
 python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug

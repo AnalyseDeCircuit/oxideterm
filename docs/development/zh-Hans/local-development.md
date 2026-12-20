@@ -14,13 +14,13 @@ cargo run -p oxideterm-gpui-app --bin oxideterm-native
 
 这条启动命令用于手动验证桌面应用，不用于单纯检查编译。若需在同一次构建上重复观察，直接运行现有的 `target/debug/oxideterm-native`（Windows 上带 `.exe` 后缀）。如果只需确认能否编译，使用 `cargo check -p <owning-crate>`；例如，修改 `oxideterm-gpui-ui` 内的组件无需链接桌面应用。工作区清单中的共享 dev profile 已启用增量构建、行号表调试信息，并为部分渲染和解析依赖提高优化级别。相关工作使用同一 target/profile；`cargo clean` 会丢弃可复用的构建产物。
 
-CLI 二进制名为 `oxideterm`，由 [`oxideterm-cli`](../../../crates/oxideterm-cli/Cargo.toml)维护。用它检查独立的测试夹具：
+CLI 二进制名为 `oxideterm`，由 [`oxideterm-cli`](../../../crates/app/oxideterm-cli/Cargo.toml)维护。用它检查独立的测试夹具：
 
 ```sh
 cargo run -p oxideterm-cli --bin oxideterm -- --config-dir ./fixture-config doctor --strict
 ```
 
-[CLI 路径解析](../../../crates/oxideterm-cli/src/paths.rs)支持 `--config-dir` 和所选基础目录下的 `--profile`。转交给运行中 GUI 的命令（`connections open`、`terminal`）拒绝这套仅供 CLI 使用的上下文，改用桌面应用当前的数据目录。安装模式可在设置中查看实际数据目录；便携模式使用自己的 `data` 目录。复制或修改其中任一目录前，请查阅[设置与迁移](settings-data-and-migrations.md)。
+[CLI 路径解析](../../../crates/app/oxideterm-cli/src/paths.rs)支持 `--config-dir` 和所选基础目录下的 `--profile`。转交给运行中 GUI 的命令（`connections open`、`terminal`）拒绝这套仅供 CLI 使用的上下文，改用桌面应用当前的数据目录。安装模式可在设置中查看实际数据目录；便携模式使用自己的 `data` 目录。复制或修改其中任一目录前，请查阅[设置与迁移](settings-data-and-migrations.md)。
 
 只有在把发布版 CLI 打包进桌面应用资源时才运行 [`scripts/build/build-cli.sh`](../../../scripts/build/build-cli.sh)。[远程 Agent](../../../agent/Cargo.toml)是独立的 Cargo 项目，不是根工作区成员。[`scripts/build/build-agent.sh`](../../../scripts/build/build-agent.sh)将 x86_64 和 AArch64 Linux musl 的 `oxideterm-agent` 可执行文件放到应用的 `resources/agents` 目录。只检查 Agent 源码时，使用其独立的清单。
 
@@ -33,7 +33,7 @@ rustup target add wasm32-unknown-unknown
 cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown
 ```
 
-运行浏览器演示请使用 [`crates/oxideterm-gpui-web/dev.sh`](../../../crates/oxideterm-gpui-web/dev.sh)。脚本离线构建，先备好 Cargo 依赖，并安装与脚本匹配的 `wasm-bindgen-cli`（当前锁定的依赖版本为 0.2.130）和 Python 3。服务器监听 `127.0.0.1:8000`，可通过 `PORT` 更换端口。没有 `gateway` 查询参数时，浏览器运行内存演示；有此参数时，需要兼容的 WSS 网关，开发脚本只提供静态资源。原生和浏览器各自能验证什么，见[浏览器边界](wasm-desktop-parity.md)。
+运行浏览器演示请使用 [`crates/app/oxideterm-gpui-web/dev.sh`](../../../crates/app/oxideterm-gpui-web/dev.sh)。脚本离线构建，先备好 Cargo 依赖，并安装与脚本匹配的 `wasm-bindgen-cli`（当前锁定的依赖版本为 0.2.130）和 Python 3。服务器监听 `127.0.0.1:8000`，可通过 `PORT` 更换端口。没有 `gateway` 查询参数时，浏览器运行内存演示；有此参数时，需要兼容的 WSS 网关，开发脚本只提供静态资源。原生和浏览器各自能验证什么，见[浏览器边界](wasm-desktop-parity.md)。
 
 ## 原生平台配置
 
@@ -47,7 +47,7 @@ cargo check -p oxideterm-gpui-web --target wasm32-unknown-unknown
 
 ### 在 Windows 上放置 ConPTY 运行时
 
-[PTY 加载器](../../../crates/alacritty-terminal/src/tty/windows/conpty.rs)在可执行文件旁查找 `resources/conpty`，不会从 `PATH` 任意加载 DLL。安装包和便携包会自动放置此资源。标准 x64 开发构建使用：
+[PTY 加载器](../../../crates/vendor/alacritty-terminal/src/tty/windows/conpty.rs)在可执行文件旁查找 `resources/conpty`，不会从 `PATH` 任意加载 DLL。安装包和便携包会自动放置此资源。标准 x64 开发构建使用：
 
 ```sh
 python scripts/release/conpty_runtime.py --target x86_64-pc-windows-msvc --destination target/debug

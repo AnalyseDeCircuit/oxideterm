@@ -1,0 +1,23 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-command-sender"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+oxideterm-environment.workspace = true
+gpui.workspace = true
+oxideterm-gpui-editor.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-terminal-encoding.workspace = true
+oxideterm-theme.workspace = true
+oxideterm-workspace.workspace = true
+uuid.workspace = true
+web-time.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

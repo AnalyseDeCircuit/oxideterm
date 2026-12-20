@@ -16,6 +16,7 @@ target/
 
 # Build artifacts
 dist/
+/crates/app/oxideterm-gpui-app/resources/helpers/
 /result
 /result-*
 *.o

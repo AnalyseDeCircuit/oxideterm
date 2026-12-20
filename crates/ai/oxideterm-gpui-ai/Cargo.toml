@@ -1,0 +1,57 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-ai"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+oxideterm-environment.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures.workspace = true
+gpui.workspace = true
+oxideterm-ai.workspace = true
+oxideterm-workspace = { workspace = true, default-features = true }
+oxideterm-ai-tasks.workspace = true
+oxideterm-skills.workspace = true
+oxideterm-editor-core.workspace = true
+oxideterm-editor-syntax.workspace = true
+oxideterm-gpui-editor.workspace = true
+oxideterm-gpui-markdown.workspace = true
+oxideterm-gpui-ui.workspace = true
+oxideterm-i18n.workspace = true
+oxideterm-settings.workspace = true
+oxideterm-settings-model.workspace = true
+oxideterm-theme.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+web-time.workspace = true
+
+anyhow.workspace = true
+async-trait.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+oxideterm-gpui-settings-view.workspace = true
+async-channel.workspace = true
+oxideterm-acp-host-tools.workspace = true
+oxideterm-audit.workspace = true
+oxideterm-gpui-connections.workspace = true
+oxideterm-gpui-terminal.workspace = true
+oxideterm-terminal.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+chrono = { workspace = true, features = ["wasmbind"] }
+uuid = { workspace = true, features = ["js"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3"

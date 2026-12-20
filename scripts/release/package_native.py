@@ -22,7 +22,7 @@ from conpty_runtime import stage_runtime as stage_conpty_runtime
 
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-RESOURCE_DIR = ROOT_DIR / "crates" / "oxideterm-gpui-app" / "resources"
+RESOURCE_DIR = ROOT_DIR / "crates" / "app" / "oxideterm-gpui-app" / "resources"
 MACOS_INFO_PLIST_EXTENSION_DIR = RESOURCE_DIR / "info"
 MACOS_ENTITLEMENTS = RESOURCE_DIR / "OxideTerm.entitlements"
 MACOS_DEPLOYMENT_TARGET = "13.0"
@@ -1347,7 +1347,7 @@ def windows_installer_languages(identity: ReleaseIdentity) -> str:
     )
     lines = []
     for locale, language in languages:
-        catalog = ROOT_DIR / "crates" / "oxideterm-i18n" / "locales" / locale / "common.json"
+        catalog = ROOT_DIR / "crates" / "foundation" / "oxideterm-i18n" / "locales" / locale / "common.json"
         messages = json.loads(catalog.read_text(encoding="utf-8"))["installer"]
         lines.append(f'!insertmacro MUI_LANGUAGE "{language}"')
         for key, name in (

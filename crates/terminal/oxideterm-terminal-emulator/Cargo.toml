@@ -1,0 +1,16 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-terminal-emulator"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+alacritty_terminal.workspace = true
+oxideterm-terminal-graphics.workspace = true
+oxideterm-terminal-model.workspace = true
+web-time.workspace = true
+regex.workspace = true
+smallvec.workspace = true
+zeroize.workspace = true

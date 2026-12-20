@@ -795,9 +795,9 @@ regions and retain the original document's byte coordinates across edits. Embedd
 do not register independent file associations or require separately installed child packages.
 Each document owns its embedded parser state and cancellation.
 
-See the [manifest types](../../../crates/oxideterm-plugin-manifest/src/manifest.rs),
-[file matching](../../../crates/oxideterm-gpui-editor/src/languages.rs), and
-[verified grammar loader](../../../crates/oxideterm-editor-syntax/src/plugin.rs).
+See the [manifest types](../../../crates/plugin/oxideterm-plugin-manifest/src/manifest.rs),
+[file matching](../../../crates/editor/oxideterm-gpui-editor/src/languages.rs), and
+[verified grammar loader](../../../crates/editor/oxideterm-editor-syntax/src/plugin.rs).
 
 
 ## Process Runtime Plugin
@@ -1805,7 +1805,7 @@ Choose the narrowest operation needed. A dashboard showing counts does not need 
 | `terminal.writeLocal` | `terminal.write` | Displays `text` in the specified `terminalId`, or the active terminal if omitted. Nothing is sent to the transport or session log. |
 | `toolbar.reportActionState` | `ui.write` | Reports the resolved `stateId` for an `actionId` and numeric `paneId`. |
 
-The [host API catalog](../../../crates/oxideterm-plugin-host-api/src/catalog.rs) lists the access tier and capability for each direct call.
+The [host API catalog](../../../crates/plugin/oxideterm-plugin-host-api/src/catalog.rs) lists the access tier and capability for each direct call.
 
 All host APIs use:
 

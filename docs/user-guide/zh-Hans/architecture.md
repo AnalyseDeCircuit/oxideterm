@@ -89,13 +89,13 @@ flowchart TB
 
 ### 原生桌面端与 Web/WASM 目标
 
-OxideTerm 的主线产品是原生桌面应用，由 `oxideterm-gpui-app` 管理原生窗口、SSH 节点和本地进程。[`oxideterm-gpui-web`](../../../crates/oxideterm-gpui-web/src/boot.rs) 是单独编译、在网页浏览器中运行的 Web/WASM 前端，不是桌面应用内置的浏览器。两端都使用 [`WorkspaceShell`](../../../crates/oxideterm-gpui-shell/src/frame.rs) 提供标签栏、侧栏和窗格布局，各自提供页面，并把输入和关闭操作交给对应的会话。
+OxideTerm 的主线产品是原生桌面应用，由 `oxideterm-gpui-app` 管理原生窗口、SSH 节点和本地进程。[`oxideterm-gpui-web`](../../../crates/app/oxideterm-gpui-web/src/boot.rs) 是单独编译、在网页浏览器中运行的 Web/WASM 前端，不是桌面应用内置的浏览器。两端都使用 [`WorkspaceShell`](../../../crates/ui/oxideterm-gpui-shell/src/frame.rs) 提供标签栏、侧栏和窗格布局，各自提供页面，并把输入和关闭操作交给对应的会话。
 
 两端也复用终端模拟器和画布。`oxideterm-terminal-emulator` 解析字节并生成网格快照，`oxideterm-gpui-terminal-view` 负责排版、绘制和输入。桌面端的 `TerminalPane` 通过 `TerminalCanvasHost` 使用画布，由原生会话读写 PTY 或 SSH 通道。Web/WASM 前端挂载独立的 `TerminalView`，把输入、协议应答和尺寸变化交给自己的会话。
 
 两端复用标签右键菜单，各自提供本端能执行的操作。Web/WASM 前端可通过 Web API 授权本机目录，用于文件管理和 IDE。它的 WSS 网关不提供远端 SFTP、IDE 文件桥或远程桌面。参见 [Web/WASM 与桌面端功能对照](../../development/zh-Hans/wasm-desktop-parity.md)。
 
-未配置网关时，Web/WASM 演示版的终端和文件页面使用内存示例数据，主机工具显示示例采样。指定 `?gateway=wss://…` 后，终端改用 [WebSocket 协议](../../../crates/oxideterm-gpui-web/src/transport.rs)向网关请求会话；连接失败不会切回演示。运行环境支持 Web Bluetooth 时，前端可直接连接用户选中设备的 BLE GATT 服务。桌面插件的 Wasm 运行时独立于这个构建目标。
+未配置网关时，Web/WASM 演示版的终端和文件页面使用内存示例数据，主机工具显示示例采样。指定 `?gateway=wss://…` 后，终端改用 [WebSocket 协议](../../../crates/app/oxideterm-gpui-web/src/transport.rs)向网关请求会话；连接失败不会切回演示。运行环境支持 Web Bluetooth 时，前端可直接连接用户选中设备的 BLE GATT 服务。桌面插件的 Wasm 运行时独立于这个构建目标。
 
 ### 原生桌面运行时总览
 
@@ -388,7 +388,7 @@ flowchart TB
 
 两条输入路径相互独立：普通输入不经过管理操作审批。管理结果更新对应页面，并非都写入终端。持久化是控制操作使用的存储边界，不是每帧终端绘制的一环。
 
-实现参考：[workspace](../../../crates/oxideterm-gpui-app/src/workspace.rs), [terminal_entity](../../../crates/oxideterm-gpui-app/src/workspace/terminal_entity.rs).
+实现参考：[workspace](../../../crates/app/oxideterm-gpui-app/src/workspace.rs), [terminal_entity](../../../crates/app/oxideterm-gpui-app/src/workspace/terminal_entity.rs).
 
 ---
 
@@ -409,12 +409,12 @@ flowchart TB
 代表模块：
 
 ```text
-crates/oxideterm-gpui-app/src/workspace.rs
-crates/oxideterm-gpui-app/src/workspace/tabs/
-crates/oxideterm-gpui-shell/src/panes.rs
-crates/oxideterm-gpui-app/src/workspace/sidebar/
-crates/oxideterm-gpui-app/src/workspace/settings/
-crates/oxideterm-gpui-app/src/workspace/knowledge.rs
+crates/app/oxideterm-gpui-app/src/workspace.rs
+crates/app/oxideterm-gpui-app/src/workspace/tabs/
+crates/ui/oxideterm-gpui-shell/src/panes.rs
+crates/app/oxideterm-gpui-app/src/workspace/sidebar/
+crates/app/oxideterm-gpui-app/src/workspace/settings/
+crates/app/oxideterm-gpui-app/src/workspace/knowledge.rs
 ```
 
 ### 分层依赖形状
@@ -467,7 +467,7 @@ flowchart TB
 
 此图是职责分层图，不是完整 Cargo 依赖图。应用所有者把页面接到领域 API，可复用的文本与项目模型不依赖传输。转发监听器、图形辅助进程与采样器的具体运行时所有者见对应章节。保存连接文件属于连接存储，不属于 SSH 传输 crate。
 
-实现参考：[workspace](../../../crates/oxideterm-gpui-app/src/workspace.rs), [lib](../../../crates/oxideterm-ide-core/src/lib.rs), [lib](../../../crates/oxideterm-connections/src/lib.rs).
+实现参考：[workspace](../../../crates/app/oxideterm-gpui-app/src/workspace.rs), [lib](../../../crates/editor/oxideterm-ide-core/src/lib.rs), [lib](../../../crates/connection/oxideterm-connections/src/lib.rs).
 
 ### 第二层：领域 Crate
 
@@ -650,7 +650,7 @@ flowchart TB
 
 范围筛选改变显示结果，布局操作则在校验后移动已有资源，两者都不隐式重连。混合标签保留所有窗格的归属，不因筛选被拆散。
 
-实现参考：[entity](../../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs), [scope](../../../crates/oxideterm-gpui-app/src/workspace/tabs/scope.rs), [split_drop](../../../crates/oxideterm-gpui-app/src/workspace/tabs/split_drop.rs).
+实现参考：[entity](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs), [scope](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/scope.rs), [split_drop](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/split_drop.rs).
 
 ### 工作区外壳
 
@@ -689,7 +689,7 @@ flowchart TB
 
 `WorkspaceTabHostEntity` 持有终端实体、订阅、窗口挂载关系和会话到窗格的位置映射。平铺操作将 2 至 16 个已有终端窗格放入同一布局，保留窗格 ID、会话和运行时消费者。单窗格放大只改变可见范围，保留原有布局树；提取窗格则将已有窗格移入另一个标签页。这些操作不会重新连接终端传输。
 
-布局限制、校验和所有权变更见[窗格模型](../../../crates/oxideterm-workspace/src/lib.rs)与[标签宿主](../../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs)。
+布局限制、校验和所有权变更见[窗格模型](../../../crates/foundation/oxideterm-workspace/src/lib.rs)与[标签宿主](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs)。
 
 ### 活动栏
 
@@ -699,7 +699,7 @@ flowchart TB
 
 知识库是一级中央标签页，并拥有自己的内部左右分栏。左侧导航负责集合与文档浏览，右侧负责 Markdown 编辑；它不是全局伴随侧边栏面板，也不是设置卡片的堆叠。
 
-源码模式和只读预览共享一份 Markdown 草稿。`TextEditorView` 负责编辑和撤销，`oxideterm-gpui-markdown` 渲染预览。[知识库工作区](../../../crates/oxideterm-gpui-ai/src/knowledge/workspace.rs)管理文档选择、异步加载、自动保存、冲突和后台索引。离开未保存的文档时，由知识库处理保存或放弃的选择，主包执行相应的标签页或窗口操作。集合、文档版本、分块和搜索索引由 RAG 存储持久保存。
+源码模式和只读预览共享一份 Markdown 草稿。`TextEditorView` 负责编辑和撤销，`oxideterm-gpui-markdown` 渲染预览。[知识库工作区](../../../crates/ai/oxideterm-gpui-ai/src/knowledge/workspace.rs)管理文档选择、异步加载、自动保存、冲突和后台索引。离开未保存的文档时，由知识库处理保存或放弃的选择，主包执行相应的标签页或窗口操作。集合、文档版本、分块和搜索索引由 RAG 存储持久保存。
 
 知识库设置负责配置嵌入和检索；文档导航与编辑留在知识库工作区。
 
@@ -741,7 +741,7 @@ flowchart TB
 
 源码与预览使用同一份草稿。切换预览不创建另一份可编辑副本；索引是文档存储之后的派生工作，旧加载结果不能替换新选中的文档。
 
-实现参考：[knowledge](../../../crates/oxideterm-gpui-app/src/workspace/knowledge.rs), [operations](../../../crates/oxideterm-gpui-ai/src/knowledge/workspace/operations.rs).
+实现参考：[knowledge](../../../crates/app/oxideterm-gpui-app/src/workspace/knowledge.rs), [operations](../../../crates/ai/oxideterm-gpui-ai/src/knowledge/workspace/operations.rs).
 
 
 ---
@@ -860,7 +860,7 @@ flowchart TB
 
 对于共用基线且采用整数纵向栅格化的字形，批次以取整后的设备基线为锚点。纵向滚动时可以直接平移批次，避免重复准备字形，并保持原有栅格位置。带额外纵向排版偏移的字形继续按设备像素相位判断缓存是否有效。颜色在准备阶段完成色相归一化，每次绘制再应用当前不透明度。空白格跳过无用的前景色转换，主题默认背景复用已经转换的颜色。
 
-这些职责分别位于[行布局](../../../crates/oxideterm-gpui-terminal-view/src/element.rs)、[GPUI 字形绘制](../../../crates/gpui-pre/gpui/src/text_system/line.rs)、[图像缓存](../../../crates/oxideterm-gpui-terminal/src/app/image_cache.rs)和[图像与网格同步](../../../crates/oxideterm-terminal-graphics/src/graphics/grid.rs)中。
+这些职责分别位于[行布局](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element.rs)、[GPUI 字形绘制](../../../crates/gpui-pre/gpui/src/text_system/line.rs)、[图像缓存](../../../crates/terminal/oxideterm-gpui-terminal/src/app/image_cache.rs)和[图像与网格同步](../../../crates/terminal/oxideterm-terminal-graphics/src/graphics/grid.rs)中。
 
 ### 提权与文件传输辅助
 
@@ -922,7 +922,7 @@ flowchart TB
 
 释放路径依据已注册消费者和连接身份，不依据前台标签是否可见。跳板子节点在使用传输期间保留父路径。原生 OxideSens 和插件钩子不单独占用 `ConnectionConsumer` 变体；外部 Public MCP 节点租约则有专用变体。
 
-实现参考：[connection_registry](../../../crates/oxideterm-ssh/src/connection_registry.rs), [runtime_entity](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs).
+实现参考：[connection_registry](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs), [runtime_entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs).
 
 SSH 连接池把远端运行时状态和界面标签页分离。
 
@@ -1027,7 +1027,7 @@ flowchart TB
 
 图中区分周期性观测与用户操作结果，采样流量不能拖延操作结果。隐藏页面改变采样活动，不会把 SSH 所有权交给页面。
 
-实现参考：[主机工具状态](../../../crates/oxideterm-gpui-host-tools/src/entity.rs)、[桌面采集目标](../../../crates/oxideterm-gpui-host-tools/src/entity/desktop.rs)、[容器发现](../../../crates/oxideterm-connection-monitor/src/container/discovery.rs)、[Redis 操作](../../../crates/oxideterm-connection-monitor/src/redis.rs)。
+实现参考：[主机工具状态](../../../crates/connection/oxideterm-gpui-host-tools/src/entity.rs)、[桌面采集目标](../../../crates/connection/oxideterm-gpui-host-tools/src/entity/desktop.rs)、[容器发现](../../../crates/connection/oxideterm-connection-monitor/src/container/discovery.rs)、[Redis 操作](../../../crates/connection/oxideterm-connection-monitor/src/redis.rs)。
 
 
 ---
@@ -1072,7 +1072,7 @@ flowchart TB
 
 节点上的浏览和预览使用 SFTP；SCP 使用传输路由上的 exec 通道。管理器负责传输控制，进度存储负责保留可续传或重试的记录，不依赖当前显示的进度行。
 
-实现参考：[文件视图状态](../../../crates/oxideterm-gpui-sftp/src/state.rs)、[路由选择](../../../crates/oxideterm-gpui-app/src/workspace/sftp/runtime.rs)、[SSH 传输执行器](../../../crates/oxideterm-sftp/src/ssh_transfer.rs)、[传输管理器](../../../crates/oxideterm-sftp/src/transfer_manager.rs)。
+实现参考：[文件视图状态](../../../crates/transfer/oxideterm-gpui-sftp/src/state.rs)、[路由选择](../../../crates/app/oxideterm-gpui-app/src/workspace/sftp/runtime.rs)、[SSH 传输执行器](../../../crates/transfer/oxideterm-sftp/src/ssh_transfer.rs)、[传输管理器](../../../crates/transfer/oxideterm-sftp/src/transfer_manager.rs)。
 
 图中展示的是节点支持的路径。独立 SFTP 和 FTP/FTPS 复用文件视图，各自管理端点运行时。SSH 路由在自动模式下优先使用 SFTP，只有 SFTP 子系统不可用且主机支持 SCP 时才切换；也可以在兼容的路由上显式选择 SCP。
 
@@ -1137,7 +1137,7 @@ flowchart TB
 
 目录策略不能与单文件流式传输混为一谈。能力缓存限定在连接范围内。SCP 写入前校验协议名称与目标目录边界，不把持久记录中的字节数当作续传偏移。
 
-实现参考：[directory_scheduler](../../../crates/oxideterm-sftp/src/session/directory_scheduler.rs), [tar_transfer](../../../crates/oxideterm-sftp/src/tar_transfer.rs), [paths](../../../crates/oxideterm-sftp/src/scp/paths.rs).
+实现参考：[directory_scheduler](../../../crates/transfer/oxideterm-sftp/src/session/directory_scheduler.rs), [tar_transfer](../../../crates/transfer/oxideterm-sftp/src/tar_transfer.rs), [paths](../../../crates/transfer/oxideterm-sftp/src/scp/paths.rs).
 
 
 ---
@@ -1266,7 +1266,7 @@ flowchart TB
 
 图中展示显式选择的文件后端。SFTP 是文件访问的一种实现，项目状态和编辑缓冲区仍由 IDE 管理。核心层定义同步与异步文件系统合同，覆盖读取、目录列举、版本检查和写入。`LocalIdeFileSystem` 也实现了本地磁盘合同，但此处的项目页面通过 `NodeAgentIdeFileSystem` 装配。
 
-从文件树上传与下载时，SFTP、Commands 和 Agent 使用[同一传输入口](../../../crates/oxideterm-ide-fs/src/agent/transfer.rs)。进度和取消操作由 [IDE 页面](../../../crates/oxideterm-gpui-ide/src/surface/transfer.rs)管理；旧版 Agent 需要更新到支持 `single-file-transfer` 的版本后才能传输。
+从文件树上传与下载时，SFTP、Commands 和 Agent 使用[同一传输入口](../../../crates/editor/oxideterm-ide-fs/src/agent/transfer.rs)。进度和取消操作由 [IDE 页面](../../../crates/editor/oxideterm-gpui-ide/src/surface/transfer.rs)管理；旧版 Agent 需要更新到支持 `single-file-transfer` 的版本后才能传输。
 
 | 访问路径 | 环境与能力 |
 |----------|------------|
@@ -1324,7 +1324,7 @@ flowchart TB
 
 重连快照属于运行时恢复状态，不表示未保存文本已经写入磁盘。代次检查阻止过期的项目、搜索和语法结果应用到替换后的所有者或更新的请求。
 
-实现参考：[应用注册与重连](../../../crates/oxideterm-gpui-app/src/workspace/ide.rs)、[页面生命周期](../../../crates/oxideterm-gpui-ide/src/surface/lifecycle.rs)、[编辑操作与保存完成](../../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs)、[语法调度](../../../crates/oxideterm-gpui-editor/src/surface/syntax_task.rs)、[文件系统合同](../../../crates/oxideterm-ide-core/src/filesystem.rs)和[后端绑定](../../../crates/oxideterm-ide-fs/src/agent/binding.rs)。
+实现参考：[应用注册与重连](../../../crates/app/oxideterm-gpui-app/src/workspace/ide.rs)、[页面生命周期](../../../crates/editor/oxideterm-gpui-ide/src/surface/lifecycle.rs)、[编辑操作与保存完成](../../../crates/editor/oxideterm-gpui-ide/src/surface/editor_actions.rs)、[语法调度](../../../crates/editor/oxideterm-gpui-editor/src/surface/syntax_task.rs)、[文件系统合同](../../../crates/editor/oxideterm-ide-core/src/filesystem.rs)和[后端绑定](../../../crates/editor/oxideterm-ide-fs/src/agent/binding.rs)。
 
 ### 用户规则
 
@@ -1376,7 +1376,7 @@ flowchart TB
 
 服务独立于界面挂载持有在线监听器。关闭终端或隐藏转发页面不会停止规则。停止已保存规则不会为了清理而连接主机；重连恢复必须使用新的连接身份。
 
-实现参考：[运行时服务](../../../crates/oxideterm-gpui-app/src/workspace/forwards/runtime_service.rs)、[转发管理器](../../../crates/oxideterm-forwarding/src/manager.rs)、[挂载视图](../../../crates/oxideterm-gpui-app/src/workspace/forwards/mount.rs)、[重连](../../../crates/oxideterm-gpui-app/src/workspace/forwards/reconnect.rs)。
+实现参考：[运行时服务](../../../crates/connection/oxideterm-forwarding/src/service.rs)、[转发管理器](../../../crates/connection/oxideterm-forwarding/src/manager.rs)、[挂载视图](../../../crates/app/oxideterm-gpui-app/src/workspace/forwards/mount.rs)、[重连](../../../crates/connection/oxideterm-forwarding/src/service/reconnect.rs)。
 
 端口转发是连接级能力。
 
@@ -1504,7 +1504,7 @@ flowchart TB
 
 输入派发与帧投递分开处理。查看器等待新图形代次的基准帧，并丢弃已退役任务的事件。即使查看器隐藏，只要有活跃的 Public MCP 画面观察者，仍会投递帧。替换可执行文件前先回收辅助进程。
 
-实现参考：[后台工作任务](../../../crates/oxideterm-remote-desktop/src/worker.rs)、[帧队列](../../../crates/oxideterm-remote-desktop/src/frame_queue.rs)、[会话生命周期](../../../crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs)、[查看器帧状态](../../../crates/oxideterm-gpui-remote-desktop/src/state.rs)、[工作区会话桥接](../../../crates/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs)。
+实现参考：[后台工作任务](../../../crates/desktop/oxideterm-remote-desktop/src/worker.rs)、[帧队列](../../../crates/desktop/oxideterm-remote-desktop/src/frame_queue.rs)、[会话生命周期](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs)、[查看器帧状态](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/state.rs)、[工作区会话桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs)。
 
 ### 远端布局与本地适配
 
@@ -1535,7 +1535,7 @@ flowchart TB
 
 单屏时，选择固定分辨率会停止自动跟随窗口。多屏时，活动显示器变化会重新计算布局；热插拔暂时读不到显示器时保留上一次布局。
 
-实现参考：[布局与尺寸更新](../../../crates/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs)、[查看器控件](../../../crates/oxideterm-gpui-remote-desktop/src/session/panel.rs)、[布局模型](../../../crates/oxideterm-remote-desktop/src/model.rs)。
+实现参考：[布局与尺寸更新](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/lifecycle.rs)、[查看器控件](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/panel.rs)、[布局模型](../../../crates/desktop/oxideterm-remote-desktop/src/model.rs)。
 
 
 ---
@@ -1589,7 +1589,7 @@ flowchart TB
 
 运行时负责协调恢复，丢弃取消或更换任务后才返回的结果。动态发现的 SSH 节点通过提供方重新解析目标，不走保存连接的宽限期重试。AI 和插件由各自的运行时重新获取资源。
 
-实现参考：[重连任务管理](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs)、[SSH 恢复阶段](../../../crates/oxideterm-gpui-app/src/workspace/tabs/nodes.rs)、[动态发现目标重连](../../../crates/oxideterm-gpui-app/src/workspace/discovery/open.rs)。
+实现参考：[重连任务管理](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs)、[SSH 恢复阶段](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/nodes.rs)、[动态发现目标重连](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs)。
 
 重连是跨多个子系统的工作流，不是单纯终端事件。
 
@@ -1661,7 +1661,7 @@ flowchart TB
 
 共享持久化不表示外部 CLI 变更会立即更新所有挂载视图，桌面仍需加载并应用新状态。凭据值使用独立存储，设置只保留安全元数据或引用。
 
-实现参考：[设置界面](../../../crates/oxideterm-gpui-settings-view/src/lib.rs)、[设置存储](../../../crates/oxideterm-settings/src/store.rs)、[规范化](../../../crates/oxideterm-settings/src/normalize.rs)、[应用到桌面运行时](../../../crates/oxideterm-gpui-app/src/workspace/root/runtime_settings.rs)、[CLI 设置命令](../../../crates/oxideterm-cli/src/settings.rs)。
+实现参考：[设置界面](../../../crates/settings/oxideterm-gpui-settings-view/src/lib.rs)、[设置存储](../../../crates/settings/oxideterm-settings/src/store.rs)、[规范化](../../../crates/settings/oxideterm-settings/src/normalize.rs)、[应用到桌面运行时](../../../crates/app/oxideterm-gpui-app/src/workspace/root/runtime_settings.rs)、[CLI 设置命令](../../../crates/app/oxideterm-cli/src/settings.rs)。
 
 设置是持久化应用状态。桌面设置页面是交互式编辑设置的主要入口。
 
@@ -1742,7 +1742,7 @@ flowchart TB
 
 Cloud Sync v3 分开处理本地应用和远端发布。合并前重新读取各存储，将网络请求期间的编辑纳入合并。每份 v3 发布记录都是使用同步密码加密的副本快照；迁移时可读取旧版结构化备份。下载不会写入远端；若本地应用成功后发布失败，可重试已暂存的发布记录。
 
-实现参考：[准备、应用和发布](../../../crates/oxideterm-cloud-sync/src/operation/synchronize.rs)、[v3 发布格式](../../../crates/oxideterm-cloud-sync/src/sync_v3/publication.rs)、[恢复日志](../../../crates/oxideterm-cloud-sync/src/sync_v3/recovery.rs)、[桌面因果同步](../../../crates/oxideterm-gpui-cloud-sync/src/runtime/causal.rs)。
+实现参考：[准备、应用和发布](../../../crates/settings/oxideterm-cloud-sync/src/operation/synchronize.rs)、[v3 发布格式](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/publication.rs)、[恢复日志](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/recovery.rs)、[桌面因果同步](../../../crates/settings/oxideterm-gpui-cloud-sync/src/runtime/causal.rs)。
 
 云同步、备份和 `.oxide` 包作用于持久化状态，不作用于在线终端字节。
 
@@ -1810,14 +1810,14 @@ flowchart TB
 
 便携导入会先记录连接存储检查点，再应用连接和凭据变更。云同步回滚备份通过单独的预览和应用流程恢复；这种备份与 Cloud Sync v3 的恢复日志是两回事。
 
-实现参考：[便携导入界面与工作任务](../../../crates/oxideterm-gpui-connections/src/session_manager/oxide_transfer.rs)、[连接导入](../../../crates/oxideterm-connections/src/oxide_file/transfer/import.rs)、[桌面导入使用的存储](../../../crates/oxideterm-gpui-app/src/workspace/session_manager/oxide_actions.rs)、[云同步恢复](../../../crates/oxideterm-gpui-cloud-sync/src/runtime/operations.rs)。
+实现参考：[便携导入界面与工作任务](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/oxide_transfer.rs)、[连接导入](../../../crates/connection/oxideterm-connections/src/oxide_file/transfer/import.rs)、[桌面导入使用的存储](../../../crates/app/oxideterm-gpui-app/src/workspace/session_manager/oxide_actions.rs)、[云同步恢复](../../../crates/settings/oxideterm-gpui-cloud-sync/src/runtime/operations.rs)。
 
 
 ---
 
 ## OxideSens AI 架构
 
-[对话视图](../../../crates/oxideterm-gpui-ai/src/conversation.rs)呈现工具审批、待选项和用量；[工具循环](../../../crates/oxideterm-ai/src/tool_loop/mod.rs)协调供应商轮次与子任务。子任务需要输入时向父任务提问；轮次恢复后仍须遵守工具权限。
+[对话视图](../../../crates/ai/oxideterm-gpui-ai/src/conversation.rs)呈现工具审批、待选项和用量；[工具循环](../../../crates/ai/oxideterm-ai/src/tool_loop/mod.rs)协调供应商轮次与子任务。子任务需要输入时向父任务提问；轮次恢复后仍须遵守工具权限。
 
 ```mermaid
 %%{init: {"layout": "dagre", "flowchart": {"nodeSpacing": 45, "rankSpacing": 75, "curve": "basis"}}}%%
@@ -1857,7 +1857,7 @@ flowchart TB
 
 原生提供方请求与 ACP 会话分别组装提示并使用不同的传输协议。ACP 推理选项属于会话配置。ACP 工具桥接收当前轮次的调用，与原生提供方工具使用同一套应用工具策略。供外部客户端使用的 Public MCP 端点独立于 ACP 工具桥。
 
-实现参考：[原生提供方轮次](../../../crates/oxideterm-gpui-ai/src/conversation/provider.rs)、[ACP 轮次](../../../crates/oxideterm-gpui-ai/src/conversation/acp_turn.rs)、[ACP 工作区](../../../crates/oxideterm-gpui-ai/src/acp.rs)、[ACP 宿主工具](../../../crates/oxideterm-acp-host-tools/src/runtime.rs)。
+实现参考：[原生提供方轮次](../../../crates/ai/oxideterm-gpui-ai/src/conversation/provider.rs)、[ACP 轮次](../../../crates/ai/oxideterm-gpui-ai/src/conversation/acp_turn.rs)、[ACP 工作区](../../../crates/ai/oxideterm-gpui-ai/src/acp.rs)、[ACP 宿主工具](../../../crates/ai/oxideterm-acp-host-tools/src/runtime.rs)。
 
 OxideSens 是理解工作区上下文的助手。它使用已配置供应商和本地应用上下文，不需要 OxideTerm 账号。
 
@@ -1948,7 +1948,7 @@ flowchart TB
 
 审批与能力校验回答不同问题。允许尝试操作不表示旧目标引用仍然有效。拒绝或过期引用会终止执行分支，但对话仍可记录这一结果。
 
-实现参考：[原生提供方工具轮次](../../../crates/oxideterm-ai/src/tool_loop/round.rs)、[ACP 工具调用](../../../crates/oxideterm-ai/src/tool_loop/acp.rs)、[工具策略](../../../crates/oxideterm-ai/src/policy.rs)、[在线目标权限](../../../crates/oxideterm-ai/src/runtime_context/authority.rs)。
+实现参考：[原生提供方工具轮次](../../../crates/ai/oxideterm-ai/src/tool_loop/round.rs)、[ACP 工具调用](../../../crates/ai/oxideterm-ai/src/tool_loop/acp.rs)、[工具策略](../../../crates/ai/oxideterm-ai/src/policy.rs)、[在线目标权限](../../../crates/ai/oxideterm-ai/src/runtime_context/authority.rs)。
 
 
 ---
@@ -1995,7 +1995,7 @@ flowchart TB
 
 编辑器加载语言资源，普通扩展由插件宿主运行，专用辅助程序由使用它的功能模块启动和停止。进程式动态发现提供方填充本机目录；从目录打开 SSH 目标时，由桌面端节点运行时管理连接。兼容性检查同时适用于已安装包和市场版本选择。
 
-实现参考：[运行时分类](../../../crates/oxideterm-plugin-registry/src/validation.rs)、[兼容性检查](../../../crates/oxideterm-plugin-registry/src/compatibility.rs)、[插件生命周期](../../../crates/oxideterm-gpui-app/src/workspace/plugin_entity.rs)、[动态发现运行时](../../../crates/oxideterm-gpui-app/src/workspace/plugin_entity/discovery.rs)、[编辑器语言资源](../../../crates/oxideterm-editor-syntax/src/plugin.rs)。
+实现参考：[运行时分类](../../../crates/plugin/oxideterm-plugin-registry/src/validation.rs)、[兼容性检查](../../../crates/plugin/oxideterm-plugin-registry/src/compatibility.rs)、[插件生命周期](../../../crates/plugin/oxideterm-gpui-plugins/src/plugin_entity.rs)、[动态发现运行时](../../../crates/plugin/oxideterm-gpui-plugins/src/plugin_entity/discovery.rs)、[编辑器语言资源](../../../crates/editor/oxideterm-editor-syntax/src/plugin.rs)。
 
 插件通过清单声明能力，并通过宿主提供的页面扩展应用。
 
@@ -2054,7 +2054,7 @@ flowchart TB
 
 宿主快照不授予对应用的无限访问。调用受能力范围限制，已退役实例的过期结果会被拒绝，设置与凭据分开存储。可见插件面板不是 SSH 传输所有者。
 
-实现参考：[宿主 API 快照](../../../crates/oxideterm-gpui-app/src/workspace/plugin_lifecycle/host_api_snapshot.rs)、[运行时宿主](../../../crates/oxideterm-plugin-host-api/src/runtime.rs)、[消息分发与清理](../../../crates/oxideterm-gpui-app/src/workspace/plugin_entity.rs)。
+实现参考：[宿主 API 快照](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_lifecycle/host_api_snapshot.rs)、[运行时宿主](../../../crates/plugin/oxideterm-plugin-host-api/src/runtime.rs)、[消息分发与清理](../../../crates/plugin/oxideterm-gpui-plugins/src/plugin_entity.rs)。
 
 ### 插件动态发现数据流
 
@@ -2090,7 +2090,7 @@ flowchart TB
 
 发现来源的设置可以保存，但发现目标及其会话来源信息仅驻留内存。刷新或移除来源会更新其目录，与已保存连接的生命周期分离；打开或重连发现目标都不会向持久化连接库写入连接配置。
 
-实现参考：[内存目录](../../../crates/oxideterm-discovery/src/catalog.rs)、[工作区目录发布](../../../crates/oxideterm-gpui-app/src/workspace/discovery.rs)、[会话树目录](../../../crates/oxideterm-gpui-connections/src/session_manager/catalog.rs)、[命令面板](../../../crates/oxideterm-gpui-app/src/workspace/command_palette.rs)、[打开与重连](../../../crates/oxideterm-gpui-app/src/workspace/discovery/open.rs)、[插件启动与 PTY 替换](../../../crates/oxideterm-gpui-app/src/workspace/plugin_entity/discovery/open.rs)。
+实现参考：[内存目录](../../../crates/connection/oxideterm-discovery/src/catalog.rs)、[工作区目录发布](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs)、[会话树目录](../../../crates/connection/oxideterm-gpui-connections/src/session_manager/catalog.rs)、[命令面板](../../../crates/app/oxideterm-gpui-app/src/workspace/command_palette.rs)、[打开与重连](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs)、[插件启动与 PTY 替换](../../../crates/app/oxideterm-gpui-app/src/workspace/plugin_discovery.rs)。
 
 ---
 
@@ -2150,7 +2150,7 @@ flowchart TB
 
 管理命令操作持久存储。启动命令把请求交给桌面端，由桌面端管理连接和认证提示。Public MCP 先认证客户端并检查工具权限，再把请求分发给宿主；宿主分别处理后台操作和需要桌面窗口的操作，SSH 操作复用应用的节点路由器。
 
-实现参考：[CLI 命令](../../../crates/oxideterm-cli/src/main.rs)、[标准输入输出桥](../../../crates/oxideterm-cli/src/mcp.rs)、[Public MCP 服务](../../../crates/oxideterm-public-mcp/src/service.rs)、[宿主分发](../../../crates/oxideterm-public-mcp-host/src/background.rs)、[桌面窗口适配](../../../crates/oxideterm-gpui-app/src/workspace/public_mcp.rs)。
+实现参考：[CLI 命令](../../../crates/app/oxideterm-cli/src/main.rs)、[标准输入输出桥](../../../crates/app/oxideterm-cli/src/mcp.rs)、[Public MCP 服务](../../../crates/ai/oxideterm-public-mcp/src/service.rs)、[宿主分发](../../../crates/ai/oxideterm-public-mcp-host/src/background.rs)、[桌面窗口适配](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp.rs)。
 
 `oxideterm` CLI 伴侣工具与桌面应用共享配置和数据路径，但不是主要交互界面。
 
@@ -2216,7 +2216,7 @@ flowchart TB
 
 远程桌面手势在发送输入前、发送每个事件时以及返回匹配画面前都会校验 `graphics_epoch`。用户在该远程桌面使用本地键盘或鼠标时，系统会中断正在执行的手势并释放已按下的键盘按键和鼠标键，再处理本地输入；被中断的任务不能继续发送输入，也不能释放用户之后按下的键。
 
-实现参考：[标准输入输出桥](../../../crates/oxideterm-cli/src/mcp.rs)、[端点与客户端策略](../../../crates/oxideterm-public-mcp-host/src/endpoint.rs)、[请求策略与审批](../../../crates/oxideterm-public-mcp/src/service.rs)、[后台分发与操作](../../../crates/oxideterm-public-mcp-host/src/background.rs)、[桌面适配层](../../../crates/oxideterm-gpui-app/src/workspace/public_mcp/desktops.rs)、[手势执行](../../../crates/oxideterm-gpui-remote-desktop/src/session/gesture.rs)。
+实现参考：[标准输入输出桥](../../../crates/app/oxideterm-cli/src/mcp.rs)、[端点与客户端策略](../../../crates/ai/oxideterm-public-mcp-host/src/endpoint.rs)、[请求策略与审批](../../../crates/ai/oxideterm-public-mcp/src/service.rs)、[后台分发与操作](../../../crates/ai/oxideterm-public-mcp-host/src/background.rs)、[桌面适配层](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp/desktops.rs)、[手势执行](../../../crates/desktop/oxideterm-gpui-remote-desktop/src/session/gesture.rs)。
 
 ---
 
@@ -2257,9 +2257,9 @@ flowchart TB
 
 云同步 v3 加密整份发布快照。只有开启敏感凭据同步，才会按范围加入单独的凭据记录。Public MCP 客户端注册表只存储访问凭据的摘要。
 
-[`oxideterm-security-key`](../../../crates/oxideterm-security-key/src/lib.rs) 通过签名辅助进程将 SSH 签名交给 FIDO2 硬件密钥：私钥不离开设备，PIN 只在短生命周期的缓冲区内使用，释放时清零，不写入磁盘。[`oxideterm-app-lock`](../../../crates/oxideterm-app-lock/src/lib.rs) 保存 Argon2id 校验器而非解锁密码，并在系统支持时通过系统的生物识别提示解锁。
+[`oxideterm-security-key`](../../../crates/security/oxideterm-security-key/src/lib.rs) 通过签名辅助进程将 SSH 签名交给 FIDO2 硬件密钥：私钥不离开设备，PIN 只在短生命周期的缓冲区内使用，释放时清零，不写入磁盘。[`oxideterm-app-lock`](../../../crates/security/oxideterm-app-lock/src/lib.rs) 保存 Argon2id 校验器而非解锁密码，并在系统支持时通过系统的生物识别提示解锁。
 
-实现参考：[连接凭据存储](../../../crates/oxideterm-connections/src/keychain.rs)、[v3 发布](../../../crates/oxideterm-cloud-sync/src/sync_v3/publication.rs)、[Public MCP 客户端认证](../../../crates/oxideterm-public-mcp/src/auth.rs)。
+实现参考：[连接凭据存储](../../../crates/connection/oxideterm-connections/src/keychain.rs)、[v3 发布](../../../crates/settings/oxideterm-cloud-sync/src/sync_v3/publication.rs)、[Public MCP 客户端认证](../../../crates/ai/oxideterm-public-mcp/src/auth.rs)。
 
 ### 凭据类别
 
@@ -2326,7 +2326,7 @@ flowchart TB
 
 这些是不同的耗时环节：解析、快照生成、排版、场景构建与呈现。缓存复用取决于内容、样式与度量；可见性控制显示资源，不控制传输所有权。CPU 微基准不能证明整个窗口的延迟或跨平台收益。
 
-实现参考：[终端窗格](../../../crates/oxideterm-gpui-terminal/src/app.rs)、[视图绘制](../../../crates/oxideterm-gpui-terminal-view/src/element/frame.rs)、[标签可见性](../../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs)、[后台消息分发](../../../crates/oxideterm-gpui-app/src/workspace/delivery.rs)。
+实现参考：[终端窗格](../../../crates/terminal/oxideterm-gpui-terminal/src/app.rs)、[视图绘制](../../../crates/terminal/oxideterm-gpui-terminal-view/src/element/frame.rs)、[标签可见性](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs)、[后台消息分发](../../../crates/app/oxideterm-gpui-app/src/workspace/delivery.rs)。
 
 ### 终端响应
 
@@ -2407,7 +2407,7 @@ flowchart TB
 
 此图用于定位实现职责。下表列出具体文件，子系统图解释通道获取、变更与清理。指向领域模块组的连线不表示每个界面模块都能直接打开传输。
 
-实现参考：[workspace](../../../crates/oxideterm-gpui-app/src/workspace.rs), [runtime_entity](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [entity](../../../crates/oxideterm-gpui-app/src/workspace/tabs/entity.rs).
+实现参考：[workspace](../../../crates/app/oxideterm-gpui-app/src/workspace.rs), [runtime_entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [entity](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs).
 
 ### GPUI 工作区模块
 
@@ -2977,7 +2977,7 @@ flowchart TB
 
 空闲是连接池中的传输状态：节点仍可指向空闲连接；只要下游跳板节点或其他活动消费者仍在使用，连接就不会因空闲被回收。宽限期探测可恢复原有连接，重建则在新连接上恢复消费者。动态发现的会话可以重新解析目标，不走普通的宽限期探测路径。
 
-实现参考：[连接注册表](../../../crates/oxideterm-ssh/src/connection_registry.rs)、[工作区运行时](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs)、[重连策略](../../../crates/oxideterm-gpui-app/src/workspace/tabs/nodes.rs)。
+实现参考：[连接注册表](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs)、[工作区运行时](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs)、[重连策略](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/nodes.rs)。
 
 | 状态 | 含义 | 用户影响 |
 |---|---|---|
@@ -3034,7 +3034,7 @@ flowchart TB
 
 暂停与恢复使用原有的传输控制。连接中断可结束本次尝试，即使当时处于暂停状态；重连后只会为支持重新打开后续传的进度发起新尝试。用户取消对应独立的终态。
 
-实现参考：[transfer_manager](../../../crates/oxideterm-sftp/src/transfer_manager.rs).
+实现参考：[transfer_manager](../../../crates/transfer/oxideterm-sftp/src/transfer_manager.rs).
 
 | 状态 | 含义 | 恢复或后续操作 |
 |---|---|---|
@@ -3127,7 +3127,7 @@ flowchart TB
 
 工具循环先检查可用性和参数，再评估策略。工作区在派发时校验在线资源句柄；需要用户批准的操作在获批后才进行这一步。
 
-实现参考：[工具循环](../../../crates/oxideterm-ai/src/tool_loop/round.rs)、[运行时授权](../../../crates/oxideterm-ai/src/runtime_context/authority.rs)、[工作区派发](../../../crates/oxideterm-gpui-app/src/workspace/sidebar/ai/actions/tools/snapshot.rs)。
+实现参考：[工具循环](../../../crates/ai/oxideterm-ai/src/tool_loop/round.rs)、[运行时授权](../../../crates/ai/oxideterm-ai/src/runtime_context/authority.rs)、[工作区派发](../../../crates/app/oxideterm-gpui-app/src/workspace/sidebar/ai/actions/tools/snapshot.rs)。
 
 | 状态 | 含义 | 用户影响 |
 |---|---|---|
@@ -3244,7 +3244,7 @@ flowchart TB
 
 每条路径分别管理消息投递与清理。事件由实际处理它的组件发出通知，例如工作区桥接代码收到 Public MCP 待审批状态时发送通知。
 
-实现参考：[节点运行时实体](../../../crates/oxideterm-gpui-app/src/workspace/runtime_entity.rs)、[主机工具投递](../../../crates/oxideterm-gpui-host-tools/src/delivery.rs)、[动态发现工作区桥接](../../../crates/oxideterm-gpui-app/src/workspace/discovery.rs)和 [Public MCP 工作区桥接](../../../crates/oxideterm-gpui-app/src/workspace/public_mcp.rs)。
+实现参考：[节点运行时实体](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs)、[主机工具投递](../../../crates/connection/oxideterm-gpui-host-tools/src/delivery.rs)、[动态发现工作区桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs)和 [Public MCP 工作区桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp.rs)。
 
 ### 事件来源
 
@@ -3327,7 +3327,7 @@ flowchart TB
 
 每次唤醒时，界面从队列取出的结果有数量和耗时上限。合并唤醒时会保留队列内容，由消费者判断结果是否仍属于当前请求或目标。例如，主机工具每批只保留所选连接的最新 GPU 快照，并通过单独的队列处理操作结果。
 
-实现参考：[共用投递机制](../../../crates/oxideterm-workspace/src/delivery.rs)和[主机工具投递](../../../crates/oxideterm-gpui-host-tools/src/delivery.rs)。
+实现参考：[共用投递机制](../../../crates/foundation/oxideterm-workspace/src/delivery.rs)和[主机工具投递](../../../crates/connection/oxideterm-gpui-host-tools/src/delivery.rs)。
 
 
 ---

@@ -15,14 +15,12 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 VENDOR_ROOTS = (
     Path("crates/gpui-pre"),
-    Path("crates/alacritty-terminal"),
-    Path("crates/russh-sftp"),
-    Path("crates/vte"),
+    Path("crates/vendor"),
 )
 GENERATED_FILES = {
-    Path("crates/oxideterm-theme/src/generated.rs"),
-    Path("crates/oxideterm-theme/src/generated_ui.rs"),
-    Path("crates/oxideterm-gpui-ui/src/file_icons/generated.rs"),
+    Path("crates/ui/oxideterm-theme/src/generated.rs"),
+    Path("crates/ui/oxideterm-theme/src/generated_ui.rs"),
+    Path("crates/ui/oxideterm-gpui-ui/src/file_icons/generated.rs"),
 }
 EXCLUDED_DIRS = {"target", "node_modules", "dist", "__pycache__", "resources", "assets"}
 LANGUAGES = {

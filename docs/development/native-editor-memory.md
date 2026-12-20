@@ -8,17 +8,17 @@ Start by distinguishing memory retained by an open document, capacity retained w
 
 | What grows | Where to look | Behavior to preserve |
 | --- | --- | --- |
-| Text contents, snapshots, edits, or undo history | [TextBuffer](../../crates/oxideterm-editor-core/src/buffer.rs) and its [piece table](../../crates/oxideterm-editor-core/src/piece_table.rs) | Shared text and snapshot descriptors avoid flattening at boundaries that accept pieces. Snapshots remain immutable across later edits; undo and redo restore exact ranges and saved-revision state. A contiguous `text_snapshot` can still materialize the whole document. |
-| Open, save, or workspace synchronization | [IDE editor actions](../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs), [workspace model](../../crates/oxideterm-ide-core/src/model.rs), and [filesystem text conversion](../../crates/oxideterm-ide-fs/src/text.rs) | Current text, saved text and an in-flight save may legitimately differ. Share immutable pieces; keep save preconditions, encoding/line endings, dirty-close behavior and file limits. An in-memory editor probe does not measure file-open, conversion or write peaks. |
-| Syntax after an edit, grammar change, or tab switch | [Syntax task](../../crates/oxideterm-gpui-editor/src/surface/syntax_task.rs), [parser input](../../crates/oxideterm-editor-syntax/src/source.rs), and [syntax session](../../crates/oxideterm-editor-syntax/src/session.rs) | Native parsing reads shared pieces. Incremental work reuses its previous tree; a full reset releases the obsolete runtime before the rebuild. Discard work with a stale generation or buffer version and preserve multiline/injected language behavior. |
-| Search, line layout or platform input | [Editor search](../../crates/oxideterm-gpui-editor/src/surface/search.rs), [compact matches](../../crates/oxideterm-editor-core/src/find_matches.rs), [wrap/folds](../../crates/oxideterm-gpui-editor/src/surface/wrap.rs), and [horizontal layout](../../crates/oxideterm-gpui-editor/src/surface/segments.rs) | Search results and editable state are not viewport caches. Preserve overlapping matches, selection and undo. Keep a correct full-line shaping path when per-segment geometry differs, and preserve UTF-16/IME behavior in [platform input](../../crates/oxideterm-gpui-editor/src/surface/input.rs). |
-| Hidden editor or Markdown preview | [IDE preview lifecycle](../../crates/oxideterm-gpui-ide/src/surface/markdown_preview.rs) and [Markdown layout](../../crates/oxideterm-gpui-markdown/src/layout.rs) | Release editor and parsed preview caches without discarding drafts, history, or valid scroll/disclosure state. Count detached visible surfaces as active and prevent stale parse results from restoring hidden caches. |
+| Text contents, snapshots, edits, or undo history | [TextBuffer](../../crates/editor/oxideterm-editor-core/src/buffer.rs) and its [piece table](../../crates/editor/oxideterm-editor-core/src/piece_table.rs) | Shared text and snapshot descriptors avoid flattening at boundaries that accept pieces. Snapshots remain immutable across later edits; undo and redo restore exact ranges and saved-revision state. A contiguous `text_snapshot` can still materialize the whole document. |
+| Open, save, or workspace synchronization | [IDE editor actions](../../crates/editor/oxideterm-gpui-ide/src/surface/editor_actions.rs), [workspace model](../../crates/editor/oxideterm-ide-core/src/model.rs), and [filesystem text conversion](../../crates/editor/oxideterm-ide-fs/src/text.rs) | Current text, saved text and an in-flight save may legitimately differ. Share immutable pieces; keep save preconditions, encoding/line endings, dirty-close behavior and file limits. An in-memory editor probe does not measure file-open, conversion or write peaks. |
+| Syntax after an edit, grammar change, or tab switch | [Syntax task](../../crates/editor/oxideterm-gpui-editor/src/surface/syntax_task.rs), [parser input](../../crates/editor/oxideterm-editor-syntax/src/source.rs), and [syntax session](../../crates/editor/oxideterm-editor-syntax/src/session.rs) | Native parsing reads shared pieces. Incremental work reuses its previous tree; a full reset releases the obsolete runtime before the rebuild. Discard work with a stale generation or buffer version and preserve multiline/injected language behavior. |
+| Search, line layout or platform input | [Editor search](../../crates/editor/oxideterm-gpui-editor/src/surface/search.rs), [compact matches](../../crates/editor/oxideterm-editor-core/src/find_matches.rs), [wrap/folds](../../crates/editor/oxideterm-gpui-editor/src/surface/wrap.rs), and [horizontal layout](../../crates/editor/oxideterm-gpui-editor/src/surface/segments.rs) | Search results and editable state are not viewport caches. Preserve overlapping matches, selection and undo. Keep a correct full-line shaping path when per-segment geometry differs, and preserve UTF-16/IME behavior in [platform input](../../crates/editor/oxideterm-gpui-editor/src/surface/input.rs). |
+| Hidden editor or Markdown preview | [IDE preview lifecycle](../../crates/editor/oxideterm-gpui-ide/src/surface/markdown_preview.rs) and [Markdown layout](../../crates/ui/oxideterm-gpui-markdown/src/layout.rs) | Release editor and parsed preview caches without discarding drafts, history, or valid scroll/disclosure state. Count detached visible surfaces as active and prevent stale parse results from restoring hidden caches. |
 
-The browser shares editing behavior but not the native grammar backend. The [Wasm syntax adapter](../../crates/oxideterm-editor-syntax/src/wasm_stub.rs) reports unavailable native parsing while language detection and bracket matching remain available. Do not use the native syntax measurements to estimate browser memory.
+The browser shares editing behavior but not the native grammar backend. The [Wasm syntax adapter](../../crates/editor/oxideterm-editor-syntax/src/wasm_stub.rs) reports unavailable native parsing while language detection and bracket matching remain available. Do not use the native syntax measurements to estimate browser memory.
 
 ## Choose a comparable probe
 
-Run only the probe for the changed owner. [Editor probes](../../crates/oxideterm-gpui-editor/src/surface/performance.rs) cover search, editing, layout, scrolling, paired syntax reset, and fragmented snapshots. The probes beside [IDE save synchronization](../../crates/oxideterm-gpui-ide/src/surface/editor_actions.rs), [file conversion](../../crates/oxideterm-ide-fs/src/text.rs), and [Markdown rendering](../../crates/oxideterm-gpui-markdown/src/render.rs) isolate work outside the buffer. Exact commands and fixture parameters are recorded with the measurements below.
+Run only the probe for the changed owner. [Editor probes](../../crates/editor/oxideterm-gpui-editor/src/surface/performance.rs) cover search, editing, layout, scrolling, paired syntax reset, and fragmented snapshots. The probes beside [IDE save synchronization](../../crates/editor/oxideterm-gpui-ide/src/surface/editor_actions.rs), [file conversion](../../crates/editor/oxideterm-ide-fs/src/text.rs), and [Markdown rendering](../../crates/ui/oxideterm-gpui-markdown/src/render.rs) isolate work outside the buffer. Exact commands and fixture parameters are recorded with the measurements below.
 
 Use the same revision inputs, host, development profile, window metrics, and fixture for before and after. Record which owners are already initialized at the baseline, whether the result is retained live heap or a sampled peak, and whether a timing ends at dispatch, worker completion, or paint. In a hide/return probe, record both retained heap after hiding and restoration time; one can improve while the other worsens. Use native acceptance for scrolling responsiveness, font shaping, IME and GPU work; the headless frame probe does not exercise those costs. See [performance and benchmarking](performance-and-benchmarking.md) for comparison and reporting conventions.
 
@@ -1095,25 +1095,25 @@ near that initialized baseline, and the benchmark verifies that the editor entit
 
 ### Changes in the second batch
 
-- **Literal search:** [search.rs](../../crates/oxideterm-editor-core/src/search.rs)
+- **Literal search:** [search.rs](../../crates/editor/oxideterm-editor-core/src/search.rs)
   reads piece-table chunks through a 64 KiB window with query-length overlap and Unicode
   neighbours. It preserves overlapping matches, cross-line matches, ASCII-insensitive matching
   and whole-word boundaries. Literal replace-all uses this same path.
   Memory for scanning is bounded by the chunk size and query length, separately from results.
-- **Regular expressions:** [surface/search.rs](../../crates/oxideterm-gpui-editor/src/surface/search.rs)
+- **Regular expressions:** [surface/search.rs](../../crates/editor/oxideterm-gpui-editor/src/surface/search.rs)
   uses temporary contiguous access. The regex engine still needs a full input string, but
   this operation no longer installs that string as a persistent buffer cache.
-- **Platform input:** [surface/input.rs](../../crates/oxideterm-gpui-editor/src/surface/input.rs)
+- **Platform input:** [surface/input.rs](../../crates/editor/oxideterm-gpui-editor/src/surface/input.rs)
   converts UTF-16 coordinates over pieces and copies only the requested range. Composition
   reads combine the requested prefix, marked text and suffix; they do not construct the whole
   composed document. Unicode surrogate boundaries and replacement/undo remain covered.
-- **Cursor and word reads:** [buffer.rs](../../crates/oxideterm-editor-core/src/buffer.rs)
+- **Cursor and word reads:** [buffer.rs](../../crates/editor/oxideterm-editor-core/src/buffer.rs)
   limits grapheme context to the relevant physical line, including its newline for CRLF
   navigation. Word lookup uses the relevant line rather than a full snapshot.
-- **Line offsets:** [line_index.rs](../../crates/oxideterm-editor-core/src/line_index.rs)
+- **Line offsets:** [line_index.rs](../../crates/editor/oxideterm-editor-core/src/line_index.rs)
   stores 32-bit offsets while they fit, widens without truncation if required, allocates the
   initial index to the exact line count, and releases disproportionate capacity after deletions.
-- **Display widths:** [surface/wrap.rs](../../crates/oxideterm-gpui-editor/src/surface/wrap.rs)
+- **Display widths:** [surface/wrap.rs](../../crates/editor/oxideterm-gpui-editor/src/surface/wrap.rs)
   stores ordinary widths as 32-bit values with exact initial capacity. Wider exceptional
   rows use the existing explicit representation. Folding and wrapping semantics are unchanged.
 - **Earlier batch retained:** the 1 MiB estimated layout/highlight cache budget pins currently

@@ -6,6 +6,10 @@ by GPUI Kit 1.0.0. OxideTerm consumes GPUI directly, without adding the Kit.
 The existing `crates/gpui-pre/` directory is a source location, not a package
 name or a second runtime.
 
+The local `gpui` manifest inherits `oxideterm-image-decoder` from
+`[workspace.dependencies]`. Keep that dependency when refreshing upstream;
+the decoder lives in `crates/media/oxideterm-image-decoder`.
+
 [UPSTREAM_BASELINE.toml](./UPSTREAM_BASELINE.toml) records the eight registry
 checksums and each archive's original directory and revision from
 `.cargo_vcs_info.json`. The previous Longbridge snapshot was based on
@@ -548,7 +552,7 @@ merely to simplify resize handling.
 
 ### macOS text-system feature
 
-`crates/oxideterm-gpui-platform/Cargo.toml` must enable the vendored
+`crates/ui/oxideterm-gpui-platform/Cargo.toml` must enable the vendored
 `gpui_platform/font-kit` feature through the `gpui_platform` crate.
 The target already forwards this feature to its macOS backend. Without it,
 both the previous CE source and the target construct
@@ -941,9 +945,9 @@ rasterizers and physical GPUs.
   `DeviceType::VirtualGpu` directly;
 - `crates/gpui-pre/gpui_d3d11/src/directx_renderer.rs` recognizes the maintained PCI
   vendor ID set for common hypervisor adapters;
-- `crates/oxideterm-gpui-platform/src/rendering.rs` converts the metadata into
+- `crates/ui/oxideterm-gpui-platform/src/rendering.rs` converts the metadata into
   product render-policy input;
-- `crates/oxideterm-render-policy/src/lib.rs` maps `VirtualGpu` to the low-power
+- `crates/ui/oxideterm-render-policy/src/lib.rs` maps `VirtualGpu` to the low-power
   automatic policy rather than treating it as software emulation.
 
 Do not infer virtual status from a device-name substring in product code. Add a
@@ -984,19 +988,19 @@ GPUI API and the full workspace builds without it.
 Remote desktop behavior belongs to OxideTerm product crates and must not be
 moved into the vendored GPUI crates:
 
-- `crates/oxideterm-gpui-remote-desktop/src/state.rs`
+- `crates/desktop/oxideterm-gpui-remote-desktop/src/state.rs`
   - owns the CPU BGRA framebuffer, stable `DynamicTexture`, dirty rectangles,
     upload sequencing, and retired-texture collection;
   - keeps the remote protocol's texture generation separate from the renderer
     resource generation;
   - schedules one full-frame re-upload when the renderer resource generation
     changes, confirms it only after a successful upload, and retries failures;
-- `crates/oxideterm-gpui-remote-desktop/src/view.rs`
+- `crates/desktop/oxideterm-gpui-remote-desktop/src/view.rs`
   - reads `Window::renderer_resource_generation`, drains uploads during paint,
     updates dirty regions, and paints one dynamic texture;
   - registers `CursorStyle::None` on the framebuffer hitbox when the remote
     cursor replaces the local pointer, leaving letterbox margins unchanged;
-- `crates/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs`
+- `crates/app/oxideterm-gpui-app/src/workspace/remote_desktop/session.rs`
   - drops retired or session-owned dynamic textures during reconnect,
     replacement, failure, disconnect, and close paths.
 

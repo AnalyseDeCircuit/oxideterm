@@ -30,14 +30,14 @@ const PROTECTED_PATHS = new Set([
 const HUMAN_REVIEW_PATH_PREFIXES = Object.freeze([
   '.github/release-notes/',
   'scripts/release/',
-  'crates/oxideterm-cloud-sync/',
-  'crates/oxideterm-gpui-cloud-sync/',
-  'crates/oxideterm-secret-store/',
-  'crates/oxideterm-update/',
-  'crates/oxideterm-plugin-host-api/src/capabilities',
-  'crates/oxideterm-plugin-host-api/src/secrets',
-  'crates/oxideterm-connections/src/secret',
-  'crates/oxideterm-network-proxy/src/credentials',
+  'crates/settings/oxideterm-cloud-sync/',
+  'crates/settings/oxideterm-gpui-cloud-sync/',
+  'crates/security/oxideterm-secret-store/',
+  'crates/app/oxideterm-update/',
+  'crates/plugin/oxideterm-plugin-host-api/src/capabilities',
+  'crates/plugin/oxideterm-plugin-host-api/src/secrets',
+  'crates/connection/oxideterm-connections/src/secret',
+  'crates/connection/oxideterm-network-proxy/src/credentials',
 ]);
 
 const SENSITIVE_SIGNAL_PATTERNS = Object.freeze([

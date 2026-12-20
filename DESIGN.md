@@ -84,7 +84,7 @@ Because the primary ground is unified across chrome, sidebars, and main canvas, 
 
 ## Colors
 
-All color decisions derive from active `ThemeTokens.ui` palettes (`crates/oxideterm-theme`) and must support both light (`code-light`, `paper-oxide`, `solarized-light`) and dark (`default`, `oxide`, `github-dark`, etc.) polarity cleanly.
+All color decisions derive from active `ThemeTokens.ui` palettes (`crates/ui/oxideterm-theme`) and must support both light (`code-light`, `paper-oxide`, `solarized-light`) and dark (`default`, `oxide`, `github-dark`, etc.) polarity cleanly.
 
 ### Primary & Semantic Roles
 - **Accent (`ui.accent` / `ui.accent_hover` / `ui.accent_text`)**: Reserved exclusively for primary CTAs, active navigation/tab indicators (`2px` edge bar), keyboard focus rings (`2px` outline), and interactive selection highlights.

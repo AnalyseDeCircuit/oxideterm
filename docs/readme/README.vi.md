@@ -417,7 +417,7 @@ cargo run
 ./scripts/build/build-agent.sh
 ```
 
-Với Nix: `nix build .#oxideterm`, `nix run .#oxideterm` hoặc `nix develop`. CLI được đặt ở `crates/oxideterm-gpui-app/resources/cli-bin/<target-triple>/oxideterm`.
+Với Nix: `nix build .#oxideterm`, `nix run .#oxideterm` hoặc `nix develop`. CLI được đặt ở `crates/app/oxideterm-gpui-app/resources/cli-bin/<target-triple>/oxideterm`.
 
 ### Kiến trúc tổng thể
 
