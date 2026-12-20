@@ -5,48 +5,13 @@ use oxideterm_gpui_connections::active_sessions::TerminalGroup;
 use oxideterm_gpui_connections::active_sessions::{
     ActiveSessionSelectionMode, ActiveSessionSelectionTarget, ActiveSessionSidebarRow,
     ActiveSessions, Disclosure, LocalSession, SessionFocus, SessionFrame, SessionMetadata,
-    SessionNodeRowAction, SessionPanelHost, SessionRequest, SessionTree, active_connection_count,
-    append_local_rows, remote_desktop_readiness, standalone_terminal_readiness,
+    SessionNodeRowAction, SessionPanelHost, SessionRequest, SessionTree, append_local_rows,
+    standalone_terminal_readiness, total_active_connections,
+};
+use oxideterm_gpui_ssh_runtime::sessions::{
+    resolve_ssh_node_post_connect_command, session_rows, session_subtree_is_inactive,
 };
 use oxideterm_settings::SessionSortOrder;
-fn resolve_ssh_node_post_connect_command(
-    saved_connection: Option<&oxideterm_connections::SavedConnection>,
-    node_router: &NodeRouter,
-    node_id: &NodeId,
-) -> Option<String> {
-    if let Some(connection) = saved_connection {
-        // An explicitly cleared saved command must not fall back to an older runtime value.
-        return connection.post_connect_command().map(ToOwned::to_owned);
-    }
-    // Temporary nodes have no saved profile. Read their zeroizing config only
-    // for an explicit terminal open or reconnect and move the command into the request.
-    node_router
-        .node_runtime_snapshot(node_id)
-        .and_then(|mut snapshot| snapshot.config.post_connect_command.take())
-}
-
-/// Whether the whole subtree under `node_id` is safe to drop: every node must
-/// be disconnected with no live connection, terminal, SFTP session, reconnect
-/// job or connecting lock. Search and grouping can hide descendants that a
-/// removal would still affect, so this walks the router instead of the
-/// visible rows.
-fn session_subtree_is_inactive(
-    router: &NodeRouter,
-    node_id: &NodeId,
-    has_workspace_owner: impl Fn(&NodeId) -> bool,
-) -> bool {
-    router.subtree_postorder(node_id).into_iter().all(|id| {
-        router.node_metadata(&id).is_some_and(|node| {
-            matches!(
-                node.readiness,
-                NodeReadiness::Disconnected | NodeReadiness::Error
-            ) && node.connection_id.is_none()
-                && node.terminal_session_id.is_none()
-                && node.sftp_session_id.is_none()
-                && !has_workspace_owner(&id)
-        })
-    })
-}
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn render_session_search_input(
@@ -269,53 +234,20 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (pointer_x, pointer_y, deploy_node_id) = self.active_sessions.context_menu.clone()?;
         if self.rails.left.collapsed()
             || self.effective_sidebar_panel_section() != SidebarSection::Sessions
         {
             return None;
         }
-        let mut actions = Vec::new();
-        if let Some(node_id) = deploy_node_id {
-            actions.push(oxideterm_gpui_ui::select::select_option_action(
-                oxideterm_gpui_ui::select::select_option(
-                    &self.tokens,
-                    self.i18n.t("modals.deploy_key.title"),
-                    false,
-                ),
-                false,
-                false,
-                cx.listener(move |this, _, _, cx| {
-                    this.active_sessions.context_menu = None;
-                    this.open_deploy_public_key_dialog(node_id.clone(), cx);
-                }),
-            ));
-        }
-        if !self.active_sessions.selection.selected.is_empty() {
-            actions.push(oxideterm_gpui_ui::select::select_option_action(
-                oxideterm_gpui_ui::select::select_option(
-                    &self.tokens,
-                    self.i18n.t("sessions.tree.actions.remove_selected"),
-                    false,
-                ),
-                false,
-                false,
-                cx.listener(move |this, _, window, cx| {
-                    this.remove_selected_active_sessions(window, cx);
-                }),
-            ));
-        }
-        Some(session_view::selection_menu(
+        self.active_sessions.selection_menu(
             &self.tokens,
             &self.i18n,
-            gpui::point(px(pointer_x), px(pointer_y)),
-            window,
-            actions,
             self.privacy_mode,
             Self::toggle_privacy_mode,
-            |h, _| h.active_sessions.context_menu = None,
+            |app, _| app.active_sessions.context_menu = None,
+            window,
             cx,
-        ))
+        )
     }
 
     /// Opens the active sessions context menu at the pointer position.
@@ -470,49 +402,7 @@ impl WorkspaceApp {
         )
     }
     fn unfiltered_active_session_sidebar_rows(&self, cx: &App) -> Vec<ActiveSessionSidebarRow> {
-        let tree_nodes = self.node_router.flatten_tree();
-        let flat_node_child_counts = tree_nodes
-            .iter()
-            .filter_map(|node| node.parent_id.as_ref())
-            .fold(HashMap::<String, usize>::new(), |mut counts, parent_id| {
-                *counts.entry(parent_id.clone()).or_default() += 1;
-                counts
-            });
-
-        let mut rows = tree_nodes
-            .into_iter()
-            .filter_map(|flat_node| {
-                let flat_node_id = flat_node.id;
-                let node_id = NodeId::new(flat_node_id.clone());
-                let node = self.ssh_nodes.get(&node_id)?;
-                let node_view = ActiveSessionNode {
-                    id: flat_node_id.clone(),
-                    title: node.title.clone(),
-                    port: flat_node.port,
-                    terminal_ids: node.terminal_ids.clone(),
-                    readiness: active_session_readiness(&node.readiness),
-                };
-                Some(ActiveSessionSidebarRow {
-                    node_id,
-                    parent_id: flat_node.parent_id.map(NodeId::new),
-                    saved_connection_id: node.saved_connection_id.clone(),
-                    title: node.title.clone(),
-                    host: node.endpoint.host.clone(),
-                    username: node.endpoint.username.clone(),
-                    port: node.endpoint.port,
-                    node_view,
-                    depth: flat_node.depth as usize,
-                    is_last: flat_node.is_last_child,
-                    has_children: flat_node_child_counts
-                        .get(&flat_node_id)
-                        .is_some_and(|count| *count > 0),
-                    terminal_group: None,
-                    active_local_session_count: 0,
-                    standalone_session: None,
-                    group: None,
-                })
-            })
-            .collect::<Vec<_>>();
+        let mut rows = session_rows(&self.node_router, &self.ssh_nodes);
 
         // Standalone records remain visible after their current surface is closed.
         rows.extend(
@@ -551,23 +441,7 @@ impl WorkspaceApp {
     }
     fn render_active_sessions_footer(&self, rows: &[ActiveSessionSidebarRow]) -> AnyElement {
         let theme = self.tokens.ui;
-        // Search and tree expansion affect presentation, never the workspace total.
-        let node_connections: HashSet<_> = rows
-            .iter()
-            .filter_map(|row| self.node_router.connection_id_for_node(&row.node_id))
-            .collect();
-        let standalone_sftp_count = self
-            .standalone_sftp_sessions
-            .values()
-            .filter(|runtime| {
-                matches!(
-                    runtime.handle.state(),
-                    oxideterm_ssh::ConnectionState::Active | oxideterm_ssh::ConnectionState::Idle
-                ) && !node_connections.contains(&runtime.connection_id)
-            })
-            .map(|runtime| &runtime.connection_id)
-            .collect::<HashSet<_>>()
-            .len();
+
         // FTP/FTPS runtimes are registered after connect and own any transfer
         // sockets. Count the runtime once, not its tabs or temporary sockets.
         let ftp_count = self
@@ -580,10 +454,15 @@ impl WorkspaceApp {
             .values()
             .filter(|runtime| !runtime.cancel.is_cancelled())
             .count();
-        let count = active_connection_count(rows)
-            + standalone_sftp_count
-            + ftp_count
-            + container_files_count;
+        let count = total_active_connections(
+            rows,
+            &self.node_router,
+            self.standalone_sftp_sessions
+                .values()
+                .map(|runtime| (&runtime.connection_id, runtime.handle.state())),
+            ftp_count,
+            container_files_count,
+        );
         // Deletion outcome takes over the footer label until the next
         // selection action resets it; otherwise both live counts are shown.
         session_view::footer(
@@ -605,41 +484,29 @@ impl WorkspaceApp {
         record: &standalone_connections::StandaloneConnectionRecord,
         cx: &App,
     ) -> ActiveSessionSidebarRow {
-        let (readiness, terminal_ids) = match record.surface {
-            Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(tab_id)) => {
-                let Some(session) = self.remote_desktop.read(cx).session(tab_id) else {
-                    return ActiveSessionSidebarRow::standalone(record, None);
-                };
-                let session = session.read(cx);
-                (
-                    remote_desktop_readiness(session.active_session_status()),
-                    Vec::new(),
+        ActiveSessionSidebarRow::from_surface(
+            record,
+            |tab_id| {
+                Some(
+                    self.remote_desktop
+                        .read(cx)
+                        .session(tab_id)?
+                        .read(cx)
+                        .active_session_status(),
                 )
-            }
-            Some(standalone_connections::StandaloneConnectionSurface::Terminal(session_id)) => {
-                let Some(shared_session) = self
-                    .tab_host
+            },
+            |session_id| {
+                let host = self.tab_host.read(cx);
+                let location = host.terminal_location(session_id)?;
+                let shared = host
+                    .panes()
+                    .get(&location.pane_id)?
                     .read(cx)
-                    .terminal_location(session_id)
-                    .and_then(|location| {
-                        self.tab_host
-                            .read(cx)
-                            .panes()
-                            .get(&location.pane_id)
-                            .map(|pane| pane.read(cx).shared_session())
-                    })
-                else {
-                    return ActiveSessionSidebarRow::standalone(record, None);
-                };
-                let terminal = shared_session.lock();
-                (
-                    standalone_terminal_readiness(record.kind, &terminal),
-                    vec![session_id],
-                )
-            }
-            None => return ActiveSessionSidebarRow::standalone(record, None),
-        };
-        ActiveSessionSidebarRow::standalone(record, Some((readiness, terminal_ids)))
+                    .shared_session();
+                let terminal = shared.lock();
+                Some(standalone_terminal_readiness(record.kind, &terminal))
+            },
+        )
     }
     pub(in crate::workspace) fn toggle_active_session_sidebar_view(
         &mut self,
@@ -650,35 +517,11 @@ impl WorkspaceApp {
     }
 
     fn expand_session(&mut self, change: Disclosure, cx: &mut Context<Self>) {
-        let (key, expanded) = match change {
-            Disclosure::Node(id, local) => {
-                let expanded = if local {
-                    self.active_sessions.local_expanded = !self.active_sessions.local_expanded;
-                    self.active_sessions.local_expanded
-                } else if !self.expanded_ssh_nodes.insert(id.clone()) {
-                    self.expanded_ssh_nodes.remove(&id);
-                    false
-                } else {
-                    true
-                };
-                (format!("session:{}:children", id.0), expanded)
-            }
-            Disclosure::Group {
-                id,
-                expanded,
-                default_expanded,
-            } => {
-                self.active_sessions
-                    .set_group_expanded(id.clone(), expanded, default_expanded);
-                (format!("session-group:{}:children", id.0), expanded)
-            }
-            Disclosure::Standalone(id, key) => {
-                if !self.expanded_standalone_connections.insert(id.clone()) {
-                    self.expanded_standalone_connections.remove(&id);
-                }
-                (key, self.expanded_standalone_connections.contains(&id))
-            }
-        };
+        let (key, expanded) = self.active_sessions.disclose(
+            change,
+            &mut self.expanded_ssh_nodes,
+            &mut self.expanded_standalone_connections,
+        );
         self.begin_disclosure_motion(key, expanded, cx);
         cx.notify();
     }
@@ -818,6 +661,8 @@ impl SessionPanelHost for WorkspaceApp {
     ) {
         use SessionRequest::*;
         match request {
+            DeployKey(id) => self.open_deploy_public_key_dialog(id, cx),
+            RemoveSelected => self.remove_selected_active_sessions(window, cx),
             Select(target, mode, expand) => {
                 if let Some(target) = target {
                     self.apply_active_session_selection(target, mode, cx);

@@ -117,6 +117,8 @@ pub enum Disclosure {
 
 #[derive(Clone)]
 pub enum SessionRequest {
+    DeployKey(NodeId),
+    RemoveSelected,
     Select(
         Option<ActiveSessionSelectionTarget>,
         ActiveSessionSelectionMode,

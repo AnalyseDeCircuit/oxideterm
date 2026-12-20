@@ -140,17 +140,56 @@ impl PaneContext<'_> {
         infer_ai_cwd(&self.text(self.active?.active_pane_id?, cx)?)
     }
 
+    pub fn environment_prompt<'a>(
+        &self,
+        active_tab: Option<&TabKind>,
+        active_pane: Option<PaneId>,
+        ssh_endpoint: impl FnOnce() -> Option<(&'a str, &'a str, u16)>,
+        is_container: impl Fn(oxideterm_workspace::TabId) -> bool,
+        ide: Option<crate::conversation::context::AiIdeContext>,
+        sftp: Option<(String, Vec<String>)>,
+        cx: &App,
+    ) -> String {
+        use crate::conversation::context::{AiEnvironmentSnapshot, build_environment_prompt};
+        let terminal_kind = active_pane
+            .and_then(|id| self.panes.get(&id))
+            .map(|pane| pane.read(cx).session_kind());
+        let ssh_endpoint = terminal_kind
+            .filter(|kind| *kind == oxideterm_terminal::TerminalSessionKind::SshPty)
+            .and_then(|_| ssh_endpoint());
+        build_environment_prompt(
+            AiEnvironmentSnapshot {
+                local_os: ai_local_os_label(),
+                active_tab: active_tab.map(oxideterm_ai::tool_resources::ai_tab_kind_label),
+                cwd: self.cwd(cx),
+                terminal: terminal_kind
+                    .map(|kind| ai_terminal_environment(kind, ai_local_os_label())),
+                ssh_endpoint,
+                tab_count: self.tabs.iter().filter(|tab| is_container(tab.id)).count(),
+                terminal_count: self.panes.len(),
+                ide,
+                sftp,
+            },
+            self.command_records(cx),
+        )
+    }
+
+    // Keep pane iteration order and exclude parked sessions without walking all
+    // tabs again for each pane.
     pub fn command_records(&self, cx: &App) -> Vec<AiRuntimeCommandRecord> {
+        let mut mounted = std::collections::HashSet::with_capacity(self.panes.len());
+        for root in self.tabs.iter().filter_map(|tab| tab.root_pane.as_ref()) {
+            root.visit_leaves(&mut |id, session| {
+                if session.is_some() {
+                    mounted.insert(id);
+                }
+            });
+        }
         capture_command_records(
             self.panes
                 .iter()
-                .filter_map(|(id, pane)| {
-                    self.tabs
-                        .iter()
-                        .find_map(|tab| tab.root_pane.as_ref()?.session_id_for_pane(*id))?;
-                    Some(pane.read(cx).ai_command_records())
-                })
-                .flatten(),
+                .filter(|(id, _)| mounted.contains(*id))
+                .flat_map(|(_, pane)| pane.read(cx).ai_command_records()),
         )
     }
 
@@ -172,17 +211,15 @@ impl PaneContext<'_> {
             let Some(root) = tab.root_pane.as_ref() else {
                 continue;
             };
-            let mut panes = Vec::new();
-            root.collect_pane_ids(&mut panes);
-            for pane in panes {
-                let Some(id) = root.session_id_for_pane(pane) else {
-                    continue;
+            root.visit_leaves(&mut |pane, session| {
+                let Some(id) = session else {
+                    return;
                 };
                 if scoped.is_some_and(|turn| !authority.agent_can_observe_terminal(turn, id)) {
-                    continue;
+                    return;
                 }
                 let Some(entity) = self.panes.get(&pane) else {
-                    continue;
+                    return;
                 };
                 targets.push(capture_terminal_target(
                     entity.read(cx),
@@ -192,7 +229,7 @@ impl PaneContext<'_> {
                     label(pane),
                     serial.get(&id),
                 ));
-            }
+            });
         }
         scoped.is_some()
     }

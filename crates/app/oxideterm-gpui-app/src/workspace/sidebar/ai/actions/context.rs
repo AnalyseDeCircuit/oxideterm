@@ -1,9 +1,5 @@
-use oxideterm_ai::tool_resources::ai_tab_kind_label;
 use oxideterm_gpui_ai::conversation::{
-    context::{
-        AiEnvironmentSnapshot, AiIdeContext, ai_local_os_label, ai_terminal_environment,
-        build_environment_prompt, build_ide_code_context,
-    },
+    context::{AiIdeContext, build_ide_code_context},
     runtime::{PaneContext, ambient_budget},
 };
 
@@ -33,57 +29,38 @@ impl WorkspaceApp {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let active_tab = self
-            .active_content_tab(cx)
-            .map(|tab| ai_tab_kind_label(&tab.kind));
-        let terminal_kind = self.active_pane_id(cx).and_then(|pane_id| {
-            self.tab_host
-                .read(cx)
-                .panes()
-                .get(&pane_id)
-                .map(|pane| pane.read(cx).session_kind())
-        });
-        let ssh_endpoint = terminal_kind
-            .filter(|kind| *kind == oxideterm_terminal::TerminalSessionKind::SshPty)
-            .and_then(|_| self.ai_active_ssh_session(cx))
-            .and_then(|(_, node_id)| self.ssh_nodes.get(&node_id))
-            .map(|node| {
-                (
-                    node.endpoint.username.as_str(),
-                    node.endpoint.host.as_str(),
-                    node.endpoint.port,
-                )
-            });
-        let context = AiEnvironmentSnapshot {
-            local_os: ai_local_os_label(),
-            active_tab,
-            cwd: self.ai_panes(cx).cwd(cx),
-            terminal: terminal_kind.map(|kind| ai_terminal_environment(kind, ai_local_os_label())),
-            ssh_endpoint,
-            tab_count: self
-                .tabs(cx)
-                .iter()
-                .filter(|tab| self.tab_host.read(cx).container_tab_id(tab.id) == tab.id)
-                .count(),
-            terminal_count: self.tab_host.read(cx).panes().len(),
-            ide: self.ai_active_ide_context(cx).map(|ide| AiIdeContext {
-                project_root: ide.project_root,
-                project_name: ide.project_name,
-                git_branch: ide.git_branch,
-                active_file: ide.active_file,
-                active_language: ide.active_language,
-                is_dirty: ide.is_dirty,
-                open_tab_count: ide.open_tab_count,
-                open_tab_paths: ide.open_tab_paths,
-            }),
-            sftp: self
-                .ai_active_sftp_context(cx)
-                .map(|(_, path, files)| (path, files)),
-        };
-        Some(build_environment_prompt(
-            context,
-            self.ai_panes(cx).command_records(cx),
-        ))
+        let host = self.tab_host.read(cx);
+        Some(
+            self.ai_panes(cx).environment_prompt(
+                self.active_content_tab(cx).map(|tab| &tab.kind),
+                self.active_pane_id(cx),
+                || {
+                    self.ai_active_ssh_session(cx)
+                        .and_then(|(_, node_id)| self.ssh_nodes.get(&node_id))
+                        .map(|node| {
+                            (
+                                node.endpoint.username.as_str(),
+                                node.endpoint.host.as_str(),
+                                node.endpoint.port,
+                            )
+                        })
+                },
+                |id| host.container_tab_id(id) == id,
+                self.ai_active_ide_context(cx).map(|ide| AiIdeContext {
+                    project_root: ide.project_root,
+                    project_name: ide.project_name,
+                    git_branch: ide.git_branch,
+                    active_file: ide.active_file,
+                    active_language: ide.active_language,
+                    is_dirty: ide.is_dirty,
+                    open_tab_count: ide.open_tab_count,
+                    open_tab_paths: ide.open_tab_paths,
+                }),
+                self.ai_active_sftp_context(cx)
+                    .map(|(_, path, files)| (path, files)),
+                cx,
+            ),
+        )
     }
 
     pub(in crate::workspace) fn session_id_for_pane(

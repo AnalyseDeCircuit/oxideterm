@@ -1,14 +1,54 @@
 use oxideterm_ai::tool_resources::{
-    AiCloudSyncAction, AiCredentialAction, AiForwardOperation, AiPluginAction, AiProfileTransport,
+    AiCloudSyncAction, AiCredentialAction, AiForwardOperation, AiProfileTransport,
     ai_action_accepted, ai_cloud_sync_action, ai_connection_credential_inventory,
     ai_credential_action, ai_forwarding_operation, ai_host_tool_control, ai_host_tools_inspection,
-    ai_host_tools_query, ai_list_transport_profiles, ai_open_transport_profile, ai_plugin_action,
-    ai_plugin_action_accepted, ai_remote_desktop_disconnect, ai_remote_desktop_tab,
+    ai_host_tools_query, ai_list_transport_profiles, ai_open_transport_profile,
+    ai_remote_desktop_disconnect, ai_remote_desktop_tab,
 };
 
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+use oxideterm_gpui_plugins::tool::PluginToolHost;
+impl PluginToolHost for WorkspaceApp {
+    fn tool_plugins(&self) -> &Entity<plugin_entity::PluginWorkspaceEntity> {
+        &self.plugin_entity
+    }
+    fn plugin_settings_path(&self) -> PathBuf {
+        self.settings_store.path().to_path_buf()
+    }
+    fn open_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_plugin_manager_tab(window, cx);
+    }
+    fn reload_plugins(&mut self, cx: &mut Context<Self>) {
+        self.bootstrap_native_plugin_runtime(cx);
+    }
+    fn tool_resolver(&self, cx: &mut Context<Self>) -> plugin_runtime::NativeHostApiResolver {
+        self.native_plugin_host_api_resolver(cx)
+    }
+    fn stop_et(&mut self) {
+        self.et_plugin_sessions.stop();
+    }
+    fn retire_consumers(
+        &mut self,
+        plugin: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Vec<std::thread::JoinHandle<()>> {
+        if plugin.is_some() {
+            self.stop_acp_plugin(plugin, cx);
+        }
+        let mut workers = self
+            .remote_desktop
+            .update(cx, |desktops, cx| desktops.stop_plugins(plugin, cx));
+        if plugin.is_none_or(|id| id == "com.oxideterm.terminal.mosh") {
+            workers.push(self.mosh_plugin_sessions.stop());
+        }
+        if plugin.is_none_or(|id| id == "com.oxideterm.terminal.et") {
+            workers.push(self.et_plugin_sessions.stop());
+        }
+        workers
+    }
+}
 impl WorkspaceApp {
     fn ai_node_for_tool_authority(
         &self,
@@ -188,137 +228,6 @@ impl WorkspaceApp {
 
     fn execute_ai_list_plugins(&self, cx: &App) -> serde_json::Value {
         self.plugin_entity.read(cx).registry().ai_tool_inventory()
-    }
-
-    fn execute_ai_manage_plugin(
-        &mut self,
-        arguments: &serde_json::Value,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<serde_json::Value, String> {
-        let (action, operation) = ai_plugin_action(arguments)?;
-        let plugin_id = operation.plugin_id();
-        match operation {
-            AiPluginAction::OpenManager => {
-                self.open_plugin_manager_tab(window, cx);
-            }
-            AiPluginAction::Install {
-                package_url,
-                checksum,
-                overwrite,
-            } => {
-                let settings_path = self.settings_store.path().to_path_buf();
-                if self.plugin_entity.read(cx).manager_operation_in_flight() {
-                    return Err("Another plugin operation is already running.".to_string());
-                }
-                let mut retired_desktops = if overwrite {
-                    self.remote_desktop
-                        .update(cx, |desktops, cx| desktops.stop_plugins(None, cx))
-                } else {
-                    Vec::new()
-                };
-                if overwrite {
-                    retired_desktops.push(self.mosh_plugin_sessions.stop());
-                    retired_desktops.push(self.et_plugin_sessions.stop());
-                }
-                let accepted = self.plugin_entity.update(cx, |plugins, _cx| {
-                    plugins.start_package_install(
-                        settings_path,
-                        None,
-                        package_url,
-                        checksum,
-                        overwrite,
-                        retired_desktops,
-                    )
-                });
-                if !accepted {
-                    return Err("Another plugin operation is already running.".to_string());
-                }
-                cx.notify();
-            }
-            AiPluginAction::Enable { plugin_id, enabled } => {
-                self.plugin_entity
-                    .update(cx, |plugins, _cx| {
-                        plugins.set_plugin_enabled(plugin_id, enabled, _cx)
-                    })
-                    .map(|_| {
-                        if !enabled && plugin_id == "com.oxideterm.terminal.et" {
-                            self.et_plugin_sessions.stop();
-                        }
-                        self.bootstrap_native_plugin_runtime(cx);
-                    })?;
-            }
-            AiPluginAction::Uninstall {
-                plugin_id,
-                remove_storage,
-            } => {
-                if self.plugin_entity.read(cx).manager_operation_in_flight() {
-                    return Err("Another plugin operation is already running.".to_string());
-                }
-                self.plugin_entity.update(cx, |plugins, cx| {
-                    plugins.set_plugin_enabled(plugin_id, false, cx)?;
-                    plugins.begin_remote_desktop_removal(plugin_id);
-                    Ok::<_, String>(())
-                })?;
-                self.stop_acp_plugin(Some(plugin_id), cx);
-                let mut workers = self.remote_desktop.update(cx, |desktops, cx| {
-                    desktops.stop_plugins(Some(plugin_id), cx)
-                });
-                if plugin_id == "com.oxideterm.terminal.mosh" {
-                    workers.push(self.mosh_plugin_sessions.stop());
-                }
-                if plugin_id == "com.oxideterm.terminal.et" {
-                    workers.push(self.et_plugin_sessions.stop());
-                }
-                let plugin_id = plugin_id.to_string();
-                let receiver = self.plugin_entity.update(cx, |plugins, cx| {
-                    plugins.start_plugin_uninstall(plugin_id.clone(), remove_storage, workers, cx)
-                });
-                cx.spawn(async move |workspace, cx| {
-                    let result = receiver.await;
-                    let _ = workspace.update(cx, |workspace, cx| {
-                        if let Ok(Err(error)) = result {
-                            workspace.plugin_entity.update(cx, |plugins, _cx| {
-                                plugins
-                                    .registry_mut()
-                                    .record_manager_error(plugin_id, error)
-                            });
-                        }
-                        workspace.bootstrap_native_plugin_runtime(cx);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-            AiPluginAction::Invoke {
-                plugin_id,
-                command_id,
-                arguments: command_arguments,
-            } => {
-                let host_api_resolver = self.native_plugin_host_api_resolver(cx);
-                self.plugin_entity.update(cx, |plugins, _cx| {
-                    plugins.start_runtime_command_with_arguments(
-                        plugin_id.to_string(),
-                        command_id.to_string(),
-                        command_arguments,
-                        host_api_resolver,
-                    )
-                });
-            }
-            AiPluginAction::Configure {
-                plugin_id,
-                setting_id,
-                value,
-            } => {
-                self.plugin_entity.update(cx, |plugins, _cx| {
-                    plugins.set_plugin_setting_value(plugin_id, setting_id, value)
-                })?;
-            }
-        }
-        if !matches!(action, "open_manager" | "install") {
-            cx.notify();
-        }
-        Ok(ai_plugin_action_accepted(action, plugin_id))
     }
 
     fn execute_ai_list_transport_profiles(&self) -> serde_json::Value {

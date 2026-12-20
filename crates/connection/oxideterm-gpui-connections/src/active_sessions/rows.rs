@@ -13,6 +13,49 @@ use oxideterm_workspace::{
     ActiveSessionNode, ActiveSessionReadiness, ActiveSessionStatus, TerminalSessionId,
 };
 use std::collections::HashSet;
+pub fn total_active_connections<'a>(
+    rows: &[ActiveSessionSidebarRow],
+    router: &oxideterm_ssh::NodeRouter,
+    sftp: impl Iterator<Item = (&'a String, oxideterm_ssh::ConnectionState)>,
+    ftp: usize,
+    containers: usize,
+) -> usize {
+    // Search and tree expansion affect presentation, never the workspace total.
+    let node_connections: HashSet<_> = rows
+        .iter()
+        .filter_map(|row| router.connection_id_for_node(&row.node_id))
+        .collect();
+    let independent = sftp
+        .filter(|(id, state)| {
+            matches!(
+                state,
+                oxideterm_ssh::ConnectionState::Active | oxideterm_ssh::ConnectionState::Idle
+            ) && !node_connections.contains(*id)
+        })
+        .map(|(id, _)| id)
+        .collect::<HashSet<_>>();
+    active_connection_count(rows) + independent.len() + ftp + containers
+}
+
+impl ActiveSessionSidebarRow {
+    pub fn from_surface(
+        record: &standalone_connections::StandaloneConnectionRecord,
+        desktop: impl FnOnce(oxideterm_workspace::TabId) -> Option<RemoteDesktopSessionStatus>,
+        terminal: impl FnOnce(TerminalSessionId) -> Option<ActiveSessionReadiness>,
+    ) -> Self {
+        use standalone_connections::StandaloneConnectionSurface;
+        let live = match record.surface {
+            Some(StandaloneConnectionSurface::RemoteDesktop(tab)) => {
+                desktop(tab).map(|status| (remote_desktop_readiness(status), vec![]))
+            }
+            Some(StandaloneConnectionSurface::Terminal(id)) => {
+                terminal(id).map(|state| (state, vec![id]))
+            }
+            None => None,
+        };
+        Self::standalone(record, live)
+    }
+}
 pub fn active_connection_count(rows: &[ActiveSessionSidebarRow]) -> usize {
     // Count connection owners, including SSH nodes with only SFTP/forwarding consumers.
     rows.iter()

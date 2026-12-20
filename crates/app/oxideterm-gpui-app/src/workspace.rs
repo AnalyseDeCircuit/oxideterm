@@ -200,8 +200,8 @@ use oxideterm_terminal::{
 };
 use oxideterm_theme::{ThemeTokens, UiDensityProfile, UiMotionProfile, UiRadii};
 use oxideterm_workspace::{
-    ActiveSessionNode, ActiveSessionReadiness, MAX_PANES_PER_TAB, PaneId, PaneNode, SplitDirection,
-    Tab, TabId, TabKind, TabTitleSource, TerminalSessionId,
+    ActiveSessionReadiness, MAX_PANES_PER_TAB, PaneId, PaneNode, SplitDirection, Tab, TabId,
+    TabKind, TabTitleSource, TerminalSessionId,
 };
 
 use self::connection_monitor::{

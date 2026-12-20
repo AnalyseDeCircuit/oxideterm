@@ -10,6 +10,7 @@ pub mod preview;
 pub mod terminal_hooks;
 #[cfg(test)]
 mod tests;
+pub mod tool;
 pub mod ui_helpers;
 use oxideterm_plugin_host_api::runtime as plugin_runtime;
 use oxideterm_plugin_registry as plugin_host;

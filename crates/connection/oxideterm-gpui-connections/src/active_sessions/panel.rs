@@ -39,6 +39,61 @@ pub trait SessionPanelHost: Sized + 'static {
     fn open_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>);
 }
 
+impl super::ActiveSessions {
+    pub fn selection_menu<H: SessionPanelHost>(
+        &self,
+        tokens: &oxideterm_theme::ThemeTokens,
+        i18n: &oxideterm_i18n::I18n,
+        private: bool,
+        toggle: fn(&mut H, &mut Context<H>),
+        dismiss: fn(&mut H, &mut Context<H>),
+        window: &Window,
+        cx: &Context<H>,
+    ) -> Option<AnyElement> {
+        let (pointer_x, pointer_y, deploy_node_id) = self.context_menu.clone()?;
+        let mut actions = Vec::new();
+        if let Some(node_id) = deploy_node_id {
+            actions.push(oxideterm_gpui_ui::select::select_option_action(
+                oxideterm_gpui_ui::select::select_option(
+                    tokens,
+                    i18n.t("modals.deploy_key.title"),
+                    false,
+                ),
+                false,
+                false,
+                cx.listener(move |this, _, window, cx| {
+                    dismiss(this, cx);
+                    this.session_request(SessionRequest::DeployKey(node_id.clone()), window, cx);
+                }),
+            ));
+        }
+        if !self.selection.selected.is_empty() {
+            actions.push(oxideterm_gpui_ui::select::select_option_action(
+                oxideterm_gpui_ui::select::select_option(
+                    tokens,
+                    i18n.t("sessions.tree.actions.remove_selected"),
+                    false,
+                ),
+                false,
+                false,
+                cx.listener(move |this, _, window, cx| {
+                    this.session_request(SessionRequest::RemoveSelected, window, cx);
+                }),
+            ));
+        }
+        Some(session_view::selection_menu(
+            tokens,
+            i18n,
+            gpui::point(px(pointer_x), px(pointer_y)),
+            window,
+            actions,
+            private,
+            toggle,
+            dismiss,
+            cx,
+        ))
+    }
+}
 pub(super) struct SessionPanel<H: 'static> {
     owner: WeakEntity<H>,
     state: ListState,

@@ -89,6 +89,41 @@ impl ActiveSessions {
             groups: HashMap::new(),
         }
     }
+    pub fn disclose(
+        &mut self,
+        change: Disclosure,
+        nodes: &mut HashSet<NodeId>,
+        standalone: &mut HashSet<String>,
+    ) -> (String, bool) {
+        match change {
+            Disclosure::Node(id, local) => {
+                let expanded = if local {
+                    self.local_expanded = !self.local_expanded;
+                    self.local_expanded
+                } else if !nodes.insert(id.clone()) {
+                    nodes.remove(&id);
+                    false
+                } else {
+                    true
+                };
+                (format!("session:{}:children", id.0), expanded)
+            }
+            Disclosure::Group {
+                id,
+                expanded,
+                default_expanded,
+            } => {
+                self.set_group_expanded(id.clone(), expanded, default_expanded);
+                (format!("session-group:{}:children", id.0), expanded)
+            }
+            Disclosure::Standalone(id, key) => {
+                if !standalone.insert(id.clone()) {
+                    standalone.remove(&id);
+                }
+                (key, standalone.contains(&id))
+            }
+        }
+    }
     pub fn toggle_mode(&mut self) {
         self.mode = match self.mode {
             ActiveSessionSidebarViewMode::Tree => ActiveSessionSidebarViewMode::Host,

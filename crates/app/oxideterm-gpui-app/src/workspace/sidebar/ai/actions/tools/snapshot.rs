@@ -1,21 +1,13 @@
 use oxideterm_ai::tool_resources::{
     AiActionResultLite, AiActiveNodeCapture, AiAppSurface, AiApplicationTool, AiLiveToolServices,
-    AiOrchestratorRuntimeSnapshot, AiRuntimeHealthCapture, AiSshNodeTargetInput, AiTargetCapture,
-    ai_preference_saved, ai_read_stable_resource, ai_remember_preference_payload,
-    capture_live_transfers, finish_ai_target_discovery, finish_ai_workspace_snapshot,
-    plan_ai_settings_write, save_ai_user_preference,
+    AiOrchestratorRuntimeSnapshot, AiRuntimeHealthCapture, AiTargetCapture, ai_preference_saved,
+    ai_read_stable_resource, ai_remember_preference_payload, capture_live_transfers,
+    finish_ai_target_discovery, finish_ai_workspace_snapshot, plan_ai_settings_write,
+    save_ai_user_preference,
 };
 use oxideterm_gpui_ai::conversation::runtime::{AiToolHost, WorkspaceToolRequest};
-use oxideterm_workspace::ActiveSessionReadiness;
 
-fn ai_node_readiness(node: &WorkspaceSshNode) -> ActiveSessionReadiness {
-    match node.readiness {
-        NodeReadiness::Ready => ActiveSessionReadiness::Ready,
-        NodeReadiness::Connecting => ActiveSessionReadiness::Connecting,
-        NodeReadiness::Error => ActiveSessionReadiness::Error,
-        NodeReadiness::Disconnected => ActiveSessionReadiness::Disconnected,
-    }
-}
+use oxideterm_gpui_ssh_runtime::sessions::{ai_node_readiness, append_ssh_targets};
 
 impl WorkspaceApp {
     fn ai_orchestrator_snapshot(&self, cx: &mut Context<Self>) -> AiOrchestratorRuntimeSnapshot {
@@ -43,51 +35,12 @@ impl AiToolHost for WorkspaceApp {
                 .map(|tab| AiTargetCapture::surface(tab, tabs.surface_is_visible(tab.id))),
         );
 
-        for (node_id, node) in &self.ssh_nodes {
-            let resolved_connection = self.node_router.resolve_connection_now(node_id).ok();
-            let sftp_session_id = resolved_connection
-                .as_ref()
-                .filter(|_| self.node_allows_sftp(node_id))
-                .and_then(|resolved| resolved.sftp_session_id.clone());
-            targets.push(AiTargetCapture::SshNode {
-                target: AiSshNodeTargetInput {
-                    node_id: &node_id.0,
-                    connection_id: node.saved_connection_id.as_deref(),
-                    readiness: ai_node_readiness(node),
-                    host: &node.endpoint.host,
-                    port: node.endpoint.port,
-                    username: &node.endpoint.username,
-                    title: &node.title,
-                    terminal_ids: &node.terminal_ids,
-                    sftp_session_id: None,
-                },
-                sftp_session_id,
-            });
-        }
-
-        for node_id in self
-            .sftp_tab_nodes
-            .values()
-            .filter(|id| self.node_allows_sftp(id))
-        {
-            let Some(node) = self.ssh_nodes.get(node_id) else {
-                continue;
-            };
-            let Some(sftp_session_id) = self
-                .node_router
-                .resolve_connection_now(node_id)
-                .ok()
-                .and_then(|resolved| resolved.sftp_session_id)
-            else {
-                continue;
-            };
-            targets.push(AiTargetCapture::Sftp(oxideterm_ai::AiSftpTargetInput {
-                node_id: node_id.0.clone(),
-                session_id: sftp_session_id,
-                connection_id: node.saved_connection_id.clone(),
-                host: node.endpoint.host.clone(),
-            }));
-        }
+        append_ssh_targets(
+            &mut targets,
+            &self.ssh_nodes,
+            &self.node_router,
+            self.sftp_tab_nodes.values(),
+        );
 
         for ide_target in self.ide_workspace.read(cx).target_snapshots(cx) {
             if !self.node_allows_ide(&ide_target.node_id) {
