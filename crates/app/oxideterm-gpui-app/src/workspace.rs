@@ -39,7 +39,7 @@ use oxideterm_gpui_plugins::plugin_entity;
 mod plugin_discovery;
 mod plugin_lifecycle;
 mod plugin_manager;
-mod plugin_preview;
+use oxideterm_gpui_plugins::preview as plugin_preview;
 mod plugin_toolbar;
 mod plugin_ui;
 mod public_mcp;
@@ -110,10 +110,9 @@ use gpui::{
     ClipboardItem, Context, Corner, CursorStyle, Entity, FocusHandle, Focusable, FontWeight, Image,
     IntoElement, KeyDownEvent, KeyUpEvent, ListAlignment, ListState, ModifiersChangedEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement,
-    PathPromptOptions, Pixels, Point, Render, RenderImage, Rgba, ScrollEvent, ScrollHandle,
-    SharedString, Styled, StyledImage, Subscription, Task, TextLayout, Timer,
-    UniformListScrollHandle, Window, anchored, canvas, deferred, div, prelude::*, px, relative,
-    rgb, rgba, svg,
+    PathPromptOptions, Pixels, Point, Render, Rgba, ScrollEvent, ScrollHandle, SharedString,
+    Styled, StyledImage, Subscription, Task, TextLayout, Timer, UniformListScrollHandle, Window,
+    anchored, canvas, deferred, div, prelude::*, px, relative, rgb, rgba, svg,
 };
 use oxideterm_connection_monitor::ConnectionPoolEntryState;
 use oxideterm_connections::{
@@ -284,7 +283,7 @@ use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId, select_anchor_pro
 use oxideterm_gpui_ui::text_input::TextInputAnchor;
 use oxideterm_gpui_ui::typography::tauri_ui_font_family as settings_ui_font_family;
 pub(super) use selectable_text::{SelectableTextRole, SelectableTextScrollExt};
-pub(super) use virtual_list::{TauriVirtualListSpec, tauri_virtual_list, tauri_virtual_list_state};
+pub(super) use virtual_list::{TauriVirtualListSpec, tauri_virtual_list};
 use virtual_list::{VirtualListSignatureCache, sync_tauri_variable_list_state_by_signatures};
 
 const SETTINGS_SCROLL_CARET_PAUSE_MS: u64 = 700;
@@ -473,7 +472,7 @@ pub(crate) struct WorkspaceApp {
     // call instead of holding a frozen activation-time snapshot.
     ble_gatt_handles: Arc<std::sync::Mutex<HashMap<TerminalSessionId, BleGattHandle>>>,
     ble_notification_router: plugin_lifecycle::BleNotificationRouter,
-    _plugin_entity_subscription: Subscription,
+    plugin_views: oxideterm_gpui_plugins::plugin_manager::view::PluginViews,
     split_drag: Option<SplitDrag>,
     disclosure_motions: disclosure_motion::DisclosureMotions,
     rails: WorkspaceRails,

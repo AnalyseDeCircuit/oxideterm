@@ -34,6 +34,7 @@ oxideterm-settings.workspace = true
 oxideterm-sftp.workspace = true
 oxideterm-ssh.workspace = true
 oxideterm-terminal.workspace = true
+oxideterm-theme.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
@@ -45,6 +46,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+tempfile = "3.23"
 wat = "1.250.0"
 
 [target.'cfg(windows)'.dependencies]

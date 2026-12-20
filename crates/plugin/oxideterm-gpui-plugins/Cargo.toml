@@ -13,7 +13,10 @@ plugin-wasm-runtime = ["oxideterm-plugin-host-api/wasm-runtime"]
 
 [dependencies]
 async-trait.workspace = true
+base64.workspace = true
+chrono.workspace = true
 gpui.workspace = true
+image.workspace = true
 oxideterm-ai.workspace = true
 oxideterm-audit.workspace = true
 oxideterm-connections.workspace = true
@@ -30,6 +33,7 @@ oxideterm-ide-fs.workspace = true
 oxideterm-plugin-host-api.workspace = true
 oxideterm-plugin-protocol.workspace = true
 oxideterm-plugin-registry.workspace = true
+oxideterm-preview.workspace = true
 oxideterm-remote-desktop.workspace = true
 oxideterm-settings.workspace = true
 oxideterm-ssh.workspace = true

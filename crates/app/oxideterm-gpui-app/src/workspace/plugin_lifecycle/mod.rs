@@ -41,10 +41,6 @@ use oxideterm_plugin_host_api::bridge::requests::{
     NativePluginProductUiEffect, NativePluginSyncAction, NativePluginSyncRequest,
     NativePluginTerminalAction, NativePluginTerminalRequest,
 };
-#[cfg(test)]
-use oxideterm_plugin_host_api::bridge::{
-    native_plugin_permissions, requests::NativePluginConfirmRequest,
-};
 use oxideterm_plugin_host_api::bridge::{secrets::*, snapshots::*, sync::*, ui_host_calls::*};
 use profiler::*;
 use settings_payload::*;
@@ -56,10 +52,6 @@ pub(in crate::workspace) use ble::{
     BleNotificationRouter, ble_session_handles_for_plugins, spawn_ble_notification_dispatcher,
 };
 
-#[cfg(test)]
-use super::delivery;
-#[cfg(test)]
-use oxideterm_plugin_host_api::terminal::NativePluginTerminalNodeSnapshot;
 use oxideterm_plugin_host_api::{
     ai::*,
     backend::*,
@@ -69,14 +61,6 @@ use oxideterm_plugin_host_api::{
     scp::native_plugin_scp_response,
     sftp::native_plugin_sftp_response,
     transfers::*,
-};
-#[cfg(test)]
-use oxideterm_plugin_host_api::{
-    forwarding::native_plugin_forward_check_capability,
-    sftp::{
-        native_plugin_sftp_check_capability, native_plugin_sftp_node_id_arg,
-        native_plugin_sftp_path_arg,
-    },
 };
 
 // Runtime subscription sampling is independent from Plugin Manager visibility.
@@ -1214,6 +1198,7 @@ impl WorkspaceApp {
             return;
         }
 
+        let mut resolver = None;
         for entry in native_plugin_profiler_changed_metric_entries(
             &metrics,
             &previous_timestamps,
@@ -1240,7 +1225,8 @@ impl WorkspaceApp {
                 // Tauri's profiler store emits one throttled metric snapshot per
                 // subscribed node. Native keeps node filtering at the host bridge
                 // so process runtimes do not need to sample unrelated nodes.
-                self.dispatch_native_plugin_event(
+                self.dispatch_batch_event(
+                    &mut resolver,
                     subscription.plugin_id.clone(),
                     super::plugin_host::NATIVE_PLUGIN_PROFILER_METRICS_EVENT,
                     payload,
@@ -1358,8 +1344,3 @@ fn native_plugin_toast_variant(variant: &str) -> TerminalNoticeVariant {
         _ => TerminalNoticeVariant::Default,
     }
 }
-
-#[cfg(test)]
-mod test_support;
-#[cfg(test)]
-mod tests;

@@ -1,14 +1,26 @@
-use super::*;
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::{plugin_entity, plugin_host, plugin_runtime};
 use base64::Engine;
+use gpui::{
+    App, Context, Entity, ListAlignment, MouseButton, Render, RenderImage, Window, div, prelude::*,
+    px, rgb, rgba,
+};
 use oxideterm_gpui_editor::TextEditorView;
 use oxideterm_gpui_ui::button::{ButtonOptions, ButtonSize, ButtonVariant};
+use oxideterm_gpui_ui::virtual_list::{
+    TauriVirtualListSpec, tauri_virtual_list, tauri_virtual_list_state,
+};
+use oxideterm_i18n::I18n;
 use oxideterm_plugin_host_api::runtime::{NativeProcessPluginRuntime, PluginRuntimeBridge};
 use oxideterm_preview::PreviewAssetOwner;
+use oxideterm_preview::plugin::{InspectionField, InspectionPage, TablePage};
+use oxideterm_theme::ThemeTokens;
+use std::sync::Arc;
 use std::{io::Cursor, time::Duration};
-mod table;
-use table::TablePage;
 mod inspection;
-use inspection::InspectionPage;
+mod table;
 
 enum RenderedPage {
     Image(Arc<RenderImage>, u32, f32),
@@ -17,7 +29,7 @@ enum RenderedPage {
 }
 
 /// The preview owns both its source lease and its cancellable renderer job.
-pub(super) struct PluginFilePreview {
+pub struct PluginFilePreview {
     source: Option<PreviewAssetOwner>,
     plugins: Entity<plugin_entity::PluginWorkspaceEntity>,
     runtime: Arc<tokio::runtime::Runtime>,
@@ -46,7 +58,7 @@ pub(super) struct PluginFilePreview {
 }
 
 impl PluginFilePreview {
-    pub(super) fn new(
+    pub fn new(
         plugins: Entity<plugin_entity::PluginWorkspaceEntity>,
         runtime: Arc<tokio::runtime::Runtime>,
         tokens: ThemeTokens,
@@ -107,7 +119,7 @@ impl PluginFilePreview {
         }
     }
 
-    pub(super) fn set_source(&mut self, source: PreviewAssetOwner, cx: &mut Context<Self>) {
+    pub fn set_source(&mut self, source: PreviewAssetOwner, cx: &mut Context<Self>) {
         self.source = Some(source);
         self.page = 0;
         self.selected_table = None;

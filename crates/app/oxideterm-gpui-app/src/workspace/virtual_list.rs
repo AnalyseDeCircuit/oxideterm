@@ -1,7 +1,7 @@
 use gpui::{ListAlignment, ListState};
 pub(crate) use oxideterm_gpui_ui::virtual_list::{
     TauriVirtualListSpec, VirtualListSignatureCache, sync_tauri_variable_list_state_by_signatures,
-    sync_virtual_list_state_by_signatures, tauri_virtual_list, tauri_virtual_list_state,
+    sync_virtual_list_state_by_signatures, tauri_virtual_list,
 };
 
 #[allow(dead_code)]

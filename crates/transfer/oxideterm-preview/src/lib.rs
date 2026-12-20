@@ -8,6 +8,8 @@
 
 mod asset;
 mod audio;
+#[cfg(not(target_family = "wasm"))]
+pub mod plugin;
 mod renderer;
 mod session;
 mod text;

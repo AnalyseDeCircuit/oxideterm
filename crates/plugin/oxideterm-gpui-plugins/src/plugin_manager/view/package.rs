@@ -3,13 +3,13 @@
 
 use super::*;
 
-impl WorkspaceApp {
+impl ManagerPanel {
     pub(super) fn render_native_plugin_package_manager(
         &self,
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
+        let theme = self.frame.tokens.ui;
         let (busy, install_url_empty, pending_plugin_id, available_updates) = {
             let manager = self.plugin_manager_state(cx);
             (
@@ -34,24 +34,24 @@ impl WorkspaceApp {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .text_size(px(self.frame.tokens.metrics.ui_text_sm))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
-                            .child(self.i18n.t("plugin.url_install_title")),
+                            .child(self.frame.i18n.t("plugin.url_install_title")),
                     )
                     .child(
                         div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_size(px(self.frame.tokens.metrics.ui_text_xs))
                             .line_height(px(18.0))
                             .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t("plugin.url_install_desc")),
+                            .child(self.frame.i18n.t("plugin.url_install_desc")),
                     )
                     .child(
                         div()
                             .text_size(px(PLUGIN_MANAGER_HINT_TEXT_SIZE))
                             .line_height(px(18.0))
                             .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t("plugin.url_version_hint")),
+                            .child(self.frame.i18n.t("plugin.url_version_hint")),
                     ),
             )
             .child(
@@ -67,7 +67,7 @@ impl WorkspaceApp {
                         self.render_native_plugin_manager_icon_input(
                             LucideIcon::Download,
                             SettingsInput::NativePluginInstallUrl,
-                            self.i18n.t("plugin.url_placeholder"),
+                            self.frame.i18n.t("plugin.url_placeholder"),
                             cx,
                         )
                         .flex_1()
@@ -82,7 +82,7 @@ impl WorkspaceApp {
                             .unwrap_or_else(|| {
                                 self.manager_style().render_native_plugin_manager_button(
                                     LucideIcon::Download,
-                                    self.i18n.t("plugin.install"),
+                                    self.frame.i18n.t("plugin.install"),
                                     busy || install_url_empty,
                                     cx.listener(|this, _event, _window, cx| {
                                         let (download_url, checksum) = this
@@ -119,12 +119,12 @@ impl WorkspaceApp {
                             .text_size(px(PLUGIN_MANAGER_HINT_TEXT_SIZE))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t("plugin.url_checksum_label")),
+                            .child(self.frame.i18n.t("plugin.url_checksum_label")),
                     )
                     .child(self.render_native_plugin_manager_labeled_input(
                         String::new(),
                         SettingsInput::NativePluginInstallChecksum,
-                        self.i18n.t("plugin.url_checksum_placeholder"),
+                        self.frame.i18n.t("plugin.url_checksum_placeholder"),
                         cx,
                     ))
                     .child(
@@ -132,28 +132,29 @@ impl WorkspaceApp {
                             .text_size(px(PLUGIN_MANAGER_HINT_TEXT_SIZE))
                             .line_height(px(18.0))
                             .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t("plugin.url_checksum_hint")),
+                            .child(self.frame.i18n.t("plugin.url_checksum_hint")),
                     ),
             )
             .when_some(pending_plugin_id, |panel, pending_plugin_id| {
                 panel.child(
                     div()
                         .w_full()
-                        .rounded(px(self.tokens.radii.md))
+                        .rounded(px(self.frame.tokens.radii.md))
                         .border_1()
                         .border_color(rgb(theme.warning))
                         .bg(rgb(theme.bg_card))
                         .p(px(10.0))
                         .child(action_slot_row(
-                            &self.tokens,
+                            &self.frame.tokens,
                             ActionSlotRowOptions::new().gap(10.0).trailing_gap(8.0),
                             None,
                             div()
-                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                .text_size(px(self.frame.tokens.metrics.ui_text_xs))
                                 .line_height(px(18.0))
                                 .text_color(rgb(theme.warning))
                                 .child(
-                                    self.i18n
+                                    self.frame
+                                        .i18n
                                         .t("plugin.url_conflict_desc")
                                         .replace("{{pluginId}}", &pending_plugin_id),
                                 )
@@ -161,7 +162,7 @@ impl WorkspaceApp {
                             vec![
                                 self.manager_style()
                                     .render_native_plugin_manager_text_button(
-                                        self.i18n.t("common.actions.cancel"),
+                                        self.frame.i18n.t("common.actions.cancel"),
                                         false,
                                         cx.listener(|this, _event, _window, cx| {
                                             this.update_plugin_manager_state(cx, |manager| {
@@ -169,13 +170,13 @@ impl WorkspaceApp {
                                                 manager.operation_status =
                                                     NativePluginManagerOperationStatus::Idle;
                                             });
-                                            this.process_native_plugin_install_queue(cx);
+                                            this.host.dispatch(ManagerRequest::ProcessQueue, cx);
                                             cx.notify();
                                         }),
                                     ),
                                 self.manager_style()
                                     .render_native_plugin_manager_text_button(
-                                        self.i18n.t("plugin.url_conflict_confirm"),
+                                        self.frame.i18n.t("plugin.url_conflict_confirm"),
                                         self.plugin_entity.read(cx).manager_operation_in_flight(),
                                         cx.listener(|this, _event, _window, cx| {
                                             let pending = this
@@ -213,7 +214,7 @@ impl WorkspaceApp {
     }
 
     fn render_native_plugin_registry_fetch_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.tokens.ui;
+        let theme = self.frame.tokens.ui;
         let manager = self.plugin_manager_state(cx);
         let busy = matches!(
             manager.operation_status,
@@ -246,7 +247,7 @@ impl WorkspaceApp {
             .child(div().ml_auto().flex_none().child(
                 self.manager_style().render_native_plugin_manager_button(
                     LucideIcon::RefreshCw,
-                    self.i18n.t("plugin.refresh"),
+                    self.frame.i18n.t("plugin.refresh"),
                     busy || registry_url_empty,
                     cx.listener(|this, _event, _window, cx| {
                         this.start_native_plugin_update_check(cx);
@@ -272,10 +273,10 @@ impl WorkspaceApp {
         color: u32,
         listener: Option<impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
+        let theme = self.frame.tokens.ui;
         let button = div()
             .size(px(PLUGIN_MANAGER_ROW_ACTION_SIZE))
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(self.frame.tokens.radii.md))
             .flex()
             .items_center()
             .justify_center()
@@ -287,7 +288,7 @@ impl WorkspaceApp {
             })
             .when(listener.is_none(), |button| button.opacity(0.45))
             .hover(move |button| button.bg(rgb(theme.bg_hover)))
-            .child(Self::render_lucide_icon(
+            .child(ManagerStyle::render_lucide_icon(
                 icon,
                 PLUGIN_MANAGER_ACTION_ICON_SIZE,
                 rgb(color),
@@ -308,7 +309,7 @@ impl WorkspaceApp {
         placeholder: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
+        let theme = self.frame.tokens.ui;
         div()
             .flex()
             .flex_col()
@@ -317,7 +318,7 @@ impl WorkspaceApp {
             .when(!label.is_empty(), |field| {
                 field.child(
                     div()
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                        .text_size(px(self.frame.tokens.metrics.ui_text_xs))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(theme.text_muted))
                         .child(label),
@@ -346,41 +347,100 @@ impl WorkspaceApp {
         leading_padding: Option<f32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let focused = self.focused_settings_input == Some(input);
-        let display_value = if focused {
-            self.settings_input_draft.clone()
-        } else {
-            self.current_settings_input_value(input, cx)
-        };
-        let target = WorkspaceImeTarget::Settings(input);
-        // These fields are not persisted settings, but routing them through the
-        // shared settings IME path keeps Plugin Manager text behavior consistent
-        // with the other native form fields.
-        self.text_input_with_workspace_ime(
-            target,
-            self.workspace_text_input_with_align(
-                target,
-                TextInputView {
-                    value: &display_value,
-                    placeholder,
-                    focused,
-                    caret_visible: self.input_caret.visible(),
-                    secret: false,
-                    selected_all: false,
-                    selected_range: self.ime_selected_range_for_target(target, cx),
-                    marked_text: self.marked_text_for_target(target, cx),
-                },
-                TextInputContentAlign::Start,
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .when_some(leading_padding, |input, padding| input.pl(px(padding))),
-            move |this, cx| {
-                let current = this.current_settings_input_value(input, cx);
-                this.focus_settings_input(input, current, cx);
-            },
+        self.host.control(
+            ManagerControl::Text(input, placeholder, leading_padding),
             cx,
         )
-        .into_any_element()
+    }
+    pub(super) fn start_native_plugin_package_install(
+        &mut self,
+        expected_id: Option<String>,
+        download_url: Zeroizing<String>,
+        checksum: Option<String>,
+        overwrite: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.host.offline(cx) {
+            let message = self
+                .frame
+                .i18n
+                .t("settings_view.general.offline_mode_blocked");
+            self.update_plugin_manager_state(cx, |manager| {
+                manager.operation_status = NativePluginManagerOperationStatus::Error(message);
+            });
+            cx.notify();
+            return;
+        }
+        if download_url.trim().is_empty() {
+            let message = self.frame.i18n.t("plugin.url_invalid");
+            self.update_plugin_manager_state(cx, |manager| {
+                manager.operation_status = NativePluginManagerOperationStatus::Error(message);
+            });
+            cx.notify();
+            return;
+        }
+        self.update_plugin_manager_state(cx, |manager| {
+            manager.enqueue_install(NativePluginInstallRequest {
+                expected_id,
+                download_url,
+                checksum,
+                overwrite,
+            });
+        });
+        self.host.dispatch(ManagerRequest::ProcessQueue, cx);
+        cx.notify();
+    }
+
+    pub(super) fn start_native_plugin_update_check(&mut self, cx: &mut Context<Self>) {
+        if self.host.offline(cx) {
+            let message = self
+                .frame
+                .i18n
+                .t("settings_view.general.offline_mode_blocked");
+            self.update_plugin_manager_state(cx, |manager| {
+                manager.operation_status = NativePluginManagerOperationStatus::Error(message);
+            });
+            cx.notify();
+            return;
+        }
+        let registry_url = self.update_plugin_manager_state(cx, |manager| {
+            Zeroizing::new(std::mem::take(&mut manager.registry_url_draft))
+        });
+        if registry_url.trim().is_empty() {
+            let message = self.frame.i18n.t("plugin.registry_error");
+            self.update_plugin_manager_state(cx, |manager| {
+                manager.operation_status = NativePluginManagerOperationStatus::Error(message);
+            });
+            cx.notify();
+            return;
+        }
+        if self.plugin_entity.read(cx).manager_operation_in_flight() {
+            let message = self.frame.i18n.t("plugin.loading_registry");
+            self.update_plugin_manager_state(cx, |manager| {
+                manager.operation_status = NativePluginManagerOperationStatus::Busy(message);
+            });
+            cx.notify();
+            return;
+        }
+
+        let installed = self
+            .plugin_entity
+            .read(cx)
+            .registry()
+            .plugins()
+            .iter()
+            .map(|plugin| plugin_host::NativePluginInstalledInfo {
+                id: plugin.manifest.id.clone(),
+                version: plugin.manifest.version.clone(),
+            })
+            .collect::<Vec<_>>();
+        let message = self.frame.i18n.t("plugin.loading_registry");
+        self.update_plugin_manager_state(cx, |manager| {
+            manager.operation_status = NativePluginManagerOperationStatus::Busy(message);
+        });
+        let started = self.plugin_entity.update(cx, |plugins, _cx| {
+            plugins.start_update_check(registry_url, installed)
+        });
+        debug_assert!(started, "manager operation gate changed before start");
     }
 }

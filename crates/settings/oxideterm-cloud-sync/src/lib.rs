@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 pub mod backend;
 pub mod operation;
 pub mod plugin_settings;
+pub mod plugin_snapshot;
 pub mod progress;
 pub mod secrets;
 pub mod service;

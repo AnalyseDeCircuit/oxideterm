@@ -122,42 +122,6 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    pub(super) fn start_native_plugin_package_install(
-        &mut self,
-        expected_id: Option<String>,
-        download_url: Zeroizing<String>,
-        checksum: Option<String>,
-        overwrite: bool,
-        cx: &mut Context<Self>,
-    ) {
-        if self.is_offline_mode() {
-            let message = self.i18n.t("settings_view.general.offline_mode_blocked");
-            self.update_plugin_manager_state(cx, |manager| {
-                manager.operation_status = NativePluginManagerOperationStatus::Error(message);
-            });
-            cx.notify();
-            return;
-        }
-        if download_url.trim().is_empty() {
-            let message = self.i18n.t("plugin.url_invalid");
-            self.update_plugin_manager_state(cx, |manager| {
-                manager.operation_status = NativePluginManagerOperationStatus::Error(message);
-            });
-            cx.notify();
-            return;
-        }
-        self.update_plugin_manager_state(cx, |manager| {
-            manager.enqueue_install(NativePluginInstallRequest {
-                expected_id,
-                download_url,
-                checksum,
-                overwrite,
-            });
-        });
-        self.process_native_plugin_install_queue(cx);
-        cx.notify();
-    }
-
     pub(in crate::workspace) fn process_native_plugin_install_queue(
         &mut self,
         cx: &mut Context<Self>,
@@ -230,56 +194,62 @@ impl WorkspaceApp {
         debug_assert!(started, "manager operation gate changed before start");
     }
 
-    pub(super) fn start_native_plugin_update_check(&mut self, cx: &mut Context<Self>) {
-        if self.is_offline_mode() {
-            let message = self.i18n.t("settings_view.general.offline_mode_blocked");
-            self.update_plugin_manager_state(cx, |manager| {
-                manager.operation_status = NativePluginManagerOperationStatus::Error(message);
-            });
-            cx.notify();
-            return;
-        }
-        let registry_url = self.update_plugin_manager_state(cx, |manager| {
-            Zeroizing::new(std::mem::take(&mut manager.registry_url_draft))
-        });
-        if registry_url.trim().is_empty() {
-            let message = self.i18n.t("plugin.registry_error");
-            self.update_plugin_manager_state(cx, |manager| {
-                manager.operation_status = NativePluginManagerOperationStatus::Error(message);
-            });
-            cx.notify();
-            return;
-        }
-        if self.plugin_entity.read(cx).manager_operation_in_flight() {
-            let message = self.i18n.t("plugin.loading_registry");
-            self.update_plugin_manager_state(cx, |manager| {
-                manager.operation_status = NativePluginManagerOperationStatus::Busy(message);
-            });
-            cx.notify();
-            return;
-        }
-
-        let installed = self
+    pub(super) fn uninstall_native_plugin(
+        &mut self,
+        uninstall_plugin_id: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self
             .plugin_entity
             .read(cx)
-            .registry()
-            .plugins()
-            .iter()
-            .map(|plugin| plugin_host::NativePluginInstalledInfo {
-                id: plugin.manifest.id.clone(),
-                version: plugin.manifest.version.clone(),
-            })
-            .collect::<Vec<_>>();
-        let message = self.i18n.t("plugin.loading_registry");
-        self.update_plugin_manager_state(cx, |manager| {
-            manager.operation_status = NativePluginManagerOperationStatus::Busy(message);
+            .plugin_change_in_flight(&uninstall_plugin_id)
+        {
+            return;
+        }
+        self.stop_acp_plugin(Some(&uninstall_plugin_id), cx);
+        let _ = self.plugin_entity.update(cx, |plugins, cx| {
+            let result = plugins.set_plugin_enabled(&uninstall_plugin_id, false, cx);
+            if result.is_ok() {
+                plugins.begin_remote_desktop_removal(&uninstall_plugin_id);
+            }
+            result
         });
-        let started = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.start_update_check(registry_url, installed)
+        let mut workers = self.remote_desktop.update(cx, |desktops, cx| {
+            desktops.stop_plugins(Some(&uninstall_plugin_id), cx)
         });
-        debug_assert!(started, "manager operation gate changed before start");
-    }
+        if uninstall_plugin_id == "com.oxideterm.terminal.mosh" {
+            workers.push(self.mosh_plugin_sessions.stop());
+        }
+        if uninstall_plugin_id == "com.oxideterm.terminal.et" {
+            workers.push(self.et_plugin_sessions.stop());
+        }
+        if let Some(worker) = self.plugin_entity.update(cx, |plugins, _| {
+            plugins.retire_security_key(Some(&uninstall_plugin_id))
+        }) {
+            workers.push(worker);
+        }
 
+        let receiver = self.plugin_entity.update(cx, |plugins, cx| {
+            plugins.start_plugin_uninstall(uninstall_plugin_id.clone(), false, workers, cx)
+        });
+        cx.spawn(async move |workspace, cx| {
+            let result = receiver.await;
+            let _ = workspace.update(cx, |this, cx| {
+                if let Ok(Err(error)) = result {
+                    this.plugin_entity.update(cx, |plugins, _cx| {
+                        plugins
+                            .registry_mut()
+                            .record_manager_error(uninstall_plugin_id, error)
+                    });
+                }
+                this.bootstrap_native_plugin_runtime(cx);
+                this.process_native_plugin_install_queue(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
     pub(super) fn start_native_plugin_marketplace_load(&mut self, cx: &mut Context<Self>) {
         if self.is_offline_mode() {
             return;

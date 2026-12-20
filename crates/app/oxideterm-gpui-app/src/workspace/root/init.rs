@@ -1073,7 +1073,9 @@ impl WorkspaceApp {
             plugin_entity,
             ble_gatt_handles: Arc::new(std::sync::Mutex::new(HashMap::new())),
             ble_notification_router,
-            _plugin_entity_subscription: plugin_entity_subscription,
+            plugin_views: oxideterm_gpui_plugins::plugin_manager::view::PluginViews::new(
+                plugin_entity_subscription,
+            ),
             split_drag: None,
             disclosure_motions: disclosure_motion::DisclosureMotions::default(),
             rails: WorkspaceRails::new(

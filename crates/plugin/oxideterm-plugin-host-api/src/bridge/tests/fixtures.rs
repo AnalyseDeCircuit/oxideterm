@@ -9,22 +9,9 @@ use oxideterm_i18n::I18n;
 use serde_json::Value;
 
 use super::*;
-
-pub(super) fn test_terminal_hook(
-    registration_id: &str,
-    command: &str,
-) -> super::super::plugin_host::NativePluginRuntimeTerminalHookContribution {
-    super::super::plugin_host::NativePluginRuntimeTerminalHookContribution {
-        plugin_id: "com.example.demo".to_string(),
-        plugin_name: "Demo".to_string(),
-        registration_id: registration_id.to_string(),
-        command: command.to_string(),
-    }
-}
-
 pub(super) fn test_host_api_snapshot() -> NativePluginHostApiSnapshot {
     NativePluginHostApiSnapshot {
-        registry: super::super::plugin_host::NativePluginRegistry::default().into(),
+        registry: plugin_host::NativePluginRegistry::default().into(),
         i18n: I18n::new(oxideterm_i18n::Locale::ZhCn),
         settings: serde_json::to_value(oxideterm_settings::PersistedSettings::default()).unwrap(),
         locale: "zh-CN".to_string(),
@@ -135,7 +122,7 @@ pub(super) fn test_host_api_snapshot_with_declared_api_commands() -> NativePlugi
             .as_nanos()
     ));
     let settings_path = temp_dir.join("settings.json");
-    let plugin_dir = super::super::plugin_host::native_plugins_dir(&settings_path).join("demo");
+    let plugin_dir = plugin_host::native_plugins_dir(&settings_path).join("demo");
     std::fs::create_dir_all(&plugin_dir).unwrap();
     let manifest_path = plugin_dir.join("plugin.json");
     let mut api_commands = native_plugin_supported_backend_commands().to_vec();
@@ -154,7 +141,7 @@ pub(super) fn test_host_api_snapshot_with_declared_api_commands() -> NativePlugi
         serde_json::to_vec_pretty(&manifest).unwrap(),
     )
     .unwrap();
-    let registry = super::super::plugin_host::NativePluginRegistry::discover(&settings_path);
+    let registry = plugin_host::NativePluginRegistry::discover(&settings_path);
     let _ = std::fs::remove_dir_all(&temp_dir);
     NativePluginHostApiSnapshot {
         registry: registry.into(),

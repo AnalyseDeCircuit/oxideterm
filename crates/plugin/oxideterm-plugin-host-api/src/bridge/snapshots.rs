@@ -1,6 +1,8 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
+pub mod workspace;
+
 use std::collections::HashMap;
 
 use chrono::{DateTime, SecondsFormat, Utc};

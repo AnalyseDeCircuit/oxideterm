@@ -1,32 +1,61 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Regression coverage for native plugin lifecycle, host calls, and adapters.
+//! Host contract tests use the real dispatcher without a window.
+mod fixtures;
+mod terminal;
 
+use crate::{
+    ai::{native_plugin_ai_response, native_plugin_ai_snapshot_value},
+    app::native_plugin_layout_snapshot,
+    backend::*,
+    bridge::{
+        native_plugin_permissions,
+        requests::{NativePluginConfirmRequest, NativePluginSyncAction},
+        sync::{native_plugin_sync_export_oxide_response, native_plugin_sync_response},
+        ui_host_calls::{
+            native_plugin_show_confirm_response, native_plugin_show_progress_response,
+        },
+    },
+    forwarding::native_plugin_forward_check_capability,
+    ide::{
+        native_plugin_ide_active_file_path, native_plugin_ide_file_map, native_plugin_ide_response,
+        native_plugin_ide_snapshot_value,
+    },
+    profiler::{native_plugin_profiler_response, native_plugin_subscription_allows_node},
+    readonly::{NativePluginHostApiSnapshot, native_plugin_returnable_host_api_response},
+    runtime as plugin_runtime,
+    settings::{native_normalize_syncable_settings_payload, native_syncable_settings_revision},
+    sftp::{
+        native_plugin_sftp_check_capability, native_plugin_sftp_node_id_arg,
+        native_plugin_sftp_path_arg,
+    },
+    sync::{native_plugin_settings_revision_map, native_plugin_u8_array},
+    terminal::NativePluginTerminalNodeSnapshot,
+};
+use fixtures::*;
+use oxideterm_plugin_registry as plugin_host;
+use oxideterm_workspace::delivery;
+use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
 
+use crate::capabilities::{
+    NATIVE_PLUGIN_CAPABILITY_FILESYSTEM_READ, NATIVE_PLUGIN_CAPABILITY_FILESYSTEM_WRITE,
+    NATIVE_PLUGIN_CAPABILITY_NETWORK_FORWARD, NATIVE_PLUGIN_CAPABILITY_NETWORK_HTTP,
+};
 use oxideterm_connection_monitor::{ProfilerRegistry, ResourceMetrics};
 use oxideterm_connections::{
     LocalSyncMetadata as SavedConnectionsLocalSyncMetadata, SavedConnectionsSyncSnapshot,
     oxide_file::OxideFile,
 };
 use oxideterm_forwarding::ForwardingRegistry;
-use oxideterm_gpui_ide::{IdePluginFileSnapshot, IdePluginSnapshot};
-use oxideterm_plugin_host_api::capabilities::{
-    NATIVE_PLUGIN_CAPABILITY_FILESYSTEM_READ, NATIVE_PLUGIN_CAPABILITY_FILESYSTEM_WRITE,
-    NATIVE_PLUGIN_CAPABILITY_NETWORK_FORWARD, NATIVE_PLUGIN_CAPABILITY_NETWORK_HTTP,
-};
+use oxideterm_ide_core::{IdePluginFileSnapshot, IdePluginSnapshot};
 use oxideterm_sftp::SftpTransferManager;
 use oxideterm_ssh::NodeRouter;
 use serde_json::Map;
-
-use super::test_support::*;
-use super::*;
-use oxideterm_gpui_terminal::TerminalInputInterceptorResult;
-
 const TEST_CONNECTIONS_REVISION: &str = "rev-connections";
 const TEST_CONNECTIONS_UPDATED_AT: &str = "2026-05-25T00:00:00Z";
 
@@ -555,7 +584,7 @@ fn profiler_history_limits_and_subscription_filters_are_node_scoped() {
 #[test]
 fn ide_host_calls_return_project_open_files_and_active_file() {
     let ide_snapshot = native_plugin_ide_snapshot_value(&IdePluginSnapshot {
-        project: oxideterm_gpui_ide::IdePluginProjectSnapshot {
+        project: oxideterm_ide_core::IdePluginProjectSnapshot {
             node_id: "node-1".to_string(),
             root_path: "/srv/app".to_string(),
             name: "app".to_string(),
@@ -858,28 +887,6 @@ fn forward_host_calls_require_network_forward_capability() {
     assert!(
         native_plugin_forward_check_capability("exportSavedForwardsSnapshot", &allowed).is_ok()
     );
-}
-
-#[test]
-fn progress_effect_updates_host_owned_toast_payload() {
-    let notice = native_plugin_progress_notice(
-        "com.example.demo",
-        "progress-1",
-        serde_json::json!({
-            "title": "Indexing",
-            "value": 2,
-            "total": 4,
-            "message": "Half done",
-        }),
-    );
-
-    assert_eq!(notice.title, "Indexing (com.example.demo)");
-    assert_eq!(notice.description.as_deref(), Some("Half done"));
-    assert_eq!(notice.status_text.as_deref(), Some("50%"));
-    assert_eq!(notice.progress, Some(50.0));
-    assert!(native_plugin_progress_is_done(
-        &serde_json::json!({"done": true})
-    ));
 }
 
 #[test]
@@ -1257,490 +1264,6 @@ fn api_invoke_native_adapters_cover_system_transfer_and_capability_paths() {
             error: plugin_runtime::PluginError { ref code, .. }
         } if code == "plugin_sftp_capability_denied"
     ));
-}
-
-#[test]
-fn terminal_readonly_returnable_host_apis_use_node_snapshots() {
-    let snapshot = test_host_api_snapshot_with_terminal();
-    let active = native_plugin_returnable_host_api_response(
-        &snapshot,
-        "com.example.demo",
-        plugin_runtime::PluginHostCall {
-            request_id: "terminal-active".to_string(),
-            namespace: "terminal".to_string(),
-            method: "getActiveTarget".to_string(),
-            args: serde_json::json!({}),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        active.result,
-        plugin_runtime::PluginResponseResult::Ok {
-            value: serde_json::json!({
-                "sessionId": "term-1",
-                "terminalType": "terminal",
-                "nodeId": "node-1",
-                "connectionId": "conn-1",
-                "connectionState": "active",
-                "label": "Production",
-            })
-        }
-    );
-
-    let buffer = native_plugin_returnable_host_api_response(
-        &snapshot,
-        "com.example.demo",
-        plugin_runtime::PluginHostCall {
-            request_id: "terminal-buffer".to_string(),
-            namespace: "terminal".to_string(),
-            method: "getNodeBuffer".to_string(),
-            args: serde_json::json!({ "nodeId": "node-1" }),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        buffer.result,
-        plugin_runtime::PluginResponseResult::Ok {
-            value: serde_json::json!("alpha\nbeta\nAlpha")
-        }
-    );
-
-    let selection = native_plugin_returnable_host_api_response(
-        &snapshot,
-        "com.example.demo",
-        plugin_runtime::PluginHostCall {
-            request_id: "terminal-selection".to_string(),
-            namespace: "terminal".to_string(),
-            method: "getNodeSelection".to_string(),
-            args: serde_json::json!({ "nodeId": "node-1" }),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        selection.result,
-        plugin_runtime::PluginResponseResult::Ok {
-            value: serde_json::json!("beta")
-        }
-    );
-}
-
-#[test]
-fn terminal_search_scroll_and_size_are_bounded() {
-    let snapshot = test_host_api_snapshot_with_terminal();
-    let search = native_plugin_returnable_host_api_response(
-        &snapshot,
-        "com.example.demo",
-        plugin_runtime::PluginHostCall {
-            request_id: "terminal-search".to_string(),
-            namespace: "terminal".to_string(),
-            method: "search".to_string(),
-            args: serde_json::json!({
-                "nodeId": "node-1",
-                "query": "alpha",
-                "options": { "caseSensitive": false },
-            }),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        search.result,
-        plugin_runtime::PluginResponseResult::Ok {
-            value: serde_json::json!({
-                "matches": [
-                    {
-                        "line_number": 0,
-                        "column_start": 0,
-                        "column_end": 5,
-                        "matched_text": "alpha",
-                        "line_content": "alpha",
-                    },
-                    {
-                        "line_number": 2,
-                        "column_start": 0,
-                        "column_end": 5,
-                        "matched_text": "Alpha",
-                        "line_content": "Alpha",
-                    },
-                ],
-                "total_matches": 2,
-                "truncated": false,
-                "error": null,
-            })
-        }
-    );
-
-    let scroll = native_plugin_returnable_host_api_response(
-        &snapshot,
-        "com.example.demo",
-        plugin_runtime::PluginHostCall {
-            request_id: "terminal-scroll".to_string(),
-            namespace: "terminal".to_string(),
-            method: "getScrollBuffer".to_string(),
-            args: serde_json::json!({
-                "nodeId": "node-1",
-                "startLine": 1,
-                "count": 1,
-            }),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        scroll.result,
-        plugin_runtime::PluginResponseResult::Ok {
-            value: serde_json::json!([{ "text": "beta", "lineNumber": 1 }])
-        }
-    );
-
-    let size = native_plugin_returnable_host_api_response(
-        &snapshot,
-        "com.example.demo",
-        plugin_runtime::PluginHostCall {
-            request_id: "terminal-size".to_string(),
-            namespace: "terminal".to_string(),
-            method: "getBufferSize".to_string(),
-            args: serde_json::json!({ "nodeId": "node-1" }),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        size.result,
-        plugin_runtime::PluginResponseResult::Ok {
-            value: serde_json::json!({
-                "currentLines": 3,
-                "totalLines": 3,
-                "maxLines": 3,
-            })
-        }
-    );
-}
-
-#[test]
-fn terminal_search_supports_regex_whole_word_and_invalid_regex() {
-    let mut snapshot = test_host_api_snapshot_with_terminal();
-    let terminal = snapshot.terminal_nodes.get_mut("node-1").unwrap();
-    terminal.buffer.push_str("\nalphabet");
-    terminal.current_lines = 4;
-    let whole_word = native_plugin_returnable_host_api_response(
-        &snapshot,
-        "com.example.demo",
-        plugin_runtime::PluginHostCall {
-            request_id: "terminal-search-whole-word".to_string(),
-            namespace: "terminal".to_string(),
-            method: "search".to_string(),
-            args: serde_json::json!({
-                "nodeId": "node-1",
-                "query": "alpha",
-                "options": { "wholeWord": true, "caseSensitive": false },
-            }),
-        },
-    )
-    .unwrap();
-    assert_eq!(
-        whole_word.result,
-        plugin_runtime::PluginResponseResult::Ok {
-            value: serde_json::json!({
-                "matches": [
-                    {
-                        "line_number": 0,
-                        "column_start": 0,
-                        "column_end": 5,
-                        "matched_text": "alpha",
-                        "line_content": "alpha",
-                    },
-                    {
-                        "line_number": 2,
-                        "column_start": 0,
-                        "column_end": 5,
-                        "matched_text": "Alpha",
-                        "line_content": "Alpha",
-                    },
-                ],
-                "total_matches": 2,
-                "truncated": false,
-                "error": null,
-            })
-        }
-    );
-
-    let regex = native_plugin_returnable_host_api_response(
-        &snapshot,
-        "com.example.demo",
-        plugin_runtime::PluginHostCall {
-            request_id: "terminal-search-regex".to_string(),
-            namespace: "terminal".to_string(),
-            method: "search".to_string(),
-            args: serde_json::json!({
-                "nodeId": "node-1",
-                "query": "^b.*a$",
-                "options": { "regex": true, "caseSensitive": true },
-            }),
-        },
-    )
-    .unwrap();
-    if let plugin_runtime::PluginResponseResult::Ok { value } = regex.result {
-        assert_eq!(value["total_matches"], 1);
-        assert_eq!(value["matches"][0]["matched_text"], "beta");
-    } else {
-        panic!("terminal regex search returned an error response");
-    }
-
-    let invalid = native_plugin_returnable_host_api_response(
-        &snapshot,
-        "com.example.demo",
-        plugin_runtime::PluginHostCall {
-            request_id: "terminal-search-invalid".to_string(),
-            namespace: "terminal".to_string(),
-            method: "search".to_string(),
-            args: serde_json::json!({
-                "nodeId": "node-1",
-                "query": "[invalid(",
-                "options": { "regex": true },
-            }),
-        },
-    )
-    .unwrap();
-    if let plugin_runtime::PluginResponseResult::Ok { value } = invalid.result {
-        assert_eq!(value["total_matches"], 0);
-        assert_eq!(value["matches"], serde_json::json!([]));
-        assert!(value["error"].as_str().unwrap().contains("Invalid regex"));
-    } else {
-        panic!("invalid terminal regex search returned a protocol error");
-    }
-}
-
-#[test]
-fn terminal_write_host_calls_parse_text_and_node_id() {
-    let active = native_plugin_terminal_action_from_call(&plugin_runtime::PluginHostCall {
-        request_id: "terminal-write-active".to_string(),
-        namespace: "terminal".to_string(),
-        method: "writeToActive".to_string(),
-        args: serde_json::json!({ "text": "ls\n" }),
-    })
-    .unwrap();
-    assert!(matches!(
-        active,
-        NativePluginTerminalAction::WriteActive { ref text } if text == "ls\n"
-    ));
-
-    let node = native_plugin_terminal_action_from_call(&plugin_runtime::PluginHostCall {
-        request_id: "terminal-write-node".to_string(),
-        namespace: "terminal".to_string(),
-        method: "writeToNode".to_string(),
-        args: serde_json::json!({ "nodeId": "node-1", "text": "pwd\n" }),
-    })
-    .unwrap();
-    assert!(matches!(
-        node,
-        NativePluginTerminalAction::WriteNode { ref node_id, ref text }
-            if node_id == "node-1" && text == "pwd\n"
-    ));
-
-    let local = native_plugin_terminal_action_from_call(&plugin_runtime::PluginHostCall {
-        request_id: "terminal-write-local".to_string(),
-        namespace: "terminal".to_string(),
-        method: "writeLocal".to_string(),
-        args: serde_json::json!({ "terminalId": "session-7", "text": "help\r\n" }),
-    })
-    .unwrap();
-    assert!(matches!(
-        local,
-        NativePluginTerminalAction::WriteLocal { ref terminal_id, ref text }
-            if terminal_id.as_deref() == Some("session-7") && text == "help\r\n"
-    ));
-
-    // A node id must not address a local write; only terminalId selects the
-    // session, otherwise the write falls back to the active terminal.
-    let local_without_session =
-        native_plugin_terminal_action_from_call(&plugin_runtime::PluginHostCall {
-            request_id: "terminal-write-local-active".to_string(),
-            namespace: "terminal".to_string(),
-            method: "writeLocal".to_string(),
-            args: serde_json::json!({ "nodeId": "node-1", "text": "help\r\n" }),
-        })
-        .unwrap();
-    assert!(matches!(
-        local_without_session,
-        NativePluginTerminalAction::WriteLocal { ref terminal_id, .. }
-            if terminal_id.is_none()
-    ));
-
-    let clear = native_plugin_terminal_action_from_call(&plugin_runtime::PluginHostCall {
-        request_id: "terminal-clear-buffer".to_string(),
-        namespace: "terminal".to_string(),
-        method: "clearBuffer".to_string(),
-        args: serde_json::json!({ "nodeId": "node-1" }),
-    })
-    .unwrap();
-    assert!(matches!(
-        clear,
-        NativePluginTerminalAction::ClearBuffer { ref node_id } if node_id == "node-1"
-    ));
-
-    let telnet = native_plugin_terminal_action_from_call(&plugin_runtime::PluginHostCall {
-        request_id: "terminal-open-telnet".to_string(),
-        namespace: "terminal".to_string(),
-        method: "openTelnet".to_string(),
-        args: serde_json::json!({ "host": " example.com ", "port": 2323 }),
-    })
-    .unwrap();
-    assert!(matches!(
-        telnet,
-        NativePluginTerminalAction::OpenTelnet { ref host, port }
-            if host == "example.com" && port == 2323
-    ));
-
-    let report = native_plugin_terminal_action_from_call(&plugin_runtime::PluginHostCall {
-        request_id: "toolbar-report-1".to_string(),
-        namespace: "toolbar".to_string(),
-        method: "reportActionState".to_string(),
-        args: serde_json::json!({
-            "actionId": "demo-mode",
-            "stateId": "inline",
-            "paneId": 42,
-        }),
-    })
-    .unwrap();
-    assert!(matches!(
-        report,
-        NativePluginTerminalAction::ReportToolbarActionState { ref action_id, ref state_id, pane_id }
-            if action_id == "demo-mode" && state_id == "inline" && pane_id == 42
-    ));
-
-    // A report without the pane identity must be rejected: the host may not
-    // apply a state it cannot attribute to an open pane.
-    match native_plugin_terminal_action_from_call(&plugin_runtime::PluginHostCall {
-        request_id: "toolbar-report-2".to_string(),
-        namespace: "toolbar".to_string(),
-        method: "reportActionState".to_string(),
-        args: serde_json::json!({ "actionId": "demo-mode", "stateId": "inline" }),
-    }) {
-        Ok(_) => panic!("a report without paneId must be rejected"),
-        Err(error) => assert!(error.contains("paneId"), "{error}"),
-    }
-}
-
-#[test]
-fn terminal_hook_response_values_parse_text_and_bytes() {
-    assert_eq!(
-        native_plugin_terminal_hook_text_value(&serde_json::json!({ "data": "cd /tmp\n" })),
-        Some("cd /tmp\n".to_string())
-    );
-    assert_eq!(
-        native_plugin_terminal_hook_bytes_value(&serde_json::json!([65, 66, 10])),
-        Some(b"AB\n".to_vec())
-    );
-    assert_eq!(
-        native_plugin_terminal_hook_bytes_value(&serde_json::json!({ "bytes": [120, 121] })),
-        Some(b"xy".to_vec())
-    );
-    assert_eq!(
-        native_plugin_terminal_hook_bytes_value(&serde_json::json!({ "bytes": [256] })),
-        None
-    );
-    assert_eq!(native_plugin_terminal_hook_bytes_value(&Value::Null), None);
-}
-
-#[test]
-fn terminal_input_interceptors_run_in_order_and_fail_open() {
-    let hooks = vec![
-        test_terminal_hook("first", "demo.first"),
-        test_terminal_hook("timeout", "demo.timeout"),
-        test_terminal_hook("second", "demo.second"),
-    ];
-    let result =
-        native_plugin_reduce_input_interceptors(b"ls", Some("42"), &hooks, |hook, args| match hook
-            .registration_id
-            .as_str()
-        {
-            "first" => {
-                assert_eq!(args["data"], "ls");
-                assert_eq!(args["terminalId"], "42");
-                Some(json!({ "data": "sudo ls" }))
-            }
-            "timeout" => None,
-            "second" => {
-                assert_eq!(args["data"], "sudo ls");
-                Some(json!("sudo ls -la"))
-            }
-            _ => unreachable!(),
-        });
-
-    match result {
-        TerminalInputInterceptorResult::Continue(bytes) => {
-            assert_eq!(bytes, b"sudo ls -la");
-        }
-        TerminalInputInterceptorResult::Suppress => panic!("input should not be suppressed"),
-        TerminalInputInterceptorResult::LocalEcho { .. } => {
-            panic!("input should not carry a local echo")
-        }
-    }
-}
-
-#[test]
-fn terminal_input_interceptor_null_suppresses_input() {
-    let hooks = vec![test_terminal_hook("suppress", "demo.suppress")];
-    let result =
-        native_plugin_reduce_input_interceptors(b"rm -rf /tmp/demo", None, &hooks, |_, _| {
-            Some(Value::Null)
-        });
-    assert!(matches!(result, TerminalInputInterceptorResult::Suppress));
-}
-
-#[test]
-fn terminal_input_interceptor_echo_holds_and_releases() {
-    let hooks = vec![test_terminal_hook("echo", "demo.echo")];
-    // Local echo with suppress: bytes render on the screen only.
-    let held = native_plugin_reduce_input_interceptors(b"a", None, &hooks, |_, _| {
-        Some(json!({ "echo": "a", "suppress": true }))
-    });
-    match held {
-        TerminalInputInterceptorResult::LocalEcho { echo, send } => {
-            assert_eq!(echo, b"a");
-            assert!(send.is_none());
-        }
-        TerminalInputInterceptorResult::Continue(_) => {
-            panic!("echoed input should not be forwarded")
-        }
-        TerminalInputInterceptorResult::Suppress => panic!("echoed input should not vanish"),
-    }
-    // Release: erase bytes are displayed locally while the full line goes out.
-    let released = native_plugin_reduce_input_interceptors(b"x", None, &hooks, |_, _| {
-        Some(json!({ "echo": "\u{8} \u{8}", "text": "/mx" }))
-    });
-    match released {
-        TerminalInputInterceptorResult::LocalEcho { echo, send } => {
-            assert_eq!(echo, b"\x08 \x08");
-            assert_eq!(send.unwrap(), b"/mx");
-        }
-        TerminalInputInterceptorResult::Continue(_) => {
-            panic!("release should keep its local erase echo")
-        }
-        TerminalInputInterceptorResult::Suppress => panic!("release should still forward"),
-    }
-}
-
-#[test]
-fn terminal_output_processors_preserve_bytes_on_failure() {
-    let hooks = vec![
-        test_terminal_hook("first", "demo.first"),
-        test_terminal_hook("error", "demo.error"),
-        test_terminal_hook("second", "demo.second"),
-    ];
-    let output = native_plugin_reduce_output_processors(b"abc", &hooks, |hook, args| {
-        match hook.registration_id.as_str() {
-            "first" => {
-                assert_eq!(args["bytes"], json!([97, 98, 99]));
-                Some(json!({ "bytes": [65, 66, 67] }))
-            }
-            "error" => None,
-            "second" => {
-                assert_eq!(args["bytes"], json!([65, 66, 67]));
-                Some(json!("done"))
-            }
-            _ => unreachable!(),
-        }
-    });
-    assert_eq!(output, b"done");
 }
 
 #[test]

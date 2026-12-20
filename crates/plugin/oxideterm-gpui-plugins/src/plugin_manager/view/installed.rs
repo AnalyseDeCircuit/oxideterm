@@ -3,30 +3,115 @@
 
 use super::*;
 
-impl WorkspaceApp {
+impl ManagerPanel {
+    pub(super) fn render_native_plugin_installed_card(
+        &self,
+        has_background: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (plugin_rows, diagnostics) = {
+            let plugins = self.plugin_entity.read(cx);
+            let registry = plugins.registry();
+            let dismissed_diagnostic_keys = &plugins.manager_state().dismissed_diagnostic_keys;
+            (
+                registry
+                    .plugins()
+                    .iter()
+                    .filter(|plugin| {
+                        native_plugin_tag_matches(
+                            native_plugin_tags_for_id(
+                                &plugin.manifest.id,
+                                &plugins.manager_state().marketplace_entries,
+                                registry,
+                            ),
+                            plugins.manager_state().installed_tag.as_deref(),
+                        )
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                registry
+                    .diagnostics()
+                    .iter()
+                    .filter(|diagnostic| {
+                        native_plugin_diagnostic_is_visible(diagnostic, dismissed_diagnostic_keys)
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let installed_filter_active = self.plugin_manager_state(cx).installed_tag.is_some();
+        let card = self
+            .plugin_page()
+            .installed(self.render_plugin_tag_filter(NativePluginManagerTab::Installed, cx))
+            .when(
+                self.plugin_manager_state(cx).installed_tag.as_deref() == Some("acp"),
+                |card| card.child(self.host.control(ManagerControl::AcpSettings, cx)),
+            );
+        let range = self.update_plugin_manager_state(cx, |manager| {
+            manager.pagination[0].range(plugin_rows.len())
+        });
+
+        if plugin_rows.is_empty() && diagnostics.is_empty() {
+            return self.plugin_page().empty_installed(
+                card,
+                installed_filter_active,
+                "plugin.empty_description",
+            );
+        }
+
+        card.children(
+            diagnostics
+                .iter()
+                .map(|diagnostic| self.render_native_plugin_diagnostic_row(diagnostic, cx)),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w(px(0.0))
+                .flex()
+                .flex_col()
+                .child(self.render_plugin_pagination(
+                    NativePluginManagerTab::Installed,
+                    plugin_rows.len(),
+                    false,
+                    cx,
+                ))
+                .children(plugin_rows[range].iter().map(|plugin| {
+                    self.render_native_plugin_registry_row(plugin, has_background, cx)
+                }))
+                .child(self.render_plugin_pagination(
+                    NativePluginManagerTab::Installed,
+                    plugin_rows.len(),
+                    true,
+                    cx,
+                )),
+        )
+        .into_any_element()
+    }
+
     pub(super) fn render_native_plugin_diagnostic_row(
         &self,
         diagnostic: &plugin_host::NativePluginDiagnostic,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
+        let theme = self.frame.tokens.ui;
         let diagnostic_key = NativePluginDiagnosticKey::from(diagnostic);
         let title = diagnostic
             .plugin_id
             .clone()
             .unwrap_or_else(|| diagnostic.plugin_dir.display().to_string());
-        let message = native_plugin_diagnostic_message(&self.i18n, &diagnostic.message);
+        let message = native_plugin_diagnostic_message(&self.frame.i18n, &diagnostic.message);
         div()
             .w_full()
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(self.frame.tokens.radii.md))
             .border_1()
             .border_color(rgb(theme.error))
             .bg(rgb(theme.bg_panel))
             .p(px(14.0))
             .child(action_slot_row(
-                &self.tokens,
+                &self.frame.tokens,
                 ActionSlotRowOptions::new().align_start().gap(10.0),
-                Some(Self::render_lucide_icon(
+                Some(ManagerStyle::render_lucide_icon(
                     LucideIcon::AlertTriangle,
                     16.0,
                     rgb(theme.error),
@@ -37,14 +122,14 @@ impl WorkspaceApp {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
+                            .text_size(px(self.frame.tokens.metrics.ui_text_sm))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
                             .child(title),
                     )
                     .child(
                         div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .text_size(px(self.frame.tokens.metrics.ui_text_xs))
                             .line_height(px(18.0))
                             .text_color(rgb(theme.error))
                             .child(message),
@@ -79,21 +164,21 @@ impl WorkspaceApp {
         has_background: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
+        let theme = self.frame.tokens.ui;
         let is_background_pack = plugin
             .manifest
             .contributes
             .as_ref()
             .is_some_and(|value| value.backgrounds.is_some());
-        let (state_label, state_tone) = native_plugin_status_badge(&self.i18n, plugin);
+        let (state_label, state_tone) = native_plugin_status_badge(&self.frame.i18n, plugin);
         let state_label = if is_background_pack
             && !plugin_host::native_plugin_state_is_error_like(plugin.state)
         {
-            self.i18n.t("plugin.installed")
+            self.frame.i18n.t("plugin.installed")
         } else {
             state_label
         };
-        let error_message = native_plugin_visible_error(&self.i18n, plugin);
+        let error_message = native_plugin_visible_error(&self.frame.i18n, plugin);
         let is_expanded = self
             .plugin_manager_state(cx)
             .expanded_plugin_ids
@@ -130,8 +215,8 @@ impl WorkspaceApp {
             .min_w_0()
             .flex()
             .flex_col()
-            .gap(px(self.tokens.spacing.two))
-            .py(px(self.tokens.spacing.three))
+            .gap(px(self.frame.tokens.spacing.two))
+            .py(px(self.frame.tokens.spacing.three))
             .border_b_1()
             .border_color(plugin_manager_theme_border_half(
                 theme.border,
@@ -142,7 +227,7 @@ impl WorkspaceApp {
                     .w_full()
                     .flex()
                     .items_start()
-                    .gap(px(self.tokens.spacing.three))
+                    .gap(px(self.frame.tokens.spacing.three))
                     .child(
                         div()
                             .flex_1()
@@ -150,16 +235,20 @@ impl WorkspaceApp {
                             .overflow_hidden()
                             .flex()
                             .items_start()
-                            .gap(px(self.tokens.spacing.three))
-                            .child(div().flex_shrink_0().child(Self::render_lucide_icon(
-                                if is_background_pack {
-                                    LucideIcon::Image
-                                } else {
-                                    LucideIcon::Puzzle
-                                },
-                                self.tokens.metrics.ui_menu_icon_size,
-                                rgb(theme.text_muted),
-                            )))
+                            .gap(px(self.frame.tokens.spacing.three))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(ManagerStyle::render_lucide_icon(
+                                        if is_background_pack {
+                                            LucideIcon::Image
+                                        } else {
+                                            LucideIcon::Puzzle
+                                        },
+                                        self.frame.tokens.metrics.ui_menu_icon_size,
+                                        rgb(theme.text_muted),
+                                    )),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -167,18 +256,22 @@ impl WorkspaceApp {
                                     .overflow_hidden()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(self.tokens.spacing.one))
+                                    .gap(px(self.frame.tokens.spacing.one))
                                     .child(
                                         div()
                                             .flex()
                                             .flex_wrap()
                                             .items_center()
-                                            .gap(px(self.tokens.spacing.two))
+                                            .gap(px(self.frame.tokens.spacing.two))
                                             .child(
                                                 div()
                                                     .min_w(px(0.0))
                                                     .truncate()
-                                                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                                                    .text_size(px(self
+                                                        .frame
+                                                        .tokens
+                                                        .metrics
+                                                        .ui_text_sm))
                                                     .font_weight(gpui::FontWeight::MEDIUM)
                                                     .text_color(rgb(theme.text))
                                                     .child(plugin.manifest.name.clone()),
@@ -186,17 +279,25 @@ impl WorkspaceApp {
                                             .child(
                                                 div()
                                                     .flex_none()
-                                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                                    .text_size(px(self
+                                                        .frame
+                                                        .tokens
+                                                        .metrics
+                                                        .ui_text_xs))
                                                     .text_color(rgb(theme.text_muted))
                                                     .child(format!("v{}", plugin.manifest.version)),
                                             )
                                             .child(
                                                 div()
                                                     .flex_none()
-                                                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                                                    .text_size(px(self
+                                                        .frame
+                                                        .tokens
+                                                        .metrics
+                                                        .ui_text_xs))
                                                     .text_color(
                                                         oxideterm_gpui_ui::status_pill_colors(
-                                                            &self.tokens,
+                                                            &self.frame.tokens,
                                                             state_tone,
                                                             false,
                                                         )
@@ -211,7 +312,7 @@ impl WorkspaceApp {
                                             .when(!is_expanded, |description| {
                                                 description.line_clamp(2)
                                             })
-                                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                                            .text_size(px(self.frame.tokens.metrics.ui_text_xs))
                                             .line_height(px(18.0))
                                             .text_color(rgb(theme.text_muted))
                                             .child(
@@ -225,9 +326,13 @@ impl WorkspaceApp {
                                     .when(is_background_pack, |description| {
                                         description.child(
                                             div()
-                                                .text_size(px(self.tokens.metrics.ui_text_xs))
+                                                .text_size(px(self.frame.tokens.metrics.ui_text_xs))
                                                 .text_color(rgb(theme.text_muted))
-                                                .child(self.i18n.t("plugin.background_pack_hint")),
+                                                .child(
+                                                    self.frame
+                                                        .i18n
+                                                        .t("plugin.background_pack_hint"),
+                                                ),
                                         )
                                     }),
                             ),
@@ -238,29 +343,28 @@ impl WorkspaceApp {
                             .flex()
                             .items_center()
                             .justify_end()
-                            .gap(px(self.tokens.spacing.two))
+                            .gap(px(self.frame.tokens.spacing.two))
                             .when_some(install_activity, |actions, activity| {
                                 actions.child(activity)
                             })
-                            .child(self.workspace_tooltip_icon_button(
+                            .child((self.manager_view(cx).button)(
                                 if is_expanded {
                                     LucideIcon::ChevronDown
                                 } else {
                                     LucideIcon::ChevronRight
                                 },
-                                self.tokens.metrics.ui_menu_icon_size,
+                                self.frame.tokens.metrics.ui_menu_icon_size,
                                 rgb(theme.text_muted),
                                 oxideterm_gpui_ui::IconButtonOptions::compact(
                                     PLUGIN_MANAGER_ROW_ACTION_SIZE,
                                 ),
-                                self.i18n.t(if is_expanded {
+                                self.frame.i18n.t(if is_expanded {
                                     "plugin.hide_details"
                                 } else {
                                     "plugin.show_details"
                                 }),
                                 "plugin-installed-details",
-                                false,
-                                cx.listener(move |this, _event, _window, cx| {
+                                Box::new(cx.listener(move |this, _event, _window, cx| {
                                     this.update_plugin_manager_state(cx, |manager| {
                                         if !manager
                                             .expanded_plugin_ids
@@ -271,8 +375,7 @@ impl WorkspaceApp {
                                     });
                                     cx.stop_propagation();
                                     cx.notify();
-                                }),
-                                cx.entity(),
+                                })),
                             ))
                             .when(!is_background_pack && (is_error || is_active), |right| {
                                 right.child(self.render_native_plugin_row_icon_button(
@@ -280,16 +383,13 @@ impl WorkspaceApp {
                                     theme.text_muted,
                                     (!locked).then_some(cx.listener(
                                         move |this, _event, _window, cx| {
-                                            let registry =
-                                                plugin_host::NativePluginRegistry::discover(
-                                                    this.settings_store.path(),
-                                                );
-                                            this.plugin_entity.update(cx, |plugins, _cx| {
-                                                plugins.replace_registry(registry, _cx);
-                                            });
-                                            this.bootstrap_native_plugin_runtime(cx);
+                                            this.host.dispatch(ManagerRequest::Refresh, cx);
+                                            this.host.dispatch(
+                                                ManagerRequest::Bootstrap { stop_et: false },
+                                                cx,
+                                            );
                                             let success_template =
-                                                this.i18n.t("plugin.reload_success");
+                                                this.frame.i18n.t("plugin.reload_success");
                                             this.update_plugin_manager_state(cx, |manager| {
                                                 manager.operation_status =
                                                     NativePluginManagerOperationStatus::Success(
@@ -333,18 +433,21 @@ impl WorkspaceApp {
                                                     );
                                                 });
                                             } else {
-                                                if !next_enabled
-                                                    && plugin_id == "com.oxideterm.terminal.et"
-                                                {
-                                                    this.et_plugin_sessions.stop();
-                                                }
-                                                this.bootstrap_native_plugin_runtime(cx);
+                                                this.host.dispatch(
+                                                    ManagerRequest::Bootstrap {
+                                                        stop_et: !next_enabled
+                                                            && plugin_id
+                                                                == "com.oxideterm.terminal.et",
+                                                    },
+                                                    cx,
+                                                );
                                                 let success_key = if next_enabled {
                                                     "plugin.enable_success"
                                                 } else {
                                                     "plugin.disable_success"
                                                 };
                                                 let message = this
+                                                    .frame
                                                     .i18n
                                                     .t(success_key)
                                                     .replace("{{name}}", &plugin_name);
@@ -366,81 +469,10 @@ impl WorkspaceApp {
                                 theme.text_muted,
                                 (!locked).then_some(cx.listener(
                                     move |this, _event, _window, cx| {
-                                        // Tauri's row deletes through the plugin API and leaves
-                                        // storage cleanup to the manager flow. Native mirrors the
-                                        // file removal path while preserving settings for now.
-                                        if this
-                                            .plugin_entity
-                                            .read(cx)
-                                            .plugin_change_in_flight(&uninstall_plugin_id)
-                                        {
-                                            return;
-                                        }
-                                        this.stop_acp_plugin(Some(&uninstall_plugin_id), cx);
-                                        let _ = this.plugin_entity.update(cx, |plugins, cx| {
-                                            let result = plugins.set_plugin_enabled(
-                                                &uninstall_plugin_id,
-                                                false,
-                                                cx,
-                                            );
-                                            if result.is_ok() {
-                                                plugins.begin_remote_desktop_removal(
-                                                    &uninstall_plugin_id,
-                                                );
-                                            }
-                                            result
-                                        });
-                                        let mut workers =
-                                            this.remote_desktop.update(cx, |desktops, cx| {
-                                                desktops
-                                                    .stop_plugins(Some(&uninstall_plugin_id), cx)
-                                            });
-                                        if uninstall_plugin_id == "com.oxideterm.terminal.mosh" {
-                                            workers.push(this.mosh_plugin_sessions.stop());
-                                        }
-                                        if uninstall_plugin_id == "com.oxideterm.terminal.et" {
-                                            workers.push(this.et_plugin_sessions.stop());
-                                        }
-                                        if let Some(worker) =
-                                            this.plugin_entity.update(cx, |plugins, _| {
-                                                plugins
-                                                    .retire_security_key(Some(&uninstall_plugin_id))
-                                            })
-                                        {
-                                            workers.push(worker);
-                                        }
-                                        let uninstall_plugin_id = uninstall_plugin_id.clone();
-                                        let receiver =
-                                            this.plugin_entity.update(cx, |plugins, cx| {
-                                                plugins.start_plugin_uninstall(
-                                                    uninstall_plugin_id.clone(),
-                                                    false,
-                                                    workers,
-                                                    cx,
-                                                )
-                                            });
-                                        cx.spawn(async move |workspace, cx| {
-                                            let result = receiver.await;
-                                            let _ = workspace.update(cx, |this, cx| {
-                                                if let Ok(Err(error)) = result {
-                                                    this.plugin_entity.update(
-                                                        cx,
-                                                        |plugins, _cx| {
-                                                            plugins
-                                                                .registry_mut()
-                                                                .record_manager_error(
-                                                                    uninstall_plugin_id,
-                                                                    error,
-                                                                )
-                                                        },
-                                                    );
-                                                }
-                                                this.bootstrap_native_plugin_runtime(cx);
-                                                this.process_native_plugin_install_queue(cx);
-                                                cx.notify();
-                                            });
-                                        })
-                                        .detach();
+                                        this.host.dispatch(
+                                            ManagerRequest::Uninstall(uninstall_plugin_id.clone()),
+                                            cx,
+                                        );
                                         cx.stop_propagation();
                                         cx.notify();
                                     },
@@ -452,10 +484,9 @@ impl WorkspaceApp {
             let copy_error_message = error_message.clone();
             row = row.child(
                 div()
-                    .ml(px(
-                        self.tokens.metrics.ui_menu_icon_size + self.tokens.spacing.three
-                    ))
-                    .rounded(px(self.tokens.radii.md))
+                    .ml(px(self.frame.tokens.metrics.ui_menu_icon_size
+                        + self.frame.tokens.spacing.three))
+                    .rounded(px(self.frame.tokens.radii.md))
                     .border_1()
                     .border_color(plugin_manager_palette_alpha(
                         theme.error,
@@ -470,10 +501,10 @@ impl WorkspaceApp {
                     .flex()
                     .items_start()
                     .gap(px(8.0))
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
+                    .text_size(px(self.frame.tokens.metrics.ui_text_xs))
                     .line_height(px(18.0))
                     .text_color(rgb(theme.error))
-                    .child(Self::render_lucide_icon(
+                    .child(ManagerStyle::render_lucide_icon(
                         LucideIcon::AlertTriangle,
                         14.0,
                         rgb(theme.error),
@@ -492,7 +523,7 @@ impl WorkspaceApp {
                             cx.write_to_clipboard(ClipboardItem::new_string(
                                 copy_error_message.clone(),
                             ));
-                            let message = this.i18n.t("plugin.error_copied");
+                            let message = this.frame.i18n.t("plugin.error_copied");
                             this.update_plugin_manager_state(cx, |manager| {
                                 manager.operation_status =
                                     NativePluginManagerOperationStatus::Success(message);
@@ -507,9 +538,8 @@ impl WorkspaceApp {
             row = row.child(self.manager_style().render_native_plugin_expanded_details(
                 plugin,
                 |id| {
-                    self.settings_views
-                        .acp_plugin_settings(id, cx)
-                        .into_any_element()
+                    self.host
+                        .control(ManagerControl::PluginSettings(id.to_owned()), cx)
                 },
             ));
         }

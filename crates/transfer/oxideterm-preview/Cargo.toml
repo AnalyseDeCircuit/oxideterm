@@ -20,9 +20,9 @@ zeroize.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 memmap2.workspace = true
+serde_json.workspace = true
 rodio = { version = "0.21.1", default-features = true }
 tokio.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
-serde_json.workspace = true
 tempfile = "3.23"

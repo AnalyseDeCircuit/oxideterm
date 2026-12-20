@@ -211,6 +211,9 @@ impl WorkspaceApp {
             .registry()
             .contributions()
             .runtime_event_subscriptions_for(event_name);
+        // The immutable host view belongs to this emission only. Permissions,
+        // audit scopes and authorization callbacks are supplied per request.
+        let mut resolver = None;
         for subscription in subscriptions {
             if plugin_filter.is_some_and(|plugin_id| subscription.plugin_id != plugin_id) {
                 continue;
@@ -225,7 +228,8 @@ impl WorkspaceApp {
             // Native event subscriptions replace Tauri callback closures with a
             // PluginEvent frame so process runtimes never execute code on the
             // GPUI render stack.
-            self.dispatch_native_plugin_event(
+            self.dispatch_batch_event(
+                &mut resolver,
                 subscription.plugin_id,
                 event_name,
                 event_payload,
@@ -241,7 +245,32 @@ impl WorkspaceApp {
         payload: serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        let host_api_resolver = self.native_plugin_host_api_resolver(cx);
+        let resolver = self.native_plugin_host_api_resolver(cx);
+        self.dispatch_resolved_event(resolver, plugin_id, event_name, payload, cx);
+    }
+
+    pub(super) fn dispatch_batch_event(
+        &mut self,
+        batch: &mut Option<plugin_runtime::NativeHostApiResolver>,
+        plugin_id: String,
+        event_name: &str,
+        payload: Value,
+        cx: &mut Context<Self>,
+    ) {
+        let host_api_resolver = batch
+            .get_or_insert_with(|| self.native_plugin_host_api_resolver(cx))
+            .clone();
+        self.dispatch_resolved_event(host_api_resolver, plugin_id, event_name, payload, cx);
+    }
+
+    fn dispatch_resolved_event(
+        &mut self,
+        host_api_resolver: plugin_runtime::NativeHostApiResolver,
+        plugin_id: String,
+        event_name: &str,
+        payload: Value,
+        cx: &mut Context<Self>,
+    ) {
         let event = plugin_runtime::PluginEvent {
             name: event_name.to_string(),
             payload,

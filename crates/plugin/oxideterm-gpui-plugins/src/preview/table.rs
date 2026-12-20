@@ -1,72 +1,7 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct TablePage {
-    kind: String,
-    pub page: u32,
-    pub page_count: u32,
-    pub tables: Vec<String>,
-    pub selected_table: Option<String>,
-    pub columns: Vec<String>,
-    pub rows: Vec<Vec<Option<String>>>,
-    row_count: u64,
-}
-
-impl TablePage {
-    pub(super) fn parse(
-        value: serde_json::Value,
-        page: u32,
-        selected: Option<&str>,
-    ) -> Result<Self, ()> {
-        let data: Self = serde_json::from_value(value).map_err(|_| ())?;
-        let unique = data.tables.iter().collect::<std::collections::HashSet<_>>();
-        if data.kind != "table"
-            || data.page != page
-            || data.page_count == 0
-            || data.page_count > 100_000
-            || page >= data.page_count
-            || data.page_count as u64 != data.row_count.div_ceil(50).max(1)
-            || data.tables.len() > 256
-            || unique.len() != data.tables.len()
-            || data.columns.len() > 64
-            || data.rows.len() > 50
-            || data
-                .tables
-                .iter()
-                .chain(&data.columns)
-                .any(|text| text.len() > 1024)
-            || data.rows.iter().any(|row| {
-                row.len() != data.columns.len()
-                    || row.iter().flatten().any(|cell| cell.len() > 4096)
-            })
-            || data
-                .rows
-                .iter()
-                .flatten()
-                .flatten()
-                .map(String::len)
-                .sum::<usize>()
-                > 4 * 1024 * 1024
-            || selected.is_some_and(|name| data.selected_table.as_deref() != Some(name))
-        {
-            return Err(());
-        }
-        match &data.selected_table {
-            Some(name) if data.tables.contains(name) && !data.columns.is_empty() => {}
-            None if data.tables.is_empty()
-                && data.columns.is_empty()
-                && data.rows.is_empty()
-                && data.row_count == 0 => {}
-            _ => return Err(()),
-        }
-        let expected = data.row_count.saturating_sub(u64::from(page) * 50).min(50) as usize;
-        if data.rows.len() != expected {
-            return Err(());
-        }
-        Ok(data)
-    }
-}
 
 impl PluginFilePreview {
     pub(super) fn render_database(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -252,35 +187,5 @@ impl PluginFilePreview {
                 .text_color(rgb(tokens.ui.text_muted))
                 .child(self.i18n.t("file_preview.database_hint")),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn table_preview_validates_plugin_rows_and_requested_table() {
-        let value = json!({"kind":"table","page":0,"pageCount":1,"tables":["items"],"selectedTable":"items","columns":["id","name"],"rows":[["42",null]],"rowCount":1});
-        let page = TablePage::parse(value.clone(), 0, Some("items"))
-            .unwrap_or_else(|_| panic!("valid page"));
-        assert_eq!(page.columns, ["id", "name"]);
-        assert_eq!(page.rows, vec![vec![Some("42".into()), None]]);
-        for (key, invalid) in [
-            ("rows", json!([["42"]])),
-            ("rows", json!([["42", "a".repeat(4097)]])),
-            ("rowCount", json!(51)),
-            ("tables", json!(["items", "items"])),
-            ("selectedTable", json!("different")),
-            ("page", json!(1)),
-        ] {
-            let mut malformed = value.clone();
-            malformed[key] = invalid;
-            assert!(
-                TablePage::parse(malformed, 0, Some("items")).is_err(),
-                "{key}"
-            );
-        }
     }
 }

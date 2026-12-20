@@ -33,7 +33,7 @@ impl ManagerStyle<'_> {
             i18n: self.i18n,
         }
     }
-    fn render_lucide_icon(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
+    pub(super) fn render_lucide_icon(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
         svg()
             .path(icon.path())
             .size(px(size))

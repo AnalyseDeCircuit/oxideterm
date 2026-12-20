@@ -12,6 +12,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 mod presentation;
+pub mod view;
 pub use presentation::{ManagerAction, ManagerStyle, ManagerView};
 mod listing;
 pub use listing::*;
@@ -158,6 +159,31 @@ pub struct NativePluginManagerState {
 }
 
 impl NativePluginManagerState {
+    pub fn change_page(
+        &mut self,
+        tab: NativePluginManagerTab,
+        page: usize,
+        page_size: Option<usize>,
+    ) {
+        use gpui::px;
+        use oxideterm_gpui_settings_view::plugin_manager::tab_index;
+        let pagination = &mut self.pagination[tab_index(tab)];
+        if let Some(page_size) = page_size {
+            pagination.set_page_size(page_size);
+        } else {
+            pagination.page = page;
+        }
+        self.section_list_state.splice(
+            PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX
+                ..PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX + 1,
+            1,
+        );
+        self.section_list_state.scroll_to(gpui::ListOffset {
+            item_ix: PLUGIN_MANAGER_TABBED_CONTENT_SECTION_INDEX,
+            offset_in_item: px(0.0),
+        });
+    }
+
     pub fn new() -> Self {
         Self {
             section_list_state: PluginPage::list_state(true),

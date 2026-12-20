@@ -399,7 +399,7 @@ fn native_plugin_stable_hash_string(text: &str) -> String {
     format!("fnv1a-{hash:x}")
 }
 
-fn native_plugin_u8_array(values: &[Value]) -> Option<Vec<u8>> {
+pub(crate) fn native_plugin_u8_array(values: &[Value]) -> Option<Vec<u8>> {
     values
         .iter()
         .map(|value| value.as_u64().and_then(|value| u8::try_from(value).ok()))

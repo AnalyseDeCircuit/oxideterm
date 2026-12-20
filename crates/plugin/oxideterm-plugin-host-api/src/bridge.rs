@@ -6,6 +6,9 @@ pub mod requests;
 pub mod secrets;
 pub mod snapshots;
 pub mod sync;
+pub mod terminal;
+#[cfg(test)]
+mod tests;
 pub mod ui_host_calls;
 use crate::{
     catalog::{allowed_host_apis_for_capabilities, is_supported_host_api_capability},
