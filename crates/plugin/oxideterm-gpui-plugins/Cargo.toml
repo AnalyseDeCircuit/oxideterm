@@ -5,7 +5,7 @@ workspace = true
 name = "oxideterm-gpui-plugins"
 edition.workspace = true
 license.workspace = true
-version.workspace = true
+version = "0.1.0"
 
 [features]
 default = []
@@ -19,6 +19,7 @@ oxideterm-audit.workspace = true
 oxideterm-connections.workspace = true
 oxideterm-discovery.workspace = true
 oxideterm-editor-syntax.workspace = true
+oxideterm-environment.workspace = true
 oxideterm-gpui-connections.workspace = true
 oxideterm-gpui-editor.workspace = true
 oxideterm-gpui-settings-view.workspace = true

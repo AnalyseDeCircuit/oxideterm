@@ -229,7 +229,7 @@ pub fn native_plugin_visible_error(
         return Some(
             i18n.t("plugin.host_version_incompatible")
                 .replace("{{requirement}}", requirement)
-                .replace("{{current}}", env!("CARGO_PKG_VERSION")),
+                .replace("{{current}}", oxideterm_environment::app_version()),
         );
     }
     if !matches!(

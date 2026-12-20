@@ -8250,7 +8250,7 @@ dependencies = [
 
 [[package]]
 name = "oxideterm-gpui-plugins"
-version = "2.5.5"
+version = "0.1.0"
 dependencies = [
  "async-trait",
  "gpui",
@@ -8259,6 +8259,7 @@ dependencies = [
  "oxideterm-connections",
  "oxideterm-discovery",
  "oxideterm-editor-syntax",
+ "oxideterm-environment",
  "oxideterm-gpui-connections",
  "oxideterm-gpui-editor",
  "oxideterm-gpui-settings-view",
