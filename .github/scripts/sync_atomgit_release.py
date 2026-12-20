@@ -346,6 +346,28 @@ def github_release(gh_repo: str, tag: str) -> dict[str, Any]:
     raise SystemExit(f"GitHub release {tag} is missing finalized packages or update metadata.")
 
 
+def update_release(token: str, api_base: str, tag: str, patch: dict[str, str]) -> None:
+    encoded = urllib.parse.quote(tag, safe="")
+    status, _ = atomgit_http(
+        token, f"{api_base}/releases/{encoded}", method="PATCH", payload=patch,
+    )
+    if status not in (200, 201, 204):
+        raise PermanentMirrorError(f"Cannot update {tag} on AtomGit (HTTP {status})")
+    updated = read_release(token, api_base, tag) or {}
+    if not all((updated.get(k) or "").strip() == v.strip() for k, v in patch.items()):
+        raise RetryableMirrorError(f"AtomGit has not confirmed the release update for {tag}")
+    print(f"Updated AtomGit release {tag} ({updated.get('release_status')}).")
+
+
+def updater_tag(token: str, api_base: str) -> str | None:
+    status, release = atomgit_http(token, f"{api_base}/releases/latest")
+    if status == 404:
+        return None
+    if status != 200 or not isinstance(release, dict) or not release.get("tag_name"):
+        raise PermanentMirrorError(f"Cannot read AtomGit updater endpoint (HTTP {status})")
+    return release["tag_name"]
+
+
 def main() -> None:
     tag = os.environ["RELEASE_TAG"].strip()
     token = os.environ["ATOMGIT_TOKEN"].strip()
@@ -515,27 +537,47 @@ def main() -> None:
         raise SystemExit(f"Failed to mirror assets to AtomGit: {details}")
 
     verified = verify_assets(token, api_base, tag, set(by_name))
-    # AtomGit requires both name and body on PATCH. A notes-only backfill
-    # must not change which version is offered to the updater.
-    patch = notes.copy()
-    if not gh_meta["isPrerelease"] and verified.get("release_status") == "pre":
-        latest = subprocess.check_output(
-            ["gh", "release", "view", "-R", gh_repo, "--json", "tagName", "--jq", ".tagName"],
-            text=True,
-        ).strip()
-        if latest == tag:
-            patch["release_status"] = "latest"
-    if all((verified.get(k) or "").strip() == v.strip() for k, v in patch.items()):
+    notes_changed = any((verified.get(k) or "").strip() != v.strip() for k, v in notes.items())
+    if gh_meta["isPrerelease"]:
+        if notes_changed:
+            update_release(token, api_base, tag, notes)
         return
-    status, _ = atomgit_http(
-        token, f"{api_base}/releases/{encoded_tag}", method="PATCH", payload=patch,
-    )
-    if status not in (200, 201, 204):
-        raise PermanentMirrorError(f"Cannot update {tag} on AtomGit (HTTP {status})")
-    updated = read_release(token, api_base, tag) or {}
-    if not all((updated.get(k) or "").strip() == v.strip() for k, v in patch.items()):
-        raise RetryableMirrorError(f"AtomGit has not confirmed the release update for {tag}")
-    print(f"Updated AtomGit release {tag} ({updated.get('release_status')}).")
+
+    # A PATCH to a historical release can move /latest even though the
+    # individual tags still say "none" and "latest". Check the updater's URL.
+    latest = subprocess.check_output(
+        ["gh", "release", "view", "-R", gh_repo, "--json", "tagName", "--jq", ".tagName"],
+        text=True,
+    ).strip()
+    if latest != tag:
+        if notes_changed:
+            update_release(token, api_base, tag, notes)
+        if updater_tag(token, api_base) != tag:
+            return
+        # Restore only a fully mirrored release already marked as latest.
+        current = read_release(token, api_base, latest)
+        if not current or current.get("release_status") != "latest":
+            print(f"{latest} is not published on AtomGit yet; leaving the existing channel intact.")
+            return
+        source = github_release(gh_repo, latest)
+        verify_assets(token, api_base, latest, {a["name"] for a in source["assets"]})
+        notes = {"name": current["name"], "body": current["body"]}
+    elif (
+        not notes_changed
+        and verified.get("release_status") == "latest"
+        and updater_tag(token, api_base) == tag
+    ):
+        print(f"Verified AtomGit updater points to {tag}.")
+        return
+
+    update_release(token, api_base, latest, {**notes, "release_status": "latest"})
+    for delay in (0, 2, 5, 10, 20):
+        if delay:
+            time.sleep(delay)
+        if updater_tag(token, api_base) == latest:
+            print(f"Verified AtomGit updater points to {latest}.")
+            return
+    raise RetryableMirrorError(f"AtomGit updater does not point to {latest}")
 
 
 if __name__ == "__main__":
