@@ -1,5 +1,10 @@
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
+use oxideterm_gpui_command_sender::{
+    directory::TERMINAL_CWD_MENU_MARGIN,
+    toolbar::{
+        TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH,
+        TERMINAL_COMMAND_TOOLBAR_HEIGHT,
+    },
+};
 
 use super::actions::TerminalBroadcastMenuPlacement;
 use super::ime::WorkspaceImeTarget;
@@ -47,9 +52,6 @@ pub(in crate::workspace) use history::{SavedConsoleProfileKind, delete_saved_con
 
 const TERMINAL_BROADCAST_MENU_WIDTH: f32 = 340.0;
 const TERMINAL_BROADCAST_MENU_MAX_HEIGHT: f32 = 520.0;
-const TERMINAL_CWD_MENU_WIDTH: f32 = 520.0;
-const TERMINAL_CWD_MENU_MAX_HEIGHT: f32 = 420.0;
-const TERMINAL_CWD_MENU_MARGIN: f32 = 12.0;
 const TERMINAL_GIT_BRANCH_MENU_WIDTH: f32 = 460.0;
 const TERMINAL_GIT_BRANCH_MENU_BODY_HEIGHT: f32 = 360.0;
 const TERMINAL_GIT_BRANCH_MENU_BODY_MAX_HEIGHT: f32 = 520.0;
@@ -57,12 +59,7 @@ const TERMINAL_GIT_BRANCH_MENU_MARGIN: f32 = 12.0;
 const TERMINAL_PROJECT_MENU_WIDTH: f32 = 640.0;
 const TERMINAL_PROJECT_MENU_BODY_MAX_HEIGHT: f32 = 420.0;
 const TERMINAL_PROJECT_MENU_MARGIN: f32 = 12.0;
-const TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH: f32 = 260.0; // Keep context chips compact beside command-bar actions.
-const TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH: f32 = 240.0; // Project labels are shorter than cwd/git labels in Tauri.
-const TERMINAL_COMMAND_TOOLBAR_HEIGHT: f32 = 32.0;
 pub(in crate::workspace) const TERMINAL_SYNC_HEADER_HEIGHT: f32 = 26.0;
-pub(in crate::workspace) const TERMINAL_SENDER_COMPACT_HEIGHT: f32 =
-    oxideterm_gpui_ui::WORKSPACE_STATUS_BAR_HEIGHT;
 const PRIVILEGE_PROMPT_DEBUG_ENV: &str = "OXIDETERM_PRIVILEGE_DEBUG";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -596,14 +593,6 @@ fn detect_custom_prompt_from_credentials<'a>(
 
 fn terminal_broadcast_menu_left_for_trigger_right(trigger_right: f32) -> f32 {
     (trigger_right - TERMINAL_BROADCAST_MENU_WIDTH).max(12.0)
-}
-
-fn terminal_cwd_browse_element_id(path: &str) -> u64 {
-    // GPUI ElementId supports numeric tuple keys here; hashing keeps path-based
-    // row identity stable without forcing a String into the element id type.
-    let mut hasher = DefaultHasher::new();
-    path.hash(&mut hasher);
-    hasher.finish()
 }
 
 fn terminal_project_git_root_disagreement(project_root: &str, git_root: &str) -> Option<String> {

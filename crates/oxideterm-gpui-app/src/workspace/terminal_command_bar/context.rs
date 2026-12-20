@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::*;
+use oxideterm_gpui_command_sender::directory::{self, DirectoryAction};
 
 fn ssh_latency_display(
     sample: oxideterm_ssh::SshLatencySnapshot,
@@ -76,66 +77,18 @@ impl WorkspaceApp {
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        // Tauri TerminalCommandBarActions uses a shared h-6/w-6 rounded-md
-        // button for split, broadcast, recording, and cast controls. Keep the
-        // geometry local to the terminal bar while routing activation through
-        // the workspace button guard shared with FileManager/SFTP actions.
-        self.workspace_icon_action_button(
+        oxideterm_gpui_command_sender::toolbar::action_button(
+            &self.tokens,
             icon,
-            14.0,
             icon_color,
-            IconButtonOptions {
-                disabled,
-                background,
-                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
-                ..IconButtonOptions::opaque_toolbar(24.0, ButtonRadius::Md)
-            },
+            disabled,
+            background,
+            tooltip_id,
+            tooltip_title,
             listener,
+            Self::toolbar_hint,
             cx,
         )
-        .id(tooltip_id)
-        .on_mouse_move(
-            cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                this.queue_workspace_tooltip(
-                    tooltip_id,
-                    tooltip_title.clone(),
-                    f32::from(event.position.x) + 12.0,
-                    f32::from(event.position.y) + 16.0,
-                    cx,
-                );
-            }),
-        )
-        .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-            if !*hovered {
-                this.clear_workspace_tooltip(tooltip_id, cx);
-            }
-        }))
-    }
-
-    pub(super) fn terminal_command_context_chip_slot(
-        &self,
-        max_width: f32,
-        chip: AnyElement,
-    ) -> AnyElement {
-        // Context chips should measure to their content, then shrink only when
-        // the command bar is too narrow to keep action buttons visible.
-        div()
-            .min_w(px(0.0))
-            .max_w(px(max_width))
-            .flex_initial()
-            .overflow_hidden()
-            .flex()
-            .items_center()
-            .gap(px(self.tokens.spacing.one))
-            .child(
-                div()
-                    .w(px(1.0))
-                    .h(px(12.0))
-                    .flex_none()
-                    .bg(self.workspace_chrome_divider()),
-            )
-            .child(div().min_w(px(0.0)).overflow_hidden().child(chip))
-            .into_any_element()
     }
 
     pub(super) fn render_terminal_latency_indicator(
@@ -199,7 +152,6 @@ impl WorkspaceApp {
         snapshot: Option<CurrentDirectorySnapshot>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
         let active = self.terminal.read(cx).cwd_picker_open();
         let workspace = cx.entity();
         let tooltip_id = "terminal-cwd-chip";
@@ -213,72 +165,43 @@ impl WorkspaceApp {
             .as_ref()
             .map(|snapshot| terminal_cwd_chip_label(snapshot.path()))
             .unwrap_or_else(|| "...".to_string());
-        let foreground = if active {
-            rgb(theme.accent)
-        } else {
-            rgb(theme.text)
-        };
-        let icon_color = if active {
-            rgb(theme.accent)
-        } else {
-            rgb(theme.text_muted)
-        };
         select_anchor_probe(
             SelectAnchorId::TerminalCwdMenu,
-            context_chip(
-                &self.tokens,
-                ContextChipOptions::new()
-                    .max_width(TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH)
-                    .radius(ButtonRadius::Sm)
-                    .border_color(rgba(0x00000000))
-                    .background_color(rgba(0x00000000))
-                    .text_color(foreground)
-                    .hover_background_color(rgb(theme.bg_hover)),
-                Some(Self::render_lucide_icon(
-                    LucideIcon::Folder,
-                    12.0,
-                    icon_color,
-                )),
-                div()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .when(pending, |this| {
-                        this.italic().text_color(rgb(theme.text_muted))
-                    })
-                    .child(path)
-                    .into_any_element(),
-                Vec::new(),
-            )
-            .id(tooltip_id)
-            .on_mouse_move(
-                cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                    this.queue_workspace_tooltip(
-                        tooltip_id,
-                        tooltip_label.clone(),
-                        f32::from(event.position.x) + 12.0,
-                        f32::from(event.position.y) + 16.0,
-                        cx,
-                    );
-                }),
-            )
-            .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
-                if !*hovered {
-                    this.clear_workspace_tooltip(tooltip_id, cx);
-                }
-            }))
-            .font_family(settings_mono_font_family(self.settings_store.settings()))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    if this.terminal.read(cx).cwd_picker_open() {
-                        this.close_terminal_cwd_picker(cx);
-                    } else {
-                        this.open_terminal_cwd_picker(cx);
+            directory::directory_chip(&self.tokens, path, active, pending)
+                .on_mouse_move(
+                    cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                        if this.terminal.read(cx).cwd_picker_open() {
+                            this.clear_workspace_tooltip(tooltip_id, cx);
+                            return;
+                        }
+                        this.queue_workspace_tooltip(
+                            tooltip_id,
+                            tooltip_label.clone(),
+                            f32::from(event.position.x) + 12.0,
+                            f32::from(event.position.y) + 16.0,
+                            cx,
+                        );
+                    }),
+                )
+                .on_hover(cx.listener(move |this, hovered: &bool, _window, cx| {
+                    if !*hovered {
+                        this.clear_workspace_tooltip(tooltip_id, cx);
                     }
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            ),
+                }))
+                .font_family(settings_mono_font_family(self.settings_store.settings()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _event, _window, cx| {
+                        this.clear_workspace_tooltip("terminal-cwd-chip", cx);
+                        if this.terminal.read(cx).cwd_picker_open() {
+                            this.close_terminal_cwd_picker(cx);
+                        } else {
+                            this.open_terminal_cwd_picker(cx);
+                        }
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                ),
             move |anchor, _window, cx| {
                 let _ = workspace.update(cx, |this, cx| {
                     this.update_select_anchor(anchor, cx);
@@ -290,33 +213,13 @@ impl WorkspaceApp {
 
     pub(super) fn render_terminal_cwd_picker(&self, cx: &mut Context<Self>) -> AnyElement {
         let left = self.terminal_cwd_picker_left();
-        let mut panel = context_menu_pointer_event_boundary(
-            command_panel(
-                &self.tokens,
-                CommandPanelOptions::new()
-                    .width(TERMINAL_CWD_MENU_WIDTH)
-                    .max_width_ratio(0.96)
-                    .terminal_owned(),
-            )
-            .absolute()
-            // The retired command input no longer adds a second row below the toolbar.
-            .bottom(px(TERMINAL_COMMAND_TOOLBAR_HEIGHT))
-            .left(px(left))
-            .occlude()
-            .text_size(px(12.0))
-            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                cx.stop_propagation();
-            })
-            .on_mouse_down(MouseButton::Right, |_event, _window, cx| {
-                cx.stop_propagation();
-            }),
-        )
-        .child(self.render_terminal_cwd_search(cx));
-
-        let browse_path = self.terminal.read(cx).cwd_browse_path().map(str::to_string);
-        if let Some(path) = browse_path {
-            panel = panel.child(self.render_terminal_cwd_context_row(path, cx));
-        }
+        let search = self.render_terminal_cwd_search(cx);
+        let context = self
+            .terminal
+            .read(cx)
+            .cwd_browse_path()
+            .map(str::to_string)
+            .map(|path| self.render_terminal_cwd_context_row(path, cx));
 
         let loading = self.terminal.read(cx).cwd_picker_loading();
         let error = self.terminal.read(cx).cwd_picker_error();
@@ -347,7 +250,7 @@ impl WorkspaceApp {
             }
         };
 
-        panel.child(body).into_any_element()
+        directory::directory_panel(&self.tokens, left, search, context, body).into_any_element()
     }
 
     pub(super) fn render_terminal_cwd_entry_list(
@@ -359,43 +262,15 @@ impl WorkspaceApp {
         let total = visible.len();
         let state = self.terminal.read(cx).cwd_list_state();
         let spec = terminal_cwd::terminal_cwd_list_spec();
-        let estimated_row_height = f32::from(spec.row_height);
-        let list_height = (total as f32 * estimated_row_height)
-            .clamp(estimated_row_height, TERMINAL_CWD_MENU_MAX_HEIGHT);
         let workspace = cx.entity();
-
-        div()
-            .min_h(px(0.0))
-            .h(px(list_height))
-            .max_h(px(TERMINAL_CWD_MENU_MAX_HEIGHT))
-            .on_scroll(|_, _, cx| cx.stop_propagation())
-            .child(tauri_virtual_list(
-                state,
-                spec,
-                move |index, _window, cx| {
-                    let total = visible.len();
-                    let Some(entry) = visible.get(index).cloned() else {
-                        return div().into_any_element();
-                    };
-                    workspace.update(cx, move |this, cx| {
-                        this.render_terminal_cwd_entry_list_item(entry, index, total, cx)
-                    })
-                },
-            ))
-            .into_any_element()
-    }
-
-    pub(super) fn render_terminal_cwd_entry_list_item(
-        &self,
-        entry: terminal_cwd::TerminalCwdVisibleEntry,
-        index: usize,
-        total: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .when(index + 1 < total, |item| item.pb(px(2.0)))
-            .child(self.render_terminal_cwd_entry_row(entry, cx))
-            .into_any_element()
+        directory::directory_list(state, spec, total, move |index, cx| {
+            let Some(entry) = visible.get(index).cloned() else {
+                return div().into_any_element();
+            };
+            workspace.update(cx, move |this, cx| {
+                this.render_terminal_cwd_entry_row(entry, cx)
+            })
+        })
     }
 
     pub(super) fn render_terminal_cwd_context_row(
@@ -405,34 +280,41 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let display_path = path.clone();
-        let switch_path = path.clone();
+        let current_terminal_cwd = self
+            .active_terminal_cwd_snapshot(cx)
+            .map(|snapshot| snapshot.path().to_string());
+        let browsed_elsewhere = current_terminal_cwd.as_deref() != Some(path.as_str());
         let scope = self.terminal.read(cx).cwd_snapshot_scope();
-        let mut trailing = vec![
-            self.render_terminal_cwd_context_action(
+        let mut trailing = Vec::new();
+        if browsed_elsewhere {
+            let switch_path = path.clone();
+            trailing.push(self.workspace_tooltip_icon_button(
                 LucideIcon::Check,
+                12.0,
+                rgb(theme.accent),
+                directory::action_options(&self.tokens, true),
                 self.i18n.t("terminal.cwd.switch_to_directory"),
-                {
-                    let path = path.clone();
-                    move |this, _event, window, cx| {
-                        this.select_terminal_cwd_path(path.clone(), true, window, cx);
-                        cx.stop_propagation();
-                    }
-                },
-                cx,
-            ),
-            self.render_terminal_cwd_context_action(
-                LucideIcon::Copy,
-                self.i18n.t("terminal.cwd.copy_path"),
-                {
-                    let path = path.clone();
-                    move |this, _event, _window, cx| {
-                        this.copy_terminal_cwd_path(path.clone(), cx);
-                        cx.stop_propagation();
-                    }
-                },
-                cx,
-            ),
-        ];
+                "terminal-cwd-context-switch",
+                true,
+                cx.listener(move |this, _event, window, cx| {
+                    this.select_terminal_cwd_path(switch_path.clone(), true, window, cx);
+                    cx.stop_propagation();
+                }),
+                cx.entity(),
+            ));
+        }
+        trailing.push(self.render_terminal_cwd_context_action(
+            LucideIcon::Copy,
+            self.i18n.t("terminal.cwd.copy_path"),
+            {
+                let path = path.clone();
+                move |this, _event, _window, cx| {
+                    this.copy_terminal_cwd_path(path.clone(), cx);
+                    cx.stop_propagation();
+                }
+            },
+            cx,
+        ));
         match scope {
             Some(CurrentDirectoryScope::Local) => {
                 trailing.push(self.render_terminal_cwd_context_action(
@@ -490,35 +372,12 @@ impl WorkspaceApp {
             }
             None => {}
         }
-        entity_list_row(
+        directory::context_row(
             &self.tokens,
-            EntityListRowOptions::new().compact(),
-            Some(Self::render_lucide_icon(
-                LucideIcon::FolderOpen,
-                14.0,
-                rgb(theme.text_muted),
-            )),
-            div()
-                .truncate()
-                .font_family(settings_mono_font_family(self.settings_store.settings()))
-                .text_color(rgb(theme.text))
-                .child(display_path)
-                .into_any_element(),
-            None,
-            Vec::new(),
+            settings_mono_font_family(self.settings_store.settings()),
+            display_path,
             trailing,
         )
-        .cursor_pointer()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                if event.click_count >= 2 {
-                    this.select_terminal_cwd_path(switch_path.clone(), true, window, cx);
-                }
-                cx.stop_propagation();
-            }),
-        )
-        .into_any_element()
     }
 
     pub(super) fn render_terminal_cwd_context_action(
@@ -532,11 +391,7 @@ impl WorkspaceApp {
             icon,
             12.0,
             rgb(self.tokens.ui.text_muted),
-            IconButtonOptions {
-                idle_opacity: 0.72,
-                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
-                ..IconButtonOptions::opaque_toolbar(24.0, ButtonRadius::Md)
-            },
+            directory::action_options(&self.tokens, false),
             tooltip,
             "terminal-cwd-context-action",
             true,
@@ -565,7 +420,7 @@ impl WorkspaceApp {
                     marked_text,
                 },
             )
-            .h(px(32.0)),
+            .h(px(28.0)),
             Self::focus_command_panel_input,
             cx,
         )
@@ -577,153 +432,46 @@ impl WorkspaceApp {
         entry: terminal_cwd::TerminalCwdVisibleEntry,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
         let active = self.terminal.read(cx).cwd_path_highlighted(&entry.path);
-        let (icon, label, accent) = match entry.kind {
-            terminal_cwd::TerminalCwdVisibleEntryKind::Parent => (
-                LucideIcon::ArrowUp,
-                self.i18n.t("terminal.cwd.parent_directory"),
-                rgb(theme.text_muted),
-            ),
-            terminal_cwd::TerminalCwdVisibleEntryKind::Directory => {
-                (LucideIcon::Folder, entry.name.clone(), rgb(theme.text))
-            }
-            terminal_cwd::TerminalCwdVisibleEntryKind::File => {
-                (LucideIcon::FileText, entry.name.clone(), rgb(theme.text))
-            }
-            terminal_cwd::TerminalCwdVisibleEntryKind::TypedPath => (
-                LucideIcon::CornerDownLeft,
-                self.i18n.t("terminal.cwd.go_to_path"),
-                rgb(theme.accent),
-            ),
-        };
-        let path = entry.path.clone();
-        let entry_kind = entry.kind;
-        let verified_directory = matches!(
-            entry.kind,
-            terminal_cwd::TerminalCwdVisibleEntryKind::Parent
-                | terminal_cwd::TerminalCwdVisibleEntryKind::Directory
-        );
-        let browse_path = path.clone();
-        let browse_tooltip_id = format!("terminal-cwd-enter-{browse_path}");
-        let browse_tooltip_label = self.i18n.t("terminal.cwd.enter_directory");
-        let browse_element_id = terminal_cwd_browse_element_id(&browse_path);
-        let can_browse = matches!(
-            entry.kind,
-            terminal_cwd::TerminalCwdVisibleEntryKind::Parent
-                | terminal_cwd::TerminalCwdVisibleEntryKind::Directory
-        );
-        let mut trailing = Vec::new();
-        if can_browse {
-            trailing.push(
-                div()
-                    .size(px(24.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(self.tokens.radii.md))
-                    .text_color(rgb(theme.text_muted))
-                    .id(("terminal-cwd-browse-entry", browse_element_id))
-                    .hover(move |style| style.bg(rgba((theme.bg_hover << 8) | 0xb3)))
-                    .on_mouse_move({
-                        let tooltip_id = browse_tooltip_id.clone();
-                        let tooltip_label = browse_tooltip_label;
-                        cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
-                            this.queue_workspace_tooltip(
-                                tooltip_id.clone(),
-                                tooltip_label.clone(),
-                                f32::from(event.position.x) + 12.0,
-                                f32::from(event.position.y) + 16.0,
-                                cx,
-                            );
-                        })
-                    })
-                    .on_hover(cx.listener({
-                        let tooltip_id = browse_tooltip_id.clone();
-                        move |this, hovered: &bool, _window, cx| {
-                            if !*hovered {
-                                this.clear_workspace_tooltip(&tooltip_id, cx);
-                            }
-                        }
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, _window, cx| {
-                            this.terminal.update(cx, |terminal, cx| {
-                                terminal.enter_cwd_directory(browse_path.clone(), cx);
-                            });
-                            this.clear_workspace_tooltip(&browse_tooltip_id, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(Self::render_lucide_icon(
-                        LucideIcon::ChevronRight,
-                        13.0,
-                        rgb(theme.text_muted),
-                    ))
-                    .into_any_element(),
-            );
-        }
-
-        entity_list_row(
+        directory::directory_entry(
             &self.tokens,
-            EntityListRowOptions::new().active(active).compact(),
-            Some(Self::render_lucide_icon(icon, 13.0, accent)),
-            div()
-                .truncate()
-                .text_color(if active { rgb(theme.accent) } else { accent })
-                .child(label)
-                .into_any_element(),
-            Some(
-                div()
-                    .truncate()
-                    .text_size(px(10.0))
-                    .font_family(settings_mono_font_family(self.settings_store.settings()))
-                    .text_color(rgb(theme.text_muted))
-                    .child(entry.path)
-                    .into_any_element(),
-            ),
-            Vec::new(),
-            trailing,
+            &self.i18n,
+            settings_mono_font_family(self.settings_store.settings()),
+            entry,
+            active,
+            Self::directory_action,
+            cx,
         )
-        .cursor_pointer()
-        .on_mouse_move(cx.listener({
-            let path = path.clone();
-            move |this, _event: &gpui::MouseMoveEvent, _window, cx| {
-                if this
+    }
+
+    fn directory_action(
+        &mut self,
+        action: DirectoryAction<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            DirectoryAction::Highlight(path) => {
+                if self
                     .terminal
-                    .update(cx, |terminal, _cx| terminal.set_cwd_path_highlight(&path))
+                    .update(cx, |terminal, _| terminal.set_cwd_path_highlight(path))
                 {
                     cx.notify();
                 }
             }
-        }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                this.terminal.update(cx, |terminal, _cx| {
-                    terminal.set_cwd_path_highlight(&path);
-                });
-                if event.click_count >= 2 {
-                    match entry_kind {
-                        terminal_cwd::TerminalCwdVisibleEntryKind::File => {
-                            this.insert_terminal_cwd_file_path(path.clone(), cx);
-                        }
-                        _ => this.select_terminal_cwd_path(
-                            path.clone(),
-                            verified_directory,
-                            window,
-                            cx,
-                        ),
-                    }
-                } else {
-                    cx.notify();
-                }
-                cx.stop_propagation();
-            }),
-        )
-        .into_any_element()
+            DirectoryAction::Browse(path) => {
+                self.terminal
+                    .update(cx, |terminal, cx| terminal.enter_cwd_directory(path, cx));
+            }
+            DirectoryAction::Insert(path) => self.insert_terminal_cwd_file_path(path, cx),
+            DirectoryAction::Switch(path, explicit) => {
+                self.select_terminal_cwd_path(path, explicit, window, cx)
+            }
+            DirectoryAction::Hint(id, Some((label, p))) => {
+                self.queue_workspace_tooltip(id.to_owned(), label, p.x.into(), p.y.into(), cx)
+            }
+            DirectoryAction::Hint(id, None) => self.clear_workspace_tooltip(id, cx),
+        }
     }
 
     pub(super) fn render_terminal_cwd_message(
@@ -731,29 +479,12 @@ impl WorkspaceApp {
         icon: LucideIcon,
         message: String,
     ) -> AnyElement {
-        div()
-            .min_h(px(72.0))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
-            .bg(rgba((self.tokens.ui.bg_panel << 8) | 0x4d))
-            .p(px(10.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0))
-            .text_color(rgb(self.tokens.ui.text_muted))
-            .child(if matches!(icon, LucideIcon::LoaderCircle) {
-                self.render_loading_icon(
-                    "terminal-cwd-loading",
-                    14.0,
-                    rgb(self.tokens.ui.text_muted),
-                )
-            } else {
-                Self::render_lucide_icon(icon, 14.0, rgb(self.tokens.ui.text_muted))
-            })
-            .child(message)
-            .into_any_element()
+        let icon = if matches!(icon, LucideIcon::LoaderCircle) {
+            self.render_loading_icon("terminal-cwd-loading", 14., rgb(self.tokens.ui.text_muted))
+        } else {
+            Self::render_lucide_icon(icon, 14., rgb(self.tokens.ui.text_muted))
+        };
+        directory::directory_message(&self.tokens, icon, message)
     }
 
     pub(super) fn render_terminal_git_chip(

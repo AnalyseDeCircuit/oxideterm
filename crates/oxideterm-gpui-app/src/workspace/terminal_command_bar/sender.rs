@@ -6,55 +6,20 @@
 
 use super::*;
 use crate::workspace::terminal_command_sender::{
-    CompactSuggestionMode, TERMINAL_SENDER_MIN_HEIGHT, TERMINAL_SENDER_RESIZE_HOTZONE_HEIGHT,
-    TerminalCommandSenderDocumentSnapshot, TerminalCommandSenderId, TerminalCommandSenderStatus,
-    TerminalCommandSenderTarget, TerminalCommandSenderTargetScope,
+    CompactSuggestionMode, TerminalCommandSenderDocumentSnapshot, TerminalCommandSenderId,
+    TerminalCommandSenderStatus, TerminalCommandSenderTarget, TerminalCommandSenderTargetScope,
 };
 use oxideterm_editor_core::utf16::{byte_index_for_utf16, replace_utf16};
 use oxideterm_terminal::TerminalSenderInputMode;
 use zeroize::Zeroizing;
 
-const TERMINAL_SENDER_COMPACT_HORIZONTAL_PADDING: f32 = 12.0;
-const TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT: f32 = 24.0;
-const TERMINAL_SENDER_COMPACT_BACKGROUND_ALPHA: u32 = 0xf2;
-const TERMINAL_SENDER_COMPACT_BORDER_ALPHA: u32 = 0x73;
-const QUICK_BAR_COMMAND_MAX_WIDTH: f32 = 220.0;
-const QUICK_BAR_PREVIEW_MAX_CHARS: usize = 600;
-const QUICK_BAR_PREVIEW_MAX_LINES: usize = 8;
-const QUICK_BAR_PREVIEW_MAX_WIDTH: f32 = 480.0;
-
-struct QuickCommandPreview {
-    tokens: ThemeTokens,
-    text: Zeroizing<String>,
-}
-
-impl Render for QuickCommandPreview {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        // Keep command text out of tooltip animation identities and diagnostic state.
-        oxideterm_gpui_ui::tooltip::tooltip_surface(&self.tokens, self.text.to_string(), None)
-            .max_w(px(
-                QUICK_BAR_PREVIEW_MAX_WIDTH.min(f32::from(window.viewport_size().width))
-            ))
-    }
-}
-
-fn quick_command_preview(name: &str, command: &str) -> Zeroizing<String> {
-    let mut preview = Zeroizing::new(format!("{name}\n"));
-    let mut lines = 1;
-    for (index, ch) in command.chars().enumerate() {
-        if index == QUICK_BAR_PREVIEW_MAX_CHARS
-            || (ch == '\n' && lines == QUICK_BAR_PREVIEW_MAX_LINES)
-        {
-            preview.push('…');
-            break;
-        }
-        preview.push(ch);
-        if ch == '\n' {
-            lines += 1;
-        }
-    }
-    preview
-}
+use oxideterm_gpui_command_sender::dock::{
+    self, SenderLayout, TERMINAL_SENDER_COMPACT_BACKGROUND_ALPHA,
+    TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT,
+};
+use oxideterm_gpui_quick_commands::favorites::Favorites;
+#[cfg(test)]
+use oxideterm_gpui_quick_commands::favorites::quick_command_preview;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn render_terminal_command_sender_panel(
@@ -62,29 +27,11 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let sender = self.terminal_command_sender.read(cx);
-        let target_height = sender.panel_height();
-        let mut tokens = self.tokens;
-        if sender.is_resizing() {
-            tokens.motion.spatial_enabled = false;
-        }
-        let allow_overflow = target_height
-            >= if sender.is_expanded() {
-                TERMINAL_SENDER_MIN_HEIGHT
-            } else {
-                TERMINAL_SENDER_COMPACT_HEIGHT
-            };
-        let reveal = oxideterm_gpui_ui::motion::auto_height(
-            &tokens,
-            "terminal-command-sender-height",
-            Some(self.render_terminal_command_sender_content(window, cx)),
+        let layout = SenderLayout::read(self.terminal_command_sender.read(cx));
+        layout.reveal(
+            self.tokens,
+            self.render_terminal_command_sender_content(window, cx),
         )
-        .target_height(target_height);
-        if allow_overflow {
-            reveal.overflow_when_settled().into_any_element()
-        } else {
-            reveal.into_any_element()
-        }
     }
 
     fn render_terminal_command_sender_content(
@@ -92,8 +39,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let sender_expanded = self.terminal_command_sender.read(cx).is_expanded();
+        let layout = SenderLayout::read(self.terminal_command_sender.read(cx));
         let Some(active) = self
             .terminal_command_sender
             .read(cx)
@@ -101,94 +47,21 @@ impl WorkspaceApp {
         else {
             return div().into_any_element();
         };
-        if !sender_expanded {
+        if !layout.expanded {
             return self.render_compact_terminal_command_sender(&active, window, cx);
         }
-        let panel_height = self.terminal_command_sender.read(cx).panel_height();
         let targets = self.terminal_command_sender_target_entries(cx);
-        let sender_is_resizing = self.terminal_command_sender.read(cx).is_resizing();
-        let has_background = self.window_background_preferences().is_some();
-
-        let panel = div()
-            .relative()
-            .when(panel_height < TERMINAL_SENDER_MIN_HEIGHT, |panel| {
-                panel.overflow_hidden()
-            })
-            .flex_none()
-            .h(px(panel_height))
-            .min_h(px(0.0))
-            .flex()
-            .flex_col()
-            .border_t_1()
-            .border_color(self.workspace_chrome_divider())
-            .bg(if has_background {
-                rgba(
-                    (theme.bg << 8)
-                        | oxideterm_gpui_ui::surface::theme_glass_card_background_alpha(
-                            &self.tokens,
-                        ),
-                )
-            } else {
-                rgb(theme.bg)
-            })
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.update_terminal_command_sender_resize(event, window, cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _event, _window, cx| {
-                    this.finish_terminal_command_sender_resize(cx);
-                }),
-            )
-            .child(
-                div()
-                    .id("terminal-command-sender-resize")
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(TERMINAL_SENDER_RESIZE_HOTZONE_HEIGHT))
-                    .flex()
-                    .items_start()
-                    .justify_center()
-                    .pt(px(2.0))
-                    .cursor(CursorStyle::ResizeRow)
-                    .occlude()
-                    .child(
-                        div()
-                            .w(px(28.0))
-                            .h(px(2.0))
-                            .rounded_full()
-                            .bg(rgba((theme.text_muted << 8) | 0x38)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                            if event.click_count >= 2 {
-                                this.terminal_command_sender.update(cx, |sender, cx| {
-                                    sender.reset_height(cx);
-                                });
-                            } else {
-                                this.terminal_command_sender.update(cx, |sender, cx| {
-                                    sender.start_resize(event.position.y, cx);
-                                });
-                            }
-                            window.prevent_default();
-                            cx.stop_propagation();
-                        }),
-                    ),
-            )
-            .when(sender_is_resizing, |panel| {
-                // Keep pointer capture inside the sender surface while its divider moves.
-                panel.cursor(CursorStyle::ResizeRow)
-            })
-            .child(self.expanded_sender(targets, cx))
-            .into_any_element();
-        if has_background {
-            oxideterm_gpui_ui::surface::tab_surface(&self.tokens, panel)
-        } else {
-            panel
-        }
+        layout.expanded_panel(
+            &self.tokens,
+            self.workspace_chrome_divider(),
+            self.window_background_preferences().is_some(),
+            self.terminal_command_sender.clone(),
+            self.expanded_sender(targets, cx),
+            cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.update_terminal_command_sender_resize(event, window, cx)
+            }),
+            cx.listener(|this, _, _, cx| this.finish_terminal_command_sender_resize(cx)),
+        )
     }
 
     fn render_compact_terminal_command_sender(
@@ -285,105 +158,32 @@ impl WorkspaceApp {
             },
         );
 
-        div()
-            .relative()
-            .flex_none()
-            .h(px(TERMINAL_SENDER_COMPACT_HEIGHT))
-            .px(px(TERMINAL_SENDER_COMPACT_HORIZONTAL_PADDING))
-            .py(px(4.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .border_t_1()
-            .border_color(rgba(
-                (theme.border << 8) | TERMINAL_SENDER_COMPACT_BORDER_ALPHA,
-            ))
-            .bg(background)
-            .when(show_suggestions, |row| {
-                row.child(self.render_terminal_command_sender_suggestions(
-                    &suggestions,
-                    suggestion_highlighted,
-                    show_history,
-                    cx,
-                ))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .overflow_hidden()
-                    .cursor_text()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            this.focus_compact_terminal_command_sender(window, cx);
-                            this.ime_marked_text = None;
-                            this.begin_ime_selection_from_mouse_down(target, event, window, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::ChevronRight,
-                                16.0,
-                                rgb(theme.text_muted),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .h(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
-                            .overflow_hidden()
-                            .child(compact_input),
-                    ),
+        let menu = show_suggestions.then(|| {
+            self.render_terminal_command_sender_suggestions(
+                &suggestions,
+                suggestion_highlighted,
+                show_history,
+                cx,
             )
-            .when(quick_commands_enabled, |row| {
-                row.child(
-                    div()
-                        .id("terminal-command-quick-commands-compact")
-                        .flex_none()
-                        .size(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(self.tokens.radii.md))
-                        .cursor_pointer()
-                        .bg(if quick_commands_open {
-                            rgba((theme.accent << 8) | 0x1a)
-                        } else {
-                            rgba(0x00000000)
-                        })
-                        .hover(move |style| style.bg(rgb(theme.bg_hover)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _event, window, cx| {
-                                this.toggle_terminal_quick_commands_panel(window, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child(Self::render_lucide_icon(
-                            LucideIcon::Zap,
-                            14.0,
-                            if quick_commands_open {
-                                rgb(theme.accent)
-                            } else {
-                                rgb(theme.text_muted)
-                            },
-                        )),
-                )
-            })
-            .into_any_element()
+        });
+        dock::compact_sender(
+            &self.tokens,
+            background,
+            quick_commands_enabled.then_some(quick_commands_open),
+            menu,
+            compact_input,
+            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                this.focus_compact_terminal_command_sender(window, cx);
+                this.ime_marked_text = None;
+                this.begin_ime_selection_from_mouse_down(target, event, window, cx);
+                cx.stop_propagation();
+            }),
+            cx.listener(|this, _event, window, cx| {
+                this.toggle_terminal_quick_commands_panel(window, cx);
+                cx.stop_propagation();
+            }),
+            None,
+        )
     }
 
     fn terminal_command_sender_compact_ghost_text(
@@ -991,197 +791,32 @@ impl WorkspaceApp {
         let target = self
             .active_pane_id(cx)
             .and_then(|pane_id| self.quick_command_context_for_pane(pane_id, cx));
-        let (categories, commands) = self.terminal.read(cx).quick_commands.quick_bar_snapshot(
+        self.favorites(cx).render(
             target.as_ref(),
-            self.settings_store
+            Self::open_quick_bar_category_picker,
+            |this, command, window, cx| this.run_quick_command_model(command, window, cx),
+            cx,
+        )
+    }
+    fn favorites<'a>(&'a self, cx: &'a App) -> Favorites<'a> {
+        Favorites {
+            tokens: self.tokens,
+            i18n: &self.i18n,
+            commands: &self.terminal.read(cx).quick_commands,
+            category: self
+                .settings_store
                 .settings()
                 .terminal
                 .command_bar
                 .quick_bar_category
                 .as_deref(),
-        );
-        let selected = self
-            .settings_store
-            .settings()
-            .terminal
-            .command_bar
-            .quick_bar_category
-            .as_deref()
-            .and_then(|id| categories.iter().find(|category| category.id == id));
-        let label = selected
-            .map(|category| category.name.clone())
-            .unwrap_or_else(|| self.i18n.t("terminal.quick_commands.all_groups"));
-        let workspace = cx.entity().downgrade();
-        let selector_width = oxideterm_gpui_ui::select::estimate_select_trigger_width(
-            &self.tokens,
-            160.0,
-            260.0,
-            [label.as_str()],
-        );
-        let selector =
-            oxideterm_gpui_ui::select::select_trigger(&self.tokens, label.clone(), false, false)
-                .id("quick-bar-category")
-                .w(px(selector_width))
-                .h(px(28.0))
-                .flex_none()
-                .role(gpui::Role::Button)
-                .aria_label(label)
-                .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
-                    let _ = workspace.update(cx, |this, cx| {
-                        this.open_quick_bar_category_picker(window, cx)
-                    });
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        this.open_quick_bar_category_picker(window, cx);
-                        cx.stop_propagation();
-                    }),
-                );
-        let filtered = selected.is_some();
-
-        let mut content_row = div()
-            .h_full()
-            .px(px(8.0))
-            .flex()
-            .items_center()
-            .gap(px(5.0))
-            .when(commands.is_empty(), |row| {
-                row.child(
-                    div()
-                        .text_size(px(self.tokens.metrics.ui_text_sm))
-                        .text_color(rgb(self.tokens.ui.text_muted))
-                        .child(self.i18n.t("terminal.quick_commands.group_empty")),
-                )
-            });
-        for category in categories {
-            let category_icon = terminal_quick_bar_icon(category.icon);
-            let icon_color = category
-                .icon_color
-                .as_deref()
-                .and_then(oxideterm_quick_commands::parse_icon_color)
-                .unwrap_or(self.tokens.ui.text_muted);
-            let category_commands = commands
-                .iter()
-                .filter(|command| command.category == category.id)
-                .cloned()
-                .collect::<Vec<_>>();
-            if category_commands.is_empty() {
-                continue;
-            }
-            content_row = content_row.when(!filtered, |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .gap(px(3.0))
-                        .text_size(px(10.0))
-                        .text_color(rgb(self.tokens.ui.text_muted))
-                        .child(Self::render_lucide_icon(
-                            category_icon,
-                            11.0,
-                            rgb(icon_color),
-                        ))
-                        .child(category.name),
-                )
-            });
-            for command in category_commands {
-                let command_for_run = command.clone();
-                let tooltip_name = command.name.clone();
-                // The render callback owns this preview source only while the chip exists.
-                let tooltip_command = Zeroizing::new(command.command);
-                let tokens = self.tokens;
-                content_row = content_row.child(
-                    action_chip(
-                        &self.tokens,
-                        command.name,
-                        Some(Self::render_lucide_icon(
-                            category_icon,
-                            11.0,
-                            rgb(icon_color),
-                        )),
-                        ActionChipOptions::new()
-                            .idle_text_tone(ActionChipTextTone::Muted)
-                            .max_width(QUICK_BAR_COMMAND_MAX_WIDTH),
-                    )
-                    .id(format!("quick-bar-command-{}", command.id))
-                    .tooltip(move |_, cx| {
-                        cx.new(|_| QuickCommandPreview {
-                            tokens,
-                            text: quick_command_preview(&tooltip_name, &tooltip_command),
-                        })
-                        .into()
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, window, cx| {
-                            this.run_quick_command_model(&command_for_run, window, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-                );
-            }
         }
-        // Scrollable transfers the viewport style to its outer wrapper, so the
-        // content row must remain a child to preserve horizontal flex layout.
-        div()
-            .flex_none()
-            .h(px(34.0))
-            .min_w_0()
-            .flex()
-            .items_center()
-            .pl(px(self.tokens.spacing.two))
-            .border_t_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(rgb(self.tokens.ui.bg))
-            .child(selector)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_x_scrollbar()
-                    .child(content_row),
-            )
-            .into_any_element()
     }
-
     pub(in crate::workspace) fn quick_bar_category_choices(
         &self,
         cx: &App,
     ) -> Vec<(Option<String>, String, LucideIcon)> {
-        let mut choices = vec![(
-            None,
-            self.i18n.t("terminal.quick_commands.all_groups"),
-            LucideIcon::Layers,
-        )];
-        choices.extend(
-            self.terminal
-                .read(cx)
-                .quick_commands
-                .store
-                .categories
-                .iter()
-                .map(|category| {
-                    (
-                        Some(category.id.clone()),
-                        category.name.clone(),
-                        terminal_quick_bar_icon(category.icon),
-                    )
-                }),
-        );
-        choices
-    }
-}
-
-fn terminal_quick_bar_icon(icon: crate::workspace::quick_commands::QuickCommandIcon) -> LucideIcon {
-    match icon {
-        crate::workspace::quick_commands::QuickCommandIcon::Terminal => LucideIcon::Terminal,
-        crate::workspace::quick_commands::QuickCommandIcon::Server => LucideIcon::Server,
-        crate::workspace::quick_commands::QuickCommandIcon::Folder => LucideIcon::Folder,
-        crate::workspace::quick_commands::QuickCommandIcon::Docker => LucideIcon::Server,
-        crate::workspace::quick_commands::QuickCommandIcon::Zap => LucideIcon::Zap,
+        self.favorites(cx).choices()
     }
 }
 

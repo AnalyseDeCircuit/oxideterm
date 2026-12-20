@@ -25,15 +25,7 @@ use super::*;
 const TERMINAL_CWD_REMOTE_LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const TERMINAL_CWD_REPORT_TIMEOUT: Duration = Duration::from_millis(1_200);
 use oxideterm_gpui_command_sender::cwd::MAX_ENTRIES as TERMINAL_CWD_MAX_ENTRIES;
-const TERMINAL_CWD_LIST_ESTIMATED_HEIGHT: f32 = 42.0;
-const TERMINAL_CWD_LIST_OVERSCAN: usize = 8;
-
-pub(in crate::workspace) fn terminal_cwd_list_spec() -> TauriVirtualListSpec {
-    TauriVirtualListSpec::new(
-        px(TERMINAL_CWD_LIST_ESTIMATED_HEIGHT),
-        TERMINAL_CWD_LIST_OVERSCAN,
-    )
-}
+pub(in crate::workspace) use oxideterm_gpui_command_sender::directory::list_spec as terminal_cwd_list_spec;
 
 #[derive(Clone, Debug)]
 pub(in crate::workspace) enum TerminalCwdDelivery {

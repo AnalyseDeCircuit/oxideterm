@@ -1673,11 +1673,7 @@ impl WorkspaceApp {
         let Some(bar) = self.select_anchors.get(&SelectAnchorId::TerminalCommandBar) else {
             return TERMINAL_CWD_MENU_MARGIN;
         };
-        let bar_width = f32::from(bar.bounds.size.width);
-        let desired = f32::from(chip.bounds.left() - bar.bounds.left());
-        let max_left = (bar_width - TERMINAL_CWD_MENU_WIDTH - TERMINAL_CWD_MENU_MARGIN)
-            .max(TERMINAL_CWD_MENU_MARGIN);
-        desired.clamp(TERMINAL_CWD_MENU_MARGIN, max_left)
+        oxideterm_gpui_command_sender::directory::picker_left(chip.bounds, bar.bounds)
     }
 
     pub(super) fn terminal_project_panel_left(&self) -> f32 {

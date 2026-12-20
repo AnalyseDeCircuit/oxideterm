@@ -1,7 +1,10 @@
 //! Editable command drafts, paced sends and per-pane ownership for the terminal command bar.
 pub mod cwd;
+pub mod directory;
+pub mod dock;
 mod panel;
 mod state;
+pub mod toolbar;
 pub use oxideterm_terminal_encoding::command_sender::{
     TerminalSenderFrame, TerminalSenderInputMode, TerminalSenderPacing,
 };

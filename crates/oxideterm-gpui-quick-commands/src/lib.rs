@@ -2,6 +2,7 @@
 
 mod bridge;
 mod buttons;
+pub mod favorites;
 mod panel;
 mod state;
 mod store;

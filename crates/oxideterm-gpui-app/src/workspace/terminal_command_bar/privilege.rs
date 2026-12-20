@@ -930,96 +930,33 @@ impl WorkspaceApp {
             .read(cx)
             .available_height
             .clone();
-        let panel_own_height = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
-        let sender_own_height = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
-        let panel_own_height_writer = panel_own_height.clone();
-        let sender_own_height_writer = sender_own_height.clone();
-        // Composite the bottom dock stack behind one backdrop_blur pass instead of
-        // emitting separate full-pass-breaking blurs for the command bar and sender.
-        let bottom_dock = div()
-            .w_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .when_some(
-                oxideterm_gpui_ui::in_app_frosted_glass_blur(14.0),
-                |dock, radius| dock.backdrop_blur(radius),
-            )
-            .when(
-                self.settings_store
-                    .settings()
-                    .terminal
-                    .command_bar
-                    .quick_bar_enabled,
-                |surface| {
-                    surface.child(oxideterm_gpui_ui::motion::slide_fade_in_y(
-                        &self.tokens,
-                        "terminal-quick-bar-enter",
-                        div()
-                            .flex_none()
-                            .child(self.render_terminal_quick_bar(window, cx)),
-                        6.0,
-                        oxideterm_gpui_ui::motion::MotionDuration::Micro,
-                    ))
-                },
-            )
-            .child(oxideterm_gpui_ui::motion::slide_fade_in_y(
-                &self.tokens,
-                "terminal-command-bar-enter",
-                div()
-                    .flex_none()
-                    .child(self.render_terminal_command_bar(window, cx)),
-                8.0,
-                oxideterm_gpui_ui::motion::MotionDuration::Micro,
-            ))
-            .child(self.render_terminal_quick_commands_panel(cx))
-            // The toolbar is the sender header. Hidden, compact, and expanded
-            // layouts all retain the same document and running jobs below it.
-            .child(self.render_terminal_command_sender_panel(window, cx))
-            .on_children_prepainted(move |bounds, _, _| {
-                if bounds.len() >= 2 {
-                    panel_own_height_writer.set(f32::from(bounds[bounds.len() - 2].size.height));
-                    sender_own_height_writer.set(f32::from(bounds[bounds.len() - 1].size.height));
-                }
-            });
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .child(terminal)
-                    .when(recording_active, |surface| {
-                        surface.child(self.render_terminal_recording_controls(recording_status, cx))
-                    })
-                    .when(plugin_overlay, |surface| {
-                        surface.child(self.render_plugin_overlay_panel(cx))
-                    }),
-            )
-            .child(bottom_dock)
-            // Measure the parent budget even when fixed-height children overflow it.
-            .child(div().absolute().inset_0())
-            .on_children_prepainted(move |bounds, window, _| {
-                if bounds.len() >= 3 {
-                    let surface_height = f32::from(bounds.last().unwrap().size.height);
-                    let fixed_height = f32::from(bounds[1].size.height);
-                    for (budget, own_height) in [
-                        (&panel_available_height, panel_own_height.get()),
-                        (&sender_available_height, sender_own_height.get()),
-                    ] {
-                        let available = (surface_height - fixed_height + own_height).max(0.0);
-                        if (budget.get() - available).abs() > 0.5 {
-                            budget.set(available);
-                            window.refresh();
-                        }
-                    }
-                }
-            })
-            .into_any_element()
+        let measurements = oxideterm_gpui_command_sender::dock::DockMeasurements::new(
+            panel_available_height,
+            sender_available_height,
+        );
+        let quick_bar = self
+            .settings_store
+            .settings()
+            .terminal
+            .command_bar
+            .quick_bar_enabled
+            .then(|| self.render_terminal_quick_bar(window, cx));
+        let bottom_dock = measurements.stack(
+            &self.tokens,
+            quick_bar,
+            self.render_terminal_command_bar(window, cx),
+            self.render_terminal_quick_commands_panel(cx),
+            self.render_terminal_command_sender_panel(window, cx),
+        );
+        measurements.wrap(terminal, bottom_dock, |surface| {
+            surface
+                .when(recording_active, |surface| {
+                    surface.child(self.render_terminal_recording_controls(recording_status, cx))
+                })
+                .when(plugin_overlay, |surface| {
+                    surface.child(self.render_plugin_overlay_panel(cx))
+                })
+        })
     }
 
     pub(in crate::workspace) fn render_detached_terminal_surface(
