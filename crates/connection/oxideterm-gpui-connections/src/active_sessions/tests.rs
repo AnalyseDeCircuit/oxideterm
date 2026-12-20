@@ -7,7 +7,7 @@ use super::selection::{
 };
 use super::*;
 use crate::standalone as standalone_connections;
-use oxideterm_workspace::{ActiveSessionNode, ActiveSessionReadiness};
+use oxideterm_workspace::{ActiveSessionNode, ActiveSessionReadiness, TerminalSessionId};
 mod terminal_open_tests {
     use super::*;
 
