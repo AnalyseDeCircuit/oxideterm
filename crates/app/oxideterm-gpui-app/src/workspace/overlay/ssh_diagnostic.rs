@@ -133,13 +133,8 @@ pub(super) fn render(
         &workspace.tokens, &workspace.i18n, move |action, window, cx| {
             let _ = owner.update(cx, |workspace, cx| {
                 let repair = workspace.overlay.update(cx, |overlay, cx| {
-                    let card = overlay.connection_trace_cards.get_mut(&attempt)?;
+                    let card = overlay.progress.current_failure(&attempt, &expected)?;
                     let latest = &card.latest;
-                    if latest.status != ConnectionTraceStatus::Failed
-                        || !latest.diagnostic.as_ref().is_some_and(|d| Arc::ptr_eq(d,&expected))
-                        || card.presence.phase() != oxideterm_gpui_ui::motion::ExitPhase::Visible {
-                        return None;
-                    }
                     match action {
                         CardAction::Toggle => card.details_open = !card.details_open,
                         CardAction::Copy => {

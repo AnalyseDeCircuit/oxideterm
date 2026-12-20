@@ -33,6 +33,8 @@ pub mod preflight;
 #[cfg(not(target_family = "wasm"))]
 pub mod profiles;
 #[cfg(not(target_family = "wasm"))]
+pub mod progress;
+#[cfg(not(target_family = "wasm"))]
 pub mod prompts;
 #[cfg(not(target_family = "wasm"))]
 pub mod proxy_launch;
