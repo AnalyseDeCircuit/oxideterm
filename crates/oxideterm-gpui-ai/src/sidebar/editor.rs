@@ -13,6 +13,9 @@ use oxideterm_theme::ThemeTokens;
 
 use crate::state::AiWorkspaceEntity;
 
+pub const AI_EDITOR_TEXT_SIZE: f32 = 13.0;
+pub const AI_EDITOR_LINE_HEIGHT: f32 = 20.0;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AiEditorKind {
     Composer,
@@ -74,8 +77,29 @@ impl Render for AiEditorView {
         let Some(frame) = (self.frame)(self.kind, cx) else {
             return div().into_any_element();
         };
-        let ai = self.state.read(cx);
-        let editing = self.kind == AiEditorKind::MessageEdit;
+        let anchor = self.anchor.clone();
+        Self::render_field(
+            self.kind,
+            &self.state,
+            frame,
+            |this, event, window, cx| (this.request)(this.kind, event, window, cx),
+            move |bounds, window, cx| anchor(bounds, window, cx),
+            cx,
+        )
+    }
+}
+
+impl AiEditorView {
+    pub fn render_field<H: 'static>(
+        kind: AiEditorKind,
+        state: &Entity<AiWorkspaceEntity>,
+        frame: AiEditorFrame,
+        input_event: fn(&mut H, AiEditorInput, &mut Window, &mut Context<H>),
+        place_anchor: impl FnOnce(TextInputAnchor, &mut Window, &mut App) + 'static,
+        cx: &mut Context<H>,
+    ) -> gpui::AnyElement {
+        let ai = state.read(cx);
+        let editing = kind == AiEditorKind::MessageEdit;
         let enabled = editing || ai.history_ready();
         let placeholder = if editing {
             String::new()
@@ -112,19 +136,8 @@ impl Render for AiEditorView {
             .filter(|range| range.start == range.end)
             .map(|range| range.start);
         let wrap_width = frame.width;
-        let visual_lines = if editing {
-            ai_input_measured_visual_lines(
-                &input_text,
-                (wrap_width - frame.tokens.metrics.form_caret_width).max(1.0),
-                gpui::font(frame.font),
-                &gpui::WindowTextSystem::new(cx.text_system().clone()),
-            )
-        } else {
-            ai_input_visual_lines(
-                &input_text,
-                ai_input_soft_wrap_columns(wrap_width + AI_INPUT_SOFT_WRAP_CHROME_PX),
-            )
-        };
+        let visual_lines =
+            kind.visual_lines(&input_text, wrap_width, &frame.tokens, || frame.font, cx);
 
         let caret_line =
             caret_offset.map(|offset| ai_input_line_index_for_offset(&visual_lines, offset));
@@ -148,12 +161,12 @@ impl Render for AiEditorView {
         let mut input = div()
             .id(("ai-text-editor", frame.anchor.0))
             .w_full()
-            .min_h(px(20.0))
+            .min_h(px(AI_EDITOR_LINE_HEIGHT))
             .flex()
             .flex_col()
             .overflow_hidden()
-            .text_size(px(13.0))
-            .line_height(px(20.0))
+            .text_size(px(AI_EDITOR_TEXT_SIZE))
+            .line_height(px(AI_EDITOR_LINE_HEIGHT))
             .text_color(if showing_placeholder {
                 rgba((frame.tokens.ui.text_muted << 8) | 0x4d)
             } else {
@@ -196,7 +209,7 @@ impl Render for AiEditorView {
                 div()
                     .w_full()
                     .min_w_0()
-                    .h(px(20.0))
+                    .h(px(AI_EDITOR_LINE_HEIGHT))
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -221,11 +234,12 @@ impl Render for AiEditorView {
                     ),
             );
         }
+        let state = state.clone();
         let input = input
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                    this.state.update(cx, |ai, _cx| {
+                    state.update(cx, |ai, _cx| {
                         if editing {
                             ai.focus_message_edit();
                         } else {
@@ -233,25 +247,16 @@ impl Render for AiEditorView {
                         }
                         ai.set_model_selector_search_focused(false);
                     });
-                    (this.request)(
-                        this.kind,
-                        AiEditorInput::PointerDown(event.clone()),
-                        window,
-                        cx,
-                    );
+                    input_event(this, AiEditorInput::PointerDown(event.clone()), window, cx);
                     cx.stop_propagation();
                 }),
             )
             .on_mouse_move(
-                cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
-                    (this.request)(this.kind, AiEditorInput::Drag(event.clone()), window, cx);
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, window, cx| {
+                    input_event(this, AiEditorInput::Drag(event.clone()), window, cx);
                 }),
             );
-        let place_anchor = self.anchor.clone();
-        text_input_anchor_probe(frame.anchor, input, move |anchor, window, cx| {
-            place_anchor(anchor, window, cx)
-        })
-        .into_any_element()
+        text_input_anchor_probe(frame.anchor, input, place_anchor).into_any_element()
     }
 }
 
@@ -309,6 +314,76 @@ impl AiInputVisualLine<'_> {
     }
 }
 
+impl AiEditorKind {
+    pub fn text_width(self, sidebar: f32, measured: Option<f32>) -> f32 {
+        let fallback = sidebar - AI_INPUT_SOFT_WRAP_CHROME_PX;
+        match self {
+            Self::Composer => fallback,
+            Self::MessageEdit => measured.unwrap_or(fallback),
+        }
+        .max(1.0)
+    }
+
+    pub fn visual_lines<'a>(
+        self,
+        input: &'a str,
+        width: f32,
+        tokens: &ThemeTokens,
+        font: impl FnOnce() -> SharedString,
+        cx: &App,
+    ) -> Vec<AiInputVisualLine<'a>> {
+        match self {
+            Self::MessageEdit => ai_input_measured_visual_lines(
+                input,
+                (width - tokens.metrics.form_caret_width).max(1.0),
+                gpui::font(font()),
+                &gpui::WindowTextSystem::new(cx.text_system().clone()),
+            ),
+            Self::Composer => ai_input_visual_lines(
+                input,
+                ai_input_soft_wrap_columns(width + AI_INPUT_SOFT_WRAP_CHROME_PX),
+            ),
+        }
+    }
+}
+
+impl AiInputVisualLine<'_> {
+    pub fn offset_at_x(&self, x: gpui::Pixels, font: gpui::Font, window: &Window) -> usize {
+        let shaped = shape_editor_line(self.text, &font, window.text_system());
+        let byte = shaped.closest_index_for_x(x.clamp(px(0.0), shaped.width));
+        self.utf16_start
+            + oxideterm_editor_core::utf16::utf16_offset_for_byte_index(self.text, byte)
+    }
+    pub fn x_at_offset(&self, offset: usize, font: gpui::Font, window: &Window) -> gpui::Pixels {
+        let byte = oxideterm_editor_core::utf16::byte_index_for_utf16(
+            self.text,
+            offset.saturating_sub(self.utf16_start),
+        );
+        shape_editor_line(self.text, &font, window.text_system()).x_for_index(byte)
+    }
+}
+
+fn shape_editor_line(
+    text: &str,
+    font: &gpui::Font,
+    text_system: &gpui::WindowTextSystem,
+) -> gpui::ShapedLine {
+    text_system.shape_line(
+        text.to_owned().into(),
+        px(AI_EDITOR_TEXT_SIZE),
+        &[gpui::TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+            letter_spacing: None,
+        }],
+        None,
+    )
+}
+
 pub fn ai_input_measured_visual_lines<'a>(
     input: &'a str,
     width: f32,
@@ -318,20 +393,7 @@ pub fn ai_input_measured_visual_lines<'a>(
     let mut lines = Vec::new();
     let mut utf16_start = 0;
     for text in input.split('\n') {
-        let shaped = text_system.shape_line(
-            text.to_owned().into(),
-            px(13.0),
-            &[gpui::TextRun {
-                len: text.len(),
-                font: font.clone(),
-                color: gpui::black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-                letter_spacing: None,
-            }],
-            None,
-        );
+        let shaped = shape_editor_line(text, &font, text_system);
         let mut byte_start = 0;
         let mut segment_start = utf16_start;
         let mut offset = utf16_start;

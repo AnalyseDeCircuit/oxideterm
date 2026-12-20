@@ -20,6 +20,7 @@ pub struct LineField {
     tokens: ThemeTokens,
     placeholder: String,
     borderless: bool,
+    fill_height: bool,
     secret: bool,
     focus_events: Option<[Subscription; 2]>,
 }
@@ -43,10 +44,16 @@ impl LineField {
             tokens,
             placeholder,
             borderless,
+            fill_height: borderless,
             secret: false,
             focus_events: None,
         }
     }
+    pub fn fill_height(mut self) -> Self {
+        self.fill_height = true;
+        self
+    }
+
     pub fn environment(
         &mut self,
         tokens: ThemeTokens,
@@ -61,6 +68,9 @@ impl LineField {
     }
     pub fn text(&self) -> &str {
         &self.draft.value
+    }
+    pub fn composing(&self) -> bool {
+        self.draft.marked.is_some()
     }
     pub fn masked(mut self) -> Self {
         self.secret = true;
@@ -164,8 +174,9 @@ impl Render for LineField {
             .track_focus(&self.focus)
             .relative()
             .when(self.borderless, |e| {
-                e.border_0().bg(transparent_black()).px_0().h_full()
+                e.border_0().bg(transparent_black()).px_0()
             })
+            .when(self.fill_height, |e| e.h_full())
             .when(focused, |e| {
                 let owner = cx.entity();
                 let focus = self.focus.clone();

@@ -14,16 +14,11 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn ai_editor_text_width(&self, target: WorkspaceImeTarget) -> f32 {
-        let sidebar_width = self.rails.right.width();
-        let text_width = if target == WorkspaceImeTarget::AiMessageEdit {
-            self.text_input_anchors
-                .bounds(target.anchor_id())
-                .map(|bounds| f32::from(bounds.size.width))
-                .unwrap_or(sidebar_width - AI_INPUT_SOFT_WRAP_CHROME_PX)
-        } else {
-            sidebar_width - AI_INPUT_SOFT_WRAP_CHROME_PX
-        };
-        text_width.max(1.0)
+        let measured = (target == WorkspaceImeTarget::AiMessageEdit)
+            .then(|| self.text_input_anchors.bounds(target.anchor_id()))
+            .flatten()
+            .map(|bounds| f32::from(bounds.size.width));
+        ai_editor_kind(target).text_width(self.rails.right.width(), measured)
     }
 
     pub(in crate::workspace) fn ai_editor_visual_lines<'a>(
@@ -33,21 +28,17 @@ impl WorkspaceApp {
         cx: &App,
     ) -> Vec<AiInputVisualLine<'a>> {
         let width = self.ai_editor_text_width(target);
-        if target == WorkspaceImeTarget::AiMessageEdit {
-            ai_input_measured_visual_lines(
-                text,
-                (width - self.tokens.metrics.form_caret_width).max(1.0),
-                gpui::font(oxideterm_gpui_ui::tauri_ui_font_family(
+        ai_editor_kind(target).visual_lines(
+            text,
+            width,
+            &self.tokens,
+            || {
+                oxideterm_gpui_ui::tauri_ui_font_family(
                     &self.settings_store.settings().appearance.ui_font_family,
-                )),
-                &gpui::WindowTextSystem::new(cx.text_system().clone()),
-            )
-        } else {
-            ai_input_visual_lines(
-                text,
-                ai_input_soft_wrap_columns(width + AI_INPUT_SOFT_WRAP_CHROME_PX),
-            )
-        }
+                )
+            },
+            cx,
+        )
     }
 
     pub(in crate::workspace) fn ai_context_token_breakdown(
@@ -109,9 +100,16 @@ impl WorkspaceApp {
     }
 }
 
-use oxideterm_gpui_ai::sidebar::editor::{
-    AI_INPUT_SOFT_WRAP_CHROME_PX, ai_input_measured_visual_lines, ai_input_soft_wrap_columns,
-};
+use oxideterm_gpui_ai::sidebar::editor::AiEditorKind;
+
+fn ai_editor_kind(target: WorkspaceImeTarget) -> AiEditorKind {
+    if target == WorkspaceImeTarget::AiMessageEdit {
+        AiEditorKind::MessageEdit
+    } else {
+        AiEditorKind::Composer
+    }
+}
+
 pub(in crate::workspace) use oxideterm_gpui_ai::sidebar::editor::{
     AiInputVisualLine, ai_input_line_index_for_offset, ai_input_visual_lines,
 };

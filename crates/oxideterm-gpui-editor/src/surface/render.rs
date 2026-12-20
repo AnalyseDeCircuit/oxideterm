@@ -91,6 +91,85 @@ struct RenderRowContext {
     primary_caret_display_index: Option<usize>,
 }
 
+impl TextEditorView {
+    // Inline hosts paint their own wrapped rows. Keep the buffer, undo stack,
+    // clipboard, focus and context menu owned by the same editor as normal.
+    pub fn inline_input(
+        &mut self,
+        content: impl IntoElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let focused = self.focus_handle.is_focused(window);
+        self.sync_caret_blink_focus(focused, cx);
+        let mut root = div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .track_focus(&self.focus_handle)
+            .key_context("TextEditor")
+            .on_key_down(cx.listener(Self::handle_key))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, w, cx| {
+                    w.focus(&this.focus_handle, cx);
+                    this.activate_caret_blink(cx);
+                    this.open_context_menu(event.position, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(content);
+        if let Some(menu) = self.context_menu {
+            root = root.child(self.render_context_menu(menu, window, cx));
+        }
+        root
+    }
+
+    pub fn inline_caret_visible(&self) -> bool {
+        self.caret_visible
+    }
+
+    pub fn blur_inline_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A hidden input may never render another unfocused frame.
+        self.sync_caret_blink_focus(false, cx);
+        self.context_menu = None;
+        gpui::EntityInputHandler::unmark_text(self, window, cx);
+    }
+
+    pub fn select_inline(
+        &mut self,
+        utf16: usize,
+        extend: bool,
+        clicks: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.context_menu = None;
+        self.marked_text = None;
+        self.secondary_cursors.clear();
+        let head = BufferOffset(self.buffer.byte_offset_for_utf16(utf16));
+        let selection = if extend {
+            Selection::new(self.cursor.selection().anchor, head)
+        } else if clicks == 2 {
+            let range = self.buffer.word_selection(head);
+            Selection::new(range.start, range.end)
+        } else if clicks > 2
+            && let Ok(pos) = self.buffer.offset_to_line_col(head)
+        {
+            Selection::new(
+                self.buffer.line_start_offset(pos.line).unwrap_or(head),
+                self.buffer
+                    .line_start_offset(pos.line + 1)
+                    .unwrap_or(BufferOffset(self.buffer.len())),
+            )
+        } else {
+            Selection::caret(head)
+        };
+        self.cursor.set_selection(selection);
+        self.activate_caret_blink(cx);
+        cx.notify();
+    }
+}
+
 impl Render for TextEditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);

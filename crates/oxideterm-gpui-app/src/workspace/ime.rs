@@ -30,6 +30,7 @@ use super::session_manager::{SessionManagerInput, SessionManagerState};
 use super::sftp::SftpInput;
 use super::sidebar::{ai_input_line_index_for_offset, ai_input_visual_lines};
 use super::terminal_git::TerminalGitPanelSection;
+use oxideterm_gpui_ai::sidebar::editor::{AI_EDITOR_LINE_HEIGHT, AI_EDITOR_TEXT_SIZE};
 use oxideterm_gpui_host_tools::{
     HOST_REDIS_VALUE_EDITOR_LINE_HEIGHT, HOST_REDIS_VALUE_EDITOR_VERTICAL_PADDING,
     HostToolsPlainTextImeFrame,
@@ -948,10 +949,13 @@ impl InputHandler for WorkspaceInputHandler {
                 return Some(Bounds {
                     origin: point(
                         bounds.left() + x,
-                        (bounds.top() + scroll + px((index + 1) as f32 * 20.0))
+                        (bounds.top() + scroll + px((index + 1) as f32 * AI_EDITOR_LINE_HEIGHT))
                             .clamp(bounds.top(), bounds.bottom()),
                     ),
-                    size: gpui::size(px(view.tokens.metrics.form_caret_width), px(20.0)),
+                    size: gpui::size(
+                        px(view.tokens.metrics.form_caret_width),
+                        px(AI_EDITOR_LINE_HEIGHT),
+                    ),
                 });
             }
             let viewport = match target {
@@ -2297,7 +2301,9 @@ impl WorkspaceApp {
         line_count: usize,
     ) -> Pixels {
         match target {
-            WorkspaceImeTarget::AiChatInput | WorkspaceImeTarget::AiMessageEdit => px(20.0),
+            WorkspaceImeTarget::AiChatInput | WorkspaceImeTarget::AiMessageEdit => {
+                px(AI_EDITOR_LINE_HEIGHT)
+            }
             WorkspaceImeTarget::Settings(input) if input.accepts_newline() => {
                 // Tauri textareas hit-test by their visual line box. Settings
                 // multiline fields are hand-rendered in GPUI, so keep the IME
@@ -2597,7 +2603,7 @@ impl WorkspaceApp {
             target,
             WorkspaceImeTarget::AiChatInput | WorkspaceImeTarget::AiMessageEdit
         ) {
-            13.0
+            AI_EDITOR_TEXT_SIZE
         } else if target == WorkspaceImeTarget::ActiveSessionSearch {
             self.tokens.metrics.sidebar_title_font_size
         } else {
