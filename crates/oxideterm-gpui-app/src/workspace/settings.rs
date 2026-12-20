@@ -1,10 +1,9 @@
-use gpui::{Div, PathPromptOptions, Rgba};
+use gpui::{Div, Rgba};
 use oxideterm_settings::{Language, PersistedSettings, RemoteShellIntegrationMode};
 use oxideterm_settings_model::{
-    KnowledgeDeleteTarget, SettingsDynamicSectionCounts, SettingsInputDraftApply,
-    SettingsSectionId, ThemeTarget, ai_mcp_configs, ai_provider_views,
-    apply_persisted_settings_input_draft, cloud_sync_form_input_value_ref,
-    plugin_setting_draft_to_value,
+    SettingsDynamicSectionCounts, SettingsInputDraftApply, SettingsSectionId, ThemeTarget,
+    ai_mcp_configs, ai_provider_views, apply_persisted_settings_input_draft,
+    cloud_sync_form_input_value_ref, plugin_setting_draft_to_value,
 };
 
 pub(in crate::workspace) use pages::open_path_external;
@@ -14,9 +13,7 @@ pub(in crate::workspace) use oxideterm_gpui_settings_view::terminal_page::termin
 use super::ime::WorkspaceImeTarget;
 use super::*;
 use oxideterm_ai::{
-    AiProviderView, apply_provider_model_refresh as ai_apply_provider_model_refresh,
-    provider_id as ai_provider_id, provider_key_display_state as ai_provider_key_display_state,
-    provider_view as ai_provider_view,
+    AiProviderView, provider_id as ai_provider_id,
     remove_provider_at_with_scoped_settings as ai_remove_provider_at_with_scoped_settings,
 };
 use oxideterm_connections::LOCAL_SHELL_PRIVILEGE_CONNECTION_ID;
@@ -59,7 +56,6 @@ mod search;
 mod surface;
 mod surface_mount;
 mod terminal_controls;
-mod terminal_preview_font;
 mod terminal_triggers;
 pub(in crate::workspace) use terminal_triggers::TerminalTriggersSettingsState;
 mod update;

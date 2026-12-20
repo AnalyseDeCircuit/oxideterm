@@ -1,7 +1,5 @@
 use super::*;
-use oxideterm_gpui_settings_view::knowledge_page::{
-    KnowledgeSection, KnowledgeSettingsFrame, KnowledgeSettingsRequest,
-};
+use oxideterm_gpui_settings_view::knowledge_page::{KnowledgeSection, KnowledgeSettingsRequest};
 
 impl WorkspaceApp {
     pub(in crate::workspace::settings) fn prepare_knowledge_settings(
@@ -12,46 +10,20 @@ impl WorkspaceApp {
         if section == SettingsSectionId::KnowledgeEmbeddingConfig {
             self.ensure_ai_provider_key_statuses(cx);
         }
-        let ai = self.knowledge_page(cx);
-        let model = ai.read(cx);
-        let store = model.rag_store();
-        let selected = model.knowledge_selected_collection_id().map(str::to_owned);
-        let error = model.knowledge_error().map(str::to_owned);
-        KnowledgeSection::load(
-            section,
-            &store,
-            selected.as_deref(),
-            error.as_deref(),
-            |collection| {
-                let stats = ai.update(cx, |ai, cx| {
-                    ai.request_knowledge_collection_stats(collection, cx)
-                });
-                (ai.read(cx).knowledge_document_page(collection), stats)
-            },
-        )
+        self.knowledge_settings(cx).prepare(section, cx)
     }
-
     pub(in crate::workspace::settings) fn knowledge_settings_page_data<'a>(
         &'a self,
         owner: gpui::WeakEntity<Self>,
         cx: &'a App,
     ) -> oxideterm_gpui_settings_view::surface::KnowledgePageData<'a> {
         use oxideterm_gpui_settings_view::surface::KnowledgePageData;
-        let ai = self.knowledge_page(cx).read(cx);
         KnowledgePageData {
-            frame: KnowledgeSettingsFrame {
-                page_size: crate::workspace::ai_state::KNOWLEDGE_DOCUMENT_PAGE_SIZE,
-                compact_row_height: KNOWLEDGE_WORKSPACE_SECTION_ESTIMATED_HEIGHT,
-                has_background: self.background_surface_active("knowledge"),
-                import_progress: ai.knowledge_import_progress(),
-                embedding_progress: ai.knowledge_embedding_progress(),
-                reindex_progress: ai.knowledge_reindex_progress(),
-                embedding_config_expanded: ai.knowledge_embedding_config_expanded(),
-                external_edit_id: ai
-                    .knowledge_external_edit()
-                    .map(|edit| edit.doc_id.as_str()),
-                embedding_model: "",
-            },
+            frame: self.knowledge_settings(cx).frame(
+                KNOWLEDGE_WORKSPACE_SECTION_ESTIMATED_HEIGHT,
+                self.background_surface_active("knowledge"),
+                cx,
+            ),
             provider_has_key: Rc::new({
                 let owner = owner.clone();
                 move |id, cx| {
@@ -115,7 +87,8 @@ impl WorkspaceApp {
                 self.reset_standard_confirm_focus();
             }
             KnowledgeSettingsRequest::Generate(embedding_collection_id) => {
-                self.knowledge_generate_embeddings(embedding_collection_id, cx);
+                self.knowledge_settings(cx)
+                    .knowledge_generate_embeddings(embedding_collection_id, cx);
             }
             KnowledgeSettingsRequest::ToggleReindex(reindex_collection_id) => {
                 if self
@@ -124,9 +97,10 @@ impl WorkspaceApp {
                     .knowledge_reindex_progress()
                     .is_some()
                 {
-                    self.knowledge_cancel_reindex(cx);
+                    self.knowledge_settings(cx).knowledge_cancel_reindex(cx);
                 } else {
-                    self.knowledge_reindex(reindex_collection_id, cx);
+                    self.knowledge_settings(cx)
+                        .knowledge_reindex(reindex_collection_id, cx);
                 }
             }
             KnowledgeSettingsRequest::ShowPage(collection, page) => {
@@ -157,7 +131,9 @@ impl WorkspaceApp {
                 self.knowledge_sync_external_edit(true, cx);
             }
             KnowledgeSettingsRequest::OpenExternal(edit_id) => {
-                self.knowledge_open_external(edit_id, cx);
+                self.knowledge_settings(cx)
+                    .knowledge_open_external(edit_id, cx);
+                cx.notify();
             }
             KnowledgeSettingsRequest::DeleteDocument(delete_id, delete_name) => {
                 self.knowledge_page(cx).update(cx, |entity, cx| {

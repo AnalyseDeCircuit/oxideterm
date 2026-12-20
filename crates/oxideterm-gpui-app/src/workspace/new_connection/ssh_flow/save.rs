@@ -4,56 +4,12 @@
 use super::*;
 use crate::workspace::{
     TerminalLaunchOrigin, WorkspaceNotificationKind, WorkspaceNotificationScope,
-    WorkspaceNotificationSeverity,
-    standalone_connections::{StandaloneConnectionKind, StandaloneConnectionLaunch},
+    WorkspaceNotificationSeverity, standalone_connections::StandaloneConnectionLaunch,
 };
 use oxideterm_gpui_connections::profiles::{SavedSshOpen, prepare_saved_ssh_open};
 use oxideterm_gpui_terminal::TerminalNoticeVariant;
 
-fn authorize_discovery_form(
-    discovery: &oxideterm_discovery::DiscoveryService,
-    form: &mut oxideterm_gpui_connections::NewConnectionForm,
-    action: NewConnectionSubmitAction,
-) -> bool {
-    let Some(origin) = form.discovery_origin.as_mut() else {
-        return true;
-    };
-    if action != NewConnectionSubmitAction::Connect
-        || form.transport != NewConnectionTransport::Ssh
-        || !origin.can_handshake()
-        || !form.port.parse().ok().is_some_and(|port| {
-            origin.matches_endpoint(form.host.trim(), port, form.username.trim())
-                && origin.permits_ssh_login(
-                    form.shared_credential_id.as_deref(),
-                    form.host.trim(),
-                    port,
-                    form.username.trim(),
-                )
-        })
-        || form
-            .proxy_hops
-            .iter()
-            .any(|hop| hop.shared_credential_id.is_some())
-        || discovery.target_revision(&origin.source_id, &origin.target_id)
-            != Some(origin.target_revision.clone())
-    {
-        return false;
-    }
-    let Some((authority, lease)) = discovery
-        .authority(&origin.source_id, origin.epoch)
-        .zip(discovery.acquire(&origin.source_id, origin.epoch))
-    else {
-        return false;
-    };
-    if origin.is_asset_session() {
-        // Only channels on the confirmed transport belong to this instance.
-        form.ssh_channel_strategy = Default::default();
-        form.dedicated_new_terminal_connection = false;
-    }
-    origin.host_authorized(lease, authority);
-    true
-}
-
+use oxideterm_gpui_connections::discovery_form::authorize_discovery_form;
 impl WorkspaceApp {
     pub(super) fn report_saved_next_hop_error(&mut self, i18n_key: &str, cx: &mut Context<Self>) {
         self.report_saved_next_hop_message(self.i18n.t(i18n_key), cx);
@@ -1092,62 +1048,8 @@ impl WorkspaceApp {
         mut intent: SshConnectionIntent,
         cx: &App,
     ) {
-        if let SshConnectionIntent::Mosh(options) = &mut intent {
-            let mut reconnect_options = options.clone();
-            // A later manual retry must not reuse an automation request correlation token.
-            reconnect_options.public_mcp_open_token = None;
-            let reconnect_launch = options.saved_profile_id.as_ref().map_or_else(
-                || StandaloneConnectionLaunch::MoshPreflight {
-                    config: config.clone(),
-                    options: reconnect_options,
-                },
-                |profile_id| StandaloneConnectionLaunch::SavedMosh {
-                    profile_id: profile_id.clone(),
-                },
-            );
-            if let Some(attempt) = &options.runtime_connection_attempt_id {
-                self.standalone_connections.replace_launch_for_attempt(
-                    attempt,
-                    title.clone(),
-                    reconnect_launch,
-                );
-            } else {
-                options.runtime_connection_attempt_id =
-                    Some(self.standalone_connections.insert_pending(
-                        StandaloneConnectionKind::Mosh,
-                        title.clone(),
-                        reconnect_launch,
-                    ));
-            }
-        }
-        if let SshConnectionIntent::Et(options) = &mut intent {
-            let reconnect_launch = if let Some(profile_id) = &options.saved_profile_id {
-                StandaloneConnectionLaunch::SavedEt {
-                    profile_id: profile_id.clone(),
-                }
-            } else {
-                let mut reconnect_options = options.clone();
-                reconnect_options.public_mcp_open_token = None;
-                StandaloneConnectionLaunch::EtPreflight {
-                    config: config.clone(),
-                    options: reconnect_options,
-                }
-            };
-            if let Some(attempt) = &options.runtime_connection_attempt_id {
-                self.standalone_connections.replace_launch_for_attempt(
-                    attempt,
-                    title.clone(),
-                    reconnect_launch,
-                );
-            } else {
-                options.runtime_connection_attempt_id =
-                    Some(self.standalone_connections.insert_pending(
-                        StandaloneConnectionKind::Et,
-                        title.clone(),
-                        reconnect_launch,
-                    ));
-            }
-        }
+        self.standalone_connections
+            .register_preflight(&config, &title, &mut intent);
         self.dispatch_ssh_preflight(config, title, intent, cx);
     }
 

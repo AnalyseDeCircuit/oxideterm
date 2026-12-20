@@ -3,6 +3,7 @@ use std::fmt;
 mod command_palette;
 #[cfg(feature = "delivery")]
 pub mod delivery;
+pub mod forwarding;
 pub mod session_retention;
 
 pub use command_palette::{

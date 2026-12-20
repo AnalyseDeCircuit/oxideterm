@@ -1,12 +1,47 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::*;
-use crate::workspace::delivery;
+use crate::{
+    ForwardingRuntimeOperation, ForwardingRuntimeSnapshot, ForwardsPageState, ForwardsSampler,
+    ForwardsSamplingDue, ForwardsViewBindings, ForwardsViews, PortDetectionViewState,
+};
+use gpui::{App, Context};
+use oxideterm_forwarding::{
+    ForwardEvent, ForwardStatus, ForwardingManager, PortDetectionSnapshot,
+    service::{ForwardingRuntimeService, ForwardingWorkerResult, ReconnectForwardRestoreRequest},
+};
+#[cfg(test)]
+use oxideterm_forwarding::{ForwardRule, ForwardStats, ForwardingRegistry};
+use oxideterm_ssh::{NodeId, PhaseResult};
+#[cfg(test)]
+use oxideterm_ssh::{NodeRouter, SshConnectionRegistry};
+use oxideterm_workspace::{TabId, delivery};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+#[cfg(test)]
+fn service_fixture() -> ForwardingRuntimeService {
+    let registry = SshConnectionRegistry::default();
+    let router = NodeRouter::new(registry.clone());
+    ForwardingRuntimeService::new(
+        ForwardingRegistry::new(),
+        registry,
+        router,
+        Arc::new(
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap(),
+        ),
+        "single-channel forwarding unavailable".into(),
+    )
+}
 use gpui::{AppContext, Entity, Subscription};
 use std::{cell::Cell, rc::Rc};
 
-pub(in crate::workspace) enum ForwardingDeliveryIntent {
+pub enum ForwardingDeliveryIntent {
     Operation {
         tab_id: TabId,
         message_key: &'static str,
@@ -28,13 +63,13 @@ pub(in crate::workspace) enum ForwardingDeliveryIntent {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::workspace) enum ForwardingWorkspaceEvent {
+pub enum ForwardingWorkspaceEvent {
     DeliveryReady,
     SamplingDue,
 }
 
 /// Delivers runtime results and associates each presentation with its native tab.
-pub(in crate::workspace) struct ForwardingWorkspaceEntity {
+pub struct ForwardingWorkspaceEntity {
     pages: HashMap<TabId, ForwardingPage>,
     dispatch_page: Rc<Cell<Option<TabId>>>,
     selected_page: Option<TabId>,
@@ -47,7 +82,7 @@ pub(in crate::workspace) struct ForwardingWorkspaceEntity {
     runtime_service: ForwardingRuntimeService,
     runtime_snapshots: HashMap<NodeId, ForwardingRuntimeSnapshot>,
     delivery_intents: VecDeque<ForwardingDeliveryIntent>,
-    pub(super) port_detection_by_node: HashMap<NodeId, PortDetectionViewState>,
+    pub port_detection_by_node: HashMap<NodeId, PortDetectionViewState>,
     port_profiler_nodes: std::collections::HashSet<NodeId>,
 }
 
@@ -61,7 +96,7 @@ struct ForwardingPage {
 }
 
 /// Synchronous keyboard routing selects a tab; worker results carry their own IDs.
-pub(in crate::workspace) struct ForwardingPageScope {
+pub struct ForwardingPageScope {
     slot: Rc<Cell<Option<TabId>>>,
     previous: Option<TabId>,
 }
@@ -71,19 +106,19 @@ impl Drop for ForwardingPageScope {
     }
 }
 impl ForwardingWorkspaceEntity {
-    pub(in crate::workspace) fn page_id(&self) -> Option<TabId> {
+    pub fn page_id(&self) -> Option<TabId> {
         self.dispatch_page.get().or(self.selected_page)
     }
-    pub(in crate::workspace) fn has_page(&self, id: TabId) -> bool {
+    pub fn has_page(&self, id: TabId) -> bool {
         self.pages.contains_key(&id)
     }
-    pub(in crate::workspace) fn enter_page(&self, id: Option<TabId>) -> ForwardingPageScope {
+    pub fn enter_page(&self, id: Option<TabId>) -> ForwardingPageScope {
         ForwardingPageScope {
             slot: self.dispatch_page.clone(),
             previous: self.dispatch_page.replace(id),
         }
     }
-    pub(in crate::workspace) fn select_page(&mut self, id: TabId, cx: &mut App) {
+    pub fn select_page(&mut self, id: TabId, cx: &mut App) {
         if self.selected_page != Some(id) {
             if let Some(previous) = self.selected_page.and_then(|id| self.page_state(id)) {
                 previous.update(cx, |state, cx| {
@@ -96,26 +131,19 @@ impl ForwardingWorkspaceEntity {
         }
     }
 
-    pub(in crate::workspace) fn page_state(&self, id: TabId) -> Option<Entity<ForwardsPageState>> {
+    pub fn page_state(&self, id: TabId) -> Option<Entity<ForwardsPageState>> {
         self.pages.get(&id).map(|page| page.state.clone())
     }
 
-    pub(in crate::workspace) fn page_for<'a>(
-        &self,
-        id: TabId,
-        cx: &'a App,
-    ) -> Option<&'a ForwardsPageState> {
+    pub fn page_for<'a>(&self, id: TabId, cx: &'a App) -> Option<&'a ForwardsPageState> {
         self.pages.get(&id).map(|page| page.state.read(cx))
     }
 
-    pub(in crate::workspace) fn current_page<'a>(
-        &self,
-        cx: &'a App,
-    ) -> Option<&'a ForwardsPageState> {
+    pub fn current_page<'a>(&self, cx: &'a App) -> Option<&'a ForwardsPageState> {
         self.page_for(self.page_id()?, cx)
     }
 
-    pub(super) fn mount_page(&mut self, id: TabId, bindings: ForwardsViewBindings, cx: &mut App) {
+    pub fn mount_page(&mut self, id: TabId, bindings: ForwardsViewBindings, cx: &mut App) {
         if let Some(page) = self.pages.get_mut(&id)
             && page.views.is_none()
         {
@@ -123,21 +151,21 @@ impl ForwardingWorkspaceEntity {
         }
     }
 
-    pub(super) fn views(&self, id: TabId) -> Option<&ForwardsViews> {
+    pub fn views(&self, id: TabId) -> Option<&ForwardsViews> {
         self.pages.get(&id)?.views.as_ref()
     }
 
-    pub(super) fn set_deferred_start(&mut self, id: TabId, pending: DeferredStart) {
+    pub fn set_deferred_start(&mut self, id: TabId, pending: DeferredStart) {
         if let Some(page) = self.pages.get_mut(&id) {
             page.pending_start = Some(pending);
         }
     }
 
-    pub(super) fn take_deferred_start(&mut self, id: TabId) -> Option<DeferredStart> {
+    pub fn take_deferred_start(&mut self, id: TabId) -> Option<DeferredStart> {
         self.pages.get_mut(&id)?.pending_start.take()
     }
 
-    pub(super) fn set_start_after_save(
+    pub fn set_start_after_save(
         &mut self,
         id: TabId,
         operation: Option<ForwardingRuntimeOperation>,
@@ -147,27 +175,11 @@ impl ForwardingWorkspaceEntity {
         }
     }
 
-    pub(super) fn take_start_after_save(
-        &mut self,
-        id: TabId,
-    ) -> Option<ForwardingRuntimeOperation> {
+    pub fn take_start_after_save(&mut self, id: TabId) -> Option<ForwardingRuntimeOperation> {
         self.pages.get_mut(&id)?.start_after_save.take()
     }
 
-    #[cfg(test)]
-    fn test_fixture(cx: &mut Context<Self>) -> Self {
-        let (worker_tx, worker_rx) = delivery::ActiveDeliverySender::channel();
-        let (_runtime_tx, runtime_event_rx) = std::sync::mpsc::channel();
-        Self::new(
-            worker_tx,
-            worker_rx,
-            runtime_event_rx,
-            ForwardingRuntimeService::test_fixture(),
-            cx,
-        )
-    }
-
-    pub(in crate::workspace) fn new(
+    pub fn new(
         worker_tx: delivery::ActiveDeliverySender<ForwardingWorkerResult>,
         worker_rx: std::sync::mpsc::Receiver<ForwardingWorkerResult>,
         runtime_event_rx: std::sync::mpsc::Receiver<ForwardEvent>,
@@ -198,7 +210,7 @@ impl ForwardingWorkspaceEntity {
         entity
     }
 
-    pub(super) fn request_operation(
+    pub fn request_operation(
         &mut self,
         tab_id: TabId,
         node_id: NodeId,
@@ -218,7 +230,7 @@ impl ForwardingWorkspaceEntity {
         );
     }
 
-    pub(in crate::workspace) fn request_node_operation(
+    pub fn request_node_operation(
         &mut self,
         node_id: NodeId,
         owner_connection_id: Option<String>,
@@ -238,12 +250,12 @@ impl ForwardingWorkspaceEntity {
         );
     }
 
-    pub(in crate::workspace) fn operation_pending(&self, id: TabId, cx: &App) -> bool {
+    pub fn operation_pending(&self, id: TabId, cx: &App) -> bool {
         self.page_for(id, cx)
             .is_some_and(ForwardsPageState::pending)
     }
 
-    pub(super) fn request_port_scan(
+    pub fn request_port_scan(
         &mut self,
         node_id: NodeId,
         owner_connection_id: Option<String>,
@@ -258,19 +270,16 @@ impl ForwardingWorkspaceEntity {
         );
     }
 
-    pub(in crate::workspace) fn request_session_restore(&self, node_id: NodeId) {
+    pub fn request_session_restore(&self, node_id: NodeId) {
         self.runtime_service.submit_session_restore(node_id);
     }
 
-    pub(in crate::workspace) fn request_reconnect_restore(
-        &self,
-        request: ReconnectForwardRestoreRequest,
-    ) {
+    pub fn request_reconnect_restore(&self, request: ReconnectForwardRestoreRequest) {
         self.runtime_service
             .submit_reconnect_restore(request, self.worker_tx.clone());
     }
 
-    pub(super) fn refresh_runtime_snapshot(&mut self, node_id: &NodeId, cx: &mut App) -> bool {
+    pub fn refresh_runtime_snapshot(&mut self, node_id: &NodeId, cx: &mut App) -> bool {
         let snapshot = self.runtime_service.snapshot_for_node(node_id);
         if self.runtime_snapshots.get(node_id) == Some(&snapshot) {
             return false;
@@ -280,29 +289,24 @@ impl ForwardingWorkspaceEntity {
         true
     }
 
-    pub(super) fn runtime_snapshot(&self, node_id: &NodeId) -> ForwardingRuntimeSnapshot {
+    pub fn runtime_snapshot(&self, node_id: &NodeId) -> ForwardingRuntimeSnapshot {
         self.runtime_snapshots
             .get(node_id)
             .cloned()
             .unwrap_or_default()
     }
 
-    pub(in crate::workspace) fn node_for_tab(&self, tab_id: TabId) -> Option<NodeId> {
+    pub fn node_for_tab(&self, tab_id: TabId) -> Option<NodeId> {
         self.tab_nodes.get(&tab_id).cloned()
     }
 
-    pub(in crate::workspace) fn tab_for_node(&self, node_id: &NodeId) -> Option<TabId> {
+    pub fn tab_for_node(&self, node_id: &NodeId) -> Option<TabId> {
         self.tab_nodes
             .iter()
             .find_map(|(tab_id, mapped_node_id)| (mapped_node_id == node_id).then_some(*tab_id))
     }
 
-    pub(in crate::workspace) fn map_tab_to_node(
-        &mut self,
-        tab_id: TabId,
-        node_id: NodeId,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn map_tab_to_node(&mut self, tab_id: TabId, node_id: NodeId, cx: &mut Context<Self>) {
         self.pages.entry(tab_id).or_insert_with(|| ForwardingPage {
             state: cx.new(|_| ForwardsPageState::new()),
             views: None,
@@ -314,11 +318,7 @@ impl ForwardingWorkspaceEntity {
         self.refresh_runtime_snapshot(&node_id, cx);
     }
 
-    pub(in crate::workspace) fn unmap_tab(
-        &mut self,
-        tab_id: TabId,
-        cx: &mut App,
-    ) -> Option<NodeId> {
+    pub fn unmap_tab(&mut self, tab_id: TabId, cx: &mut App) -> Option<NodeId> {
         // Removing a view mapping must not release the registry-owned tunnel.
         let removed = self.tab_nodes.remove(&tab_id);
         self.pages.remove(&tab_id);
@@ -341,15 +341,11 @@ impl ForwardingWorkspaceEntity {
         removed
     }
 
-    pub(in crate::workspace) fn tab_node_mappings(&self) -> &HashMap<TabId, NodeId> {
+    pub fn tab_node_mappings(&self) -> &HashMap<TabId, NodeId> {
         &self.tab_nodes
     }
 
-    pub(in crate::workspace) fn set_sampling_visible(
-        &mut self,
-        visible: bool,
-        cx: &mut App,
-    ) -> bool {
+    pub fn set_sampling_visible(&mut self, visible: bool, cx: &mut App) -> bool {
         let visible = visible && !self.tab_nodes.is_empty();
         let changed = self
             .sampler
@@ -364,15 +360,15 @@ impl ForwardingWorkspaceEntity {
         changed
     }
 
-    pub(in crate::workspace) fn sampling_visible(&self, cx: &App) -> bool {
+    pub fn sampling_visible(&self, cx: &App) -> bool {
         self.sampler.read(cx).visible()
     }
 
-    pub(super) fn stats_due(&self, cx: &mut App) -> bool {
+    pub fn stats_due(&self, cx: &mut App) -> bool {
         self.sampler.update(cx, |sampler, _| sampler.stats_due())
     }
 
-    pub(super) fn notify_node(&self, node_id: &NodeId, cx: &mut App) {
+    pub fn notify_node(&self, node_id: &NodeId, cx: &mut App) {
         for (tab, node) in &self.tab_nodes {
             if node == node_id
                 && let Some(page) = self.pages.get(tab)
@@ -382,51 +378,49 @@ impl ForwardingWorkspaceEntity {
         }
     }
 
-    pub(in crate::workspace) fn take_delivery_intents(
-        &mut self,
-    ) -> VecDeque<ForwardingDeliveryIntent> {
+    pub fn take_delivery_intents(&mut self) -> VecDeque<ForwardingDeliveryIntent> {
         std::mem::take(&mut self.delivery_intents)
     }
 
-    pub(super) fn port_detection_state(&self, node_id: &NodeId) -> Option<PortDetectionViewState> {
+    pub fn port_detection_state(&self, node_id: &NodeId) -> Option<PortDetectionViewState> {
         self.port_detection_by_node.get(node_id).cloned()
     }
 
-    pub(in crate::workspace) fn track_port_profiler(&mut self, node_id: NodeId) {
+    pub fn track_port_profiler(&mut self, node_id: NodeId) {
         self.port_profiler_nodes.insert(node_id);
     }
 
-    pub(in crate::workspace) fn untrack_port_profiler(&mut self, node_id: &NodeId, cx: &mut App) {
+    pub fn untrack_port_profiler(&mut self, node_id: &NodeId, cx: &mut App) {
         self.port_profiler_nodes.remove(node_id);
         self.port_detection_by_node.remove(node_id);
         self.notify_node(node_id, cx);
     }
 
-    pub(in crate::workspace) fn tracked_port_profiler_nodes(&self) -> Vec<NodeId> {
+    pub fn tracked_port_profiler_nodes(&self) -> Vec<NodeId> {
         self.port_profiler_nodes.iter().cloned().collect()
     }
 
-    pub(in crate::workspace) fn port_scan_pending(&self, node_id: &NodeId) -> bool {
+    pub fn port_scan_pending(&self, node_id: &NodeId) -> bool {
         self.port_detection_by_node
             .get(node_id)
             .is_some_and(|state| state.port_scan_pending)
     }
 
-    pub(in crate::workspace) fn mark_port_scan_not_ready(&mut self, node_id: NodeId) {
+    pub fn mark_port_scan_not_ready(&mut self, node_id: NodeId) {
         self.port_detection_by_node
             .entry(node_id)
             .or_default()
             .port_scan_pending = false;
     }
 
-    pub(in crate::workspace) fn mark_port_scan_started(&mut self, node_id: NodeId) {
+    pub fn mark_port_scan_started(&mut self, node_id: NodeId) {
         let state = self.port_detection_by_node.entry(node_id).or_default();
         state.port_scan_pending = true;
         state.port_scan_failed = false;
         state.last_port_scan_started = Some(Instant::now());
     }
 
-    pub(in crate::workspace) fn port_scan_due(&self, node_id: &NodeId, interval: Duration) -> bool {
+    pub fn port_scan_due(&self, node_id: &NodeId, interval: Duration) -> bool {
         self.port_detection_by_node
             .get(node_id)
             .is_none_or(|state| {
@@ -437,7 +431,7 @@ impl ForwardingWorkspaceEntity {
             })
     }
 
-    pub(in crate::workspace) fn reset_hidden_port_scan_schedule(&mut self, node_id: &NodeId) {
+    pub fn reset_hidden_port_scan_schedule(&mut self, node_id: &NodeId) {
         if let Some(state) = self.port_detection_by_node.get_mut(node_id)
             && !state.port_scan_pending
         {
@@ -446,12 +440,7 @@ impl ForwardingWorkspaceEntity {
         }
     }
 
-    pub(in crate::workspace) fn dismiss_detected_port(
-        &mut self,
-        node_id: &NodeId,
-        port: u16,
-        cx: &mut App,
-    ) {
+    pub fn dismiss_detected_port(&mut self, node_id: &NodeId, port: u16, cx: &mut App) {
         self.runtime_service
             .ignore_detected_port_for_node(node_id, port);
         if let Some(state) = self.port_detection_by_node.get_mut(node_id) {
@@ -630,6 +619,16 @@ impl ForwardingWorkspaceEntity {
 
 impl gpui::EventEmitter<ForwardingWorkspaceEvent> for ForwardingWorkspaceEntity {}
 
+impl ForwardingWorkspaceEntity {
+    pub fn ai_snapshot_for_node(&self, node_id: &NodeId) -> serde_json::Value {
+        let snapshot = self.runtime_snapshot(node_id);
+        serde_json::json!({
+            "rules": snapshot.rules,
+            "statsByForwardId": snapshot.stats_by_forward_id,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -746,7 +745,7 @@ mod tests {
     fn hidden_mount_stops_sampling_without_blocking_reliable_delivery(cx: &mut TestAppContext) {
         let (worker_tx, worker_rx) = delivery::ActiveDeliverySender::channel();
         let (_runtime_tx, runtime_rx) = std::sync::mpsc::channel();
-        let runtime_service = ForwardingRuntimeService::test_fixture();
+        let runtime_service = service_fixture();
         let entity = cx.new(|cx| {
             ForwardingWorkspaceEntity::new(
                 worker_tx.clone(),
@@ -855,7 +854,7 @@ mod tests {
         let (worker_tx, worker_rx) = delivery::ActiveDeliverySender::channel();
         let delivery_wake = worker_tx.wake();
         let (runtime_tx, runtime_rx) = std::sync::mpsc::channel();
-        let runtime_service = ForwardingRuntimeService::test_fixture();
+        let runtime_service = service_fixture();
         let entity = cx.new(|cx| {
             ForwardingWorkspaceEntity::new(worker_tx, worker_rx, runtime_rx, runtime_service, cx)
         });
@@ -926,7 +925,7 @@ mod tests {
     fn hidden_reconnect_restore_completion_uses_forwarding_delivery(cx: &mut TestAppContext) {
         let (worker_tx, worker_rx) = delivery::ActiveDeliverySender::channel();
         let (_runtime_tx, runtime_rx) = std::sync::mpsc::channel();
-        let runtime_service = ForwardingRuntimeService::test_fixture();
+        let runtime_service = service_fixture();
         let entity = cx.new(|cx| {
             ForwardingWorkspaceEntity::new(
                 worker_tx.clone(),
@@ -967,7 +966,7 @@ mod tests {
         let (worker_tx, worker_rx) = delivery::ActiveDeliverySender::channel();
         let delivery_wake = worker_tx.wake();
         let (_runtime_tx, runtime_rx) = std::sync::mpsc::channel();
-        let runtime_service = ForwardingRuntimeService::test_fixture();
+        let runtime_service = service_fixture();
         let entity = cx.new(|cx| {
             ForwardingWorkspaceEntity::new(worker_tx, worker_rx, runtime_rx, runtime_service, cx)
         });

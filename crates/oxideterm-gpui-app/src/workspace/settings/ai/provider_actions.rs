@@ -1,4 +1,5 @@
 use super::*;
+use oxideterm_gpui_ai::provider_settings::ProviderSettingsHost;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn refresh_ai_provider_models(
@@ -7,13 +8,8 @@ impl WorkspaceApp {
         provider: AiProviderView,
         cx: &mut Context<Self>,
     ) {
-        self.ai.state.update(cx, |ai, _cx| {
-            ai.request_model_refresh(index, provider);
-        });
-        // The refresh button's listener already holds the provider view.
-        App::notify(cx, self.settings_views.ai_providers.entity_id());
+        self.refresh_models(index, provider, cx);
     }
-
     pub(in crate::workspace) fn handle_ai_workspace_event(
         &mut self,
         event: &ai_state::AiWorkspaceEvent,
@@ -87,130 +83,13 @@ impl WorkspaceApp {
             }
             ai_state::AiWorkspaceEvent::CompactionStateChanged => cx.notify(),
             ai_state::AiWorkspaceEvent::CredentialOperationReady => {
-                let intents = self
-                    .ai
-                    .state
-                    .update(cx, |ai, _cx| ai.take_credential_intents());
-                for intent in intents {
-                    match intent {
-                        ai_state::AiCredentialIntent::ProviderKeyStored { index, provider_id } => {
-                            if let Some(provider) = self
-                                .settings_store
-                                .settings()
-                                .ai
-                                .providers
-                                .get(index)
-                                .and_then(ai_provider_view)
-                                .filter(|provider| provider.id == provider_id)
-                            {
-                                self.refresh_ai_provider_models(index, provider, cx);
-                            }
-                        }
-                        ai_state::AiCredentialIntent::ProviderKeyRemoved => {}
-                        ai_state::AiCredentialIntent::McpServerReady { config } => {
-                            self.settings_workspace
-                                .update(cx, |state, cx| state.complete_ai_mcp_submission(None, cx));
-                            self.edit_settings(
-                                move |settings| settings.ai.mcp_servers.push(config),
-                                cx,
-                            );
-                        }
-                        ai_state::AiCredentialIntent::McpServerSaveFailed { draft } => {
-                            self.settings_workspace.update(cx, |state, cx| {
-                                state.complete_ai_mcp_submission(Some(draft), cx)
-                            });
-                            let safe_error =
-                                self.i18n.t("settings_view.ai.acp_agent_error_unknown");
-                            self.push_ai_settings_toast(
-                                self.ai_i18n_error("settings_view.ai.save_failed", &safe_error),
-                                TerminalNoticeVariant::Error,
-                                cx,
-                            );
-                        }
-                        ai_state::AiCredentialIntent::McpServerRemoved { server_id } => {
-                            self.edit_settings(
-                                move |settings| {
-                                    settings.ai.mcp_servers.retain(|value| {
-                                        value.get("id").and_then(serde_json::Value::as_str)
-                                            != Some(server_id.as_str())
-                                    });
-                                },
-                                cx,
-                            );
-                        }
-                        ai_state::AiCredentialIntent::Failed(failure) => {
-                            let message_key = match failure {
-                                ai_state::AiCredentialFailure::SaveProviderKey => {
-                                    "settings_view.ai.save_failed"
-                                }
-                                ai_state::AiCredentialFailure::RemoveProviderKey => {
-                                    "settings_view.ai.remove_failed"
-                                }
-                            };
-                            // Keychain errors can include local account details.
-                            // Only a localized stable category reaches the toast.
-                            let safe_error =
-                                self.i18n.t("settings_view.ai.acp_agent_error_unknown");
-                            self.push_ai_settings_toast(
-                                self.ai_i18n_error(message_key, &safe_error),
-                                TerminalNoticeVariant::Error,
-                                cx,
-                            );
-                        }
-                    }
-                }
-                cx.notify();
+                self.deliver_credentials(cx);
             }
             ai_state::AiWorkspaceEvent::McpRuntimeChanged => {
                 self.settings_views.ai_mcp.update(cx, |_, cx| cx.notify());
             }
             ai_state::AiWorkspaceEvent::ModelRefreshDeliveryReady => {
-                let intents = self
-                    .ai
-                    .state
-                    .update(cx, |ai, _cx| ai.take_model_refresh_intents());
-                for intent in intents {
-                    match intent {
-                        ai_state::AiModelRefreshIntent::Updated {
-                            index,
-                            provider_id,
-                            refresh,
-                        } => {
-                            self.edit_settings(
-                                |settings| {
-                                    ai_apply_provider_model_refresh(
-                                        &mut settings.ai.providers,
-                                        &mut settings.ai.model_context_windows,
-                                        index,
-                                        &provider_id,
-                                        refresh,
-                                    );
-                                },
-                                cx,
-                            );
-                        }
-                        ai_state::AiModelRefreshIntent::MissingApiKey { provider_id } => {
-                            self.ai.state.update(cx, |ai, _cx| {
-                                ai.set_provider_key_status(provider_id, false);
-                            });
-                            self.push_ai_settings_toast(
-                                self.i18n.t("settings_view.ai.api_key_missing"),
-                                TerminalNoticeVariant::Warning,
-                                cx,
-                            );
-                        }
-                        ai_state::AiModelRefreshIntent::Failed { message } => {
-                            self.push_ai_settings_toast(
-                                self.ai_i18n_error("settings_view.ai.refresh_failed", &message),
-                                TerminalNoticeVariant::Error,
-                                cx,
-                            );
-                        }
-                    }
-                }
-                self.settings_views
-                    .ai_providers
-                    .update(cx, |_, cx| cx.notify());
+                self.deliver_model_refreshes(cx);
             }
             ai_state::AiWorkspaceEvent::ProviderKeyStatusChanged => {
                 self.settings_views

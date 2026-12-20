@@ -32,6 +32,8 @@ mod registry_saved;
 mod remote;
 mod saved;
 #[cfg(feature = "runtime")]
+pub mod service;
+#[cfg(feature = "runtime")]
 mod x11;
 
 #[cfg(feature = "runtime")]

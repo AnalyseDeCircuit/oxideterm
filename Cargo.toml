@@ -54,6 +54,7 @@ members = [
   "crates/oxideterm-acp-host-tools",
   "crates/oxideterm-public-mcp",
   "crates/oxideterm-public-mcp-host",
+  "crates/oxideterm-gpui-public-mcp",
   "crates/oxideterm-editor-core",
   "crates/oxideterm-editor-syntax",
   "crates/oxideterm-gpui-editor",

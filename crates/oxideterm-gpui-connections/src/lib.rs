@@ -12,6 +12,8 @@ pub mod conversion;
 #[cfg(not(target_family = "wasm"))]
 pub mod diagnostic;
 #[cfg(not(target_family = "wasm"))]
+pub mod discovery_form;
+#[cfg(not(target_family = "wasm"))]
 pub mod entity;
 mod form_entity;
 pub mod form_model;
@@ -20,6 +22,8 @@ pub mod icons;
 mod input;
 #[cfg(not(target_family = "wasm"))]
 pub mod launch;
+#[cfg(not(target_family = "wasm"))]
+pub mod managed_keys;
 #[cfg(not(target_family = "wasm"))]
 pub mod preflight;
 #[cfg(not(target_family = "wasm"))]
@@ -32,6 +36,8 @@ pub mod proxy_launch;
 pub mod saved_auth;
 pub mod session_manager;
 pub mod session_sort;
+#[cfg(not(target_family = "wasm"))]
+pub mod standalone;
 #[cfg(not(target_family = "wasm"))]
 pub mod submission;
 pub mod views;

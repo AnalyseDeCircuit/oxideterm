@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 mod bookmarks;
+#[cfg(not(target_family = "wasm"))]
+pub mod native;
 pub use bookmarks::SftpBookmarks;
 mod browser;
 mod dialog;

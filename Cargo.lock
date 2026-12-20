@@ -7728,7 +7728,9 @@ dependencies = [
  "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-backend-classification",
+ "oxideterm-connections",
  "oxideterm-ssh",
+ "oxideterm-workspace",
  "oxideterm-x11-forwarding",
  "rand 0.10.2",
  "russh",
@@ -7785,6 +7787,7 @@ dependencies = [
  "oxideterm-gpui-connections",
  "oxideterm-gpui-editor",
  "oxideterm-gpui-markdown",
+ "oxideterm-gpui-settings-view",
  "oxideterm-gpui-terminal",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
@@ -7859,6 +7862,7 @@ dependencies = [
  "oxideterm-gpui-palette",
  "oxideterm-gpui-platform",
  "oxideterm-gpui-plugins",
+ "oxideterm-gpui-public-mcp",
  "oxideterm-gpui-quick-commands",
  "oxideterm-gpui-remote-desktop",
  "oxideterm-gpui-settings-view",
@@ -8011,6 +8015,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "gpui",
+ "oxideterm-atomic-file",
  "oxideterm-audit",
  "oxideterm-ble",
  "oxideterm-connections",
@@ -8106,6 +8111,8 @@ dependencies = [
  "oxideterm-ssh",
  "oxideterm-theme",
  "oxideterm-workspace",
+ "serde_json",
+ "tokio",
  "uuid",
 ]
 
@@ -8279,6 +8286,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-gpui-public-mcp"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "oxideterm-audit",
+ "oxideterm-gpui-remote-desktop",
+ "oxideterm-gpui-terminal",
+ "oxideterm-public-mcp",
+ "oxideterm-public-mcp-host",
+ "oxideterm-remote-desktop",
+ "oxideterm-sftp",
+ "oxideterm-ssh",
+ "oxideterm-terminal",
+ "oxideterm-workspace",
+ "serde_json",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "oxideterm-gpui-quick-commands"
 version = "0.1.0"
 dependencies = [
@@ -8346,6 +8373,7 @@ dependencies = [
  "oxideterm-plugin-manifest",
  "oxideterm-portable-runtime",
  "oxideterm-public-mcp",
+ "oxideterm-quick-commands",
  "oxideterm-render-policy",
  "oxideterm-secret-store",
  "oxideterm-settings",
@@ -8384,6 +8412,7 @@ dependencies = [
  "objc2-av-kit",
  "objc2-foundation 0.3.2",
  "oxideterm-audit",
+ "oxideterm-connections",
  "oxideterm-editor-syntax",
  "oxideterm-environment",
  "oxideterm-gpui-editor",
@@ -8396,15 +8425,21 @@ dependencies = [
  "oxideterm-preview",
  "oxideterm-settings",
  "oxideterm-sftp",
+ "oxideterm-sftp-console",
+ "oxideterm-ssh",
+ "oxideterm-terminal",
  "oxideterm-theme",
  "oxideterm-workspace",
  "raw-window-handle",
+ "tempfile",
  "tokio",
  "tracing",
+ "uuid",
  "web-time",
  "windows 0.61.3",
  "windows-core 0.61.2",
  "x11-dl",
+ "zeroize",
 ]
 
 [[package]]

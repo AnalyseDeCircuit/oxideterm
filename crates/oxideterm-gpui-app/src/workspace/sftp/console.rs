@@ -7,73 +7,22 @@ use gpui::{App, Context, Window, prelude::*};
 use oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget;
 use oxideterm_gpui_sftp::SftpRemoteId;
 use oxideterm_gpui_terminal::TerminalPane;
-use oxideterm_sftp::{SftpSession, SftpTransferManager};
+
 use oxideterm_sftp_console::{
-    BoxFuture, SftpConsoleConfig, SftpConsoleController, SftpConsoleHost, SftpConsoleSnapshot,
-    spawn_sftp_console,
+    SftpConsoleConfig, SftpConsoleHost, SftpConsoleSnapshot, spawn_sftp_console,
 };
-use oxideterm_ssh::ConnectionConsumerLease;
-use oxideterm_terminal::{TerminalSession, TerminalSessionKind, UnicodeWidthPolicy};
+use oxideterm_terminal::{TerminalSession, TerminalSessionKind};
 use oxideterm_workspace::{
     PaneId, PaneNode, SplitDirection, Tab, TabKind, TabTitleSource, TerminalSessionId,
 };
 
-use super::SftpRemoteBackend;
 use crate::workspace::{ActiveSurface, WorkspaceApp};
 
 const SFTP_CONSOLE_DEFAULT_COLS: usize = 80;
 const SFTP_CONSOLE_DEFAULT_ROWS: usize = 24;
 
-pub(in crate::workspace) struct SftpConsoleRuntime {
-    pub(in crate::workspace) remote_id: SftpRemoteId,
-    pub(in crate::workspace) title: String,
-    pub(in crate::workspace) controller: SftpConsoleController,
-    // Keeps a standalone SFTP endpoint's SSH connection registered while this
-    // console is open, independent of any GUI SFTP browser tab.
-    pub(in crate::workspace) _standalone_lease: Option<ConnectionConsumerLease>,
-}
-
-struct WorkspaceSftpConsoleHost {
-    backend: SftpRemoteBackend,
-    transfer_manager: Arc<SftpTransferManager>,
-    label: String,
-    unicode_width_policy: UnicodeWidthPolicy,
-}
-
-impl SftpConsoleHost for WorkspaceSftpConsoleHost {
-    fn acquire_session(&self) -> BoxFuture<'_, Result<SftpSession, String>> {
-        Box::pin(async move {
-            let shared = self.backend.acquire_sftp().await?;
-            // Release the shared mutex immediately; `share()` gives the console
-            // an independent cwd over the multiplexed SFTP subsystem.
-            let session = shared.lock().await.share();
-            Ok(session)
-        })
-    }
-
-    fn invalidate_session(&self) -> BoxFuture<'_, ()> {
-        Box::pin(async move {
-            if let Ok(handle) = self.backend.resolve_connection().await {
-                let _ = handle.invalidate_sftp().await;
-            }
-        })
-    }
-
-    fn transfer_manager(&self) -> Arc<SftpTransferManager> {
-        self.transfer_manager.clone()
-    }
-
-    fn notify_remote_changed(&self, _paths: Vec<String>) {}
-
-    fn connection_label(&self) -> String {
-        self.label.clone()
-    }
-
-    fn unicode_width_policy(&self) -> UnicodeWidthPolicy {
-        self.unicode_width_policy
-    }
-}
-
+pub(in crate::workspace) use oxideterm_gpui_sftp::native::SftpConsoleRuntime;
+use oxideterm_gpui_sftp::native::WorkspaceSftpConsoleHost;
 impl WorkspaceApp {
     pub(in crate::workspace) fn standalone_endpoint_has_interactive_users(
         &self,

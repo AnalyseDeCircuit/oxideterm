@@ -11,9 +11,9 @@ use oxideterm_gpui_ui::motion::{ease_in_out_cubic, ease_out_cubic, lerp};
 use oxideterm_theme::AppUiColors;
 
 pub(super) const APP_LOCK_ENTER_BASE_MS: u64 = 1040;
-pub(super) const APP_LOCK_EXIT_BASE_MS: u64 = 600;
+pub const APP_LOCK_EXIT_BASE_MS: u64 = 600;
 pub(super) const APP_LOCK_RITUAL_SIZE: f32 = 164.0;
-pub(crate) const APP_LOCK_CHAMBER_SIZE_WIDE: f32 = 132.0;
+pub const APP_LOCK_CHAMBER_SIZE_WIDE: f32 = 132.0;
 pub(super) const APP_LOCK_CHAMBER_SIZE_NARROW: f32 = 112.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +25,7 @@ pub(super) enum PadlockTone {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct PadlockVisual {
+pub struct PadlockVisual {
     /// 0.0 = shackle seated and locked, 1.0 = shackle lifted open.
     pub(super) shackle_lift: f32,
     /// Subtle vertical recoil in logical pixels when the shackle snaps shut.
@@ -44,7 +44,7 @@ pub(crate) struct PadlockVisual {
 }
 
 impl PadlockVisual {
-    pub(crate) fn settled_locked() -> Self {
+    pub fn settled_locked() -> Self {
         Self {
             shackle_lift: 0.0,
             body_dy: 0.0,
@@ -57,7 +57,7 @@ impl PadlockVisual {
         }
     }
 
-    pub(crate) fn settled_error() -> Self {
+    pub fn settled_error() -> Self {
         Self {
             tone: PadlockTone::Error,
             ..Self::settled_locked()
@@ -243,7 +243,7 @@ fn rotate_offset(dx: f32, dy: f32, angle: f32) -> (f32, f32) {
 }
 
 /// Renders the precision hardware padlock, vault dial, and animated key inside a GPUI canvas.
-pub(crate) fn render_padlock_mechanism(
+pub fn render_padlock_mechanism(
     theme: AppUiColors,
     size_px: f32,
     visual: PadlockVisual,
@@ -602,7 +602,7 @@ pub(crate) fn render_padlock_mechanism(
 }
 
 /// Paints a smooth radial ambient glow and subtle precision architectural frame behind the console.
-pub(crate) fn render_lock_screen_backdrop(theme: AppUiColors) -> AnyElement {
+pub fn render_lock_screen_backdrop(theme: AppUiColors) -> AnyElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {

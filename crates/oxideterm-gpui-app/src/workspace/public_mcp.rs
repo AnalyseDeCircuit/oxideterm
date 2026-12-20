@@ -1,19 +1,13 @@
-use std::{
-    ops::{Deref, DerefMut},
-    path::Path,
-    sync::Arc,
-};
-
-use gpui::{App, Context, Task, Window};
+use gpui::{App, Context, Window};
 use oxideterm_gpui_ai::floating_approval::ExternalFloatingApproval;
 use oxideterm_public_mcp::{
     ApprovalRef, ApprovalStatus, ClientApprovalMode, ClientRef, DomainRequest, PublicToolCall,
     ToolEnvelope, ToolGroup,
 };
 use oxideterm_public_mcp_host::{
-    PublicMcpBackground, PublicMcpClientChange, PublicMcpClientEffect, PublicMcpDesktopRecord,
-    PublicMcpHost, PublicMcpHostEffect, PublicMcpPendingTerminalOpen, PublicMcpTerminalRecord,
-    PublicMcpWindowDelivery, PublicMcpWindowRequest, finish_serialized,
+    PublicMcpClientChange, PublicMcpClientEffect, PublicMcpHostEffect,
+    PublicMcpPendingTerminalOpen, PublicMcpTerminalRecord, PublicMcpWindowDelivery,
+    PublicMcpWindowRequest, finish_serialized,
 };
 
 use super::WorkspaceApp;
@@ -23,106 +17,36 @@ mod cloud_sync;
 mod connections;
 pub(in crate::workspace) mod desktops;
 mod discovery;
-mod forward_port;
-mod history;
 mod quick_commands;
-mod recordings;
 mod terminal_directory;
 pub(in crate::workspace) mod terminals;
-
-pub(in crate::workspace) struct PublicMcpWorkspaceBridge {
-    host: PublicMcpHost,
-    // Entries outlive client revocation until the actual UI session closes.
-    terminal_creators: std::collections::HashMap<
-        oxideterm_workspace::TerminalSessionId,
-        (Option<ClientRef>, String),
-    >,
-    delivery_task: Option<Task<()>>,
-    background_pump: Option<tokio::task::JoinHandle<()>>,
-    background: PublicMcpBackground,
-    pending_delivery: Option<(
-        oxideterm_public_mcp::DomainRequestReceiver,
-        tokio::sync::mpsc::UnboundedReceiver<PublicMcpHostEffect>,
-    )>,
-}
-
-impl PublicMcpWorkspaceBridge {
-    pub(in crate::workspace) fn start(
-        settings_path: &Path,
-        runtime: &tokio::runtime::Handle,
-        node_router: oxideterm_ssh::NodeRouter,
-        transfers: Arc<oxideterm_sftp::SftpTransferManager>,
-        forwards: Arc<dyn oxideterm_public_mcp_host::PublicMcpForwardPort>,
-    ) -> Self {
-        let mut host = PublicMcpHost::start(settings_path, runtime);
-        let (effects, effect_rx) = tokio::sync::mpsc::unbounded_channel();
-        let background = PublicMcpBackground::new(
-            &host,
-            node_router,
-            transfers,
-            runtime.clone(),
-            forwards,
-            effects,
-        );
-        let pending_delivery = host.take_receiver().map(|receiver| (receiver, effect_rx));
-        Self {
-            host,
-            terminal_creators: Default::default(),
-            delivery_task: None,
-            background_pump: None,
-            background,
-            pending_delivery,
-        }
-    }
-
-    fn background(&self) -> &PublicMcpBackground {
-        &self.background
-    }
-
-    pub(in crate::workspace) fn rebind_node_leases(
+pub(in crate::workspace) use oxideterm_gpui_public_mcp::PublicMcpWorkspaceBridge;
+use oxideterm_gpui_public_mcp::{Delivery, LiveSessions, SessionLookup};
+impl SessionLookup for WorkspaceApp {
+    fn pane(
         &self,
-        node: &oxideterm_ssh::NodeId,
-        connection_id: &str,
-    ) {
-        if self.is_running() {
-            self.background.rebind_node_leases(node, connection_id);
-        }
+        id: oxideterm_workspace::TerminalSessionId,
+        cx: &App,
+    ) -> Option<gpui::Entity<oxideterm_gpui_terminal::TerminalPane>> {
+        self.terminal_pane_for_session(id, cx)
     }
-
-    pub(in crate::workspace) fn invalidate_disconnected_nodes(
+    fn desktop(
         &self,
-        nodes: &[oxideterm_ssh::NodeId],
-    ) -> usize {
-        if self.is_running() {
-            self.background.invalidate_disconnected_nodes(nodes)
-        } else {
-            0
+        id: oxideterm_workspace::TabId,
+        cx: &App,
+    ) -> Option<gpui::Entity<oxideterm_gpui_remote_desktop::RemoteDesktopSessionEntity>> {
+        self.remote_desktop_session_entity(id, cx)
+    }
+}
+impl WorkspaceApp {
+    fn live_sessions(&self) -> LiveSessions<'_> {
+        LiveSessions {
+            public_mcp: &self.public_mcp,
+            lookup: self,
+            forwarding_runtime: &self.forwarding_runtime,
         }
     }
 }
-
-impl Deref for PublicMcpWorkspaceBridge {
-    type Target = PublicMcpHost;
-    fn deref(&self) -> &Self::Target {
-        &self.host
-    }
-}
-
-impl DerefMut for PublicMcpWorkspaceBridge {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.host
-    }
-}
-
-impl Drop for PublicMcpWorkspaceBridge {
-    fn drop(&mut self) {
-        if let Some(pump) = self.background_pump.take() {
-            pump.abort();
-        }
-        self.delivery_task.take();
-    }
-}
-
 pub(in crate::workspace) enum PublicMcpNodeWindowEffect {
     Disconnect(DomainRequest),
 }
@@ -148,18 +72,12 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        let Some((receiver, mut effect_rx)) = self.public_mcp.pending_delivery.take() else {
-            return;
-        };
-        self.public_mcp.set_suspended(self.app_lock.locked);
-        let (task, mut window_rx) = self.public_mcp.background().start_delivery(receiver);
-        self.public_mcp.background_pump = Some(task);
-        self.public_mcp.delivery_task = Some(cx.spawn(async move |workspace, cx| {
-            loop {
-                tokio::select! {
-                    message = window_rx.recv() => {
-                        let Some(message) = message else { break; };
-                        if workspace.update(cx, |workspace, cx| match message {
+        let workspace = cx.weak_entity();
+        self.public_mcp
+            .start_delivery(self.app_lock.locked, cx, move |delivery, cx| {
+                workspace
+                    .update(cx, |workspace, cx| match delivery {
+                        Delivery::Window(message) => match message {
                             PublicMcpWindowDelivery::Request { request, accepted } => {
                                 workspace.handle_public_mcp_request(request, cx);
                                 if let Some(accepted) = accepted {
@@ -170,16 +88,15 @@ impl WorkspaceApp {
                                 workspace.settings_workspace.update(cx, |_, cx| cx.notify());
                                 cx.notify();
                             }
-                        }).is_err() { break; }
-                    }
-                    Some(effect) = effect_rx.recv() => {
-                        if workspace.update(cx, |workspace, cx| match effect {
-                            PublicMcpHostEffect::SavedForwardsChanged => workspace.queue_cloud_sync_dirty_refresh(cx),
-                        }).is_err() { break; }
-                    }
-                }
-            }
-        }));
+                        },
+                        Delivery::Effect(effect) => match effect {
+                            PublicMcpHostEffect::SavedForwardsChanged => {
+                                workspace.queue_cloud_sync_dirty_refresh(cx)
+                            }
+                        },
+                    })
+                    .is_ok()
+            });
     }
 
     fn public_mcp_settings_visible(&self, cx: &App) -> bool {
@@ -372,13 +289,19 @@ impl WorkspaceApp {
         use PublicMcpClientEffect::*;
         for effect in effects {
             match effect {
-                RevokeRecordings => self.stop_public_mcp_recordings(client, None, true, cx),
-                StopRecordings => self.stop_public_mcp_recordings(client, None, false, cx),
+                RevokeRecordings => self
+                    .live_sessions()
+                    .stop_public_mcp_recordings(client, None, true, cx),
+                StopRecordings => self
+                    .live_sessions()
+                    .stop_public_mcp_recordings(client, None, false, cx),
                 CloseTerminals => self.revoke_public_mcp_client_terminals(client, None, cx),
                 CloseNodeTerminals(ids) => {
                     self.revoke_public_mcp_client_terminals(client, Some(ids), cx)
                 }
-                ReleaseBorrowedTerminals => self.release_public_mcp_borrowed_terminals(client),
+                ReleaseBorrowedTerminals => self
+                    .public_mcp
+                    .release_public_mcp_borrowed_terminals(client),
                 CloseDesktops => self.revoke_public_mcp_client_desktops(client, cx),
                 SetDesktopObservation(enabled) => {
                     self.set_public_mcp_client_desktop_observation(client, enabled, cx)
@@ -499,20 +422,20 @@ impl WorkspaceApp {
                     self.handle_public_mcp_terminal_browse(request, cx)
                 }
                 PublicToolCall::ReleaseTerminal(_) => {
-                    self.handle_public_mcp_terminal_release(request)
+                    self.public_mcp.handle_public_mcp_terminal_release(request)
                 }
-                PublicToolCall::TerminalState(_) => {
-                    self.handle_public_mcp_terminal_state(request, cx)
-                }
-                PublicToolCall::TerminalHistory(_) => {
-                    self.handle_public_mcp_terminal_history(request, cx)
-                }
-                PublicToolCall::ReadTerminal(_) => {
-                    self.handle_public_mcp_terminal_read(request, cx)
-                }
-                PublicToolCall::FindTerminal(_) => {
-                    self.handle_public_mcp_terminal_find(request, cx)
-                }
+                PublicToolCall::TerminalState(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_terminal_state(request, cx),
+                PublicToolCall::TerminalHistory(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_terminal_history(request, cx),
+                PublicToolCall::ReadTerminal(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_terminal_read(request, cx),
+                PublicToolCall::FindTerminal(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_terminal_find(request, cx),
                 PublicToolCall::CheckDiscoveryTarget { target_ref } => {
                     let available = self
                         .public_mcp
@@ -531,7 +454,7 @@ impl WorkspaceApp {
                     input_state,
                     control,
                 } => {
-                    match self.public_mcp_terminal_input_check(
+                    match self.live_sessions().public_mcp_terminal_input_check(
                         &request.client_ref,
                         terminal_ref,
                         input_state.as_ref(),
@@ -550,40 +473,40 @@ impl WorkspaceApp {
                         Err(reason) => request.finish(ToolEnvelope::failed(reason)),
                     }
                 }
-                PublicToolCall::SubmitTerminal(_) => {
-                    self.handle_public_mcp_terminal_submit(request, cx)
-                }
-                PublicToolCall::ResizeTerminal(_) => {
-                    self.handle_public_mcp_terminal_resize(request, cx)
-                }
-                PublicToolCall::ControlTerminal(_) => {
-                    self.handle_public_mcp_terminal_control(request, cx)
-                }
+                PublicToolCall::SubmitTerminal(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_terminal_submit(request, cx),
+                PublicToolCall::ResizeTerminal(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_terminal_resize(request, cx),
+                PublicToolCall::ControlTerminal(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_terminal_control(request, cx),
                 PublicToolCall::CloseTerminal(_) => {
                     self.handle_public_mcp_terminal_close(request, cx)
                 }
-                PublicToolCall::RecordingsControl(_) | PublicToolCall::RecordingsStatus(_) => {
-                    self.handle_public_mcp_recording(request, cx)
-                }
+                PublicToolCall::RecordingsControl(_) | PublicToolCall::RecordingsStatus(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_recording(request, cx),
                 PublicToolCall::OpenDesktop(_) => self.handle_public_mcp_desktop_open(request, cx),
-                PublicToolCall::DesktopState(_) => {
-                    self.handle_public_mcp_desktop_state(request, cx)
-                }
-                PublicToolCall::DesktopFrame(_) | PublicToolCall::DesktopAct(_) => {
-                    self.handle_public_mcp_desktop_frame(request, cx)
-                }
-                PublicToolCall::DesktopInput(_) => {
-                    self.handle_public_mcp_desktop_input(request, cx)
-                }
-                PublicToolCall::ResizeDesktop(_) => {
-                    self.handle_public_mcp_desktop_resize(request, cx)
-                }
-                PublicToolCall::ReadDesktopClipboard(_) => {
-                    self.handle_public_mcp_desktop_clipboard_read(request, cx)
-                }
-                PublicToolCall::WriteDesktopClipboard(_) => {
-                    self.handle_public_mcp_desktop_clipboard_write(request, cx)
-                }
+                PublicToolCall::DesktopState(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_desktop_state(request, cx),
+                PublicToolCall::DesktopFrame(_) | PublicToolCall::DesktopAct(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_desktop_frame(request, cx),
+                PublicToolCall::DesktopInput(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_desktop_input(request, cx),
+                PublicToolCall::ResizeDesktop(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_desktop_resize(request, cx),
+                PublicToolCall::ReadDesktopClipboard(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_desktop_clipboard_read(request, cx),
+                PublicToolCall::WriteDesktopClipboard(_) => self
+                    .live_sessions()
+                    .handle_public_mcp_desktop_clipboard_write(request, cx),
                 PublicToolCall::ReconnectDesktop(_) => {
                     self.handle_public_mcp_desktop_reconnect(request, cx)
                 }

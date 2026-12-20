@@ -27,6 +27,11 @@ oxideterm-theme = { path = "../oxideterm-theme" }
 tracing.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+uuid.workspace = true
+oxideterm-connections = { path = "../oxideterm-connections" }
+oxideterm-ssh = { path = "../oxideterm-ssh" }
+oxideterm-sftp-console = { path = "../oxideterm-sftp-console" }
+oxideterm-terminal = { path = "../oxideterm-terminal" }
 tokio.workspace = true
 oxideterm-audit = { path = "../oxideterm-audit" }
 oxideterm-gpui-terminal = { path = "../oxideterm-gpui-terminal" }
@@ -56,3 +61,5 @@ raw-window-handle.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+tempfile = "3.23"
+zeroize.workspace = true

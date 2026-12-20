@@ -1,11 +1,11 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use oxideterm_forwarding::{ForwardRule, ForwardStatus, ForwardType, ForwardingManager};
+use crate::{ForwardRule, ForwardStatus, ForwardType, ForwardingManager};
 use oxideterm_ssh::{PhaseResult, ReconnectForwardRule};
 use std::sync::Arc;
 
-pub(in crate::workspace) async fn cleanup_reconnect_created_forwards(
+pub async fn cleanup_reconnect_created_forwards(
     created_forwards: &[(Arc<ForwardingManager>, String)],
 ) {
     // Cleanup belongs to the exact manager that created the listener, not a
@@ -15,9 +15,7 @@ pub(in crate::workspace) async fn cleanup_reconnect_created_forwards(
     }
 }
 
-pub(in crate::workspace) fn reconnect_forward_rule_from_rule(
-    rule: ForwardRule,
-) -> ReconnectForwardRule {
+pub fn reconnect_forward_rule_from_rule(rule: ForwardRule) -> ReconnectForwardRule {
     ReconnectForwardRule {
         id: rule.id,
         forward_type: forward_type_to_snapshot(rule.forward_type).to_string(),
@@ -30,9 +28,7 @@ pub(in crate::workspace) fn reconnect_forward_rule_from_rule(
     }
 }
 
-pub(in crate::workspace) fn forward_rule_from_reconnect_snapshot(
-    rule: &ReconnectForwardRule,
-) -> Option<ForwardRule> {
+pub fn forward_rule_from_reconnect_snapshot(rule: &ReconnectForwardRule) -> Option<ForwardRule> {
     let mut restored = match rule.forward_type.as_str() {
         "local" => ForwardRule::local(
             rule.bind_address.clone(),
@@ -59,7 +55,7 @@ pub(in crate::workspace) fn forward_rule_from_reconnect_snapshot(
     Some(restored)
 }
 
-pub(in crate::workspace) fn forward_restore_key_for_rule(rule: &ForwardRule) -> String {
+pub fn forward_restore_key_for_rule(rule: &ForwardRule) -> String {
     [
         forward_type_to_snapshot(rule.forward_type).to_string(),
         rule.bind_address.clone(),
@@ -70,9 +66,7 @@ pub(in crate::workspace) fn forward_restore_key_for_rule(rule: &ForwardRule) -> 
     .join(":")
 }
 
-pub(in crate::workspace) fn forward_restore_key_for_snapshot_rule(
-    rule: &ReconnectForwardRule,
-) -> String {
+pub fn forward_restore_key_for_snapshot_rule(rule: &ReconnectForwardRule) -> String {
     [
         rule.forward_type.clone(),
         rule.bind_address.clone(),
@@ -83,7 +77,7 @@ pub(in crate::workspace) fn forward_restore_key_for_snapshot_rule(
     .join(":")
 }
 
-pub(in crate::workspace) fn forward_restore_failure_label(rule: &ReconnectForwardRule) -> String {
+pub fn forward_restore_failure_label(rule: &ReconnectForwardRule) -> String {
     match rule.forward_type.as_str() {
         "dynamic" => format!("dynamic {}:{}", rule.bind_address, rule.bind_port),
         forward_type => format!(
@@ -93,7 +87,7 @@ pub(in crate::workspace) fn forward_restore_failure_label(rule: &ReconnectForwar
     }
 }
 
-pub(in crate::workspace) fn forward_restore_result_detail(
+pub fn forward_restore_result_detail(
     restored: u32,
     failures: u32,
     failure_details: &[String],
@@ -116,7 +110,7 @@ pub(in crate::workspace) fn forward_restore_result_detail(
     detail
 }
 
-pub(in crate::workspace) fn forward_restore_phase_result(_failures: u32) -> PhaseResult {
+pub fn forward_restore_phase_result(_failures: u32) -> PhaseResult {
     // Forward restoration is best effort and does not abort later reconnect phases.
     PhaseResult::Ok
 }

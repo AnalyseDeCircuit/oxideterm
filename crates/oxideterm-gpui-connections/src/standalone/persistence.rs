@@ -1,10 +1,15 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 use oxideterm_connections::{
     MoshProfile, RemoteDesktopProfile, SavedAuth, SavedEtJumphost, SavedEtProfile, SavedEtTunnel,
     SavedEtTunnelEndpoint, SavedProxyHop, SavedUpstreamProxyAuth, SavedUpstreamProxyConfig,
     SavedUpstreamProxyPolicy, SavedUpstreamProxyProtocol,
 };
+use oxideterm_ssh::AuthMethod;
 use serde::{Deserialize, Serialize};
+use std::fs;
 
 #[derive(Serialize, Deserialize)]
 struct SessionSnapshot {
@@ -52,7 +57,7 @@ enum LaunchSnapshot {
 }
 
 impl StandaloneConnectionRegistry {
-    pub(in crate::workspace) fn restore(path: PathBuf, store: &ConnectionStore) -> Self {
+    pub fn restore(path: PathBuf, store: &ConnectionStore) -> Self {
         let snapshots = match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<Vec<SessionSnapshot>>(&bytes) {
                 Ok(snapshots) => snapshots,
@@ -101,7 +106,7 @@ impl StandaloneConnectionRegistry {
         }
     }
 
-    pub(super) fn persist(&self) {
+    pub fn persist(&self) {
         let Some(path) = &self.snapshot_path else {
             return;
         };
@@ -131,14 +136,14 @@ impl StandaloneConnectionRegistry {
         }
     }
 
-    pub(in crate::workspace) fn connection_id_for_attempt(&self, attempt: &str) -> Option<String> {
+    pub fn connection_id_for_attempt(&self, attempt: &str) -> Option<String> {
         self.records
             .iter()
             .find(|record| record.attempt_id == attempt)
             .map(|record| record.id.clone())
     }
 
-    pub(in crate::workspace) fn replace_launch_for_attempt(
+    pub fn replace_launch_for_attempt(
         &mut self,
         attempt: &str,
         title: String,
@@ -328,14 +333,14 @@ impl LaunchSnapshot {
                             baud_rate: profile.baud_rate,
                             data_bits: profile.data_bits,
                             stop_bits: profile.stop_bits,
-                            parity: new_connection::terminal_serial_parity_from_profile(
+                            parity: crate::form_state::terminal_serial_parity_from_profile(
                                 &profile.parity,
                             ),
-                            flow_control: new_connection::terminal_serial_flow_from_profile(
+                            flow_control: crate::form_state::terminal_serial_flow_from_profile(
                                 &profile.flow_control,
                             ),
                             runtime_options:
-                                new_connection::terminal_serial_runtime_options_from_profile(
+                                crate::form_state::terminal_serial_runtime_options_from_profile(
                                     profile,
                                 ),
                         },
@@ -352,9 +357,10 @@ impl LaunchSnapshot {
                         upstream_proxy: profile.upstream_proxy.clone(),
                         config: TelnetSessionConfig {
                             pre_connect_command: None,
-                            line_endings: new_connection::terminal_telnet_line_endings_from_profile(
-                                profile,
-                            ),
+                            line_endings:
+                                crate::form_state::terminal_telnet_line_endings_from_profile(
+                                    profile,
+                                ),
                             host: profile.host.clone(),
                             port: profile.port,
                         },
@@ -552,10 +558,10 @@ fn auth_metadata(auth: &AuthMethod) -> SavedAuth {
 }
 
 impl StandaloneConnectionRecord {
-    fn reauthentication_form(&self) -> Option<new_connection::NewConnectionForm> {
+    pub fn reauthentication_form(&self) -> Option<crate::form_state::NewConnectionForm> {
         let mut form = match &self.launch {
             StandaloneConnectionLaunch::RestoredMosh { profile } => {
-                let mut form = new_connection::form_from_mosh_profile(profile, String::new());
+                let mut form = crate::form_state::form_from_mosh_profile(profile, String::new());
                 form.mosh_profile_id = None;
                 form.select_login_credential(None);
                 for hop in &mut form.proxy_hops {
@@ -564,13 +570,13 @@ impl StandaloneConnectionRecord {
                 form
             }
             StandaloneConnectionLaunch::RestoredEt { profile } => {
-                let mut form = new_connection::form_from_et_profile(profile, String::new());
+                let mut form = crate::form_state::form_from_et_profile(profile, String::new());
                 form.et_profile_id = None;
                 form
             }
             StandaloneConnectionLaunch::RestoredRemoteDesktop { profile } => {
                 let mut form =
-                    new_connection::form_from_remote_desktop_profile(profile, String::new());
+                    crate::form_state::form_from_remote_desktop_profile(profile, String::new());
                 form.remote_desktop_profile_id = None;
                 form
             }
@@ -581,28 +587,5 @@ impl StandaloneConnectionRecord {
         Some(form)
     }
 }
-
-impl WorkspaceApp {
-    pub(super) fn open_restored_standalone_form(
-        &mut self,
-        id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(form) = self
-            .standalone_connections
-            .record(id)
-            .and_then(StandaloneConnectionRecord::reauthentication_form)
-        else {
-            return false;
-        };
-        self.open_new_connection_form(window, cx);
-        self.update_connection_form_state(cx, |state| state.form = Some(form));
-        self.sync_session_retention(cx);
-        cx.notify();
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests;

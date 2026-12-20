@@ -2,31 +2,7 @@ use super::*;
 use oxideterm_gpui_settings_view::mcp_page::McpSettingsRequest;
 use oxideterm_gpui_settings_view::proxy_page::ProxyRequest;
 
-#[derive(serde::Serialize)]
-struct PublicMcpStdioEnvironment<'a> {
-    #[serde(rename = "OXIDETERM_MCP_TOKEN")]
-    credential: &'a str,
-}
-
-#[derive(serde::Serialize)]
-struct PublicMcpStdioConfig<'a> {
-    command: &'static str,
-    args: [&'static str; 2],
-    env: PublicMcpStdioEnvironment<'a>,
-}
-
-fn public_mcp_stdio_json(credential: &str) -> zeroize::Zeroizing<String> {
-    // Borrow the credential during serialization so the JSON output is the only temporary copy.
-    zeroize::Zeroizing::new(
-        serde_json::to_string_pretty(&PublicMcpStdioConfig {
-            command: CLI_COMPANION_COMMAND_NAME,
-            args: ["mcp", "bridge"],
-            env: PublicMcpStdioEnvironment { credential },
-        })
-        .expect("serializing the stdio MCP configuration cannot fail"),
-    )
-}
-
+use oxideterm_gpui_settings_view::mcp_page::public_mcp_stdio_json;
 impl WorkspaceApp {
     pub(in crate::workspace) fn open_public_mcp_client_editor(
         &mut self,
@@ -224,22 +200,5 @@ impl WorkspaceApp {
         if let Some(edit) = edit {
             self.edit_settings(edit, cx);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stdio_mcp_json_escapes_the_one_time_credential() {
-        let credential = "credential-with-\"quote\\slash";
-        let config = public_mcp_stdio_json(credential);
-        let value: serde_json::Value =
-            serde_json::from_str(&config).expect("parse generated stdio MCP configuration");
-
-        assert_eq!(value["command"], CLI_COMPANION_COMMAND_NAME);
-        assert_eq!(value["args"], serde_json::json!(["mcp", "bridge"]));
-        assert_eq!(value["env"]["OXIDETERM_MCP_TOKEN"], credential);
     }
 }

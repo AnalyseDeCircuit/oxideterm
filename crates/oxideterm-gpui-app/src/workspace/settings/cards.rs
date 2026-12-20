@@ -250,6 +250,9 @@ impl WorkspaceApp {
             cx.notify();
             return;
         }
+        if oxideterm_gpui_settings_view::input::has_dedicated_draft_owner(input) {
+            return;
+        }
         match input {
             SettingsInput::PublicMcpPort => {
                 self.public_mcp
@@ -291,49 +294,6 @@ impl WorkspaceApp {
                 });
                 cx.notify();
             }
-            SettingsInput::PortableCurrentPassword
-            | SettingsInput::PortableNewPassword
-            | SettingsInput::PortableConfirmPassword
-            | SettingsInput::VaultCurrentPassword
-            | SettingsInput::VaultNewPassword
-            | SettingsInput::VaultConfirmPassword => {}
-            SettingsInput::AppLockCurrentPassword
-            | SettingsInput::AppLockNewPassword
-            | SettingsInput::AppLockConfirmPassword => {}
-            SettingsInput::ManagedKeyFilePath
-            | SettingsInput::ManagedKeyFileName
-            | SettingsInput::ManagedKeyFilePassphrase
-            | SettingsInput::ManagedKeyPasteName
-            | SettingsInput::ManagedKeyPastePrivateKey
-            | SettingsInput::ManagedKeyPastePassphrase
-            | SettingsInput::ManagedKeyRenameName
-            | SettingsInput::ManagedKeyGenerateName
-            | SettingsInput::ManagedKeyGenerateComment
-            | SettingsInput::ManagedKeyGeneratePassphrase
-            | SettingsInput::ConnectionImportTargetGroup
-            | SettingsInput::ConnectionImportMasterPassword
-            | SettingsInput::ConnectionImportAiText
-            | SettingsInput::ConnectionImportAiDocUrl
-            | SettingsInput::ConnectionImportAiDocText => {}
-            SettingsInput::LocalPrivilegeLabel
-            | SettingsInput::LoginName
-            | SettingsInput::LoginKey
-            | SettingsInput::LoginAgentEndpoint
-            | SettingsInput::LoginCertificate
-            | SettingsInput::LoginSecret
-            | SettingsInput::TotpName
-            | SettingsInput::TotpSecret
-            | SettingsInput::TotpPattern
-            | SettingsInput::TotpPeriod
-            | SettingsInput::LocalPrivilegeUsernameHint
-            | SettingsInput::LocalPrivilegeSecret
-            | SettingsInput::LocalPrivilegePromptPatterns
-            | SettingsInput::LocalPrivilegeHostPatterns
-            | SettingsInput::LocalPrivilegeSecondFactorPatterns
-            | SettingsInput::LocalPrivilegeSecondFactorUserHint => {}
-            SettingsInput::NetworkProxyPassword
-            | SettingsInput::NetworkProxyTestHost
-            | SettingsInput::NetworkProxyTestPort => {}
             SettingsInput::PluginSetting(index) => {
                 let Some(setting) = self
                     .plugin_entity

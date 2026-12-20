@@ -2,6 +2,8 @@
 
 mod components;
 pub mod data;
+#[cfg(not(target_family = "wasm"))]
+pub mod entity;
 mod forms;
 mod helpers;
 mod model;

@@ -1,69 +1,41 @@
-use std::{
-    collections::{HashMap, VecDeque},
-    sync::Arc,
-    time::{Duration, Instant},
-};
-
 use gpui::{AnyElement, App, Context, KeyDownEvent, Window};
-use oxideterm_forwarding::{
-    ForwardEvent, ForwardRule, ForwardStats, ForwardStatus, ForwardUpdate, ForwardingManager,
-    ForwardingRegistry, PortDetectionSnapshot,
-};
+use oxideterm_forwarding::{ForwardEvent, ForwardRule, ForwardStatus};
 use oxideterm_gpui_forwards::{
-    FORWARDS_PORT_SCAN_INTERVAL, ForwardingQuickAction, ForwardingRuntimeSnapshot,
-    ForwardsPageState, ForwardsSampler, ForwardsSamplingDue, ForwardsViewBindings, ForwardsViews,
-    PortDetectionViewState,
+    FORWARDS_PORT_SCAN_INTERVAL, ForwardsPageState, ForwardsViewBindings, ForwardsViews,
 };
 use oxideterm_gpui_terminal::{TerminalNotice, TerminalNoticeVariant};
-use oxideterm_ssh::{ConnectionState, NodeId, NodeReadiness, NodeRouter, PhaseResult};
+use oxideterm_ssh::{ConnectionState, NodeId, NodeReadiness};
 use oxideterm_workspace::{Tab, TabId, TabKind, TabTitleSource};
 
 use super::{ActiveSurface, WorkspaceApp};
 
 mod actions;
-mod ai;
-mod entity;
+
 mod mount;
 mod pages;
-mod reconnect;
-mod runtime_service;
-
-pub(in crate::workspace) use entity::{
+pub(in crate::workspace) use oxideterm_forwarding::service::{
+    ForwardRestoreReader, ForwardStopRequest, ForwardingRuntimeService,
+    ReconnectForwardRestoreRequest,
+    reconnect::{cleanup_reconnect_created_forwards, reconnect_forward_rule_from_rule},
+};
+pub(in crate::workspace) use oxideterm_gpui_forwards::entity::{
     ForwardingDeliveryIntent, ForwardingPageScope, ForwardingWorkspaceEntity,
     ForwardingWorkspaceEvent,
 };
 pub(in crate::workspace) use oxideterm_gpui_forwards::{ForwardInput, ForwardingRuntimeOperation};
-pub(in crate::workspace) use reconnect::{
-    cleanup_reconnect_created_forwards, forward_restore_failure_label,
-    forward_restore_key_for_rule, forward_restore_key_for_snapshot_rule,
-    forward_restore_phase_result, forward_restore_result_detail,
-    forward_rule_from_reconnect_snapshot, reconnect_forward_rule_from_rule,
-};
-pub(in crate::workspace) use runtime_service::{
-    ForwardRestoreReader, ForwardStopRequest, ForwardingRuntimeService,
-    ReconnectForwardRestoreRequest,
+mod shutdown;
+use shutdown::{
+    WORKSPACE_SESSION_SERVICE_SHUTDOWN_GRACE_PERIOD, shutdown_workspace_session_services_blocking,
 };
 
-pub(super) const FORWARDS_NODE_SESSION_PREFIX: &str = "node:";
-
-pub(super) enum ForwardingWorkerResult {
-    Operation {
-        tab_id: TabId,
-        message_key: &'static str,
-        sync_saved_forwards_on_success: bool,
-        result: Result<(), String>,
-    },
-    PortScan {
-        node_id: NodeId,
-        connection_id: Option<String>,
-        result: Result<PortDetectionSnapshot, String>,
-    },
-    ReconnectRestore {
-        node_id: NodeId,
-        result: PhaseResult,
-        restored: u32,
-        detail: String,
-        job_id: String,
-        created_forwards: Vec<(Arc<ForwardingManager>, String)>,
-    },
+impl WorkspaceApp {
+    pub(in crate::workspace) fn shutdown_final_session_services(&self) {
+        // This runs only from WorkspaceApp Entity release, after all window leases are gone.
+        let _ = shutdown_workspace_session_services_blocking(
+            self.forwarding_runtime.as_ref(),
+            self.sftp_transfer_manager.as_ref(),
+            self.forwarding_service.registry(),
+            WORKSPACE_SESSION_SERVICE_SHUTDOWN_GRACE_PERIOD,
+        );
+    }
 }

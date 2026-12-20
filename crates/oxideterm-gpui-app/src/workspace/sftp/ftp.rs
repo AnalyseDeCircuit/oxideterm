@@ -1,6 +1,5 @@
 use super::*;
 pub(in crate::workspace) use oxideterm_sftp::FtpRuntime;
-pub(super) use oxideterm_sftp::MutationSession;
 
 impl WorkspaceApp {
     pub(super) fn transfer_protocol_for_remote(
@@ -19,23 +18,5 @@ impl WorkspaceApp {
             return RemoteTransferProtocol::Container;
         }
         configured_transfer_protocol(self.settings_store.settings().sftp.transfer_protocol)
-    }
-}
-
-impl SftpRemoteBackend {
-    pub(super) async fn mutation_session(&self) -> Result<MutationSession, String> {
-        match self {
-            Self::Ftp { runtime } => Ok(MutationSession::Ftp {
-                session: tokio::sync::Mutex::new(runtime.transfer().await?),
-                cancel: runtime.cancel.clone(),
-            }),
-            Self::Container { runtime } => Ok(MutationSession::Container {
-                runtime: runtime.clone(),
-            }),
-            _ => self
-                .acquire_transfer_sftp()
-                .await
-                .map(MutationSession::Sftp),
-        }
     }
 }

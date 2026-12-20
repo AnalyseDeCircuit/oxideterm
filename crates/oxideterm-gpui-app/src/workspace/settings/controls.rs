@@ -1,8 +1,8 @@
 use super::*;
 use oxideterm_gpui_settings_view::components::{SettingsWindowDispatch, SettingsWindowRequest};
 use oxideterm_gpui_settings_view::select_menu::{
-    ExternalSelect, ExternalSelectInputs, KnowledgeSelectInputs, LocalShellOption,
-    SelectMenuRequest, SettingsSelectMenu, settings_select_popover,
+    ExternalSelect, KnowledgeSelectInputs, SelectMenuRequest, SettingsSelectMenu,
+    settings_select_popover,
 };
 use oxideterm_gpui_settings_view::theme_picker::SettingsThemePickerFrame;
 
@@ -187,7 +187,6 @@ impl WorkspaceApp {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let settings = self.settings_store.settings();
         let knowledge_dialog_visible = self
             .knowledge_page(cx)
             .read(cx)
@@ -293,67 +292,23 @@ impl WorkspaceApp {
                 }
             });
         });
-        let shells = if matches!(
-            open_select,
-            SettingsSelect::LocalShell | SettingsSelect::LocalShellSemanticScheme(_)
-        ) {
-            self.effective_local_shells_for_settings(settings)
-                .into_iter()
-                .map(|shell| LocalShellOption {
-                    id: shell.id,
-                    label: shell.label,
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let commands = &self.terminal.read(cx).quick_commands.store.commands;
-        let trigger_commands = if open_select == SettingsSelect::TerminalTriggerQuickCommand {
-            commands
-                .iter()
-                .filter(|command| {
-                    oxideterm_quick_commands::quick_command_can_run_non_interactively(command)
-                })
-                .map(|command| (command.id.clone(), command.name.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
         let ai = self.knowledge_page(cx).read(cx);
-        let select_menu = SettingsSelectMenu {
-            settings,
-            i18n: &self.i18n,
-            tokens: &self.tokens,
-            settings_workspace: &self.settings_workspace,
-            external: ExternalSelectInputs {
-                provider_type: self.settings_views.ai_providers.read(cx).provider_type(),
-                mcp_transport: self
-                    .settings_workspace
-                    .read(cx)
-                    .ai_mcp
-                    .draft()
-                    .map(|draft| draft.transport),
-                mcp_auth: self
-                    .settings_workspace
-                    .read(cx)
-                    .ai_mcp
-                    .draft()
-                    .map(|draft| draft.auth_header_mode),
-            },
-            knowledge: KnowledgeSelectInputs {
+        let select_menu = SettingsSelectMenu::for_settings(
+            self.settings_components(),
+            &self.settings_workspace,
+            &self.connection_store,
+            open_select,
+            &self.local_shells,
+            &self.terminal.read(cx).quick_commands.store.commands,
+            self.settings_views.ai_providers.read(cx).provider_type(),
+            KnowledgeSelectInputs {
                 connections: self.connection_store.connections(),
                 collection_scope: ai.knowledge_new_collection_connection_id(),
                 document_format: ai.knowledge_new_document_format(),
             },
-            store: &self.connection_store,
-            shells,
-            first_command: commands
-                .first()
-                .map(|command| command.id.clone())
-                .unwrap_or_default(),
-            trigger_commands,
             dispatch,
-        };
+            cx,
+        );
         select_menu.render(active_tab, open_select, width, cx)
     }
 

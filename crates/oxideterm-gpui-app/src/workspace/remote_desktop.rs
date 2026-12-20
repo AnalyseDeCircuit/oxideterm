@@ -15,8 +15,7 @@ use oxideterm_workspace::{Tab, TabKind, TabTitleSource};
 use zeroize::Zeroizing;
 
 pub(in crate::workspace) use oxideterm_gpui_remote_desktop::{
-    RemoteDesktopPublicClipboardSnapshot, RemoteDesktopSessionEntity, RemoteDesktopSshTunnelLease,
-    RemoteDesktopWorkspaceEntity,
+    RemoteDesktopSessionEntity, RemoteDesktopSshTunnelLease, RemoteDesktopWorkspaceEntity,
 };
 
 mod certificate;

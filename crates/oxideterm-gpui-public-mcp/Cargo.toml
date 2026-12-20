@@ -1,0 +1,23 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-gpui-public-mcp"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+[dependencies]
+oxideterm-audit = { path = "../oxideterm-audit" }
+gpui.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
+oxideterm-gpui-terminal = { path = "../oxideterm-gpui-terminal" }
+oxideterm-gpui-remote-desktop = { path = "../oxideterm-gpui-remote-desktop" }
+oxideterm-public-mcp = { path = "../oxideterm-public-mcp" }
+oxideterm-public-mcp-host = { path = "../oxideterm-public-mcp-host" }
+oxideterm-sftp = { path = "../oxideterm-sftp" }
+oxideterm-ssh = { path = "../oxideterm-ssh" }
+oxideterm-terminal = { path = "../oxideterm-terminal" }
+oxideterm-workspace = { path = "../oxideterm-workspace" }
+oxideterm-remote-desktop = { path = "../oxideterm-remote-desktop" }

@@ -1,9 +1,13 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
 use oxideterm_connections::{BleProfile, ConnectionStoreData, SerialProfile, TelnetProfile};
 use oxideterm_remote_desktop::{
     RemoteDesktopEndpoint, RemoteDesktopProtocol, RemoteDesktopProxyAuth, RemoteDesktopSocksProxy,
     builtin_provider_registry,
 };
+use std::sync::Arc;
 
 #[test]
 fn saved_sessions_restore_from_current_profiles_and_removed_sessions_stay_removed() {
@@ -222,7 +226,7 @@ fn temporary_sessions_persist_metadata_and_reauthenticate_into_the_same_record()
         expected_host_key_fingerprint: None,
     }]);
     let profile = MoshProfile::new("shell", "mosh.test", 22, "operator", SavedAuth::Agent);
-    let mut options = new_connection::mosh_options_from_profile(&profile);
+    let mut options = crate::profiles::mosh_options_from_profile(&profile);
     options.saved_profile_id = None;
     options.public_mcp_open_token = Some("automation-token".into());
     options.udp_host_override = Some("udp.test".into());
@@ -387,7 +391,7 @@ fn temporary_sessions_persist_metadata_and_reauthenticate_into_the_same_record()
         );
     }
     let attempt = restored.begin_reconnect(&mosh_id).unwrap();
-    let options = new_connection::mosh_options_from_profile(&profile);
+    let options = crate::profiles::mosh_options_from_profile(&profile);
     restored.replace_launch_for_attempt(
         &attempt,
         "updated shell".into(),

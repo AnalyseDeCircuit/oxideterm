@@ -82,6 +82,7 @@ oxideterm-portable-runtime = { path = "../oxideterm-portable-runtime" }
 oxideterm-preview = { path = "../oxideterm-preview" }
 oxideterm-public-mcp = { path = "../oxideterm-public-mcp" }
 oxideterm-public-mcp-host = { path = "../oxideterm-public-mcp-host" }
+oxideterm-gpui-public-mcp = { path = "../oxideterm-gpui-public-mcp" }
 oxideterm-quick-commands = { path = "../oxideterm-quick-commands" }
 oxideterm-remote-desktop = { path = "../oxideterm-remote-desktop" }
 oxideterm-render-policy = { path = "../oxideterm-render-policy" }

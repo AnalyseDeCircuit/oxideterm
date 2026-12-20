@@ -184,3 +184,54 @@ mod tests {
         });
     }
 }
+
+// These fields commit through the owning dialog or entity, not the window draft.
+#[cfg(not(target_family = "wasm"))]
+pub fn has_dedicated_draft_owner(input: SettingsInput) -> bool {
+    matches!(
+        input,
+        SettingsInput::PortableCurrentPassword
+            | SettingsInput::PortableNewPassword
+            | SettingsInput::PortableConfirmPassword
+            | SettingsInput::VaultCurrentPassword
+            | SettingsInput::VaultNewPassword
+            | SettingsInput::VaultConfirmPassword
+            | SettingsInput::AppLockCurrentPassword
+            | SettingsInput::AppLockNewPassword
+            | SettingsInput::AppLockConfirmPassword
+            | SettingsInput::ManagedKeyFilePath
+            | SettingsInput::ManagedKeyFileName
+            | SettingsInput::ManagedKeyFilePassphrase
+            | SettingsInput::ManagedKeyPasteName
+            | SettingsInput::ManagedKeyPastePrivateKey
+            | SettingsInput::ManagedKeyPastePassphrase
+            | SettingsInput::ManagedKeyRenameName
+            | SettingsInput::ManagedKeyGenerateName
+            | SettingsInput::ManagedKeyGenerateComment
+            | SettingsInput::ManagedKeyGeneratePassphrase
+            | SettingsInput::ConnectionImportTargetGroup
+            | SettingsInput::ConnectionImportMasterPassword
+            | SettingsInput::ConnectionImportAiText
+            | SettingsInput::ConnectionImportAiDocUrl
+            | SettingsInput::ConnectionImportAiDocText
+            | SettingsInput::LocalPrivilegeLabel
+            | SettingsInput::LoginName
+            | SettingsInput::LoginKey
+            | SettingsInput::LoginAgentEndpoint
+            | SettingsInput::LoginCertificate
+            | SettingsInput::LoginSecret
+            | SettingsInput::TotpName
+            | SettingsInput::TotpSecret
+            | SettingsInput::TotpPattern
+            | SettingsInput::TotpPeriod
+            | SettingsInput::LocalPrivilegeUsernameHint
+            | SettingsInput::LocalPrivilegeSecret
+            | SettingsInput::LocalPrivilegePromptPatterns
+            | SettingsInput::LocalPrivilegeHostPatterns
+            | SettingsInput::LocalPrivilegeSecondFactorPatterns
+            | SettingsInput::LocalPrivilegeSecondFactorUserHint
+            | SettingsInput::NetworkProxyPassword
+            | SettingsInput::NetworkProxyTestHost
+            | SettingsInput::NetworkProxyTestPort
+    )
+}

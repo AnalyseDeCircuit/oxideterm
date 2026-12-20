@@ -14,6 +14,8 @@ pub mod keybindings;
 mod knowledge_cards;
 mod known_hosts_page;
 pub mod labels;
+#[cfg(not(target_family = "wasm"))]
+pub mod lock_screen;
 mod navigation;
 pub mod options;
 pub mod plugin_manager;

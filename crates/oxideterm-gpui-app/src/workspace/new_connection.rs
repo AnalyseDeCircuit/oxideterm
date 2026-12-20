@@ -1,3 +1,4 @@
+use oxideterm_gpui_connections::managed_keys::ManagedKeyHost;
 use oxideterm_gpui_connections::{entity, form_state};
 mod form_view;
 mod ftp;
@@ -24,14 +25,13 @@ pub(super) use entity::{ConnectionFlowEvent, NativeProxyConnectRun};
 pub(super) use form_state::{
     CONNECTION_NOTES_LINE_HEIGHT, CONNECTION_NOTES_VERTICAL_PADDING, NewConnectionField,
     NewConnectionForm, NewConnectionSelect, NewConnectionTransport, SavedConnectionPromptAction,
-    form_from_et_profile, form_from_mosh_profile, form_from_remote_desktop_profile,
     terminal_serial_flow_from_profile, terminal_serial_parity_from_profile,
     terminal_serial_runtime_options_from_ble_profile, terminal_serial_runtime_options_from_profile,
     terminal_telnet_line_endings_from_profile,
 };
 pub(super) use oxideterm_gpui_connections::ConnectionFormState;
 pub(super) use oxideterm_gpui_connections::ble::{
-    BleConnectionWorkerResult, BleOpenRequest, BlePendingOpen, BleStandaloneTarget, BleTraceTarget,
+    BleConnectionWorkerResult, BleOpenRequest, BleStandaloneTarget, BleTraceTarget,
 };
 pub(in crate::workspace) use password_prompt::SavedAuthSaveTarget;
 pub(super) use ssh_flow::{
@@ -282,7 +282,13 @@ impl WorkspaceApp {
                 key_id: _,
                 public_key,
             } => {
-                self.start_deploy_public_key(node_id, public_key, cx);
+                self.start_deploy_public_key(
+                    node_id,
+                    public_key,
+                    self.node_router.clone(),
+                    self.forwarding_runtime.clone(),
+                    cx,
+                );
                 return;
             }
             ConnectionsWindowRequest::GenerateKeyForDeploy { algorithm } => {
@@ -605,94 +611,6 @@ impl WorkspaceApp {
         });
     }
 
-    fn generate_managed_key_for_connection_form(
-        &mut self,
-        target: NewConnectionSelect,
-        algorithm: oxideterm_connections::SshKeyGenerationAlgorithm,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let suggested_name = self
-            .connections
-            .flow
-            .read(cx)
-            .form
-            .form
-            .as_ref()
-            .and_then(|form| {
-                let label = match target {
-                    NewConnectionSelect::JumpManagedKey => form
-                        .jump_server_form
-                        .as_ref()
-                        .map(|jump| jump.host.trim())
-                        .unwrap_or(""),
-                    _ => {
-                        let name = form.name.trim();
-                        if !name.is_empty() {
-                            name
-                        } else {
-                            form.host.trim()
-                        }
-                    }
-                };
-                (!label.is_empty()).then(|| label.to_string())
-            });
-        cx.spawn(async move |workspace, cx| {
-            let generated = cx
-                .background_executor()
-                .spawn(async move {
-                    oxideterm_connections::generate_openssh_keypair(algorithm, None, None)
-                })
-                .await;
-            let _ = workspace.update(cx, |app, cx| {
-                match generated.and_then(|material| {
-                    app.connection_store.create_generated_managed_ssh_key(
-                        material.private_key,
-                        suggested_name,
-                        None,
-                    )
-                }) {
-                    Ok(info) => {
-                        app.queue_cloud_sync_dirty_refresh(cx);
-                        let key_id = info.id.clone();
-                        app.connections.flow.update(cx, |flow, cx| {
-                            if let Some(form) = flow.form.form.as_mut() {
-                                match target {
-                                    NewConnectionSelect::ManagedKey => {
-                                        form.managed_key_id = key_id;
-                                        form.focused_field = NewConnectionField::ManagedKeyId;
-                                    }
-                                    NewConnectionSelect::StandaloneSftpSecondaryManagedKey => {
-                                        form.standalone_sftp_secondary.managed_key_id = key_id;
-                                        form.focused_field =
-                                            NewConnectionField::StandaloneSftpSecondaryManagedKeyId;
-                                    }
-                                    NewConnectionSelect::JumpManagedKey => {
-                                        if let Some(jump) = form.jump_server_form.as_mut() {
-                                            jump.managed_key_id = key_id;
-                                            form.focused_field =
-                                                NewConnectionField::JumpManagedKeyId;
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                                cx.notify();
-                            }
-                        });
-                        app.connections.notify_form_input(cx);
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        app.connections.flow.update(cx, |flow, cx| {
-                            flow.set_form_feedback(None, Some(error.to_string()), cx);
-                        });
-                        cx.notify();
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-
     pub(in crate::workspace) fn open_deploy_public_key_dialog(
         &mut self,
         node_id: oxideterm_ssh::NodeId,
@@ -701,137 +619,26 @@ impl WorkspaceApp {
         let Some(node) = self.ssh_nodes.get(&node_id) else {
             return;
         };
-        let meta = self.node_router.node_metadata(&node_id);
-        let endpoint = meta.as_ref().map(|meta| {
-            let raw = format!("{}@{}:{}", meta.username, meta.host, meta.port);
-            if self.privacy_mode {
-                oxideterm_gpui_ui::mask_endpoint(&raw)
-            } else {
-                raw
-            }
-        });
-        let title = if self.privacy_mode {
-            oxideterm_gpui_ui::mask_display_name(
-                &node.title,
-                meta.as_ref().map(|meta| meta.host.as_str()),
-            )
-        } else {
-            node.title.clone()
-        };
-        let node_label = match endpoint {
-            Some(endpoint) if endpoint != title => format!("{title} · {endpoint}"),
-            _ => title,
-        };
-        let saved_connection_id = node.saved_connection_id.clone();
-        let saved_connection_managed_key_id = saved_connection_id
-            .as_deref()
-            .and_then(|id| self.connection_store.get(id))
-            .and_then(|saved| saved.auth.managed_key_id().map(str::to_owned));
-        let keys = self.connection_store.managed_ssh_keys();
-        self.connections
-            .deploy_public_key_dialog
-            .update(cx, |dialog, cx| {
-                dialog.open(
-                    oxideterm_gpui_connections::views::DeployPublicKeyDialogTarget {
-                        node_id,
-                        node_label,
-                        saved_connection_id,
-                        saved_connection_managed_key_id,
-                        keys,
-                    },
-                    cx,
-                );
-            });
-        cx.notify();
+        let title = node.title.clone();
+        let saved = node.saved_connection_id.clone();
+        self.show_deploy_dialog(
+            node_id,
+            title,
+            saved,
+            &self.node_router.clone(),
+            self.privacy_mode,
+            cx,
+        );
     }
-
-    fn start_deploy_public_key(
-        &mut self,
-        node_id: oxideterm_ssh::NodeId,
-        public_key: String,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let router = self.node_router.clone();
-        let runtime = self.forwarding_runtime.clone();
-        let node_id_for_task = node_id.clone();
-        cx.spawn(async move |workspace, cx| {
-            let join = runtime.spawn(async move {
-                router
-                    .deploy_public_key(&node_id_for_task, &public_key)
-                    .await
-            });
-            let result = match join.await {
-                Ok(Ok(outcome)) => Ok(outcome),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
-            let _ = workspace.update(cx, |app, cx| {
-                app.connections
-                    .deploy_public_key_dialog
-                    .update(cx, |dialog, cx| {
-                        dialog.finish_deploy(&node_id, result, cx);
-                    });
-                cx.notify();
-            });
-        })
-        .detach();
+}
+impl ManagedKeyHost for WorkspaceApp {
+    fn key_store(&mut self) -> &mut oxideterm_connections::ConnectionStore {
+        &mut self.connection_store
     }
-
-    fn generate_managed_key_for_deploy_dialog(
-        &mut self,
-        algorithm: oxideterm_connections::SshKeyGenerationAlgorithm,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        cx.spawn(async move |workspace, cx| {
-            let generated = cx
-                .background_executor()
-                .spawn(async move {
-                    oxideterm_connections::generate_openssh_keypair(algorithm, None, None)
-                })
-                .await;
-            let _ = workspace.update(cx, |app, cx| {
-                let outcome = generated
-                    .and_then(|material| {
-                        app.connection_store.create_generated_managed_ssh_key(
-                            material.private_key,
-                            None,
-                            None,
-                        )
-                    })
-                    .map(|info| {
-                        app.queue_cloud_sync_dirty_refresh(cx);
-                        (app.connection_store.managed_ssh_keys(), info.id)
-                    })
-                    .map_err(|error| error.to_string());
-                app.connections
-                    .deploy_public_key_dialog
-                    .update(cx, |dialog, cx| {
-                        dialog.finish_generate(outcome, cx);
-                    });
-                cx.notify();
-            });
-        })
-        .detach();
+    fn key_views(&self) -> &oxideterm_gpui_connections::views::ConnectionsViews {
+        &self.connections
     }
-
-    fn switch_saved_connection_to_managed_key(
-        &mut self,
-        connection_id: String,
-        key_id: String,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        let outcome = self
-            .connection_store
-            .set_connection_managed_ssh_key(&connection_id, &key_id)
-            .map(|_| {
-                self.queue_cloud_sync_dirty_refresh(cx);
-            })
-            .map_err(|error| error.to_string());
-        self.connections
-            .deploy_public_key_dialog
-            .update(cx, |dialog, cx| {
-                dialog.finish_switch_auth(key_id, outcome, cx);
-            });
-        cx.notify();
+    fn managed_keys_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        self.queue_cloud_sync_dirty_refresh(cx);
     }
 }

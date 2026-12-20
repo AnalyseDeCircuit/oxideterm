@@ -12,5 +12,3 @@ mod provider_keys;
 mod sections;
 #[path = "ai/skill_runtime.rs"]
 mod skill_runtime;
-#[path = "ai/surface.rs"]
-mod surface;

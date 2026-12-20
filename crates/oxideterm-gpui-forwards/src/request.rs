@@ -5,49 +5,13 @@ use oxideterm_gpui_ui::text_input::{TextInputAnchor, TextInputAnchorId, TextInpu
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
 use oxideterm_workspace::TabId;
-use std::{collections::HashMap, ops::Range, rc::Rc};
+use std::{ops::Range, rc::Rc};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ForwardingQuickAction {
-    Jupyter,
-    Tensorboard,
-    Vscode,
-}
-
-#[derive(Debug)]
-pub enum ForwardingRuntimeOperation {
-    Save {
-        rule: ForwardRule,
-    },
-    Create {
-        rule: ForwardRule,
-        check_health: bool,
-    },
-    Update {
-        forward_id: String,
-        update: ForwardUpdate,
-    },
-    Delete {
-        forward_id: String,
-    },
-    Stop {
-        forward_id: String,
-    },
-    Restart {
-        forward_id: String,
-    },
-    Quick {
-        action: ForwardingQuickAction,
-        port: u16,
-    },
-}
-
-#[derive(Clone, Default, Eq, PartialEq)]
-pub struct ForwardingRuntimeSnapshot {
-    pub rules: Vec<ForwardRule>,
-    pub names: HashMap<String, String>,
-    pub stats_by_forward_id: HashMap<String, ForwardStats>,
-}
+pub use oxideterm_workspace::forwarding::ForwardingQuickAction;
+pub type ForwardingRuntimeOperation =
+    oxideterm_workspace::forwarding::ForwardingRuntimeOperation<ForwardRule, ForwardUpdate>;
+pub type ForwardingRuntimeSnapshot =
+    oxideterm_workspace::forwarding::ForwardingRuntimeSnapshot<ForwardRule, ForwardStats>;
 
 pub struct ForwardsFrame {
     pub tab_id: TabId,

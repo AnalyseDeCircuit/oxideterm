@@ -317,6 +317,9 @@ impl WorkspaceApp {
                                     target_endpoint.port,
                                 )
                                 .await
+                                .map(|(host, port)| {
+                                    oxideterm_remote_desktop::RemoteDesktopEndpoint::new(host, port)
+                                })
                         },
                     ));
             Ok(PendingRemoteDesktopSshTunnel::new(

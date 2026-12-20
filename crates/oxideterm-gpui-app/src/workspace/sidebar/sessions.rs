@@ -45,52 +45,6 @@ fn resolve_ssh_node_post_connect_command(
         .and_then(|mut snapshot| snapshot.config.post_connect_command.take())
 }
 
-impl standalone_connections::StandaloneConnectionKind {
-    fn icon(self) -> LucideIcon {
-        match self {
-            standalone_connections::StandaloneConnectionKind::Mosh => LucideIcon::Wifi,
-            standalone_connections::StandaloneConnectionKind::Et => LucideIcon::Wifi,
-            standalone_connections::StandaloneConnectionKind::Telnet => LucideIcon::Terminal,
-            standalone_connections::StandaloneConnectionKind::Serial => LucideIcon::Cable,
-            standalone_connections::StandaloneConnectionKind::Container => LucideIcon::Package,
-            standalone_connections::StandaloneConnectionKind::Ble => LucideIcon::Bluetooth,
-            standalone_connections::StandaloneConnectionKind::Rdp => LucideIcon::Monitor,
-            standalone_connections::StandaloneConnectionKind::Vnc => LucideIcon::Layers,
-            standalone_connections::StandaloneConnectionKind::Spice => LucideIcon::Gpu,
-        }
-    }
-
-    fn protocol_badge(
-        self,
-        record: Option<&standalone_connections::StandaloneConnectionRecord>,
-    ) -> (&'static str, oxideterm_gpui_ui::StatusTone) {
-        use oxideterm_gpui_ui::StatusTone;
-        use standalone_connections::{
-            StandaloneConnectionKind as Kind, StandaloneConnectionLaunch,
-        };
-        match self {
-            Kind::Mosh => ("MOSH", StatusTone::Neutral),
-            Kind::Et => ("ET", StatusTone::Neutral),
-            Kind::Telnet => ("TELNET", StatusTone::Neutral),
-            Kind::Rdp => ("RDP", StatusTone::Info),
-            Kind::Vnc => ("VNC", StatusTone::Info),
-            Kind::Spice => ("SPICE", StatusTone::Info),
-            Kind::Serial => ("SERIAL", StatusTone::Success),
-            Kind::Ble => ("BLE", StatusTone::Success),
-            Kind::Container => {
-                let is_kube = record.is_some_and(|record| match &record.launch {
-                    StandaloneConnectionLaunch::Container { config, .. }
-                    | StandaloneConnectionLaunch::SavedContainer { config, .. } => {
-                        matches!(config.engine, oxideterm_docker::EngineTarget::Kube { .. })
-                    }
-                    _ => false,
-                });
-                (if is_kube { "KUBE" } else { "DOCKER" }, StatusTone::Success)
-            }
-        }
-    }
-}
-
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct StandaloneActiveSession {
     connection_id: String,

@@ -1,13 +1,12 @@
-use super::WorkspaceApp;
-use gpui::Context;
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::LiveSessions;
+use gpui::App;
 use oxideterm_public_mcp::{DomainRequest, PublicToolCall, history::HistoryRequest};
 
-impl WorkspaceApp {
-    pub(super) fn handle_public_mcp_terminal_history(
-        &mut self,
-        request: DomainRequest,
-        cx: &mut Context<Self>,
-    ) {
+impl LiveSessions<'_> {
+    pub fn handle_public_mcp_terminal_history(&self, request: DomainRequest, cx: &mut App) {
         let PublicToolCall::TerminalHistory(args) = &request.call else {
             return;
         };

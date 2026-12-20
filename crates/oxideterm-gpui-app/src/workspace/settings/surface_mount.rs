@@ -262,7 +262,10 @@ impl SettingsSurfaceHost for WorkspaceApp {
         &self,
         cx: &App,
     ) -> oxideterm_gpui_settings_view::components::TerminalPreviewFont {
-        Self::settings_terminal_preview_font(self.settings_store.settings(), cx)
+        oxideterm_gpui_settings_view::components::TerminalPreviewFont::resolve(
+            self.settings_store.settings(),
+            cx,
+        )
     }
     fn prepare_portable(&mut self, cx: &mut Context<Self>) {
         self.ensure_portable_settings_snapshot(cx);

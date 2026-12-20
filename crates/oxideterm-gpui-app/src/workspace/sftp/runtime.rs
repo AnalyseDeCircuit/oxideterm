@@ -1,22 +1,6 @@
 use super::*;
 use oxideterm_environment::CurrentDirectoryScope;
 
-fn sftp_terminal_directory_pane(
-    remote: &SftpRemoteId,
-    active: Option<(CurrentDirectoryScope, PaneId)>,
-    recent: &HashMap<NodeId, PaneId>,
-) -> Option<PaneId> {
-    let SftpRemoteId::Node(node) = remote else {
-        return None;
-    };
-    if let Some((CurrentDirectoryScope::SshNode(active_node), pane)) = active
-        && active_node == node.0
-    {
-        return Some(pane);
-    }
-    recent.get(node).copied()
-}
-
 use oxideterm_gpui_sftp::{sftp_open_presentation, sidebar_sftp_target};
 
 impl WorkspaceApp {
@@ -994,126 +978,9 @@ impl WorkspaceApp {
         }) else {
             return false;
         };
-        self.spawn_sftp_remote_load(request, self.sftp_view().read(cx).worker_sender());
+        self.sftp_workers()
+            .spawn_sftp_remote_load(request, self.sftp_view().read(cx).worker_sender());
         true
-    }
-
-    fn spawn_sftp_remote_load(
-        &self,
-        request: SftpRemoteLoadRequest,
-        tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
-    ) {
-        let SftpRemoteLoadRequest {
-            surface_id,
-            remote_id,
-            path,
-            view_generation,
-            audit_request,
-        } = request;
-        let session_id = format!("{}:sftp", remote_id.storage_key());
-        let runtime = self.forwarding_runtime.clone();
-        let Some(backend) = self.sftp_remote_backend(&remote_id) else {
-            if let Some(context) = audit_request {
-                context
-                    .operation(
-                        oxideterm_audit::AuditCategory::File,
-                        "file_browse",
-                        Some(&path),
-                    )
-                    .finish(
-                        oxideterm_audit::AuditOutcome::Failed,
-                        oxideterm_audit::AuditEvidence::Lifecycle,
-                        None,
-                        None,
-                    );
-            }
-            let _ = tx.send(SftpWorkerResult::RemoteList {
-                surface_id,
-                remote_id,
-                view_generation,
-                session_id,
-                path,
-                result: Err("SFTP endpoint is no longer available".to_string()),
-            });
-            return;
-        };
-        if !matches!(
-            &backend,
-            SftpRemoteBackend::Ftp { .. } | SftpRemoteBackend::Container { .. }
-        ) {
-            let owner_backend = backend.clone();
-            runtime.spawn(async move {
-                // The visible surface creates one shared SFTP channel through its explicit owner.
-                let _ = owner_backend.acquire_sftp().await;
-            });
-        }
-        runtime.spawn(async move {
-            let audit_context = audit_request.map(|request| {
-                let owner = match &backend {
-                    SftpRemoteBackend::Node {
-                        router, node_id, ..
-                    } => router.audit_context(node_id),
-                    SftpRemoteBackend::Standalone { handle } => handle.audit_context(),
-                    SftpRemoteBackend::Ftp { runtime } => {
-                        Some(runtime.endpoint_audit_context(request.clone()))
-                    }
-                    SftpRemoteBackend::Container { runtime } => {
-                        Some(runtime.endpoint_audit_context(request.clone()))
-                    }
-                };
-                owner.map_or(request.clone(), |owner| owner.with_request(&request))
-            });
-            let result = oxideterm_sftp::audit_browser_listing(
-                &path,
-                audit_context,
-                load_remote_sftp_listing(backend, &path),
-            )
-            .await;
-            let _ = tx.send(SftpWorkerResult::RemoteList {
-                surface_id,
-                remote_id,
-                view_generation,
-                session_id,
-                path,
-                result,
-            });
-        });
-    }
-
-    fn spawn_sftp_tree_children_load(
-        &self,
-        surface_id: SftpSurfaceId,
-        remote_id: SftpRemoteId,
-        view_generation: u64,
-        tree_generation: u64,
-        path: String,
-        tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
-    ) {
-        let runtime = self.forwarding_runtime.clone();
-        let Some(backend) = self.sftp_remote_backend(&remote_id) else {
-            let _ = tx.send(SftpWorkerResult::TreeChildren {
-                surface_id,
-                remote_id,
-                view_generation,
-                tree_generation,
-                path,
-                result: Err("SFTP endpoint is no longer available".to_string()),
-            });
-            return;
-        };
-        runtime.spawn(async move {
-            // Observational listing: expanding a node must not move the node's
-            // SFTP ready cwd to the expanded directory.
-            let result = load_remote_sftp_completion_listing(backend, &path).await;
-            let _ = tx.send(SftpWorkerResult::TreeChildren {
-                surface_id,
-                remote_id,
-                view_generation,
-                tree_generation,
-                path,
-                result,
-            });
-        });
     }
 
     pub(in crate::workspace) fn handle_sftp_worker_effects(
@@ -1140,13 +1007,15 @@ impl WorkspaceApp {
                     }
                 }
                 SftpWorkspaceEffect::LoadBackgroundTransfers { remote_id } => {
-                    self.spawn_sftp_background_transfer_load_with_sender(
-                        remote_id,
-                        delivery.clone(),
-                    );
+                    self.sftp_workers()
+                        .spawn_sftp_background_transfer_load_with_sender(
+                            remote_id,
+                            delivery.clone(),
+                        );
                 }
                 SftpWorkspaceEffect::LoadIncompleteTransfers { remote_id } => {
-                    self.spawn_sftp_incomplete_load_with_sender(remote_id, delivery.clone());
+                    self.sftp_workers()
+                        .spawn_sftp_incomplete_load_with_sender(remote_id, delivery.clone());
                 }
                 SftpWorkspaceEffect::RemoteLoadPending {
                     surface_id,
@@ -1160,7 +1029,8 @@ impl WorkspaceApp {
                     }
                 }
                 SftpWorkspaceEffect::StartRemoteLoad(request) => {
-                    self.spawn_sftp_remote_load(request, delivery.clone());
+                    self.sftp_workers()
+                        .spawn_sftp_remote_load(request, delivery.clone());
                 }
                 SftpWorkspaceEffect::TreeChildrenLoadFailed { path, error } => {
                     self.push_sftp_toast(
@@ -1177,7 +1047,7 @@ impl WorkspaceApp {
                     tree_generation,
                     path,
                 } => {
-                    self.spawn_sftp_tree_children_load(
+                    self.sftp_workers().spawn_sftp_tree_children_load(
                         surface_id,
                         remote_id,
                         view_generation,
@@ -1206,7 +1076,8 @@ impl WorkspaceApp {
                     }
                 }
                 SftpWorkspaceEffect::StartTransfer(launch) => {
-                    self.spawn_sftp_transfer_launch_with_sender(launch, delivery.clone());
+                    self.sftp_workers()
+                        .spawn_sftp_transfer_launch_with_sender(launch, delivery.clone());
                 }
                 SftpWorkspaceEffect::Toast {
                     title,
@@ -1298,267 +1169,5 @@ impl WorkspaceApp {
                 cx.notify();
             });
         }
-    }
-}
-
-#[cfg(test)]
-mod remote_load_state_tests {
-    use super::*;
-
-    #[test]
-    fn reopening_expanded_sftp_keeps_directory_load_on_visible_tab() {
-        use oxideterm_settings::SftpPresentationPreference;
-
-        let mut sftp = SftpWorkspaceEntity::default();
-        let remote = SftpRemoteId::Node(NodeId::new("reopened-server"));
-        let tab = SftpSurfaceId::Tab(TabId(1));
-        sftp.activate_view(SftpSurfaceId::Sidebar, remote.clone());
-        sftp.activate_view(tab, remote.clone());
-        // Complete the initial listing before repeating the sidebar action.
-        sftp.start_remote_load(tab, &remote)
-            .expect("initial tab load");
-        sftp.set_remote_load_state(sftp.remote_load_state().complete());
-        let presentation = sftp_open_presentation(SftpPresentationPreference::Sidebar, true, true);
-        let surface = match presentation {
-            SftpPresentationPreference::Tab => tab,
-            SftpPresentationPreference::Sidebar => SftpSurfaceId::Sidebar,
-            SftpPresentationPreference::Ask => panic!("existing tab must not ask again"),
-        };
-        sftp.activate_view(surface, remote.clone());
-
-        assert!(sftp.start_remote_load(tab, &remote).is_some());
-        assert!(!sftp.remote_load_pending);
-        assert!(sftp.remote_load_inflight);
-    }
-
-    #[test]
-    fn sftp_ready_event_preserves_pending_terminal_cwd() {
-        let mut sftp = SftpWorkspaceEntity::default();
-        // The shared session may become ready after the terminal cwd has queued a newer load.
-        sftp.remote_path = "/root/.oxideterm".to_string();
-        sftp.remote_path_input = sftp.remote_path.clone();
-        sftp.remote_load_pending = true;
-
-        sftp.apply_router_sftp_ready(true, Some("/root".to_string()));
-
-        assert_eq!(sftp.remote_path, "/root/.oxideterm");
-        assert_eq!(sftp.remote_path_input, "/root/.oxideterm");
-        assert!(sftp.remote_loading);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[gpui::test]
-    fn markdown_preview_cache_releases_on_close(cx: &mut gpui::TestAppContext) {
-        let remote = cx.new(SftpWorkspaceEntity::new);
-        remote.update(cx, |state, cx| {
-            state.set_dialog(SftpDialog::Preview {
-                name: "readme.md".into(),
-            });
-            let owner = Arc::new(PreviewContent::Text {
-                version: None,
-                data: "# Remote".into(),
-                mime_type: Some("text/markdown".into()),
-                language: Some("markdown".into()),
-                encoding: "UTF-8".into(),
-                confidence: 1.0,
-                has_bom: false,
-            });
-            let document = state.preview_markdown_cache.document(
-                &owner,
-                "# Remote",
-                true,
-                &mut state.preview_markdown_scroll,
-            );
-            let blocks = Arc::downgrade(&document.blocks);
-            drop(document);
-            state.preview_content = Some(owner);
-            state.begin_dialog_exit(Duration::ZERO, cx);
-            assert!(
-                blocks.upgrade().is_none(),
-                "closed remote preview retained its parsed document"
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn closed_preview_releases_content_and_rejects_late_delivery(cx: &mut gpui::TestAppContext) {
-        let entity = cx.new(SftpWorkspaceEntity::new);
-        entity.update(cx, |sftp, cx| {
-            sftp.set_dialog(SftpDialog::Preview {
-                name: "sample.txt".into(),
-            });
-            let content = Arc::new(PreviewContent::Hex {
-                data: "ab".repeat(512 * 1024),
-                total_size: 512 * 1024,
-                offset: 0,
-                chunk_size: 512 * 1024,
-                has_more: false,
-            });
-            let weak = Arc::downgrade(&content);
-            sftp.preview_content = Some(content);
-            let generation = sftp.preview_generation;
-            sftp.begin_dialog_exit(Duration::ZERO, cx);
-            eprintln!(
-                "SFTP_PREVIEW_RETAINED_BYTES={}",
-                if weak.upgrade().is_some() {
-                    1024 * 1024
-                } else {
-                    0
-                }
-            );
-            assert!(
-                weak.upgrade().is_none(),
-                "closed preview retained its payload"
-            );
-            assert!(!sftp.apply_preview_loaded(
-                generation,
-                "sample.txt".into(),
-                Ok(PreviewContent::Unsupported {
-                    mime_type: "text/plain".into(),
-                    reason: "late completion".into(),
-                }),
-                None,
-                cx
-            ));
-            assert!(sftp.preview_content.is_none());
-        });
-    }
-
-    #[test]
-    fn terminal_directory_target_stays_on_the_file_browsers_server() {
-        let node = NodeId::new("server-a");
-        let recent = HashMap::from([
-            (node.clone(), PaneId(1)),
-            (NodeId::new("server-b"), PaneId(2)),
-        ]);
-        for (remote, active, expected) in [
-            (
-                SftpRemoteId::Node(node.clone()),
-                Some((CurrentDirectoryScope::ssh_node("server-a"), PaneId(3))),
-                Some(PaneId(3)),
-            ),
-            (
-                SftpRemoteId::Node(node.clone()),
-                Some((CurrentDirectoryScope::ssh_node("server-b"), PaneId(4))),
-                Some(PaneId(1)),
-            ),
-            (SftpRemoteId::Node(node.clone()), None, Some(PaneId(1))),
-            (
-                SftpRemoteId::Node(node),
-                Some((CurrentDirectoryScope::Local, PaneId(5))),
-                Some(PaneId(1)),
-            ),
-            (SftpRemoteId::Node(NodeId::new("server-c")), None, None),
-            (
-                SftpRemoteId::Standalone("independent".into()),
-                Some((CurrentDirectoryScope::ssh_node("server-a"), PaneId(3))),
-                None,
-            ),
-        ] {
-            assert_eq!(
-                sftp_terminal_directory_pane(&remote, active.clone(), &recent),
-                expected,
-                "remote={remote:?}, active={active:?}"
-            );
-        }
-    }
-
-    struct TestKeys;
-
-    impl oxideterm_audit::AuditKeyProvider for TestKeys {
-        fn load(
-            &self,
-            _: &str,
-        ) -> Result<zeroize::Zeroizing<Vec<u8>>, oxideterm_audit::AuditError> {
-            Ok(zeroize::Zeroizing::new(vec![17; 32]))
-        }
-
-        fn create(
-            &self,
-            id: &str,
-        ) -> Result<zeroize::Zeroizing<Vec<u8>>, oxideterm_audit::AuditError> {
-            self.load(id)
-        }
-    }
-
-    #[test]
-    fn queued_navigation_keeps_its_request_and_refresh_does_not_reuse_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let service = oxideterm_audit::AuditService::with_key_provider(
-            directory.path().join("audit.db"),
-            TestKeys,
-        )
-        .unwrap();
-        let context = oxideterm_audit::AuditContext::new(
-            service.client(),
-            oxideterm_audit::AuditSource::User,
-        );
-        let mut state = SftpWorkspaceEntity::default();
-        let surface = SftpSurfaceId::Sidebar;
-        let remote = SftpRemoteId::Node(NodeId::new("node-a"));
-        state.activate_view(surface, remote.clone());
-        state.remote_path = "/manual".into();
-        state.remote_browse_request = Some((remote.clone(), "/manual".into(), context));
-
-        let request = state.start_remote_load(surface, &remote).unwrap();
-        assert_eq!(request.path, "/manual");
-        assert_eq!(
-            request.audit_request.unwrap().source,
-            oxideterm_audit::AuditSource::User
-        );
-
-        state.remote_load_inflight = false;
-        state.request_remote_load();
-        let request = state.start_remote_load(surface, &remote).unwrap();
-        assert_eq!(request.path, "/manual");
-        assert!(request.audit_request.is_none());
-    }
-
-    #[gpui::test]
-    fn accepted_root_listing_clears_tree_state(cx: &mut gpui::TestAppContext) {
-        let entity = cx.new(SftpWorkspaceEntity::new);
-        entity.update(cx, |sftp, _cx| {
-            sftp.current_surface_id = Some(SftpSurfaceId::Sidebar);
-            sftp.current_remote_id = Some(SftpRemoteId::Node(NodeId::new("node")));
-            sftp.view_generation = 1;
-            sftp.remote_path = "/root".to_string();
-            sftp.remote_path_input = "/root".to_string();
-            sftp.remote_load_inflight = true;
-            sftp.tree_expanded.insert("/root/dir".to_string());
-            sftp.tree_children
-                .insert("/root/dir".to_string(), Vec::new());
-            sftp.tree_loading.insert("/root/dir".to_string());
-            sftp.tree_pending.push_back("/root/other".to_string());
-            sftp.tree_selected = Some("/root/dir".to_string());
-        });
-        let changed = entity.update(cx, |sftp, cx| {
-            sftp.reduce_worker_result(
-                SftpWorkerResult::RemoteList {
-                    surface_id: SftpSurfaceId::Sidebar,
-                    remote_id: SftpRemoteId::Node(NodeId::new("node")),
-                    view_generation: 1,
-                    session_id: "session".to_string(),
-                    path: "/root".to_string(),
-                    result: Ok(RemoteSftpListing {
-                        cwd: "/root".to_string(),
-                        files: Vec::new(),
-                    }),
-                },
-                &mut VecDeque::new(),
-                cx,
-            )
-        });
-        assert!(changed);
-        entity.read_with(cx, |sftp, _| {
-            assert!(sftp.tree_expanded.is_empty());
-            assert!(sftp.tree_children.is_empty());
-            assert!(sftp.tree_loading.is_empty());
-            assert!(sftp.tree_pending.is_empty());
-            assert!(sftp.tree_selected.is_none());
-        });
     }
 }

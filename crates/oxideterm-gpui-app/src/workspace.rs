@@ -194,18 +194,20 @@ use oxideterm_sftp::{
     BackgroundTransferState, LazyProgressStore, ProgressStore, SftpTransferManager,
     StoredTransferProgress,
 };
+#[cfg(test)]
+use oxideterm_ssh::DedicatedConnectionLease;
 use oxideterm_ssh::{
     AuthMethod, ConnectionConsumer, ConnectionConsumerLease, ConnectionPoolConfig,
     ConnectionProgressReporter, ConnectionState, ConnectionTraceEvent, ConnectionTraceMode,
     ConnectionTracePlan, ConnectionTraceStage, ConnectionTraceState, ConnectionTraceStatus,
-    DedicatedConnectionLease, MAX_RETAINED_RECONNECT_JOBS, ManagedKeyResolver, NodeEventReceiver,
-    NodeEventSubscription, NodeId, NodeOrigin, NodeReadiness, NodeRouter, NodeRuntimeStore,
-    NodeState, NodeStateEvent, NodeTreeExpansion, NodeTreePersistenceSnapshot, NodeTreeSnapshot,
-    NodeTreeSnapshotNode, PhaseResult, ProbeConnectionStatus, ProxyHopConfig,
-    ReconnectForwardRuleSnapshot, ReconnectNodeConnectionSnapshot, ReconnectNodeTerminalSnapshot,
-    ReconnectNodeTransferSnapshot, ReconnectOrchestratorStore, ReconnectPhase, ReconnectProgress,
-    ReconnectSnapshot, SshAlgorithmDiagnosticKind, SshConfig, SshConnectionHandle,
-    SshConnectionRegistry, SshPromptHandler, SshTransportClient, TerminalEndpoint,
+    MAX_RETAINED_RECONNECT_JOBS, ManagedKeyResolver, NodeEventReceiver, NodeEventSubscription,
+    NodeId, NodeOrigin, NodeReadiness, NodeRouter, NodeRuntimeStore, NodeState, NodeStateEvent,
+    NodeTreeExpansion, NodeTreePersistenceSnapshot, NodeTreeSnapshot, NodeTreeSnapshotNode,
+    PhaseResult, ProbeConnectionStatus, ProxyHopConfig, ReconnectForwardRuleSnapshot,
+    ReconnectNodeConnectionSnapshot, ReconnectNodeTerminalSnapshot, ReconnectNodeTransferSnapshot,
+    ReconnectOrchestratorStore, ReconnectPhase, ReconnectProgress, ReconnectSnapshot,
+    SshAlgorithmDiagnosticKind, SshConfig, SshConnectionRegistry, SshPromptHandler,
+    SshTransportClient, TerminalEndpoint,
 };
 use oxideterm_ssh_launch::{
     NativeConnectionLaunch, TemporaryEtLaunch, TemporaryMoshLaunch, TemporarySshLaunch,

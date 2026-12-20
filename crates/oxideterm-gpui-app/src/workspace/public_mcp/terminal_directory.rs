@@ -1,14 +1,15 @@
 use super::{
-    ClientRef, DomainRequest, PublicMcpTerminalRecord, PublicToolCall, ToolEnvelope, ToolGroup,
-    WorkspaceApp, finish_serialized,
+    ClientRef, DomainRequest, PublicToolCall, ToolEnvelope, WorkspaceApp, finish_serialized,
 };
 use gpui::{App, Context};
-use oxideterm_gpui_terminal::TerminalPane;
-use oxideterm_public_mcp::{TerminalControlAction, TerminalInputState, TerminalRef};
+use oxideterm_public_mcp::TerminalRef;
 use oxideterm_public_mcp_host::VisibleTerminal;
 use oxideterm_terminal::TerminalSessionKind;
 use oxideterm_workspace::TerminalSessionId;
-use serde_json::json;
+
+#[cfg(test)]
+use oxideterm_public_mcp::ToolGroup;
+#[cfg(test)]
 use std::sync::Arc;
 
 fn transport(kind: TerminalSessionKind) -> &'static str {
@@ -57,17 +58,8 @@ impl WorkspaceApp {
         if !manual_ui_request() {
             return;
         }
-        // Only inherit a stored display label. An unknown parent's live title may contain shell output.
-        let label = self
-            .tab_host
-            .read(cx)
-            .terminal_session_id_for_pane(parent)
-            .and_then(|id| self.public_mcp.terminal_creators.get(&id))
-            .map(|(_, label)| label.clone())
-            .unwrap_or_default();
-        self.public_mcp
-            .terminal_creators
-            .insert(child, (None, label));
+        let parent = self.tab_host.read(cx).terminal_session_id_for_pane(parent);
+        self.public_mcp.record_manual_split(parent, child);
     }
 
     fn record_terminal_creator(
@@ -85,10 +77,7 @@ impl WorkspaceApp {
         };
         // This is the name selected by the product at launch, never the running
         // terminal's OSC title, current directory, shell arguments or endpoint URI.
-        let title = safe_name(&tab.title);
-        self.public_mcp
-            .terminal_creators
-            .insert(id, (creator, title));
+        self.public_mcp.record_creator(id, creator, &tab.title);
     }
 
     pub(in crate::workspace) fn remember_manual_terminal_rename(
@@ -107,9 +96,7 @@ impl WorkspaceApp {
             root.collect_session_ids(&mut ids);
         }
         for id in ids {
-            if let Some((_, label)) = self.public_mcp.terminal_creators.get_mut(&id) {
-                *label = safe_name(title);
-            }
+            self.public_mcp.rename_terminal(id, title);
         }
     }
 
@@ -137,8 +124,7 @@ impl WorkspaceApp {
                 let Some(session_id) = root.session_id_for_pane(pane_id) else {
                     continue;
                 };
-                let Some((creator, label)) = self.public_mcp.terminal_creators.get(&session_id)
-                else {
+                let Some((creator, label)) = self.public_mcp.terminal_creator(session_id) else {
                     continue;
                 };
                 let Some(pane) = host
@@ -221,31 +207,6 @@ impl WorkspaceApp {
         }
     }
 
-    pub(super) fn handle_public_mcp_terminal_release(&self, request: DomainRequest) {
-        let PublicToolCall::ReleaseTerminal(args) = &request.call else {
-            return;
-        };
-        match self
-            .public_mcp
-            .release_borrowed_terminal(&request.client_ref, &args.terminal_ref)
-        {
-            Ok(()) => finish_serialized(request, json!({"released": true})),
-            Err(reason) => request.finish(ToolEnvelope::failed(reason)),
-        }
-    }
-
-    pub(super) fn release_public_mcp_borrowed_terminals(&self, client: &ClientRef) {
-        for id in self.public_mcp.client_terminals(client) {
-            let _ = self.public_mcp.release_borrowed_terminal(client, &id);
-        }
-    }
-
-    pub(in crate::workspace) fn revoke_borrowed_session_handles(&self, session: TerminalSessionId) {
-        for (id, client) in self.public_mcp.terminals_for_session(session) {
-            let _ = self.public_mcp.release_borrowed_terminal(&client, &id);
-        }
-    }
-
     pub(in crate::workspace) fn register_public_mcp_discovery_terminal(
         &mut self,
         client: &ClientRef,
@@ -253,114 +214,10 @@ impl WorkspaceApp {
         title: String,
         cx: &mut Context<Self>,
     ) -> Result<TerminalRef, String> {
-        if self
-            .public_mcp
-            .terminal_creators
-            .get(&id)
-            .and_then(|(owner, _)| owner.as_ref())
-            != Some(client)
-        {
-            return Err("The new terminal does not belong to this open request".into());
-        }
-        let pane = self
-            .terminal_pane_for_session(id, cx)
-            .ok_or("The new terminal is no longer available")?;
-        let transport = if pane.read(cx).session_kind() == TerminalSessionKind::LocalPty {
-            "discovery_terminal"
-        } else {
-            "ssh"
-        };
-        let terminal_ref = TerminalRef::new();
-        self.public_mcp.register_terminal(
-            terminal_ref.clone(),
-            PublicMcpTerminalRecord {
-                backend_lifetime: pane.read(cx).shared_session().lock().backend_lifetime(),
-                client_ref: client.clone(),
-                session_id: id,
-                transport,
-                title,
-                node_ref: None,
-                borrowed_backend: None,
-                discovered: true,
-                input_state: None,
-            },
-        );
-        Ok(terminal_ref)
-    }
-
-    pub(super) fn public_mcp_observed_terminal_pane(
-        &self,
-        client: &ClientRef,
-        id: &TerminalRef,
-        cx: &App,
-    ) -> Result<(PublicMcpTerminalRecord, gpui::Entity<TerminalPane>), String> {
-        let record = self
-            .public_mcp
-            .observable_terminal(client, id)
-            .ok_or("The terminal handle is unavailable")?;
-        let pane = self
-            .terminal_pane_for_session(record.session_id, cx)
-            .ok_or("The terminal session is no longer live")?;
-        if record.borrowed_backend.is_none() && record.backend_lifetime.is_cancelled() {
-            let live = pane.read(cx).shared_session().lock().backend_lifetime();
-            let record = self
-                .public_mcp
-                .bind_replacement_backend(id, live)
-                .ok_or("The terminal handle is unavailable")?;
-            return Ok((record, pane));
-        }
-        if record.borrowed_backend.as_ref().is_some_and(|old| {
-            record.backend_lifetime.is_cancelled()
-                || !old.ptr_eq(&Arc::downgrade(&pane.read(cx).shared_session()))
-        }) {
-            let _ = self.public_mcp.release_borrowed_terminal(client, id);
-            return Err("The borrowed terminal backend has been replaced".into());
-        }
-        Ok((record, pane))
-    }
-
-    pub(super) fn public_mcp_terminal_input_check(
-        &self,
-        client: &ClientRef,
-        id: &TerminalRef,
-        token: Option<&TerminalInputState>,
-        action: Option<TerminalControlAction>,
-        cx: &App,
-    ) -> Result<bool, String> {
-        let (record, pane) = self.public_mcp_observed_terminal_pane(client, id, cx)?;
-        if record.borrowed_backend.is_none() {
-            return Ok(record.discovered);
-        }
-        let policy = self
-            .public_mcp
-            .state
-            .clients
-            .get(client)
-            .ok_or("The client is unavailable")?;
-        if !pane.read(cx).session_kind().supports_observed_input()
-            || !policy.enabled
-            || !policy.include_user_terminals
-            || ![ToolGroup::TerminalInput, ToolGroup::TerminalObserve]
-                .iter()
-                .all(|g| policy.tool_groups.contains(g))
-            || action.is_some_and(|a| !matches!(a, TerminalControlAction::Interrupt))
-        {
-            return Err("This action is unavailable for the borrowed terminal".into());
-        }
-        let current = pane.read(cx).public_mcp_input_stamp();
-        if !record
-            .input_state
-            .as_ref()
-            .is_some_and(|(expected, stamp)| {
-                token == Some(expected) && current.as_ref() == Some(stamp)
-            })
-        {
-            return Err("Read the live terminal viewport again before sending input".into());
-        }
-        Ok(true)
+        self.live_sessions()
+            .register_public_mcp_discovery_terminal(client, id, title, cx)
     }
 }
-
 fn manual_ui_request() -> bool {
     use oxideterm_audit::AuditSource;
     oxideterm_audit::AuditContext::current_request().is_none_or(|context| {
@@ -369,14 +226,6 @@ fn manual_ui_request() -> bool {
             AuditSource::User | AuditSource::CommandBar | AuditSource::QuickCommand
         )
     })
-}
-
-fn safe_name(title: &str) -> String {
-    let title = title.trim();
-    if title.contains("://") || title.chars().any(char::is_control) {
-        return String::new();
-    }
-    oxideterm_audit::redact(title).chars().take(128).collect()
 }
 
 #[cfg(test)]
@@ -586,6 +435,7 @@ mod tests {
                 for (row, (_, pane_id)) in twins.iter().zip(manual) {
                     let id: TerminalRef = row["terminal_ref"].as_str().unwrap().parse().unwrap();
                     let (_, pane) = ws
+                        .live_sessions()
                         .public_mcp_observed_terminal_pane(&client, &id, cx)
                         .unwrap();
                     assert_eq!(pane, ws.tab_host.read(cx).panes()[&pane_id]);
@@ -595,7 +445,13 @@ mod tests {
                         .terminal_input_observation(&client, &id, stamp.unwrap())
                         .unwrap();
                     assert_eq!(
-                        ws.public_mcp_terminal_input_check(&client, &id, Some(&token), None, cx),
+                        ws.live_sessions().public_mcp_terminal_input_check(
+                            &client,
+                            &id,
+                            Some(&token),
+                            None,
+                            cx
+                        ),
                         Ok(true)
                     );
                     pane.read(cx)
@@ -604,7 +460,13 @@ mod tests {
                         .write_input(b"x")
                         .unwrap();
                     assert_eq!(
-                        ws.public_mcp_terminal_input_check(&client, &id, Some(&token), None, cx),
+                        ws.live_sessions().public_mcp_terminal_input_check(
+                            &client,
+                            &id,
+                            Some(&token),
+                            None,
+                            cx
+                        ),
                         Err("Read the live terminal viewport again before sending input".into())
                     );
                 }
@@ -641,6 +503,7 @@ mod tests {
                     .expect("manual split is borrowable");
                 let child_ref = tab["terminal_ref"].as_str().unwrap().parse().unwrap();
                 let (_, child_pane) = ws
+                    .live_sessions()
                     .public_mcp_observed_terminal_pane(&client, &child_ref, cx)
                     .unwrap();
                 assert_eq!(child_pane, ws.tab_host.read(cx).panes()[&child]);
@@ -675,6 +538,7 @@ mod tests {
                     .unwrap();
                 let id: TerminalRef = serde_json::from_value(row["terminal_ref"].clone()).unwrap();
                 let (record, pane) = ws
+                    .live_sessions()
                     .public_mcp_observed_terminal_pane(&client, &id, cx)
                     .unwrap();
                 let pane = pane.read(cx);
@@ -696,7 +560,8 @@ mod tests {
                 assert_eq!(state["capabilities"]["input"], false);
                 assert_eq!(state["capabilities"]["interrupt"], false);
                 assert_eq!(
-                    ws.public_mcp_terminal_input_check(&client, &id, None, None, cx),
+                    ws.live_sessions()
+                        .public_mcp_terminal_input_check(&client, &id, None, None, cx),
                     Err("This action is unavailable for the borrowed terminal".into())
                 );
             })

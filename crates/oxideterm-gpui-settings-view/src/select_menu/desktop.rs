@@ -82,7 +82,72 @@ pub struct LocalShellOption {
     pub label: String,
 }
 
-impl SettingsSelectMenu<'_> {
+impl<'a> SettingsSelectMenu<'a> {
+    pub fn for_settings(
+        components: crate::components::SettingsComponents<'a>,
+        settings_workspace: &'a Entity<SettingsWorkspaceEntity>,
+        store: &'a ConnectionStore,
+        open_select: SettingsSelect,
+        local_shells: &[oxideterm_terminal::ShellInfo],
+        commands: &[oxideterm_quick_commands::QuickCommand],
+        provider_type: &'a str,
+        knowledge: KnowledgeSelectInputs<'a>,
+        dispatch: SelectMenuDispatch,
+        cx: &App,
+    ) -> Self {
+        let settings = components.settings;
+        let shells = if matches!(
+            open_select,
+            SettingsSelect::LocalShell | SettingsSelect::LocalShellSemanticScheme(_)
+        ) {
+            crate::local_terminal::effective_local_shells(
+                local_shells,
+                settings.local_terminal.git_bash_path.as_deref(),
+                &settings.local_terminal.shell_paths,
+            )
+            .into_iter()
+            .map(|shell| LocalShellOption {
+                id: shell.id,
+                label: shell.label,
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
+        let trigger_commands = if open_select == SettingsSelect::TerminalTriggerQuickCommand {
+            commands
+                .iter()
+                .filter(|command| {
+                    oxideterm_quick_commands::quick_command_can_run_non_interactively(command)
+                })
+                .map(|command| (command.id.clone(), command.name.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let draft = settings_workspace.read(cx).ai_mcp.draft();
+        Self {
+            settings,
+            tokens: components.tokens,
+            i18n: components.i18n,
+            settings_workspace,
+            store,
+            external: ExternalSelectInputs {
+                provider_type,
+                mcp_transport: draft.map(|d| d.transport),
+                mcp_auth: draft.map(|d| d.auth_header_mode),
+            },
+            knowledge,
+            shells,
+            first_command: commands
+                .first()
+                .map(|command| command.id.clone())
+                .unwrap_or_default(),
+            trigger_commands,
+            dispatch,
+        }
+    }
+
     fn action<F>(&self, action: F) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<F>
     where
         F: Fn(&SelectMenuActions, &MouseDownEvent, &mut Window, &mut App) + 'static,

@@ -1017,3 +1017,6 @@ impl Render for McpClientDialog {
         (self.body)(cx).unwrap_or_else(|| div().into_any_element())
     }
 }
+
+mod stdio;
+pub use stdio::public_mcp_stdio_json;
