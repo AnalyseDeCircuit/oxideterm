@@ -162,9 +162,9 @@ pub struct Workspace {
     pub(super) ble_scan: Option<Task<()>>,
     pub ble_profiles: HashMap<String, crate::ble::BleProfile>,
     pub expanded_nodes: HashSet<String>,
+    session_list: sidebar::SessionList,
     session_host_view: bool,
     session_group_expanded: HashSet<String>,
-    session_sort_order: oxideterm_settings::SessionSortOrder,
     session_sort_menu_open: bool,
     session_sort_anchor: Option<Point<Pixels>>,
     session_search_open: bool,
@@ -178,6 +178,7 @@ pub struct Workspace {
     pub connecting: bool,
     gateway_host: Option<String>,
     pub demo: bool,
+    pub(crate) privacy_mode: bool,
     _delivery: Task<()>,
     pub tools: Tools,
     pub files: Option<FileViews>,
@@ -196,7 +197,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let demo = gateway.is_none();
-        let palette = Palette::new(demo, cx);
+        let palette = Palette::new(demo, w, cx);
         let catalog = shortcuts::workspace_definitions();
         let actions: Vec<_> = catalog
             .iter()
@@ -229,6 +230,16 @@ impl Workspace {
         });
         let report_owner = cx.weak_entity();
         settings.update(cx, |s, cx| {
+            if demo {
+                let importer = report_owner.clone();
+                s.on_connection_import(
+                    move |w, cx| {
+                        let _ =
+                            importer.update(cx, |h, cx| h.action(Action::ImportConnections, w, cx));
+                    },
+                    cx,
+                );
+            }
             s.on_browser_report(
                 move |w, cx| {
                     let _ = report_owner.update(cx, |h, cx| h.download_browser_report(w, cx));
@@ -349,7 +360,16 @@ impl Workspace {
         let center = cx.new(|_| NotificationCenter::new(frame, None));
         let tools = Tools::new(demo, tokens, &i18n, &ui_font, &focus, cx);
         let host = cx.weak_entity();
-        let sender = cx.new(|cx| sender::WebSender::new(host, tokens, &i18n, w, cx));
+        let sender = cx.new(|cx| {
+            sender::WebSender::new(
+                host,
+                tokens,
+                &i18n,
+                tools.quick.panel.available_height.clone(),
+                w,
+                cx,
+            )
+        });
         let terminal_prefs = settings.read(cx).settings(cx).terminal.clone();
         sender.update(cx, |s, cx| {
             s.apply_appearance(tokens, &i18n, &terminal_prefs, cx)
@@ -366,6 +386,7 @@ impl Workspace {
                     i18n.clone(),
                     settings_handle,
                     demo,
+                    w,
                     Rc::new(move |w, cx| {
                         let _ = open_ai_settings_owner.update(cx, |h, cx| {
                             h.settings.update(cx, |s, cx| {
@@ -442,6 +463,7 @@ impl Workspace {
             catalog,
             catalog_data,
             catalog_storage,
+            privacy_mode: false,
             profile_details,
             imports: Default::default(),
             form: None,
@@ -455,9 +477,9 @@ impl Workspace {
             ble_scan: None,
             ble_profiles,
             expanded_nodes: HashSet::from(["demo".to_string(), "local".to_string()]),
+            session_list: sidebar::SessionList::new(),
             session_host_view: false,
             session_group_expanded: HashSet::new(),
-            session_sort_order: oxideterm_settings::SessionSortOrder::Default,
             session_sort_menu_open: false,
             session_sort_anchor: None,
             session_search_open: false,
@@ -601,6 +623,22 @@ impl Workspace {
         self.refresh_center(cx);
         self.changed(cx);
     }
+    pub(crate) fn toggle_privacy_mode(&mut self, cx: &mut Context<Self>) {
+        self.privacy_mode = !self.privacy_mode;
+        oxideterm_gpui_ui::set_privacy_mode(self.privacy_mode);
+        self.strip.update(cx, |strip, cx| {
+            strip.state.exiting_tabs.clear();
+            cx.notify();
+        });
+        self.changed(cx);
+    }
+    pub(crate) fn display_title(&self, s: &str) -> String {
+        if self.privacy_mode {
+            oxideterm_gpui_ui::mask_text_endpoints(s)
+        } else {
+            s.to_owned()
+        }
+    }
     pub fn changed(&self, cx: &mut Context<Self>) {
         App::notify(cx, self.strip.entity_id());
         cx.notify();
@@ -623,6 +661,9 @@ impl Workspace {
             self.activate_page(id, cx);
         } else {
             let id = self.layout.alloc_tab_id();
+            if matches!(kind, TabKind::Runtime | TabKind::Topology) {
+                self.mount_canvas(id, kind == TabKind::Runtime, cx);
+            }
             self.layout.insert_and_select_main_tab(Tab {
                 id,
                 kind,
@@ -676,6 +717,9 @@ impl Workspace {
     }
 
     pub fn close(&mut self, id: TabId, cx: &mut Context<Self>) {
+        if self.fields.renaming == Some(id) {
+            self.fields.renaming = None;
+        }
         if self.tab_menu.as_ref().is_some_and(|(tab, _)| *tab == id) {
             self.tab_menu = None;
         }
@@ -703,7 +747,7 @@ impl Workspace {
                         right_group: false,
                         tab_id: tab.id,
                         kind: tab.kind.clone(),
-                        title: tab.title.clone(),
+                        title: self.display_title(&tab.title),
                         width: self.strip.read(cx).displayed_tab_width(id)?,
                         visual_index,
                         was_active: self.layout.active_tab_id() == Some(tab.id),
@@ -729,6 +773,7 @@ impl Workspace {
             {
                 self.pages.catalog.cancel();
             }
+            self.pages.canvases.remove(&page);
             self.tools.forwards.release(page);
             self.forget_notice_target(NoticeTarget::Page(page), cx);
             if let Some(idx) = self.layout.tab_index_by_id(page) {
@@ -759,6 +804,7 @@ impl Workspace {
         if let Some(files) = &mut self.files {
             files.sftp_pages.remove(&id);
         }
+        self.pages.canvases.remove(&id);
         self.tools.forwards.release(id);
         self.forget_notice_target(NoticeTarget::Page(id), cx);
         if let Some(visual) = exiting_visual {
@@ -899,7 +945,7 @@ impl Workspace {
                 }
             }
             Palette => {
-                self.palette.open(&self.focus, w, cx);
+                self.palette.open(w, cx);
                 self.changed(cx);
             }
             Theme => self.toggle_theme(w, cx),
@@ -914,6 +960,7 @@ impl Workspace {
             ),
             Catalog => self.open_page(TabKind::SessionManager, a.key(), cx),
             HostTool(tool) => {
+                self.context_tools_menu = None;
                 if let Some(m) = &self.tools.monitor {
                     let close = !self.rails.right.collapsed()
                         && self.rails.context_panel == ContextSidebarPanel::HostTools
@@ -975,11 +1022,7 @@ impl Workspace {
                 self.knowledge.views.refresh(cx);
             }
             Quick => {
-                if self.active_session().is_some() {
-                    self.tools.quick.toggle_open();
-                } else {
-                    self.tools.quick.open_manager();
-                }
+                self.toggle_quick_drawer(cx);
                 w.focus(&self.focus, cx);
                 self.changed(cx);
             }
@@ -996,6 +1039,10 @@ impl Workspace {
         let border = self.chrome_divider();
         let settings = self.settings.read(cx).settings(cx);
         let zen = settings.sidebar_ui.zen_mode;
+        if zen || self.rails.left.collapsed() || self.rails.section != SidebarSection::Sessions {
+            self.session_sort_menu_open = false;
+            self.session_list.menu = None;
+        }
         let tabbar_visible = !zen || settings.appearance.zen_mode_keep_tabbar;
         let catalog_sidebar =
             self.rails.section == SidebarSection::Connections && self.rails.left.mounted();
@@ -1007,6 +1054,7 @@ impl Workspace {
         {
             let layout = oxideterm_gpui_connections::session_manager::CatalogLayout {
                 sidebar: catalog_sidebar,
+                privacy_mode: self.privacy_mode,
                 transition: self.rails.section_transition(SidebarSection::Connections),
                 background: self.chrome_fill(t.ui.shell_bg()),
                 divider: border,
@@ -1029,6 +1077,9 @@ impl Workspace {
             i18n: self.i18n.clone(),
             zen_mode: zen,
             chrome_locked: self.form.is_some()
+                || self.fields.renaming.is_some()
+                || self.tools.quick.manager_open()
+                || self.tools.quick.pending_execution.is_some()
                 || self.imports.is_open()
                 || self.palette.model.read(cx).is_open()
                 || self.paste_review.is_some()
@@ -1179,15 +1230,15 @@ impl Workspace {
             overlays.at(62);
             overlays.extend([menu]);
         }
+        if let Some(menu) = self.session_selection_menu(w, cx) {
+            overlays.at(63);
+            overlays.extend([menu]);
+        }
         if let Some((_, menu)) = &self.tab_menu {
             overlays.at(65);
             overlays.extend([menu.clone().into_any_element()]);
         }
-        if let Some(menu) = self.topology_menu(w, cx) {
-            overlays.at(65);
-            overlays.extend([menu]);
-        }
-        if let Some(dialog) = self.render_import(w, cx) {
+        if let Some(dialog) = self.render_import(cx) {
             overlays.at(PALETTE + 2);
             overlays.extend([dialog]);
         }
@@ -1199,9 +1250,10 @@ impl Workspace {
             overlays.at(PALETTE + 2);
             overlays.extend([dialog]);
         }
-        if let Some(dialog) = self.render_knowledge_dialog(w, cx) {
+        if let Some((dialog, menu)) = self.render_knowledge_dialog(w, cx) {
             overlays.at(PALETTE + 1);
             overlays.extend([dialog]);
+            overlays.extend(menu);
         }
         if let Some(dialog) = self.rename_dialog(cx) {
             overlays.at(PALETTE + 1);
@@ -1215,7 +1267,10 @@ impl Workspace {
             overlays.at(FORM);
             overlays.extend([form.clone().into_any_element()]);
         }
-        if self.tools.quick.manager_open() || self.tools.quick.is_open() {
+        // A palette command can require confirmation even without a terminal dock.
+        if self.tools.quick.manager_open()
+            || (self.tools.quick.pending_execution.is_some() && !self.sender_visible(cx))
+        {
             overlays.at(QUICK);
             overlays.extend(self.tools.quick.views.as_ref().map(|v| {
                 if self.tools.quick.manager_open() {
@@ -1291,8 +1346,12 @@ impl Workspace {
             TabKind::NotificationCenter => self.center.clone().into_any_element(),
             TabKind::Onboarding => self.tools.onboarding.clone().into_any_element(),
             TabKind::Forwards => self.tools.forwards.page(tab.id),
-            TabKind::Runtime => self.render_runtime_page(cx),
-            TabKind::Topology => self.topology_page(cx),
+            TabKind::Runtime | TabKind::Topology => self
+                .pages
+                .canvases
+                .get(&tab.id)
+                .map(|v| v.clone().into_any_element())
+                .unwrap_or_else(|| div().into_any_element()),
             TabKind::PluginManager => self.render_plugin_manager_page(cx),
             TabKind::CloudSync => self.render_cloud_sync_page(cx),
             TabKind::Knowledge => self.knowledge.views.view.clone().into_any_element(),
@@ -1339,17 +1398,45 @@ impl Workspace {
         )
     }
 
+    pub(crate) fn compose_selection(
+        &mut self,
+        sid: TerminalSessionId,
+        assistant: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_session() != Some(sid) {
+            return;
+        }
+        let Some(text) = self
+            .sessions
+            .get(&sid)
+            .and_then(|s| s.view.read(cx).selected_text())
+        else {
+            return;
+        };
+        if assistant {
+            if !self.settings.read(cx).settings(cx).ai.enabled {
+                return;
+            }
+            if !self.assistant_visible() {
+                self.action(Action::Assistant, w, cx);
+            }
+            self.assistant
+                .update(cx, |a, cx| a.append_selection(text, w, cx));
+        } else {
+            self.insert_sender_draft(text, w, cx);
+        }
+    }
     fn assistant_visible(&self) -> bool {
         !self.rails.right.collapsed() && self.rails.context_panel == ContextSidebarPanel::Assistant
     }
 
     fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        // Route the frontmost portal before checking focus in the page beneath it.
         if self.onboarding_legal_key(e, cx)
             || self.onboarding_locked()
-            || (self
-                .focused_tab()
-                .is_some_and(|t| t.kind == TabKind::Settings)
-                && self.settings.read(cx).captures_workspace_shortcuts(cx))
+            || self.paste_review.is_some()
         {
             return;
         }
@@ -1357,6 +1444,18 @@ impl Workspace {
             self.import_key(&e.keystroke, w, cx);
             w.prevent_default();
             cx.stop_propagation();
+            return;
+        }
+        if self.confirmation_key(&e.keystroke, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if self.fields.renaming.is_some() {
+            return;
+        }
+        if self.knowledge.dialog_open() {
+            self.knowledge_dialog_key(e, w, cx);
             return;
         }
         if self.sftp_choice_open() {
@@ -1367,45 +1466,102 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        if self.paste_review.is_some() {
+        let palette_open = self.palette.model.read(cx).is_open();
+        if !palette_open
+            && self.assistant_visible()
+            && self.assistant.update(cx, |a, cx| a.overlay_key(e, w, cx))
+        {
             return;
         }
-        if self.knowledge.dialog_open() {
-            self.knowledge_dialog_key(e, w, cx);
-            return;
-        }
-        if e.keystroke.key == "escape" && self.pages.graph_menu.take().is_some() {
-            cx.notify();
-            cx.stop_propagation();
+        let layers = [
+            (FORM, self.form.is_some()),
+            (
+                QUICK,
+                self.tools.quick.manager_open() || self.tools.quick.pending_execution.is_some(),
+            ),
+            (PALETTE, palette_open),
+        ];
+        if let Some(layer) = top_blocking(layers.into_iter().filter(|(_, on)| *on).map(
+            |(priority, _)| ModalLayer {
+                owner: priority,
+                priority,
+                phase: ExitPhase::Visible,
+                editor: priority != PALETTE,
+            },
+        )) {
+            if layer.owner == PALETTE {
+                if !self.palette_key(&e.keystroke, w, cx) {
+                    return;
+                }
+            } else if layer.owner == QUICK {
+                if !self.quick_key(e, cx) {
+                    return;
+                }
+            } else {
+                return;
+            }
             w.prevent_default();
+            cx.stop_propagation();
             return;
         }
         if self.tab_menu.is_some() {
             return;
         }
-        if self.confirmation_key(&e.keystroke, w, cx)
-            || self.context_tools_key(&e.keystroke.key, w, cx)
-        {
+        if self.session_list.menu.is_some() {
+            if e.keystroke.key == "escape" {
+                self.session_list.menu = None;
+                cx.notify();
+            }
             w.prevent_default();
             cx.stop_propagation();
+            return;
+        }
+        if self.session_sort_menu_open {
+            if e.keystroke.key == "escape" {
+                self.session_sort_menu_open = false;
+                cx.notify();
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if self.context_tools_key(&e.keystroke.key, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        let page_key = match self.focused_tab().map(|t| &t.kind) {
+            Some(TabKind::CloudSync) => self.preview_key(e, cx),
+            Some(TabKind::PluginManager) => self.catalog_key(e, cx),
+            _ => false,
+        };
+        if page_key {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
+        if e.keystroke.key == "escape" && self.dismiss_canvas_menu(cx) {
+            cx.notify();
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
+        if self
+            .focused_tab()
+            .is_some_and(|t| t.kind == TabKind::Settings)
+            && self.settings.read(cx).captures_workspace_shortcuts(cx)
+        {
             return;
         }
         if self.catalog.read(cx).captures_keys(w, cx) {
             return;
         }
-        if self.session_sort_menu_open && e.keystroke.key == "escape" {
-            self.context_tools_menu = None;
-            self.session_sort_menu_open = false;
-            w.prevent_default();
-            cx.stop_propagation();
-            cx.notify();
+        if let Some(editor) = self.assistant.read(cx).focused_editor(w, cx) {
+            let submit = self.matches_key(&e.keystroke, "terminal.aiSubmit", cx);
+            editor.update(cx, |editor, cx| editor.handle_prompt_key(e, submit, w, cx));
             return;
         }
-        if self.assistant_visible() && self.assistant.update(cx, |a, cx| a.overlay_key(e, w, cx)) {
-            return;
-        }
-        if self.assistant.read(cx).composer_focused(w, cx)
-            || self.fields.owns_keys(w, cx)
+        if self.fields.owns_keys(w, cx)
             || (self.focused_manager().is_some_and(|v| {
                 v.body.read(cx).field_focused(w, cx) || v.dialog.read(cx).field_focused(w, cx)
             }) && !matches!(e.keystroke.key.as_str(), "tab" | "up" | "down"))
@@ -1417,29 +1573,12 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        let layers = [
-            (FORM, self.form.is_some()),
-            (
-                QUICK,
-                self.tools.quick.manager_open() || self.tools.quick.is_open(),
-            ),
-            (PALETTE, self.palette.model.read(cx).is_open()),
-        ];
-        if let Some(layer) = top_blocking(layers.into_iter().filter(|(_, on)| *on).map(
-            |(priority, _)| ModalLayer {
-                owner: priority,
-                priority,
-                phase: ExitPhase::Visible,
-                editor: priority != PALETTE,
-            },
-        )) {
-            if layer.owner == PALETTE {
-                self.palette_key(&e.keystroke, w, cx);
-            } else if layer.owner == QUICK {
-                if !self.quick_key(e, cx) {
-                    return;
-                }
-            } else {
+        if self.tools.quick.is_open()
+            && self.sender_visible(cx)
+            && e.keystroke.key == "escape"
+            && !self.sender.read(cx).owns_keys(w, cx)
+        {
+            if !self.quick_key(e, cx) {
                 return;
             }
         } else if self.files_own_keys(w, cx)
@@ -1531,7 +1670,7 @@ impl Workspace {
                     if let TabStripItemKind::Exiting(i) = item.kind {
                         let exit = &s.exiting_tabs[i];
                         return TabVisual {
-                            title: exit.title.clone(),
+                            title: self.display_title(&exit.title),
                             tooltip: None,
                             icon: svg()
                                 .path(oxideterm_gpui_shell::chrome::tab_icon(&exit.kind).path())
@@ -1559,9 +1698,13 @@ impl Workspace {
                         oxideterm_gpui_shell::chrome::tab_icon(&tab.kind)
                     };
                     TabVisual {
-                        title: tab.title.clone(),
+                        title: self.display_title(&tab.title),
                         tooltip: (tab.kind == TabKind::Sftp).then(|| {
-                            format!("{} · {}", self.i18n.t("sidebar.panels.sftp"), tab.title)
+                            format!(
+                                "{} · {}",
+                                self.i18n.t("sidebar.panels.sftp"),
+                                self.display_title(&tab.title)
+                            )
                         }),
                         icon: svg()
                             .path(icon.path())
@@ -1646,7 +1789,12 @@ impl Workspace {
         }
         self.changed(cx);
     }
-    fn hint(&mut self, id: String, data: Option<(String, Point<Pixels>)>, cx: &mut Context<Self>) {
+    pub(crate) fn hint(
+        &mut self,
+        id: String,
+        data: Option<(String, Point<Pixels>)>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some((label, p)) = data {
             self.transients
                 .queue_tooltip(id, label, p.x.into(), p.y.into(), Instant::now());
@@ -1780,8 +1928,8 @@ impl PaneHost for Workspace {
     ) -> Option<MountedPane> {
         Some(MountedPane {
             title: match c {
-                PaneContent::Page(id) => self.layout.tab_by_id(id)?.title.clone(),
-                PaneContent::Terminal(id) => self.sessions.get(&id)?.title.clone(),
+                PaneContent::Page(id) => self.display_title(&self.layout.tab_by_id(id)?.title),
+                PaneContent::Terminal(id) => self.display_title(&self.sessions.get(&id)?.title),
             },
             body: match c {
                 PaneContent::Terminal(id) => {

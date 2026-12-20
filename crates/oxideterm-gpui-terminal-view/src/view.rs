@@ -17,6 +17,7 @@ use crate::{TerminalLayoutCache, TerminalMetrics, TerminalUiTheme, selection::Te
 mod canvas;
 mod ime;
 mod interactions;
+mod menu;
 mod preferences;
 pub use preferences::TerminalViewPreferences;
 mod search;
@@ -30,6 +31,8 @@ pub enum TerminalViewEvent {
     SendBytes(Vec<u8>),
     ReviewPaste(zeroize::Zeroizing<String>),
     ClipboardReadFailed,
+    FillCommandBar,
+    ComposeSelection,
     Resized(TerminalSize),
     TitleChanged(Option<String>),
     Bell,
@@ -65,6 +68,11 @@ pub struct TerminalView {
     composition: ime::Composition,
     cursor_visible: bool,
     options: preferences::ViewOptions,
+    menu: Option<menu::Menu>,
+    menu_locale: Option<oxideterm_i18n::I18n>,
+    menu_ai: bool,
+    highlights: preferences::Highlights,
+    selection_query: Option<(TerminalSelection, Option<Arc<zeroize::Zeroizing<String>>>)>,
     background_alpha: Option<u8>,
     blink_task: Option<Task<()>>,
     sync_task: Option<(Instant, Task<()>)>,
@@ -111,6 +119,11 @@ impl TerminalView {
             composition: Default::default(),
             cursor_visible: true,
             options: Default::default(),
+            menu: None,
+            menu_locale: None,
+            menu_ai: false,
+            highlights: Default::default(),
+            selection_query: None,
             background_alpha: None,
             blink_task: None,
             sync_task: None,

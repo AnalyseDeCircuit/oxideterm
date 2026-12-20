@@ -105,6 +105,17 @@ impl Workspace {
     }
 
     fn scope_label(&self, scope: &Scope) -> (String, Option<String>) {
+        let (title, detail) = self.unmasked_scope_label(scope);
+        if self.privacy_mode {
+            (
+                self.display_title(&title),
+                detail.map(|v| oxideterm_gpui_ui::mask_endpoint(&v)),
+            )
+        } else {
+            (title, detail)
+        }
+    }
+    fn unmasked_scope_label(&self, scope: &Scope) -> (String, Option<String>) {
         match scope {
             Scope::All => (self.i18n.t("sidebar.tab_scope.all"), None),
             Scope::Affinity(Affinity::Global) => (self.i18n.t("sidebar.tab_scope.global"), None),
@@ -251,7 +262,7 @@ impl Workspace {
                     m.open_content(PaletteContent::TabScopes, cx);
                     m.set_selected_index(Some(selected), cx);
                     m.reveal_selection(&choices);
-                    m.focus.enter(&self.focus, w, cx);
+                    m.focus.enter(&self.palette.input.focus_handle(cx), w, cx);
                 });
                 self.changed(cx);
             }

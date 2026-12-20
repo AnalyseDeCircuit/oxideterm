@@ -173,6 +173,10 @@ impl PortableCatalogView {
             if self.layout.is_some() {
                 for row in &mut rows {
                     row.active = self.connected.contains(row.id());
+                    if self.layout.as_ref().is_some_and(|l| l.privacy_mode) {
+                        row.name = oxideterm_gpui_ui::mask_display_name(&row.name, Some(&row.host));
+                        row.subtitle = oxideterm_gpui_ui::mask_endpoint(&row.subtitle);
+                    }
                     if row.protocol_badge.is_none() {
                         row.protocol_badge = match &row.target {
                             SessionManagerOpenTarget::Connection(_) => Some("SSH".into()),
@@ -207,6 +211,7 @@ impl PortableCatalogView {
                 || gpui::rgb(self.environment.tokens.ui.shell_bg()),
                 |l| l.background,
             ),
+            privacy_mode: self.layout.as_ref().is_some_and(|l| l.privacy_mode),
             sidebar_sort_anchor: self.sidebar_sort_anchor,
             show_protocol_badges: self.layout.as_ref().is_none_or(|l| l.show_badges),
             horizontal_chrome_width: self.layout.as_ref().map_or(0., |l| l.chrome_width),
@@ -219,6 +224,7 @@ impl PortableCatalogView {
 #[derive(Clone, Debug)]
 pub enum PortableCatalogEvent {
     OpenInTab,
+    TogglePrivacyMode,
     OpenFiles(String),
     Connect {
         target: SessionManagerOpenTarget,
@@ -578,7 +584,7 @@ impl PortableCatalogView {
             A::EditDiscoverySource(source) => E::EditDiscoverySource(source),
             A::OpenImporters => E::OpenImporters,
             A::ShowBatchAdd => E::BatchAdd,
-            A::TogglePrivacyMode => return,
+            A::TogglePrivacyMode => E::TogglePrivacyMode,
             A::StopTunnel(id) => E::StopTunnel(id),
             A::StartTunnels(ids) => {
                 for id in ids {

@@ -635,12 +635,26 @@ impl WebKnowledge {
             });
             let settings = settings.clone();
             let host = page.read(cx).knowledge_host();
+            let documents = host.clone();
+            settings.update(cx, |s, cx| {
+                s.on_knowledge_documents(
+                    move |id, offset, limit| {
+                        documents
+                            .list_documents(id, Some(offset), Some(limit))
+                            .map_err(|_| ())
+                    },
+                    cx,
+                )
+            });
             cx.subscribe(
                 &views.view,
                 move |_, _, snapshot: &KnowledgeLibrarySnapshot, cx| {
                     let library = match &snapshot.0 {
                         Ok(cols) => PortableKnowledgeLibrary::Ready {
-                            collections: cols.iter().map(|c| c.name.clone()).collect(),
+                            collections: cols
+                                .iter()
+                                .map(|c| (c.id.clone(), c.name.clone()))
+                                .collect(),
                             keyword_ready: matches!(
                                 host.keyword_index_state(),
                                 RagKeywordIndexState::Ready

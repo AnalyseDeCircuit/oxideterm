@@ -12,8 +12,6 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-const HOST_LOG_CONTEXT_COLUMNS_MIN_WIDTH: f32 = 560.0;
-const MONITOR_BORDER_ALPHA: u32 = 0x80;
 const HISTORY_CAP: usize = 30;
 
 struct DemoHostCapture;
@@ -459,10 +457,6 @@ impl Monitor {
         self.entity.clone()
     }
 
-    pub fn tool_enabled(&self, tool: ContextSidebarTool) -> bool {
-        tool.monitoring_enabled(&self.monitoring)
-    }
-
     pub fn set_tool_enabled(
         &mut self,
         tool: ContextSidebarTool,
@@ -613,56 +607,6 @@ impl Monitor {
             update_anchor: Rc::new(|_| {}),
         }
     }
-
-    fn render_disabled(&self, tool: ContextSidebarTool, cx: &mut Context<Self>) -> AnyElement {
-        let color = self.tokens.ui.text_muted;
-        let border = rgba((self.tokens.ui.border << 8) | MONITOR_BORDER_ALPHA);
-        let hover_bg = rgb(self.tokens.ui.bg_hover);
-        div()
-            .size_full()
-            .p_4()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .text_align(TextAlign::Center)
-            .text_color(rgb(color))
-            .child(
-                div().mb_2().opacity(0.3).child(
-                    svg()
-                        .path(oxideterm_gpui_ui::icons::LucideIcon::Power.path())
-                        .size(px(24.0))
-                        .text_color(rgb(color)),
-                ),
-            )
-            .child(
-                div()
-                    .mb_3()
-                    .text_size(px(14.0))
-                    .child(self.i18n.t("profiler.panel.disabled")),
-            )
-            .child(
-                div()
-                    .id(("web-host-tool-enable", tool as usize))
-                    .px_3()
-                    .py_1()
-                    .rounded(px(self.tokens.radii.md))
-                    .border_1()
-                    .border_color(border)
-                    .text_size(px(12.0))
-                    .cursor_pointer()
-                    .hover(move |b| b.bg(hover_bg))
-                    .child(self.i18n.t("profiler.panel.enable"))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.set_tool_enabled(tool, true, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-            )
-            .into_any_element()
-    }
 }
 
 fn current_input_value(e: &HostToolsEntity, input: HostToolsTextInput) -> String {
@@ -685,20 +629,8 @@ fn current_input_value(e: &HostToolsEntity, input: HostToolsTextInput) -> String
     }
 }
 
-impl Render for Monitor {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let active_tool = self.entity.read(cx).active_tool();
-        if !self.tool_enabled(active_tool) {
-            return div()
-                .id("web-monitor")
-                .size_full()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .child(self.render_disabled(active_tool, cx));
-        }
-
+impl HostToolsPanelWindow for Monitor {
+    fn panel_frame(&self, _: &App) -> Option<HostToolsPanelFrame> {
         let tokens = self.tokens;
         let i18n = self.i18n.clone();
         let mono_font: SharedString = "Lilex".into();
@@ -713,175 +645,51 @@ impl Render for Monitor {
             selectable_text: selectable_text.clone(),
             sidebar_width: width,
         };
-
-        let content = match active_tool {
-            ContextSidebarTool::Monitor => self
+        Some(HostToolsPanelFrame {
+            render: frame,
+            monitoring: self.monitoring.clone(),
+            background: rgba(0),
+        })
+    }
+    fn plain_text_ime(&self, input: HostToolsTextInput, cx: &App) -> HostToolsPlainTextImeFrame {
+        self.plain_ime(input, cx)
+    }
+    fn redis_password_ime(&self, cx: &App) -> HostToolsSecretImeFrame {
+        HostToolsSecretImeFrame {
+            anchor_id: TextInputAnchorId(0),
+            viewport: TextInputViewport::default(),
+            caret_visible: self
                 .entity
-                .update(cx, |s, cx| s.render_host_monitor_panel(&frame, true, cx)),
-            ContextSidebarTool::Gpu => self.entity.update(cx, |s, cx| {
-                s.render_host_gpu_panel(&tokens, &i18n, mono_font, &selectable_text, cx)
-            }),
-            ContextSidebarTool::Processes => {
-                let search = self.plain_ime(HostToolsTextInput::ProcessSearch, cx);
-                let renice = self.plain_ime(HostToolsTextInput::ProcessRenice, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_processes_panel(
-                        search,
-                        renice,
-                        width,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
-            ContextSidebarTool::Container => {
-                let search = self.plain_ime(HostToolsTextInput::ContainerSearch, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_container_panel(
-                        search,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
-            ContextSidebarTool::Services => {
-                let search = self.plain_ime(HostToolsTextInput::ServiceSearch, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_services_panel(
-                        search,
-                        false,
-                        width,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
-            ContextSidebarTool::Logs => {
-                let search = self.plain_ime(HostToolsTextInput::LogSearch, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_logs_panel(
-                        search,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        width >= HOST_LOG_CONTEXT_COLUMNS_MIN_WIDTH,
-                        cx,
-                    )
-                })
-            }
-            ContextSidebarTool::Ports => {
-                let search = self.plain_ime(HostToolsTextInput::PortSearch, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_ports_panel(
-                        search,
-                        width,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
-            ContextSidebarTool::Tmux => {
-                let search = self.plain_ime(HostToolsTextInput::TmuxSearch, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_tmux_panel(
-                        search,
-                        width,
-                        false,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
-            ContextSidebarTool::Filesystems => {
-                let focused = self.entity.read(cx).ui.focused_input
-                    == Some(HostToolsTextInput::FilesystemSearch);
-                let search = self
-                    .plain_ime(HostToolsTextInput::FilesystemSearch, cx)
-                    .into_filesystem_search(focused);
-                self.entity.update(cx, |s, cx| {
-                    s.render_filesystems_panel(
-                        search,
-                        width,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
-            ContextSidebarTool::Schedules => {
-                let search = self.plain_ime(HostToolsTextInput::ScheduleSearch, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_schedules_panel(
-                        search,
-                        width,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
-            ContextSidebarTool::Packages => {
-                let search = self.plain_ime(HostToolsTextInput::PackageSearch, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_packages_panel(
-                        search,
-                        width,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
-            ContextSidebarTool::Redis => {
-                let password = HostToolsSecretImeFrame {
-                    anchor_id: TextInputAnchorId(0),
-                    viewport: TextInputViewport::default(),
-                    caret_visible: self
-                        .entity
-                        .read(cx)
-                        .ui
-                        .input_is_focused(HostToolsTextInput::RedisPassword),
-                    selected_range: None,
-                    active_offset: None,
-                    update_anchor: Rc::new(|_| {}),
-                };
-                let search = self.plain_ime(HostToolsTextInput::RedisSearch, cx);
-                self.entity.update(cx, |s, cx| {
-                    s.render_host_redis_panel(
-                        password,
-                        search,
-                        &tokens,
-                        &i18n,
-                        mono_font,
-                        &selectable_text,
-                        cx,
-                    )
-                })
-            }
-        };
-
+                .read(cx)
+                .ui
+                .input_is_focused(HostToolsTextInput::RedisPassword),
+            selected_range: None,
+            active_offset: None,
+            update_anchor: Rc::new(|_| {}),
+        }
+    }
+    fn terminal_available(&self, _: &str, _: &App) -> bool {
+        false
+    }
+}
+impl Monitor {
+    pub fn monitoring_action(
+        owner: WeakEntity<Self>,
+    ) -> impl Fn(ContextSidebarTool, bool, &mut Window, &mut App) + 'static {
+        move |tool, enabled, _, cx| {
+            let _ = owner.update(cx, |m, cx| m.set_tool_enabled(tool, enabled, cx));
+            cx.stop_propagation();
+        }
+    }
+}
+impl Render for Monitor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = render_host_panel(
+            &self.entity,
+            self,
+            Self::monitoring_action(cx.weak_entity()),
+            cx,
+        );
         div()
             .id("web-monitor")
             .size_full()

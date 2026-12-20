@@ -70,12 +70,23 @@ impl Workspace {
         let mut terminals = Vec::new();
         if let Some(s) = self.menu_session(id) {
             actions.push(CloseTerminals);
+            if self.demo && !s.is_ble() && s.writable(self.ready) {
+                actions.push(DuplicateTerminal);
+            }
             if !s.is_ble() && s.node != "local" {
                 if self.ready {
                     actions.push(NewTerminal);
                 }
                 if self.demo {
-                    actions.extend([Sftp, Ide, Forwards]);
+                    if self.node_allows_sftp(&s.node) {
+                        actions.push(Sftp);
+                    }
+                    if self.node_allows_ide(&s.node) {
+                        actions.push(Ide);
+                    }
+                    if self.node_allows_port_forwarding(&s.node) {
+                        actions.push(Forwards);
+                    }
                 }
                 for (_, tab) in self.layout.unfiltered_main_tabs() {
                     if let Some(root) = &tab.root_pane {
@@ -107,7 +118,7 @@ impl Workspace {
                 .layout
                 .main_tabs()
                 .filter(|(_, t)| active == Some(id) && self.layout.can_combine_pages(id, t.id))
-                .map(|(_, t)| (t.id, t.title.clone()))
+                .map(|(_, t)| (t.id, self.display_title(&t.title)))
                 .collect(),
             visible: self.layout.main_tabs().map(|(_, t)| t.id).collect(),
         })
@@ -191,8 +202,16 @@ impl Workspace {
                 let ids = self.layout.main_tabs().map(|(_, t)| t.id).collect();
                 self.request_close(CloseTarget::All(ids), w, cx);
             }
-            DuplicateTerminal | NewTerminalInGroup | MoveGroup | Detach | Return | DrillIn
-            | Disconnect => {}
+            DuplicateTerminal => {
+                if let Some(sid) = self
+                    .layout
+                    .tab_by_id(id)
+                    .and_then(|t| t.root_pane.as_ref()?.session_id_for_pane(t.active_pane_id?))
+                {
+                    self.duplicate_demo_terminal(sid, w, cx);
+                }
+            }
+            NewTerminalInGroup | MoveGroup | Detach | Return | DrillIn | Disconnect => {}
         }
     }
 }

@@ -1,9 +1,9 @@
 use std::time::Duration;
 
+use crate::surface::{TerminalPointer, TerminalSurface, TerminalSurfaceHost};
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Render, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder,
+    ParentElement, Pixels, Render, Styled, Window, div, rgba,
 };
 use oxideterm_terminal_emulator::{TermMode, TerminalSize};
 
@@ -117,6 +117,7 @@ impl TerminalView {
         if !focused {
             self.composition = Default::default();
             self.pointer = Default::default();
+            self.menu = None;
             self.reported_keys.clear();
         }
         if self.mode().contains(TermMode::FOCUS_IN_OUT) {
@@ -167,6 +168,42 @@ impl TerminalView {
     }
 }
 
+impl TerminalSurfaceHost for TerminalView {
+    fn pointer_event(
+        &mut self,
+        event: TerminalPointer<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TerminalPointer::Down(event) => self.mouse_down(event, window, cx),
+            TerminalPointer::Up(event) | TerminalPointer::UpOutside(event) => {
+                self.mouse_up(event, window, cx)
+            }
+            TerminalPointer::Move(event) => self.mouse_move(event, window, cx),
+            TerminalPointer::Leave => {
+                if self.pointer.hovered.take().is_some() {
+                    cx.notify();
+                }
+            }
+            TerminalPointer::Scroll(event) => self.scroll(event, window, cx),
+        }
+    }
+
+    fn terminal_key_down(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        self.key_down(event, cx)
+    }
+
+    fn terminal_key_up(
+        &mut self,
+        event: &gpui::KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.key_up(event, window, cx);
+    }
+}
+
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.observe_focus(window, cx);
@@ -200,40 +237,50 @@ impl Render for TerminalView {
             }),
         )
         .transparent_background(self.background_alpha.is_some())
+        .highlight_rules(self.highlights.rules.clone())
+        .selection_highlight_query(self.selection_highlight())
         .precomputed_search_matches()
         .marked_text_caret(Some(self.composition.selection.end))
         .detect_file_paths_as_links(false)
         .layout_cache(self.layout.clone());
 
-        let mut root = div()
-            .id("terminal-view")
-            .when_some(self.background_alpha, |root, alpha| {
-                root.bg(gpui::rgba((self.theme.background << 8) | u32::from(alpha)))
-            })
-            .px(gpui::px(self.options.inset_x))
-            .py(gpui::px(self.options.inset_y))
-            .size_full()
-            .overflow_hidden()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key_down))
-            .on_key_up(cx.listener(Self::key_up))
-            .on_mouse_move(cx.listener(Self::mouse_move))
-            .on_scroll(cx.listener(Self::scroll))
-            .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
-                if !hovered && view.pointer.hovered.take().is_some() {
-                    cx.notify();
-                }
-            }));
-        for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
-            root = root
-                .on_mouse_down(button, cx.listener(Self::mouse_down))
-                .on_mouse_up(button, cx.listener(Self::mouse_up))
-                .on_mouse_up_out(button, cx.listener(Self::mouse_up));
+        let element = if let Some(scheme) = &self.highlights.scheme
+            && !self.mode().contains(TermMode::ALT_SCREEN)
+        {
+            element.semantic_configuration(
+                true,
+                scheme.clone(),
+                oxideterm_terminal_semantic::SemanticShellDialect::Auto,
+            )
+        } else {
+            element
+        };
+        let root = TerminalSurface {
+            theme: &self.theme,
+            metrics: &self.metrics,
+            font_family: self.metrics.font.family.clone(),
+            background: rgba(
+                (self.theme.background << 8) | u32::from(self.background_alpha.unwrap_or(255)),
+            ),
+            post_process: crate::surface::post_process(
+                self.highlights.bloom,
+                self.highlights.crt,
+                0.,
+            ),
+            scrollbar_drag: false,
+            scrollbar_hovered: false,
         }
+        .render(&self.focus, cx, |pane, cx| {
+            pane.overflow_hidden()
+                .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
+        });
+        let content =
+            TerminalSurface::content(element, 0.0, self.options.inset_x, self.options.inset_y);
         div()
             .relative()
             .size_full()
-            .child(root.child(element))
+            .child(root.child(content))
             .children(self.search_panel(cx))
+            .children(self.render_menu(window, cx))
     }
 }

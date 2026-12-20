@@ -9,7 +9,9 @@ use crate::selection::{
 
 impl TerminalView {
     pub fn selected_text(&self) -> Option<String> {
-        let selection = self.selection?;
+        self.text_for_selection(self.selection?)
+    }
+    pub(super) fn text_for_selection(&self, selection: TerminalSelection) -> Option<String> {
         let Some(request) = snapshot_request_for_selection(&self.snapshot, selection) else {
             return selected_text_for_selection(&self.snapshot, selection)
                 .filter(|s| !s.is_empty());
@@ -43,6 +45,42 @@ impl TerminalView {
         selected_text_for_selection(&excerpt, selection).filter(|s| !s.is_empty())
     }
 
+    pub(super) fn selection_highlight(
+        &mut self,
+    ) -> Option<std::sync::Arc<zeroize::Zeroizing<String>>> {
+        use crate::theme::MAX_HIGHLIGHT_PATTERN_LENGTH;
+        if !self.highlights.selection || self.pointer.selecting {
+            return None;
+        }
+        let selection = self.selection.filter(|s| !s.is_empty())?;
+        if let Some((cached, query)) = &self.selection_query
+            && *cached == selection
+        {
+            return query.clone();
+        }
+        let (start, end) = selection.normalized();
+        // Never page through scrollback merely to decorate a large selection.
+        if selection.mode == TerminalSelectionMode::Lines
+            || start.line < -(self.snapshot.display_offset as i32)
+            || end.line + self.snapshot.display_offset as i32 >= self.snapshot.lines.len() as i32
+            || (start.line != end.line
+                && (selection.mode == TerminalSelectionMode::Block
+                    || (end.line - start.line) as usize * self.size.cols
+                        > MAX_HIGHLIGHT_PATTERN_LENGTH + self.size.cols))
+        {
+            return None;
+        }
+        let query = selected_text_for_selection(&self.snapshot, selection)
+            .map(zeroize::Zeroizing::new)
+            .filter(|v| {
+                !v.trim().is_empty()
+                    && !v.contains(['\n', '\r'])
+                    && v.chars().count() <= MAX_HIGHLIGHT_PATTERN_LENGTH
+            })
+            .map(std::sync::Arc::new);
+        self.selection_query = Some((selection, query.clone()));
+        query
+    }
     pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
         if self.selection.is_some() {
             self.set_selection(None);
@@ -52,6 +90,9 @@ impl TerminalView {
     }
 
     pub(super) fn set_selection(&mut self, selection: Option<TerminalSelection>) {
+        if selection != self.selection {
+            self.selection_query = None;
+        }
         self.selection = selection;
         self.emulator.get_mut().set_selection(selection.map(|s| {
             let (a, b) = s.normalized();
@@ -70,6 +111,7 @@ impl TerminalView {
         let Some(s) = self.selection else { return };
         let Some(range) = self.emulator.get_mut().selection() else {
             self.selection = None;
+            self.selection_query = None;
             self.pointer.selecting = false;
             return;
         };
@@ -91,6 +133,10 @@ impl TerminalView {
         }
         if range.is_block && (a.col > b.col) != (s.anchor.col > s.head.col) {
             std::mem::swap(&mut a.col, &mut b.col);
+        }
+        if let Some((cached, _)) = &mut self.selection_query {
+            cached.anchor = a;
+            cached.head = b;
         }
         self.selection = Some(TerminalSelection {
             anchor: a,

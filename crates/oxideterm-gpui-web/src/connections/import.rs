@@ -1,9 +1,12 @@
 use super::*;
+use oxideterm_gpui_settings_view::{
+    components::SettingsComponents,
+    ssh_import::{ImportFocus, ImportPreview},
+};
 use oxideterm_gpui_ui::{
-    button::{ButtonOptions, ButtonVariant, button_focus_visible, button_with},
+    button::button_focus_visible,
     confirm::{ModalFooterKeyAction, modal_footer_key_action},
-    modal,
-    motion::MotionDuration,
+    motion::ExitPhase,
 };
 use oxideterm_ssh_launch::config::{
     ConfigEndpoint, ConfigLimit, MAX_CONFIG_BYTES, preview_endpoints,
@@ -14,14 +17,6 @@ struct Host {
     endpoint: ConfigEndpoint,
     selected: bool,
     imported: bool,
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum ImportFocus {
-    Row(usize),
-    SelectAll,
-    Close,
-    Submit,
 }
 
 struct Preview {
@@ -142,6 +137,13 @@ impl Workspace {
             self.catalog_data.upsert_row(saved);
             count += 1;
         }
+        if matches!(
+            preview.focus,
+            Some(ImportFocus::Submit | ImportFocus::Row(_))
+        ) {
+            preview.focus = Some(ImportFocus::Close);
+        }
+        cx.notify();
         if count > 0 {
             self.catalog_storage.imported(count);
             self.refresh_catalog(cx);
@@ -152,23 +154,27 @@ impl Workspace {
         let Some(p) = &mut self.imports.preview else {
             return;
         };
-        let mut choices: Vec<_> = p
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| !r.imported)
-            .map(|(i, _)| ImportFocus::Row(i))
-            .collect();
-        if !choices.is_empty() {
+        if key.modifiers.platform || key.modifiers.control {
+            return;
+        }
+        let mut choices = Vec::new();
+        if p.rows.iter().any(|r| !r.imported) {
             choices.push(ImportFocus::SelectAll);
         }
-        choices.push(ImportFocus::Close);
         if p.rows.iter().any(|r| r.selected) {
             choices.push(ImportFocus::Submit);
         }
+        choices.extend(
+            p.rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| !r.imported)
+                .map(|(i, _)| ImportFocus::Row(i)),
+        );
+        choices.push(ImportFocus::Close);
         let k = match key.key.as_str() {
-            "up" => "left",
-            "down" => "right",
+            "up" | "arrowup" => "left",
+            "down" | "arrowdown" => "right",
             k => k,
         };
         match modal_footer_key_action(
@@ -205,16 +211,24 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn render_import(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_import(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let preview = self.imports.preview.as_ref()?;
         let t = &self.tokens;
         let selected = preview.rows.iter().filter(|r| r.selected).count();
-        let select = preview.rows.iter().any(|r| !r.selected && !r.imported);
+        let available = preview.rows.iter().filter(|r| !r.imported).count();
+        let view = ImportPreview {
+            ui: SettingsComponents {
+                tokens: t,
+                i18n: &self.i18n,
+                settings: self.settings.read(cx).settings(cx),
+                has_background: self.window_wallpaper().is_some(),
+            },
+            available,
+            selected,
+            focus: preview.focus,
+        };
         let body = if preview.rows.is_empty() {
-            div()
-                .p(px(16.))
-                .child(self.i18n.t("settings_view.connections.ssh_config.no_hosts"))
-                .into_any_element()
+            view.empty()
         } else {
             uniform_list(
                 "web-import-hosts",
@@ -259,101 +273,43 @@ impl Workspace {
             .w_full()
             .into_any_element()
         };
-        let options = ButtonOptions::default();
-        let button = |label, opts, focus| {
-            button_focus_visible(t, button_with(t, label, opts), preview.focus == Some(focus))
-        };
-        let dialog = modal::dialog_content(t)
+        let status = (preview.skipped != 0).then(|| {
+            self.i18n
+                .t("settings_view.connections.ssh_config.skipped_invalid")
+                .replace("{{count}}", &preview.skipped.to_string())
+        });
+        let list = view
+            .list_frame()
             .flex()
             .flex_col()
-            .w((w.viewport_size().width - px(20.)).clamp(px(1.), px(720.)))
-            .h((w.viewport_size().height - px(20.)).clamp(px(1.), px(560.)))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(modal::modal_header(
-                t,
-                self.i18n.t("settings_view.connections.ssh_config.title"),
+            .overflow_hidden()
+            .child(body);
+        let owner = cx.weak_entity();
+        Some(
+            view.render(
                 self.i18n
                     .t("settings_view.connections.ssh_config.demo_preview"),
-            ))
-            .when(preview.skipped != 0, |d| {
-                d.child(
-                    div().px(px(16.)).child(
-                        self.i18n
-                            .t("settings_view.connections.ssh_config.skipped_invalid")
-                            .replace("{{count}}", &preview.skipped.to_string()),
-                    ),
-                )
-            })
-            .child(body)
-            .child(
-                modal::dialog_footer(t)
-                    .when(preview.rows.iter().any(|r| !r.imported), |f| {
-                        f.child(
-                            button(
-                                self.i18n.t(if select {
-                                    "settings_view.connections.ssh_config.select_all"
-                                } else {
-                                    "settings_view.connections.ssh_config.deselect_all"
-                                }),
-                                options,
-                                ImportFocus::SelectAll,
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |h, _, _, cx| {
-                                    if let Some(p) = &mut h.imports.preview {
-                                        for r in &mut p.rows {
-                                            r.selected = !r.imported && select;
-                                        }
-                                        cx.notify();
-                                    }
-                                }),
-                            ),
-                        )
-                    })
-                    .child(
-                        button(
-                            self.i18n.t("settings_view.connections.ssh_config.close"),
-                            options,
-                            ImportFocus::Close,
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|h, _, w, cx| h.close_import(w, cx)),
-                        ),
-                    )
-                    .child(
-                        button(
-                            self.i18n
-                                .t("settings_view.connections.ssh_config.import_selected")
-                                .replace("{{count}}", &selected.to_string()),
-                            ButtonOptions {
-                                variant: ButtonVariant::Default,
-                                disabled: selected == 0,
-                                ..options
-                            },
-                            ImportFocus::Submit,
-                        )
-                        .when(selected > 0, |b| {
-                            b.on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|h, _, _, cx| h.import_hosts(None, cx)),
-                            )
-                        }),
-                    ),
-            );
-        Some(modal::staged_dialog_overlay(
-            t,
-            "web-import-config",
-            modal::TauriBackdropRole::Dialog,
-            modal::staged_overlay_root().on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|h, _, w, cx| h.close_import(w, cx)),
+                status,
+                ExitPhase::Visible,
+                list,
+                cx.listener(move |h, _, _, cx| {
+                    if let Some(p) = &mut h.imports.preview {
+                        for r in &mut p.rows {
+                            r.selected = !r.imported && selected != available;
+                        }
+                        p.focus = None;
+                        cx.notify();
+                    }
+                    cx.stop_propagation();
+                }),
+                cx.listener(|h, _, _, cx| {
+                    h.import_hosts(None, cx);
+                    cx.stop_propagation();
+                }),
+                move |_, w, cx| {
+                    let _ = owner.update(cx, |h, cx| h.close_import(w, cx));
+                },
             ),
-            dialog,
-            8.,
-            MotionDuration::Control,
-            true,
-        ))
+        )
     }
 }

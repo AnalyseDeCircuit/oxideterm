@@ -1,4 +1,4 @@
-mod composer;
+pub(crate) mod composer;
 mod history;
 mod layers;
 mod provider_stream;
@@ -78,6 +78,7 @@ impl Assistant {
         i: I18n,
         settings: Entity<PortableSettingsSurface>,
         demo: bool,
+        window: &mut Window,
         on_open_settings: Rc<dyn Fn(&mut Window, &mut App)>,
         on_insert_command: Rc<dyn Fn(String, &mut Window, &mut App)>,
         cx: &mut Context<Self>,
@@ -114,6 +115,7 @@ impl Assistant {
                 state.clone(),
                 env.clone(),
                 send.clone(),
+                window,
                 cx,
             )
         });
@@ -123,6 +125,7 @@ impl Assistant {
                 state.clone(),
                 env.clone(),
                 send,
+                window,
                 cx,
             )
         });
@@ -478,6 +481,21 @@ impl Assistant {
         }
     }
 
+    // Selection transfer is an edit, never an implicit provider request.
+    pub(crate) fn append_selection(&self, text: String, w: &mut Window, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            let mut draft = s.chat_ui().draft.clone();
+            if !draft.is_empty() {
+                draft.push('\n');
+            }
+            draft.push_str(&text);
+            s.set_chat_draft(draft);
+            s.focus_chat_input();
+            cx.notify();
+        });
+        w.focus(&self.composer.focus_handle(cx), cx);
+        App::notify(cx, self.composer.entity_id());
+    }
     pub fn panel(&self, width: f32, writable: bool, cx: &mut App) {
         self.composer.update(cx, |c, cx| c.set_width(width, cx));
         self.message.update(cx, |c, cx| c.set_width(width, cx));
@@ -705,8 +723,15 @@ impl Assistant {
         });
     }
 
-    pub fn composer_focused(&self, w: &Window, cx: &App) -> bool {
-        self.composer.focus_handle(cx).is_focused(w) || self.message.focus_handle(cx).is_focused(w)
+    pub(crate) fn focused_editor(
+        &self,
+        w: &Window,
+        cx: &App,
+    ) -> Option<Entity<composer::Composer>> {
+        [&self.composer, &self.message]
+            .into_iter()
+            .find(|editor| editor.focus_handle(cx).is_focused(w))
+            .cloned()
     }
 }
 

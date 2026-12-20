@@ -34,12 +34,17 @@ pub(super) struct PointerState {
 }
 
 impl TerminalView {
-    pub(super) fn key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        if self.menu.is_some() {
+            if event.keystroke.key == "escape" {
+                if self.menu.as_ref().is_some_and(|m| m.edit) {
+                    self.edit_menu(false, cx);
+                } else {
+                    self.dismiss_menu(cx);
+                }
+            }
+            return true;
+        }
         let key = &event.keystroke;
         let m = key.modifiers;
         // Let the platform finish a composition (including Enter/Escape) before
@@ -48,12 +53,23 @@ impl TerminalView {
             || event.prefer_character_input
             || (m.control && m.alt && key.key_char.is_some())
         {
-            return;
+            return false;
         }
         let command = m.platform && !m.control && !m.shift && !m.alt;
         let control = m.control && !m.platform && !m.alt;
         let bindings = cx.try_global::<TerminalKeybindings>();
         let configured = bindings.and_then(|b| b.resolve(key));
+        match configured {
+            Some(TerminalShortcut::SelectAll) => {
+                self.select_all(cx);
+                return true;
+            }
+            Some(TerminalShortcut::CopyAll) => {
+                self.copy_all(cx);
+                return true;
+            }
+            _ => {}
+        }
         let legacy = bindings.is_none();
         let copy = configured == Some(TerminalShortcut::Copy)
             || (legacy
@@ -80,14 +96,12 @@ impl TerminalView {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         } else if copy {
             // An explicit Copy shortcut never becomes a control byte.
-            window.prevent_default();
-            cx.stop_propagation();
-            return;
+            return true;
         } else if paste {
             // The browser delivers clipboardData through InputHandler::paste.
             // Cancelling this keydown would also cancel the DOM paste event.
             if cfg!(target_family = "wasm") && paste_chord {
-                return;
+                return false;
             }
             self.read_clipboard_for_paste(cx);
         } else if let Some(action) = configured
@@ -136,18 +150,17 @@ impl TerminalView {
                 kind,
             ) else {
                 // Printable text is delivered exactly once, by the platform input handler.
-                return;
+                return false;
             };
             if mode.intersects(TermMode::WIN32_INPUT | TermMode::REPORT_EVENT_TYPES) {
                 self.reported_keys.insert(key.key.clone());
             }
             self.send_user_bytes(sequence.as_bytes().to_vec(), cx);
         }
-        window.prevent_default();
-        cx.stop_propagation();
+        true
     }
 
-    fn read_clipboard_for_paste(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn read_clipboard_for_paste(&mut self, cx: &mut Context<Self>) {
         let clipboard = cx.read_from_clipboard_async();
         cx.spawn(async move |view, cx| {
             let item = clipboard.await;
@@ -227,7 +240,6 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.focus(&self.focus, cx);
         let Some(point) = self.point_at(event.position) else {
             return;
         };
@@ -248,6 +260,15 @@ impl TerminalView {
             self.read_clipboard_for_paste(cx);
             window.prevent_default();
             cx.stop_propagation();
+        } else if event.button == MouseButton::Right && !reporting && self.menu_locale.is_some() {
+            self.menu = Some(super::menu::Menu {
+                position: event.position,
+                edit: false,
+                link: self.link_at(point).map(|link| link.target.to_string()),
+            });
+            window.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
         } else if event.button == MouseButton::Left
             && (!self.options.link_modifier || activate_link)
             && let Some(link) = self.link_at(point)

@@ -193,6 +193,7 @@ impl Workspace {
     ) {
         use PortableCatalogEvent::*;
         match event {
+            TogglePrivacyMode => self.toggle_privacy_mode(cx),
             OpenInTab => self.action(crate::host::Action::Catalog, w, cx),
             OpenFiles(id) => {
                 if self.demo && self.node_allows_sftp(id) {

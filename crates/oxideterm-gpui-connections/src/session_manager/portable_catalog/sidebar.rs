@@ -9,6 +9,7 @@ use oxideterm_gpui_ui::button::icon_button;
 #[derive(Clone, PartialEq)]
 pub struct CatalogLayout {
     pub sidebar: bool,
+    pub privacy_mode: bool,
     pub transition: Option<u64>,
     pub background: Rgba,
     pub divider: Rgba,

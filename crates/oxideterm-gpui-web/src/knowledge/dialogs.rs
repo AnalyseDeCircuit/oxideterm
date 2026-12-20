@@ -4,7 +4,15 @@ use oxideterm_gpui_editor::line_edit::{FieldEvent, LineField};
 use oxideterm_gpui_settings_view::knowledge_page::dialog::{
     KnowledgeDialogAction as Action, KnowledgeDialogContent as Content,
 };
-use oxideterm_gpui_ui::{ConfirmDialogAction, select::*};
+use oxideterm_gpui_settings_view::{
+    SettingsSelect, SettingsSelectAnchorExt, select_menu::settings_select_popover,
+};
+use oxideterm_gpui_ui::{
+    ConfirmDialogAction,
+    confirm::{ModalFooterKeyAction, modal_footer_key_action, next_required_modal_footer_focus},
+    modal::overlay_content_boundary,
+    select::*,
+};
 use oxideterm_settings_model::{KnowledgeDeleteTarget, SettingsInput};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +37,7 @@ pub(super) struct Dialog {
     focus: Control,
     previous_focus: Option<FocusHandle>,
     highlighted: Option<usize>,
+    anchor: Option<OverlayAnchor>,
     scroll: ScrollHandle,
 }
 
@@ -84,6 +93,7 @@ impl Workspace {
             },
             previous_focus,
             highlighted: None,
+            anchor: None,
             scroll: ScrollHandle::new(),
         });
         cx.notify();
@@ -136,7 +146,8 @@ impl Workspace {
         &self,
         w: &Window,
         cx: &Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(AnyElement, Option<AnyElement>)> {
+        let mut menu = None;
         let d = self.knowledge.dialog.as_ref()?;
         let page = self.knowledge.page.read(cx);
         let (content, fields) = if d.kind == Kind::Delete {
@@ -176,32 +187,71 @@ impl Workspace {
                     cx.stop_propagation();
                 }),
             );
-            let choice = div()
-                .w_full()
-                .child(trigger)
-                .when_some(d.highlighted, |c, index| {
-                    let popup = select_overlay_popup_with_max_height(&self.tokens, 320., 180.)
-                        .track_scroll(&d.scroll)
-                        .children(choices.into_iter().enumerate().map(|(i, (value, label))| {
-                            select_option_action(
-                                select_option_highlighted(
-                                    &self.tokens,
-                                    label,
-                                    selected == i,
-                                    i == index,
-                                ),
-                                false,
-                                false,
-                                cx.listener(move |h, _, _, cx| {
-                                    h.set_knowledge_choice(value.clone(), cx);
-                                    cx.stop_propagation();
-                                }),
-                            )
-                        }));
-                    c.child(deferred(
-                        anchored().snap_to_window_with_margin(px(8.)).child(popup),
-                    ))
-                });
+            let select = if d.kind == Kind::Document {
+                SettingsSelect::KnowledgeDocumentFormat
+            } else {
+                SettingsSelect::KnowledgeCollectionScope
+            };
+            let owner = cx.weak_entity();
+            let choice = div().w_full().child(select_anchor_probe(
+                select.anchor_id(),
+                trigger,
+                move |anchor, _, cx| {
+                    let _ = owner.update(cx, |h, cx| {
+                        if let Some(d) = &mut h.knowledge.dialog
+                            && d.anchor != Some(anchor)
+                        {
+                            d.anchor = Some(anchor);
+                            if d.highlighted.is_some() {
+                                cx.notify();
+                            }
+                        }
+                    });
+                },
+            ));
+            if let (Some(index), Some(anchor)) = (d.highlighted, d.anchor) {
+                let popup = select_panel_overlay_popup_with_max_height(
+                    &self.tokens,
+                    f32::from(anchor.bounds.size.width),
+                    self.tokens.metrics.ui_select_max_height,
+                )
+                .track_scroll(&d.scroll)
+                .children(choices.into_iter().enumerate().map(|(i, (value, label))| {
+                    select_option_action(
+                        select_option_highlighted(&self.tokens, label, selected == i, i == index)
+                            .on_mouse_move(cx.listener(move |h, _, _, cx| {
+                                if let Some(d) = &mut h.knowledge.dialog
+                                    && d.highlighted.is_some()
+                                    && d.highlighted != Some(i)
+                                {
+                                    d.highlighted = Some(i);
+                                    cx.notify();
+                                }
+                            })),
+                        false,
+                        false,
+                        cx.listener(move |h, _, _, cx| {
+                            h.set_knowledge_choice(value.clone(), cx);
+                            cx.stop_propagation();
+                        }),
+                    )
+                }));
+                let owner = cx.weak_entity();
+                menu = Some(settings_select_popover(
+                    &self.tokens,
+                    select,
+                    anchor,
+                    overlay_content_boundary(popup).into_any_element(),
+                    move |_, cx| {
+                        let _ = owner.update(cx, |h, cx| {
+                            if let Some(d) = &mut h.knowledge.dialog {
+                                d.highlighted = None;
+                                cx.notify();
+                            }
+                        });
+                    },
+                ));
+            }
             let content = if d.kind == Kind::Document {
                 Content::Document {
                     title: name,
@@ -238,14 +288,15 @@ impl Workspace {
             Control::Confirm => Some(ConfirmDialogAction::Confirm),
             _ => None,
         };
-        Some(self.settings.read(cx).knowledge_dialog(
+        let dialog = self.settings.read(cx).knowledge_dialog(
             &self.tokens,
             content,
             fields,
             focus,
             dispatch,
             cx,
-        ))
+        );
+        Some((dialog, menu))
     }
 
     fn finish_knowledge_dialog(&mut self, commit: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -370,6 +421,9 @@ impl Workspace {
         if field_focused && key != "tab" {
             return;
         }
+        if e.keystroke.modifiers.platform || e.keystroke.modifiers.control {
+            return;
+        }
         if key == "tab" {
             let controls: &[Control] = if d.kind == Kind::Delete {
                 &[Control::Cancel, Control::Confirm]
@@ -381,12 +435,12 @@ impl Workspace {
                     Control::Confirm,
                 ]
             };
-            let i = controls.iter().position(|c| *c == focus).unwrap_or(0);
-            let next = controls[(i + if e.keystroke.modifiers.shift {
-                controls.len() - 1
-            } else {
-                1
-            }) % controls.len()];
+            let next = next_required_modal_footer_focus(
+                controls,
+                Some(focus),
+                !e.keystroke.modifiers.shift,
+                Control::Cancel,
+            );
             let d = self.knowledge.dialog.as_mut().unwrap();
             d.highlighted = None;
             d.focus = next;
@@ -410,35 +464,37 @@ impl Workspace {
                 .position(|(v, _)| v.as_deref() == selected)
                 .unwrap_or(0);
             let index = d.highlighted.unwrap_or(current).min(choices.len() - 1);
-            if matches!(key, "enter" | "space" | " ") && d.highlighted.is_some() {
-                self.set_knowledge_choice(choices[index].0.clone(), cx);
-            } else {
-                let d = self.knowledge.dialog.as_mut().unwrap();
-                d.highlighted = match key {
-                    "escape" => None,
-                    "enter" | "space" | " " => Some(current),
-                    "up" => Some(browser_select_next_index(
-                        index,
-                        choices.len(),
-                        BrowserSelectKeyDirection::Previous,
-                    )),
-                    "down" => Some(browser_select_next_index(
-                        index,
-                        choices.len(),
-                        BrowserSelectKeyDirection::Next,
-                    )),
-                    "home" => Some(0),
-                    "end" => Some(choices.len() - 1),
-                    _ => return,
-                };
-                if let Some(i) = d.highlighted {
+            match open_select_key(key, index, choices.len()) {
+                Some(OpenSelectKey::Activate(i)) if d.highlighted.is_some() => {
+                    self.set_knowledge_choice(choices[i].0.clone(), cx)
+                }
+                Some(OpenSelectKey::Activate(i) | OpenSelectKey::Highlight(i)) => {
+                    let d = self.knowledge.dialog.as_mut().unwrap();
+                    d.highlighted = Some(i);
                     d.scroll.scroll_to_item(i);
                 }
+                Some(OpenSelectKey::Dismiss) => {
+                    self.knowledge.dialog.as_mut().unwrap().highlighted = None
+                }
+                None => return,
             }
-        } else if matches!(key, "enter" | "space" | " ") {
-            self.finish_knowledge_dialog(focus == Control::Confirm, w, cx);
         } else {
-            return;
+            match modal_footer_key_action(
+                key,
+                e.keystroke.modifiers.shift,
+                &[Control::Cancel, Control::Confirm],
+                Some(focus),
+                Control::Cancel,
+            ) {
+                Some(ModalFooterKeyAction::Focus(next)) => {
+                    self.knowledge.dialog.as_mut().unwrap().focus = next
+                }
+                Some(ModalFooterKeyAction::Activate(action)) => {
+                    self.finish_knowledge_dialog(action == Control::Confirm, w, cx)
+                }
+                Some(ModalFooterKeyAction::Cancel) => self.finish_knowledge_dialog(false, w, cx),
+                None => return,
+            }
         }
         w.prevent_default();
         cx.stop_propagation();

@@ -7,6 +7,10 @@ use oxideterm_gpui_ui::confirm::{
 pub(crate) enum CloseTarget {
     Tab(TabId),
     Others(Vec<TabId>),
+    ResetPanes {
+        pages: Vec<TabId>,
+        sessions: Vec<TerminalSessionId>,
+    },
     Right(Vec<TabId>),
     All(Vec<TabId>),
     Pane(TabId, PaneId, TerminalSessionId),
@@ -27,9 +31,36 @@ pub(super) struct Confirmation {
     detail: String,
     confirm_label: &'static str,
     focused: Option<ConfirmDialogAction>,
+    focus: PortalFocus,
 }
 
 impl Workspace {
+    pub(crate) fn request_reset_panes(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.layout.active_tab() else {
+            return;
+        };
+        let (Some(root), Some(active)) = (&tab.root_pane, tab.active_pane_id) else {
+            return;
+        };
+        if root.pane_count() <= 1 {
+            return;
+        }
+        let mut panes = Vec::new();
+        root.collect_pane_ids(&mut panes);
+        if !panes.contains(&active) {
+            return;
+        }
+        let mut sessions = Vec::new();
+        let mut pages = Vec::new();
+        for id in panes.into_iter().filter(|id| *id != active) {
+            if let Some(page) = root.page_id_for_pane(id) {
+                pages.push(page);
+            } else if let Some(session) = root.session_id_for_pane(id) {
+                sessions.push(session);
+            }
+        }
+        self.request_close(CloseTarget::ResetPanes { pages, sessions }, w, cx);
+    }
     pub(crate) fn request_close(
         &mut self,
         target: CloseTarget,
@@ -61,6 +92,9 @@ impl Workspace {
                 .confirm_before_closing_ssh
                 && match &target {
                     CloseTarget::Terminals { .. } => true,
+                    CloseTarget::ResetPanes { pages, sessions } => {
+                        sessions.iter().any(ssh) || pages.iter().copied().any(has_ssh)
+                    }
                     CloseTarget::Pane(_, _, sid) => ssh(sid),
                     CloseTarget::Tab(id) => has_ssh(*id),
                     CloseTarget::Right(ids) | CloseTarget::Others(ids) | CloseTarget::All(ids) => {
@@ -68,6 +102,7 @@ impl Workspace {
                     }
                 };
         let closing: &[TabId] = match &target {
+            CloseTarget::ResetPanes { pages, .. } => pages,
             CloseTarget::Tab(id) => std::slice::from_ref(id),
             CloseTarget::Right(ids) | CloseTarget::Others(ids) | CloseTarget::All(ids) => ids,
             _ => &[],
@@ -102,6 +137,17 @@ impl Workspace {
 
     fn close_target(&mut self, target: CloseTarget, w: &mut Window, cx: &mut Context<Self>) {
         let ids = match target {
+            CloseTarget::ResetPanes { pages, sessions } => {
+                self.close_target(
+                    CloseTarget::Terminals {
+                        sessions,
+                        title: String::new(),
+                    },
+                    w,
+                    cx,
+                );
+                pages
+            }
             CloseTarget::Terminals { sessions, .. } => {
                 for sid in sessions {
                     if let Some(tab) = self.session_tab(sid)
@@ -146,14 +192,16 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let mut focus = PortalFocus::default();
+        focus.enter(&self.focus, w, cx);
         self.confirmation = Some(Confirmation {
+            focus,
             action,
             title,
             detail,
             confirm_label,
             focused: None,
         });
-        w.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -175,16 +223,19 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(prompt) = self.confirmation.take() else {
+        let Some(mut prompt) = self.confirmation.take() else {
             return;
         };
-        if action == ConfirmDialogAction::Confirm {
-            match prompt.action {
-                ConfirmationAction::Close(target) => self.close_target(target, w, cx),
-                ConfirmationAction::ResetSettings => self.settings.update(cx, |s, cx| {
-                    s.edit_preferences(cx, |prefs| *prefs = Default::default());
-                }),
-            }
+        if action == ConfirmDialogAction::Cancel {
+            prompt.focus.restore(&self.focus, w, cx);
+            cx.notify();
+            return;
+        }
+        match prompt.action {
+            ConfirmationAction::Close(target) => self.close_target(target, w, cx),
+            ConfirmationAction::ResetSettings => self.settings.update(cx, |s, cx| {
+                s.edit_preferences(cx, |prefs| *prefs = Default::default());
+            }),
         }
         if let Some(id) = self.active_session().and_then(|id| self.sessions.get(&id)) {
             w.focus(&id.view.read(cx).focus_handle(cx), cx);
@@ -204,6 +255,9 @@ impl Workspace {
         let Some(prompt) = &mut self.confirmation else {
             return false;
         };
+        if key.modifiers.platform || key.modifiers.control {
+            return true;
+        }
         match modal_footer_key_action(
             &key.key,
             key.modifiers.shift,
@@ -228,6 +282,12 @@ impl Workspace {
         dirty_file_pages: &[String],
     ) -> (String, String) {
         let (mut title, mut detail) = match target {
+            CloseTarget::ResetPanes { pages, sessions } => (
+                "command_palette.cmd_reset_panes",
+                self.i18n
+                    .t("tabbar.web_close_tabs")
+                    .replace("{{count}}", &(pages.len() + sessions.len()).to_string()),
+            ),
             CloseTarget::Terminals { sessions, .. } => (
                 "tabbar.close_terminals",
                 self.i18n

@@ -1,10 +1,10 @@
 use super::*;
 use oxideterm_environment::{CurrentDirectoryEntry, current_directory_shell_path_argument};
 use oxideterm_gpui_command_sender::cwd::{self, Entry, Kind};
+use oxideterm_gpui_command_sender::directory::{self as ui, DirectoryAction};
 use oxideterm_gpui_ui::{
-    CommandPanelOptions, EntityListRowOptions,
-    button::{ContextChipOptions, context_chip},
-    command_panel, entity_list_row,
+    select::{SelectAnchorId, select_anchor_probe},
+    virtual_list::tauri_virtual_list_state,
 };
 
 #[derive(Clone, PartialEq)]
@@ -20,7 +20,7 @@ pub(super) struct Picker {
     rows: Vec<Entry>,
     selected: usize,
     pub(super) search: Entity<LineField>,
-    scroll: ScrollHandle,
+    scroll: ListState,
     _events: Subscription,
 }
 
@@ -105,7 +105,10 @@ impl WebSender {
                             .position(|r| r.kind != Kind::Parent)
                             .unwrap_or(0)
                     };
-                    p.scroll.scroll_to_item(p.selected);
+                    p.scroll.reset(p.rows.len());
+                    if !p.rows.is_empty() {
+                        p.scroll.scroll_to_reveal_item(p.selected);
+                    }
                     cx.notify();
                 }
                 FieldEvent::Submit => s.accept_directory(w, cx),
@@ -117,13 +120,14 @@ impl WebSender {
             }
         });
         w.focus(&search.focus_handle(cx), cx);
+        let rows = cwd::choices(&path, &entries, "");
         self.picker = Some(Picker {
-            rows: cwd::choices(&path, &entries, ""),
+            scroll: tauri_virtual_list_state(rows.len(), ListAlignment::Top, ui::list_spec()),
+            rows,
             path,
             entries,
             selected: 0,
             search,
-            scroll: ScrollHandle::new(),
             _events: events,
         });
         cx.notify();
@@ -137,25 +141,64 @@ impl WebSender {
         let Some(row) = p.rows.get(p.selected) else {
             return;
         };
-        if row.kind == Kind::File {
-            if let Some(arg) = current_directory_shell_path_argument(&row.path) {
-                self.model
-                    .update(cx, |m, cx| m.append_active_text(&arg, true, cx));
-                self.picker = None;
-                self.focus_draft(w, cx);
-                cx.notify();
-            }
+        let action = if row.kind == Kind::File {
+            DirectoryAction::Insert(row.path.clone())
         } else {
-            let path = if row.kind == Kind::TypedPath {
-                match row.path.strip_prefix('~') {
-                    Some("") => LOCAL.into(),
-                    Some(tail) if tail.starts_with('/') => DemoFiles::path(LOCAL, &tail[1..]),
-                    _ => DemoFiles::path(&p.path, &row.path),
+            DirectoryAction::Switch(row.path.clone(), row.kind != Kind::TypedPath)
+        };
+        self.picker_action(action, w, cx);
+    }
+
+    fn picker_action(
+        &mut self,
+        action: DirectoryAction<'_>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            DirectoryAction::Hint(id, data) => {
+                let _ = self
+                    .host
+                    .update(cx, |h, cx| h.hint(id.to_owned(), data, cx));
+            }
+            DirectoryAction::Highlight(path) => {
+                if let Some(p) = &mut self.picker
+                    && !p.rows.get(p.selected).is_some_and(|r| r.path == path)
+                    && let Some(index) = p.rows.iter().position(|r| r.path == path)
+                {
+                    p.selected = index;
+                    cx.notify();
                 }
-            } else {
-                row.path.clone()
-            };
-            self.directory_action(Action::Switch, path, w, cx);
+            }
+            DirectoryAction::Browse(path) => self.browse(path, w, cx),
+            DirectoryAction::Insert(path) => {
+                if self.current_directory(cx).is_some()
+                    && let Some(arg) = current_directory_shell_path_argument(&path)
+                {
+                    self.model.update(cx, |m, cx| {
+                        if !m.is_visible() {
+                            m.toggle_visible(cx);
+                        }
+                        m.append_active_text(&arg, true, cx);
+                    });
+                    self.picker = None;
+                    self.focus_draft(w, cx);
+                    cx.notify();
+                }
+            }
+            DirectoryAction::Switch(path, explicit) => {
+                let Some(p) = &self.picker else { return };
+                let path = if explicit {
+                    path
+                } else {
+                    match path.strip_prefix('~') {
+                        Some("") => LOCAL.into(),
+                        Some(tail) if tail.starts_with('/') => DemoFiles::path(LOCAL, &tail[1..]),
+                        _ => DemoFiles::path(&p.path, &path),
+                    }
+                };
+                self.directory_action(Action::Switch, path, w, cx);
+            }
         }
     }
 
@@ -205,25 +248,11 @@ impl WebSender {
     pub(super) fn directory_chip(&self, t: &ThemeTokens, cx: &Context<Self>) -> Option<AnyElement> {
         let current = self.directory.as_ref()?;
         let open = self.picker.is_some();
-        let chip = context_chip(
-            t,
-            ContextChipOptions::new()
-                .max_width(260.)
-                .radius(ButtonRadius::Sm)
-                .border_color(rgba(0x00000000))
-                .background_color(rgba(0x00000000))
-                .text_color(rgb(if open { t.ui.accent } else { t.ui.text }))
-                .hover_background_color(rgb(t.ui.bg_hover)),
-            Some(icon(LucideIcon::Folder, t)),
-            div()
-                .truncate()
-                .child(cwd::chip_label(&current.path))
-                .into_any_element(),
-            vec![],
-        );
+        let owner = cx.weak_entity();
         Some(
-            chip.id("sender-cwd")
-                .on_mouse_down(
+            select_anchor_probe(
+                SelectAnchorId::TerminalCwdMenu,
+                ui::directory_chip(t, cwd::chip_label(&current.path), open, false).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, _, w, cx| {
                         if open {
@@ -235,149 +264,162 @@ impl WebSender {
                         }
                         cx.stop_propagation();
                     }),
-                )
-                .into_any_element(),
+                ),
+                move |chip, _, cx| {
+                    let _ = owner.update(cx, |s, _| s.directory_chip_bounds = Some(chip.bounds));
+                },
+            )
+            .into_any_element(),
         )
     }
 
+    pub(super) fn anchor_directory_panel(&self, bar: Div, cx: &Context<Self>) -> AnyElement {
+        if self.directory.is_none() {
+            return bar.into_any_element();
+        }
+        let owner = cx.weak_entity();
+        // Child probes run first, so both bounds refer to the same layout pass.
+        select_anchor_probe(
+            SelectAnchorId::TerminalCommandBar,
+            bar,
+            move |bar, _, cx| {
+                let _ = owner.update(cx, |s, cx| {
+                    if let Some(chip) = s.directory_chip_bounds.take() {
+                        let left = ui::picker_left(chip, bar.bounds);
+                        if s.directory_left != left {
+                            s.directory_left = left;
+                            if s.picker.is_some() {
+                                cx.notify();
+                            }
+                        }
+                    }
+                });
+            },
+        )
+        .into_any_element()
+    }
     pub(super) fn directory_panel(
         &self,
         t: &ThemeTokens,
         i: &I18n,
+        mono_font: SharedString,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
         let p = self.picker.as_ref()?;
-        let remote = self.directory.as_ref()?.node != "local";
-        let mut header = div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .child(div().min_w_0().flex_1().truncate().child(p.path.clone()));
-        for (action, glyph, key) in [
+        let origin = self.current_directory(cx)?;
+        let remote = origin.node != "local";
+        let (files, ide) = self
+            .host
+            .read_with(cx, |h, _| {
+                (
+                    !remote || h.node_allows_sftp(&origin.node),
+                    remote && h.node_allows_ide(&origin.node),
+                )
+            })
+            .ok()?;
+        let mut trailing = Vec::new();
+        for (action, glyph, key, visible) in [
             (
                 Action::Switch,
                 LucideIcon::Check,
                 "terminal.cwd.switch_to_directory",
+                p.path != origin.path,
             ),
-            (Action::Copy, LucideIcon::Copy, "terminal.cwd.copy_path"),
+            (
+                Action::Copy,
+                LucideIcon::Copy,
+                "terminal.cwd.copy_path",
+                true,
+            ),
             if remote {
-                (Action::Files, LucideIcon::Cloud, "terminal.cwd.open_sftp")
+                (
+                    Action::Files,
+                    LucideIcon::Cloud,
+                    "terminal.cwd.open_sftp",
+                    files,
+                )
             } else {
                 (
                     Action::Files,
                     LucideIcon::FolderOpen,
                     "terminal.cwd.open_file_manager",
+                    files,
                 )
             },
-            (Action::Ide, LucideIcon::FileCode, "terminal.cwd.open_ide"),
+            (
+                Action::Ide,
+                LucideIcon::FileCode,
+                "terminal.cwd.open_ide",
+                ide,
+            ),
         ] {
-            if !remote && matches!(action, Action::Ide) {
+            if !visible {
                 continue;
             }
             let path = p.path.clone();
-            header = header.child(icon_button_with_tooltip(
-                t,
-                glyph.path(),
-                14.,
-                rgb(t.ui.text_muted),
-                IconButtonOptions::opaque_toolbar(24., ButtonRadius::Sm),
-                i.t(key),
-                key,
-                true,
-                cx.listener(move |s, _, w, cx| {
-                    s.directory_action(action, path.clone(), w, cx);
-                    cx.stop_propagation();
-                }),
-            ));
-        }
-        let mut list = div()
-            .id("cwd-choices")
-            .overflow_y_scroll()
-            .track_scroll(&p.scroll)
-            .max_h(px(420.));
-        for (ix, row) in p.rows.iter().enumerate() {
-            let (glyph, label) = match row.kind {
-                Kind::Parent => (LucideIcon::ArrowUp, i.t("terminal.cwd.parent_directory")),
-                Kind::Directory => (LucideIcon::Folder, row.name.clone()),
-                Kind::File => (LucideIcon::FileText, row.name.clone()),
-                Kind::TypedPath => (LucideIcon::CornerDownLeft, i.t("terminal.cwd.go_to_path")),
-            };
-            let mut trailing = Vec::new();
-            if matches!(row.kind, Kind::Directory | Kind::Parent) {
-                let path = row.path.clone();
-                trailing.push(
-                    div()
-                        .id(("cwd-browse", ix))
-                        .cursor_pointer()
-                        .p(px(5.))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |s, _, w, cx| {
-                                s.browse(path.clone(), w, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                        .child(icon(LucideIcon::ChevronRight, t))
-                        .into_any_element(),
-                );
-            }
-            list = list.child(
-                entity_list_row(
+            let switch = matches!(action, Action::Switch);
+            trailing.push(
+                icon_button_with_tooltip(
                     t,
-                    EntityListRowOptions::new()
-                        .compact()
-                        .active(ix == p.selected),
-                    Some(icon(glyph, t)),
-                    div().truncate().child(label).into_any_element(),
-                    Some(
-                        div()
-                            .truncate()
-                            .text_size(px(10.))
-                            .text_color(rgb(t.ui.text_muted))
-                            .child(row.path.clone())
-                            .into_any_element(),
-                    ),
-                    vec![],
-                    trailing,
-                )
-                .id(("cwd-entry", ix))
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |s, e: &MouseDownEvent, w, cx| {
-                        if let Some(p) = &mut s.picker {
-                            p.selected = ix;
-                            w.focus(&p.search.focus_handle(cx), cx);
-                            if e.click_count >= 2 {
-                                s.accept_directory(w, cx);
-                            }
-                            cx.notify();
-                        }
+                    glyph.path(),
+                    12.,
+                    rgb(if switch { t.ui.accent } else { t.ui.text_muted }),
+                    ui::action_options(t, switch),
+                    i.t(key),
+                    key,
+                    true,
+                    cx.listener(move |s, _, w, cx| {
+                        s.directory_action(action, path.clone(), w, cx);
                         cx.stop_propagation();
                     }),
-                ),
+                )
+                .into_any_element(),
             );
         }
-        if p.rows.is_empty() {
-            list = list.child(i.t("terminal.cwd.no_directories"));
-        }
-        Some(
-            command_panel(
+        let context = ui::context_row(t, mono_font.clone(), p.path.clone(), trailing);
+        let body = if p.rows.is_empty() {
+            ui::directory_message(
                 t,
-                CommandPanelOptions::new()
-                    .width(520.)
-                    .max_width_ratio(0.96)
-                    .terminal_owned(),
+                icon(LucideIcon::Folder, t),
+                i.t("terminal.cwd.no_directories"),
             )
-            .id("cwd-picker")
-            .absolute()
-            .bottom(px(oxideterm_gpui_ui::WORKSPACE_STATUS_BAR_HEIGHT))
-            .left(px(4.))
-            .occlude()
-            .text_size(px(12.))
-            .child(header)
-            .child(p.search.clone())
-            .child(list)
+        } else {
+            let owner = cx.entity();
+            let tokens = *t;
+            let i18n = i.clone();
+            ui::directory_list(
+                p.scroll.clone(),
+                ui::list_spec(),
+                p.rows.len(),
+                move |index, cx| {
+                    owner.update(cx, |s, cx| {
+                        let Some(p) = &s.picker else {
+                            return div().into_any_element();
+                        };
+                        let Some(entry) = p.rows.get(index).cloned() else {
+                            return div().into_any_element();
+                        };
+                        ui::directory_entry(
+                            &tokens,
+                            &i18n,
+                            mono_font.clone(),
+                            entry,
+                            index == p.selected,
+                            Self::picker_action,
+                            cx,
+                        )
+                    })
+                },
+            )
+        };
+        Some(
+            ui::directory_panel(
+                t,
+                self.directory_left,
+                p.search.clone().into_any_element(),
+                Some(context),
+                body,
+            )
             .on_mouse_down_out(cx.listener(|s, _, _, cx| {
                 s.picker = None;
                 cx.notify();
@@ -389,7 +431,9 @@ impl WebSender {
                     "down" => p.selected = (p.selected + 1).min(p.rows.len().saturating_sub(1)),
                     _ => return,
                 }
-                p.scroll.scroll_to_item(p.selected);
+                if !p.rows.is_empty() {
+                    p.scroll.scroll_to_reveal_item(p.selected);
+                }
                 w.prevent_default();
                 cx.stop_propagation();
                 cx.notify();

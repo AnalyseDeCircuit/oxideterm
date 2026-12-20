@@ -109,6 +109,7 @@ impl Workspace {
             let mut view =
                 TerminalView::new(TerminalUiTheme::from_tokens(self.tokens), metrics, cx);
             view.set_background_alpha(self.terminal_background_alpha(kind), cx);
+            view.configure_menu(&self.i18n, self.settings.read(cx).settings(cx).ai.enabled);
             view.apply_preferences(prefs, cx);
             view
         })
@@ -119,7 +120,8 @@ impl Workspace {
         for s in self.sessions.values() {
             s.view.update(cx, |v, cx| {
                 v.set_background_alpha(self.terminal_background_alpha(&s.kind()), cx);
-                v.apply_preferences(prefs, cx);
+                v.configure_menu(&self.i18n, self.settings.read(cx).settings(cx).ai.enabled);
+                v.apply_preferences(prefs.clone(), cx);
                 v.set_theme(TerminalUiTheme::from_tokens(self.tokens), cx);
                 v.set_metrics(metrics.clone(), cx)
             });
@@ -136,6 +138,38 @@ impl Workspace {
         }
     }
 
+    pub(crate) fn duplicate_demo_terminal(
+        &mut self,
+        source: TerminalSessionId,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.demo {
+            return;
+        }
+        let Some(session) = self
+            .sessions
+            .get(&source)
+            .filter(|s| !s.is_ble() && s.writable(self.ready))
+        else {
+            return;
+        };
+        let node = session.node.clone();
+        let cwd = self
+            .transport
+            .as_ref()
+            .and_then(|t| t.directory(source.0))
+            .map(str::to_owned);
+        self.new_terminal_with_sftp(node, None, Some(false), w, cx);
+        if let (Some(path), Some(id), Some(t)) =
+            (cwd, self.active_session(), self.transport.as_mut())
+            && id != source
+            && t.directory(id.0) != Some(path.as_str())
+            && let Err(error) = t.change_directory(id.0, &path)
+        {
+            self.notice(error, cx);
+        }
+    }
     pub fn new_terminal(
         &mut self,
         node: String,
@@ -240,6 +274,13 @@ impl Workspace {
         }
         let view = self.terminal_view(&kind, w, cx);
         let events = cx.subscribe_in(&view, w, move |h, _, event, window, cx| match event {
+            TerminalViewEvent::FillCommandBar | TerminalViewEvent::ComposeSelection => h
+                .compose_selection(
+                    session,
+                    matches!(event, TerminalViewEvent::ComposeSelection),
+                    window,
+                    cx,
+                ),
             TerminalViewEvent::ReviewPaste(text) => {
                 h.review_paste(session, text.clone(), window, cx)
             }
@@ -362,6 +403,13 @@ impl Workspace {
         let banner = format!("\x1b[36m[BLE]\x1b[0m Connecting to {title}...\r\n");
         view.update(cx, |v, cx| v.feed_bytes(banner.as_bytes(), cx));
         let events = cx.subscribe_in(&view, w, move |h, _, event, window, cx| match event {
+            TerminalViewEvent::FillCommandBar | TerminalViewEvent::ComposeSelection => h
+                .compose_selection(
+                    session,
+                    matches!(event, TerminalViewEvent::ComposeSelection),
+                    window,
+                    cx,
+                ),
             TerminalViewEvent::ReviewPaste(text) => {
                 h.review_paste(session, text.clone(), window, cx)
             }

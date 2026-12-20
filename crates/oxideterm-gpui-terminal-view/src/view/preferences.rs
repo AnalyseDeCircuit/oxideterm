@@ -47,9 +47,18 @@ impl Default for ViewOptions {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Default)]
+pub(super) struct Highlights {
+    pub selection: bool,
+    pub rules: std::sync::Arc<[crate::theme::TerminalHighlightRule]>,
+    pub scheme: Option<std::sync::Arc<oxideterm_terminal_semantic::CompiledSemanticScheme>>,
+    pub bloom: bool,
+    pub crt: bool,
+}
+#[derive(Clone)]
 pub struct TerminalViewPreferences {
     options: ViewOptions,
+    highlights: Highlights,
     backspace: oxideterm_settings::TerminalBackspaceSequence,
     delete: oxideterm_settings::TerminalDeleteSequence,
     unicode_width_policy: UnicodeWidthPolicy,
@@ -84,6 +93,18 @@ impl From<&TerminalSettings> for TerminalViewPreferences {
         };
         Self {
             options,
+            highlights: Highlights {
+                selection: p.selection_highlighting,
+                rules: crate::theme::terminal_highlight_rules(p.effective_highlight_rules()),
+                scheme: p.semantic_coloring.then(|| {
+                    crate::theme::resolved_terminal_semantic_scheme(
+                        p.semantic_scheme,
+                        p.active_custom_semantic_scheme(),
+                    )
+                }),
+                bloom: p.optical_bloom,
+                crt: p.crt_effect,
+            },
             backspace: p.backspace_sequence,
             delete: p.delete_sequence,
             unicode_width_policy: match p.unicode.width_mode {
@@ -101,6 +122,10 @@ impl From<&TerminalSettings> for TerminalViewPreferences {
 
 impl TerminalView {
     pub fn apply_preferences(&mut self, p: TerminalViewPreferences, cx: &mut Context<Self>) {
+        self.highlights = p.highlights;
+        if !self.highlights.selection {
+            self.selection_query = None;
+        }
         self.options = p.options;
         self.set_backspace_sequence(p.backspace);
         self.set_delete_sequence(p.delete);

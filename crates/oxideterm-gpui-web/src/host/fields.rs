@@ -1,15 +1,14 @@
 use super::*;
 use oxideterm_gpui_editor::line_edit::{FieldEvent, LineField};
-use oxideterm_gpui_ui::{
-    button::{ButtonOptions, ButtonVariant, button_with},
-    modal,
-};
+use oxideterm_gpui_shell::tabs::rename;
 
 #[derive(Clone, Copy)]
 pub(super) enum Field {
     Sessions,
     TabTitle,
     Marketplace,
+    PageSize,
+    PageJump,
 }
 
 impl Field {
@@ -18,6 +17,8 @@ impl Field {
             Self::Sessions => "sidebar.search.placeholder",
             Self::TabTitle => "tabbar.rename_tab_placeholder",
             Self::Marketplace => "plugin.search_placeholder",
+            Self::PageSize => "plugin.per_page",
+            Self::PageJump => "plugin.jump_to_page",
         }
     }
 }
@@ -26,7 +27,9 @@ pub(super) struct Fields {
     sessions: Entity<LineField>,
     title: Entity<LineField>,
     marketplace: Entity<LineField>,
-    renaming: Option<TabId>,
+    page_size: Entity<LineField>,
+    page_jump: Entity<LineField>,
+    pub(super) renaming: Option<TabId>,
 }
 
 impl Fields {
@@ -38,12 +41,17 @@ impl Fields {
     ) -> Self {
         let mut mount = |field: Field| {
             let view = cx.new(|cx| {
-                LineField::new(
+                let input = LineField::new(
                     tokens,
                     i.t(field.placeholder()),
-                    !matches!(field, Field::TabTitle),
+                    matches!(field, Field::Marketplace | Field::Sessions),
                     cx,
-                )
+                );
+                if matches!(field, Field::TabTitle) {
+                    input.fill_height()
+                } else {
+                    input
+                }
             });
             cx.subscribe_in(&view, w, move |h, _, e, w, cx| {
                 h.field_event(field, *e, w, cx)
@@ -55,6 +63,8 @@ impl Fields {
             sessions: mount(Field::Sessions),
             title: mount(Field::TabTitle),
             marketplace: mount(Field::Marketplace),
+            page_size: mount(Field::PageSize),
+            page_jump: mount(Field::PageJump),
             renaming: None,
         }
     }
@@ -63,6 +73,8 @@ impl Fields {
             Field::Sessions => &self.sessions,
             Field::TabTitle => &self.title,
             Field::Marketplace => &self.marketplace,
+            Field::PageSize => &self.page_size,
+            Field::PageJump => &self.page_jump,
         }
     }
     pub(super) fn environment(&self, t: ThemeTokens, i: &I18n, cx: &mut App) {
@@ -72,14 +84,25 @@ impl Fields {
         }
     }
     pub(super) fn owns_keys(&self, w: &Window, cx: &App) -> bool {
-        self.renaming.is_some()
-            || [&self.sessions, &self.marketplace]
-                .into_iter()
-                .any(|v| v.read(cx).focus_handle(cx).is_focused(w))
+        [
+            &self.sessions,
+            &self.marketplace,
+            &self.page_size,
+            &self.page_jump,
+        ]
+        .into_iter()
+        .any(|v| v.read(cx).focus_handle(cx).is_focused(w))
     }
 }
 
 impl Workspace {
+    pub(crate) fn plugin_page_field(&self, jump: bool) -> &Entity<LineField> {
+        self.fields.view(if jump {
+            Field::PageJump
+        } else {
+            Field::PageSize
+        })
+    }
     fn field_event(
         &mut self,
         field: Field,
@@ -88,15 +111,31 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match (field, event) {
+            (Field::PageJump | Field::PageSize, FieldEvent::Submit) => {
+                self.commit_catalog_page(matches!(field, Field::PageJump), w, cx)
+            }
+            (Field::PageJump | Field::PageSize, FieldEvent::Cancel) => {
+                self.fields
+                    .view(field)
+                    .update(cx, |v, cx| v.sync_value("", cx));
+                w.focus(&self.focus, cx);
+                cx.notify();
+            }
             (Field::Marketplace, FieldEvent::Changed) => {
-                self.pages.catalog.page = 0;
+                self.pages.catalog.pagination.page = 0;
+                self.fields
+                    .page_jump
+                    .update(cx, |v, cx| v.sync_value("", cx));
                 cx.notify();
             }
             (Field::Marketplace, FieldEvent::Cancel) => {
                 self.fields
                     .marketplace
                     .update(cx, |v, cx| v.reset("", false, cx));
-                self.pages.catalog.page = 0;
+                self.pages.catalog.pagination.page = 0;
+                self.fields
+                    .page_jump
+                    .update(cx, |v, cx| v.sync_value("", cx));
                 w.focus(&self.focus, cx);
                 cx.notify();
             }
@@ -135,7 +174,7 @@ impl Workspace {
         };
         if commit {
             let title = self.fields.title.read(cx).text();
-            if title.trim().is_empty() {
+            if !rename::can_submit(title) {
                 return;
             }
             if self.layout.rename_tab(id, title)
@@ -160,56 +199,15 @@ impl Workspace {
     }
     pub(super) fn rename_dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {
         self.fields.renaming?;
-        let t = &self.tokens;
-        let disabled = self.fields.title.read(cx).text().trim().is_empty();
-        let content = modal::dialog_content(t)
-            .w(px(420.))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(modal::modal_header(
-                t,
-                self.i18n.t("tabbar.rename_tab"),
-                self.i18n.t("tabbar.rename_tab_description"),
-            ))
-            .child(modal::modal_body(t).child(self.fields.title.clone()))
-            .child(
-                modal::dialog_footer(t)
-                    .child(
-                        button_with(t, self.i18n.t("common.cancel"), ButtonOptions::default())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|h, _, w, cx| h.end_tab_rename(false, w, cx)),
-                            ),
-                    )
-                    .child(
-                        button_with(
-                            t,
-                            self.i18n.t("tabbar.rename_tab_action"),
-                            ButtonOptions {
-                                variant: ButtonVariant::Default,
-                                disabled,
-                                ..Default::default()
-                            },
-                        )
-                        .when(!disabled, |b| {
-                            b.on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|h, _, w, cx| h.end_tab_rename(true, w, cx)),
-                            )
-                        }),
-                    ),
-            );
-        Some(modal::staged_dialog_overlay(
-            t,
-            "web-tab-rename",
-            modal::TauriBackdropRole::Dialog,
-            modal::staged_overlay_root().on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|h, _, w, cx| h.end_tab_rename(false, w, cx)),
-            ),
-            content,
-            8.,
-            MotionDuration::Control,
-            true,
+        Some(rename::dialog(
+            &self.tokens,
+            &self.i18n,
+            self.fields.title.read(cx).text(),
+            div()
+                .h(px(rename::INPUT_HEIGHT))
+                .child(self.fields.title.clone()),
+            Self::end_tab_rename,
+            cx,
         ))
     }
 }

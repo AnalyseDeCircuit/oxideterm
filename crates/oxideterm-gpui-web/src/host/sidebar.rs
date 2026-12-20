@@ -11,11 +11,16 @@ use oxideterm_gpui_shell::{
     },
 };
 use oxideterm_gpui_ui::{
-    button::{ButtonRadius, IconButtonOptions, icon_button},
-    motion::{MotionDuration, exit_settle_duration, fade_in},
+    button::icon_button,
+    motion::{MotionDuration, exit_settle_duration},
 };
 use oxideterm_settings::SessionSortOrder;
-const MONITOR_EMERALD: u32 = 0x34d399;
+mod selection;
+use groups::SessionRow;
+use oxideterm_gpui_ui::virtual_list::{
+    sync_tauri_variable_list_state_by_signatures, tauri_virtual_list,
+};
+pub(super) use selection::SessionList;
 
 struct ActiveNodeGroup {
     node_id: String,
@@ -52,6 +57,9 @@ impl Workspace {
         }
     }
     pub(super) fn collapse(&mut self, side: RailSide, close: bool, cx: &mut Context<Self>) {
+        if close && side == RailSide::Left {
+            self.session_sort_menu_open = false;
+        }
         let rail = self.rails.rail_mut(side);
         let generation = rail.set_collapsed(close, &self.tokens);
         if close && rail.mounted() {
@@ -357,6 +365,7 @@ impl Workspace {
                     if h.context_tools_menu.is_some() {
                         h.context_tools_menu = None;
                     } else {
+                        h.session_sort_menu_open = false;
                         let overflow = overflow_tools(h.context_tool_count(w));
                         if let Some(first) = overflow.first().copied() {
                             let current =
@@ -388,48 +397,25 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        use oxideterm_gpui_ui::select::{BrowserSelectKeyDirection, browser_select_next_index};
-        let Some(highlighted) = self.context_tools_menu else {
-            return false;
-        };
-        let overflow = overflow_tools(self.context_tool_count(w));
-        if overflow.is_empty() {
-            self.context_tools_menu = None;
-            cx.notify();
+        use oxideterm_gpui_host_tools::rail::{OverflowKey, overflow_key};
+        if self.context_tools_menu.is_none() {
             return false;
         }
-        let index = overflow
-            .iter()
-            .position(|&tool| tool == highlighted)
-            .unwrap_or(0);
-        match key {
-            "escape" | "tab" => self.context_tools_menu = None,
-            "enter" | "space" | " " => {
-                self.context_tools_menu = None;
-                self.action(Action::HostTool(overflow[index]), w, cx);
-            }
-            key => {
-                let next = match key {
-                    "home" => 0,
-                    "end" => overflow.len() - 1,
-                    "arrowup" | "up" => browser_select_next_index(
-                        index,
-                        overflow.len(),
-                        BrowserSelectKeyDirection::Previous,
-                    ),
-                    "arrowdown" | "down" => browser_select_next_index(
-                        index,
-                        overflow.len(),
-                        BrowserSelectKeyDirection::Next,
-                    ),
-                    _ => return true,
-                };
-                self.context_tools_menu = Some(overflow[next]);
-                self.context_tools_menu_scroll.scroll_to_item(next);
+        match overflow_key(
+            self.context_tool_count(w),
+            key,
+            &mut self.context_tools_menu,
+            &self.context_tools_menu_scroll,
+            cx,
+        ) {
+            OverflowKey::Inactive => false,
+            OverflowKey::Consumed => true,
+            OverflowKey::Activate(tool) => {
+                self.action(Action::HostTool(tool), w, cx);
+                cx.notify();
+                true
             }
         }
-        cx.notify();
-        true
     }
 
     pub(super) fn render_context_tools_menu(
@@ -464,45 +450,9 @@ impl Workspace {
         menu
     }
 
-    fn drawer(&self, header: Div, content: AnyElement, footer: Option<AnyElement>) -> AnyElement {
-        let t = self.tokens;
-        div()
-            .size_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .child(
-                header
-                    .w_full()
-                    .min_w_0()
-                    .flex_none()
-                    .h(px(t.metrics.tabbar_height))
-                    .flex()
-                    .items_center()
-                    .bg(self.chrome_fill(t.ui.shell_bg()))
-                    .occlude()
-                    .border_b_1()
-                    .border_color(self.chrome_divider()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .bg(self.chrome_fill(t.ui.shell_bg()))
-                    .child(content),
-            )
-            .children(footer)
-            .into_any_element()
-    }
-
     pub(super) fn right_drawer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.tokens;
-        let (panel_key, icon, key, content, toggle) = match self.rails.context_panel {
+        let (icon, key, content, toggle) = match self.rails.context_panel {
             ContextSidebarPanel::Assistant => {
                 let writable = self
                     .active_session()
@@ -511,9 +461,8 @@ impl Workspace {
                 self.assistant
                     .update(cx, |a, cx| a.panel(self.rails.right.width(), writable, cx));
                 (
-                    0usize,
                     LucideIcon::Sparkles,
-                    Action::Assistant.key(),
+                    "sidebar.panels.ai",
                     self.assistant.clone().into_any_element(),
                     None,
                 )
@@ -528,42 +477,22 @@ impl Workspace {
                     });
                 }
                 let tool = monitor.read(cx).active_tool(cx);
-                let enabled = monitor.read(cx).tool_enabled(tool);
-                let toggle = (tool != ContextSidebarTool::Container).then(|| {
-                    let color = if enabled {
-                        MONITOR_EMERALD
-                    } else {
-                        t.ui.text_muted
-                    };
-                    let btn = icon_button(
-                        &t,
-                        glyph(LucideIcon::Power, 14.0, color),
-                        IconButtonOptions::opaque_toolbar(28.0, ButtonRadius::Md),
-                    );
-                    self.bind_button(
-                        btn,
-                        "host-tool-monitoring-toggle",
-                        self.i18n.t(if enabled {
-                            "profiler.panel.disabled"
-                        } else {
-                            "profiler.panel.enable"
-                        }),
-                        None,
-                        cx,
-                        move |h, _, cx| {
+                let owner = cx.weak_entity();
+                let toggle = oxideterm_gpui_host_tools::monitoring_toggle(
+                    tool,
+                    &monitor.read(cx).monitoring,
+                    &t,
+                    move |tool, enabled, _, cx| {
+                        let _ = owner.update(cx, |h, cx| {
                             if let Some(m) = &h.tools.monitor {
-                                m.update(cx, |m, cx| m.set_tool_enabled(tool, !enabled, cx));
+                                m.update(cx, |m, cx| m.set_tool_enabled(tool, enabled, cx));
                             }
                             cx.notify();
-                        },
-                    )
-                });
-                let tool_idx = rail::TOOLS
-                    .iter()
-                    .position(|candidate| *candidate == tool)
-                    .map_or(1, |idx| idx + 1);
+                        });
+                        cx.stop_propagation();
+                    },
+                );
                 (
-                    tool_idx,
                     tool.icon(),
                     tool.label_key(),
                     monitor.clone().into_any_element(),
@@ -571,40 +500,21 @@ impl Workspace {
                 )
             }
         };
-        let header_title = fade_in(
+        let title = oxideterm_gpui_shell::context_panel::title(
             &t,
-            ("right-sidebar-title", panel_key),
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(t.spacing.two))
-                .child(glyph(icon, t.metrics.tab_icon_size, t.ui.text_secondary))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(t.metrics.titlebar_label_font_size))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(t.ui.text))
-                        .child(self.i18n.t(key)),
-                ),
-            MotionDuration::Micro,
+            glyph(icon, t.metrics.tab_icon_size, t.ui.text_secondary),
+            self.i18n.t(key).into_any_element(),
         );
-        let header = div()
-            .px_3()
-            .gap(px(t.spacing.two))
-            .child(header_title)
-            .children(toggle);
-        let animated_content = fade_in(
+        Some(oxideterm_gpui_shell::context_panel::panel(
             &t,
-            ("right-sidebar-body", panel_key),
-            div().size_full().child(content),
-            MotionDuration::Micro,
-        );
-        Some(self.drawer(header, animated_content, None))
+            div().flex_none(),
+            title,
+            toggle,
+            content,
+            self.chrome_fill(t.ui.shell_bg()),
+            self.chrome_divider(),
+            self.chrome_fill(t.ui.shell_bg()),
+        ))
     }
 
     fn render_sidebar_search_bar(
@@ -663,19 +573,25 @@ impl Workspace {
             &self.tokens,
             &self.i18n,
             self.session_sort_anchor?,
-            self.session_sort_order,
+            self.settings
+                .read(cx)
+                .settings(cx)
+                .sidebar_ui
+                .session_sort_order,
             ("session-sort-menu-motion", self.popover_generation),
-            |h, order, _| {
+            |h, order, cx| {
                 h.session_sort_menu_open = false;
                 if let Some(order) = order {
-                    h.session_sort_order = order;
+                    h.settings.update(cx, |s, cx| {
+                        s.edit_preferences(cx, |prefs| prefs.sidebar_ui.session_sort_order = order)
+                    });
                 }
             },
             cx,
         ))
     }
 
-    pub(super) fn left_drawer(&self, cx: &Context<Self>) -> AnyElement {
+    pub(super) fn left_drawer(&mut self, cx: &Context<Self>) -> AnyElement {
         let t = self.tokens;
         let section = self.rails.section;
         let transition_gen = self.rails.section_transition(section.panel());
@@ -737,6 +653,7 @@ impl Workspace {
                             cx.notify();
                         }
                         Sort => {
+                            h.context_tools_menu = None;
                             h.session_sort_menu_open = !h.session_sort_menu_open;
                             if h.session_sort_menu_open {
                                 h.popover_generation = h.popover_generation.wrapping_add(1);
@@ -779,7 +696,7 @@ impl Workspace {
             self.chrome_divider(),
         )
         .child(actions);
-        let all_groups = self.active_session_groups();
+        let all_groups = self.active_session_groups(cx);
         let active_count = all_groups
             .iter()
             .map(|g| if g.local_group { g.terminals.len() } else { 1 })
@@ -814,11 +731,13 @@ impl Workspace {
                     self.render_sidebar_search_bar("sessions-search-input", Field::Sessions, cx),
                 )
             });
+        let rows = self.session_rows(filtered_groups, cx);
+        self.session_list.sync_selection(&rows);
         let footer = session_view::footer(
             &t,
             &self.i18n,
             active_count,
-            0,
+            self.session_list.selected.len(),
             None,
             background,
             self.chrome_divider(),
@@ -830,7 +749,7 @@ impl Workspace {
             None,
             header.into_any_element(),
             search,
-            self.sessions_sidebar(&filtered_groups, !query.is_empty(), cx),
+            self.sessions_sidebar(rows, !query.is_empty(), cx),
             Some(footer),
         )
     }
@@ -855,8 +774,9 @@ impl Workspace {
         self.changed(cx);
     }
 
-    fn active_session_groups(&self) -> Vec<ActiveNodeGroup> {
+    fn active_session_groups(&self, cx: &App) -> Vec<ActiveNodeGroup> {
         let mut by_node: Vec<ActiveNodeGroup> = Vec::new();
+        let mut indices = HashMap::<&str, usize>::new();
         for (_, tab) in self.layout.unfiltered_main_tabs() {
             let Some(root) = &tab.root_pane else {
                 continue;
@@ -870,7 +790,8 @@ impl Workspace {
                 let Some(session) = self.sessions.get(&session_id) else {
                     continue;
                 };
-                if let Some(group) = by_node.iter_mut().find(|g| g.node_id == session.node) {
+                if let Some(&index) = indices.get(session.node.as_str()) {
+                    let group = &mut by_node[index];
                     group.terminals.push((tab.id, pane, session_id));
                     group.connected |= session.connected(self.ready);
                 } else {
@@ -899,6 +820,7 @@ impl Workspace {
                     } else {
                         profile.map_or(22, |p| p.port)
                     };
+                    indices.insert(session.node.as_str(), by_node.len());
                     by_node.push(ActiveNodeGroup {
                         node_id: session.node.clone(),
                         endpoint: if self.session_host_view && !ble_group && !local_group {
@@ -917,7 +839,13 @@ impl Workspace {
                 }
             }
         }
-        match self.session_sort_order {
+        match self
+            .settings
+            .read(cx)
+            .settings(cx)
+            .sidebar_ui
+            .session_sort_order
+        {
             SessionSortOrder::Default => {}
             SessionSortOrder::NameAscending => {
                 by_node.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
@@ -938,8 +866,8 @@ impl Workspace {
     }
 
     fn sessions_sidebar(
-        &self,
-        groups: &[ActiveNodeGroup],
+        &mut self,
+        groups: Vec<SessionRow>,
         filtering: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -977,22 +905,53 @@ impl Workspace {
             });
             return session_view::empty_body(&t, &self.i18n, empty).into_any_element();
         }
-        let mut list = session_view::list("sessions-sidebar-list")
-            .overflow_y_scroll()
-            .flex()
-            .flex_col();
-
-        let focused = |group: &ActiveNodeGroup| {
-            active_terminal.is_some_and(|id| group.terminals.iter().any(|(_, _, sid)| *sid == id))
-                || tool_node.as_deref() == Some(group.node_id.as_str())
-        };
-        if self.session_host_view {
-            return self.host_groups(list, groups, active_terminal, focused, cx);
-        }
-        for group in groups {
-            list = list.child(self.session_node(group, focused(group), active_terminal, cx));
-        }
-        list.into_any_element()
+        let focused_node = active_terminal
+            .and_then(|sid| self.sessions.get(&sid))
+            .map(|s| s.node.clone())
+            .or_else(|| tool_node.clone());
+        let spec = SessionList::spec();
+        let signatures = groups
+            .iter()
+            .map(|row| row.signature(self))
+            .collect::<Vec<_>>();
+        sync_tauri_variable_list_state_by_signatures(
+            &self.session_list.state,
+            &mut self.session_list.cache,
+            if self.session_host_view {
+                "hosts"
+            } else {
+                "sessions"
+            },
+            &signatures,
+            spec,
+        );
+        let owner = cx.entity();
+        session_view::list("sessions-sidebar-list")
+            .on_click(cx.listener(|h, _, _, cx| {
+                h.session_list.clear();
+                cx.notify();
+            }))
+            .child(tauri_virtual_list(
+                self.session_list.state.clone(),
+                spec,
+                move |i, _, cx| {
+                    owner.update(cx, |h, cx| {
+                        let focused = |group: &ActiveNodeGroup| {
+                            active_terminal.is_some_and(|id| {
+                                group.terminals.iter().any(|(_, _, sid)| *sid == id)
+                            }) || tool_node.as_deref() == Some(group.node_id.as_str())
+                        };
+                        h.render_session_row(
+                            &groups[i],
+                            focused_node.as_deref(),
+                            active_terminal,
+                            focused,
+                            cx,
+                        )
+                    })
+                },
+            ))
+            .into_any_element()
     }
     fn session_node(
         &self,
@@ -1046,26 +1005,52 @@ impl Workspace {
         let connected = group.connected;
         let node_id = group.node_id.clone();
         let terminal_count = group.terminals.len();
-        let display_title = group.title.clone();
-        let settings = self.settings.read(cx).settings(cx);
-        let toggle = move |h: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-            let now_expanded = if h.expanded_nodes.insert(node_id.clone()) {
-                true
-            } else {
-                h.expanded_nodes.remove(&node_id);
-                false
-            };
-            h.begin_disclosure(format!("session-node:{node_id}"), now_expanded, cx);
-            cx.stop_propagation();
-            cx.notify();
+        let display_title = if self.privacy_mode {
+            oxideterm_gpui_ui::mask_display_name(
+                &group.title,
+                group.endpoint.as_ref().map(|(host, _)| host.as_str()),
+            )
+        } else {
+            group.title.clone()
         };
-        let row = tree::node_row(&t, owns_active_tab, false, tree::node_height(&t)).id(
-            SharedString::from(format!("session-node-header-{}", group.node_id)),
-        );
+        let settings = self.settings.read(cx).settings(cx);
+        let toggle =
+            move |h: &mut Self, event: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
+                if h.session_list
+                    .select_click(event, std::slice::from_ref(&node_id))
+                {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                let now_expanded = if h.expanded_nodes.insert(node_id.clone()) {
+                    true
+                } else {
+                    h.expanded_nodes.remove(&node_id);
+                    false
+                };
+                h.begin_disclosure(format!("session-node:{node_id}"), now_expanded, cx);
+                cx.stop_propagation();
+                cx.notify();
+            };
+        let selected = self.session_list.selected.contains(&group.node_id);
+        let row = tree::node_row(
+            &t,
+            owns_active_tab || selected,
+            selected,
+            tree::node_height(&t),
+        )
+        .id(SharedString::from(format!(
+            "session-node-header-{}",
+            group.node_id
+        )));
         tree::NodeHeader {
             id: &group.node_id,
             title: display_title,
-            port: (!group.local_group && !group.ble_group && group.port != 22)
+            port: (!group.local_group
+                && !group.ble_group
+                && !self.privacy_mode
+                && group.port != 22)
                 .then(|| format!(":{}", group.port)),
             leading_icon: glyph(leading_icon, SESSION_TREE_ICON_SIZE, icon_color),
             expanded,
@@ -1090,6 +1075,10 @@ impl Workspace {
             reorder_hint: false,
         }
         .render(&t, row, cx.listener(toggle.clone()))
+        .on_mouse_down(
+            MouseButton::Right,
+            self.selection_listener(vec![group.node_id.clone()], cx),
+        )
         .on_click(cx.listener(toggle))
         .into_any_element()
     }

@@ -221,9 +221,18 @@ impl Tools {
         quick.views = Some(QuickCommandsViews::with_local_inputs(
             QuickCommandsAccess::new(owner, |h| &h.tools.quick, |h| &mut h.tools.quick),
             Rc::new(move |cx| {
-                read.read_with(cx, |h, _| {
-                    let target = h.target();
+                read.read_with(cx, |h, cx| {
+                    let settings = h.settings.read(cx).settings(cx);
+                    let quick = &h.tools.quick;
+                    let target = (quick.has_open_or_pending() || quick.manager_open())
+                        .then(|| h.target())
+                        .flatten();
                     QuickCommandsFrame {
+                        mono_font:
+                            oxideterm_gpui_settings_view::components::settings_mono_font_family(
+                                settings,
+                            ),
+                        has_background: h.window_wallpaper().is_some(),
                         ui_font: h.ui_font.clone(),
                         tokens: h.tokens,
                         i18n: h.i18n.clone(),

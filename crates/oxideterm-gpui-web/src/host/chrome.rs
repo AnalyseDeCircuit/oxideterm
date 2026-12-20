@@ -102,7 +102,7 @@ impl Workspace {
                         .bg(rgb(t.ui.shell_active_bg()))
                         .px_2()
                         .py(px(1.0))
-                        .child(host),
+                        .child(self.display_title(&host)),
                 )
             })
             .when(!self.demo && !self.ready, |bar| {
@@ -305,7 +305,7 @@ impl Workspace {
             mono_font: oxideterm_gpui_settings_view::components::settings_mono_font_family(
                 settings,
             ),
-            privacy_mode: false,
+            privacy_mode: self.privacy_mode,
             saved_count: saved.len(),
             actions: WelcomeActions {
                 new_connection: available(Action::NewConnection),
