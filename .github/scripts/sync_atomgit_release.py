@@ -16,6 +16,7 @@ import json
 import os
 import random
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -37,16 +38,18 @@ DOWNLOAD_MAX_ATTEMPTS = 4
 DOWNLOAD_BASE_DELAY_S = 2.0
 DOWNLOAD_MAX_DELAY_S = 30.0
 
-UPLOAD_MAX_ATTEMPTS = 4
+# Reserve the remaining attempts for the second hosted runner.
+UPLOAD_MAX_ATTEMPTS = 2
 UPLOAD_BASE_DELAY_S = 3.0
 UPLOAD_MAX_DELAY_S = 60.0
 RETRY_AFTER_CAP_S = 120.0
 
 MAX_WORKERS = 4
-# Abort a stalled TCP stream if average speed drops below 64 KiB/s for 60s
-# instead of hanging until --max-time.
+# Shared with sync-atomgit.yml; os.EX_TEMPFAIL is unavailable on Windows.
+TEMPORARY_FAILURE = 75
+METADATA = ("sha256sums.txt", "latest.json")
 OBS_MIN_SPEED_BYTES = 65536
-OBS_LOW_SPEED_TIME_S = 60
+OBS_LOW_SPEED_TIME_S = 180
 OBS_CONNECT_TIMEOUT_S = 30
 OBS_MAX_TIME_S = 600
 
@@ -110,7 +113,7 @@ def run_with_retry(
             raise
         except RetryableMirrorError as exc:
             if attempt >= max_attempts:
-                raise RuntimeError(f"{exc} (exhausted {max_attempts} attempts)") from exc
+                raise RetryableMirrorError(f"{exc} (exhausted {max_attempts} attempts)") from exc
             delay = compute_backoff_delay(
                 attempt, base_delay_s, max_delay_s, retry_after_s=exc.retry_after_s
             )
@@ -146,15 +149,13 @@ def atomgit_http(
                 raw = resp.read().decode("utf-8", errors="replace")
                 return resp.status, json.loads(raw) if raw.strip() else {}
         except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
             retry_after = parse_retry_after(exc.headers.get("Retry-After") if exc.headers else None)
             if exc.code in RETRYABLE_HTTP_STATUSES:
                 raise RetryableMirrorError(
-                    f"HTTP {exc.code} from {method} {urllib.parse.urlsplit(url).path}: "
-                    f"{err_body[:200]}",
+                    f"HTTP {exc.code} from {method} {urllib.parse.urlsplit(url).path}",
                     retry_after_s=retry_after,
                 ) from exc
-            return exc.code, err_body
+            return exc.code, None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RetryableMirrorError(
                 f"network error on {method} {urllib.parse.urlsplit(url).path}: {exc}"
@@ -193,8 +194,7 @@ def download_github_asset(gh_repo: str, tag: str, name: str, tmpdir: str, log_fn
             text=True,
         )
         if proc.returncode != 0:
-            stderr = proc.stderr.strip() or f"exit {proc.returncode}"
-            raise RetryableMirrorError(f"gh download failed: {stderr}")
+            raise RetryableMirrorError(f"gh download failed (exit {proc.returncode})")
         return local_path
 
     path, _ = run_with_retry(
@@ -219,7 +219,7 @@ def upload_asset_to_atomgit(
     """Uploads a local file to AtomGit OBS, refreshing the pre-signed URL on every retry."""
     encoded_name = urllib.parse.quote(name, safe="")
 
-    def attempt_once(_attempt: int) -> float:
+    def attempt_once(attempt: int) -> float:
         status, upload_info = atomgit_http(
             token,
             f"{api_base}/releases/{encoded_tag}/upload_url?file_name={encoded_name}",
@@ -228,18 +228,17 @@ def upload_asset_to_atomgit(
         )
         if status != 200 or not isinstance(upload_info, dict) or not upload_info.get("url"):
             raise PermanentMirrorError(
-                f"failed to obtain upload URL (HTTP {status}): {upload_info}"
+                f"failed to obtain upload URL (HTTP {status})"
             )
 
         upload_url = upload_info["url"]
         upload_headers = upload_info.get("headers") or {}
 
-        with tempfile.NamedTemporaryFile(prefix="obs-resp-", delete=False) as resp_file:
-            resp_path = resp_file.name
-
+        # Only log numeric metrics. OBS error bodies and curl diagnostics can
+        # echo the signed URL, so neither belongs in the workflow log.
         curl_cmd = [
             "curl",
-            "-sS",
+            "--silent",
             "--connect-timeout",
             str(OBS_CONNECT_TIMEOUT_S),
             "--max-time",
@@ -249,9 +248,11 @@ def upload_asset_to_atomgit(
             "--speed-time",
             str(OBS_LOW_SPEED_TIME_S),
             "-o",
-            resp_path,
+            os.devnull,
             "-w",
-            "%{http_code}",
+            "%{http_code} bytes=%{size_upload} speed=%{speed_upload}B/s "
+            "dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s "
+            "first_response=%{time_starttransfer}s total=%{time_total}s",
             "-X",
             "PUT",
             "-T",
@@ -265,26 +266,17 @@ def upload_asset_to_atomgit(
         # Never print curl_cmd because upload_url holds pre-signed OBS query params.
         proc = subprocess.run(curl_cmd, capture_output=True, text=True)
         elapsed = max(time.monotonic() - started, 0.001)
-        resp_body = ""
-        try:
-            with open(resp_path, "r", encoding="utf-8", errors="replace") as fh:
-                resp_body = fh.read(300).strip()
-        finally:
-            if os.path.exists(resp_path):
-                os.remove(resp_path)
-
-        http_code_raw = proc.stdout.strip()
+        http_code_raw, _, metrics = proc.stdout.strip().partition(" ")
         http_code = int(http_code_raw) if http_code_raw.isdigit() else 0
+        log_fn(f"  [OBS] {name} attempt={attempt} curl={proc.returncode} HTTP={http_code} {metrics}")
 
         if proc.returncode != 0:
-            raise RetryableMirrorError(
-                f"OBS transport error (curl exit {proc.returncode}): {proc.stderr.strip()}"
-            )
+            raise RetryableMirrorError(f"OBS transport error (curl exit {proc.returncode})")
         if 200 <= http_code < 300:
             return elapsed
         if http_code in RETRYABLE_OBS_STATUSES:
-            raise RetryableMirrorError(f"OBS HTTP {http_code}: {resp_body}")
-        raise PermanentMirrorError(f"OBS HTTP {http_code}: {resp_body}")
+            raise RetryableMirrorError(f"OBS HTTP {http_code}")
+        raise PermanentMirrorError(f"OBS HTTP {http_code}")
 
     return run_with_retry(
         label=f"upload {name}",
@@ -296,6 +288,64 @@ def upload_asset_to_atomgit(
     )
 
 
+def read_release(token: str, api_base: str, tag: str) -> dict[str, Any] | None:
+    encoded = urllib.parse.quote(tag, safe="")
+    status, release = atomgit_http(token, f"{api_base}/releases/tags/{encoded}")
+    if status == 404:
+        return None
+    if status != 200 or not isinstance(release, dict) or release.get("tag_name") != tag:
+        raise PermanentMirrorError(f"Could not read AtomGit release {tag} (HTTP {status})")
+    return release
+
+
+def attachment_names(release: dict[str, Any]) -> set[str]:
+    return {
+        item["name"]
+        for key in ("assets", "attach_files")
+        for item in release.get(key) or []
+        if isinstance(item, dict) and item.get("name")
+    }
+
+
+def verify_assets(token: str, api_base: str, tag: str, expected: set[str]) -> dict[str, Any]:
+    # An OBS success does not guarantee that the attachment is listed yet.
+    for delay in (0, 2, 5, 10, 20):
+        if delay:
+            time.sleep(delay)
+        release = read_release(token, api_base, tag)
+        missing = expected - attachment_names(release or {})
+        if release and not missing:
+            print(f"Verified {len(expected)} GitHub assets on AtomGit for {tag}.")
+            return release
+    raise RetryableMirrorError(f"AtomGit still missing: {', '.join(sorted(missing))}")
+
+
+def github_release(gh_repo: str, tag: str) -> dict[str, Any]:
+    # Native Package publishes the release before generating latest.json
+    # and removing temporary signatures. Never treat that snapshot as final.
+    for delay in (0, 10, 20, 30, 60):
+        if delay:
+            time.sleep(delay)
+        release = json.loads(
+            subprocess.check_output([
+                "gh", "release", "view", tag, "-R", gh_repo, "--json",
+                "tagName,name,body,isDraft,isPrerelease,targetCommitish,assets",
+            ])
+        )
+        if release["tagName"] != tag or release["isDraft"]:
+            raise SystemExit(f"Expected a published GitHub release for {tag}.")
+        assets = release["assets"]
+        names = {asset["name"] for asset in assets}
+        if (
+            set(METADATA) <= names
+            and not any(n.endswith(".sig") for n in names)
+            and all(a["state"] == "uploaded" and a["size"] for a in assets)
+        ):
+            return release
+        print(f"Waiting for GitHub to finalize {tag} assets.")
+    raise SystemExit(f"GitHub release {tag} is missing finalized packages or update metadata.")
+
+
 def main() -> None:
     tag = os.environ["RELEASE_TAG"].strip()
     token = os.environ["ATOMGIT_TOKEN"].strip()
@@ -304,67 +354,49 @@ def main() -> None:
     repo = os.environ["ATOMGIT_REPO"]
     api_base = f"https://api.atomgit.com/api/v5/repos/{owner}/{repo}"
 
-    if not tag:
-        raise SystemExit("RELEASE_TAG is empty.")
-
-    gh_meta = json.loads(
-        subprocess.check_output(
-            [
-                "gh",
-                "release",
-                "view",
-                tag,
-                "-R",
-                gh_repo,
-                "--json",
-                "tagName,name,body,isPrerelease,targetCommitish,assets",
-            ],
-            text=True,
-        )
+    if not tag or not token:
+        raise SystemExit("RELEASE_TAG and ATOMGIT_TOKEN are required.")
+    print(
+        f"Runner: {os.getenv('ImageOS', 'local')} {os.getenv('RUNNER_ARCH', '')} "
+        f"{os.getenv('ImageVersion', '')}; see Set up job for cloud and region."
     )
+    gh_meta = github_release(gh_repo, tag)
+    assets = gh_meta["assets"]
+    by_name = {a["name"]: a for a in assets}
+    payloads = sorted(by_name.keys() - set(METADATA), key=lambda name: by_name[name]["size"])
+    if not payloads:
+        raise SystemExit("Refusing to mirror update metadata without packages.")
 
     status, me = atomgit_http(token, "https://api.atomgit.com/api/v5/user", method="GET")
     if status != 200 or not isinstance(me, dict):
         raise SystemExit(
-            f"ATOMGIT_TOKEN was rejected by AtomGit (HTTP {status}): {me}\n"
+            f"ATOMGIT_TOKEN was rejected by AtomGit (HTTP {status}).\n"
             "Please verify the GitHub Actions secret ATOMGIT_TOKEN holds a valid AtomGit "
             "Personal Access Token with repo/release write scope."
         )
     print(f"Authenticated on AtomGit as: {me.get('login') or me.get('username') or 'ok'}")
 
-    status, releases = atomgit_http(token, f"{api_base}/releases?per_page=100", method="GET")
-    if status != 200 or not isinstance(releases, list):
-        raise SystemExit(f"Failed to list AtomGit releases (HTTP {status}): {releases}")
-
-    existing = next(
-        (item for item in releases if isinstance(item, dict) and item.get("tag_name") == tag),
-        None,
-    )
+    notes = {"name": gh_meta.get("name") or tag, "body": gh_meta.get("body") or tag}
+    existing = read_release(token, api_base, tag)
     if existing is None:
+        # Keep the previous stable update discoverable until all packages are ready.
         create_payload = {
             "tag_name": tag,
             "target_commitish": gh_meta.get("targetCommitish") or "main",
-            "name": gh_meta.get("name") or tag,
-            "body": gh_meta.get("body") or tag,
-            "release_status": "pre" if gh_meta.get("isPrerelease", False) else "latest",
+            **notes,
+            "release_status": "pre",
         }
         status, created = atomgit_http(
             token, f"{api_base}/releases", method="POST", payload=create_payload
         )
         if status not in (200, 201):
-            raise SystemExit(f"Failed to create AtomGit release {tag} (HTTP {status}): {created}")
+            raise SystemExit(f"Failed to create AtomGit release {tag} (HTTP {status})")
         existing = created if isinstance(created, dict) else {}
         print(f"Created AtomGit release for {tag}.")
     else:
         print(f"AtomGit release {tag} already exists; syncing missing assets.")
 
-    existing_names = set()
-    for key in ("assets", "attach_files"):
-        for item in existing.get(key) or []:
-            if isinstance(item, dict) and item.get("name"):
-                existing_names.add(item["name"])
-
-    assets = gh_meta.get("assets") or []
+    existing_names = attachment_names(existing) & by_name.keys()
     total_count = len(assets)
     total_bytes = sum(a.get("size", 0) for a in assets)
     encoded_tag = urllib.parse.quote(tag, safe="")
@@ -373,7 +405,7 @@ def main() -> None:
     completed_count = 0
     completed_bytes = 0
     summary_rows: dict[str, tuple[str, str, str, str, str]] = {}
-    failures: list[tuple[str, str]] = []
+    failures: list[tuple[str, Exception]] = []
 
     def safe_log(message: str) -> None:
         with lock:
@@ -384,10 +416,9 @@ def main() -> None:
         f"{len(existing_names)} already on AtomGit, workers={MAX_WORKERS})."
     )
 
-    def sync_one(asset: dict[str, Any], tmpdir: str) -> None:
+    def sync_one(name: str) -> None:
         nonlocal completed_count, completed_bytes
-        name = asset["name"]
-        size_bytes = asset.get("size", 0)
+        size_bytes = by_name[name]["size"]
         size_mb = size_bytes / (1024 * 1024)
 
         if name in existing_names:
@@ -402,6 +433,8 @@ def main() -> None:
         try:
             safe_log(f"  [GET] {name} ({size_mb:.1f} MiB)...")
             download_github_asset(gh_repo, tag, name, tmpdir, safe_log)
+            if os.path.getsize(local_path) != size_bytes:
+                raise RetryableMirrorError("GitHub download size mismatch")
             elapsed, attempts = upload_asset_to_atomgit(
                 token, api_base, encoded_tag, name, local_path, safe_log
             )
@@ -433,17 +466,35 @@ def main() -> None:
                     "-",
                     str(exc)[:80],
                 )
-                failures.append((name, str(exc)))
+                failures.append((name, exc))
         finally:
             if os.path.exists(local_path):
                 os.remove(local_path)
 
-    ordered_assets = sorted(assets, key=lambda a: a.get("size", 0))
     with tempfile.TemporaryDirectory(prefix="atomgit-assets-") as tmpdir:
+        for name in sorted(existing_names):
+            sync_one(name)
+        pending = [name for name in payloads if name not in existing_names]
+        # Probe with the smallest missing package, not a tiny metadata file.
+        # Bound in-flight work so a broken route cannot exhaust every asset's retries.
+        width = 1
         with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as pool:
-            futures = [pool.submit(sync_one, asset, tmpdir) for asset in ordered_assets]
-            for fut in concurrent.futures.as_completed(futures):
-                fut.result()
+            while pending and not failures:
+                batch, pending = pending[:width], pending[width:]
+                print(f"Uploading {len(batch)} package(s); {len(pending)} queued.")
+                futures = [pool.submit(sync_one, name) for name in batch]
+                for future in futures:
+                    future.result()
+                width = min(MAX_WORKERS, width * 2)
+
+        expected = set(payloads)
+        for name in METADATA:
+            if failures:
+                break
+            if name not in existing_names:
+                verify_assets(token, api_base, tag, expected)
+                sync_one(name)
+            expected.add(name)
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
@@ -459,8 +510,37 @@ def main() -> None:
 
     if failures:
         details = "; ".join(f"{name}: {err}" for name, err in failures)
-        raise SystemExit(f"{len(failures)} asset(s) failed to mirror to AtomGit: {details}")
+        if all(isinstance(err, RetryableMirrorError) for _, err in failures):
+            raise RetryableMirrorError(details)
+        raise SystemExit(f"Failed to mirror assets to AtomGit: {details}")
+
+    verified = verify_assets(token, api_base, tag, set(by_name))
+    # AtomGit requires both name and body on PATCH. A notes-only backfill
+    # must not change which version is offered to the updater.
+    patch = notes.copy()
+    if not gh_meta["isPrerelease"] and verified.get("release_status") == "pre":
+        latest = subprocess.check_output(
+            ["gh", "release", "view", "-R", gh_repo, "--json", "tagName", "--jq", ".tagName"],
+            text=True,
+        ).strip()
+        if latest == tag:
+            patch["release_status"] = "latest"
+    if all((verified.get(k) or "").strip() == v.strip() for k, v in patch.items()):
+        return
+    status, _ = atomgit_http(
+        token, f"{api_base}/releases/{encoded_tag}", method="PATCH", payload=patch,
+    )
+    if status not in (200, 201, 204):
+        raise PermanentMirrorError(f"Cannot update {tag} on AtomGit (HTTP {status})")
+    updated = read_release(token, api_base, tag) or {}
+    if not all((updated.get(k) or "").strip() == v.strip() for k, v in patch.items()):
+        raise RetryableMirrorError(f"AtomGit has not confirmed the release update for {tag}")
+    print(f"Updated AtomGit release {tag} ({updated.get('release_status')}).")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except RetryableMirrorError as exc:
+        print(f"Transient mirror failure: {exc}", file=sys.stderr)
+        sys.exit(TEMPORARY_FAILURE)

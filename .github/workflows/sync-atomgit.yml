@@ -6,6 +6,7 @@
 # Required repository secret:
 #   ATOMGIT_TOKEN  AtomGit personal access token with repo & release write access
 name: Sync AtomGit Release
+run-name: Sync AtomGit Release ${{ inputs.release_tag || github.event.release.tag_name }}
 
 on:
   release:
@@ -21,16 +22,30 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: sync-atomgit-release-${{ inputs.release_tag || github.event.release.tag_name }}
   cancel-in-progress: false
+
+env:
+  PYTHONUTF8: '1'
+  ATOMGIT_OWNER: AnalyseDeCircuit
+  ATOMGIT_REPO: oxideterm
+  RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+  GH_REPO: ${{ github.repository }}
 
 jobs:
   mirror-release:
     name: Mirror GitHub Release assets to AtomGit
     if: github.repository == 'AnalyseDeCircuit/oxideterm'
-    runs-on: ubuntu-latest
+    # Windows stays on Azure; the Linux multi-cloud pool can route OBS uploads via AWS.
+    runs-on: windows-latest
     timeout-minutes: 60
+    outputs:
+      retry: ${{ steps.upload.outputs.retry }}
     steps:
       - name: Check out mirror script and Git history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,9 +56,6 @@ jobs:
       - name: Push target tag to AtomGit
         env:
           ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
-          ATOMGIT_OWNER: AnalyseDeCircuit
-          ATOMGIT_REPO: oxideterm
-          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
         run: |
           set -euo pipefail
           if [[ -z "${ATOMGIT_TOKEN}" ]]; then
@@ -60,10 +72,16 @@ jobs:
           target_commit="$(git rev-parse "${RELEASE_TAG}^{commit}")"
           echo "Resolved ${RELEASE_TAG} -> ${target_commit}"
 
-          remote_commit="$(git ls-remote "${atomgit_url}" "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}" | tail -n 1 | awk '{print $1}')"
+          remote_tag_commit() {
+            git ls-remote "${atomgit_url}" "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}" | tail -n 1 | awk '{print $1}'
+          }
+          remote_commit="$(remote_tag_commit)"
           if [[ "${remote_commit}" == "${target_commit}" ]]; then
             echo "AtomGit already has ${RELEASE_TAG} at ${target_commit}; skipping Git push."
             exit 0
+          elif [[ -n "${remote_commit}" ]]; then
+            echo "::error::AtomGit tag points to a different commit: ${remote_commit}"
+            exit 1
           fi
 
           askpass="$(mktemp)"
@@ -78,8 +96,26 @@ jobs:
           chmod 700 "${askpass}"
 
           echo "Pushing ${RELEASE_TAG} to AtomGit..."
-          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${askpass}" \
-            git push "${atomgit_url}" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          if ! push_log="$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${askpass}" \
+            git push "${atomgit_url}" "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}" 2>&1)"; then
+            # Read-only mirrors import the tag asynchronously. Never retry the denied write.
+            if [[ "$push_log" != *CH.00905403* ]]; then
+              echo "::error::AtomGit rejected the tag push."
+              exit 1
+            fi
+            echo "Waiting for AtomGit's scheduled tag import..."
+            for delay in 10 20 30 60 90 90; do
+              sleep "$delay"
+              remote_commit="$(remote_tag_commit)"
+              if [[ "${remote_commit}" == "${target_commit}" ]]; then
+                echo "Verified mirrored tag ${RELEASE_TAG}."
+                exit 0
+              fi
+              if [[ -n "${remote_commit}" ]]; then break; fi
+            done
+            echo "::error::AtomGit has not mirrored ${RELEASE_TAG} at ${target_commit}."
+            exit 1
+          fi
 
           if git fetch --no-tags origin "refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1; then
             GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="${askpass}" \
@@ -88,17 +124,34 @@ jobs:
           fi
 
       - name: Mirror release and assets to AtomGit
+        id: upload
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
-          ATOMGIT_OWNER: AnalyseDeCircuit
-          ATOMGIT_REPO: oxideterm
-          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
         run: |
           set -euo pipefail
-          if [[ -z "${ATOMGIT_TOKEN}" ]]; then
-            echo "::error::ATOMGIT_TOKEN secret is not configured in GitHub repository secrets."
-            exit 1
+          status=0
+          python -u .github/scripts/sync_atomgit_release.py || status=$?
+          if [[ "$status" == 75 ]]; then
+            echo "::warning::Transient transfer failure. Resuming on a fresh hosted runner."
+            echo "retry=true" >> "$GITHUB_OUTPUT"
+          else
+            exit "$status"
           fi
-          python3 -u .github/scripts/sync_atomgit_release.py
+
+  # Retry once on a fresh Azure VM without repeating tag pushes or hiding the final error.
+  resume-release:
+    needs: mirror-release
+    if: needs.mirror-release.outputs.retry == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: Resume missing uploads on a fresh Windows runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATOMGIT_TOKEN: ${{ secrets.ATOMGIT_TOKEN }}
+        run: python -u .github/scripts/sync_atomgit_release.py
