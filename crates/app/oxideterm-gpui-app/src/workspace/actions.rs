@@ -17,48 +17,11 @@ const TERMINAL_FONT_SIZE_MAX: i64 = 32;
 const TERMINAL_FONT_SIZE_DEFAULT: i64 = 14;
 const TERMINAL_FONT_SIZE_HUD_DURATION: Duration = Duration::from_millis(1200);
 
-fn dispatch_quick_command_batch(
-    command_id: &str,
-    targets: impl IntoIterator<Item = (PaneId, Zeroizing<String>)>,
-    target_count: usize,
-    active_pane_id: Option<PaneId>,
-    mut send: impl FnMut(PaneId, &str, TerminalCommandMarkDetectionSource, Option<&str>) -> bool,
-) -> usize {
-    let mut batch = oxideterm_audit::AuditOperation::begin(
-        oxideterm_audit::AuditCategory::Automation,
-        "quick_command_batch",
-        None,
-        Some(command_id),
-    );
-    let parent_id = batch.id().map(str::to_string);
-    let mut sent_count = 0usize;
-    for (pane_id, command) in targets {
-        let source = if Some(pane_id) == active_pane_id {
-            TerminalCommandMarkDetectionSource::QuickCommand
-        } else {
-            TerminalCommandMarkDetectionSource::Broadcast
-        };
-        if send(pane_id, &command, source, parent_id.as_deref()) {
-            sent_count += 1;
-        }
-    }
-    batch.summary(&format!(
-        "config={command_id}; targets={target_count}; sent={sent_count}"
-    ));
-    batch.finish(
-        if sent_count == target_count && target_count > 0 {
-            oxideterm_audit::AuditOutcome::Sent
-        } else if sent_count > 0 {
-            oxideterm_audit::AuditOutcome::Partial
-        } else {
-            oxideterm_audit::AuditOutcome::Failed
-        },
-        oxideterm_audit::AuditEvidence::Dispatch,
-        None,
-        None,
-    );
-    sent_count
-}
+#[cfg(all(test, unix))]
+use execution::dispatch_quick_command_batch;
+#[cfg(test)]
+use execution::terminal_command_executable;
+use oxideterm_gpui_terminal_tools::{capture::SessionCaptureHost, execution};
 
 fn adjusted_terminal_font_size(current: i64, delta: i64) -> Option<i64> {
     let next = (current + delta).clamp(TERMINAL_FONT_SIZE_MIN, TERMINAL_FONT_SIZE_MAX);
@@ -2988,48 +2951,24 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.retain_live_terminal_broadcast_targets(cx);
-        let parameter_values = command
-            .parameters
-            .iter()
-            .filter_map(|parameter| {
-                parameter
-                    .default_value
-                    .clone()
-                    .map(|value| (parameter.name.clone(), Zeroizing::new(value)))
-            })
-            .collect::<std::collections::BTreeMap<_, _>>();
         let target_contexts = self.quick_command_target_contexts(cx);
-        let contexts = target_contexts
-            .iter()
-            .map(|(_, context)| context.clone())
-            .collect::<Vec<_>>();
-        let prepared = prepare_quick_command(command, &contexts, &parameter_values);
         let global_confirmation = self
             .settings_store
             .settings()
             .terminal
             .command_bar
             .quick_commands_confirm_before_run;
-        let needs_dialog = !command.parameters.is_empty()
-            || command.command.contains("{{")
-            || target_contexts.len() > 1
-            || (global_confirmation && command.send_enter)
-            || prepared.as_ref().is_ok_and(|prepared| {
-                prepared.confirmation_required
-                    || prepared.targets.is_empty()
-                    || !prepared.unavailable_targets.is_empty()
-            });
-        if needs_dialog || prepared.is_err() {
+        let Some(prepared) =
+            execution::prepare_immediate(command, &target_contexts, global_confirmation)
+        else {
             self.prepare_terminal_quick_commands_panel(window, cx);
             self.terminal.update(cx, |terminal, _cx| {
                 terminal.quick_commands.request_execution(command.clone())
             });
             cx.notify();
             return;
-        }
-        if let Ok(prepared) = prepared {
-            self.execute_prepared_quick_command(prepared, &target_contexts, window, cx);
-        }
+        };
+        self.execute_prepared_quick_command(prepared, &target_contexts, window, cx);
     }
 
     pub(super) fn quick_command_target_contexts(
@@ -3145,7 +3084,11 @@ impl WorkspaceApp {
             .as_ref()
             .and_then(|entry| entry.saved_connection.as_ref())
         {
-            self.apply_saved_quick_command_context(saved, &mut values);
+            execution::apply_saved_quick_command_context(
+                &self.connection_store,
+                saved,
+                &mut values,
+            );
         }
         Some(QuickCommandTargetContext {
             target_id: pane_id.to_string(),
@@ -3155,109 +3098,6 @@ impl WorkspaceApp {
             protocol: Some(protocol),
             values,
         })
-    }
-
-    fn apply_saved_quick_command_context(
-        &self,
-        saved: &oxideterm_settings::TerminalBroadcastTargetRef,
-        values: &mut QuickCommandContextValues,
-    ) {
-        use oxideterm_settings::TerminalBroadcastTargetKind;
-        match saved.kind {
-            TerminalBroadcastTargetKind::Ssh => {
-                if let Some(connection) = self.connection_store.get(&saved.saved_connection_id) {
-                    values.host = Some(Zeroizing::new(connection.host.clone()));
-                    values.username = Some(Zeroizing::new(connection.username.clone()));
-                    values.port = Some(connection.port);
-                    values.connection = Some(Zeroizing::new(connection.name.clone()));
-                    values.group = connection
-                        .group
-                        .clone()
-                        .map(Zeroizing::new)
-                        .or_else(|| values.group.clone());
-                }
-            }
-            TerminalBroadcastTargetKind::Mosh => {
-                if let Some(profile) = self
-                    .connection_store
-                    .get_mosh_profile(&saved.saved_connection_id)
-                {
-                    values.host = Some(Zeroizing::new(profile.host.clone()));
-                    values.username = Some(Zeroizing::new(profile.username.clone()));
-                    values.port = Some(profile.ssh_port);
-                    values.connection = Some(Zeroizing::new(profile.name.clone()));
-                    values.group = profile
-                        .group
-                        .clone()
-                        .map(Zeroizing::new)
-                        .or_else(|| values.group.clone());
-                }
-            }
-            TerminalBroadcastTargetKind::Et => {
-                if let Some(profile) = self
-                    .connection_store
-                    .get_et_profile(&saved.saved_connection_id)
-                {
-                    values.host = Some(Zeroizing::new(profile.host.clone()));
-                    values.username = Some(Zeroizing::new(profile.username.clone()));
-                    values.port = Some(profile.ssh_port);
-                    values.connection = Some(Zeroizing::new(profile.name.clone()));
-                    values.group = profile
-                        .group
-                        .clone()
-                        .map(Zeroizing::new)
-                        .or_else(|| values.group.clone());
-                }
-            }
-            TerminalBroadcastTargetKind::Telnet => {
-                if let Some(profile) = self
-                    .connection_store
-                    .telnet_profiles()
-                    .iter()
-                    .find(|profile| profile.id == saved.saved_connection_id)
-                {
-                    values.host = Some(Zeroizing::new(profile.host.clone()));
-                    values.port = Some(profile.port);
-                    values.connection = Some(Zeroizing::new(profile.name.clone()));
-                    values.group = profile
-                        .group
-                        .clone()
-                        .map(Zeroizing::new)
-                        .or_else(|| values.group.clone());
-                }
-            }
-            TerminalBroadcastTargetKind::Serial => {
-                if let Some(profile) = self
-                    .connection_store
-                    .serial_profiles()
-                    .iter()
-                    .find(|profile| profile.id == saved.saved_connection_id)
-                {
-                    values.host = Some(Zeroizing::new(profile.port_path.clone()));
-                    values.connection = Some(Zeroizing::new(profile.name.clone()));
-                    values.group = profile
-                        .group
-                        .clone()
-                        .map(Zeroizing::new)
-                        .or_else(|| values.group.clone());
-                }
-            }
-            TerminalBroadcastTargetKind::Ble => {
-                if let Some(profile) = self
-                    .connection_store
-                    .ble_profiles()
-                    .iter()
-                    .find(|profile| profile.id == saved.saved_connection_id)
-                {
-                    values.connection = Some(Zeroizing::new(profile.name.clone()));
-                    values.group = profile
-                        .group
-                        .clone()
-                        .map(Zeroizing::new)
-                        .or_else(|| values.group.clone());
-                }
-            }
-        }
     }
 
     pub(super) fn confirm_quick_command_execution(
@@ -3300,26 +3140,17 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target_count = prepared.targets.len();
         let send_enter = prepared.send_enter;
-        // Expansion is target-specific, so broadcast delivery cannot reuse the
-        // old single-string path without losing per-pane context semantics.
-        let active_pane_id = self.active_pane_id(cx);
-        let focus_command = prepared
-            .targets
-            .first()
-            .map(|target| target.command.clone());
-        let targets = prepared.targets.into_iter().filter_map(|target| {
-            target_contexts
-                .iter()
-                .find(|(_, context)| context.target_id == target.target_id)
-                .map(|(pane_id, _)| (*pane_id, target.command))
-        });
-        let sent_count = dispatch_quick_command_batch(
-            &prepared.command_id,
-            targets,
-            target_count,
-            active_pane_id,
+        let (sent_count, focus) = execution::dispatch_prepared(
+            prepared,
+            target_contexts,
+            self.active_pane_id(cx),
+            &self
+                .settings_store
+                .settings()
+                .terminal
+                .command_bar
+                .focus_handoff_commands,
             |pane_id, command, source, parent_id| {
                 if send_enter {
                     self.send_terminal_command_to_pane(pane_id, command, source, parent_id, cx)
@@ -3329,11 +3160,7 @@ impl WorkspaceApp {
             },
         );
         if sent_count > 0 {
-            if !send_enter
-                || focus_command
-                    .as_deref()
-                    .is_some_and(|command| self.terminal_command_should_handoff_focus(command))
-            {
+            if focus {
                 self.focus_active_pane(window, cx);
             }
             if self
@@ -3388,182 +3215,16 @@ impl WorkspaceApp {
         let Some(pane_id) = self.active_pane_id(cx) else {
             return;
         };
-        let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() else {
-            return;
-        };
-        if !self
-            .settings_store
-            .settings()
-            .terminal
-            .session_log
-            .ask_directory
-        {
-            self.start_terminal_session_log_on_pane(&pane, None, cx);
-            return;
-        }
-        if !pane.update(cx, |pane, _| pane.begin_session_log_selection()) {
-            return;
-        }
-        let source_session = Arc::downgrade(&pane.read(cx).shared_session());
-        let weak_pane = pane.downgrade();
-        let window_handle = window.window_handle();
-        let selection = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(self.i18n.t("terminal.session_log.select_directory").into()),
-        });
-        cx.spawn(async move |workspace, cx| {
-            let outcome = async {
-                let directory = match selection.await {
-                    Ok(Ok(Some(paths))) => paths.into_iter().next()?,
-                    Ok(Ok(None)) => return None,
-                    Ok(Err(_)) | Err(_) => {
-                        let _ = workspace.update(cx, |this, cx| {
-                            this.notify_session_log_start(false, cx);
-                        });
-                        return None;
-                    }
-                };
-                let prompt = window_handle
-                    .update(cx, |_, window, cx| {
-                        // Another prompt may have opened while the native picker was pending.
-                        if window.has_pending_prompt() {
-                            return None;
-                        }
-                        workspace
-                            .update(cx, |this, cx| {
-                                let pane = weak_pane.upgrade()?;
-                                let current = this.tab_host.read(cx).panes().get(&pane_id)?.clone();
-                                let source = source_session.upgrade()?;
-                                if current != pane
-                                    || !Arc::ptr_eq(&source, &pane.read(cx).shared_session())
-                                    || !pane.read(cx).session_log_available()
-                                    || pane.read(cx).session_log_status().state
-                                        != TerminalSessionLogState::Idle
-                                {
-                                    return None;
-                                }
-                                Some(oxideterm_gpui_terminal::prompt_session_log_directory(
-                                    this.tokens,
-                                    oxideterm_gpui_terminal::SessionLogDirectoryPrompt {
-                                        title: this
-                                            .i18n
-                                            .t("terminal.session_log.directory_prompt_title"),
-                                        directory: directory.to_string_lossy().to_string(),
-                                        remember: this
-                                            .i18n
-                                            .t("terminal.session_log.remember_directory"),
-                                        cancel: this.i18n.t("common.actions.cancel"),
-                                        confirm: this.i18n.t("common.actions.confirm"),
-                                    },
-                                    window,
-                                    cx,
-                                ))
-                            })
-                            .ok()
-                            .flatten()
-                    })
-                    .ok()
-                    .flatten()?;
-                let remember = prompt.await?;
-                Some((directory, remember))
-            }
-            .await;
-            let _ = workspace.update(cx, |this, cx| {
-                let Some(pane) = weak_pane.upgrade() else {
-                    return;
-                };
-                pane.update(cx, |pane, _| pane.end_session_log_selection());
-                let Some((directory, remember)) = outcome else {
-                    return;
-                };
-                let Some(current) = this.tab_host.read(cx).panes().get(&pane_id).cloned() else {
-                    return;
-                };
-                let Some(source) = source_session.upgrade() else {
-                    return;
-                };
-                if current != pane
-                    || !Arc::ptr_eq(&source, &pane.read(cx).shared_session())
-                    || !pane.read(cx).session_log_available()
-                    || pane.read(cx).session_log_status().state != TerminalSessionLogState::Idle
-                {
-                    return;
-                }
-                if !this.start_terminal_session_log_on_pane(&pane, Some(directory.clone()), cx) {
-                    return;
-                }
-                if remember {
-                    let previous = this.settings_store.settings().clone();
-                    let saved = directory.to_str().is_some_and(|path| {
-                        let settings = &mut this.settings_store.settings_mut().terminal.session_log;
-                        settings.directory = Some(path.to_owned());
-                        settings.ask_directory = false;
-                        settings.directory_cleanup_safe = false;
-                        this.settings_store.save().is_ok()
-                    });
-                    if saved {
-                        let settings = this.settings_store.settings().clone();
-                        this.apply_loaded_settings_to_runtime(&previous, &settings, cx);
-                        this.settings_workspace
-                            .update(cx, |state, _| state.acknowledge_external_store_state());
-                    } else {
-                        *this.settings_store.settings_mut() = previous;
-                        this.push_workspace_notice(
-                            TerminalNotice {
-                                title: this.i18n.t("terminal.session_log.remember_failed"),
-                                description: None,
-                                status_text: None,
-                                progress: None,
-                                variant: TerminalNoticeVariant::Error,
-                            },
-                            cx,
-                        );
-                    }
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn start_terminal_session_log_on_pane(
-        &mut self,
-        pane: &gpui::Entity<TerminalPane>,
-        directory: Option<PathBuf>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let result = pane.update(cx, |pane, cx| {
-            pane.start_session_log_in_directory(directory, cx)
-        });
-        let started = result.is_ok();
-        self.notify_session_log_start(started, cx);
-        started
-    }
-
-    fn notify_session_log_start(&self, started: bool, cx: &mut Context<Self>) {
-        let (title_key, variant) = if started {
-            (
-                "terminal.session_log.started",
-                TerminalNoticeVariant::Success,
-            )
-        } else {
-            (
-                "terminal.session_log.start_failed",
-                TerminalNoticeVariant::Error,
-            )
-        };
-        self.push_workspace_notice(
-            TerminalNotice {
-                title: self.i18n.t(title_key),
-                description: None,
-                status_text: None,
-                progress: None,
-                variant,
-            },
+        self.start_session_log(
+            pane_id,
+            self.settings_store
+                .settings()
+                .terminal
+                .session_log
+                .ask_directory,
+            window,
             cx,
         );
-        cx.notify();
     }
 
     pub(super) fn pause_active_terminal_session_log(&mut self, cx: &mut Context<Self>) {
@@ -3587,31 +3248,7 @@ impl WorkspaceApp {
         let Some(pane) = self.active_pane(cx) else {
             return;
         };
-        let result = pane.update(cx, |pane, cx| pane.stop_session_log(cx));
-        let (title_key, description, variant) = match result {
-            Ok(Some(path)) => (
-                "terminal.session_log.stopped",
-                Some(path.to_string_lossy().to_string()),
-                TerminalNoticeVariant::Success,
-            ),
-            Ok(None) => return,
-            Err(_) => (
-                "terminal.session_log.stop_failed",
-                None,
-                TerminalNoticeVariant::Error,
-            ),
-        };
-        self.push_workspace_notice(
-            TerminalNotice {
-                title: self.i18n.t(title_key),
-                description,
-                status_text: None,
-                progress: None,
-                variant,
-            },
-            cx,
-        );
-        cx.notify();
+        self.stop_session_log(pane, cx);
     }
 
     pub(super) fn open_active_terminal_session_log(&mut self, cx: &mut Context<Self>) {
@@ -3619,30 +3256,11 @@ impl WorkspaceApp {
         let Some(pane) = self.active_pane(cx) else {
             return;
         };
-        let status = pane.read(cx).session_log_status();
-        let writer_failed = status.failed;
-        let Some(path) = status.path else {
-            return;
-        };
-        let flush_result = if writer_failed {
-            Ok(())
-        } else {
-            pane.update(cx, |pane, _cx| pane.flush_session_log())
-        };
-        let result = flush_result
-            .and_then(|()| settings::open_path_external(&path).map_err(|error| error.to_string()));
-        if result.is_err() {
-            self.push_workspace_notice(
-                TerminalNotice {
-                    title: self.i18n.t("terminal.session_log.open_failed"),
-                    description: None,
-                    status_text: None,
-                    progress: None,
-                    variant: TerminalNoticeVariant::Error,
-                },
-                cx,
-            );
-        }
+        self.open_session_log(
+            pane,
+            |path| settings::open_path_external(path).map_err(|e| e.to_string()),
+            cx,
+        );
     }
 
     pub(super) fn open_terminal_session_log_directory(&mut self, cx: &mut Context<Self>) {
@@ -3733,17 +3351,7 @@ impl WorkspaceApp {
         self.dismiss_terminal_recording_menu();
         let title = self.active_tab(cx).map(|tab| tab.title.clone());
         if let Some(pane) = self.active_pane(cx) {
-            let _ = pane.update(cx, |pane, cx| pane.start_recording(title, cx));
-            self.push_workspace_notice(
-                TerminalNotice {
-                    title: self.i18n.t("terminal.recording.started"),
-                    description: None,
-                    status_text: None,
-                    progress: None,
-                    variant: TerminalNoticeVariant::Success,
-                },
-                cx,
-            );
+            self.start_capture(pane, title, cx);
         }
         cx.notify();
     }
@@ -3789,102 +3397,7 @@ impl WorkspaceApp {
             .active_terminal_session_id(cx)
             .map(|id| id.0.to_string())
             .unwrap_or_else(|| pane_id.0.to_string());
-        let content = pane.update(cx, |pane, cx| pane.stop_recording(cx));
-        let Some(content) = content else {
-            return;
-        };
-        let audit_context = pane.read(cx).audit_context();
-        self.prompt_save_terminal_recording(
-            terminal_recording_default_name_label(&session_label),
-            content,
-            audit_context,
-            cx,
-        );
-        cx.notify();
-    }
-
-    fn prompt_save_terminal_recording(
-        &mut self,
-        session_label: String,
-        content: String,
-        audit_context: Option<oxideterm_audit::AuditContext>,
-        cx: &mut Context<Self>,
-    ) {
-        let directory = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|home| home.join("Downloads"))
-            .unwrap_or_else(|| PathBuf::from("."));
-        let timestamp = SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis())
-            .unwrap_or_default();
-        let suggested = format!("oxideterm-{session_label}-{timestamp}.cast");
-        let receiver = cx.prompt_for_new_path(&directory, Some(&suggested));
-        let mut audit = oxideterm_audit::AuditOperation::in_request(
-            audit_context.as_ref(),
-            oxideterm_audit::AuditCategory::Automation,
-            "terminal_recording_export",
-            Some(&format!("bytes={}", content.len())),
-        );
-        cx.spawn(async move |weak, cx| {
-            let content = Zeroizing::new(content);
-            let result = match receiver.await {
-                Ok(Ok(Some(path))) => fs::write(&path, content.as_bytes())
-                    .map(|_| Some(path))
-                    .map_err(|error| error.to_string()),
-                Ok(Ok(None)) => Ok(None),
-                Ok(Err(error)) => Err(error.to_string()),
-                Err(error) => Err(error.to_string()),
-            };
-            if let Ok(Some(path)) = &result {
-                audit.summary(&format!("bytes={}; path={}", content.len(), path.display()));
-            }
-            audit.finish(
-                match &result {
-                    Ok(Some(_)) => oxideterm_audit::AuditOutcome::Succeeded,
-                    Ok(None) => oxideterm_audit::AuditOutcome::Cancelled,
-                    Err(_) => oxideterm_audit::AuditOutcome::Failed,
-                },
-                oxideterm_audit::AuditEvidence::Lifecycle,
-                None,
-                result
-                    .as_ref()
-                    .ok()
-                    .and_then(|path| path.as_ref())
-                    .map(|_| content.len() as u64),
-            );
-            let _ = weak.update(cx, |this, cx| {
-                match result {
-                    Ok(Some(path)) => {
-                        this.push_workspace_notice(
-                            TerminalNotice {
-                                title: this.i18n.t("terminal.recording.saved"),
-                                description: Some(path.to_string_lossy().to_string()),
-                                status_text: None,
-                                progress: None,
-                                variant: TerminalNoticeVariant::Success,
-                            },
-                            cx,
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        this.push_workspace_notice(
-                            TerminalNotice {
-                                title: this.i18n.t("terminal.recording.save_failed"),
-                                description: Some(error),
-                                status_text: None,
-                                progress: None,
-                                variant: TerminalNoticeVariant::Error,
-                            },
-                            cx,
-                        );
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        self.stop_capture(pane, session_label, cx);
     }
 
     fn send_terminal_command_to_pane(
@@ -3921,19 +3434,17 @@ impl WorkspaceApp {
         cx: &App,
     ) -> Vec<PaneId> {
         let tab_host = self.tab_host.read(cx);
-        let mut candidates = Vec::new();
-        for tab in self.tabs(cx) {
-            if let Some(root) = tab.root_pane.as_ref() {
-                root.collect_pane_ids(&mut candidates);
-            }
-        }
-        candidates.retain(|pane_id| {
-            *pane_id != source_pane_id
-                && tab_host.panes().get(pane_id).is_some_and(|pane| {
-                    pane.read(cx).session_kind()
-                        != oxideterm_terminal::TerminalSessionKind::SftpConsole
+        let candidates = execution::broadcast_candidates(
+            self.tabs(cx)
+                .iter()
+                .filter_map(|tab| tab.root_pane.as_ref()),
+            source_pane_id,
+            |id| {
+                tab_host.panes().get(&id).is_some_and(|pane| {
+                    pane.read(cx).session_kind() != TerminalSessionKind::SftpConsole
                 })
-        });
+            },
+        );
 
         self.terminal
             .read(cx)
@@ -4217,19 +3728,6 @@ impl WorkspaceApp {
         cx.notify();
     }
 
-    fn terminal_command_should_handoff_focus(&self, command: &str) -> bool {
-        let Some(command_name) = terminal_command_executable(command) else {
-            return false;
-        };
-        self.settings_store
-            .settings()
-            .terminal
-            .command_bar
-            .focus_handoff_commands
-            .iter()
-            .any(|candidate| candidate == &command_name)
-    }
-
     pub(super) fn switch_locale(&mut self, locale: Locale, cx: &mut Context<Self>) {
         // Route language changes through the same settings mutation path as the
         // settings UI so native plugin language/settings subscriptions observe
@@ -4297,83 +3795,6 @@ impl WorkspaceApp {
             }
         })
     }
-}
-
-fn terminal_command_executable(command: &str) -> Option<String> {
-    let segment = command
-        .trim()
-        .split("&&")
-        .flat_map(|part| part.split("||"))
-        .flat_map(|part| part.split(';'))
-        .find(|part| !part.trim().is_empty())?;
-    let tokens = shell_words(segment);
-    let mut index = 0;
-    while index < tokens.len() {
-        let token = tokens[index].trim();
-        if token.is_empty()
-            || token.starts_with('-')
-            || token
-                .split_once('=')
-                .is_some_and(|(name, _)| is_shell_assignment_name(name))
-        {
-            index += 1;
-            continue;
-        }
-        if matches!(token, "sudo" | "command" | "exec" | "env") {
-            index += 1;
-            continue;
-        }
-        return token.rsplit('/').next().map(|name| name.to_lowercase());
-    }
-    None
-}
-
-fn shell_words(segment: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    for ch in segment.chars() {
-        if escaped {
-            current.push(ch);
-            escaped = false;
-            continue;
-        }
-        if ch == '\\' {
-            escaped = true;
-            continue;
-        }
-        if let Some(active_quote) = quote {
-            if ch == active_quote {
-                quote = None;
-            } else {
-                current.push(ch);
-            }
-            continue;
-        }
-        if ch == '"' || ch == '\'' {
-            quote = Some(ch);
-        } else if ch.is_whitespace() {
-            if !current.is_empty() {
-                words.push(std::mem::take(&mut current));
-            }
-        } else {
-            current.push(ch);
-        }
-    }
-    if !current.is_empty() {
-        words.push(current);
-    }
-    words
-}
-
-fn is_shell_assignment_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    (first == '_' || first.is_ascii_alphabetic())
-        && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric())
 }
 
 #[cfg(test)]
@@ -4475,9 +3896,47 @@ mod terminal_command_bar_behavior_tests {
     }
 }
 
-fn terminal_recording_default_name_label(session_label: &str) -> String {
-    // Tauri uses sessionId.slice(0, 8) in the suggested asciicast file name.
-    session_label.chars().take(8).collect()
+impl SessionCaptureHost for WorkspaceApp {
+    fn capture_tokens(&self) -> ThemeTokens {
+        self.tokens
+    }
+    fn capture_i18n(&self) -> &I18n {
+        &self.i18n
+    }
+    fn capture_notice(&self, notice: TerminalNotice, cx: &mut Context<Self>) {
+        self.push_workspace_notice(notice, cx);
+    }
+    fn capture_pane(&self, id: PaneId, cx: &App) -> Option<Entity<TerminalPane>> {
+        self.tab_host.read(cx).panes().get(&id).cloned()
+    }
+    fn remember_log_directory(&mut self, directory: &Path, cx: &mut Context<Self>) {
+        let previous = self.settings_store.settings().clone();
+        let saved = directory.to_str().is_some_and(|path| {
+            let settings = &mut self.settings_store.settings_mut().terminal.session_log;
+            settings.directory = Some(path.to_owned());
+            settings.ask_directory = false;
+            settings.directory_cleanup_safe = false;
+            self.settings_store.save().is_ok()
+        });
+        if saved {
+            let settings = self.settings_store.settings().clone();
+            self.apply_loaded_settings_to_runtime(&previous, &settings, cx);
+            self.settings_workspace
+                .update(cx, |state, _| state.acknowledge_external_store_state());
+        } else {
+            *self.settings_store.settings_mut() = previous;
+            self.push_workspace_notice(
+                TerminalNotice {
+                    title: self.i18n.t("terminal.session_log.remember_failed"),
+                    description: None,
+                    status_text: None,
+                    progress: None,
+                    variant: TerminalNoticeVariant::Error,
+                },
+                cx,
+            );
+        }
+    }
 }
 
 pub(super) fn classify_command_risk(command: &str) -> Option<&'static str> {

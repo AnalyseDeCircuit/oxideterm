@@ -8,6 +8,8 @@ license.workspace = true
 version = "0.1.0"
 
 [dependencies]
+oxideterm-audit.workspace = true
+oxideterm-quick-commands.workspace = true
 oxideterm-connections.workspace = true
 uuid.workspace = true
 gpui.workspace = true

@@ -4,6 +4,8 @@
 //! Native command bar, its contextual tools and their asynchronous UI state.
 pub mod bar;
 pub mod broadcast;
+pub mod capture;
+pub mod execution;
 pub mod history;
 pub mod launch;
 mod model;
