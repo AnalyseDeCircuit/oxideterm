@@ -205,37 +205,12 @@ impl WorkspaceApp {
         payload: serde_json::Value,
         cx: &mut Context<Self>,
     ) {
-        let subscriptions = self
-            .plugin_entity
-            .read(cx)
-            .registry()
-            .contributions()
-            .runtime_event_subscriptions_for(event_name);
-        // The immutable host view belongs to this emission only. Permissions,
-        // audit scopes and authorization callbacks are supplied per request.
+        let registry = self.plugin_entity.read(cx).registry_snapshot();
         let mut resolver = None;
-        for subscription in subscriptions {
-            if plugin_filter.is_some_and(|plugin_id| subscription.plugin_id != plugin_id) {
-                continue;
-            }
-            let mut event_payload = payload.clone();
-            if let serde_json::Value::Object(fields) = &mut event_payload {
-                fields.insert(
-                    "registrationId".to_string(),
-                    serde_json::Value::String(subscription.registration_id.clone()),
-                );
-            }
-            // Native event subscriptions replace Tauri callback closures with a
-            // PluginEvent frame so process runtimes never execute code on the
-            // GPUI render stack.
-            self.dispatch_batch_event(
-                &mut resolver,
-                subscription.plugin_id,
-                event_name,
-                event_payload,
-                cx,
-            );
-        }
+        Subscriptions::new(&registry, |id, name, event| {
+            self.dispatch_batch_event(&mut resolver, id, name, event, cx)
+        })
+        .emit_to(event_name, plugin_filter, payload);
     }
 
     pub(in crate::workspace) fn dispatch_native_plugin_event(
@@ -284,319 +259,29 @@ impl WorkspaceApp {
         &self,
         cx: &mut Context<Self>,
     ) -> plugin_runtime::NativeHostApiResolver {
-        let snapshot = native_plugin_host_api_snapshot_from_workspace(self, cx);
-        let request_senders = self.plugin_entity.read(cx).runtime_request_senders();
-        let sftp_router = self.node_router.clone();
-        let sftp_runtime = self.forwarding_runtime.clone();
-        let forwarding_registry = self.forwarding_service.registry().clone();
-        let forwarding_runtime = self.forwarding_runtime.clone();
-        let transfer_manager = self.sftp_transfer_manager.clone();
-        let profiler_registry = self.host_tools.read(cx).profiler_registry().clone();
-        let profiler_node_connection_ids = native_plugin_profiler_node_connection_ids(self);
-        let ide_snapshot = self.native_plugin_ide_snapshot(cx);
-        let ai_snapshot = self.native_plugin_ai_snapshot(cx);
-        let forward_valid_owner_connection_ids = self
-            .connection_store
-            .connections()
-            .iter()
-            .map(|connection| connection.id.clone())
-            .collect::<HashSet<_>>();
-        let sync_saved_connections = json!(self.connection_store.connection_infos());
-        let sync_connection_store = self.connection_store.clone();
-        let sync_saved_connections_snapshot =
-            self.connection_store.export_saved_connections_snapshot();
-        let sync_local_metadata = self.connection_store.local_sync_metadata();
-        let sync_saved_forwards_revision = self
-            .forwarding_service
-            .registry()
-            .export_saved_forwards_snapshot()
-            .ok()
-            .map(|snapshot| snapshot.revision);
-        let sync_plugin_settings =
-            oxideterm_cloud_sync::plugin_settings::load_plugin_settings(self.settings_store.path())
-                .unwrap_or_default();
-        let sync_plugin_settings_revisions =
-            native_plugin_settings_revision_map(&sync_plugin_settings);
-        let plugin_secret_store = self.ai.state.read(cx).key_store().clone();
-        let telnet_transport_plugins = self
-            .plugin_entity
-            .read(cx)
-            .registry()
-            .contributions()
-            .terminal_transports
-            .iter()
-            .filter(|transport| transport.transport == "telnet")
-            .map(|transport| transport.plugin_id.clone())
-            .collect::<std::collections::HashSet<_>>();
-        // The resolver outlives this call, so it carries the live registry
-        // and resolves handles per BLE call instead of a frozen snapshot.
-        let ble_handles = self.ble_gatt_handles.clone();
-        let ble_runtime = self.forwarding_runtime.clone();
-        let ble_bridge = self.ble_notification_router.bridge();
-        Arc::new(move |plugin_id, permissions, call, on_waiting| {
-            let audit_context = if matches!(
-                call.namespace.as_str(),
-                "api"
-                    | "ble"
-                    | "secrets"
-                    | "sftp"
-                    | "scp"
-                    | "forward"
-                    | "sync"
-                    | "transfers"
-                    | "hostTools"
-                    | "terminal"
-            ) {
-                oxideterm_audit::AuditContext::current_request()
-                    .or_else(oxideterm_audit::AuditContext::current)
-                    .map(|mut context| {
-                        context.source = oxideterm_audit::AuditSource::Plugin;
-                        context.agent_id = Some(oxideterm_audit::redact(&plugin_id));
-                        context
-                    })
-            } else {
-                None
-            };
-            let audit = audit_context.as_ref().map(|context| {
-                context.operation(
-                    oxideterm_audit::AuditCategory::Automation,
-                    "plugin_call",
-                    Some(&format!("{}.{}", call.namespace, call.method)),
-                )
-            });
-            let request_context = audit_context.map(|mut context| {
-                context.parent_id = audit
-                    .as_ref()
-                    .and_then(|operation| operation.id().map(str::to_owned));
-                context
-            });
-            let response = oxideterm_audit::AuditContext::with_sync_request(
-                request_context.as_ref(),
-                || {
-                    (|| {
-                        if call.namespace == "api" && call.method == "invoke" {
-                            return Some(native_plugin_api_invoke_response(
-                                &snapshot,
-                                &plugin_id,
-                                call,
-                                NativePluginBackendAdapters {
-                                    audit_context: request_context.as_ref(),
-                                    permissions: &permissions,
-                                    sftp_router: &sftp_router,
-                                    sftp_runtime: &sftp_runtime,
-                                    forwarding_registry: &forwarding_registry,
-                                    forwarding_runtime: &forwarding_runtime,
-                                    transfer_manager: &transfer_manager,
-                                },
-                            ));
-                        }
-                        if call.namespace == "ui" && call.method == "showProgress" {
-                            return Some(native_plugin_show_progress_response(
-                                &plugin_id,
-                                call,
-                                Some(&request_senders.sync),
-                            ));
-                        }
-                        if call.namespace == "ui" && call.method == "showConfirm" {
-                            return Some(native_plugin_show_confirm_response(
-                                &plugin_id,
-                                call,
-                                &request_senders.confirm,
-                            ));
-                        }
-                        if call.namespace == "ui" && call.method == "notify" {
-                            // The notice overlay rides the terminal request
-                            // delivery: it is the same display-only pane
-                            // effect with the same lifecycle handling.
-                            return Some(native_plugin_terminal_response(
-                                &plugin_id,
-                                call,
-                                &request_senders.terminal,
-                            ));
-                        }
-                        if call.namespace == "toolbar" && call.method == "reportActionState" {
-                            // The plugin resolved the chip click semantics;
-                            // the state lands on the GPUI thread through the
-                            // terminal request channel under the calling
-                            // plugin's identity.
-                            return Some(native_plugin_terminal_response(
-                                &plugin_id,
-                                call,
-                                &request_senders.terminal,
-                            ));
-                        }
-                        if call.namespace == "secrets" {
-                            return Some(native_plugin_secret_response(
-                                &plugin_id,
-                                call,
-                                &plugin_secret_store,
-                                on_waiting,
-                            ));
-                        }
-                        if call.namespace == "sftp" {
-                            return Some(native_plugin_sftp_response(
-                                call,
-                                &permissions,
-                                &sftp_router,
-                                &sftp_runtime,
-                                Some(&transfer_manager),
-                            ));
-                        }
-                        if call.namespace == "ble" {
-                            // Resolve against the live registry so sessions
-                            // opened after this resolver was built stay
-                            // reachable (reconnect also mints new ids).
-                            let ble_handles = ble_session_handles_for_plugins(&ble_handles);
-                            return Some(native_plugin_ble_response(
-                                &plugin_id,
-                                call,
-                                &permissions,
-                                &ble_handles,
-                                &ble_runtime,
-                                &ble_bridge,
-                            ));
-                        }
-                        if call.namespace == "scp" {
-                            return Some(native_plugin_scp_response(
-                                call,
-                                &permissions,
-                                &sftp_router,
-                                &sftp_runtime,
-                                &transfer_manager,
-                                request_context.as_ref(),
-                            ));
-                        }
-                        if call.namespace == "forward" {
-                            return Some(native_plugin_forward_response(
-                                call,
-                                &permissions,
-                                &forwarding_registry,
-                                &forwarding_runtime,
-                                &forward_valid_owner_connection_ids,
-                            ));
-                        }
-                        if call.namespace == "sync" {
-                            return Some(native_plugin_sync_response(
-                                &plugin_id,
-                                call,
-                                &sync_connection_store,
-                                &sync_saved_connections,
-                                sync_saved_connections_snapshot.as_ref(),
-                                sync_local_metadata.as_ref(),
-                                sync_saved_forwards_revision.as_deref(),
-                                &sync_plugin_settings,
-                                &sync_plugin_settings_revisions,
-                                Some(&request_senders.sync),
-                            ));
-                        }
-                        if call.namespace == "transfers" {
-                            return Some(native_plugin_transfers_response(call, &transfer_manager));
-                        }
-                        if call.namespace == "hostTools"
-                            && matches!(
-                                call.method.as_str(),
-                                "getExtensions"
-                                    | "capture"
-                                    | "execute"
-                                    | "terminate"
-                                    | "runExtension"
-                            )
-                        {
-                            return Some(native_plugin_host_tools_response(
-                                &plugin_id,
-                                call,
-                                &permissions,
-                                snapshot.registry.contributions(),
-                                &sftp_router,
-                                &sftp_runtime,
-                            ));
-                        }
-                        if call.namespace == "profiler" {
-                            return Some(native_plugin_profiler_response(
-                                call,
-                                &profiler_registry,
-                                &profiler_node_connection_ids,
-                            ));
-                        }
-                        if call.namespace == "ide" {
-                            return Some(native_plugin_ide_response(call, &ide_snapshot));
-                        }
-                        if call.namespace == "ai" {
-                            return Some(native_plugin_ai_response(call, &ai_snapshot));
-                        }
-                        if call.namespace == "terminal"
-                            && matches!(
-                                call.method.as_str(),
-                                "writeToActive" | "writeToNode" | "writeLocal" | "clearBuffer"
-                            )
-                        {
-                            return Some(native_plugin_terminal_response(
-                                &plugin_id,
-                                call,
-                                &request_senders.terminal,
-                            ));
-                        }
-                        if call.namespace == "terminal" && call.method == "openTelnet" {
-                            if !telnet_transport_plugins.contains(&plugin_id) {
-                                return Some(plugin_runtime::PluginResponse::error(
-                                    call.request_id,
-                                    plugin_runtime::PluginError::protocol(
-                                        "terminal_transport_not_declared",
-                                        "terminal.openTelnet requires contributes.terminalTransports to include \"telnet\"",
-                                    ),
-                                ));
-                            }
-                            return Some(native_plugin_terminal_response(
-                                &plugin_id,
-                                call,
-                                &request_senders.terminal,
-                            ));
-                        }
-                        native_plugin_returnable_host_api_response(&snapshot, &plugin_id, call)
-                    })()
-                },
-            );
-            if let Some(audit) = audit {
-                let mut audit = audit;
-                let mut denied = false;
-                if let Some(response) = response.as_ref() {
-                    let authorization = match &response.result {
-                        plugin_runtime::PluginResponseResult::Ok { .. } => {
-                            oxideterm_audit::AuditAuthorization::Approved
-                        }
-                        plugin_runtime::PluginResponseResult::Error { error }
-                            if error.code.contains("permission")
-                                || error.code.contains("capability")
-                                || error.code.contains("denied") =>
-                        {
-                            oxideterm_audit::AuditAuthorization::Denied
-                        }
-                        _ => oxideterm_audit::AuditAuthorization::Unknown,
-                    };
-                    denied = authorization == oxideterm_audit::AuditAuthorization::Denied;
-                    audit.authorization(authorization, Some("plugin_capabilities"));
-                }
-                let outcome = match response.as_ref().map(|response| &response.result) {
-                    Some(plugin_runtime::PluginResponseResult::Ok { .. }) => {
-                        oxideterm_audit::AuditOutcome::Sent
-                    }
-                    Some(plugin_runtime::PluginResponseResult::Error { .. }) if denied => {
-                        oxideterm_audit::AuditOutcome::Denied
-                    }
-                    Some(plugin_runtime::PluginResponseResult::Error { .. }) => {
-                        oxideterm_audit::AuditOutcome::Failed
-                    }
-                    None => oxideterm_audit::AuditOutcome::Unknown,
-                };
-                audit.finish(
-                    outcome,
-                    oxideterm_audit::AuditEvidence::Dispatch,
-                    None,
-                    None,
-                );
-            }
-            response
-        })
+        oxideterm_plugin_host_api::bridge::dispatch::HostServices {
+            snapshot: native_plugin_host_api_snapshot_from_workspace(self, cx),
+            request_senders: self.plugin_entity.read(cx).runtime_request_senders(),
+            sftp_router: self.node_router.clone(),
+            forwarding_registry: self.forwarding_service.registry().clone(),
+            runtime: self.forwarding_runtime.clone(),
+            transfer_manager: self.sftp_transfer_manager.clone(),
+            profiler_registry: self.host_tools.read(cx).profiler_registry().clone(),
+            profiler_node_connection_ids: native_plugin_profiler_node_connection_ids(self),
+            ide_snapshot: self.native_plugin_ide_snapshot(cx),
+            ai_snapshot: self.native_plugin_ai_snapshot(cx),
+            sync_connection_store: self.connection_store.clone(),
+            sync_plugin_settings: oxideterm_cloud_sync::plugin_settings::load_plugin_settings(
+                self.settings_store.path(),
+            )
+            .unwrap_or_default(),
+            plugin_secret_store: self.ai.state.read(cx).key_store().clone(),
+            // The resolver outlives this call, so it carries the live registry
+            // and resolves handles per BLE call instead of a frozen snapshot.
+            ble_handles: self.ble_gatt_handles.clone(),
+            ble_bridge: self.ble_notification_router.bridge(),
+        }
+        .into_resolver()
     }
 
     fn handle_native_plugin_outbound_effect(

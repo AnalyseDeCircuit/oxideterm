@@ -3,81 +3,13 @@
 
 use super::*;
 use oxideterm_discovery::{DiscoveryFailure, DiscoverySource};
-use oxideterm_plugin_protocol::discovery::*;
-use plugin_entity::{
-    NATIVE_PLUGIN_LIFECYCLE_TIMEOUT,
-    discovery::{CleanupStage, InstanceCleanup, OpenInstance},
-};
+use oxideterm_plugin_protocol::discovery::DiscoveryLaunch;
+#[cfg(test)]
+use plugin_entity::discovery::OpenInstance;
+use plugin_entity::discovery::open::{DiscoverySshRequest, OpenStep, ReconnectDecision};
 #[cfg(test)]
 mod tests;
 use crate::workspace::discovery::DiscoveryReconnect;
-use oxideterm_connections::ConnectionStore;
-use oxideterm_gpui_connections::SshAuthTab;
-use oxideterm_settings::{DiscoverySshAuth, DiscoverySshPreferences};
-
-fn apply_discovered_ssh_preferences(
-    prefs: &DiscoverySshPreferences,
-    form: &mut NewConnectionForm,
-    store: &ConnectionStore,
-    passphrase: Option<zeroize::Zeroizing<String>>,
-) -> Result<(), &'static str> {
-    if let Some(id) = &prefs.shared_credential_id {
-        store
-            .ssh_login_credential(id)
-            .and_then(|c| c.validate().ok())
-            .ok_or("settings_view.ssh_login.unavailable")?;
-        form.select_login_credential(Some(id.clone()));
-        form.identity_agent = prefs.identity_agent.clone().unwrap_or_default();
-    } else {
-        form.select_login_credential(None);
-        form.auth_tab = match &prefs.auth {
-            DiscoverySshAuth::Password => SshAuthTab::Password,
-            DiscoverySshAuth::DefaultKey => SshAuthTab::DefaultKey,
-            DiscoverySshAuth::KeyFile(path) => {
-                form.key_path.clone_from(path);
-                SshAuthTab::SshKey
-            }
-            DiscoverySshAuth::Certificate {
-                key_path,
-                cert_path,
-            } => {
-                form.key_path.clone_from(key_path);
-                form.cert_path.clone_from(cert_path);
-                SshAuthTab::Certificate
-            }
-            DiscoverySshAuth::ManagedKey(id) => {
-                store
-                    .managed_ssh_key_metadata(id)
-                    .map_err(|_| "ssh.form.managed_key_required")?;
-                form.managed_key_id.clone_from(id);
-                SshAuthTab::ManagedKey
-            }
-            DiscoverySshAuth::Agent => {
-                form.identity_agent = prefs.identity_agent.clone().unwrap_or_default();
-                SshAuthTab::Agent
-            }
-            DiscoverySshAuth::TwoFactor => SshAuthTab::TwoFactor,
-        };
-        if let Some(mut passphrase) = passphrase {
-            form.passphrase = std::mem::take(&mut *passphrase);
-        }
-    }
-    if let Some(id) = &prefs.totp_credential_id
-        && !store
-            .totp_credentials()
-            .iter()
-            .any(|entry| entry.enabled && entry.id == *id)
-    {
-        return Err("settings_view.totp.unavailable");
-    }
-    form.totp_credential_id
-        .clone_from(&prefs.totp_credential_id);
-    Ok(())
-}
-
-fn can_connect_with_preset(prefs: &DiscoverySshPreferences, login: Option<&str>) -> bool {
-    prefs.skip_connection_form && login.is_some_and(|name| !name.trim().is_empty())
-}
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn open_process_discovery_target(
@@ -145,14 +77,12 @@ impl WorkspaceApp {
             }
             return self.report_discovery_open_failure(DiscoveryFailure::StaleTarget, cx);
         };
-        let instance_id = selected_origin.instance_id.clone();
         if let Some(op) = &mcp {
             if !op.target.is_current() || op.is_finished() {
                 return;
             }
-            op.bind_instance(instance_id.clone());
+            op.bind_instance(selected_origin.instance_id.clone());
         }
-        let lifetime = Arc::new(());
         let validity = match &reconnect {
             Some(DiscoveryReconnect::Ssh(_, _, token)) => token.child_token(),
             _ => mcp
@@ -178,45 +108,22 @@ impl WorkspaceApp {
         } else {
             None
         };
-        self.plugin_entity.update(cx, |entity, _| {
-            entity.register_discovery_instance(
-                instance_id.clone(),
-                OpenInstance {
-                    plugin: process.plugin.clone(),
-                    generation: process.generation,
-                    target: target_id.clone(),
-                    provider: source.provider_id.clone(),
-                    source: source.id.clone(),
-                    cancel: validity.clone(),
-                    terminal: None,
-                    cleanup: None,
-                    owner: Arc::downgrade(&lifetime),
-                    host_ssh: None,
-                },
-            );
+
+        let mut flow = self.plugin_entity.update(cx, |entity, _| {
+            entity.begin_discovery_open(
+                &process,
+                selected_origin.clone(),
+                validity.clone(),
+                tracking,
+            )
         });
-        let mut cleanup = InstanceCleanup {
-            _lifetime: lifetime,
-            process: process.clone(),
-            source_id: source.id.clone(),
-            instance_id: instance_id.clone(),
-            stage: CleanupStage::None,
-            tracking: Some(tracking),
-        };
         let i18n = self.i18n.clone();
         let discovery = self.discovery.clone();
         let secret_store = self.ai.state.read(cx).key_store().clone();
         let op_token = validity.child_token();
         let operation = op_token.clone().drop_guard();
-        let mut seen = HashSet::new();
-        let mut selection = None::<(String, String)>;
         let open = cx.spawn_in(window, async move |workspace, cx| {
             let _operation = operation;
-            let current = || {
-                !validity.is_cancelled()
-                    && !process.live.is_cancelled()
-                    && selected_origin.can_handshake()
-            };
             let invalidated = async {
                 tokio::select! {
                     _ = validity.cancelled() => {},
@@ -227,55 +134,15 @@ impl WorkspaceApp {
             };
             tokio::pin!(invalidated);
             let failure = loop {
-                if !current() {
-                    break DiscoveryFailure::StaleTarget;
-                }
-                let (continuation, option_id) = selection.take().unzip();
-                let request = DiscoveryRequest::PrepareOpen {
-                    instance_id: instance_id.clone(),
-                    target_id: target_id.clone(),
-                    config: source.config.clone(),
-                    continuation,
-                    option_id,
-                };
-                cleanup.stage = CleanupStage::Choosing;
-                let response = tokio::select! {
+                let step = tokio::select! {
                     _ = &mut invalidated => break DiscoveryFailure::StaleTarget,
-                    value = process.call_cancellable(&source.id, request, NATIVE_PLUGIN_LIFECYCLE_TIMEOUT,
-                        Some(op_token.clone())) => value,
+                    result = flow.prepare(&source, &discovery, i18n.locale(), &op_token) => match result {
+                        Ok(step) => step,
+                        Err(reason) => break reason,
+                    },
                 };
-                let open = match response {
-                    Ok(DiscoveryReply::Open(open)) => open,
-                    failure => {
-                        if !current() {
-                            break DiscoveryFailure::StaleTarget;
-                        }
-                        let reason = failure
-                            .err()
-                            .unwrap_or(DiscoveryFailure::InvalidResponse);
-                        discovery.report_failure(&source.id, epoch, reason.clone());
-                        break reason;
-                    }
-                };
-                match open {
-                    DiscoveryOpen::Choose {
-                        title_key,
-                        continuation,
-                        options,
-                    } => {
-                        if !current() {
-                            break DiscoveryFailure::StaleTarget;
-                        }
-                        if !seen.insert(continuation.clone()) {
-                            break DiscoveryFailure::InvalidResponse;
-                        }
-                        let translations = &process.definition.form.translations;
-                        let title = translations
-                            .get(plugin_ui::native_plugin_locale_tag(i18n.locale()))
-                            .or_else(|| translations.get("en"))
-                            .and_then(|messages| messages.get(title_key.trim_start_matches('@')))
-                            .cloned()
-                            .unwrap_or(title_key);
+                match step {
+                    OpenStep::Choose { title, continuation, options } => {
                         let answer = if let Some(op) = &mcp {
                             let prompt = workspace.update_in(cx, |this, window, cx| {
                                 if this.public_discovery_prompt_busy(window, None, cx) {
@@ -318,29 +185,18 @@ impl WorkspaceApp {
                             if let Some(op) = &mcp { op.cancel(); }
                             return;
                         };
-                        selection = Some((continuation, option.id.clone()));
+                        flow.choose(continuation, option);
                     }
-                    DiscoveryOpen::Ready { owner, launch } => {
-                        cleanup.stage = match owner {
-                            DiscoveryOwner::Host => CleanupStage::None,
-                            DiscoveryOwner::Provider => CleanupStage::Provider,
-                        };
-                        if !current() {
-                            break DiscoveryFailure::StaleTarget;
-                        }
+                    OpenStep::Ready(launch) => {
                         let mut reconnect_from = None;
                         if matches!((&reconnect, &launch), (Some(DiscoveryReconnect::Terminal(..)), DiscoveryLaunch::Ssh { .. })) {
                             break DiscoveryFailure::InvalidResponse;
                         }
                         if let Some(DiscoveryReconnect::Ssh(node, previous, _)) = &reconnect {
-                            let comparison = match &launch {
-                                DiscoveryLaunch::Ssh { session_identity, .. } =>
-                                    previous.same_access_identity(&selected_origin.clone().with_session_identity(session_identity.clone())),
-                                DiscoveryLaunch::Terminal { .. } => None,
-                            };
-                            if comparison == Some(true) {
+                            let decision = flow.reconnect(previous, &launch);
+                            if matches!(decision, ReconnectDecision::Reuse) {
                                 reconnect_from = Some((node.0.clone(), previous.instance_id.clone()));
-                            } else if comparison != Some(false) || seen.is_empty() {
+                            } else if matches!(decision, ReconnectDecision::ConfirmSeparate) {
                                 let Ok(prompt) = workspace.update_in(cx, |_, window, cx| {
                                     let cancel = i18n.t("common.actions.cancel");
                                     let open = i18n.t("settings_view.discovery.separate_session");
@@ -355,7 +211,7 @@ impl WorkspaceApp {
                             if !workspace.update_in(cx, |this, _, _| {
                                 !this.node_connection_is_active_or_connecting(node)
                                     && this.node_router.runtime_store().discovery_origin(node).as_ref() == Some(previous)
-                            }).unwrap_or(false) || !current() {
+                            }).unwrap_or(false) || !flow.current() {
                                 break DiscoveryFailure::StaleTarget;
                             }
                         }
@@ -366,7 +222,7 @@ impl WorkspaceApp {
                         match launch {
                             DiscoveryLaunch::Terminal { args } => {
                                 let _ = workspace.update_in(cx, |this, window, cx| {
-                                    if !current() {
+                                    if !flow.current() {
                                         if let Some(op) = &mcp { op.fail("The discovery target is no longer available"); }
                                         return this.report_discovery_open_failure(DiscoveryFailure::StaleTarget, cx);
                                     }
@@ -374,20 +230,7 @@ impl WorkspaceApp {
                                         if let Some(op) = &mcp { op.fail("The discovery target is no longer available"); }
                                         return this.report_discovery_open_failure(DiscoveryFailure::StaleTarget, cx);
                                     };
-                                    let path = this
-                                        .plugin_entity
-                                        .read(cx)
-                                        .registry()
-                                        .plugins()
-                                        .iter()
-                                        .find(|p| p.manifest.id == process.plugin)
-                                        .and_then(|p| {
-                                            plugin_runtime::resolve_process_runtime_entry(
-                                                &p.install_dir,
-                                                process.definition.terminal_entry.as_deref()?,
-                                            )
-                                            .ok()
-                                        });
+                                    let path = this.plugin_entity.read(cx).discovery_terminal_path(&process);
                                     let Some(path) = path else {
                                         if let Some(op) = &mcp { op.fail("The discovery terminal program is unavailable"); }
                                         return this
@@ -414,8 +257,8 @@ impl WorkspaceApp {
                                         }?;
                                         opened_session = Some(session);
                                         this.plugin_entity.update(cx, |entity, _| {
-entity.attach_discovery_terminal(&instance_id,terminal,cleanup,lease)
-})?;
+                                            flow.attach_terminal(entity, terminal, lease)
+                                        })?;
                                         Ok::<_, DiscoveryFailure>(session)
                                     };
                                     if let Some(op) = &mcp {
@@ -474,7 +317,6 @@ entity.attach_discovery_terminal(&instance_id,terminal,cleanup,lease)
                                     }
                                     op.set_stage("connecting");
                                 }
-                                let (host, port) = (endpoint.host, endpoint.port.get());
                                 let passphrase = if let Some(account) = source.ssh_preferences.passphrase_account(&source.id) {
                                     let store = secret_store.clone();
                                     match process.runtime.spawn_blocking(move || store.get_provider_key(&account)).await {
@@ -482,7 +324,7 @@ entity.attach_discovery_terminal(&instance_id,terminal,cleanup,lease)
                                         _ => {
                                             if let Some(op) = &mcp { op.fail("The configured SSH credential is unavailable"); }
                                             let _ = workspace.update_in(cx, |this, _, cx| {
-                                                if current() {
+                                                if flow.current() {
                                                     this.report_discovery_open_error(i18n.t("settings_view.discovery.passphrase_unavailable"), cx);
                                                 }
                                             });
@@ -492,50 +334,28 @@ entity.attach_discovery_terminal(&instance_id,terminal,cleanup,lease)
                                 } else {
                                     None
                                 };
-                                let use_preset = can_connect_with_preset(
-                                    &source.ssh_preferences, login.as_deref(),
-                                );
                                 let _ = workspace.update_in(cx, |this, window, cx| {
-                                    if !current() {
+                                    if !flow.current() {
                                         if let Some(op) = &mcp { op.fail("The discovery target is no longer available"); }
                                         return this.report_discovery_open_failure(DiscoveryFailure::StaleTarget, cx);
                                     }
-                                    let mut form = NewConnectionForm::default();
-                                    if let Err(key) = apply_discovered_ssh_preferences(&source.ssh_preferences, &mut form, &this.connection_store, passphrase)
-                                    {
-                                        if let Some(op) = &mcp { op.fail("The discovery SSH configuration is unavailable"); }
-                                        return this.report_discovery_open_error(i18n.t(key), cx);
-                                    }
-                                    form.host = host.clone();
-                                    form.port = port.to_string();
-                                    form.name = title;
-                                    form.username = login.clone().unwrap_or_default();
-                                    form.save_connection = false;
-                                    form.save_password = false;
-                                    let resources: Arc<dyn Send + Sync> = match owner {
-                                        // A host-owned transport keeps its source reservation without retaining the plugin runtime.
-                                        DiscoveryOwner::Host => Arc::new((cleanup._lifetime.clone(), cleanup.tracking.take())),
-                                        DiscoveryOwner::Provider => Arc::new(cleanup),
+
+                                    let request = DiscoverySshRequest {
+                                        endpoint, login, allow_reuse_on_open, asset_session,
+                                        session_identity, title, passphrase, reconnect_from, open_request,
+                                        observer: mcp.as_ref().map(|op| {
+                                            Arc::new(op.clone()) as Arc<dyn oxideterm_discovery::DiscoveryOpenObserver>
+                                        }),
                                     };
-                                    let mut origin = selected_origin
-                                        .clone()
-                                        .with_instance(
-                                            instance_id.clone(),
-                                            validity.clone(),
-                                            resources,
-                                        )
-                                        .with_directory_reuse(allow_reuse_on_open, process.live.clone())
-                                        .with_asset_session(asset_session)
-                                        .with_session_identity(session_identity)
-                                        .with_open_request(open_request, mcp.as_ref().map(|op| Arc::new(op.clone()) as Arc<dyn oxideterm_discovery::DiscoveryOpenObserver>))
-                                        .with_endpoint(host, port, login);
-                                    origin.reconnect_from = reconnect_from;
-                                    if owner == DiscoveryOwner::Host {
-                                        this.plugin_entity.update(cx, |entity, _| {
-entity.mark_discovery_ssh(&instance_id,origin.observe_establishment());
-                                        });
-                                    }
-                                    form.discovery_origin = Some(origin);
+                                    let (form, use_preset) = match this.plugin_entity.update(cx, |plugins, _| {
+                                        flow.ssh_form(plugins, &this.connection_store, &source.ssh_preferences, request)
+                                    }) {
+                                        Ok(result) => result,
+                                        Err(key) => {
+                                            if let Some(op) = &mcp { op.fail("The discovery SSH configuration is unavailable"); }
+                                            return this.report_discovery_open_error(i18n.t(key), cx);
+                                        }
+                                    };
                                     if use_preset {
                                         return this.connect_discovery_with_preset(form, window, cx);
                                     }
@@ -604,140 +424,5 @@ entity.mark_discovery_ssh(&instance_id,origin.observe_establishment());
             .update(cx, |plugins, _| plugins.release_discovery_terminal(&old));
         self.refresh_native_plugin_terminal_hooks(cx);
         Ok(next)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use oxideterm_gpui_connections::{
-        configuration::RuntimeSecretHandoff, conversion::build_ssh_config,
-    };
-
-    #[test]
-    fn discovery_ssh_preset_resolves_shared_login_and_checks_totp() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("connections.json");
-        std::fs::write(&path, serde_json::json!({"ssh_login_credentials":[{
-            "id":"source-login","name":"Source login","revision":"first","auth":{"type":"agent"}
-        }],"totp_credentials":[{
-            "id":"gateway-mfa","name":"Gateway MFA","enabled":true,
-            "parameters":{"algorithm":"Sha1","digits":6,"period":30},
-            "prompt_pattern":"OTP","updated_at":"2026-01-01T00:00:00Z","secret_revision":"fixture"
-        }]}).to_string()).unwrap();
-        let store = ConnectionStore::load_read_only(&path).unwrap();
-        let mut prefs = DiscoverySshPreferences {
-            auth: DiscoverySshAuth::TwoFactor,
-            totp_credential_id: Some("gateway-mfa".into()),
-            skip_connection_form: true,
-            ..Default::default()
-        };
-        let login = Some("alice@ops@asset");
-        assert!(can_connect_with_preset(&prefs, login));
-        assert!(!can_connect_with_preset(
-            &DiscoverySshPreferences::default(),
-            login
-        ));
-        assert!(!can_connect_with_preset(&prefs, None));
-        let mut form = NewConnectionForm::default();
-        form.host = "gateway.example".into();
-        form.username = "alice@ops@asset".into();
-        apply_discovered_ssh_preferences(&prefs, &mut form, &store, None).unwrap();
-        let (config, _) = build_ssh_config(
-            &mut form,
-            &store,
-            &Default::default(),
-            &Default::default(),
-            RuntimeSecretHandoff::Move,
-        )
-        .unwrap();
-        assert!(matches!(
-            config.auth,
-            oxideterm_ssh::AuthMethod::KeyboardInteractive
-        ));
-        assert_eq!(config.totp.unwrap().credential_id, "gateway-mfa");
-        for (auth, certificate) in [
-            (DiscoverySshAuth::KeyFile("fixture/key".into()), false),
-            (
-                DiscoverySshAuth::Certificate {
-                    key_path: "fixture/key".into(),
-                    cert_path: "fixture/cert.pub".into(),
-                },
-                true,
-            ),
-        ] {
-            prefs.auth = auth;
-            apply_discovered_ssh_preferences(
-                &prefs,
-                &mut form,
-                &store,
-                Some(zeroize::Zeroizing::new("fixture-unlock".into())),
-            )
-            .unwrap();
-            let (config, _) = build_ssh_config(
-                &mut form,
-                &store,
-                &Default::default(),
-                &Default::default(),
-                RuntimeSecretHandoff::Move,
-            )
-            .unwrap();
-            match config.auth {
-                oxideterm_ssh::AuthMethod::Key {
-                    key_path,
-                    passphrase,
-                } if !certificate => {
-                    assert_eq!(key_path, "fixture/key");
-                    assert_eq!(passphrase.unwrap().as_str(), "fixture-unlock");
-                }
-                oxideterm_ssh::AuthMethod::Certificate {
-                    key_path,
-                    cert_path,
-                    passphrase,
-                } if certificate => {
-                    assert_eq!(
-                        (key_path.as_str(), cert_path.as_str()),
-                        ("fixture/key", "fixture/cert.pub")
-                    );
-                    assert_eq!(passphrase.unwrap().as_str(), "fixture-unlock");
-                }
-                _ => panic!("discovery lost the selected key source"),
-            }
-            assert_eq!(config.totp.unwrap().credential_id, "gateway-mfa");
-        }
-        prefs.shared_credential_id = Some("source-login".into());
-        prefs.passphrase_revision = Some(uuid::Uuid::new_v4());
-        assert!(prefs.passphrase_account("inventory").is_none());
-        apply_discovered_ssh_preferences(
-            &prefs,
-            &mut form,
-            &store,
-            Some(zeroize::Zeroizing::new("old local passphrase".into())),
-        )
-        .unwrap();
-        assert!(form.passphrase.is_empty());
-        let (config, _) = build_ssh_config(
-            &mut form,
-            &store,
-            &Default::default(),
-            &Default::default(),
-            RuntimeSecretHandoff::Move,
-        )
-        .unwrap();
-        assert!(
-            matches!(config.auth, oxideterm_ssh::AuthMethod::Shared(binding) if binding.credential_id() == "source-login")
-        );
-        assert_eq!(config.totp.unwrap().credential_id, "gateway-mfa");
-        prefs.shared_credential_id = Some("absent".into());
-        assert_eq!(
-            apply_discovered_ssh_preferences(&prefs, &mut form, &store, None),
-            Err("settings_view.ssh_login.unavailable")
-        );
-        prefs.shared_credential_id = None;
-        prefs.totp_credential_id = Some("removed-mfa".into());
-        assert_eq!(
-            apply_discovered_ssh_preferences(&prefs, &mut form, &store, None),
-            Err("settings_view.totp.unavailable")
-        );
     }
 }

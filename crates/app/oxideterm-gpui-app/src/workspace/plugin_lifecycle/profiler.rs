@@ -4,11 +4,7 @@
 use std::collections::HashMap;
 
 use super::WorkspaceApp;
-pub(super) use oxideterm_plugin_host_api::profiler::{
-    native_plugin_profiler_changed_metric_entries, native_plugin_profiler_response,
-    native_plugin_profiler_snapshot_array, native_plugin_profiler_timestamp_map,
-    native_plugin_subscription_allows_node,
-};
+pub(super) use oxideterm_plugin_host_api::profiler::native_plugin_profiler_snapshot_array;
 
 pub(super) fn native_plugin_profiler_node_connection_ids(
     workspace: &WorkspaceApp,

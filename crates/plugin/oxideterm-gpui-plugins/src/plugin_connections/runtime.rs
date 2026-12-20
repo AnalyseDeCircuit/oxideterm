@@ -1,0 +1,317 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+use oxideterm_ssh::NodeId;
+use std::path::PathBuf;
+
+// Storage remains lossless across provider versions; only declared fields reach the process.
+pub(super) fn connection_fields(
+    schema: &plugin_host::NativePluginDeclarativeUiSchema,
+) -> BTreeMap<String, bool> {
+    fn collect(
+        controls: &[plugin_host::NativePluginDeclarativeUiControl],
+        section: &str,
+        fields: &mut BTreeMap<String, bool>,
+    ) {
+        for control in controls {
+            if matches!(
+                control.kind.as_str(),
+                "text" | "password" | "number" | "checkbox" | "select" | "textarea"
+            ) && let Some(id) = &control.id
+            {
+                fields.insert(format!("{section}/{id}"), control.kind == "password");
+            }
+            collect(&control.children, section, fields);
+        }
+    }
+    let mut fields = BTreeMap::new();
+    collect(&schema.controls, "root", &mut fields);
+    for section in &schema.sections {
+        collect(&section.controls, &section.id, &mut fields);
+    }
+    fields
+}
+
+pub(super) fn ssh_terminal_command(value: &serde_json::Value) -> Option<(NodeId, String)> {
+    if value.get("shell")?.as_str()? != "posix" {
+        return None;
+    }
+    let node = NodeId::new(value.get("nodeId")?.as_str()?.to_string());
+    let argv = serde_json::from_value::<Vec<String>>(value.get("argv")?.clone()).ok()?;
+    // This is typed into an interactive shell: control characters can edit or submit
+    // the command line before shell quoting has any effect.
+    if argv.first().is_none_or(String::is_empty)
+        || argv.iter().any(|arg| arg.chars().any(char::is_control))
+    {
+        return None;
+    }
+    Some((
+        node,
+        argv.iter()
+            .map(|arg| oxideterm_environment::shell_quote(arg))
+            .collect::<Vec<_>>()
+            .join(" "),
+    ))
+}
+
+pub enum ConnectionLaunch {
+    Workbench,
+    Local {
+        path: PathBuf,
+        arguments: Vec<String>,
+    },
+    Ssh {
+        node: NodeId,
+        command: String,
+    },
+    Failed,
+}
+
+// Never expose raw provider arguments to the window or retain them in the session.
+pub struct PendingOpen {
+    instance: String,
+    profile: PluginConnectionProfile,
+    credentials: BTreeMap<String, SecretString>,
+}
+
+impl PluginConnections {
+    pub fn insert_session(
+        &mut self,
+        instance: String,
+        profile: PluginConnectionProfile,
+        definition: Option<plugin_host::NativePluginConnectionDef>,
+        tab: TabId,
+    ) {
+        // Each opening owns its provider resource independently of saved profile identity.
+        self.sessions.insert(
+            instance,
+            PluginConnectionSession {
+                plugin_id: profile.plugin_id,
+                profile_id: profile.id,
+                schema: None,
+                started: false,
+                cancel: tokio_util::sync::CancellationToken::new(),
+                status: if definition.is_some() {
+                    "connecting"
+                } else {
+                    "unavailable"
+                },
+                definition,
+                terminal: None,
+                tab,
+            },
+        );
+    }
+
+    pub fn pending(&self) -> Vec<String> {
+        self.sessions
+            .iter()
+            .filter(|(_, s)| !s.started && s.status == "connecting" && !s.cancel.is_cancelled())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    pub fn finish_open(
+        &mut self,
+        instance: &str,
+        terminal: Option<(TabId, SharedTerminalSession)>,
+        workbench: bool,
+    ) -> bool {
+        let Some(session) = self.sessions.get_mut(instance) else {
+            return false;
+        };
+        if session.status != "connecting" || session.cancel.is_cancelled() {
+            return false;
+        }
+        let connected = workbench || terminal.is_some();
+        if let Some((tab, terminal)) = terminal {
+            session.tab = tab;
+            session.terminal = Some(terminal);
+        }
+        session.status = if connected { "connected" } else { "failed" };
+        connected
+    }
+}
+
+impl PluginWorkspaceEntity {
+    pub fn prepare_connection_open(
+        &mut self,
+        instance: String,
+        store: &ConnectionStore,
+    ) -> Option<PendingOpen> {
+        let registry = self.registry_snapshot();
+        let session = self.connections.sessions.get_mut(&instance)?;
+        if session.started || session.status != "connecting" || session.cancel.is_cancelled() {
+            return None;
+        }
+        let Some(plugin) = registry
+            .plugins()
+            .iter()
+            .find(|p| p.manifest.id == session.plugin_id)
+        else {
+            session.status = "unavailable";
+            return None;
+        };
+        if plugin.state != plugin_host::NativePluginState::Active {
+            if !matches!(
+                plugin.state,
+                plugin_host::NativePluginState::ReadyProcess
+                    | plugin_host::NativePluginState::Loading
+            ) {
+                session.status = "unavailable";
+            }
+            return None;
+        }
+        let Some(mut profile) = store
+            .plugin_profiles()
+            .iter()
+            .find(|p| p.id == session.profile_id && p.plugin_id == session.plugin_id)
+            .cloned()
+        else {
+            session.status = "unavailable";
+            return None;
+        };
+        let Some(definition) = plugin
+            .manifest
+            .contributes
+            .as_ref()
+            .and_then(|c| c.connections.as_ref())
+            .and_then(|defs| defs.iter().find(|def| def.id == profile.type_id))
+        else {
+            session.status = "unavailable";
+            return None;
+        };
+        let fields = connection_fields(&definition.form);
+        let Ok(credentials) = store
+            .plugin_connection_credentials_for_fields(&profile.id, |field| {
+                fields.get(field) == Some(&true)
+            })
+        else {
+            session.status = "failed";
+            return None;
+        };
+        // Raw credentials are handed only to an explicitly approved provider.
+        if !credentials.is_empty()
+            && !plugin
+                .config
+                .approved_capabilities
+                .iter()
+                .any(|c| c == "credentials.raw.read")
+        {
+            session.status = "failed";
+            return None;
+        }
+        profile.config.retain(|field, _| {
+            fields.get(field) == Some(&false) && !profile.credential_refs.contains_key(field)
+        });
+        Some(PendingOpen {
+            instance,
+            profile,
+            credentials,
+        })
+    }
+
+    pub fn open_prepared_connection(
+        &mut self,
+        open: PendingOpen,
+        resolver: plugin_runtime::NativeHostApiResolver,
+    ) {
+        let PendingOpen {
+            instance,
+            profile,
+            credentials,
+        } = open;
+        let Some(session) = self.connections.sessions.get_mut(&instance) else {
+            return;
+        };
+        if session.cancel.is_cancelled()
+            || session.started
+            || session.status != "connecting"
+            || session.plugin_id != profile.plugin_id
+            || session.profile_id != profile.id
+        {
+            return;
+        }
+        session.started = true;
+        let cancel = session.cancel.clone();
+        let secrets: BTreeMap<_, _> = credentials
+            .iter()
+            .map(|(key, secret)| (key, secret.expose_secret()))
+            .collect();
+        let arguments = serde_json::json!({
+            "instanceId": instance,
+            "profileId": profile.id,
+            "typeId": profile.type_id,
+            "config": profile.config,
+            "credentials": secrets,
+        });
+        self.start_connection_open(profile.plugin_id, instance, arguments, cancel, resolver);
+    }
+
+    pub fn disconnect_connection(&mut self, instance: &str) -> Option<String> {
+        let session = self.connections.sessions.get_mut(instance)?;
+        let was_open = matches!(session.status, "connecting" | "connected");
+        session.cancel.cancel();
+        session.status = "disconnected";
+        session.schema = None;
+        if let Some(terminal) = session.terminal.take() {
+            terminal.lock().shutdown();
+        }
+        let plugin = session.plugin_id.clone();
+        let started = session.started;
+        self.ui_state_mut().remove_surface(&plugin, "tab", instance);
+        (was_open && started).then_some(plugin)
+    }
+
+    pub fn connection_launch(
+        &mut self,
+        plugin: &str,
+        instance: &str,
+        value: &serde_json::Value,
+    ) -> Option<(TabId, String, ConnectionLaunch)> {
+        let registry = self.registry_snapshot();
+        let session = self.connections.sessions.get_mut(instance)?;
+        if session.plugin_id != plugin
+            || session.status != "connecting"
+            || !session.started
+            || session.cancel.is_cancelled()
+        {
+            return None;
+        }
+        let launch = (|| {
+            let info = registry.plugins().iter().find(|p| {
+                p.manifest.id == plugin && p.state == plugin_host::NativePluginState::Active
+            })?;
+            match value.get("kind")?.as_str()? {
+                "workbench" => {
+                    let schema = serde_json::from_value(value.get("schema")?.clone()).ok()?;
+                    plugin_host::validate_native_plugin_declarative_ui_schema(&schema).ok()?;
+                    session.schema.get_or_insert(schema);
+                    Some(ConnectionLaunch::Workbench)
+                }
+                "terminal" => {
+                    let entry = session.definition.as_ref()?.terminal_entry.as_ref()?;
+                    let path =
+                        plugin_runtime::resolve_process_runtime_entry(&info.install_dir, entry)
+                            .ok()?;
+                    let arguments = serde_json::from_value(value.get("args")?.clone()).ok()?;
+                    Some(ConnectionLaunch::Local { path, arguments })
+                }
+                "sshTerminal"
+                    if info
+                        .config
+                        .approved_capabilities
+                        .iter()
+                        .any(|c| c == "terminal.write") =>
+                {
+                    let (node, command) = ssh_terminal_command(value)?;
+                    Some(ConnectionLaunch::Ssh { node, command })
+                }
+                _ => None,
+            }
+        })()
+        .unwrap_or(ConnectionLaunch::Failed);
+        Some((session.tab, session.profile_id.clone(), launch))
+    }
+}

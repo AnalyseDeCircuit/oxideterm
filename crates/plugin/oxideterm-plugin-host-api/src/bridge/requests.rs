@@ -203,3 +203,12 @@ pub enum NativePluginOxideImportWorkerMessage {
         result: Result<NativePluginOxideImportCoreResult, ()>,
     },
 }
+
+use oxideterm_workspace::delivery;
+
+/// Producer endpoints shared by one native plugin host resolver.
+pub struct PluginRuntimeRequestSenders {
+    pub confirm: delivery::ActiveDeliverySender<NativePluginConfirmRequest>,
+    pub terminal: delivery::ActiveDeliverySender<NativePluginTerminalRequest>,
+    pub sync: delivery::ActiveDeliverySender<NativePluginSyncRequest>,
+}

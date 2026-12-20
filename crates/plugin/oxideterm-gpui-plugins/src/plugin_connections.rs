@@ -2,10 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use super::{plugin_host, plugin_runtime};
+use crate::plugin_entity::PluginWorkspaceEntity;
 use oxideterm_connections::PluginConnectionProfile;
+use oxideterm_connections::{ConnectionStore, SecretString};
 use oxideterm_gpui_terminal::SharedTerminalSession;
 use oxideterm_workspace::TabId;
+use std::collections::BTreeMap;
 use std::{collections::HashMap, sync::Arc};
+mod form;
+mod runtime;
+pub use runtime::{ConnectionLaunch, PendingOpen};
+#[cfg(test)]
+mod tests;
 #[derive(Default)]
 pub struct PluginConnections {
     pub form: Option<PluginConnectionForm>,

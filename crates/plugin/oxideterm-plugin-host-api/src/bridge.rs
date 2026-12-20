@@ -2,9 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Request ownership and dispatch for native plugin host calls.
+pub mod dispatch;
+pub mod notifications;
 pub mod requests;
 pub mod secrets;
 pub mod snapshots;
+pub mod subscriptions;
 pub mod sync;
 pub mod terminal;
 #[cfg(test)]

@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use super::*;
 
 pub(super) use oxideterm_plugin_host_api::readonly::{
-    NativePluginHostApiSnapshot, native_plugin_returnable_host_api_response,
-    native_plugin_ui_registration_from_args, native_plugin_ui_tab_id_arg,
+    NativePluginHostApiSnapshot, native_plugin_ui_registration_from_args,
+    native_plugin_ui_tab_id_arg,
 };
 
 pub(super) fn native_plugin_host_api_snapshot_from_workspace(

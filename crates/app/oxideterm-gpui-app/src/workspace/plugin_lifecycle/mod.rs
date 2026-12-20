@@ -1,11 +1,7 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext, Context, IntoElement, KeyDownEvent,
@@ -14,7 +10,6 @@ use gpui::{
 use oxideterm_connections::{SavedConnectionsConflictStrategy, SavedConnectionsSyncSnapshot};
 use oxideterm_gpui_terminal::{TerminalNotice, TerminalNoticeVariant};
 use oxideterm_gpui_ui::{ConfirmDialogVariant, ConfirmDialogView};
-use oxideterm_sftp::BackgroundTransferState;
 use serde_json::{Value, json};
 
 use super::{
@@ -41,31 +36,24 @@ use oxideterm_plugin_host_api::bridge::requests::{
     NativePluginProductUiEffect, NativePluginSyncAction, NativePluginSyncRequest,
     NativePluginTerminalAction, NativePluginTerminalRequest,
 };
-use oxideterm_plugin_host_api::bridge::{secrets::*, snapshots::*, sync::*, ui_host_calls::*};
+use oxideterm_plugin_host_api::bridge::{
+    snapshots::*,
+    subscriptions::{PluginSubscriptionSample, Subscriptions},
+    sync::*,
+};
 use profiler::*;
 use settings_payload::*;
 use terminal_queries::*;
 pub(super) use ui_helpers::native_plugin_theme_snapshot;
 use ui_helpers::*;
 
-pub(in crate::workspace) use ble::{
-    BleNotificationRouter, ble_session_handles_for_plugins, spawn_ble_notification_dispatcher,
-};
-
+pub(in crate::workspace) use ble::spawn_ble_notification_dispatcher;
+pub(in crate::workspace) use oxideterm_plugin_host_api::bridge::notifications::BleNotificationRouter;
 use oxideterm_plugin_host_api::{
-    ai::*,
-    backend::*,
-    ble::native_plugin_ble_response,
-    forwarding::{native_plugin_forward_response, native_plugin_forward_saved_forwards},
-    host_tools::*,
-    scp::native_plugin_scp_response,
-    sftp::native_plugin_sftp_response,
-    transfers::*,
+    ai::native_plugin_ai_snapshot_value, forwarding::native_plugin_forward_saved_forwards,
+    transfers::native_plugin_transfer_snapshot_array,
 };
 
-// Runtime subscription sampling is independent from Plugin Manager visibility.
-const NATIVE_PLUGIN_TRANSFER_PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
-const NATIVE_PLUGIN_PROFILER_METRICS_INTERVAL: Duration = Duration::from_secs(1);
 const NATIVE_PLUGIN_TOAST_TTL: Duration = Duration::from_secs(4);
 
 impl WorkspaceApp {
@@ -466,13 +454,7 @@ impl WorkspaceApp {
 
     fn clear_native_plugin_node_terminal_buffer(&mut self, node_id: &str, cx: &mut Context<Self>) {
         let node_id = oxideterm_ssh::NodeId::new(node_id);
-        let Some(node) = self.ssh_nodes.get(&node_id) else {
-            return;
-        };
-        let Some(session_id) = node.terminal_ids.first().copied() else {
-            return;
-        };
-        let Some(pane) = native_plugin_pane_for_session(self, session_id, cx) else {
+        let Some(pane) = native_plugin_node_pane(self, &node_id, cx) else {
             return;
         };
         // Tauri clearBuffer is host-side and void-returning: missing nodes are
@@ -503,10 +485,7 @@ impl WorkspaceApp {
         {
             return false;
         }
-        let Some(session_id) = node.terminal_ids.first().copied() else {
-            return false;
-        };
-        let Some(pane) = native_plugin_pane_for_session(self, session_id, cx) else {
+        let Some(pane) = native_plugin_node_pane(self, &node_id, cx) else {
             return false;
         };
         pane.update(cx, |pane, cx| pane.send_ai_input_bytes(text.as_bytes(), cx));
@@ -540,7 +519,7 @@ impl WorkspaceApp {
         let Some(session_id) = terminal_id.parse::<u64>().ok().map(TerminalSessionId) else {
             return false;
         };
-        let Some(pane) = native_plugin_pane_for_session(self, session_id, cx) else {
+        let Some(pane) = self.terminal_pane_for_session(session_id, cx) else {
             return false;
         };
         pane.update(cx, |pane, cx| {
@@ -805,97 +784,28 @@ impl WorkspaceApp {
             .unwrap_or_default()
     }
 
+    fn plugin_sample(&self, kind: PluginSubscriptionSample, cx: &mut Context<Self>) -> Value {
+        match kind {
+            PluginSubscriptionSample::Layout => self.native_plugin_layout_snapshot(cx),
+            PluginSubscriptionSample::Sessions => self.native_plugin_session_tree_snapshot(),
+            PluginSubscriptionSample::SavedForwards => self.native_plugin_saved_forwards_snapshot(),
+            PluginSubscriptionSample::Transfers => self.native_plugin_transfer_snapshot(),
+            PluginSubscriptionSample::Profiler => self.native_plugin_profiler_snapshot(cx),
+            PluginSubscriptionSample::Ide => self.native_plugin_ide_snapshot(cx),
+            PluginSubscriptionSample::Ai => self.native_plugin_ai_snapshot(cx),
+            PluginSubscriptionSample::EventLog => Value::Null,
+        }
+    }
+
     pub(super) fn refresh_native_plugin_event_polling(&mut self, cx: &mut Context<Self>) {
-        let mut samples = Vec::new();
-        if self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_UI_LAYOUT_CHANGED_EVENT,
-            cx,
-        ) {
-            samples.push((
-                plugin_entity::PluginSubscriptionSample::Layout,
-                self.native_plugin_layout_snapshot(cx),
-            ));
-        }
-        if self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_SESSION_TREE_CHANGED_EVENT,
-            cx,
-        ) || self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_SESSION_NODE_STATE_CHANGED_EVENT,
-            cx,
-        ) {
-            samples.push((
-                plugin_entity::PluginSubscriptionSample::Sessions,
-                self.native_plugin_session_tree_snapshot(),
-            ));
-        }
-        if self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_FORWARD_SAVED_FORWARDS_CHANGED_EVENT,
-            cx,
-        ) {
-            samples.push((
-                plugin_entity::PluginSubscriptionSample::SavedForwards,
-                self.native_plugin_saved_forwards_snapshot(),
-            ));
-        }
-        if self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_TRANSFER_PROGRESS_EVENT,
-            cx,
-        ) || self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_TRANSFER_COMPLETE_EVENT,
-            cx,
-        ) || self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_TRANSFER_ERROR_EVENT,
-            cx,
-        ) {
-            samples.push((
-                plugin_entity::PluginSubscriptionSample::Transfers,
-                self.native_plugin_transfer_snapshot(),
-            ));
-        }
-        if self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_PROFILER_METRICS_EVENT,
-            cx,
-        ) {
-            samples.push((
-                plugin_entity::PluginSubscriptionSample::Profiler,
-                self.native_plugin_profiler_snapshot(cx),
-            ));
-        }
-        if self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_IDE_FILE_OPEN_EVENT,
-            cx,
-        ) || self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_IDE_FILE_CLOSE_EVENT,
-            cx,
-        ) || self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_IDE_ACTIVE_FILE_CHANGED_EVENT,
-            cx,
-        ) {
-            samples.push((
-                plugin_entity::PluginSubscriptionSample::Ide,
-                self.native_plugin_ide_snapshot(cx),
-            ));
-        }
-        if self
-            .has_native_plugin_subscription(super::plugin_host::NATIVE_PLUGIN_AI_MESSAGE_EVENT, cx)
-        {
-            samples.push((
-                plugin_entity::PluginSubscriptionSample::Ai,
-                self.native_plugin_ai_snapshot(cx),
-            ));
-        }
-        let event_log_last_id = self
-            .has_native_plugin_subscription(
-                super::plugin_host::NATIVE_PLUGIN_EVENT_LOG_ENTRY_EVENT,
-                cx,
-            )
+        let kinds = PluginSubscriptionSample::requested(self.plugin_entity.read(cx).registry());
+        let event_log_last_id = kinds
+            .contains(&PluginSubscriptionSample::EventLog)
             .then(|| self.native_plugin_last_event_log_id());
-        if event_log_last_id.is_some() {
-            samples.push((
-                plugin_entity::PluginSubscriptionSample::EventLog,
-                Value::Null,
-            ));
-        }
+        let samples = kinds
+            .into_iter()
+            .map(|kind| (kind, self.plugin_sample(kind, cx)))
+            .collect();
         self.plugin_entity.update(cx, move |plugins, cx| {
             plugins.configure_subscription_samples(samples, event_log_last_id, cx);
         });
@@ -907,43 +817,41 @@ impl WorkspaceApp {
     ) {
         let sample_kinds = self.plugin_entity.read(cx).subscription_samples();
         for kind in sample_kinds {
-            match kind {
-                plugin_entity::PluginSubscriptionSample::Layout => {
-                    self.emit_native_plugin_layout_if_changed(cx)
+            let registry = self.plugin_entity.read(cx).registry_snapshot();
+            let mut resolver = None;
+            if kind == PluginSubscriptionSample::EventLog {
+                let next_last_id = self.native_plugin_last_event_log_id();
+                let last_seen = self.plugin_entity.update(cx, |plugins, _| {
+                    plugins.advance_event_log_last_id(next_last_id)
+                });
+                // Release the log borrow before dispatch can re-enter the workspace.
+                let entries = oxideterm_plugin_host_api::bridge::subscriptions::event_log_since(
+                    self.notification_center.event_log.entries.iter(),
+                    last_seen,
+                );
+                let mut subscriptions = Subscriptions::new(&registry, |id, name, event| {
+                    self.dispatch_batch_event(&mut resolver, id, name, event, cx)
+                });
+                for event in entries {
+                    subscriptions.emit_to(
+                        plugin_host::NATIVE_PLUGIN_EVENT_LOG_ENTRY_EVENT,
+                        None,
+                        event,
+                    );
                 }
-                plugin_entity::PluginSubscriptionSample::Sessions => {
-                    self.emit_native_plugin_sessions_if_changed(cx)
-                }
-                plugin_entity::PluginSubscriptionSample::SavedForwards => {
-                    self.emit_native_plugin_saved_forwards_if_changed(cx)
-                }
-                plugin_entity::PluginSubscriptionSample::Transfers => {
-                    self.emit_native_plugin_transfers_if_changed(cx)
-                }
-                plugin_entity::PluginSubscriptionSample::Profiler => {
-                    self.emit_native_plugin_profiler_if_changed(cx)
-                }
-                plugin_entity::PluginSubscriptionSample::Ide => {
-                    self.emit_native_plugin_ide_if_changed(cx)
-                }
-                plugin_entity::PluginSubscriptionSample::Ai => {
-                    self.emit_native_plugin_ai_if_changed(cx)
-                }
-                plugin_entity::PluginSubscriptionSample::EventLog => {
-                    self.emit_native_plugin_event_log_entries(cx)
+            } else {
+                let next = self.plugin_sample(kind, cx);
+                let change = self
+                    .plugin_entity
+                    .update(cx, |plugins, _| plugins.record_sample(kind, next));
+                if let Some(change) = change {
+                    Subscriptions::new(&registry, |id, name, event| {
+                        self.dispatch_batch_event(&mut resolver, id, name, event, cx)
+                    })
+                    .changes(change);
                 }
             }
         }
-    }
-
-    fn has_native_plugin_subscription(&self, event_name: &str, cx: &App) -> bool {
-        !self
-            .plugin_entity
-            .read(cx)
-            .registry()
-            .contributions()
-            .runtime_event_subscriptions_for(event_name)
-            .is_empty()
     }
 
     fn native_plugin_session_tree_snapshot_values(&self) -> Vec<Value> {
@@ -970,369 +878,6 @@ impl WorkspaceApp {
             &titles,
             &terminal_ids,
         )
-    }
-
-    fn emit_native_plugin_layout_if_changed(&mut self, cx: &mut Context<Self>) {
-        let layout = self.native_plugin_layout_snapshot(cx);
-        let (previous, layout) = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.update_subscription_snapshot(
-                plugin_entity::PluginSubscriptionSample::Layout,
-                layout,
-            )
-        });
-        if previous.is_none() {
-            return;
-        }
-        let has_subscribers = self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_UI_LAYOUT_CHANGED_EVENT,
-            cx,
-        );
-        if has_subscribers {
-            // Tauri onLayoutChange compares the serialized layout snapshot
-            // before invoking callbacks. Native keeps that same edge-triggered
-            // behavior and emits only when the observed shape changes.
-            self.emit_native_plugin_event_to_subscribers(
-                super::plugin_host::NATIVE_PLUGIN_UI_LAYOUT_CHANGED_EVENT,
-                layout,
-                cx,
-            );
-        }
-    }
-
-    fn emit_native_plugin_sessions_if_changed(&mut self, cx: &mut Context<Self>) {
-        let tree = self.native_plugin_session_tree_snapshot();
-        let (previous_tree, tree) = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.update_subscription_snapshot(
-                plugin_entity::PluginSubscriptionSample::Sessions,
-                tree,
-            )
-        });
-        let Some(previous_tree) = previous_tree else {
-            return;
-        };
-
-        let previous_states = native_plugin_session_state_map(&previous_tree);
-        let next_states = native_plugin_session_state_map(&tree);
-
-        let has_tree_subscribers = self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_SESSION_TREE_CHANGED_EVENT,
-            cx,
-        );
-        if has_tree_subscribers {
-            // Tauri's onTreeChange callback receives the full frozen tree after
-            // each Zustand nodes update. Native emits the same tree payload
-            // over PluginEvent frames when the serialized projection changes.
-            self.emit_native_plugin_event_to_subscribers(
-                super::plugin_host::NATIVE_PLUGIN_SESSION_TREE_CHANGED_EVENT,
-                tree,
-                cx,
-            );
-        }
-
-        let has_node_state_subscribers = self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_SESSION_NODE_STATE_CHANGED_EVENT,
-            cx,
-        );
-        if has_node_state_subscribers {
-            let mut node_ids = previous_states
-                .keys()
-                .chain(next_states.keys())
-                .cloned()
-                .collect::<Vec<_>>();
-            node_ids.sort();
-            node_ids.dedup();
-            for node_id in node_ids {
-                let previous = previous_states.get(&node_id).map(String::as_str);
-                let next = next_states
-                    .get(&node_id)
-                    .map(String::as_str)
-                    .unwrap_or("idle");
-                if previous != Some(next) {
-                    self.emit_native_plugin_event_to_subscribers(
-                        super::plugin_host::NATIVE_PLUGIN_SESSION_NODE_STATE_CHANGED_EVENT,
-                        json!({
-                            "nodeId": node_id,
-                            "state": next,
-                        }),
-                        cx,
-                    );
-                }
-            }
-        }
-    }
-
-    fn emit_native_plugin_saved_forwards_if_changed(&mut self, cx: &mut Context<Self>) {
-        let saved_forwards = self.native_plugin_saved_forwards_snapshot();
-        let (previous, saved_forwards) = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.update_subscription_snapshot(
-                plugin_entity::PluginSubscriptionSample::SavedForwards,
-                saved_forwards,
-            )
-        });
-        if previous.is_none() {
-            return;
-        }
-
-        let has_subscribers = self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_FORWARD_SAVED_FORWARDS_CHANGED_EVENT,
-            cx,
-        );
-        if has_subscribers {
-            // Tauri's onSavedForwardsChange listener receives the current
-            // frozen saved-forward list after the backend update event. Native
-            // emits the same list whenever the host-owned snapshot changes.
-            self.emit_native_plugin_event_to_subscribers(
-                super::plugin_host::NATIVE_PLUGIN_FORWARD_SAVED_FORWARDS_CHANGED_EVENT,
-                saved_forwards,
-                cx,
-            );
-        }
-    }
-
-    fn emit_native_plugin_transfers_if_changed(&mut self, cx: &mut Context<Self>) {
-        let transfers = self.native_plugin_transfer_snapshot();
-        let (previous_transfers, transfers) = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.update_subscription_snapshot(
-                plugin_entity::PluginSubscriptionSample::Transfers,
-                transfers,
-            )
-        });
-        let previous_states = previous_transfers
-            .as_ref()
-            .map(native_plugin_transfer_state_map)
-            .unwrap_or_default();
-        let next_states = native_plugin_transfer_state_map(&transfers);
-        let changed = previous_transfers.is_some();
-
-        let has_progress_subscribers = self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_TRANSFER_PROGRESS_EVENT,
-            cx,
-        );
-        if has_progress_subscribers
-            && self.plugin_entity.update(cx, |plugins, _cx| {
-                plugins.transfer_progress_due(NATIVE_PLUGIN_TRANSFER_PROGRESS_INTERVAL)
-            })
-        {
-            // Tauri's transfer progress bridge is throttled to 500ms. Native keeps
-            // the same throttle while polling the backend-owned SFTP transfer map.
-            for transfer in
-                native_plugin_transfer_values_by_state(&transfers, BackgroundTransferState::Active)
-            {
-                self.emit_native_plugin_event_to_subscribers(
-                    super::plugin_host::NATIVE_PLUGIN_TRANSFER_PROGRESS_EVENT,
-                    transfer,
-                    cx,
-                );
-            }
-        }
-
-        if !changed {
-            return;
-        }
-
-        let has_complete_subscribers = self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_TRANSFER_COMPLETE_EVENT,
-            cx,
-        );
-        if has_complete_subscribers {
-            for transfer in native_plugin_transfer_transition_values(
-                &transfers,
-                &previous_states,
-                &next_states,
-                BackgroundTransferState::Completed,
-            ) {
-                self.emit_native_plugin_event_to_subscribers(
-                    super::plugin_host::NATIVE_PLUGIN_TRANSFER_COMPLETE_EVENT,
-                    transfer,
-                    cx,
-                );
-            }
-        }
-
-        let has_error_subscribers = self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_TRANSFER_ERROR_EVENT,
-            cx,
-        );
-        if has_error_subscribers {
-            for transfer in native_plugin_transfer_transition_values(
-                &transfers,
-                &previous_states,
-                &next_states,
-                BackgroundTransferState::Error,
-            ) {
-                self.emit_native_plugin_event_to_subscribers(
-                    super::plugin_host::NATIVE_PLUGIN_TRANSFER_ERROR_EVENT,
-                    transfer,
-                    cx,
-                );
-            }
-        }
-    }
-
-    fn emit_native_plugin_profiler_if_changed(&mut self, cx: &mut Context<Self>) {
-        let metrics = self.native_plugin_profiler_snapshot(cx);
-        let (previous_metrics, metrics) = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.update_subscription_snapshot(
-                plugin_entity::PluginSubscriptionSample::Profiler,
-                metrics,
-            )
-        });
-        let Some(previous_metrics) = previous_metrics else {
-            return;
-        };
-        let previous_timestamps = native_plugin_profiler_timestamp_map(&previous_metrics);
-        let next_timestamps = native_plugin_profiler_timestamp_map(&metrics);
-
-        let subscriptions = self
-            .plugin_entity
-            .read(cx)
-            .registry()
-            .contributions()
-            .runtime_event_subscriptions_for(
-                super::plugin_host::NATIVE_PLUGIN_PROFILER_METRICS_EVENT,
-            );
-        let metrics_due = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.runtime_profiler_metrics_due(NATIVE_PLUGIN_PROFILER_METRICS_INTERVAL)
-        });
-        if subscriptions.is_empty() || !metrics_due {
-            return;
-        }
-
-        let mut resolver = None;
-        for entry in native_plugin_profiler_changed_metric_entries(
-            &metrics,
-            &previous_timestamps,
-            &next_timestamps,
-        ) {
-            let node_id = entry
-                .get("nodeId")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string();
-            let Some(metric_payload) = entry.get("metrics").cloned() else {
-                continue;
-            };
-            for subscription in subscriptions.iter().filter(|subscription| {
-                native_plugin_subscription_allows_node(subscription.filter.as_ref(), &node_id)
-            }) {
-                let mut payload = metric_payload.clone();
-                if let Value::Object(fields) = &mut payload {
-                    fields.insert(
-                        "registrationId".to_string(),
-                        Value::String(subscription.registration_id.clone()),
-                    );
-                }
-                // Tauri's profiler store emits one throttled metric snapshot per
-                // subscribed node. Native keeps node filtering at the host bridge
-                // so process runtimes do not need to sample unrelated nodes.
-                self.dispatch_batch_event(
-                    &mut resolver,
-                    subscription.plugin_id.clone(),
-                    super::plugin_host::NATIVE_PLUGIN_PROFILER_METRICS_EVENT,
-                    payload,
-                    cx,
-                );
-            }
-        }
-    }
-
-    fn emit_native_plugin_ide_if_changed(&mut self, cx: &mut Context<Self>) {
-        let next = self.native_plugin_ide_snapshot(cx);
-        let (previous, next) = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.update_subscription_snapshot(plugin_entity::PluginSubscriptionSample::Ide, next)
-        });
-        let Some(previous) = previous else {
-            return;
-        };
-        let previous_files = native_plugin_ide_file_map(&previous);
-        let next_files = native_plugin_ide_file_map(&next);
-        let previous_active = native_plugin_ide_active_file_path(&previous);
-        let next_active = native_plugin_ide_active_file_path(&next);
-
-        for (path, file) in &next_files {
-            if !previous_files.contains_key(path) {
-                self.emit_native_plugin_event_to_subscribers(
-                    super::plugin_host::NATIVE_PLUGIN_IDE_FILE_OPEN_EVENT,
-                    file.clone(),
-                    cx,
-                );
-            }
-        }
-        for path in previous_files.keys() {
-            if !next_files.contains_key(path) {
-                self.emit_native_plugin_event_to_subscribers(
-                    super::plugin_host::NATIVE_PLUGIN_IDE_FILE_CLOSE_EVENT,
-                    json!(path),
-                    cx,
-                );
-            }
-        }
-        if previous_active != next_active {
-            // Tauri's active-file subscription receives the active file snapshot
-            // or null after activeTabId changes. Native compares the same path
-            // projection from the host-owned IDE surface.
-            self.emit_native_plugin_event_to_subscribers(
-                super::plugin_host::NATIVE_PLUGIN_IDE_ACTIVE_FILE_CHANGED_EVENT,
-                next.get("activeFile").cloned().unwrap_or(Value::Null),
-                cx,
-            );
-        }
-    }
-
-    fn emit_native_plugin_ai_if_changed(&mut self, cx: &mut Context<Self>) {
-        let next = self.native_plugin_ai_snapshot(cx);
-        let (previous, next) = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.update_subscription_snapshot(plugin_entity::PluginSubscriptionSample::Ai, next)
-        });
-        let Some(previous) = previous else {
-            return;
-        };
-        let previous_counts = native_plugin_ai_message_count_map(&previous);
-
-        for event in native_plugin_ai_new_message_events(&next, &previous_counts) {
-            // AI message events intentionally omit message content; plugins can
-            // explicitly request sanitized history through ctx.ai.getMessages.
-            self.emit_native_plugin_event_to_subscribers(
-                super::plugin_host::NATIVE_PLUGIN_AI_MESSAGE_EVENT,
-                event,
-                cx,
-            );
-        }
-    }
-
-    fn emit_native_plugin_event_log_entries(&mut self, cx: &mut Context<Self>) {
-        let next_last_id = self.native_plugin_last_event_log_id();
-        let last_seen = self.plugin_entity.update(cx, |plugins, _cx| {
-            plugins.advance_event_log_last_id(next_last_id)
-        });
-        let new_entries = self
-            .notification_center
-            .event_log
-            .entries
-            .iter()
-            .filter(|entry| entry.id > last_seen)
-            .cloned()
-            .collect::<Vec<_>>();
-        if new_entries.is_empty() {
-            return;
-        }
-
-        let has_subscribers = self.has_native_plugin_subscription(
-            super::plugin_host::NATIVE_PLUGIN_EVENT_LOG_ENTRY_EVENT,
-            cx,
-        );
-        if has_subscribers {
-            for entry in new_entries {
-                // Tauri's onEntry subscription only invokes callbacks for
-                // entries appended after subscription setup. Native tracks the
-                // monotonic id and emits one PluginEvent per new log row.
-                self.emit_native_plugin_event_to_subscribers(
-                    super::plugin_host::NATIVE_PLUGIN_EVENT_LOG_ENTRY_EVENT,
-                    native_plugin_event_log_entry_snapshot(&entry),
-                    cx,
-                );
-            }
-        }
     }
 }
 

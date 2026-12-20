@@ -4,6 +4,7 @@ use oxideterm_plugin_protocol::discovery::*;
 use oxideterm_plugin_registry::NativePluginDiscoveryProviderDef;
 use tokio_util::sync::CancellationToken;
 
+pub mod open;
 #[cfg(test)]
 mod tests;
 #[derive(Default)]

@@ -1,84 +1,23 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{
-    sync::{Arc, mpsc},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
 use crate::{
-    delivery, plugin_host::NativePluginRuntimeTerminalHookContribution, plugin_runtime,
+    plugin_host::NativePluginRuntimeTerminalHookContribution, plugin_runtime,
     plugin_runtime::PluginResponseResult,
 };
 use oxideterm_gpui_terminal::TerminalInputInterceptorResult;
-use oxideterm_plugin_host_api::bridge::{
-    requests::NativePluginTerminalRequest,
-    terminal::{
-        native_plugin_terminal_action_from_call, native_plugin_terminal_hook_bytes_value,
-        native_plugin_terminal_hook_text_value,
-    },
+use oxideterm_plugin_host_api::bridge::terminal::{
+    native_plugin_terminal_hook_bytes_value, native_plugin_terminal_hook_text_value,
 };
 
 // Terminal hooks fail open when a plugin exceeds the foreground latency budget.
 const NATIVE_PLUGIN_TERMINAL_HOOK_TIMEOUT: Duration = Duration::from_millis(5);
-
-// Upper bound on a terminal host call. Every `NativePluginTerminalAction`
-// answers within one UI turn, so the only way the response wait blocks past
-// this is a request whose owning window is gone and never drains the queue.
-// An unbounded `recv` would pin this host-call worker forever (the BLE bridge
-// applies the same `recv_timeout` lesson); the value is far above any real UI
-// latency so it only trips on that leak.
-const NATIVE_PLUGIN_TERMINAL_CALL_TIMEOUT: Duration = Duration::from_secs(10);
-
 // Terminal hook execution has a strict timeout and fail-open behavior; keeping
 // it isolated makes that contract easier to audit than burying it in lifecycle.
-pub fn native_plugin_terminal_response(
-    plugin_id: &str,
-    call: plugin_runtime::PluginHostCall,
-    terminal_tx: &delivery::ActiveDeliverySender<NativePluginTerminalRequest>,
-) -> plugin_runtime::PluginResponse {
-    let request_id = call.request_id.clone();
-    let action = match native_plugin_terminal_action_from_call(&call) {
-        Ok(action) => action,
-        Err(error) => {
-            return plugin_runtime::PluginResponse::error(
-                request_id,
-                plugin_runtime::PluginError::protocol("invalid_terminal_args", error),
-            );
-        }
-    };
-    let (response_tx, response_rx) = mpsc::channel();
-    if terminal_tx
-        .send(NativePluginTerminalRequest {
-            plugin_id: plugin_id.to_string(),
-            request_id: request_id.clone(),
-            action,
-            response_tx,
-        })
-        .is_err()
-    {
-        return plugin_runtime::PluginResponse::error(
-            request_id,
-            plugin_runtime::PluginError::runtime(
-                "terminal_host_unavailable",
-                "Native plugin terminal host is unavailable",
-            ),
-        );
-    }
-    response_rx
-        .recv_timeout(NATIVE_PLUGIN_TERMINAL_CALL_TIMEOUT)
-        .unwrap_or_else(|_| {
-            plugin_runtime::PluginResponse::error(
-                request_id,
-                plugin_runtime::PluginError::runtime(
-                    "terminal_response_unavailable",
-                    "Native plugin terminal host closed before answering",
-                ),
-            )
-        })
-}
 pub fn native_plugin_apply_input_interceptors(
     bytes: &[u8],
     session_id: Option<&str>,

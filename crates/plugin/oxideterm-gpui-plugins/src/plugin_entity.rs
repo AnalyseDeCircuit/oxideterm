@@ -15,6 +15,7 @@ mod activation;
 mod delivery_loop;
 pub mod discovery;
 mod install;
+mod subscriptions;
 #[cfg(test)]
 mod tests;
 pub mod toolbar;
@@ -87,25 +88,8 @@ pub enum PluginWorkspaceEvent {
     RuntimeIntentsReady,
     OxideImportIntentsReady,
 }
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum PluginSubscriptionSample {
-    Layout,
-    Sessions,
-    SavedForwards,
-    Transfers,
-    Profiler,
-    Ide,
-    Ai,
-    EventLog,
-}
-
-/// Producer endpoints shared by one native plugin host resolver.
-pub struct PluginRuntimeRequestSenders {
-    pub confirm: delivery::ActiveDeliverySender<NativePluginConfirmRequest>,
-    pub terminal: delivery::ActiveDeliverySender<NativePluginTerminalRequest>,
-    pub sync: delivery::ActiveDeliverySender<NativePluginSyncRequest>,
-}
+use oxideterm_plugin_host_api::bridge::requests::PluginRuntimeRequestSenders;
+pub use oxideterm_plugin_host_api::bridge::subscriptions::PluginSubscriptionSample;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PluginRuntimeAdapterRefresh {
