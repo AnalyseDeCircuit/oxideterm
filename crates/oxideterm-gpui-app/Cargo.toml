@@ -9,7 +9,7 @@ version.workspace = true
 
 [features]
 default = ["plugin-wasm-runtime"]
-plugin-wasm-runtime = ["oxideterm-plugin-host-api/wasm-runtime"]
+plugin-wasm-runtime = ["oxideterm-gpui-plugins/plugin-wasm-runtime","oxideterm-plugin-host-api/wasm-runtime"]
 
 [[bin]]
 name = "oxideterm-native"
@@ -60,6 +60,8 @@ oxideterm-gpui-settings-view = { path = "../oxideterm-gpui-settings-view" }
 oxideterm-gpui-terminal = { path = "../oxideterm-gpui-terminal" }
 oxideterm-gpui-terminal-tools = { path = "../oxideterm-gpui-terminal-tools" }
 oxideterm-terminal-tools = { path = "../oxideterm-terminal-tools" }
+oxideterm-gpui-palette = { path = "../oxideterm-gpui-palette" }
+oxideterm-gpui-plugins = { path = "../oxideterm-gpui-plugins" }
 oxideterm-gpui-shell = { path = "../oxideterm-gpui-shell" }
 oxideterm-gpui-ui = { path = "../oxideterm-gpui-ui" }
 oxideterm-editor-syntax = { path = "../oxideterm-editor-syntax" }

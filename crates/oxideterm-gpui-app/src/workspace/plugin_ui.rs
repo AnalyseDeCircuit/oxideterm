@@ -1,334 +1,21 @@
 use super::*;
 use gpui::point;
+use oxideterm_gpui_plugins::plugin_ui::{
+    ControlStyle, NativePluginUiState, PluginTextArea, PluginTextWorkbench, SchemaLayout,
+    TextAreaChanged, native_plugin_button_icon_size, native_plugin_button_options,
+    native_plugin_control_label, native_plugin_control_text, native_plugin_password_event_value,
+    native_plugin_ui_control_context,
+};
+pub(super) use oxideterm_gpui_plugins::plugin_ui::{
+    NativePluginSidebarPanelSelection, NativePluginUiControlContext, localize_native_plugin_schema,
+    native_plugin_locale_tag,
+};
 use oxideterm_gpui_ui::scroll::ScrollableElement;
 use oxideterm_gpui_ui::{
     modal::overlay_content_boundary,
     select::{select_option, select_option_action, select_panel_overlay_popup_with_max_height},
 };
 use zeroize::Zeroizing;
-mod text_area;
-mod text_workbench;
-use text_area::{PluginTextArea, TextAreaChanged};
-use text_workbench::PluginTextWorkbench;
-
-const NATIVE_PLUGIN_UI_LIST_OVERSCAN: usize = 8;
-const NATIVE_PLUGIN_UI_MAX_VISIBLE_ROWS: usize = 8;
-const NATIVE_PLUGIN_UI_TABLE_COLUMN_WIDTH: f32 = 120.0;
-const NATIVE_PLUGIN_UI_TABLE_COLUMN_MIN_WIDTH: f32 = 64.0;
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct NativePluginUiControlContext {
-    pub plugin_id: String,
-    pub surface_kind: String,
-    pub surface_id: String,
-    pub section_id: String,
-    pub control_id: String,
-    pub control_kind: String,
-}
-
-enum NativePluginUiControlDraft {
-    Text(Zeroizing<String>),
-    Value(serde_json::Value),
-}
-
-struct NativePluginUiControlState {
-    context: NativePluginUiControlContext,
-    draft: NativePluginUiControlDraft,
-    source_signature: u64,
-    render_generation: u64,
-    select_options: Vec<plugin_host::NativePluginDeclarativeUiOption>,
-}
-
-struct NativePluginDataState {
-    list: ListState,
-    rows: Arc<Vec<serde_json::Value>>,
-    focus: FocusHandle,
-}
-
-impl NativePluginDataState {
-    fn update_rows(&mut self, rows: Arc<Vec<serde_json::Value>>, row_key: Option<&str>) {
-        if self.rows == rows {
-            return;
-        }
-        let mut anchor = self.list.logical_scroll_top();
-        if let Some(key) = row_key
-            && let Some(identity) = self.rows.get(anchor.item_ix).and_then(|row| row.get(key))
-            && let Some(index) = rows.iter().position(|row| row.get(key) == Some(identity))
-        {
-            anchor.item_ix = index;
-        }
-        anchor.item_ix = anchor.item_ix.min(rows.len().saturating_sub(1));
-        self.list.splice(0..self.rows.len(), rows.len());
-        self.list.scroll_to(anchor);
-        self.rows = rows;
-    }
-}
-
-#[derive(Default)]
-pub(super) struct NativePluginUiState {
-    controls: HashMap<u64, NativePluginUiControlState>,
-    workbenches: HashMap<u64, Entity<PluginTextWorkbench>>,
-    text_areas: HashMap<u64, (Entity<PluginTextArea>, Subscription)>,
-    data_views: HashMap<u64, NativePluginDataState>,
-    pub focused_input: Option<u64>,
-    pub(in crate::workspace) open_select: Option<u64>,
-    select_window: Option<gpui::WindowId>,
-    select_anchors: HashMap<(gpui::WindowId, u64), OverlayAnchor>,
-    render_generation: u64,
-}
-
-impl NativePluginUiState {
-    pub(in crate::workspace) fn focused_text_area_context(
-        &self,
-        window: &Window,
-        cx: &App,
-    ) -> Option<&NativePluginUiControlContext> {
-        self.text_areas
-            .iter()
-            .find(|(_, (area, _))| area.read(cx).is_focused(window, cx))
-            .and_then(|(key, _)| self.context(*key))
-    }
-    pub(in crate::workspace) fn set_context_value(
-        &mut self,
-        context: &NativePluginUiControlContext,
-        value: serde_json::Value,
-    ) {
-        let key = native_plugin_ui_control_key(context);
-        if let Some(state) = self.controls.get_mut(&key) {
-            state.draft = if matches!(
-                context.control_kind.as_str(),
-                "text" | "password" | "textarea"
-            ) {
-                NativePluginUiControlDraft::Text(Zeroizing::new(
-                    value.as_str().unwrap_or_default().to_string(),
-                ))
-            } else {
-                NativePluginUiControlDraft::Value(value)
-            };
-        }
-    }
-
-    pub(in crate::workspace) fn connection_values(
-        &self,
-        plugin: &str,
-        surface: &str,
-    ) -> (
-        std::collections::BTreeMap<String, serde_json::Value>,
-        std::collections::BTreeMap<String, Zeroizing<String>>,
-    ) {
-        let mut values = std::collections::BTreeMap::new();
-        let mut secrets = std::collections::BTreeMap::new();
-        for (key, state) in &self.controls {
-            let context = &state.context;
-            if context.plugin_id != plugin
-                || context.surface_id != surface
-                || context.surface_kind != "connectionForm"
-            {
-                continue;
-            }
-            let field = format!("{}/{}", context.section_id, context.control_id);
-            if context.control_kind == "password" {
-                if let Some(text) = self.text(*key) {
-                    secrets.insert(field, Zeroizing::new(text.to_string()));
-                }
-            } else if matches!(
-                context.control_kind.as_str(),
-                "text" | "textarea" | "number" | "checkbox" | "select"
-            ) {
-                if let Some(mut value) = self.value(*key) {
-                    if value.is_null() {
-                        match context.control_kind.as_str() {
-                            "checkbox" => value = serde_json::Value::Bool(false),
-                            "textarea" => value = serde_json::Value::String(String::new()),
-                            _ => {}
-                        }
-                    }
-                    values.insert(field, value);
-                }
-            }
-        }
-        (values, secrets)
-    }
-
-    pub(in crate::workspace) fn begin_surface_render(&mut self) -> u64 {
-        self.render_generation = self.render_generation.wrapping_add(1);
-        self.render_generation
-    }
-
-    pub(in crate::workspace) fn sync_control(
-        &mut self,
-        context: NativePluginUiControlContext,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-        render_generation: u64,
-    ) -> u64 {
-        let key = native_plugin_ui_control_key(&context);
-        let source_signature = native_plugin_ui_source_signature(control.value.as_ref());
-        match self.controls.get_mut(&key) {
-            Some(state) => {
-                state.context = context;
-                state.render_generation = render_generation;
-                state.select_options = control.options.clone().unwrap_or_default();
-                if state.source_signature != source_signature {
-                    state.draft = native_plugin_ui_control_source_draft(control);
-                    state.source_signature = source_signature;
-                }
-            }
-            None => {
-                self.controls.insert(
-                    key,
-                    NativePluginUiControlState {
-                        context,
-                        draft: native_plugin_ui_control_source_draft(control),
-                        source_signature,
-                        render_generation,
-                        select_options: control.options.clone().unwrap_or_default(),
-                    },
-                );
-            }
-        }
-        key
-    }
-
-    pub(in crate::workspace) fn finish_surface_render(
-        &mut self,
-        plugin_id: &str,
-        surface_kind: &str,
-        surface_id: &str,
-        render_generation: u64,
-    ) {
-        self.controls.retain(|_, state| {
-            state.context.plugin_id != plugin_id
-                || state.context.surface_kind != surface_kind
-                || state.context.surface_id != surface_id
-                || state.render_generation == render_generation
-        });
-        self.clear_stale_focus();
-    }
-
-    pub(in crate::workspace) fn remove_surface(
-        &mut self,
-        plugin_id: &str,
-        surface_kind: &str,
-        surface_id: &str,
-    ) {
-        // Destroying a surface drops its zeroizing drafts immediately instead
-        // of retaining hidden password text until workspace shutdown.
-        self.controls.retain(|_, state| {
-            state.context.plugin_id != plugin_id
-                || state.context.surface_kind != surface_kind
-                || state.context.surface_id != surface_id
-        });
-        self.clear_stale_focus();
-    }
-
-    pub(in crate::workspace) fn remove_plugin(&mut self, plugin_id: &str) {
-        // Runtime deactivation invalidates every declarative surface for the plugin.
-        self.controls
-            .retain(|_, state| state.context.plugin_id != plugin_id);
-        self.clear_stale_focus();
-    }
-
-    fn clear_stale_focus(&mut self) {
-        self.text_areas.retain(|key, _| {
-            self.controls
-                .get(key)
-                .is_some_and(|state| state.context.control_kind == "textarea")
-        });
-        self.data_views.retain(|key, _| {
-            self.controls.get(key).is_some_and(|state| {
-                matches!(state.context.control_kind.as_str(), "table" | "list")
-            })
-        });
-        self.workbenches
-            .retain(|key, _| self.controls.contains_key(key));
-        self.select_anchors
-            .retain(|(_, key), _| self.controls.contains_key(key));
-        if self
-            .focused_input
-            .is_some_and(|key| !self.controls.contains_key(&key))
-        {
-            self.focused_input = None;
-        }
-        if self
-            .open_select
-            .is_some_and(|key| !self.controls.contains_key(&key))
-        {
-            self.open_select = None;
-        }
-    }
-
-    pub(super) fn context(&self, key: u64) -> Option<&NativePluginUiControlContext> {
-        self.controls.get(&key).map(|state| &state.context)
-    }
-
-    pub(super) fn text(&self, key: u64) -> Option<&str> {
-        match &self.controls.get(&key)?.draft {
-            NativePluginUiControlDraft::Text(value) => Some(value.as_str()),
-            NativePluginUiControlDraft::Value(_) => None,
-        }
-    }
-
-    pub(in crate::workspace) fn value(&self, key: u64) -> Option<serde_json::Value> {
-        match &self.controls.get(&key)?.draft {
-            NativePluginUiControlDraft::Text(value) => {
-                Some(serde_json::Value::String(value.to_string()))
-            }
-            NativePluginUiControlDraft::Value(value) => Some(value.clone()),
-        }
-    }
-
-    pub(super) fn text_mut(&mut self, key: u64) -> Option<&mut String> {
-        match &mut self.controls.get_mut(&key)?.draft {
-            NativePluginUiControlDraft::Text(value) => Some(value),
-            NativePluginUiControlDraft::Value(_) => None,
-        }
-    }
-
-    pub(in crate::workspace) fn set_value(&mut self, key: u64, value: serde_json::Value) -> bool {
-        let Some(state) = self.controls.get_mut(&key) else {
-            return false;
-        };
-        state.draft = NativePluginUiControlDraft::Value(value);
-        true
-    }
-}
-
-fn native_plugin_ui_control_key(context: &NativePluginUiControlContext) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    context.plugin_id.hash(&mut hasher);
-    context.surface_kind.hash(&mut hasher);
-    context.surface_id.hash(&mut hasher);
-    context.section_id.hash(&mut hasher);
-    context.control_id.hash(&mut hasher);
-    hasher.finish()
-}
-
-fn native_plugin_ui_source_signature(value: Option<&serde_json::Value>) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    serde_json::to_string(value.unwrap_or(&serde_json::Value::Null))
-        .unwrap_or_default()
-        .hash(&mut hasher);
-    hasher.finish()
-}
-
-fn native_plugin_ui_control_source_draft(
-    control: &plugin_host::NativePluginDeclarativeUiControl,
-) -> NativePluginUiControlDraft {
-    if matches!(control.kind.as_str(), "text" | "password" | "number") {
-        NativePluginUiControlDraft::Text(Zeroizing::new(native_plugin_control_value_label(control)))
-    } else {
-        NativePluginUiControlDraft::Value(control.value.clone().unwrap_or(serde_json::Value::Null))
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct NativePluginSidebarPanelSelection {
-    // Native keeps the selected plugin panel as data instead of encoding it in
-    // a string key, but it represents Tauri's `plugin:<pluginId>:<panelId>`.
-    pub plugin_id: String,
-    pub panel_id: String,
-}
-
 impl WorkspaceApp {
     fn native_plugin_text_workbench(
         &mut self,
@@ -340,51 +27,22 @@ impl WorkspaceApp {
         generation: u64,
         cx: &mut Context<Self>,
     ) -> Option<Entity<PluginTextWorkbench>> {
-        let plugin = self
-            .plugin_entity
-            .read(cx)
-            .registry()
-            .plugins()
-            .iter()
-            .find(|plugin| plugin.manifest.id == plugin_id)?
-            .clone();
-        if !matches!(
-            plugin.runtime_plan,
-            plugin_host::NativePluginRuntimePlan::Wasm { .. }
-        ) {
-            return None;
-        }
-        let context = native_plugin_ui_control_context(
-            plugin_id,
-            surface_kind,
-            surface_id,
-            section_id,
-            control,
-        );
-        let key =
-            self.update_plugin_ui_state(cx, |ui| ui.sync_control(context, control, generation));
-        if let Some(view) = self.plugin_ui_state(cx).workbenches.get(&key).cloned() {
-            view.update(cx, |view, cx| {
-                view.update_definition(plugin, control.clone(), self.tokens, self.i18n.clone(), cx)
-            });
-            return Some(view);
-        }
-        let runtime = self.forwarding_runtime.clone();
-        let tokens = self.tokens;
-        let view = cx.new(|cx| {
-            PluginTextWorkbench::new(
-                plugin,
-                control.clone(),
-                runtime,
-                tokens,
-                self.i18n.clone(),
+        self.plugin_entity.update(cx, |entity, cx| {
+            entity.workbench(
+                native_plugin_ui_control_context(
+                    plugin_id,
+                    surface_kind,
+                    surface_id,
+                    section_id,
+                    control,
+                ),
+                control,
+                generation,
+                self.tokens,
+                &self.i18n,
                 cx,
             )
-        });
-        self.update_plugin_ui_state(cx, |ui| {
-            ui.workbenches.insert(key, view.clone());
-        });
-        Some(view)
+        })
     }
 
     pub(super) fn open_native_plugin_text_workbench(
@@ -705,48 +363,24 @@ impl WorkspaceApp {
     ) -> AnyElement {
         let render_generation =
             self.update_plugin_ui_state(cx, NativePluginUiState::begin_surface_render);
-        let mut body = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.spacing.three));
-        if let Some(title) = &schema.title
-            && surface_kind != "tab"
-        {
-            let mut options = oxideterm_gpui_ui::SectionHeaderOptions::new();
-            if let Some(description) = &schema.description {
-                options = options.description(description.clone());
-            }
-            body = body.child(oxideterm_gpui_ui::section_header(
-                &self.tokens,
-                title.clone(),
-                options,
-                None,
-                None,
-            ));
+
+        let body = SchemaLayout {
+            tokens: self.tokens,
+            leaf: &mut |section_id, control, full_width| {
+                self.render_native_plugin_declarative_control(
+                    plugin_id,
+                    surface_kind,
+                    surface_id,
+                    section_id,
+                    control,
+                    render_generation,
+                    full_width,
+                    cx,
+                )
+            },
         }
-        if !schema.controls.is_empty() {
-            body = body.child(self.render_native_plugin_declarative_controls(
-                plugin_id,
-                surface_kind,
-                surface_id,
-                "root",
-                &schema.controls,
-                render_generation,
-                cx,
-            ));
-        }
-        for section in &schema.sections {
-            body = body.child(self.render_native_plugin_declarative_section(
-                plugin_id,
-                surface_kind,
-                surface_id,
-                section,
-                render_generation,
-                cx,
-            ));
-        }
+        .render(surface_kind, schema);
+
         self.update_plugin_ui_state(cx, |ui| {
             ui.finish_surface_render(plugin_id, surface_kind, surface_id, render_generation);
         });
@@ -761,71 +395,6 @@ impl WorkspaceApp {
         .into_any_element()
     }
 
-    fn render_native_plugin_declarative_section(
-        &mut self,
-        plugin_id: &str,
-        surface_kind: &str,
-        surface_id: &str,
-        section: &plugin_host::NativePluginDeclarativeUiSection,
-        render_generation: u64,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut section_el = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.spacing.two));
-        if let Some(title) = &section.title {
-            let mut options = oxideterm_gpui_ui::SectionHeaderOptions::new().compact();
-            if let Some(description) = &section.description {
-                options = options.description(description.clone());
-            }
-            section_el = section_el.child(oxideterm_gpui_ui::section_header(
-                &self.tokens,
-                title.clone(),
-                options,
-                None,
-                None,
-            ));
-        }
-        section_el
-            .child(self.render_native_plugin_declarative_controls(
-                plugin_id,
-                surface_kind,
-                surface_id,
-                &section.id,
-                &section.controls,
-                render_generation,
-                cx,
-            ))
-            .into_any_element()
-    }
-
-    fn render_native_plugin_declarative_controls(
-        &mut self,
-        plugin_id: &str,
-        surface_kind: &str,
-        surface_id: &str,
-        section_id: &str,
-        controls: &[plugin_host::NativePluginDeclarativeUiControl],
-        render_generation: u64,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mut group = div().w_full().flex().flex_col().gap(px(8.0));
-        for control in controls {
-            group = group.child(self.render_native_plugin_declarative_control(
-                plugin_id,
-                surface_kind,
-                surface_id,
-                section_id,
-                control,
-                render_generation,
-                cx,
-            ));
-        }
-        group.into_any_element()
-    }
-
     fn render_native_plugin_declarative_control(
         &mut self,
         plugin_id: &str,
@@ -834,8 +403,12 @@ impl WorkspaceApp {
         section_id: &str,
         control: &plugin_host::NativePluginDeclarativeUiControl,
         render_generation: u64,
+        full_width: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let style = ControlStyle {
+            tokens: self.tokens,
+        };
         match control.kind.as_str() {
             "textarea" => self.render_native_plugin_text_area(
                 native_plugin_ui_control_context(
@@ -861,23 +434,13 @@ impl WorkspaceApp {
                 )
                 .map(|view| div().w_full().min_w_0().child(view).into_any_element())
                 .unwrap_or_else(|| div().into_any_element()),
-            "stack" | "row" | "columns" | "actionRow" | "card" | "toolbar" => self
-                .render_native_plugin_layout_control(
-                    plugin_id,
-                    surface_kind,
-                    surface_id,
-                    section_id,
-                    control,
-                    render_generation,
-                    cx,
-                ),
             "button" | "iconButton" | "icon-button" => self.render_native_plugin_button_control(
                 plugin_id,
                 surface_kind,
                 surface_id,
                 section_id,
                 control,
-                false,
+                full_width,
                 cx,
             ),
             "text" | "password" | "number" => self.render_native_plugin_input_control(
@@ -935,20 +498,20 @@ impl WorkspaceApp {
                 render_generation,
                 cx,
             ),
-            "alert" => self.render_native_plugin_alert_control(control),
-            "divider" => self.render_native_plugin_divider_control(),
+            "alert" => style.render_native_plugin_alert_control(control),
+            "divider" => style.render_native_plugin_divider_control(),
             // Flexible filler for layout rows: pushes trailing controls to the
             // far edge without hardcoding host-side row arrangements.
             "spacer" => div().flex_1().min_w_0().into_any_element(),
-            "readout" => self.render_native_plugin_readout_control(control),
+            "readout" => style.render_native_plugin_readout_control(control),
             "markdown" => self.render_native_plugin_text_block_control(control, false),
             "code" | "codeBlock" | "code-block" => {
                 self.render_native_plugin_text_block_control(control, true)
             }
             "statusBadge" | "status-badge" | "badge" => {
-                self.render_native_plugin_status_badge(control)
+                style.render_native_plugin_status_badge(control)
             }
-            "progress" => self.render_native_plugin_progress_control(control),
+            "progress" => style.render_native_plugin_progress_control(control),
             "table" | "list" => {
                 let context = native_plugin_ui_control_context(
                     plugin_id,
@@ -957,17 +520,39 @@ impl WorkspaceApp {
                     section_id,
                     control,
                 );
-                let (key, state, rows, selected) =
-                    self.native_plugin_data_view(context, control, render_generation, cx);
+
+                let (key, state, rows, selected) = self.plugin_entity.update(cx, |entity, cx| {
+                    entity.ui_state_mut().native_plugin_data_view(
+                        context,
+                        control,
+                        render_generation,
+                        &self.tokens,
+                        cx,
+                    )
+                });
                 if control.kind == "table" {
-                    self.render_native_plugin_table_control(control, key, state, rows, selected, cx)
+                    let focus = key.and_then(|key| self.plugin_ui_state(cx).data_focus(key));
+                    let owner = cx.weak_entity();
+                    style.render_native_plugin_table_control(
+                        control,
+                        key,
+                        state,
+                        rows,
+                        selected,
+                        focus,
+                        Rc::new(move |key, value, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                this.set_native_plugin_ui_control_value(key, value, cx)
+                            });
+                        }),
+                    )
                 } else {
-                    self.render_native_plugin_list_control(control, state, rows)
+                    style.render_native_plugin_list_control(control, state, rows)
                 }
             }
-            "emptyState" | "empty-state" => self.render_native_plugin_empty_state_control(control),
+            "emptyState" | "empty-state" => style.render_native_plugin_empty_state_control(control),
             "keyValue" | "key-value" | "keyValueRow" | "key-value-row" => {
-                self.render_native_plugin_key_value_control(control)
+                style.render_native_plugin_key_value_control(control)
             }
             _ => self.render_native_plugin_text_block_control(control, false),
         }
@@ -983,11 +568,7 @@ impl WorkspaceApp {
         let key = self.update_plugin_ui_state(cx, |ui| {
             ui.sync_control(context.clone(), control, generation)
         });
-        let existing = self
-            .plugin_ui_state(cx)
-            .text_areas
-            .get(&key)
-            .map(|(view, _)| view.clone());
+        let existing = self.plugin_ui_state(cx).text_area(key);
         let view = if let Some(view) = existing {
             view.update(cx, |area, cx| {
                 area.update_definition(control, self.tokens, &self.i18n, cx)
@@ -1004,7 +585,7 @@ impl WorkspaceApp {
                 );
             });
             self.update_plugin_ui_state(cx, |ui| {
-                ui.text_areas.insert(key, (view.clone(), subscription));
+                ui.retain_text_area(key, view.clone(), subscription);
             });
             view
         };
@@ -1017,68 +598,10 @@ impl WorkspaceApp {
                 this.close_native_plugin_select(cx);
             }))
             .child(view);
-        self.render_native_plugin_form_field(control, editor)
-    }
-
-    fn native_plugin_data_view(
-        &mut self,
-        context: NativePluginUiControlContext,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-        generation: u64,
-        cx: &mut Context<Self>,
-    ) -> (
-        Option<u64>,
-        ListState,
-        Arc<Vec<serde_json::Value>>,
-        serde_json::Value,
-    ) {
-        let rows = Arc::new(control.rows.clone().unwrap_or_default());
-        let row_height = if control.kind == "table" {
-            oxideterm_gpui_ui::TauriTableMetrics::from_tokens(&self.tokens).row_min_height
-        } else {
-            self.tokens.metrics.ui_button_sm_height + self.tokens.spacing.one
-        };
-        let spec = TauriVirtualListSpec::new(px(row_height), NATIVE_PLUGIN_UI_LIST_OVERSCAN);
-        // Existing id-less display tables remain valid; stable state is opt-in by ID.
-        if control.id.is_none() {
-            return (
-                None,
-                tauri_virtual_list_state(rows.len(), ListAlignment::Top, spec),
-                rows,
-                serde_json::Value::Null,
-            );
+        ControlStyle {
+            tokens: self.tokens,
         }
-        let existing_key = native_plugin_ui_control_key(&context);
-        let focus = self
-            .plugin_ui_state(cx)
-            .data_views
-            .get(&existing_key)
-            .map(|data| data.focus.clone())
-            .unwrap_or_else(|| cx.focus_handle());
-        self.update_plugin_ui_state(cx, |ui| {
-            let key = ui.sync_control(context, control, generation);
-            let data = ui
-                .data_views
-                .entry(key)
-                .or_insert_with(|| NativePluginDataState {
-                    list: tauri_virtual_list_state(rows.len(), ListAlignment::Top, spec),
-                    rows: rows.clone(),
-                    focus,
-                });
-            data.update_rows(rows, control.row_key.as_deref());
-            let list = data.list.clone();
-            let rows = data.rows.clone();
-            let mut selected = ui.value(key).unwrap_or(serde_json::Value::Null);
-            if control.selectable
-                && !rows.iter().any(|row| {
-                    control.row_key.as_ref().and_then(|field| row.get(field)) == Some(&selected)
-                })
-            {
-                selected = serde_json::Value::Null;
-                ui.set_value(key, selected.clone());
-            }
-            (Some(key), list, rows, selected)
-        })
+        .render_native_plugin_form_field(control, editor)
     }
 
     fn render_native_plugin_button_control(
@@ -1264,7 +787,10 @@ impl WorkspaceApp {
                 let _ = view.update(cx, |this, cx| this.update_text_input_anchor(anchor, cx));
             },
         );
-        self.render_native_plugin_form_field(control, anchored)
+        ControlStyle {
+            tokens: self.tokens,
+        }
+        .render_native_plugin_form_field(control, anchored)
     }
 
     fn render_native_plugin_checkbox_control(
@@ -1370,12 +896,7 @@ impl WorkspaceApp {
                 cx.listener(move |this, _event, window, cx| {
                     this.blur_native_plugin_ui_input(cx);
                     this.update_plugin_ui_state(cx, |ui| {
-                        ui.select_window = Some(window.window_handle().window_id());
-                        ui.open_select = if ui.open_select == Some(key) {
-                            None
-                        } else {
-                            Some(key)
-                        };
+                        ui.toggle_select(window.window_handle().window_id(), key);
                     });
                     cx.stop_propagation();
                     cx.notify();
@@ -1390,10 +911,7 @@ impl WorkspaceApp {
                 let window_id = window.window_handle().window_id();
                 let _ = workspace.update(cx, |this, cx| {
                     let changed = this.update_plugin_ui_state(cx, |ui| {
-                        let previous = ui.select_anchors.insert((window_id, key), anchor);
-                        ui.open_select == Some(key)
-                            && ui.select_window == Some(window_id)
-                            && previous != Some(anchor)
+                        ui.set_select_anchor(window_id, key, anchor)
                     });
                     if changed {
                         cx.notify();
@@ -1401,7 +919,10 @@ impl WorkspaceApp {
                 });
             },
         );
-        self.render_native_plugin_form_field(control, trigger)
+        ControlStyle {
+            tokens: self.tokens,
+        }
+        .render_native_plugin_form_field(control, trigger)
     }
 
     pub(in crate::workspace) fn close_native_plugin_select(
@@ -1424,11 +945,8 @@ impl WorkspaceApp {
         let (key, anchor, options, value) = {
             let ui = self.plugin_ui_state(cx);
             let key = ui.open_select?;
-            if ui.select_window != Some(window_id) {
-                return None;
-            }
-            let anchor = *ui.select_anchors.get(&(window_id, key))?;
-            let options = ui.controls.get(&key)?.select_options.clone();
+            let anchor = ui.select_anchor(window_id, key)?;
+            let options = ui.select_options(key)?.to_vec();
             (key, anchor, options, ui.value(key))
         };
         let mut popup = select_panel_overlay_popup_with_max_height(
@@ -1535,7 +1053,10 @@ impl WorkspaceApp {
                 });
             group = group.child(row);
         }
-        self.render_native_plugin_form_field(control, group)
+        ControlStyle {
+            tokens: self.tokens,
+        }
+        .render_native_plugin_form_field(control, group)
     }
 
     fn render_native_plugin_segmented_control(
@@ -1595,7 +1116,10 @@ impl WorkspaceApp {
             ),
             items,
         );
-        self.render_native_plugin_form_field(control, segmented)
+        ControlStyle {
+            tokens: self.tokens,
+        }
+        .render_native_plugin_form_field(control, segmented)
     }
 
     fn render_native_plugin_slider_control(
@@ -1683,183 +1207,10 @@ impl WorkspaceApp {
                 let _ = view.update(cx, |this, cx| this.update_text_input_anchor(anchor, cx));
             },
         );
-        self.render_native_plugin_form_field(control, anchored)
-    }
-
-    fn render_native_plugin_layout_control(
-        &mut self,
-        plugin_id: &str,
-        surface_kind: &str,
-        surface_id: &str,
-        section_id: &str,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-        render_generation: u64,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let gap = native_plugin_layout_gap(&self.tokens, control.gap.as_deref());
-        let mut children = Vec::with_capacity(control.children.len());
-        for (index, child) in control.children.iter().enumerate() {
-            if control.kind == "actionRow" && index == 0 && child.kind == "button" {
-                children.push(self.render_native_plugin_button_control(
-                    plugin_id,
-                    surface_kind,
-                    surface_id,
-                    section_id,
-                    child,
-                    true,
-                    cx,
-                ));
-                continue;
-            }
-            children.push(self.render_native_plugin_declarative_control(
-                plugin_id,
-                surface_kind,
-                surface_id,
-                section_id,
-                child,
-                render_generation,
-                cx,
-            ));
+        ControlStyle {
+            tokens: self.tokens,
         }
-        let layout = match control.kind.as_str() {
-            "columns" => div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_wrap()
-                .items_start()
-                .gap(px(gap))
-                .children(
-                    children
-                        .into_iter()
-                        .map(|child| div().min_w_0().flex_1().flex_basis(px(360.0)).child(child)),
-                )
-                .into_any_element(),
-            "actionRow" => {
-                let mut children = children.into_iter();
-                oxideterm_gpui_ui::action_slot_row(
-                    &self.tokens,
-                    oxideterm_gpui_ui::ActionSlotRowOptions::new()
-                        .gap(gap)
-                        .trailing_gap(gap),
-                    None,
-                    children.next().unwrap_or_else(|| div().into_any_element()),
-                    children.collect(),
-                )
-                .into_any_element()
-            }
-            "row" => div()
-                .w_full()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(gap))
-                .children(children)
-                .into_any_element(),
-            "card" => oxideterm_gpui_ui::semantic_surface(
-                &self.tokens,
-                native_plugin_card_surface_options(control),
-            )
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(gap))
-            .children(children)
-            .into_any_element(),
-            "toolbar" => oxideterm_gpui_ui::semantic_surface(
-                &self.tokens,
-                oxideterm_gpui_ui::SurfaceOptions::new(oxideterm_gpui_ui::SurfaceKind::InsetGroup)
-                    .padding(oxideterm_gpui_ui::SurfacePadding::Compact),
-            )
-            .w_full()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(gap))
-            .children(children)
-            .into_any_element(),
-            _ => div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap(px(gap))
-                .children(children)
-                .into_any_element(),
-        };
-        if let Some(title) = &control.label {
-            let mut options = oxideterm_gpui_ui::SectionHeaderOptions::new().compact();
-            if let Some(description) = &control.description {
-                options = options.description(description.clone());
-            }
-            div()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(self.tokens.spacing.two))
-                .child(oxideterm_gpui_ui::section_header(
-                    &self.tokens,
-                    title.clone(),
-                    options,
-                    None,
-                    None,
-                ))
-                .child(layout)
-                .into_any_element()
-        } else {
-            layout
-        }
-    }
-
-    fn render_native_plugin_alert_control(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-    ) -> AnyElement {
-        let tone = native_plugin_ui_state_tone(control.tone.as_deref());
-        oxideterm_gpui_ui::state_notice(
-            &self.tokens,
-            tone,
-            Self::render_lucide_icon(
-                LucideIcon::from_plugin_name(control.icon.as_deref().unwrap_or("info")),
-                self.tokens.metrics.ui_menu_icon_size,
-                rgb(native_plugin_ui_tone_color(
-                    &self.tokens,
-                    control.tone.as_deref(),
-                )),
-            ),
-            native_plugin_control_label(control, ""),
-            control.description.clone(),
-        )
-        .into_any_element()
-    }
-
-    fn render_native_plugin_form_field(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-        input: impl IntoElement,
-    ) -> AnyElement {
-        let mut field = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.spacing.one));
-        if let Some(label) = control.label.clone() {
-            field = field.child(oxideterm_gpui_ui::form_field(&self.tokens, label, input));
-        } else {
-            field = field.child(input);
-        }
-        field
-            .when_some(control.description.clone(), |field, description| {
-                field.child(
-                    div()
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                        .text_color(rgb(self.tokens.ui.text_muted))
-                        .child(description),
-                )
-            })
-            .into_any_element()
+        .render_native_plugin_form_field(control, anchored)
     }
 
     fn set_native_plugin_ui_control_value(
@@ -2023,57 +1374,6 @@ impl WorkspaceApp {
         );
     }
 
-    fn render_native_plugin_divider_control(&self) -> AnyElement {
-        oxideterm_gpui_ui::separator::separator(
-            &self.tokens,
-            oxideterm_gpui_ui::separator::SeparatorOrientation::Horizontal,
-        )
-        .into_any_element()
-    }
-
-    /// Static icon + value pair with an optional hover hint, used by plugin
-    /// status rows. The host owns the tooltip chrome so plugins can expose
-    /// hints without an interactive control; the icon carries meaning and
-    /// the text carries the value, matching the app's own status bars.
-    fn render_native_plugin_readout_control(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-    ) -> AnyElement {
-        let muted = rgb(self.tokens.ui.text_muted);
-        let row = div()
-            .id(gpui::ElementId::Name(
-                format!(
-                    "native-plugin-readout-{}",
-                    control.id.as_deref().unwrap_or("readout")
-                )
-                .into(),
-            ))
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .when_some(
-                control.icon.as_deref().map(LucideIcon::from_plugin_name),
-                |row, icon| row.child(Self::render_lucide_icon(icon, 13.0, muted)),
-            )
-            .child(
-                div()
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .text_color(rgb(self.tokens.ui.text))
-                    .child(native_plugin_control_text(control)),
-            );
-        match control.tooltip.as_deref() {
-            Some(hint) => {
-                let tokens = self.tokens;
-                let hint = hint.to_string();
-                row.tooltip(move |_window, cx| {
-                    oxideterm_gpui_ui::tooltip::tooltip_view(tokens, hint.clone(), None, cx)
-                })
-                .into_any_element()
-            }
-            None => row.into_any_element(),
-        }
-    }
-
     fn render_native_plugin_text_block_control(
         &self,
         control: &plugin_host::NativePluginDeclarativeUiControl,
@@ -2100,751 +1400,5 @@ impl WorkspaceApp {
         .font_family(settings_mono_font_family(self.settings_store.settings()))
         .child(text)
         .into_any_element()
-    }
-
-    fn render_native_plugin_status_badge(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-    ) -> AnyElement {
-        let mut options = oxideterm_gpui_ui::StatusPillOptions::new(native_plugin_ui_status_tone(
-            control.tone.as_deref(),
-        ));
-        if control.size.as_deref() == Some("small") {
-            options = options.compact();
-        }
-        if control.strong {
-            options = options.strong();
-        }
-        oxideterm_gpui_ui::status_pill(
-            &self.tokens,
-            native_plugin_control_label(control, ""),
-            options,
-        )
-        .into_any_element()
-    }
-
-    fn render_native_plugin_progress_control(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-    ) -> AnyElement {
-        let raw_value = control
-            .value
-            .as_ref()
-            .and_then(serde_json::Value::as_f64)
-            .unwrap_or(0.0) as f32;
-        let progress = if raw_value <= 1.0 {
-            raw_value * 100.0
-        } else {
-            raw_value
-        };
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.spacing.one))
-            .when_some(
-                self.render_native_plugin_control_label(control),
-                |view, label| view.child(label),
-            )
-            .child(oxideterm_gpui_ui::progress::progress(
-                &self.tokens,
-                Some(progress),
-                control.indeterminate,
-            ))
-            .into_any_element()
-    }
-
-    fn render_native_plugin_table_control(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-        key: Option<u64>,
-        state: ListState,
-        rows: Arc<Vec<serde_json::Value>>,
-        selected: serde_json::Value,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let row_count = rows.len();
-        let metrics = oxideterm_gpui_ui::TauriTableMetrics::from_tokens(&self.tokens);
-        let spec =
-            TauriVirtualListSpec::new(px(metrics.row_min_height), NATIVE_PLUGIN_UI_LIST_OVERSCAN);
-        let height = native_plugin_virtual_list_height(row_count, metrics.row_min_height)
-            + metrics.header_min_height;
-        let columns = Arc::new(native_plugin_table_columns(control));
-        let colors = native_plugin_table_colors(&self.tokens);
-        let tokens = self.tokens;
-        let owner = cx.entity().downgrade();
-        let selectable = control.selectable && !control.disabled && !control.loading;
-        let row_key = control.row_key.clone();
-        let focus = key.and_then(|key| {
-            self.plugin_ui_state(cx)
-                .data_views
-                .get(&key)
-                .map(|data| data.focus.clone())
-        });
-        let keyboard_rows = rows.clone();
-        let keyboard_row_key = row_key.clone();
-        let keyboard_selected = selected.clone();
-        let keyboard_list = state.clone();
-        let row_focus = focus.clone();
-        let mut header = oxideterm_gpui_ui::tauri_table_header(&self.tokens, colors, metrics);
-        if columns.is_empty() {
-            header = header.child(
-                div()
-                    .flex_1()
-                    .child(native_plugin_control_label(control, "")),
-            );
-        } else {
-            for (_, label, _) in columns.iter() {
-                header = header.child(div().min_w_0().flex_1().truncate().child(label.clone()));
-            }
-        }
-        div()
-            .when_some(focus, |table, focus| table.track_focus(&focus))
-            .when_some(key.filter(|_| selectable), |table, key| {
-                table.on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                    let current = keyboard_rows.iter().position(|row| {
-                        keyboard_row_key.as_ref().and_then(|field| row.get(field))
-                            == Some(&keyboard_selected)
-                    });
-                    let index = match event.keystroke.key.as_str() {
-                        "up" => current.unwrap_or(0).saturating_sub(1),
-                        "down" => current
-                            .map_or(0, |index| index + 1)
-                            .min(keyboard_rows.len().saturating_sub(1)),
-                        "home" => 0,
-                        "end" => keyboard_rows.len().saturating_sub(1),
-                        _ => return,
-                    };
-                    if let Some(value) = keyboard_rows
-                        .get(index)
-                        .and_then(|row| keyboard_row_key.as_ref().and_then(|field| row.get(field)))
-                    {
-                        this.set_native_plugin_ui_control_value(key, value.clone(), cx);
-                        keyboard_list.scroll_to_reveal_item(index);
-                        cx.stop_propagation();
-                    }
-                }))
-            })
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .when_some(
-                self.render_native_plugin_control_label(control),
-                |view, label| view.child(label),
-            )
-            .child(
-                div()
-                    .h(px(height))
-                    .w_full()
-                    .rounded(px(self.tokens.radii.md))
-                    .border_1()
-                    .border_color(rgb(self.tokens.ui.border))
-                    .overflow_hidden()
-                    .child(header)
-                    .child(tauri_virtual_list(
-                        state,
-                        spec,
-                        move |index, _window, _cx| {
-                            let row = rows.get(index).cloned().unwrap_or(serde_json::Value::Null);
-                            let identity = row_key
-                                .as_ref()
-                                .and_then(|key| row.get(key))
-                                .cloned()
-                                .unwrap_or_default();
-                            let element = native_plugin_table_row_element(
-                                row,
-                                columns.clone(),
-                                tokens,
-                                colors,
-                                metrics,
-                                identity == selected && !identity.is_null(),
-                            );
-                            if let Some(key) = key.filter(|_| selectable) {
-                                let owner = owner.clone();
-                                let focus = row_focus.clone();
-                                div()
-                                    .id(("plugin-table-row", index))
-                                    .cursor_pointer()
-                                    .child(element)
-                                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                                        if let Some(focus) = &focus {
-                                            window.focus(focus, cx);
-                                        }
-                                        let _ = owner.update(cx, |this, cx| {
-                                            this.set_native_plugin_ui_control_value(
-                                                key,
-                                                identity.clone(),
-                                                cx,
-                                            )
-                                        });
-                                        cx.stop_propagation();
-                                    })
-                                    .into_any_element()
-                            } else {
-                                element
-                            }
-                        },
-                    )),
-            )
-            .into_any_element()
-    }
-
-    fn render_native_plugin_list_control(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-        state: ListState,
-        rows: Arc<Vec<serde_json::Value>>,
-    ) -> AnyElement {
-        let row_count = rows.len();
-        let row_height = self.tokens.metrics.ui_button_sm_height + self.tokens.spacing.one;
-        let spec = TauriVirtualListSpec::new(px(row_height), NATIVE_PLUGIN_UI_LIST_OVERSCAN);
-        let height = native_plugin_virtual_list_height(row_count, row_height);
-        let tokens = self.tokens;
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .when_some(
-                self.render_native_plugin_control_label(control),
-                |view, label| view.child(label),
-            )
-            .child(
-                div()
-                    .h(px(height))
-                    .w_full()
-                    .rounded(px(self.tokens.radii.md))
-                    .border_1()
-                    .border_color(rgb(self.tokens.ui.border))
-                    .overflow_hidden()
-                    .child(tauri_virtual_list(
-                        state,
-                        spec,
-                        move |index, _window, _cx| {
-                            let row = rows.get(index).cloned().unwrap_or(serde_json::Value::Null);
-                            native_plugin_list_row_element(row, tokens)
-                        },
-                    )),
-            )
-            .into_any_element()
-    }
-
-    fn render_native_plugin_empty_state_control(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-    ) -> AnyElement {
-        oxideterm_gpui_ui::empty_state(
-            &self.tokens,
-            Self::render_lucide_icon(
-                LucideIcon::from_plugin_name(control.icon.as_deref().unwrap_or("inbox")),
-                self.tokens.metrics.activity_icon_glyph_size,
-                rgb(self.tokens.ui.accent),
-            ),
-            native_plugin_control_label(control, ""),
-            control.description.clone(),
-            None,
-        )
-        .min_h(px(self.tokens.metrics.ui_button_lg_height * 2.0))
-        .into_any_element()
-    }
-
-    fn render_native_plugin_key_value_control(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        div()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(10.0))
-            .text_size(px(self.tokens.metrics.ui_text_sm))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(rgb(theme.text_muted))
-                    .child(native_plugin_control_label(control, "")),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .max_w(px(220.0))
-                    .truncate()
-                    .text_color(rgb(theme.text))
-                    .child(native_plugin_control_value_label(control)),
-            )
-            .into_any_element()
-    }
-
-    fn render_native_plugin_control_label(
-        &self,
-        control: &plugin_host::NativePluginDeclarativeUiControl,
-    ) -> Option<AnyElement> {
-        let label = control.label.clone()?;
-        Some(
-            div()
-                .text_size(px(self.tokens.metrics.ui_text_xs))
-                .text_color(rgb(self.tokens.ui.text_muted))
-                .child(label)
-                .into_any_element(),
-        )
-    }
-}
-
-/// Locale tag shared by plugin-facing surfaces: schema translation keys and
-/// locale bundle file names inside plugin packages use the same tags.
-pub(super) fn native_plugin_locale_tag(locale: oxideterm_i18n::Locale) -> &'static str {
-    use oxideterm_i18n::Locale;
-    match locale {
-        Locale::De => "de",
-        Locale::En => "en",
-        Locale::EsEs => "es-ES",
-        Locale::FrFr => "fr-FR",
-        Locale::It => "it",
-        Locale::Ja => "ja",
-        Locale::Ko => "ko",
-        Locale::PtBr => "pt-BR",
-        Locale::Vi => "vi",
-        Locale::ZhCn => "zh-CN",
-        Locale::ZhTw => "zh-TW",
-    }
-}
-
-pub(super) fn localize_native_plugin_schema(
-    schema: &mut plugin_host::NativePluginDeclarativeUiSchema,
-    locale: oxideterm_i18n::Locale,
-) {
-    let locale = native_plugin_locale_tag(locale);
-    let Some(messages) = schema
-        .translations
-        .get(locale)
-        .or_else(|| schema.translations.get("en"))
-        .cloned()
-    else {
-        return;
-    };
-    schema.translations.clear();
-    fn translate(value: &mut serde_json::Value, messages: &HashMap<String, String>) {
-        match value {
-            serde_json::Value::String(text) => {
-                if let Some(translated) = text.strip_prefix('@').and_then(|key| messages.get(key)) {
-                    *text = translated.clone();
-                }
-            }
-            serde_json::Value::Array(items) => {
-                for item in items {
-                    translate(item, messages)
-                }
-            }
-            serde_json::Value::Object(items) => {
-                for item in items.values_mut() {
-                    translate(item, messages)
-                }
-            }
-            _ => {}
-        }
-    }
-    if let Ok(mut value) = serde_json::to_value(&*schema) {
-        translate(&mut value, &messages);
-        if let Ok(localized) = serde_json::from_value(value) {
-            *schema = localized;
-        }
-    }
-}
-
-fn native_plugin_ui_control_context(
-    plugin_id: &str,
-    surface_kind: &str,
-    surface_id: &str,
-    section_id: &str,
-    control: &plugin_host::NativePluginDeclarativeUiControl,
-) -> NativePluginUiControlContext {
-    NativePluginUiControlContext {
-        plugin_id: plugin_id.to_string(),
-        surface_kind: surface_kind.to_string(),
-        surface_id: surface_id.to_string(),
-        section_id: section_id.to_string(),
-        control_id: control.id.clone().unwrap_or_else(|| control.kind.clone()),
-        control_kind: control.kind.clone(),
-    }
-}
-
-fn native_plugin_button_options(
-    control: &plugin_host::NativePluginDeclarativeUiControl,
-) -> oxideterm_gpui_ui::button::ButtonOptions {
-    let variant = match control.variant.as_deref() {
-        Some("secondary") => oxideterm_gpui_ui::button::ButtonVariant::Secondary,
-        Some("outline") => oxideterm_gpui_ui::button::ButtonVariant::Outline,
-        Some("ghost") => oxideterm_gpui_ui::button::ButtonVariant::Ghost,
-        Some("destructive") => oxideterm_gpui_ui::button::ButtonVariant::Destructive,
-        Some("link") => oxideterm_gpui_ui::button::ButtonVariant::Link,
-        _ => oxideterm_gpui_ui::button::ButtonVariant::Default,
-    };
-    let size = match control.size.as_deref() {
-        Some("small") => oxideterm_gpui_ui::button::ButtonSize::Sm,
-        Some("large") => oxideterm_gpui_ui::button::ButtonSize::Lg,
-        Some("icon") => oxideterm_gpui_ui::button::ButtonSize::Icon,
-        _ => oxideterm_gpui_ui::button::ButtonSize::Default,
-    };
-    oxideterm_gpui_ui::button::ButtonOptions {
-        variant,
-        size,
-        radius: oxideterm_gpui_ui::button::ButtonRadius::Md,
-        disabled: control.disabled || control.loading,
-    }
-}
-
-fn native_plugin_button_icon_size(tokens: &ThemeTokens, size: Option<&str>) -> f32 {
-    match size {
-        Some("small") => tokens.metrics.ui_button_sm_height,
-        Some("large") => tokens.metrics.ui_button_lg_height,
-        _ => tokens.metrics.ui_button_icon_size,
-    }
-}
-
-fn native_plugin_layout_gap(tokens: &ThemeTokens, gap: Option<&str>) -> f32 {
-    match gap {
-        Some("none") => 0.0,
-        Some("compact") => tokens.spacing.one,
-        Some("spacious") => tokens.spacing.three * 2.0,
-        _ => tokens.spacing.three,
-    }
-}
-
-fn native_plugin_card_surface_options(
-    control: &plugin_host::NativePluginDeclarativeUiControl,
-) -> oxideterm_gpui_ui::SurfaceOptions {
-    let kind = match control.variant.as_deref() {
-        Some("inset") => oxideterm_gpui_ui::SurfaceKind::InsetGroup,
-        Some("inspector") => oxideterm_gpui_ui::SurfaceKind::Inspector,
-        _ => oxideterm_gpui_ui::SurfaceKind::Panel,
-    };
-    oxideterm_gpui_ui::SurfaceOptions::new(kind)
-}
-
-fn native_plugin_ui_state_tone(tone: Option<&str>) -> oxideterm_gpui_ui::UiStateTone {
-    match tone {
-        Some("success") => oxideterm_gpui_ui::UiStateTone::Success,
-        Some("warning") => oxideterm_gpui_ui::UiStateTone::Warning,
-        Some("error") => oxideterm_gpui_ui::UiStateTone::Error,
-        Some("neutral") => oxideterm_gpui_ui::UiStateTone::Muted,
-        _ => oxideterm_gpui_ui::UiStateTone::Accent,
-    }
-}
-
-fn native_plugin_ui_status_tone(tone: Option<&str>) -> oxideterm_gpui_ui::StatusTone {
-    match tone {
-        Some("accent") => oxideterm_gpui_ui::StatusTone::Accent,
-        Some("success") => oxideterm_gpui_ui::StatusTone::Success,
-        Some("warning") => oxideterm_gpui_ui::StatusTone::Warning,
-        Some("error") => oxideterm_gpui_ui::StatusTone::Error,
-        Some("info") => oxideterm_gpui_ui::StatusTone::Info,
-        _ => oxideterm_gpui_ui::StatusTone::Neutral,
-    }
-}
-
-fn native_plugin_ui_tone_color(tokens: &ThemeTokens, tone: Option<&str>) -> u32 {
-    match tone {
-        Some("success") => tokens.ui.success,
-        Some("warning") => tokens.ui.warning,
-        Some("error") => tokens.ui.error,
-        Some("info") => tokens.ui.info,
-        Some("neutral") => tokens.ui.text_muted,
-        _ => tokens.ui.accent,
-    }
-}
-
-fn native_plugin_control_label(
-    control: &plugin_host::NativePluginDeclarativeUiControl,
-    fallback: &str,
-) -> String {
-    control
-        .label
-        .clone()
-        .or_else(|| control.id.clone())
-        .unwrap_or_else(|| fallback.to_string())
-}
-
-fn native_plugin_control_text(control: &plugin_host::NativePluginDeclarativeUiControl) -> String {
-    control
-        .text
-        .clone()
-        .or_else(|| control.value.as_ref().map(native_plugin_ui_value_label))
-        .unwrap_or_default()
-}
-
-fn native_plugin_control_value_label(
-    control: &plugin_host::NativePluginDeclarativeUiControl,
-) -> String {
-    control
-        .value
-        .as_ref()
-        .map(native_plugin_ui_value_label)
-        .unwrap_or_default()
-}
-
-fn native_plugin_ui_value_label(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::Null => String::new(),
-        serde_json::Value::String(value) => value.clone(),
-        serde_json::Value::Bool(value) => value.to_string(),
-        serde_json::Value::Number(value) => value.to_string(),
-        _ => serde_json::to_string(value).unwrap_or_default(),
-    }
-}
-
-fn native_plugin_virtual_list_height(row_count: usize, row_height: f32) -> f32 {
-    let visible_rows = row_count.clamp(1, NATIVE_PLUGIN_UI_MAX_VISIBLE_ROWS);
-    visible_rows as f32 * row_height
-}
-
-fn native_plugin_list_row_element(value: serde_json::Value, tokens: ThemeTokens) -> AnyElement {
-    oxideterm_gpui_ui::entity_list_row(
-        &tokens,
-        oxideterm_gpui_ui::EntityListRowOptions::new().compact(),
-        None,
-        div()
-            .min_w_0()
-            .truncate()
-            .text_size(px(tokens.metrics.ui_text_sm))
-            .text_color(rgb(tokens.ui.text))
-            .child(native_plugin_ui_value_label(&value))
-            .into_any_element(),
-        None,
-        Vec::new(),
-        Vec::new(),
-    )
-    .into_any_element()
-}
-
-fn native_plugin_table_row_element(
-    value: serde_json::Value,
-    columns: Arc<Vec<(String, String, String)>>,
-    tokens: ThemeTokens,
-    colors: oxideterm_gpui_ui::TauriTableColors,
-    metrics: oxideterm_gpui_ui::TauriTableMetrics,
-    selected: bool,
-) -> AnyElement {
-    let mut row = oxideterm_gpui_ui::tauri_table_row(colors, metrics, selected);
-    if columns.is_empty() {
-        return row
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
-                    .text_size(px(tokens.metrics.ui_text_sm))
-                    .text_color(rgb(tokens.ui.text))
-                    .child(native_plugin_ui_value_label(&value)),
-            )
-            .into_any_element();
-    }
-    for (index, (column, _, style)) in columns.iter().enumerate() {
-        let label = value
-            .get(column)
-            .map(native_plugin_ui_value_label)
-            .unwrap_or_default();
-        let cell_style = match style.as_str() {
-            "mono" => oxideterm_gpui_ui::TauriTableCellStyle::MetaMono,
-            "meta" => oxideterm_gpui_ui::TauriTableCellStyle::Meta,
-            _ if index == 0 => oxideterm_gpui_ui::TauriTableCellStyle::Primary,
-            _ => oxideterm_gpui_ui::TauriTableCellStyle::Meta,
-        };
-        row = row.child(oxideterm_gpui_ui::tauri_table_cell(
-            &tokens,
-            &oxideterm_gpui_ui::TauriTableCellOptions {
-                width: NATIVE_PLUGIN_UI_TABLE_COLUMN_WIDTH,
-                min_width: NATIVE_PLUGIN_UI_TABLE_COLUMN_MIN_WIDTH,
-                flexible: true,
-                padding_left: 0.0,
-                primary_text_size: tokens.metrics.ui_text_sm,
-                meta_text_size: tokens.metrics.ui_text_xs,
-                mono_font: Some(SharedString::from(tokens.metrics.font_family)),
-            },
-            cell_style,
-            label,
-        ));
-    }
-    row.into_any_element()
-}
-
-fn native_plugin_table_columns(
-    control: &plugin_host::NativePluginDeclarativeUiControl,
-) -> Vec<(String, String, String)> {
-    if let Some(columns) = &control.column_defs {
-        return columns
-            .iter()
-            .map(|column| {
-                (
-                    column.key.clone(),
-                    column.label.clone(),
-                    column.style.clone().unwrap_or_else(|| "meta".to_string()),
-                )
-            })
-            .collect();
-    }
-    control
-        .columns
-        .clone()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|column| (column.clone(), column, "meta".to_string()))
-        .collect()
-}
-
-fn native_plugin_table_colors(tokens: &ThemeTokens) -> oxideterm_gpui_ui::TauriTableColors {
-    oxideterm_gpui_ui::TauriTableColors {
-        header_border: rgb(tokens.ui.border),
-        header_bg: rgb(tokens.ui.bg_sunken),
-        row_border: rgba((tokens.ui.border << 8) | 0x66),
-        row_hover_bg: rgb(tokens.ui.bg_hover),
-        row_selected_bg: rgb(tokens.ui.bg_active),
-    }
-}
-
-fn native_plugin_password_event_value(
-    password: &str,
-    raw_access_approved: bool,
-) -> serde_json::Value {
-    if raw_access_approved {
-        // The owning plugin explicitly requested and received raw-credential
-        // approval; this is the single plaintext handoff out of host UI state.
-        serde_json::Value::String(password.to_string())
-    } else {
-        serde_json::json!({
-            "present": !password.is_empty(),
-            "redacted": true,
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::native_plugin_password_event_value;
-    use super::*;
-
-    #[gpui::test]
-    fn data_refresh_keeps_visible_row_and_selection_identity(cx: &mut gpui::TestAppContext) {
-        let rows = Arc::new(vec![
-            serde_json::json!({"id":"a"}),
-            serde_json::json!({"id":"b"}),
-            serde_json::json!({"id":"c"}),
-        ]);
-        let mut data = NativePluginDataState {
-            list: ListState::new(3, ListAlignment::Top, px(100.0)),
-            rows,
-            focus: cx.update(|cx| cx.focus_handle()),
-        };
-        data.list.scroll_to(gpui::ListOffset {
-            item_ix: 1,
-            offset_in_item: px(7.0),
-        });
-        data.update_rows(
-            Arc::new(vec![
-                serde_json::json!({"id":"new"}),
-                serde_json::json!({"id":"a"}),
-                serde_json::json!({"id":"b", "text":"updated"}),
-                serde_json::json!({"id":"c"}),
-            ]),
-            Some("id"),
-        );
-        let anchor = data.list.logical_scroll_top();
-        assert_eq!(
-            data.rows[anchor.item_ix],
-            serde_json::json!({"id":"b","text":"updated"})
-        );
-        assert_eq!(anchor.offset_in_item, px(7.0));
-        data.update_rows(Arc::new(vec![serde_json::json!({"id":"c"})]), Some("id"));
-        assert_eq!(data.list.logical_scroll_top().item_ix, 0);
-        assert_eq!(data.list.item_count(), 1);
-
-        let control = serde_json::from_value(serde_json::json!({"kind":"table","id":"messages","selectable":true,"rowKey":"id","value":"a"})).unwrap();
-        let context =
-            native_plugin_ui_control_context("plugin.test", "tab", "messages", "root", &control);
-        let mut ui = NativePluginUiState::default();
-        let key = ui.sync_control(context.clone(), &control, 1);
-        ui.set_value(key, serde_json::json!("b"));
-        ui.sync_control(context, &control, 2);
-        assert_eq!(ui.value(key), Some(serde_json::json!("b")));
-        ui.remove_surface("plugin.test", "tab", "messages");
-        assert_eq!(ui.value(key), None);
-    }
-
-    #[test]
-    fn plugin_schema_localizes_owned_labels_without_changing_command_identity() {
-        let mut schema=serde_json::from_value(serde_json::json!({"title":"@title","translations":{"en":{"title":"Tools","run":"Run"},"zh-CN":{"title":"工具箱","run":"执行"}},"controls":[{"kind":"textWorkbench","id":"text","options":[{"label":"@run","value":{"command":"base64.encode"}}]}]})).unwrap();
-        super::localize_native_plugin_schema(&mut schema, oxideterm_i18n::Locale::ZhCn);
-        assert_eq!(schema.title.as_deref(), Some("工具箱"));
-        let option = &schema.controls[0].options.as_ref().unwrap()[0];
-        assert_eq!(option.label, "执行");
-        assert_eq!(option.value["command"], "base64.encode");
-    }
-
-    #[test]
-    fn password_event_is_redacted_without_sensitive_approval() {
-        let representative_secret = "plugin-secret-value";
-        let payload = native_plugin_password_event_value(representative_secret, false);
-
-        assert_eq!(payload["present"], true);
-        assert_eq!(payload["redacted"], true);
-        assert!(!payload.to_string().contains(representative_secret));
-    }
-
-    #[test]
-    fn connection_form_drafts_keep_secrets_out_of_saved_config_and_isolate_profiles() {
-        let mut state = NativePluginUiState::default();
-        for (surface, kind, id, value) in [
-            ("first", "text", "host", "device.local"),
-            ("first", "password", "token", "private-token"),
-            ("second", "text", "host", "other.local"),
-        ] {
-            let control =
-                serde_json::from_value(serde_json::json!({"kind":kind,"id":id,"value":"initial"}))
-                    .unwrap();
-            let context = native_plugin_ui_control_context(
-                "provider",
-                "connectionForm",
-                surface,
-                "root",
-                &control,
-            );
-            let key = state.sync_control(context.clone(), &control, 1);
-            *state.text_mut(key).unwrap() = value.to_string();
-            state.sync_control(context, &control, 2);
-        }
-        for (kind, id) in [("checkbox", "enabled"), ("textarea", "body")] {
-            let control = serde_json::from_value(serde_json::json!({"kind":kind,"id":id})).unwrap();
-            let context = native_plugin_ui_control_context(
-                "provider",
-                "connectionForm",
-                "first",
-                "root",
-                &control,
-            );
-            state.sync_control(context, &control, 2);
-        }
-        let (values, secrets) = state.connection_values("provider", "first");
-        assert_eq!(
-            values,
-            [
-                ("root/host".into(), serde_json::json!("device.local")),
-                ("root/enabled".into(), serde_json::json!(false)),
-                ("root/body".into(), serde_json::json!(""))
-            ]
-            .into()
-        );
-        assert_eq!(secrets["root/token"].as_str(), "private-token");
-        state.remove_surface("provider", "connectionForm", "first");
-        assert_eq!(
-            state.connection_values("provider", "first"),
-            (Default::default(), Default::default())
-        );
-        assert_eq!(
-            state.connection_values("provider", "second").0,
-            [("root/host".into(), serde_json::json!("other.local"))].into()
-        );
     }
 }

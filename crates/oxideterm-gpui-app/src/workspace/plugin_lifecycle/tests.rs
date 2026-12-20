@@ -25,7 +25,7 @@ use serde_json::Map;
 
 use super::test_support::*;
 use super::*;
-use crate::workspace::TerminalInputInterceptorResult;
+use oxideterm_gpui_terminal::TerminalInputInterceptorResult;
 
 const TEST_CONNECTIONS_REVISION: &str = "rev-connections";
 const TEST_CONNECTIONS_UPDATED_AT: &str = "2026-05-25T00:00:00Z";

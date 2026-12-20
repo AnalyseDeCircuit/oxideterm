@@ -5,8 +5,8 @@ use gpui::{Context, Task};
 use oxideterm_connections::{SshConfigHost, list_ssh_config_hosts};
 use oxideterm_gpui_shell::palette::{PaletteContent, PaletteModel, PaletteProvider};
 use std::{collections::HashSet, sync::Arc};
-pub(in crate::workspace) type CommandPaletteEntity = PaletteModel<DesktopPaletteProvider>;
-pub(in crate::workspace) struct DesktopPaletteProvider {
+pub type CommandPaletteEntity = PaletteModel<DesktopPaletteProvider>;
+pub struct DesktopPaletteProvider {
     ssh_config_hosts: Arc<[SshConfigHost]>,
     ssh_config_hosts_loading: bool,
 
@@ -33,7 +33,7 @@ impl PaletteProvider for DesktopPaletteProvider {
         self.ssh_config_hosts_loading = false;
     }
 }
-pub(super) trait DesktopPalette: Sized {
+pub trait DesktopPalette: Sized {
     fn open(&mut self, auto_load: bool, names: HashSet<String>, cx: &mut Context<Self>);
     fn reload_ssh_config_hosts(
         &mut self,
@@ -125,8 +125,8 @@ mod tests {
 
     use super::super::{PaletteAction, PaletteItem, PaletteSection, RankedItem};
     use super::*;
-    use crate::workspace::LucideIcon;
     use oxideterm_gpui_shell::palette::{ShellPaletteRequest, key_request};
+    use oxideterm_gpui_ui::icons::LucideIcon;
     use oxideterm_workspace::CommandPaletteMode as PaletteMode;
     use std::time::Duration;
 

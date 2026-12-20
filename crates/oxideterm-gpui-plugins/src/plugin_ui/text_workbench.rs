@@ -7,7 +7,7 @@ use std::time::Duration;
 const MAX_TEXT_BYTES: usize = 256 * 1024;
 
 /// Editors belong to the open surface; raw text never enters contribution metadata.
-pub(super) struct PluginTextWorkbench {
+pub struct PluginTextWorkbench {
     plugin: plugin_host::NativePluginInfo,
     control: plugin_host::NativePluginDeclarativeUiControl,
     runtime: Arc<tokio::runtime::Runtime>,
@@ -24,7 +24,7 @@ pub(super) struct PluginTextWorkbench {
 }
 
 impl PluginTextWorkbench {
-    pub(super) fn update_definition(
+    pub fn update_definition(
         &mut self,
         plugin: plugin_host::NativePluginInfo,
         control: plugin_host::NativePluginDeclarativeUiControl,
@@ -85,7 +85,7 @@ impl PluginTextWorkbench {
         }
     }
 
-    pub(super) fn new(
+    pub fn new(
         plugin: plugin_host::NativePluginInfo,
         control: plugin_host::NativePluginDeclarativeUiControl,
         runtime: Arc<tokio::runtime::Runtime>,
@@ -120,7 +120,7 @@ impl PluginTextWorkbench {
             .to_string()
     }
 
-    pub(super) fn set_input(&mut self, text: Zeroizing<String>, cx: &mut Context<Self>) {
+    pub fn set_input(&mut self, text: Zeroizing<String>, cx: &mut Context<Self>) {
         if text.len() > MAX_TEXT_BYTES {
             self.error = Some(self.label("limit"));
         } else {

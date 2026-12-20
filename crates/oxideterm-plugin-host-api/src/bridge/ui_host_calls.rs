@@ -6,14 +6,15 @@ use std::sync::mpsc;
 use serde_json::{Value, json};
 
 use super::{
+    requests::{NativePluginConfirmRequest, NativePluginSyncRequest},
     sync::native_plugin_emit_sync_progress,
-    types::{NativePluginConfirmRequest, NativePluginSyncRequest},
 };
-use crate::workspace::{delivery, plugin_runtime};
+use crate::runtime as plugin_runtime;
+use oxideterm_workspace::delivery;
 
 // These UI host calls bounce synchronous plugin requests into Workspace-owned
 // UI channels while preserving the JS Promise-style response shape.
-pub(super) fn native_plugin_show_confirm_response(
+pub fn native_plugin_show_confirm_response(
     plugin_id: &str,
     call: plugin_runtime::PluginHostCall,
     confirm_tx: &delivery::ActiveDeliverySender<NativePluginConfirmRequest>,
@@ -73,7 +74,7 @@ fn native_plugin_confirm_args(args: &Value) -> Result<(String, String), String> 
     Ok((title.to_string(), description.to_string()))
 }
 
-pub(super) fn native_plugin_show_progress_response(
+pub fn native_plugin_show_progress_response(
     plugin_id: &str,
     call: plugin_runtime::PluginHostCall,
     sync_tx: Option<&delivery::ActiveDeliverySender<NativePluginSyncRequest>>,

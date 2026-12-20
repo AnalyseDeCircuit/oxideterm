@@ -10,11 +10,11 @@ use oxideterm_ssh::{
 };
 use serde_json::{Map, Value, json};
 
-pub(super) use oxideterm_plugin_host_api::readonly::{
+pub use crate::readonly::{
     native_plugin_session_state_map, native_plugin_session_state_map_from_nodes,
 };
 
-pub(super) fn native_plugin_connection_snapshot(connection: &ConnectionInfo) -> Value {
+pub fn native_plugin_connection_snapshot(connection: &ConnectionInfo) -> Value {
     // Tauri pluginUtils.toSnapshot exposes this exact read-only projection from
     // SshConnectionInfo. Native derives terminal ids from registry consumers so
     // the plugin never receives transport handles, auth material, or pool keys.
@@ -33,7 +33,7 @@ pub(super) fn native_plugin_connection_snapshot(connection: &ConnectionInfo) -> 
     })
 }
 
-pub(super) fn native_plugin_connection_state(state: &ConnectionState) -> Value {
+pub fn native_plugin_connection_state(state: &ConnectionState) -> Value {
     match state {
         ConnectionState::Connecting => json!("connecting"),
         ConnectionState::Active => json!("active"),
@@ -62,7 +62,7 @@ fn native_plugin_connection_terminal_ids(consumers: &[ConnectionConsumer]) -> Ve
     terminal_ids
 }
 
-pub(super) fn native_plugin_session_tree_from_nodes(
+pub fn native_plugin_session_tree_from_nodes(
     mut nodes: Vec<NodeMetadataSnapshot>,
     titles: &HashMap<String, String>,
     terminal_ids_by_node: &HashMap<String, Vec<String>>,
@@ -123,7 +123,7 @@ fn native_plugin_session_node_snapshot(
     value
 }
 
-pub(super) fn native_plugin_session_connection_state(
+pub fn native_plugin_session_connection_state(
     readiness: &NodeReadiness,
     error: Option<&str>,
     terminal_count: usize,
@@ -145,7 +145,7 @@ pub(super) fn native_plugin_session_connection_state(
     }
 }
 
-pub(super) fn native_plugin_event_log_entries<'a>(
+pub fn native_plugin_event_log_entries<'a>(
     entries: impl Iterator<Item = &'a EventLogEntry>,
 ) -> Vec<Value> {
     entries
@@ -153,7 +153,7 @@ pub(super) fn native_plugin_event_log_entries<'a>(
         .collect()
 }
 
-pub(super) fn native_plugin_event_log_entry_snapshot(entry: &EventLogEntry) -> Value {
+pub fn native_plugin_event_log_entry_snapshot(entry: &EventLogEntry) -> Value {
     let mut snapshot = Map::new();
     snapshot.insert("id".to_string(), json!(entry.id));
     snapshot.insert(

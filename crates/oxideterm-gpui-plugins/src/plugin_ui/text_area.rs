@@ -1,10 +1,10 @@
 use super::*;
 use oxideterm_gpui_editor::{EditorPresentation, TextEditorView};
 
-pub(super) struct TextAreaChanged(pub Zeroizing<String>);
+pub struct TextAreaChanged(pub Zeroizing<String>);
 
 /// The shared editor owns selection, composition, undo and scroll state.
-pub(super) struct PluginTextArea {
+pub struct PluginTextArea {
     editor: Entity<TextEditorView>,
     source: Zeroizing<String>,
     version: u64,
@@ -16,10 +16,10 @@ pub(super) struct PluginTextArea {
 impl gpui::EventEmitter<TextAreaChanged> for PluginTextArea {}
 
 impl PluginTextArea {
-    pub(super) fn is_focused(&self, window: &Window, cx: &App) -> bool {
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
         self.editor.read(cx).focus_handle(cx).is_focused(window)
     }
-    pub(super) fn new(
+    pub fn new(
         control: &plugin_host::NativePluginDeclarativeUiControl,
         tokens: ThemeTokens,
         i18n: &I18n,
@@ -63,7 +63,7 @@ impl PluginTextArea {
         }
     }
 
-    pub(super) fn update_definition(
+    pub fn update_definition(
         &mut self,
         control: &plugin_host::NativePluginDeclarativeUiControl,
         tokens: ThemeTokens,

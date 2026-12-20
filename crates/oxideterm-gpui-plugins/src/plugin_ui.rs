@@ -1,0 +1,607 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use crate::plugin_host;
+use gpui::{prelude::*, *};
+use oxideterm_gpui_ui::{
+    icons::LucideIcon,
+    select::OverlayAnchor,
+    virtual_list::{TauriVirtualListSpec, tauri_virtual_list, tauri_virtual_list_state},
+};
+use oxideterm_i18n::I18n;
+use oxideterm_theme::ThemeTokens;
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
+use zeroize::Zeroizing;
+mod controls;
+mod text_area;
+mod text_workbench;
+pub use controls::{ControlStyle, SchemaLayout};
+pub use text_area::{PluginTextArea, TextAreaChanged};
+pub use text_workbench::PluginTextWorkbench;
+#[cfg(test)]
+mod tests;
+
+const NATIVE_PLUGIN_UI_LIST_OVERSCAN: usize = 8;
+const NATIVE_PLUGIN_UI_MAX_VISIBLE_ROWS: usize = 8;
+const NATIVE_PLUGIN_UI_TABLE_COLUMN_WIDTH: f32 = 120.0;
+const NATIVE_PLUGIN_UI_TABLE_COLUMN_MIN_WIDTH: f32 = 64.0;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePluginUiControlContext {
+    pub plugin_id: String,
+    pub surface_kind: String,
+    pub surface_id: String,
+    pub section_id: String,
+    pub control_id: String,
+    pub control_kind: String,
+}
+
+enum NativePluginUiControlDraft {
+    Text(Zeroizing<String>),
+    Value(serde_json::Value),
+}
+
+struct NativePluginUiControlState {
+    context: NativePluginUiControlContext,
+    draft: NativePluginUiControlDraft,
+    source_signature: u64,
+    render_generation: u64,
+    select_options: Vec<plugin_host::NativePluginDeclarativeUiOption>,
+}
+
+struct NativePluginDataState {
+    list: ListState,
+    rows: Arc<Vec<serde_json::Value>>,
+    focus: FocusHandle,
+}
+
+impl NativePluginDataState {
+    fn update_rows(&mut self, rows: Arc<Vec<serde_json::Value>>, row_key: Option<&str>) {
+        if self.rows == rows {
+            return;
+        }
+        let mut anchor = self.list.logical_scroll_top();
+        if let Some(key) = row_key
+            && let Some(identity) = self.rows.get(anchor.item_ix).and_then(|row| row.get(key))
+            && let Some(index) = rows.iter().position(|row| row.get(key) == Some(identity))
+        {
+            anchor.item_ix = index;
+        }
+        anchor.item_ix = anchor.item_ix.min(rows.len().saturating_sub(1));
+        self.list.splice(0..self.rows.len(), rows.len());
+        self.list.scroll_to(anchor);
+        self.rows = rows;
+    }
+}
+
+#[derive(Default)]
+pub struct NativePluginUiState {
+    controls: HashMap<u64, NativePluginUiControlState>,
+    workbenches: HashMap<u64, Entity<PluginTextWorkbench>>,
+    text_areas: HashMap<u64, (Entity<PluginTextArea>, Subscription)>,
+    data_views: HashMap<u64, NativePluginDataState>,
+    pub focused_input: Option<u64>,
+    pub open_select: Option<u64>,
+    select_window: Option<gpui::WindowId>,
+    select_anchors: HashMap<(gpui::WindowId, u64), OverlayAnchor>,
+    render_generation: u64,
+}
+
+impl NativePluginUiState {
+    pub fn focused_text_area_context(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<&NativePluginUiControlContext> {
+        self.text_areas
+            .iter()
+            .find(|(_, (area, _))| area.read(cx).is_focused(window, cx))
+            .and_then(|(key, _)| self.context(*key))
+    }
+    pub fn set_context_value(
+        &mut self,
+        context: &NativePluginUiControlContext,
+        value: serde_json::Value,
+    ) {
+        let key = native_plugin_ui_control_key(context);
+        if let Some(state) = self.controls.get_mut(&key) {
+            state.draft = if matches!(
+                context.control_kind.as_str(),
+                "text" | "password" | "textarea"
+            ) {
+                NativePluginUiControlDraft::Text(Zeroizing::new(
+                    value.as_str().unwrap_or_default().to_string(),
+                ))
+            } else {
+                NativePluginUiControlDraft::Value(value)
+            };
+        }
+    }
+
+    pub fn connection_values(
+        &self,
+        plugin: &str,
+        surface: &str,
+    ) -> (
+        std::collections::BTreeMap<String, serde_json::Value>,
+        std::collections::BTreeMap<String, Zeroizing<String>>,
+    ) {
+        let mut values = std::collections::BTreeMap::new();
+        let mut secrets = std::collections::BTreeMap::new();
+        for (key, state) in &self.controls {
+            let context = &state.context;
+            if context.plugin_id != plugin
+                || context.surface_id != surface
+                || context.surface_kind != "connectionForm"
+            {
+                continue;
+            }
+            let field = format!("{}/{}", context.section_id, context.control_id);
+            if context.control_kind == "password" {
+                if let Some(text) = self.text(*key) {
+                    secrets.insert(field, Zeroizing::new(text.to_string()));
+                }
+            } else if matches!(
+                context.control_kind.as_str(),
+                "text" | "textarea" | "number" | "checkbox" | "select"
+            ) {
+                if let Some(mut value) = self.value(*key) {
+                    if value.is_null() {
+                        match context.control_kind.as_str() {
+                            "checkbox" => value = serde_json::Value::Bool(false),
+                            "textarea" => value = serde_json::Value::String(String::new()),
+                            _ => {}
+                        }
+                    }
+                    values.insert(field, value);
+                }
+            }
+        }
+        (values, secrets)
+    }
+
+    pub fn begin_surface_render(&mut self) -> u64 {
+        self.render_generation = self.render_generation.wrapping_add(1);
+        self.render_generation
+    }
+
+    pub fn sync_control(
+        &mut self,
+        context: NativePluginUiControlContext,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        render_generation: u64,
+    ) -> u64 {
+        let key = native_plugin_ui_control_key(&context);
+        let source_signature = native_plugin_ui_source_signature(control.value.as_ref());
+        match self.controls.get_mut(&key) {
+            Some(state) => {
+                state.context = context;
+                state.render_generation = render_generation;
+                state.select_options = control.options.clone().unwrap_or_default();
+                if state.source_signature != source_signature {
+                    state.draft = native_plugin_ui_control_source_draft(control);
+                    state.source_signature = source_signature;
+                }
+            }
+            None => {
+                self.controls.insert(
+                    key,
+                    NativePluginUiControlState {
+                        context,
+                        draft: native_plugin_ui_control_source_draft(control),
+                        source_signature,
+                        render_generation,
+                        select_options: control.options.clone().unwrap_or_default(),
+                    },
+                );
+            }
+        }
+        key
+    }
+
+    pub fn finish_surface_render(
+        &mut self,
+        plugin_id: &str,
+        surface_kind: &str,
+        surface_id: &str,
+        render_generation: u64,
+    ) {
+        self.controls.retain(|_, state| {
+            state.context.plugin_id != plugin_id
+                || state.context.surface_kind != surface_kind
+                || state.context.surface_id != surface_id
+                || state.render_generation == render_generation
+        });
+        self.clear_stale_focus();
+    }
+
+    pub fn remove_surface(&mut self, plugin_id: &str, surface_kind: &str, surface_id: &str) {
+        // Destroying a surface drops its zeroizing drafts immediately instead
+        // of retaining hidden password text until workspace shutdown.
+        self.controls.retain(|_, state| {
+            state.context.plugin_id != plugin_id
+                || state.context.surface_kind != surface_kind
+                || state.context.surface_id != surface_id
+        });
+        self.clear_stale_focus();
+    }
+
+    pub fn remove_plugin(&mut self, plugin_id: &str) {
+        // Runtime deactivation invalidates every declarative surface for the plugin.
+        self.controls
+            .retain(|_, state| state.context.plugin_id != plugin_id);
+        self.clear_stale_focus();
+    }
+
+    fn clear_stale_focus(&mut self) {
+        self.text_areas.retain(|key, _| {
+            self.controls
+                .get(key)
+                .is_some_and(|state| state.context.control_kind == "textarea")
+        });
+        self.data_views.retain(|key, _| {
+            self.controls.get(key).is_some_and(|state| {
+                matches!(state.context.control_kind.as_str(), "table" | "list")
+            })
+        });
+        self.workbenches
+            .retain(|key, _| self.controls.contains_key(key));
+        self.select_anchors
+            .retain(|(_, key), _| self.controls.contains_key(key));
+        if self
+            .focused_input
+            .is_some_and(|key| !self.controls.contains_key(&key))
+        {
+            self.focused_input = None;
+        }
+        if self
+            .open_select
+            .is_some_and(|key| !self.controls.contains_key(&key))
+        {
+            self.open_select = None;
+        }
+    }
+
+    pub fn context(&self, key: u64) -> Option<&NativePluginUiControlContext> {
+        self.controls.get(&key).map(|state| &state.context)
+    }
+
+    pub fn text(&self, key: u64) -> Option<&str> {
+        match &self.controls.get(&key)?.draft {
+            NativePluginUiControlDraft::Text(value) => Some(value.as_str()),
+            NativePluginUiControlDraft::Value(_) => None,
+        }
+    }
+
+    pub fn value(&self, key: u64) -> Option<serde_json::Value> {
+        match &self.controls.get(&key)?.draft {
+            NativePluginUiControlDraft::Text(value) => {
+                Some(serde_json::Value::String(value.to_string()))
+            }
+            NativePluginUiControlDraft::Value(value) => Some(value.clone()),
+        }
+    }
+
+    pub fn text_mut(&mut self, key: u64) -> Option<&mut String> {
+        match &mut self.controls.get_mut(&key)?.draft {
+            NativePluginUiControlDraft::Text(value) => Some(value),
+            NativePluginUiControlDraft::Value(_) => None,
+        }
+    }
+
+    pub fn set_value(&mut self, key: u64, value: serde_json::Value) -> bool {
+        let Some(state) = self.controls.get_mut(&key) else {
+            return false;
+        };
+        state.draft = NativePluginUiControlDraft::Value(value);
+        true
+    }
+}
+
+pub fn native_plugin_ui_control_key(context: &NativePluginUiControlContext) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    context.plugin_id.hash(&mut hasher);
+    context.surface_kind.hash(&mut hasher);
+    context.surface_id.hash(&mut hasher);
+    context.section_id.hash(&mut hasher);
+    context.control_id.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn native_plugin_ui_source_signature(value: Option<&serde_json::Value>) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    serde_json::to_string(value.unwrap_or(&serde_json::Value::Null))
+        .unwrap_or_default()
+        .hash(&mut hasher);
+    hasher.finish()
+}
+
+fn native_plugin_ui_control_source_draft(
+    control: &plugin_host::NativePluginDeclarativeUiControl,
+) -> NativePluginUiControlDraft {
+    if matches!(control.kind.as_str(), "text" | "password" | "number") {
+        NativePluginUiControlDraft::Text(Zeroizing::new(native_plugin_control_value_label(control)))
+    } else {
+        NativePluginUiControlDraft::Value(control.value.clone().unwrap_or(serde_json::Value::Null))
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NativePluginSidebarPanelSelection {
+    // Native keeps the selected plugin panel as data instead of encoding it in
+    // a string key, but it represents Tauri's `plugin:<pluginId>:<panelId>`.
+    pub plugin_id: String,
+    pub panel_id: String,
+}
+
+/// Locale tag shared by plugin-facing surfaces: schema translation keys and
+/// locale bundle file names inside plugin packages use the same tags.
+pub fn native_plugin_locale_tag(locale: oxideterm_i18n::Locale) -> &'static str {
+    use oxideterm_i18n::Locale;
+    match locale {
+        Locale::De => "de",
+        Locale::En => "en",
+        Locale::EsEs => "es-ES",
+        Locale::FrFr => "fr-FR",
+        Locale::It => "it",
+        Locale::Ja => "ja",
+        Locale::Ko => "ko",
+        Locale::PtBr => "pt-BR",
+        Locale::Vi => "vi",
+        Locale::ZhCn => "zh-CN",
+        Locale::ZhTw => "zh-TW",
+    }
+}
+
+pub fn localize_native_plugin_schema(
+    schema: &mut plugin_host::NativePluginDeclarativeUiSchema,
+    locale: oxideterm_i18n::Locale,
+) {
+    let locale = native_plugin_locale_tag(locale);
+    let Some(messages) = schema
+        .translations
+        .get(locale)
+        .or_else(|| schema.translations.get("en"))
+        .cloned()
+    else {
+        return;
+    };
+    schema.translations.clear();
+    fn translate(value: &mut serde_json::Value, messages: &HashMap<String, String>) {
+        match value {
+            serde_json::Value::String(text) => {
+                if let Some(translated) = text.strip_prefix('@').and_then(|key| messages.get(key)) {
+                    *text = translated.clone();
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for item in items {
+                    translate(item, messages)
+                }
+            }
+            serde_json::Value::Object(items) => {
+                for item in items.values_mut() {
+                    translate(item, messages)
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Ok(mut value) = serde_json::to_value(&*schema) {
+        translate(&mut value, &messages);
+        if let Ok(localized) = serde_json::from_value(value) {
+            *schema = localized;
+        }
+    }
+}
+
+pub fn native_plugin_ui_control_context(
+    plugin_id: &str,
+    surface_kind: &str,
+    surface_id: &str,
+    section_id: &str,
+    control: &plugin_host::NativePluginDeclarativeUiControl,
+) -> NativePluginUiControlContext {
+    NativePluginUiControlContext {
+        plugin_id: plugin_id.to_string(),
+        surface_kind: surface_kind.to_string(),
+        surface_id: surface_id.to_string(),
+        section_id: section_id.to_string(),
+        control_id: control.id.clone().unwrap_or_else(|| control.kind.clone()),
+        control_kind: control.kind.clone(),
+    }
+}
+
+pub fn native_plugin_button_options(
+    control: &plugin_host::NativePluginDeclarativeUiControl,
+) -> oxideterm_gpui_ui::button::ButtonOptions {
+    let variant = match control.variant.as_deref() {
+        Some("secondary") => oxideterm_gpui_ui::button::ButtonVariant::Secondary,
+        Some("outline") => oxideterm_gpui_ui::button::ButtonVariant::Outline,
+        Some("ghost") => oxideterm_gpui_ui::button::ButtonVariant::Ghost,
+        Some("destructive") => oxideterm_gpui_ui::button::ButtonVariant::Destructive,
+        Some("link") => oxideterm_gpui_ui::button::ButtonVariant::Link,
+        _ => oxideterm_gpui_ui::button::ButtonVariant::Default,
+    };
+    let size = match control.size.as_deref() {
+        Some("small") => oxideterm_gpui_ui::button::ButtonSize::Sm,
+        Some("large") => oxideterm_gpui_ui::button::ButtonSize::Lg,
+        Some("icon") => oxideterm_gpui_ui::button::ButtonSize::Icon,
+        _ => oxideterm_gpui_ui::button::ButtonSize::Default,
+    };
+    oxideterm_gpui_ui::button::ButtonOptions {
+        variant,
+        size,
+        radius: oxideterm_gpui_ui::button::ButtonRadius::Md,
+        disabled: control.disabled || control.loading,
+    }
+}
+
+pub fn native_plugin_button_icon_size(tokens: &ThemeTokens, size: Option<&str>) -> f32 {
+    match size {
+        Some("small") => tokens.metrics.ui_button_sm_height,
+        Some("large") => tokens.metrics.ui_button_lg_height,
+        _ => tokens.metrics.ui_button_icon_size,
+    }
+}
+
+pub fn native_plugin_control_label(
+    control: &plugin_host::NativePluginDeclarativeUiControl,
+    fallback: &str,
+) -> String {
+    control
+        .label
+        .clone()
+        .or_else(|| control.id.clone())
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+pub fn native_plugin_control_text(
+    control: &plugin_host::NativePluginDeclarativeUiControl,
+) -> String {
+    control
+        .text
+        .clone()
+        .or_else(|| control.value.as_ref().map(native_plugin_ui_value_label))
+        .unwrap_or_default()
+}
+
+fn native_plugin_control_value_label(
+    control: &plugin_host::NativePluginDeclarativeUiControl,
+) -> String {
+    control
+        .value
+        .as_ref()
+        .map(native_plugin_ui_value_label)
+        .unwrap_or_default()
+}
+
+fn native_plugin_ui_value_label(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::String(value) => value.clone(),
+        serde_json::Value::Bool(value) => value.to_string(),
+        serde_json::Value::Number(value) => value.to_string(),
+        _ => serde_json::to_string(value).unwrap_or_default(),
+    }
+}
+
+pub fn native_plugin_password_event_value(
+    password: &str,
+    raw_access_approved: bool,
+) -> serde_json::Value {
+    if raw_access_approved {
+        // The owning plugin explicitly requested and received raw-credential
+        // approval; this is the single plaintext handoff out of host UI state.
+        serde_json::Value::String(password.to_string())
+    } else {
+        serde_json::json!({
+            "present": !password.is_empty(),
+            "redacted": true,
+        })
+    }
+}
+impl NativePluginUiState {
+    pub fn text_area(&self, key: u64) -> Option<Entity<PluginTextArea>> {
+        self.text_areas.get(&key).map(|(editor, _)| editor.clone())
+    }
+    pub fn retain_text_area(
+        &mut self,
+        key: u64,
+        editor: Entity<PluginTextArea>,
+        changes: Subscription,
+    ) {
+        self.text_areas.insert(key, (editor, changes));
+    }
+    pub fn toggle_select(&mut self, window: WindowId, key: u64) {
+        self.select_window = Some(window);
+        self.open_select = (self.open_select != Some(key)).then_some(key);
+    }
+    pub fn set_select_anchor(&mut self, window: WindowId, key: u64, anchor: OverlayAnchor) -> bool {
+        let previous = self.select_anchors.insert((window, key), anchor);
+        self.open_select == Some(key)
+            && self.select_window == Some(window)
+            && previous != Some(anchor)
+    }
+    pub fn select_anchor(&self, window: WindowId, key: u64) -> Option<OverlayAnchor> {
+        if self.select_window != Some(window) {
+            return None;
+        }
+        self.select_anchors.get(&(window, key)).copied()
+    }
+    pub(crate) fn workbench(&self, key: u64) -> Option<Entity<PluginTextWorkbench>> {
+        self.workbenches.get(&key).cloned()
+    }
+    pub(crate) fn retain_workbench(&mut self, key: u64, view: Entity<PluginTextWorkbench>) {
+        self.workbenches.insert(key, view);
+    }
+    pub fn select_options(
+        &self,
+        key: u64,
+    ) -> Option<&[plugin_host::NativePluginDeclarativeUiOption]> {
+        Some(&self.controls.get(&key)?.select_options)
+    }
+    pub fn data_focus(&self, key: u64) -> Option<FocusHandle> {
+        self.data_views.get(&key).map(|data| data.focus.clone())
+    }
+    pub fn native_plugin_data_view(
+        &mut self,
+        context: NativePluginUiControlContext,
+        control: &plugin_host::NativePluginDeclarativeUiControl,
+        generation: u64,
+        tokens: &ThemeTokens,
+        cx: &mut App,
+    ) -> (
+        Option<u64>,
+        ListState,
+        Arc<Vec<serde_json::Value>>,
+        serde_json::Value,
+    ) {
+        let rows = Arc::new(control.rows.clone().unwrap_or_default());
+        let row_height = if control.kind == "table" {
+            oxideterm_gpui_ui::TauriTableMetrics::from_tokens(tokens).row_min_height
+        } else {
+            tokens.metrics.ui_button_sm_height + tokens.spacing.one
+        };
+        let spec = TauriVirtualListSpec::new(px(row_height), NATIVE_PLUGIN_UI_LIST_OVERSCAN);
+        // Existing id-less display tables remain valid; stable state is opt-in by ID.
+        if control.id.is_none() {
+            return (
+                None,
+                tauri_virtual_list_state(rows.len(), ListAlignment::Top, spec),
+                rows,
+                serde_json::Value::Null,
+            );
+        }
+        let existing_key = native_plugin_ui_control_key(&context);
+        let focus = self
+            .data_focus(existing_key)
+            .unwrap_or_else(|| cx.focus_handle());
+        let key = self.sync_control(context, control, generation);
+        let data = self
+            .data_views
+            .entry(key)
+            .or_insert_with(|| NativePluginDataState {
+                list: tauri_virtual_list_state(rows.len(), ListAlignment::Top, spec),
+                rows: rows.clone(),
+                focus,
+            });
+        data.update_rows(rows, control.row_key.as_deref());
+        let list = data.list.clone();
+        let rows = data.rows.clone();
+        let mut selected = self.value(key).unwrap_or(serde_json::Value::Null);
+        if control.selectable
+            && !rows.iter().any(|row| {
+                control.row_key.as_ref().and_then(|field| row.get(field)) == Some(&selected)
+            })
+        {
+            selected = serde_json::Value::Null;
+            self.set_value(key, selected.clone());
+        }
+        (Some(key), list, rows, selected)
+    }
+}

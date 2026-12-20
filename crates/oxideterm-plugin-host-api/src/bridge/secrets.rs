@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
-use crate::workspace::plugin_runtime;
+use crate::runtime as plugin_runtime;
 
 struct SecretHostCallOwner(plugin_runtime::PluginHostCall);
 
@@ -21,7 +21,7 @@ impl Drop for SecretHostCallOwner {
 
 // Secrets are scoped by plugin id before they touch the shared key store, so a
 // plugin can never address another plugin's persisted account id by raw key.
-pub(super) fn native_plugin_secret_response(
+pub fn native_plugin_secret_response(
     plugin_id: &str,
     call: plugin_runtime::PluginHostCall,
     key_store: &oxideterm_ai::AiProviderKeyStore,
@@ -53,8 +53,7 @@ fn native_plugin_secret_result(
     match method {
         "get" => {
             let key = native_plugin_secret_key_arg(args)?;
-            let account_id =
-                oxideterm_plugin_host_api::secrets::plugin_secret_account_id(plugin_id, key)?;
+            let account_id = crate::secrets::plugin_secret_account_id(plugin_id, key)?;
             let secret = key_store
                 .get_provider_key_with_progress(&account_id, on_waiting)
                 .map_err(|error| format!("Failed to read plugin secret: {error}"))?;
@@ -71,9 +70,7 @@ fn native_plugin_secret_result(
             let keys = native_plugin_secret_keys_arg(args)?;
             let mut account_ids = Vec::with_capacity(keys.len());
             for key in &keys {
-                account_ids.push(
-                    oxideterm_plugin_host_api::secrets::plugin_secret_account_id(plugin_id, key)?,
-                );
+                account_ids.push(crate::secrets::plugin_secret_account_id(plugin_id, key)?);
             }
             let secrets = key_store
                 .get_provider_keys_with_progress(&account_ids, on_waiting)
@@ -96,8 +93,7 @@ fn native_plugin_secret_result(
         }
         "set" => {
             let key = native_plugin_secret_key_arg(args)?;
-            let account_id =
-                oxideterm_plugin_host_api::secrets::plugin_secret_account_id(plugin_id, key)?;
+            let account_id = crate::secrets::plugin_secret_account_id(plugin_id, key)?;
             let value = take_native_plugin_secret_value(args)?;
             let deletes_secret = value.is_empty();
             // Move the JSON string into the zeroizing owner instead of cloning
@@ -115,8 +111,7 @@ fn native_plugin_secret_result(
         }
         "has" => {
             let key = native_plugin_secret_key_arg(args)?;
-            let account_id =
-                oxideterm_plugin_host_api::secrets::plugin_secret_account_id(plugin_id, key)?;
+            let account_id = crate::secrets::plugin_secret_account_id(plugin_id, key)?;
             let present = key_store.has_provider_key(&account_id);
             if present {
                 key_store
@@ -127,8 +122,7 @@ fn native_plugin_secret_result(
         }
         "delete" => {
             let key = native_plugin_secret_key_arg(args)?;
-            let account_id =
-                oxideterm_plugin_host_api::secrets::plugin_secret_account_id(plugin_id, key)?;
+            let account_id = crate::secrets::plugin_secret_account_id(plugin_id, key)?;
             key_store
                 .delete_provider_key(&account_id)
                 .map_err(|error| format!("Failed to delete plugin secret: {error}"))?;

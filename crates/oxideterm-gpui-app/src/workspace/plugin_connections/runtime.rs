@@ -478,43 +478,6 @@ fn ssh_terminal_command(value: &serde_json::Value) -> Option<(NodeId, String)> {
     ))
 }
 
-impl PluginConnections {
-    pub(in crate::workspace) fn apply_message(
-        &mut self,
-        plugin: &str,
-        message: &plugin_runtime::PluginOutboundMessage,
-    ) -> Option<Result<(), String>> {
-        let plugin_runtime::PluginOutboundMessage::RegisterContribution { registration } = message
-        else {
-            return None;
-        };
-        let instance = registration.metadata.get("connectionId")?.as_str();
-        Some((|| {
-            let instance = instance.ok_or("Invalid connection identity")?;
-            if registration.plugin_id != plugin
-                || registration.kind != plugin_runtime::PluginRegistrationKind::Tab
-            {
-                return Err("Invalid connection view owner".into());
-            }
-            // Late pushes cannot recreate a consumer after closure.
-            let Some(session) = self.sessions.get_mut(instance) else {
-                return Ok(());
-            };
-            if session.plugin_id != plugin {
-                return Err("Invalid connection view owner".into());
-            }
-            if !matches!(session.status, "connecting" | "connected") || session.terminal.is_some() {
-                return Ok(());
-            }
-            let schema = serde_json::from_value(registration.metadata["schema"].clone())
-                .map_err(|_| "Invalid connection view")?;
-            plugin_host::validate_native_plugin_declarative_ui_schema(&schema)?;
-            session.schema = Some(schema);
-            Ok(())
-        })())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

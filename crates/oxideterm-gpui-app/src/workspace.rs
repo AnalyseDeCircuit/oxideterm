@@ -35,7 +35,8 @@ mod onboarding;
 mod overlay;
 mod pane_tree;
 mod plugin_connections;
-mod plugin_entity;
+use oxideterm_gpui_plugins::plugin_entity;
+mod plugin_discovery;
 mod plugin_lifecycle;
 mod plugin_manager;
 mod plugin_preview;
@@ -144,13 +145,13 @@ use oxideterm_gpui_terminal::{
     TerminalBroadcastInputKind, TerminalCommandSelectionLabels, TerminalContextAction,
     TerminalHighlightRule as UiHighlightRule, TerminalHighlightRuleSetOverride,
     TerminalHistoryStore, TerminalInputBroadcaster, TerminalInputInterceptor,
-    TerminalInputInterceptorResult, TerminalKittyFileTransmissionLabels, TerminalModemLabels,
-    TerminalNotice, TerminalNoticeVariant, TerminalOutputProcessor, TerminalPane,
-    TerminalPaneEvent, TerminalPasteLabels, TerminalPerformanceOverlayLabels,
-    TerminalRecordingState, TerminalRecordingStatus, TerminalSearchStatus,
-    TerminalSemanticSchemeSource, TerminalSerialControlLabels, TerminalSessionLogContext,
-    TerminalSessionLogLabels, TerminalSessionLogOptions, TerminalSessionLogState,
-    TerminalSessionLogStatus, TerminalTmuxLabels, TerminalToolbarActionSpec, TerminalTrzszLabels,
+    TerminalKittyFileTransmissionLabels, TerminalModemLabels, TerminalNotice,
+    TerminalNoticeVariant, TerminalOutputProcessor, TerminalPane, TerminalPaneEvent,
+    TerminalPasteLabels, TerminalPerformanceOverlayLabels, TerminalRecordingState,
+    TerminalRecordingStatus, TerminalSearchStatus, TerminalSemanticSchemeSource,
+    TerminalSerialControlLabels, TerminalSessionLogContext, TerminalSessionLogLabels,
+    TerminalSessionLogOptions, TerminalSessionLogState, TerminalSessionLogStatus,
+    TerminalTmuxLabels, TerminalToolbarActionSpec, TerminalTrzszLabels,
     TerminalUiPreferenceOverrides, TerminalUiPreferences, TerminalUiTheme,
     TerminalWorkingDirectorySource, detect_custom_privilege_prompt, prune_terminal_session_logs,
 };
@@ -289,9 +290,7 @@ use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId, select_anchor_pro
 use oxideterm_gpui_ui::text_input::TextInputAnchor;
 use oxideterm_gpui_ui::typography::tauri_ui_font_family as settings_ui_font_family;
 pub(super) use selectable_text::{SelectableTextRole, SelectableTextScrollExt};
-pub(super) use virtual_list::{
-    TauriVirtualListSpec, tauri_virtual_list, tauri_virtual_list_state, tauri_virtual_uniform_list,
-};
+pub(super) use virtual_list::{TauriVirtualListSpec, tauri_virtual_list, tauri_virtual_list_state};
 use virtual_list::{VirtualListSignatureCache, sync_tauri_variable_list_state_by_signatures};
 
 const SETTINGS_SCROLL_CARET_PAUSE_MS: u64 = 700;
@@ -321,15 +320,7 @@ pub(super) enum ConfirmKeyboardAction {
     Handled,
 }
 
-#[derive(Debug)]
-struct ShortcutsModalState {
-    open: bool,
-    presence: oxideterm_gpui_ui::motion::ExitPresence,
-    motion_generation: usize,
-    exit_task: Option<Task<()>>,
-    query: String,
-    scroll_handle: UniformListScrollHandle,
-}
+use oxideterm_gpui_palette::shortcuts::ShortcutsModalState;
 
 use oxideterm_gpui_ai::state::AiModelSelectorScope;
 

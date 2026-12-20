@@ -7,11 +7,7 @@ pub(super) struct TransferSummary {
     pub(super) state: BackgroundTransferState,
 }
 
-#[derive(Clone)]
-pub(super) enum BackgroundTaskTarget {
-    Transfer(String),
-    Reconnect(NodeId),
-}
+pub(super) use oxideterm_gpui_palette::BackgroundTaskTarget;
 
 impl WorkspaceApp {
     pub(super) fn observe_background_transfers(

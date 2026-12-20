@@ -3,12 +3,12 @@
 
 use oxideterm_gpui_terminal::{TerminalNotice, TerminalNoticeVariant};
 
-pub(in crate::workspace) use oxideterm_plugin_host_api::app::{
+pub use oxideterm_plugin_host_api::app::{
     native_plugin_custom_event_from_args, native_plugin_layout_snapshot,
     native_plugin_theme_snapshot,
 };
 
-pub(super) fn native_plugin_notification_variant(severity: &str) -> TerminalNoticeVariant {
+pub fn native_plugin_notification_variant(severity: &str) -> TerminalNoticeVariant {
     match severity {
         "error" => TerminalNoticeVariant::Error,
         "warning" => TerminalNoticeVariant::Warning,
@@ -16,17 +16,17 @@ pub(super) fn native_plugin_notification_variant(severity: &str) -> TerminalNoti
     }
 }
 
-pub(super) fn native_plugin_progress_key(plugin_id: &str, registration_id: &str) -> String {
+pub fn native_plugin_progress_key(plugin_id: &str, registration_id: &str) -> String {
     format!("{plugin_id}:{registration_id}")
 }
 
-pub(super) fn native_plugin_progress_is_done(value: &serde_json::Value) -> bool {
+pub fn native_plugin_progress_is_done(value: &serde_json::Value) -> bool {
     ["done", "completed", "dismissed"]
         .iter()
         .any(|key| value.get(*key).and_then(serde_json::Value::as_bool) == Some(true))
 }
 
-pub(super) fn native_plugin_progress_notice(
+pub fn native_plugin_progress_notice(
     plugin_id: &str,
     registration_id: &str,
     value: serde_json::Value,
@@ -77,10 +77,10 @@ fn native_plugin_progress_percent(value: &serde_json::Value) -> Option<f32> {
     Some(((current / total) as f32 * 100.0).clamp(0.0, 100.0))
 }
 
-pub(super) fn native_plugin_notice_title(plugin_id: &str, title: String) -> String {
+pub fn native_plugin_notice_title(plugin_id: &str, title: String) -> String {
     format!("{title} ({plugin_id})")
 }
 
-pub(super) fn native_plugin_dialog_title(plugin_id: &str, title: &str) -> String {
+pub fn native_plugin_dialog_title(plugin_id: &str, title: &str) -> String {
     native_plugin_notice_title(plugin_id, title.to_string())
 }

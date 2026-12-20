@@ -11,6 +11,10 @@ default = []
 wasm-runtime = ["dep:oxideterm-plugin-wasm-runtime"]
 
 [dependencies]
+anyhow.workspace = true
+oxideterm-workspace = { path = "../oxideterm-workspace" }
+oxideterm-notification-center = { path = "../oxideterm-notification-center" }
+oxideterm-quick-commands = { path = "../oxideterm-quick-commands" }
 oxideterm-environment = { path = "../oxideterm-environment" }
 base64.workspace = true
 chrono.workspace = true

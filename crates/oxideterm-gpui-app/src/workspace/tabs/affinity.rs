@@ -1,19 +1,8 @@
 use super::*;
 use crate::workspace::standalone_connections::StandaloneConnectionSurface;
 
-/// Runtime identity, never a hostname or a saved profile shared by separate connections.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(in crate::workspace) enum TabAffinity {
-    Global,
-    LocalTerminal,
-    Ssh(NodeId),
-    Standalone(String),
-    FileTransfer(String),
-    Plugin(String),
-}
-
+pub(in crate::workspace) use oxideterm_gpui_palette::{TabAffinity, TabScope};
 use oxideterm_gpui_shell::tabs::TabContent;
-pub(in crate::workspace) type TabScope = oxideterm_gpui_shell::tabs::TabScope<TabAffinity>;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn tab_affinities(&self, tab_id: TabId, cx: &App) -> Vec<TabAffinity> {

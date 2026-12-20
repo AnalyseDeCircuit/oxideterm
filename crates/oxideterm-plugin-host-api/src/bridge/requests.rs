@@ -3,19 +3,17 @@
 
 use std::sync::mpsc;
 
+use crate::sync::{NativePluginOxideImportOptions, NativePluginQuickCommandImportStrategy};
 use oxideterm_connections::{
     SavedConnectionsConflictStrategy, SavedConnectionsSyncSnapshot,
     oxide_file::ImportResultEnvelope,
 };
-use oxideterm_plugin_host_api::sync::{
-    NativePluginOxideImportOptions, NativePluginQuickCommandImportStrategy,
-};
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::workspace::plugin_runtime;
+use crate::runtime as plugin_runtime;
 
-pub(in crate::workspace) enum NativePluginRuntimeDelivery {
+pub enum NativePluginRuntimeDelivery {
     ConnectionClose {
         plugin_id: String,
         generation: u64,
@@ -61,20 +59,20 @@ pub(in crate::workspace) enum NativePluginRuntimeDelivery {
     },
 }
 
-pub(in crate::workspace) struct NativePluginConfirmRequest {
-    pub(in crate::workspace) plugin_id: String,
-    pub(in crate::workspace) request_id: String,
-    pub(in crate::workspace) title: String,
-    pub(in crate::workspace) description: String,
-    pub(in crate::workspace) response_tx: mpsc::Sender<bool>,
+pub struct NativePluginConfirmRequest {
+    pub plugin_id: String,
+    pub request_id: String,
+    pub title: String,
+    pub description: String,
+    pub response_tx: mpsc::Sender<bool>,
 }
 
-pub(in crate::workspace) struct NativePluginConfirmDialog {
-    pub(super) plugin_id: String,
-    pub(super) request_id: String,
-    pub(super) title: String,
-    pub(super) description: String,
-    pub(super) response_tx: mpsc::Sender<bool>,
+pub struct NativePluginConfirmDialog {
+    pub plugin_id: String,
+    pub request_id: String,
+    pub title: String,
+    pub description: String,
+    pub response_tx: mpsc::Sender<bool>,
     response_sent: bool,
 }
 
@@ -92,7 +90,7 @@ impl From<NativePluginConfirmRequest> for NativePluginConfirmDialog {
 }
 
 impl NativePluginConfirmDialog {
-    pub(in crate::workspace) fn respond(&mut self, confirmed: bool) -> bool {
+    pub fn respond(&mut self, confirmed: bool) -> bool {
         if self.response_sent {
             return false;
         }
@@ -104,14 +102,14 @@ impl NativePluginConfirmDialog {
     }
 }
 
-pub(in crate::workspace) struct NativePluginTerminalRequest {
-    pub(in crate::workspace) plugin_id: String,
-    pub(in crate::workspace) request_id: String,
-    pub(in crate::workspace) action: NativePluginTerminalAction,
-    pub(in crate::workspace) response_tx: mpsc::Sender<plugin_runtime::PluginResponse>,
+pub struct NativePluginTerminalRequest {
+    pub plugin_id: String,
+    pub request_id: String,
+    pub action: NativePluginTerminalAction,
+    pub response_tx: mpsc::Sender<plugin_runtime::PluginResponse>,
 }
 
-pub(in crate::workspace) enum NativePluginTerminalAction {
+pub enum NativePluginTerminalAction {
     WriteActive {
         text: String,
     },
@@ -145,21 +143,21 @@ pub(in crate::workspace) enum NativePluginTerminalAction {
 }
 
 /// Describes a plugin effect that must be applied with a live workspace window.
-pub(in crate::workspace) struct NativePluginProductUiEffect {
-    pub(in crate::workspace) plugin_id: String,
-    pub(in crate::workspace) audit_context: Option<oxideterm_audit::AuditContext>,
-    pub(in crate::workspace) namespace: String,
-    pub(in crate::workspace) method: String,
-    pub(in crate::workspace) args: Value,
+pub struct NativePluginProductUiEffect {
+    pub plugin_id: String,
+    pub audit_context: Option<oxideterm_audit::AuditContext>,
+    pub namespace: String,
+    pub method: String,
+    pub args: Value,
 }
 
-pub(in crate::workspace) struct NativePluginSyncRequest {
-    pub(in crate::workspace) request_id: String,
-    pub(in crate::workspace) action: NativePluginSyncAction,
-    pub(in crate::workspace) response_tx: mpsc::Sender<plugin_runtime::PluginResponse>,
+pub struct NativePluginSyncRequest {
+    pub request_id: String,
+    pub action: NativePluginSyncAction,
+    pub response_tx: mpsc::Sender<plugin_runtime::PluginResponse>,
 }
 
-pub(in crate::workspace) enum NativePluginSyncAction {
+pub enum NativePluginSyncAction {
     ApplySavedConnectionsSnapshot {
         snapshot: SavedConnectionsSyncSnapshot,
         conflict_strategy: SavedConnectionsConflictStrategy,
@@ -178,23 +176,22 @@ pub(in crate::workspace) enum NativePluginSyncAction {
     },
 }
 
-pub(in crate::workspace) struct NativePluginOxideImportCoreResult {
-    pub(in crate::workspace) store: oxideterm_connections::ConnectionStore,
-    pub(in crate::workspace) envelope: ImportResultEnvelope,
+pub struct NativePluginOxideImportCoreResult {
+    pub store: oxideterm_connections::ConnectionStore,
+    pub envelope: ImportResultEnvelope,
 }
 
 /// Options applied on the GPUI owner after the background import commits.
-pub(in crate::workspace) struct NativePluginOxidePostImportOptions {
-    pub(in crate::workspace) import_app_settings: bool,
-    pub(in crate::workspace) selected_app_settings_sections:
-        Option<std::collections::HashSet<String>>,
-    pub(in crate::workspace) import_plugin_settings: bool,
-    pub(in crate::workspace) selected_plugin_ids: Option<std::collections::HashSet<String>>,
-    pub(in crate::workspace) import_quick_commands: bool,
-    pub(in crate::workspace) quick_command_strategy: NativePluginQuickCommandImportStrategy,
+pub struct NativePluginOxidePostImportOptions {
+    pub import_app_settings: bool,
+    pub selected_app_settings_sections: Option<std::collections::HashSet<String>>,
+    pub import_plugin_settings: bool,
+    pub selected_plugin_ids: Option<std::collections::HashSet<String>>,
+    pub import_quick_commands: bool,
+    pub quick_command_strategy: NativePluginQuickCommandImportStrategy,
 }
 
-pub(in crate::workspace) enum NativePluginOxideImportWorkerMessage {
+pub enum NativePluginOxideImportWorkerMessage {
     Progress {
         operation_id: u64,
         stage: String,

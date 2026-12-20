@@ -1,4 +1,15 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
+use oxideterm_discovery::{DiscoveryFailure, DiscoverySource};
+use oxideterm_plugin_protocol::discovery::*;
+use plugin_entity::{
+    NATIVE_PLUGIN_LIFECYCLE_TIMEOUT,
+    discovery::{CleanupStage, InstanceCleanup, OpenInstance},
+};
+#[cfg(test)]
+mod tests;
 use crate::workspace::discovery::DiscoveryReconnect;
 use oxideterm_connections::ConnectionStore;
 use oxideterm_gpui_connections::SshAuthTab;
@@ -168,9 +179,7 @@ impl WorkspaceApp {
             None
         };
         self.plugin_entity.update(cx, |entity, _| {
-            let entries = &mut entity.discovery_instances.entries;
-            entries.retain(|_, e| e.owner.strong_count() != 0 || e.terminal.is_some());
-            entries.insert(
+            entity.register_discovery_instance(
                 instance_id.clone(),
                 OpenInstance {
                     plugin: process.plugin.clone(),
@@ -405,14 +414,8 @@ impl WorkspaceApp {
                                         }?;
                                         opened_session = Some(session);
                                         this.plugin_entity.update(cx, |entity, _| {
-                                            let Some(entry) = entity.discovery_instances.entries.get_mut(&instance_id) else {
-                                                terminal.lock().shutdown();
-                                                return Err(DiscoveryFailure::StaleTarget);
-                                            };
-                                            entry.terminal = Some(terminal);
-                                            entry.cleanup = Some((cleanup, lease));
-                                            Ok(())
-                                        })?;
+entity.attach_discovery_terminal(&instance_id,terminal,cleanup,lease)
+})?;
                                         Ok::<_, DiscoveryFailure>(session)
                                     };
                                     if let Some(op) = &mcp {
@@ -529,9 +532,7 @@ impl WorkspaceApp {
                                     origin.reconnect_from = reconnect_from;
                                     if owner == DiscoveryOwner::Host {
                                         this.plugin_entity.update(cx, |entity, _| {
-                                            if let Some(instance) = entity.discovery_instances.entries.get_mut(&instance_id) {
-                                                instance.host_ssh = Some(origin.observe_establishment());
-                                            }
+entity.mark_discovery_ssh(&instance_id,origin.observe_establishment());
                                         });
                                     }
                                     form.discovery_origin = Some(origin);
@@ -582,7 +583,7 @@ impl WorkspaceApp {
         }
     }
 
-    pub(super) fn reconnect_discovery_terminal(
+    pub(in crate::workspace) fn reconnect_discovery_terminal(
         &mut self,
         pane_id: PaneId,
         session: TerminalSessionId,

@@ -4,40 +4,38 @@ use oxideterm_plugin_protocol::discovery::*;
 use oxideterm_plugin_registry::NativePluginDiscoveryProviderDef;
 use tokio_util::sync::CancellationToken;
 
-mod open;
 #[cfg(test)]
 mod tests;
-
 #[derive(Default)]
 pub(super) struct DiscoveryInstances {
     entries: HashMap<String, OpenInstance>,
 }
 
-struct OpenInstance {
-    plugin: String,
-    generation: u64,
-    target: String,
-    provider: String,
-    source: String,
-    cancel: CancellationToken,
-    terminal: Option<SharedTerminalSession>,
-    cleanup: Option<(InstanceCleanup, oxideterm_discovery::DiscoveryLease)>,
-    owner: std::sync::Weak<()>,
+pub struct OpenInstance {
+    pub plugin: String,
+    pub generation: u64,
+    pub target: String,
+    pub provider: String,
+    pub source: String,
+    pub cancel: CancellationToken,
+    pub terminal: Option<SharedTerminalSession>,
+    pub cleanup: Option<(InstanceCleanup, oxideterm_discovery::DiscoveryLease)>,
+    pub owner: std::sync::Weak<()>,
     /// Only an established SSH transport delivered to the host survives provider exit.
-    host_ssh: Option<std::sync::Weak<std::sync::atomic::AtomicBool>>,
+    pub host_ssh: Option<std::sync::Weak<std::sync::atomic::AtomicBool>>,
 }
 
-struct InstanceCleanup {
-    _lifetime: Arc<()>,
-    process: DiscoveryProcess,
-    source_id: String,
-    instance_id: String,
-    stage: CleanupStage,
-    tracking: Option<oxideterm_discovery::DiscoveryPendingOpen>,
+pub struct InstanceCleanup {
+    pub _lifetime: Arc<()>,
+    pub process: DiscoveryProcess,
+    pub source_id: String,
+    pub instance_id: String,
+    pub stage: CleanupStage,
+    pub tracking: Option<oxideterm_discovery::DiscoveryPendingOpen>,
 }
 
 #[derive(Clone, Copy)]
-enum CleanupStage {
+pub enum CleanupStage {
     None,
     Choosing,
     Provider,
@@ -143,21 +141,52 @@ impl Drop for DiscoveryInstances {
 }
 
 #[derive(Clone)]
-pub(in crate::workspace) struct DiscoveryProcess {
-    plugin: String,
-    live: CancellationToken,
-    generation: u64,
-    definition: NativePluginDiscoveryProviderDef,
-    runtime: Arc<tokio::runtime::Runtime>,
+pub struct DiscoveryProcess {
+    pub plugin: String,
+    pub live: CancellationToken,
+    pub generation: u64,
+    pub definition: NativePluginDiscoveryProviderDef,
+    pub runtime: Arc<tokio::runtime::Runtime>,
     host: Arc<tokio::sync::Mutex<plugin_runtime::NativePluginRuntimeHost>>,
     delivery: delivery::ActiveDeliverySender<NativePluginRuntimeDelivery>,
 }
 
 impl PluginWorkspaceEntity {
-    pub(in crate::workspace) fn take_discovery_catalog_changed(&mut self) -> bool {
+    pub fn register_discovery_instance(&mut self, id: String, instance: OpenInstance) {
+        let entries = &mut self.discovery_instances.entries;
+        entries.retain(|_, e| e.owner.strong_count() != 0 || e.terminal.is_some());
+        entries.insert(id, instance);
+    }
+    pub fn attach_discovery_terminal(
+        &mut self,
+        id: &str,
+        terminal: SharedTerminalSession,
+        cleanup: InstanceCleanup,
+        lease: oxideterm_discovery::DiscoveryLease,
+    ) -> Result<(), DiscoveryFailure> {
+        let Some(entry) = self.discovery_instances.entries.get_mut(id) else {
+            terminal.lock().shutdown();
+            return Err(DiscoveryFailure::StaleTarget);
+        };
+        entry.terminal = Some(terminal);
+        entry.cleanup = Some((cleanup, lease));
+        Ok(())
+    }
+    pub fn mark_discovery_ssh(
+        &mut self,
+        id: &str,
+        established: std::sync::Weak<std::sync::atomic::AtomicBool>,
+    ) {
+        if let Some(instance) = self.discovery_instances.entries.get_mut(id) {
+            instance.host_ssh = Some(established);
+        }
+    }
+}
+impl PluginWorkspaceEntity {
+    pub fn take_discovery_catalog_changed(&mut self) -> bool {
         std::mem::take(&mut self.discovery_catalog_changed)
     }
-    pub(in crate::workspace) fn discovery_process(
+    pub fn discovery_process(
         &self,
         plugin_id: &str,
         provider_id: &str,
@@ -177,10 +206,7 @@ impl PluginWorkspaceEntity {
             delivery: self.runtime_delivery_tx.clone(),
         })
     }
-    pub(in crate::workspace) fn discovery_terminal(
-        &self,
-        terminal: &SharedTerminalSession,
-    ) -> bool {
+    pub fn discovery_terminal(&self, terminal: &SharedTerminalSession) -> bool {
         self.discovery_terminal_instance(terminal).is_some()
     }
 
@@ -196,19 +222,13 @@ impl PluginWorkspaceEntity {
         })
     }
 
-    pub(in crate::workspace) fn discovery_terminal_is_live(
-        &self,
-        terminal: &SharedTerminalSession,
-    ) -> bool {
+    pub fn discovery_terminal_is_live(&self, terminal: &SharedTerminalSession) -> bool {
         self.discovery_terminal_instance(terminal)
             .is_some_and(|entry| {
                 !entry.cancel.is_cancelled() && terminal.lock().lifecycle().is_running()
             })
     }
-    pub(in crate::workspace) fn finish_discovery_terminal(
-        &mut self,
-        terminal: &SharedTerminalSession,
-    ) -> bool {
+    pub fn finish_discovery_terminal(&mut self, terminal: &SharedTerminalSession) -> bool {
         if let Some(entry) = self.discovery_instances.entries.values_mut().find(|e| {
             e.terminal
                 .as_ref()
@@ -224,10 +244,7 @@ impl PluginWorkspaceEntity {
         false
     }
 
-    pub(in crate::workspace) fn release_discovery_terminal(
-        &mut self,
-        terminal: &SharedTerminalSession,
-    ) {
+    pub fn release_discovery_terminal(&mut self, terminal: &SharedTerminalSession) {
         if let Some(id) = self
             .discovery_instances
             .entries
@@ -243,7 +260,7 @@ impl PluginWorkspaceEntity {
         }
     }
 
-    pub(in crate::workspace) fn discovery_terminal_target(
+    pub fn discovery_terminal_target(
         &self,
         terminal: &SharedTerminalSession,
     ) -> Option<(String, String)> {
@@ -258,7 +275,7 @@ impl DiscoveryProcess {
             && source.plugin_id.as_deref() == Some(self.plugin.as_str())
             && source.provider_id == self.definition.id
     }
-    pub(in crate::workspace) async fn call(
+    pub async fn call(
         &self,
         source_id: &str,
         request: DiscoveryRequest,
@@ -268,7 +285,7 @@ impl DiscoveryProcess {
             .await
     }
 
-    async fn call_cancellable(
+    pub async fn call_cancellable(
         &self,
         source_id: &str,
         request: DiscoveryRequest,

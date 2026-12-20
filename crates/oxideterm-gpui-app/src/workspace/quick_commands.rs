@@ -11,9 +11,7 @@ pub(in crate::workspace) use oxideterm_gpui_quick_commands::{
     QUICK_COMMAND_TEXTAREA_LINE_HEIGHT, QUICK_COMMAND_TEXTAREA_VERTICAL_PADDING, QuickCommandInput,
     TerminalQuickCommandsState, quick_command_input_uses_monospace,
 };
-pub(in crate::workspace) use oxideterm_quick_commands::{
-    QuickCommandIcon, QuickCommandImportStrategy,
-};
+pub(in crate::workspace) use oxideterm_quick_commands::QuickCommandImportStrategy;
 
 pub(super) fn mount(
     terminal: &Entity<WorkspaceTerminalEntity>,

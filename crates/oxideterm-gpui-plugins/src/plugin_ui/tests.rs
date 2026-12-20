@@ -1,0 +1,127 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::native_plugin_password_event_value;
+use super::*;
+
+#[gpui::test]
+fn data_refresh_keeps_visible_row_and_selection_identity(cx: &mut gpui::TestAppContext) {
+    let rows = Arc::new(vec![
+        serde_json::json!({"id":"a"}),
+        serde_json::json!({"id":"b"}),
+        serde_json::json!({"id":"c"}),
+    ]);
+    let mut data = NativePluginDataState {
+        list: ListState::new(3, ListAlignment::Top, px(100.0)),
+        rows,
+        focus: cx.update(|cx| cx.focus_handle()),
+    };
+    data.list.scroll_to(gpui::ListOffset {
+        item_ix: 1,
+        offset_in_item: px(7.0),
+    });
+    data.update_rows(
+        Arc::new(vec![
+            serde_json::json!({"id":"new"}),
+            serde_json::json!({"id":"a"}),
+            serde_json::json!({"id":"b", "text":"updated"}),
+            serde_json::json!({"id":"c"}),
+        ]),
+        Some("id"),
+    );
+    let anchor = data.list.logical_scroll_top();
+    assert_eq!(
+        data.rows[anchor.item_ix],
+        serde_json::json!({"id":"b","text":"updated"})
+    );
+    assert_eq!(anchor.offset_in_item, px(7.0));
+    data.update_rows(Arc::new(vec![serde_json::json!({"id":"c"})]), Some("id"));
+    assert_eq!(data.list.logical_scroll_top().item_ix, 0);
+    assert_eq!(data.list.item_count(), 1);
+
+    let control = serde_json::from_value(serde_json::json!({"kind":"table","id":"messages","selectable":true,"rowKey":"id","value":"a"})).unwrap();
+    let context =
+        native_plugin_ui_control_context("plugin.test", "tab", "messages", "root", &control);
+    let mut ui = NativePluginUiState::default();
+    let key = ui.sync_control(context.clone(), &control, 1);
+    ui.set_value(key, serde_json::json!("b"));
+    ui.sync_control(context, &control, 2);
+    assert_eq!(ui.value(key), Some(serde_json::json!("b")));
+    ui.remove_surface("plugin.test", "tab", "messages");
+    assert_eq!(ui.value(key), None);
+}
+
+#[test]
+fn plugin_schema_localizes_owned_labels_without_changing_command_identity() {
+    let mut schema=serde_json::from_value(serde_json::json!({"title":"@title","translations":{"en":{"title":"Tools","run":"Run"},"zh-CN":{"title":"工具箱","run":"执行"}},"controls":[{"kind":"textWorkbench","id":"text","options":[{"label":"@run","value":{"command":"base64.encode"}}]}]})).unwrap();
+    super::localize_native_plugin_schema(&mut schema, oxideterm_i18n::Locale::ZhCn);
+    assert_eq!(schema.title.as_deref(), Some("工具箱"));
+    let option = &schema.controls[0].options.as_ref().unwrap()[0];
+    assert_eq!(option.label, "执行");
+    assert_eq!(option.value["command"], "base64.encode");
+}
+
+#[test]
+fn password_event_is_redacted_without_sensitive_approval() {
+    let representative_secret = "plugin-secret-value";
+    let payload = native_plugin_password_event_value(representative_secret, false);
+
+    assert_eq!(payload["present"], true);
+    assert_eq!(payload["redacted"], true);
+    assert!(!payload.to_string().contains(representative_secret));
+}
+
+#[test]
+fn connection_form_drafts_keep_secrets_out_of_saved_config_and_isolate_profiles() {
+    let mut state = NativePluginUiState::default();
+    for (surface, kind, id, value) in [
+        ("first", "text", "host", "device.local"),
+        ("first", "password", "token", "private-token"),
+        ("second", "text", "host", "other.local"),
+    ] {
+        let control =
+            serde_json::from_value(serde_json::json!({"kind":kind,"id":id,"value":"initial"}))
+                .unwrap();
+        let context = native_plugin_ui_control_context(
+            "provider",
+            "connectionForm",
+            surface,
+            "root",
+            &control,
+        );
+        let key = state.sync_control(context.clone(), &control, 1);
+        *state.text_mut(key).unwrap() = value.to_string();
+        state.sync_control(context, &control, 2);
+    }
+    for (kind, id) in [("checkbox", "enabled"), ("textarea", "body")] {
+        let control = serde_json::from_value(serde_json::json!({"kind":kind,"id":id})).unwrap();
+        let context = native_plugin_ui_control_context(
+            "provider",
+            "connectionForm",
+            "first",
+            "root",
+            &control,
+        );
+        state.sync_control(context, &control, 2);
+    }
+    let (values, secrets) = state.connection_values("provider", "first");
+    assert_eq!(
+        values,
+        [
+            ("root/host".into(), serde_json::json!("device.local")),
+            ("root/enabled".into(), serde_json::json!(false)),
+            ("root/body".into(), serde_json::json!(""))
+        ]
+        .into()
+    );
+    assert_eq!(secrets["root/token"].as_str(), "private-token");
+    state.remove_surface("provider", "connectionForm", "first");
+    assert_eq!(
+        state.connection_values("provider", "first"),
+        (Default::default(), Default::default())
+    );
+    assert_eq!(
+        state.connection_values("provider", "second").0,
+        [("root/host".into(), serde_json::json!("other.local"))].into()
+    );
+}

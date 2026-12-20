@@ -7856,7 +7856,9 @@ dependencies = [
  "oxideterm-gpui-ide",
  "oxideterm-gpui-markdown",
  "oxideterm-gpui-onboarding",
+ "oxideterm-gpui-palette",
  "oxideterm-gpui-platform",
+ "oxideterm-gpui-plugins",
  "oxideterm-gpui-quick-commands",
  "oxideterm-gpui-remote-desktop",
  "oxideterm-gpui-settings-view",
@@ -8186,6 +8188,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "oxideterm-gpui-palette"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui",
+ "oxideterm-connections",
+ "oxideterm-discovery",
+ "oxideterm-forwarding",
+ "oxideterm-gpui-connections",
+ "oxideterm-gpui-host-tools",
+ "oxideterm-gpui-quick-commands",
+ "oxideterm-gpui-shell",
+ "oxideterm-gpui-ui",
+ "oxideterm-i18n",
+ "oxideterm-plugin-registry",
+ "oxideterm-quick-commands",
+ "oxideterm-remote-desktop",
+ "oxideterm-settings",
+ "oxideterm-ssh",
+ "oxideterm-ssh-launch",
+ "oxideterm-theme",
+ "oxideterm-workspace",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "oxideterm-gpui-platform"
 version = "0.1.0"
 dependencies = [
@@ -8208,6 +8238,43 @@ dependencies = [
  "tokio-util",
  "windows 0.61.3",
  "x11-dl",
+ "zeroize",
+]
+
+[[package]]
+name = "oxideterm-gpui-plugins"
+version = "2.5.5"
+dependencies = [
+ "async-trait",
+ "gpui",
+ "oxideterm-ai",
+ "oxideterm-audit",
+ "oxideterm-connections",
+ "oxideterm-discovery",
+ "oxideterm-editor-syntax",
+ "oxideterm-gpui-connections",
+ "oxideterm-gpui-editor",
+ "oxideterm-gpui-settings-view",
+ "oxideterm-gpui-terminal",
+ "oxideterm-gpui-ui",
+ "oxideterm-i18n",
+ "oxideterm-ide-fs",
+ "oxideterm-plugin-host-api",
+ "oxideterm-plugin-protocol",
+ "oxideterm-plugin-registry",
+ "oxideterm-remote-desktop",
+ "oxideterm-settings",
+ "oxideterm-ssh",
+ "oxideterm-theme",
+ "oxideterm-workspace",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
  "zeroize",
 ]
 
@@ -8677,6 +8744,7 @@ dependencies = [
 name = "oxideterm-plugin-host-api"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "base64 0.22.1",
  "chrono",
  "oxideterm-ai",
@@ -8689,14 +8757,17 @@ dependencies = [
  "oxideterm-ide-core",
  "oxideterm-local-command",
  "oxideterm-network-proxy",
+ "oxideterm-notification-center",
  "oxideterm-plugin-manifest",
  "oxideterm-plugin-protocol",
  "oxideterm-plugin-registry",
  "oxideterm-plugin-wasm-runtime",
+ "oxideterm-quick-commands",
  "oxideterm-settings",
  "oxideterm-sftp",
  "oxideterm-ssh",
  "oxideterm-terminal",
+ "oxideterm-workspace",
  "regex",
  "reqwest",
  "serde",

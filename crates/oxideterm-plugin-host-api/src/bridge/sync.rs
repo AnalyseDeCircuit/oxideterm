@@ -3,6 +3,14 @@
 
 use std::sync::mpsc;
 
+pub use crate::sync::{
+    NativePluginQuickCommandImportStrategy, native_plugin_bool_arg, native_plugin_file_data_arg,
+    native_plugin_optional_string_arg, native_plugin_selected_plugin_settings,
+    native_plugin_settings_revision_map, native_plugin_sync_apply_saved_connections_args,
+    native_plugin_sync_connection_ids, native_plugin_sync_import_oxide_args,
+    native_plugin_sync_import_result_value, native_plugin_sync_oxide_error,
+    native_plugin_sync_progress_registration_id, native_plugin_sync_progress_value,
+};
 use oxideterm_connections::{
     LocalSyncMetadata as SavedConnectionsLocalSyncMetadata, SavedConnectionsSyncSnapshot,
     oxide_file::{
@@ -11,19 +19,13 @@ use oxideterm_connections::{
         preview_oxide_import_with_progress,
     },
 };
-pub(super) use oxideterm_plugin_host_api::sync::{
-    NativePluginQuickCommandImportStrategy, native_plugin_bool_arg, native_plugin_file_data_arg,
-    native_plugin_optional_string_arg, native_plugin_selected_plugin_settings,
-    native_plugin_settings_revision_map, native_plugin_sync_apply_saved_connections_args,
-    native_plugin_sync_connection_ids, native_plugin_sync_import_oxide_args,
-    native_plugin_sync_import_result_value, native_plugin_sync_oxide_error,
-    native_plugin_sync_progress_registration_id, native_plugin_sync_progress_value,
-};
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
-use super::types::{NativePluginSyncAction, NativePluginSyncRequest};
-use crate::workspace::{delivery, plugin_runtime, quick_commands::QuickCommandImportStrategy};
+use super::requests::{NativePluginSyncAction, NativePluginSyncRequest};
+use crate::runtime as plugin_runtime;
+use oxideterm_quick_commands::QuickCommandImportStrategy;
+use oxideterm_workspace::delivery;
 
 struct SensitiveSyncHostCallOwner(plugin_runtime::PluginHostCall);
 
@@ -52,7 +54,7 @@ impl Drop for SensitiveSyncHostCallOwner {
 // Sync owns the plugin-facing .oxide and saved-connection protocol. Mutating
 // operations are routed back through Workspace so cloned snapshots cannot
 // accidentally acknowledge state the application did not apply.
-pub(super) fn native_plugin_sync_response(
+pub fn native_plugin_sync_response(
     plugin_id: &str,
     call: plugin_runtime::PluginHostCall,
     connection_store: &oxideterm_connections::ConnectionStore,
@@ -178,7 +180,7 @@ pub(super) fn native_plugin_sync_response(
     }
 }
 
-pub(super) fn native_plugin_sync_export_oxide_response(
+pub fn native_plugin_sync_export_oxide_response(
     plugin_id: &str,
     request_id: String,
     connection_store: &oxideterm_connections::ConnectionStore,
@@ -386,7 +388,7 @@ fn take_native_plugin_sync_password(args: &mut Value) -> Option<Zeroizing<String
     Some(Zeroizing::new(password))
 }
 
-pub(super) fn native_plugin_emit_sync_progress(
+pub fn native_plugin_emit_sync_progress(
     sync_tx: Option<&delivery::ActiveDeliverySender<NativePluginSyncRequest>>,
     plugin_id: &str,
     registration_id: &str,
@@ -468,7 +470,7 @@ fn native_plugin_sync_import_oxide_response(
     })
 }
 
-pub(super) fn native_plugin_quick_command_import_strategy(
+pub fn native_plugin_quick_command_import_strategy(
     strategy: NativePluginQuickCommandImportStrategy,
 ) -> QuickCommandImportStrategy {
     match strategy {

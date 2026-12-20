@@ -1,0 +1,13 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Native plugin tasks, managed installations, and GPUI control state.
+pub mod plugin_connections;
+pub mod plugin_entity;
+pub mod plugin_manager;
+pub mod plugin_ui;
+pub mod terminal_hooks;
+pub mod ui_helpers;
+use oxideterm_plugin_host_api::runtime as plugin_runtime;
+use oxideterm_plugin_registry as plugin_host;
+use oxideterm_workspace::delivery;

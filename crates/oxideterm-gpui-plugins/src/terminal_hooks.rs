@@ -8,11 +8,13 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::types::{NativePluginTerminalAction, NativePluginTerminalRequest};
-use crate::workspace::{
-    TerminalInputInterceptorResult, delivery,
-    plugin_host::NativePluginRuntimeTerminalHookContribution, plugin_runtime,
+use crate::{
+    delivery, plugin_host::NativePluginRuntimeTerminalHookContribution, plugin_runtime,
     plugin_runtime::PluginResponseResult,
+};
+use oxideterm_gpui_terminal::TerminalInputInterceptorResult;
+use oxideterm_plugin_host_api::bridge::requests::{
+    NativePluginTerminalAction, NativePluginTerminalRequest,
 };
 
 // Terminal hooks fail open when a plugin exceeds the foreground latency budget.
@@ -28,7 +30,7 @@ const NATIVE_PLUGIN_TERMINAL_CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 // Terminal hook execution has a strict timeout and fail-open behavior; keeping
 // it isolated makes that contract easier to audit than burying it in lifecycle.
-pub(super) fn native_plugin_terminal_response(
+pub fn native_plugin_terminal_response(
     plugin_id: &str,
     call: plugin_runtime::PluginHostCall,
     terminal_tx: &delivery::ActiveDeliverySender<NativePluginTerminalRequest>,
@@ -74,7 +76,7 @@ pub(super) fn native_plugin_terminal_response(
         })
 }
 
-pub(super) fn native_plugin_terminal_action_from_call(
+pub fn native_plugin_terminal_action_from_call(
     call: &plugin_runtime::PluginHostCall,
 ) -> Result<NativePluginTerminalAction, String> {
     match call.method.as_str() {
@@ -209,7 +211,7 @@ pub(super) fn native_plugin_terminal_action_from_call(
     }
 }
 
-pub(super) fn native_plugin_apply_input_interceptors(
+pub fn native_plugin_apply_input_interceptors(
     bytes: &[u8],
     session_id: Option<&str>,
     hooks: &[NativePluginRuntimeTerminalHookContribution],
@@ -245,7 +247,7 @@ pub(super) fn native_plugin_apply_input_interceptors(
     })
 }
 
-pub(super) fn native_plugin_apply_output_processors(
+pub fn native_plugin_apply_output_processors(
     bytes: &[u8],
     hooks: &[NativePluginRuntimeTerminalHookContribution],
     runtime_hosts: &plugin_runtime::NativePluginRuntimeHosts,
@@ -281,7 +283,7 @@ pub(super) fn native_plugin_apply_output_processors(
     })
 }
 
-pub(super) fn native_plugin_reduce_input_interceptors<F>(
+pub fn native_plugin_reduce_input_interceptors<F>(
     bytes: &[u8],
     session_id: Option<&str>,
     hooks: &[NativePluginRuntimeTerminalHookContribution],
@@ -337,7 +339,7 @@ where
     }
 }
 
-pub(super) fn native_plugin_reduce_output_processors<F>(
+pub fn native_plugin_reduce_output_processors<F>(
     bytes: &[u8],
     hooks: &[NativePluginRuntimeTerminalHookContribution],
     mut dispatch: F,
@@ -362,8 +364,7 @@ where
     current
 }
 
-pub(super) fn native_plugin_terminal_hook_host_api_resolver()
--> plugin_runtime::NativeHostApiResolver {
+pub fn native_plugin_terminal_hook_host_api_resolver() -> plugin_runtime::NativeHostApiResolver {
     Arc::new(|_plugin_id, _permissions, call, _on_waiting| {
         // Terminal hooks run on the input budget; host APIs that bounce through
         // Workspace UI queues would make the timeout unenforceable.
@@ -377,7 +378,7 @@ pub(super) fn native_plugin_terminal_hook_host_api_resolver()
     })
 }
 
-pub(super) fn native_plugin_terminal_hook_text_value(value: &Value) -> Option<String> {
+pub fn native_plugin_terminal_hook_text_value(value: &Value) -> Option<String> {
     if let Some(text) = value.as_str() {
         return Some(text.to_string());
     }
@@ -388,7 +389,7 @@ pub(super) fn native_plugin_terminal_hook_text_value(value: &Value) -> Option<St
         .map(str::to_string)
 }
 
-pub(super) fn native_plugin_terminal_hook_bytes_value(value: &Value) -> Option<Vec<u8>> {
+pub fn native_plugin_terminal_hook_bytes_value(value: &Value) -> Option<Vec<u8>> {
     if value.is_null() {
         return None;
     }
@@ -408,7 +409,7 @@ pub(super) fn native_plugin_terminal_hook_bytes_value(value: &Value) -> Option<V
         .map(|text| text.as_bytes().to_vec())
 }
 
-pub(super) fn native_plugin_u8_array(values: &[Value]) -> Option<Vec<u8>> {
+pub fn native_plugin_u8_array(values: &[Value]) -> Option<Vec<u8>> {
     values
         .iter()
         .map(|value| value.as_u64().and_then(|byte| u8::try_from(byte).ok()))
