@@ -591,65 +591,150 @@ impl CoreAppearancePage<'_> {
         icon_size: f32,
         icon_source: fn(AppIconVariant) -> gpui::ImageSource,
     ) -> AnyElement {
+        #[derive(Clone, Copy, Eq, PartialEq)]
+        enum AppIconGroup {
+            Light,
+            Filled,
+            Styled,
+            Special,
+        }
+
+        impl AppIconGroup {
+            const ALL: [Self; 4] = [Self::Light, Self::Filled, Self::Styled, Self::Special];
+
+            fn for_variant(variant: AppIconVariant) -> Self {
+                match variant {
+                    AppIconVariant::Default
+                    | AppIconVariant::WhiteBlue
+                    | AppIconVariant::WhiteGraphite
+                    | AppIconVariant::WhiteGreen
+                    | AppIconVariant::WhitePurple
+                    | AppIconVariant::WhiteRed => Self::Light,
+                    AppIconVariant::FilledOrange
+                    | AppIconVariant::FilledBlue
+                    | AppIconVariant::FilledGraphite
+                    | AppIconVariant::FilledGreen
+                    | AppIconVariant::FilledPurple
+                    | AppIconVariant::FilledRed => Self::Filled,
+                    AppIconVariant::ObsidianOxide
+                    | AppIconVariant::StealthMono
+                    | AppIconVariant::DarkVerdigris
+                    | AppIconVariant::BrushedTitanium
+                    | AppIconVariant::CrtPhosphor
+                    | AppIconVariant::AmberCrt
+                    | AppIconVariant::CyberSynth
+                    | AppIconVariant::PixelRetro
+                    | AppIconVariant::TerminalWindow => Self::Styled,
+                    AppIconVariant::SolarEclipse
+                    | AppIconVariant::Keycap
+                    | AppIconVariant::DotMatrix
+                    | AppIconVariant::NeonTube
+                    | AppIconVariant::Aperture
+                    | AppIconVariant::PcbVia => Self::Special,
+                }
+            }
+
+            fn label_key(self) -> &'static str {
+                match self {
+                    Self::Light => "settings_view.appearance.app_icon_group_light",
+                    Self::Filled => "settings_view.appearance.app_icon_group_filled",
+                    Self::Styled => "settings_view.appearance.app_icon_group_styled",
+                    Self::Special => "settings_view.appearance.app_icon_group_special",
+                }
+            }
+        }
+
         let selected = settings.appearance.app_icon;
-        let mut picker = div()
+        let mut groups = div()
             .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_start()
-            .gap(px(10.0))
             .min_w(px(0.0))
-            .flex_wrap();
-        for &variant in icon_variants {
-            let is_selected = variant == selected;
-            let border_color = if is_selected {
-                self.tokens.ui.accent
-            } else {
-                self.tokens.ui.border
-            };
-            let image = gpui::img(icon_source(variant))
-                .size(px(icon_size))
-                .object_fit(gpui::ObjectFit::Contain)
-                .rounded(px(self.tokens.radii.md));
-            picker = picker.child(
+            .flex()
+            .flex_col()
+            .gap(px(14.0));
+        for group in AppIconGroup::ALL {
+            let group_variants: Vec<AppIconVariant> = icon_variants
+                .iter()
+                .copied()
+                .filter(|&variant| AppIconGroup::for_variant(variant) == group)
+                .collect();
+            if group_variants.is_empty() {
+                continue;
+            }
+            let mut picker = div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_start()
+                .gap(px(10.0))
+                .min_w(px(0.0))
+                .flex_wrap();
+            for variant in group_variants {
+                let is_selected = variant == selected;
+                let border_color = if is_selected {
+                    self.tokens.ui.accent
+                } else {
+                    self.tokens.ui.border
+                };
+                let image = gpui::img(icon_source(variant))
+                    .size(px(icon_size))
+                    .object_fit(gpui::ObjectFit::Contain)
+                    .rounded(px(self.tokens.radii.md));
+                picker = picker.child(
+                    div()
+                        .relative()
+                        .size(px(58.0))
+                        .flex_none()
+                        .rounded(px(self.tokens.radii.lg))
+                        .border_1()
+                        .border_color(rgb(border_color))
+                        .bg(rgb(self.tokens.ui.bg_sunken))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|button| button.bg(rgb(self.tokens.ui.bg_hover)))
+                        .child(image)
+                        .when(is_selected, |button| {
+                            button.child(
+                                div()
+                                    .absolute()
+                                    .right(px(4.0))
+                                    .bottom(px(4.0))
+                                    .size(px(16.0))
+                                    .rounded_full()
+                                    .bg(rgb(self.tokens.ui.accent))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(render_icon(
+                                        "lucide/check.svg",
+                                        11.0,
+                                        rgb(self.tokens.ui.bg),
+                                    )),
+                            )
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            self.press(AppearanceAction::Icon(variant)),
+                        ),
+                );
+            }
+            groups = groups.child(
                 div()
-                    .relative()
-                    .size(px(58.0))
-                    .flex_none()
-                    .rounded(px(self.tokens.radii.lg))
-                    .border_1()
-                    .border_color(rgb(border_color))
-                    .bg(rgb(self.tokens.ui.bg_sunken))
+                    .w_full()
+                    .min_w(px(0.0))
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(|button| button.bg(rgb(self.tokens.ui.bg_hover)))
-                    .child(image)
-                    .when(is_selected, |button| {
-                        button.child(
-                            div()
-                                .absolute()
-                                .right(px(4.0))
-                                .bottom(px(4.0))
-                                .size(px(16.0))
-                                .rounded_full()
-                                .bg(rgb(self.tokens.ui.accent))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(render_icon(
-                                    "lucide/check.svg",
-                                    11.0,
-                                    rgb(self.tokens.ui.bg),
-                                )),
-                        )
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        self.press(AppearanceAction::Icon(variant)),
-                    ),
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(self.tokens.metrics.ui_text_xs))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(self.tokens.ui.text_muted))
+                            .child(self.i18n.t(group.label_key())),
+                    )
+                    .child(picker),
             );
         }
         let row = div()
@@ -681,7 +766,7 @@ impl CoreAppearancePage<'_> {
                             ),
                     ),
             )
-            .child(picker)
+            .child(groups)
             .into_any_element();
         self.appearance_card_with_icon(
             "lucide/app-window.svg",

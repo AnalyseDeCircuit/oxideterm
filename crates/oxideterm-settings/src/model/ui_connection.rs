@@ -36,6 +36,21 @@ pub enum AppIconVariant {
     FilledPurple,
     #[serde(alias = "red")]
     FilledRed,
+    ObsidianOxide,
+    StealthMono,
+    DarkVerdigris,
+    BrushedTitanium,
+    CrtPhosphor,
+    AmberCrt,
+    CyberSynth,
+    PixelRetro,
+    TerminalWindow,
+    SolarEclipse,
+    Keycap,
+    DotMatrix,
+    NeonTube,
+    Aperture,
+    PcbVia,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]

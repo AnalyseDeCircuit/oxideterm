@@ -22,6 +22,21 @@ pub const APP_ICON_VARIANTS: &[AppIconVariant] = &[
     AppIconVariant::FilledGreen,
     AppIconVariant::FilledPurple,
     AppIconVariant::FilledRed,
+    AppIconVariant::ObsidianOxide,
+    AppIconVariant::StealthMono,
+    AppIconVariant::DarkVerdigris,
+    AppIconVariant::BrushedTitanium,
+    AppIconVariant::CrtPhosphor,
+    AppIconVariant::AmberCrt,
+    AppIconVariant::CyberSynth,
+    AppIconVariant::PixelRetro,
+    AppIconVariant::TerminalWindow,
+    AppIconVariant::SolarEclipse,
+    AppIconVariant::Keycap,
+    AppIconVariant::DotMatrix,
+    AppIconVariant::NeonTube,
+    AppIconVariant::Aperture,
+    AppIconVariant::PcbVia,
 ];
 
 fn variant_png_bytes(variant: AppIconVariant) -> &'static [u8] {
@@ -62,11 +77,57 @@ fn variant_png_bytes(variant: AppIconVariant) -> &'static [u8] {
         AppIconVariant::FilledRed => {
             include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/filled-red.png")
         }
+        AppIconVariant::ObsidianOxide => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/obsidian-oxide.png")
+        }
+        AppIconVariant::StealthMono => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/stealth-mono.png")
+        }
+        AppIconVariant::DarkVerdigris => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/dark-verdigris.png")
+        }
+        AppIconVariant::BrushedTitanium => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/brushed-titanium.png")
+        }
+        AppIconVariant::CrtPhosphor => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/crt-phosphor.png")
+        }
+        AppIconVariant::AmberCrt => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/amber-crt.png")
+        }
+        AppIconVariant::CyberSynth => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/cyber-synth.png")
+        }
+        AppIconVariant::PixelRetro => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/pixel-retro.png")
+        }
+        AppIconVariant::TerminalWindow => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/terminal-window.png")
+        }
+        AppIconVariant::SolarEclipse => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/solar-eclipse.png")
+        }
+        AppIconVariant::Keycap => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/keycap.png")
+        }
+        AppIconVariant::DotMatrix => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/dot-matrix.png")
+        }
+        AppIconVariant::NeonTube => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/neon-tube.png")
+        }
+        AppIconVariant::Aperture => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/aperture.png")
+        }
+        AppIconVariant::PcbVia => {
+            include_bytes!("../../oxideterm-gpui-app/resources/icons/variants/pcb-via.png")
+        }
     }
 }
 
 pub fn app_icon_source(variant: AppIconVariant) -> ImageSource {
-    static CACHE: [OnceLock<Arc<Image>>; 12] = [const { OnceLock::new() }; 12];
+    static CACHE: [OnceLock<Arc<Image>>; APP_ICON_VARIANTS.len()] =
+        [const { OnceLock::new() }; APP_ICON_VARIANTS.len()];
     let slot = match variant {
         AppIconVariant::Default => 0,
         AppIconVariant::WhiteBlue => 1,
@@ -80,6 +141,21 @@ pub fn app_icon_source(variant: AppIconVariant) -> ImageSource {
         AppIconVariant::FilledGreen => 9,
         AppIconVariant::FilledPurple => 10,
         AppIconVariant::FilledRed => 11,
+        AppIconVariant::ObsidianOxide => 12,
+        AppIconVariant::StealthMono => 13,
+        AppIconVariant::DarkVerdigris => 14,
+        AppIconVariant::BrushedTitanium => 15,
+        AppIconVariant::CrtPhosphor => 16,
+        AppIconVariant::AmberCrt => 17,
+        AppIconVariant::CyberSynth => 18,
+        AppIconVariant::PixelRetro => 19,
+        AppIconVariant::TerminalWindow => 20,
+        AppIconVariant::SolarEclipse => 21,
+        AppIconVariant::Keycap => 22,
+        AppIconVariant::DotMatrix => 23,
+        AppIconVariant::NeonTube => 24,
+        AppIconVariant::Aperture => 25,
+        AppIconVariant::PcbVia => 26,
     };
     let image = CACHE[slot]
         .get_or_init(|| {

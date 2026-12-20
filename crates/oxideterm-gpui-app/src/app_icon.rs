@@ -151,6 +151,21 @@ pub(crate) const APP_ICON_VARIANTS: &[AppIconVariant] = &[
     AppIconVariant::FilledGreen,
     AppIconVariant::FilledPurple,
     AppIconVariant::FilledRed,
+    AppIconVariant::ObsidianOxide,
+    AppIconVariant::StealthMono,
+    AppIconVariant::DarkVerdigris,
+    AppIconVariant::BrushedTitanium,
+    AppIconVariant::CrtPhosphor,
+    AppIconVariant::AmberCrt,
+    AppIconVariant::CyberSynth,
+    AppIconVariant::PixelRetro,
+    AppIconVariant::TerminalWindow,
+    AppIconVariant::SolarEclipse,
+    AppIconVariant::Keycap,
+    AppIconVariant::DotMatrix,
+    AppIconVariant::NeonTube,
+    AppIconVariant::Aperture,
+    AppIconVariant::PcbVia,
 ];
 
 pub(crate) fn app_icon_variant_file_name(variant: AppIconVariant) -> &'static str {
@@ -167,6 +182,21 @@ pub(crate) fn app_icon_variant_file_name(variant: AppIconVariant) -> &'static st
         AppIconVariant::FilledGreen => "filled-green.png",
         AppIconVariant::FilledPurple => "filled-purple.png",
         AppIconVariant::FilledRed => "filled-red.png",
+        AppIconVariant::ObsidianOxide => "obsidian-oxide.png",
+        AppIconVariant::StealthMono => "stealth-mono.png",
+        AppIconVariant::DarkVerdigris => "dark-verdigris.png",
+        AppIconVariant::BrushedTitanium => "brushed-titanium.png",
+        AppIconVariant::CrtPhosphor => "crt-phosphor.png",
+        AppIconVariant::AmberCrt => "amber-crt.png",
+        AppIconVariant::CyberSynth => "cyber-synth.png",
+        AppIconVariant::PixelRetro => "pixel-retro.png",
+        AppIconVariant::TerminalWindow => "terminal-window.png",
+        AppIconVariant::SolarEclipse => "solar-eclipse.png",
+        AppIconVariant::Keycap => "keycap.png",
+        AppIconVariant::DotMatrix => "dot-matrix.png",
+        AppIconVariant::NeonTube => "neon-tube.png",
+        AppIconVariant::Aperture => "aperture.png",
+        AppIconVariant::PcbVia => "pcb-via.png",
     }
 }
 
@@ -244,6 +274,39 @@ fn app_icon_variant_png(variant: AppIconVariant) -> &'static [u8] {
             include_bytes!("../resources/icons/variants/filled-purple.png")
         }
         AppIconVariant::FilledRed => include_bytes!("../resources/icons/variants/filled-red.png"),
+        AppIconVariant::ObsidianOxide => {
+            include_bytes!("../resources/icons/variants/obsidian-oxide.png")
+        }
+        AppIconVariant::StealthMono => {
+            include_bytes!("../resources/icons/variants/stealth-mono.png")
+        }
+        AppIconVariant::DarkVerdigris => {
+            include_bytes!("../resources/icons/variants/dark-verdigris.png")
+        }
+        AppIconVariant::BrushedTitanium => {
+            include_bytes!("../resources/icons/variants/brushed-titanium.png")
+        }
+        AppIconVariant::CrtPhosphor => {
+            include_bytes!("../resources/icons/variants/crt-phosphor.png")
+        }
+        AppIconVariant::AmberCrt => include_bytes!("../resources/icons/variants/amber-crt.png"),
+        AppIconVariant::CyberSynth => {
+            include_bytes!("../resources/icons/variants/cyber-synth.png")
+        }
+        AppIconVariant::PixelRetro => {
+            include_bytes!("../resources/icons/variants/pixel-retro.png")
+        }
+        AppIconVariant::TerminalWindow => {
+            include_bytes!("../resources/icons/variants/terminal-window.png")
+        }
+        AppIconVariant::SolarEclipse => {
+            include_bytes!("../resources/icons/variants/solar-eclipse.png")
+        }
+        AppIconVariant::Keycap => include_bytes!("../resources/icons/variants/keycap.png"),
+        AppIconVariant::DotMatrix => include_bytes!("../resources/icons/variants/dot-matrix.png"),
+        AppIconVariant::NeonTube => include_bytes!("../resources/icons/variants/neon-tube.png"),
+        AppIconVariant::Aperture => include_bytes!("../resources/icons/variants/aperture.png"),
+        AppIconVariant::PcbVia => include_bytes!("../resources/icons/variants/pcb-via.png"),
     }
 }
 
