@@ -1151,7 +1151,10 @@ impl WorkspaceApp {
             plugin_toolbar_states: HashMap::new(),
             needs_active_pane_focus: false,
             active_surface: ActiveSurface::Terminal,
-            active_session_sidebar_view_mode: ActiveSessionSidebarViewMode::Tree,
+            active_sessions: oxideterm_gpui_connections::active_sessions::ActiveSessions::new(
+                cx.weak_entity(),
+                cx,
+            ),
             session_sort_menu_open: false,
             context_tools_menu: None,
             context_tools_menu_scroll: ScrollHandle::new(),
@@ -1159,19 +1162,6 @@ impl WorkspaceApp {
             session_search_query: String::new(),
             privacy_mode: false,
             session_manager_handoff_to_sidebar: false,
-            // Mode-specific row signatures invalidate stale measurements
-            // when switching between tree and host layouts.
-            active_session_sidebar_list_state: ListState::new(
-                ACTIVE_SESSION_SIDEBAR_LIST_INITIAL_ITEM_COUNT,
-                ListAlignment::Top,
-                TauriVirtualListSpec::new(
-                    px(ACTIVE_SESSION_SIDEBAR_LIST_ESTIMATED_HEIGHT),
-                    ACTIVE_SESSION_SIDEBAR_LIST_OVERSCAN,
-                )
-                .overdraw(),
-            )
-            .measure_all(),
-            active_session_sidebar_list_cache: RefCell::new(VirtualListSignatureCache::default()),
             open_settings_select: None,
             open_settings_select_owner_window_id: None,
             settings_select_focus_origin: None,
@@ -1227,14 +1217,8 @@ impl WorkspaceApp {
             ssh_nodes: HashMap::new(),
             saved_ssh_nodes: HashMap::new(),
             expanded_ssh_nodes: HashSet::new(),
-            session_group_expanded: HashMap::new(),
             expanded_standalone_connections: HashSet::new(),
-            local_session_group_expanded: true,
             active_ssh_node_id: None,
-            active_session_selection: HashSet::new(),
-            active_session_selection_anchor: None,
-            active_session_selection_summary: None,
-            active_session_context_menu: None,
             next_ssh_node_id: 1,
             forwarding,
             _forwarding_subscription: forwarding_subscription,

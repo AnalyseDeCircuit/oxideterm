@@ -1,0 +1,296 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+impl SessionTree<'_> {
+    pub(super) fn render_local_session_sidebar_row(
+        &self,
+        row: &ActiveSessionSidebarRow,
+        cx: &App,
+    ) -> AnyElement {
+        let expanded = if !matches!(row.terminal_group, Some(TerminalGroup::Local)) {
+            self.expanded_ssh_nodes.contains(&row.node_id)
+        } else {
+            self.active_sessions.local_expanded
+        };
+        let owns_active_tab = self
+            .focus
+            .terminal
+            .is_some_and(|id| row.node_view.terminal_ids.contains(&id));
+        let in_selection = self
+            .active_sessions
+            .selection
+            .selected
+            .contains(&ActiveSessionSelectionTarget::Node(row.node_id.clone()));
+        let selected = owns_active_tab || in_selection;
+        let status = self.session_node_status(row.node_view.status());
+        let motion_key = format!("session:{}:children", row.node_id.0);
+        let mut children = Vec::new();
+        if self.disclosure_motions.retained(&motion_key, expanded) {
+            let mut tools = Vec::new();
+            if !matches!(row.terminal_group, Some(TerminalGroup::Discovery(_))) {
+                let profile_id = match &row.terminal_group {
+                    Some(TerminalGroup::Profile(id)) => Some(id.clone()),
+                    _ => None,
+                };
+                tools.push(SessionActionSpec {
+                    debug_key: "new-terminal",
+                    icon: LucideIcon::Plus,
+                    label: self.i18n.t("sessions.tree.actions.new_terminal"),
+                    variant: SessionActionVariant::Primary,
+                    request: SessionRequest::OpenLocal(profile_id),
+                });
+            }
+            let mut lifecycle = Vec::new();
+            if let Some(TerminalGroup::Profile(profile_id)) = row.terminal_group.clone() {
+                lifecycle.push(SessionActionSpec {
+                    debug_key: "remove",
+                    icon: LucideIcon::Trash2,
+                    label: self.i18n.t("sessions.tree.actions.remove_session"),
+                    variant: SessionActionVariant::Danger,
+                    request: SessionRequest::RemoveLocal(profile_id),
+                });
+            }
+            children = self.render_session_child_segments(
+                &row.node_id.0,
+                1,
+                &[],
+                false,
+                &row.node_view.terminal_ids,
+                tools,
+                lifecycle,
+                cx,
+            );
+        }
+        let header = self.render_session_node_header(
+            row.node_id.clone(),
+            &row.node_view,
+            expanded,
+            selected,
+            in_selection,
+            status,
+            row.terminal_group.clone(),
+        );
+
+        tree::node(
+            self.tokens,
+            self.disclosure_motions,
+            &motion_key,
+            header,
+            children,
+        )
+    }
+
+    pub(super) fn render_ssh(
+        &self,
+        row: &ActiveSessionSidebarRow,
+        ancestor_rails: &[bool],
+        cx: &App,
+    ) -> AnyElement {
+        let node_id = row.node_id.clone();
+        let node_view = &row.node_view;
+        let node_depth = row.depth;
+        let is_last = row.is_last;
+        let has_children = row.has_children;
+        let expanded = self.expanded_ssh_nodes.contains(&node_id);
+        let motion_key = format!("session:{}:children", node_id.0);
+        // The accent bar marks row selection; tab ownership shows in the
+        // header icon and keeps the selected background. Node ownership of
+        // the visible surface is derived at render time via
+        // the frame's focus snapshot, so a tab switch puts the accent out
+        // immediately even when the activation flow skipped
+        // `sync_active_tab_surface`.
+        let focused = self.focus.owns(&node_id);
+        let in_selection = self
+            .active_sessions
+            .selection
+            .selected
+            .contains(&ActiveSessionSelectionTarget::Node(node_id.clone()));
+        let selected = focused || in_selection;
+        let status = self.session_node_status(node_view.status());
+        let mut children = Vec::new();
+
+        if self.disclosure_motions.retained(&motion_key, expanded) {
+            let mut child_ancestor_rails = ancestor_rails.to_vec();
+            if node_depth > 0 {
+                child_ancestor_rails.push(!is_last);
+            }
+            // Host view stacks the same option block under a user row, so the
+            // block is shared instead of duplicated per view mode.
+            children.extend(self.session_node_option_items(
+                &node_id,
+                node_view,
+                row.saved_connection_id.as_deref(),
+                node_depth + 1,
+                &child_ancestor_rails,
+                has_children,
+                cx,
+            ));
+        }
+
+        let header = self.render_session_node_header(
+            node_id,
+            node_view,
+            expanded,
+            selected,
+            in_selection,
+            status,
+            None,
+        );
+        let header = if node_depth == 0 {
+            header
+        } else {
+            self.render_session_tree_child_with_rails(node_depth, ancestor_rails, is_last, header)
+        };
+
+        tree::node(
+            self.tokens,
+            self.disclosure_motions,
+            &motion_key,
+            header,
+            children,
+        )
+    }
+
+    fn render_session_node_header(
+        &self,
+        node_id: NodeId,
+        node: &ActiveSessionNode,
+        expanded: bool,
+        selected: bool,
+        accent_bar: bool,
+        status: SessionStatusStyle,
+        terminal_group: Option<TerminalGroup>,
+    ) -> AnyElement {
+        let local_group = terminal_group.is_some();
+        let local_profile_id = match &terminal_group {
+            Some(TerminalGroup::Profile(id)) => Some(id.as_str()),
+            _ => None,
+        };
+        let theme = self.tokens.ui;
+        let mono_font_family = settings_mono_font_family(self.settings);
+        let muted_text = rgb(theme.text_muted);
+        let row_text = rgb(theme.text);
+        // Tab ownership lights the header icon regardless of the accent bar,
+        // which now marks row selection. Local rows derive ownership from the
+        // active terminal session; SSH nodes reuse the focused-node lookup.
+        let owns_active_tab = if local_group {
+            self.focus
+                .terminal
+                .is_some_and(|id| node.terminal_ids.contains(&id))
+        } else {
+            self.focus.owns(&node_id)
+        };
+        let owned_tab_icon_color = if owns_active_tab {
+            rgb(theme.accent)
+        } else {
+            muted_text
+        };
+        let port_text = format!(":{}", node.port);
+        let terminal_count = node.terminal_ids.len();
+        let chevron_node_id = node_id.clone();
+        let chevron_is_unsaved_local_group = matches!(terminal_group, Some(TerminalGroup::Local));
+        let chevron_label = self.i18n.t(if expanded {
+            "settings_view.tool_use_collapse"
+        } else {
+            "settings_view.tool_use_expand"
+        });
+        let leading_icon = if matches!(status.icon, LucideIcon::LoaderCircle) {
+            let icon = svg()
+                .path(LucideIcon::LoaderCircle.path())
+                .size(px(SESSION_TREE_ICON_SIZE))
+                .text_color(row_text);
+            // Pending authentication must not keep requesting spinner frames.
+            if self.auth_prompt {
+                icon.into_any_element()
+            } else {
+                oxideterm_gpui_ui::motion::animated_spinner(
+                    self.tokens,
+                    (
+                        SharedString::from(format!("session-connecting-{node_id:?}")),
+                        0usize,
+                    ),
+                    icon,
+                )
+            }
+        } else if local_group {
+            self.local_profile_session_icon(local_profile_id).render(
+                SESSION_TREE_ICON_SIZE,
+                owned_tab_icon_color,
+                owns_active_tab,
+            )
+        } else {
+            self.metadata.icon(&node_id).render(
+                SESSION_TREE_ICON_SIZE,
+                owned_tab_icon_color,
+                owns_active_tab,
+            )
+        };
+        let show_ssh_badge = !local_group && self.settings.sidebar_ui.show_connection_type_badges;
+        let display_node_title = if !local_group && self.privacy_mode {
+            let host = self
+                .node_router
+                .node_metadata(&node_id)
+                .map(|meta| meta.host);
+            oxideterm_gpui_ui::mask_display_name(&node.title, host.as_deref())
+        } else {
+            node.title.clone()
+        };
+        let display_port_text = if self.privacy_mode {
+            ":••••".to_string()
+        } else {
+            port_text
+        };
+        let right_click_deploy_node = (!local_group
+            && self
+                .node_router
+                .node_state(&node_id)
+                .is_ok_and(|s| s.state.readiness == oxideterm_ssh::NodeReadiness::Ready))
+        .then(|| node_id.clone());
+        let row = self.reorderable_session_row(
+            self.session_sidebar_row(selected, accent_bar, self.session_tree_node_height()),
+            node_id.clone(),
+            self.node_router
+                .node_metadata(&node_id)
+                .and_then(|node| node.parent_id),
+            display_node_title.clone(),
+        );
+        let dispatch = self.active_sessions.dispatch.clone();
+        tree::NodeHeader {
+            id: &node_id.0,
+            title: display_node_title,
+            port: (!local_group && node.port != 22).then_some(display_port_text),
+            leading_icon,
+            expanded,
+            chevron_label,
+            mono_font_family,
+            terminal_count,
+            local_group,
+            show_ssh_badge,
+            dot_color: status.dot_color,
+            reorder_hint: local_profile_id.is_some(),
+        }
+        .render(self.tokens, row, move |_, window, cx| {
+            if !cx.has_active_drag() {
+                dispatch(
+                    SessionRequest::Expand(Disclosure::Node(
+                        chevron_node_id.clone(),
+                        chevron_is_unsaved_local_group,
+                    )),
+                    window,
+                    cx,
+                );
+            }
+            cx.stop_propagation();
+        })
+        .on_click(self.click(
+            Some(ActiveSessionSelectionTarget::Node(node_id.clone())),
+            Some(Disclosure::Node(
+                node_id.clone(),
+                chevron_is_unsaved_local_group,
+            )),
+        ))
+        .on_mouse_down(MouseButton::Right, self.menu(right_click_deploy_node))
+        .into_any_element()
+    }
+}

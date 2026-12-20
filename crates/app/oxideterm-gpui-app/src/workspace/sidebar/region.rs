@@ -111,10 +111,23 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.effective_sidebar_panel_section() == SidebarSection::Sessions {
+            return self.active_sessions.panel.clone().into_any_element();
+        }
+        self.render_sidebar_panel(None, None, window, cx)
+    }
+
+    pub(super) fn render_sidebar_panel(
+        &mut self,
+        navigator: Option<AnyElement>,
+        footer: Option<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = self.tokens.ui;
         let panel_section = self.effective_sidebar_panel_section();
         let transition_gen = self.rails.section_transition(panel_section);
-        let sidebar_content = self.render_sidebar_content(window, cx);
+        let sidebar_content = self.render_sidebar_content(navigator, window, cx);
         let header = self.render_sidebar_header(cx);
         let search = match panel_section {
             SidebarSection::Sessions
@@ -147,8 +160,6 @@ impl WorkspaceApp {
             }
             _ => None,
         };
-        let footer = (panel_section == SidebarSection::Sessions)
-            .then(|| self.render_active_sessions_footer(cx));
         let sidebar = session_view::panel(
             &self.tokens,
             transition_gen,
@@ -259,8 +270,7 @@ impl WorkspaceApp {
                 session_view::HeaderActions {
                     search_open: self.session_search_open,
                     sort_open: self.session_sort_menu_open,
-                    host_view: self.active_session_sidebar_view_mode
-                        == ActiveSessionSidebarViewMode::Host,
+                    host_view: self.active_sessions.mode == ActiveSessionSidebarViewMode::Host,
                     can_create: true,
                 }
                 .render(
@@ -389,21 +399,21 @@ impl WorkspaceApp {
         self.connections.session_manager_sidebar_search()
     }
 
-    pub(in crate::workspace) fn render_sidebar_content(
+    fn render_sidebar_content(
         &mut self,
+        navigator: Option<AnyElement>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let panel_section = self.effective_sidebar_panel_section();
-        if matches!(
-            panel_section,
-            SidebarSection::Sessions | SidebarSection::Connections
-        ) {
-            let navigator = if panel_section == SidebarSection::Sessions {
-                self.render_active_sessions_sidebar_content(cx)
-            } else {
-                self.render_session_manager_sidebar_surface(window, cx)
-            };
+        let navigator = match panel_section {
+            SidebarSection::Connections => {
+                Some(self.render_session_manager_sidebar_surface(window, cx))
+            }
+            SidebarSection::Sessions => navigator,
+            _ => None,
+        };
+        if let Some(navigator) = navigator {
             if self.embedded_sftp_node_id.is_none() {
                 return navigator;
             }

@@ -14,7 +14,7 @@ pub(super) struct DiscoveryTerminalDisplay {
 
 impl DiscoveryTerminalDisplay {
     pub(super) fn group_id(source: &str) -> NodeId {
-        NodeId::new(format!("discovery-terminals-{source}"))
+        oxideterm_gpui_connections::active_sessions::discovery_group_id(source)
     }
 }
 
@@ -43,9 +43,7 @@ impl LocalTerminalInstance {
     }
 }
 
-pub(super) fn local_profile_node_id(id: &str) -> NodeId {
-    NodeId::new(format!("local-profile-{id}"))
-}
+use oxideterm_gpui_connections::active_sessions::local_profile_node_id;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn local_terminal_config(&self) -> LocalPtyConfig {

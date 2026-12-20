@@ -221,8 +221,8 @@ use oxideterm_terminal::{
 };
 use oxideterm_theme::{ThemeTokens, UiDensityProfile, UiMotionProfile, UiRadii};
 use oxideterm_workspace::{
-    ActiveSessionNode, ActiveSessionReadiness, ActiveSessionStatus, MAX_PANES_PER_TAB, PaneId,
-    PaneNode, SplitDirection, Tab, TabId, TabKind, TabTitleSource, TerminalSessionId,
+    ActiveSessionNode, ActiveSessionReadiness, MAX_PANES_PER_TAB, PaneId, PaneNode, SplitDirection,
+    Tab, TabId, TabKind, TabTitleSource, TerminalSessionId,
 };
 
 use self::connection_monitor::{
@@ -252,7 +252,7 @@ pub(crate) use self::root::helpers::{
 use self::root::state::{ReconnectWorkerResult, WorkspaceSshNode, WorkspaceSshNodeEndpoint};
 use self::root::{background::*, helpers::*};
 use self::session_manager::{SessionManagerInput, SessionManagerWorkspaceEvent};
-use self::sidebar::{ActiveSessionSidebarViewMode, SidebarSection};
+use self::sidebar::SidebarSection;
 use self::tabs::{TabRemovalTransition, TerminalLocation};
 use self::terminal_entity::WorkspaceTerminalEntity;
 use self::window_intent::WorkspaceWindowIntentEntity;
@@ -299,9 +299,6 @@ const SETTINGS_SCROLL_CARET_PAUSE_MS: u64 = 700;
 const DETACHED_LOCAL_TERMINAL_LIST_INITIAL_ITEM_COUNT: usize = 0;
 const DETACHED_LOCAL_TERMINAL_LIST_ESTIMATED_HEIGHT: f32 = 56.0;
 const DETACHED_LOCAL_TERMINAL_LIST_OVERSCAN: usize = 4;
-const ACTIVE_SESSION_SIDEBAR_LIST_INITIAL_ITEM_COUNT: usize = 0;
-const ACTIVE_SESSION_SIDEBAR_LIST_ESTIMATED_HEIGHT: f32 = 40.0;
-const ACTIVE_SESSION_SIDEBAR_LIST_OVERSCAN: usize = 8;
 
 // AI composer footer uses the same explicit action list as dialog footers so
 // keyboard focus order stays centralized even though it is not a modal trap.
@@ -507,7 +504,7 @@ pub(crate) struct WorkspaceApp {
     plugin_toolbar_states: HashMap<(String, String, PaneId), String>,
     needs_active_pane_focus: bool,
     active_surface: ActiveSurface,
-    active_session_sidebar_view_mode: ActiveSessionSidebarViewMode,
+    active_sessions: oxideterm_gpui_connections::active_sessions::ActiveSessions,
     session_sort_menu_open: bool,
     context_tools_menu: Option<ContextSidebarTool>,
     context_tools_menu_scroll: ScrollHandle,
@@ -522,8 +519,7 @@ pub(crate) struct WorkspaceApp {
     // finish_tab_removal must keep the panel on Connections instead of
     // parking the sidebar on Active Sessions.
     session_manager_handoff_to_sidebar: bool,
-    active_session_sidebar_list_state: ListState,
-    active_session_sidebar_list_cache: RefCell<VirtualListSignatureCache>,
+
     open_settings_select: Option<SettingsSelect>,
     // A root-mounted select portal must only use the trigger geometry from the
     // native window that opened it.
@@ -581,19 +577,10 @@ pub(crate) struct WorkspaceApp {
     ssh_nodes: HashMap<NodeId, WorkspaceSshNode>,
     saved_ssh_nodes: HashMap<String, NodeId>,
     expanded_ssh_nodes: HashSet<NodeId>,
-    /// Host view disclosure state keyed by synthetic group row ids. Host headers
-    /// default to expanded so the grouping is visible immediately; user rows
-    /// default to collapsed so their option stacks stay out of the way.
-    session_group_expanded: HashMap<NodeId, bool>,
+
     expanded_standalone_connections: HashSet<String>,
-    local_session_group_expanded: bool,
     active_ssh_node_id: Option<NodeId>,
-    // Multi-select batch delete over inactive session rows; see
-    // sidebar::sessions for the selection semantics.
-    active_session_selection: HashSet<sidebar::ActiveSessionSelectionTarget>,
-    active_session_selection_anchor: Option<sidebar::ActiveSessionSelectionTarget>,
-    active_session_selection_summary: Option<sidebar::ActiveSessionRemovalOutcome>,
-    active_session_context_menu: Option<(f32, f32, Option<NodeId>)>,
+
     next_ssh_node_id: u64,
     forwarding: Entity<forwards::ForwardingWorkspaceEntity>,
     _forwarding_subscription: Subscription,

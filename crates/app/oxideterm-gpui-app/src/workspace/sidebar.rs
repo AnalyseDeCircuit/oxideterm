@@ -1,7 +1,6 @@
 use super::*;
 use oxideterm_gpui_ui::IconButtonOptions;
 use oxideterm_gpui_ui::button::ButtonRadius;
-use oxideterm_gpui_ui::tree::{TreeGuideMetrics, tree_guide_child};
 
 use oxideterm_gpui_shell::activity::PRIMARY_SIDEBAR_CONTENT_TOP_INSET;
 use oxideterm_gpui_shell::sessions as session_view;
@@ -15,17 +14,7 @@ use oxideterm_gpui_shell::chrome::{context_rail_icon_button_options, context_rai
 pub(super) use oxideterm_gpui_host_tools::ContextSidebarTool;
 pub(super) use oxideterm_gpui_shell::{ContextSidebarPanel, SidebarSection};
 
-#[derive(Clone, Copy)]
-pub(in crate::workspace) struct SessionStatusStyle {
-    icon: LucideIcon,
-    dot_color: u32,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(super) enum ActiveSessionSidebarViewMode {
-    Tree,
-    Host,
-}
+use oxideterm_gpui_connections::active_sessions::ActiveSessionSidebarViewMode;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn effective_sidebar_panel_section(&self) -> SidebarSection {
@@ -41,9 +30,6 @@ mod ai_transcript;
 mod helpers;
 mod region;
 mod sessions;
-pub(in crate::workspace) use sessions::{
-    ActiveSessionRemovalOutcome, ActiveSessionSelectionTarget,
-};
 mod state;
 mod titlebar;
 mod tools;

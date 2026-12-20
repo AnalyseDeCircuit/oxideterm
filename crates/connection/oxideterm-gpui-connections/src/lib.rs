@@ -4,6 +4,8 @@
 //! Connection form and authentication state shared by the connection surfaces.
 
 #[cfg(not(target_family = "wasm"))]
+pub mod active_sessions;
+#[cfg(not(target_family = "wasm"))]
 pub mod ble;
 #[cfg(not(target_family = "wasm"))]
 pub mod configuration;

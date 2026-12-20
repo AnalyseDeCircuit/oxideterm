@@ -1,0 +1,323 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+impl SessionTree<'_> {
+    pub(super) fn render_session_child_segments(
+        &self,
+        owner_key: &str,
+        depth: usize,
+        ancestor_continues: &[bool],
+        innermost_continues_below: bool,
+        terminal_ids: &[TerminalSessionId],
+        tools: Vec<SessionActionSpec>,
+        lifecycle: Vec<SessionActionSpec>,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        // The active SFTP/IDE/forwards content tab lights its matching tool row
+        // inside the owning node's tree, mirroring the terminal child rows.
+        let (active_action_key, active_action_node) = &self.focus.tool;
+        let owner_has_active_tool = active_action_node
+            .as_ref()
+            .is_some_and(|node| node.0 == owner_key);
+
+        tree::segments(
+            self.tokens,
+            depth,
+            ancestor_continues,
+            innermost_continues_below,
+            terminal_ids,
+            tools.into_iter(),
+            lifecycle.into_iter(),
+            |&session_id, index| {
+                let theme = self.tokens.ui;
+
+                let active = self.focus.terminal == Some(session_id);
+                let (text, icon) = self.metadata.terminal_label(session_id, index, cx);
+                let icon_color = if active {
+                    rgb(theme.accent)
+                } else {
+                    rgb(theme.text_muted)
+                };
+                let close = self.active_sessions.dispatch.clone();
+                let focus = close.clone();
+                tree::terminal(
+                    self.tokens,
+                    session_id,
+                    active,
+                    text,
+                    icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active),
+                    move |_, window, cx| {
+                        close(SessionRequest::Close(session_id), window, cx);
+                        cx.stop_propagation();
+                    },
+                    move |event: &MouseDownEvent, window, cx| {
+                        if !event.modifiers.control && !event.modifiers.shift {
+                            focus(SessionRequest::Focus(session_id), window, cx);
+                        }
+                        cx.stop_propagation();
+                    },
+                )
+            },
+            |action, lifecycle| {
+                let active =
+                    !lifecycle && owner_has_active_tool && action.debug_key == *active_action_key;
+                let dispatch = self.active_sessions.dispatch.clone();
+                tree::action(
+                    self.tokens,
+                    owner_key,
+                    action.debug_key,
+                    action.icon,
+                    action.label,
+                    action.variant,
+                    active,
+                    move |event: &MouseDownEvent, window, cx| {
+                        if event.modifiers.control || event.modifiers.shift {
+                            cx.stop_propagation();
+                            return;
+                        }
+                        dispatch(action.request.clone(), window, cx);
+                        cx.stop_propagation();
+                    },
+                )
+            },
+        )
+    }
+
+    /// Renders the children a node shows when expanded. Host view stacks this
+    /// block under a user group row, so the block must not depend on disclosure
+    /// state.
+    pub(super) fn session_node_option_items(
+        &self,
+        node_id: &NodeId,
+        node_view: &ActiveSessionNode,
+        saved_connection_id: Option<&str>,
+        depth: usize,
+        ancestor_continues: &[bool],
+        innermost_continues_below: bool,
+        cx: &App,
+    ) -> Vec<AnyElement> {
+        let mut terminals: &[TerminalSessionId] = &[];
+        let mut tools = Vec::new();
+
+        let tools_available = self.node_router.available_node_ssh_tools(node_id);
+        if !self.metadata.reconnecting(node_id, cx) {
+            if matches!(
+                node_view.status(),
+                ActiveSessionStatus::Active | ActiveSessionStatus::Connected
+            ) {
+                terminals = &node_view.terminal_ids;
+                tools.push(SessionActionSpec {
+                    debug_key: "new-terminal",
+                    icon: LucideIcon::Plus,
+                    label: self.i18n.t("sessions.tree.actions.new_terminal"),
+                    variant: SessionActionVariant::Primary,
+                    request: SessionRequest::Terminal(node_id.clone()),
+                });
+                if tools_available.as_ref().is_some_and(|t| t.sftp) {
+                    tools.push(SessionActionSpec {
+                        debug_key: "sftp",
+                        icon: LucideIcon::FolderOpen,
+                        label: self.i18n.t("sessions.tree.actions.sftp"),
+                        variant: SessionActionVariant::Primary,
+                        request: SessionRequest::Sftp(node_id.clone()),
+                    });
+                    if self.settings.sftp.console_enabled {
+                        tools.push(SessionActionSpec {
+                            debug_key: "sftp-console",
+                            icon: LucideIcon::FileTerminal,
+                            label: self.i18n.t("sessions.tree.actions.sftp_console"),
+                            variant: SessionActionVariant::Primary,
+                            request: SessionRequest::Console(node_id.clone()),
+                        });
+                    }
+                }
+                if tools_available.as_ref().is_some_and(|t| t.ide) {
+                    tools.push(SessionActionSpec {
+                        debug_key: "ide",
+                        icon: LucideIcon::Code2,
+                        label: self.i18n.t("connections.monitor.ide"),
+                        variant: SessionActionVariant::Primary,
+                        request: SessionRequest::Ide(node_id.clone()),
+                    });
+                }
+                if tools_available.as_ref().is_some_and(|t| t.port_forwarding) {
+                    tools.push(SessionActionSpec {
+                        debug_key: "port-forwarding",
+                        icon: LucideIcon::ArrowLeftRight,
+                        label: self.i18n.t("sessions.tree.actions.port_forwarding"),
+                        variant: SessionActionVariant::Primary,
+                        request: SessionRequest::Forwards(node_id.clone()),
+                    });
+                }
+                if self.can_save_runtime_node_as_connection(node_id, saved_connection_id) {
+                    tools.push(SessionActionSpec {
+                        debug_key: "save-connection",
+                        icon: LucideIcon::Save,
+                        label: self.i18n.t("sessions.tree.actions.save_as_connection"),
+                        variant: SessionActionVariant::Primary,
+                        request: SessionRequest::Save(node_id.clone()),
+                    });
+                }
+                if tools_available.as_ref().is_some_and(|t| t.drill_down) {
+                    tools.push(SessionActionSpec {
+                        debug_key: "drill-in",
+                        icon: LucideIcon::ArrowDownRight,
+                        label: self.i18n.t("sessions.tree.actions.drill_in"),
+                        variant: SessionActionVariant::Primary,
+                        request: SessionRequest::DrillDown(node_id.clone()),
+                    });
+                }
+            } else if matches!(node_view.status(), ActiveSessionStatus::Error)
+                && self
+                    .node_router
+                    .runtime_store()
+                    .discovery_origin(node_id)
+                    .is_none()
+            {
+                tools.push(SessionActionSpec {
+                    debug_key: "edit-reconnect",
+                    icon: LucideIcon::Pencil,
+                    label: self.i18n.t("sessions.tree.actions.edit_and_reconnect"),
+                    variant: SessionActionVariant::Primary,
+                    request: SessionRequest::Edit(
+                        node_id.clone(),
+                        saved_connection_id.map(str::to_owned),
+                    ),
+                });
+            }
+        }
+
+        if saved_connection_id.is_some()
+            && tools_available.as_ref().is_some_and(|t| t.port_forwarding)
+            && self
+                .node_router
+                .runtime_store()
+                .discovery_origin(node_id)
+                .is_none()
+            && !matches!(
+                node_view.status(),
+                ActiveSessionStatus::Active | ActiveSessionStatus::Connected
+            )
+        {
+            tools.push(SessionActionSpec {
+                debug_key: "port-forwarding",
+                icon: LucideIcon::ArrowLeftRight,
+                label: self.i18n.t("sessions.tree.actions.port_forwarding"),
+                variant: SessionActionVariant::Primary,
+                request: SessionRequest::Forwards(node_id.clone()),
+            });
+        }
+
+        let lifecycle = self.session_node_lifecycle_specs(node_id, node_view.status(), cx);
+        self.render_session_child_segments(
+            &node_id.0,
+            depth,
+            ancestor_continues,
+            innermost_continues_below,
+            terminals,
+            tools,
+            lifecycle,
+            cx,
+        )
+    }
+
+    fn session_node_lifecycle_specs(
+        &self,
+        node_id: &NodeId,
+        status: ActiveSessionStatus,
+        cx: &App,
+    ) -> Vec<SessionActionSpec> {
+        let actions = session_node_row_actions(status, self.metadata.reconnecting(node_id, cx));
+        actions
+            .into_iter()
+            .flatten()
+            .map(|action| {
+                let (debug_key, icon, key, danger) = match action {
+                    SessionNodeRowAction::Connect
+                        if self
+                            .node_router
+                            .runtime_store()
+                            .discovery_origin(node_id)
+                            .is_some() =>
+                    {
+                        (
+                            "reconnect",
+                            LucideIcon::RefreshCw,
+                            "sessions.actions.reconnect",
+                            false,
+                        )
+                    }
+                    SessionNodeRowAction::Connect => (
+                        "connect",
+                        LucideIcon::Power,
+                        "sessions.actions.connect",
+                        false,
+                    ),
+                    SessionNodeRowAction::Reconnect => (
+                        "reconnect",
+                        LucideIcon::RefreshCw,
+                        "sessions.actions.reconnect",
+                        false,
+                    ),
+                    SessionNodeRowAction::Disconnect => (
+                        "disconnect",
+                        LucideIcon::WifiOff,
+                        "sessions.tree.actions.disconnect",
+                        true,
+                    ),
+                    SessionNodeRowAction::CancelReconnect => (
+                        "cancel-reconnect",
+                        LucideIcon::X,
+                        "sessions.tree.actions.cancel_reconnect",
+                        false,
+                    ),
+                    SessionNodeRowAction::Remove => (
+                        "remove",
+                        LucideIcon::Trash2,
+                        "sessions.tree.actions.remove_session",
+                        true,
+                    ),
+                };
+                let id = node_id.clone();
+                SessionActionSpec {
+                    debug_key,
+                    icon,
+                    label: self.i18n.t(key),
+                    variant: if danger {
+                        SessionActionVariant::Danger
+                    } else {
+                        SessionActionVariant::Primary
+                    },
+                    request: SessionRequest::Lifecycle(id, action),
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn can_save_runtime_node_as_connection(
+        &self,
+        node_id: &NodeId,
+        saved_connection_id: Option<&str>,
+    ) -> bool {
+        if saved_connection_id.is_some()
+            || self
+                .node_router
+                .runtime_store()
+                .discovery_origin(node_id)
+                .is_some()
+        {
+            return false;
+        }
+        let Some(snapshot) = self.node_router.node_metadata(node_id) else {
+            return true;
+        };
+        // ManualPreset/Restored are already saved-connection materializations,
+        // while legacy AutoRoute nodes came from derived topology. Only live
+        // drill-down nodes and genuinely unsaved direct nodes expose this action.
+        matches!(
+            snapshot.origin,
+            NodeOrigin::DrillDown { .. } | NodeOrigin::Direct
+        )
+    }
+}

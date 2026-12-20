@@ -1,34 +1,14 @@
 use super::*;
-use gpui::{Div, StatefulInteractiveElement};
-use oxideterm_gpui_shell::sessions::{
-    group::{
-        self,
-        rows::{GroupHeader, MemberLabel},
-    },
-    tree::{self, SESSION_TREE_CHILD_ICON_SIZE, SESSION_TREE_ICON_SIZE, SessionActionVariant},
+use gpui::Div;
+#[cfg(test)]
+use oxideterm_gpui_connections::active_sessions::TerminalGroup;
+use oxideterm_gpui_connections::active_sessions::{
+    ActiveSessionSelectionMode, ActiveSessionSelectionTarget, ActiveSessionSidebarRow,
+    ActiveSessions, Disclosure, LocalSession, SessionFocus, SessionFrame, SessionMetadata,
+    SessionNodeRowAction, SessionPanelHost, SessionRequest, SessionTree, active_connection_count,
+    append_local_rows, remote_desktop_readiness, standalone_terminal_readiness,
 };
-use oxideterm_remote_desktop::RemoteDesktopSessionStatus;
 use oxideterm_settings::SessionSortOrder;
-use oxideterm_terminal::BleConnectionStatus;
-fn active_connection_count(rows: &[ActiveSessionSidebarRow]) -> usize {
-    // Count connection owners, including SSH nodes with only SFTP/forwarding consumers.
-    rows.iter()
-        .filter(|row| {
-            matches!(
-                row.node_view.status(),
-                ActiveSessionStatus::Active | ActiveSessionStatus::Connected
-            )
-        })
-        .map(|row| {
-            if row.terminal_group.is_some() {
-                row.active_local_session_count
-            } else {
-                1
-            }
-        })
-        .sum()
-}
-
 fn resolve_ssh_node_post_connect_command(
     saved_connection: Option<&oxideterm_connections::SavedConnection>,
     node_router: &NodeRouter,
@@ -43,98 +23,6 @@ fn resolve_ssh_node_post_connect_command(
     node_router
         .node_runtime_snapshot(node_id)
         .and_then(|mut snapshot| snapshot.config.post_connect_command.take())
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct StandaloneActiveSession {
-    connection_id: String,
-    kind: standalone_connections::StandaloneConnectionKind,
-    target: Option<standalone_connections::StandaloneConnectionSurface>,
-}
-
-/// A multi-select batch-delete target. Only rows that own a Remove action can
-/// join; synthetic host/user group rows and local rows never participate, so
-/// batch deletes stay confined to inactive session records.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub(in crate::workspace) enum ActiveSessionSelectionTarget {
-    Node(NodeId),
-    Standalone(String),
-}
-
-/// How a click combines with the current row selection. Plain clicks select a
-/// single row; modifier clicks mirror the Session Manager semantics.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ActiveSessionSelectionMode {
-    Single,
-    Toggle,
-    Range,
-}
-
-/// Contiguous removable rows between `anchor` and `target` in render order,
-/// both endpoints included, or `None` when either endpoint is not part of the
-/// visible list (hidden by a collapsed group or the search filter).
-fn active_session_selection_range(
-    visible: &[ActiveSessionSelectionTarget],
-    anchor: &ActiveSessionSelectionTarget,
-    target: &ActiveSessionSelectionTarget,
-) -> Option<Vec<ActiveSessionSelectionTarget>> {
-    let anchor_index = visible.iter().position(|candidate| candidate == anchor)?;
-    let target_index = visible.iter().position(|candidate| candidate == target)?;
-    let (start, end) = if anchor_index <= target_index {
-        (anchor_index, target_index)
-    } else {
-        (target_index, anchor_index)
-    };
-    Some(visible[start..=end].to_vec())
-}
-
-/// Rows that can carry the selection rail: session records in any status plus
-/// local rows. Synthetic group rows never participate; in Host view a folded
-/// single-member user row rides on its member node instead.
-fn active_session_row_selection_target(
-    row: &ActiveSessionSidebarRow,
-) -> Option<ActiveSessionSelectionTarget> {
-    if row.group.is_some() {
-        return None;
-    }
-    if let Some(session) = &row.standalone_session {
-        return Some(ActiveSessionSelectionTarget::Standalone(
-            session.connection_id.clone(),
-        ));
-    }
-    Some(ActiveSessionSelectionTarget::Node(row.node_id.clone()))
-}
-
-/// Selection targets a batch delete may actually execute. Local rows are
-/// workspaces rather than session records, and live sessions must return to
-/// Idle/Error before their record can be removed.
-fn active_session_row_removal_target(
-    row: &ActiveSessionSidebarRow,
-) -> Option<ActiveSessionSelectionTarget> {
-    if row.terminal_group.is_some()
-        || !matches!(
-            row.node_view.status(),
-            ActiveSessionStatus::Idle | ActiveSessionStatus::Error
-        )
-    {
-        return None;
-    }
-    active_session_row_selection_target(row)
-}
-
-/// Execution order for a batch delete: the selection filtered to rows that are
-/// still present and still removable, in render order. A target whose row is
-/// gone (removed alongside an earlier subtree sibling, or closed elsewhere) or
-/// whose session turned active is skipped instead of deleted.
-fn planned_active_session_removals(
-    rows: &[ActiveSessionSidebarRow],
-    selection: &HashSet<ActiveSessionSelectionTarget>,
-) -> Vec<ActiveSessionSelectionTarget> {
-    rows.iter()
-        .filter_map(|row| {
-            active_session_row_removal_target(row).filter(|target| selection.contains(target))
-        })
-        .collect()
 }
 
 /// Whether the whole subtree under `node_id` is safe to drop: every node must
@@ -158,546 +46,6 @@ fn session_subtree_is_inactive(
                 && !has_workspace_owner(&id)
         })
     })
-}
-
-/// Footer feedback for one batch removal: how many targets were deleted and
-/// how many selected targets were not (live rows, local rows, or targets that
-/// vanished before execution).
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::workspace) struct ActiveSessionRemovalOutcome {
-    removed: usize,
-    skipped: usize,
-}
-
-#[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
-enum TerminalGroup {
-    Local,
-    Profile(String),
-    Discovery(String),
-}
-
-impl TerminalGroup {
-    fn node_id(&self) -> NodeId {
-        match self {
-            Self::Local => NodeId::new("local-terminal-group"),
-            Self::Profile(id) => super::super::local_sessions::local_profile_node_id(id),
-            Self::Discovery(id) => {
-                super::super::local_sessions::DiscoveryTerminalDisplay::group_id(id)
-            }
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(in crate::workspace) struct ActiveSessionSidebarRow {
-    node_id: NodeId,
-    parent_id: Option<NodeId>,
-    saved_connection_id: Option<String>,
-    title: String,
-    host: String,
-    username: String,
-    port: u16,
-    node_view: ActiveSessionNode,
-    depth: usize,
-    is_last: bool,
-    has_children: bool,
-    standalone_session: Option<StandaloneActiveSession>,
-    terminal_group: Option<TerminalGroup>,
-    active_local_session_count: usize,
-    group: Option<SessionGroupRow>,
-}
-
-#[derive(Clone)]
-struct SessionGroupRow {
-    // Host headers only carry a label; user rows embed their member session
-    // rows so option items render without re-querying the node maps.
-    user_level: bool,
-    label: String,
-    /// Saved connection names owned by a user row's members, deduplicated in
-    /// member order. SSH node titles mirror the saved name, so grouping can
-    /// name the owning connections without reading the connection store.
-    connection_name: Option<String>,
-    members: Vec<ActiveSessionSidebarRow>,
-}
-
-/// Group rows fold several nodes into one line, so the saved connection name is
-/// the only place a user row can still say which connection it belongs to.
-/// Nodes without a saved connection have no name to show; their title is
-/// `user@host` and would just repeat the row label.
-fn session_group_connection_name(members: &[ActiveSessionSidebarRow]) -> Option<String> {
-    group::connection_names(
-        members
-            .iter()
-            .filter(|member| member.saved_connection_id.is_some())
-            .map(|m| m.title.as_str()),
-    )
-}
-
-fn session_endpoint_label(username: &str, host: &str, port: u16) -> String {
-    let host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    };
-    if username.is_empty() {
-        format!("{host}:{port}")
-    } else {
-        format!("{username}@{host}:{port}")
-    }
-}
-
-struct LocalSessionRowState {
-    terminal_ids: Vec<TerminalSessionId>,
-    search: String,
-    source_name: Option<String>,
-    readiness: ActiveSessionReadiness,
-    active_count: usize,
-}
-
-impl Default for LocalSessionRowState {
-    fn default() -> Self {
-        Self {
-            terminal_ids: Vec::new(),
-            search: String::new(),
-            source_name: None,
-            readiness: ActiveSessionReadiness::Disconnected,
-            active_count: 0,
-        }
-    }
-}
-
-impl LocalSessionRowState {
-    fn into_sidebar_row(self, group: TerminalGroup, title: String) -> ActiveSessionSidebarRow {
-        let node_id = group.node_id();
-        ActiveSessionSidebarRow {
-            node_id: node_id.clone(),
-            parent_id: None,
-            saved_connection_id: None,
-            title: title.clone(),
-            host: self.search,
-            username: String::new(),
-            port: 0,
-            node_view: ActiveSessionNode {
-                id: node_id.0,
-                title,
-                port: 0,
-                terminal_ids: self.terminal_ids,
-                readiness: self.readiness,
-            },
-            depth: 0,
-            is_last: true,
-            has_children: false,
-            standalone_session: None,
-            terminal_group: Some(group),
-            active_local_session_count: self.active_count,
-            group: None,
-        }
-    }
-}
-
-fn terminal_lifecycle_readiness(lifecycle: &TerminalLifecycle) -> ActiveSessionReadiness {
-    match lifecycle {
-        TerminalLifecycle::Running => ActiveSessionReadiness::Ready,
-        TerminalLifecycle::Exited(_) => ActiveSessionReadiness::Error,
-        TerminalLifecycle::Closed => ActiveSessionReadiness::Disconnected,
-    }
-}
-
-/// BLE reports a lost link through the worker rather than the pane lifecycle.
-/// A dropped peer is a failure the user must act on, so it reads as Error;
-/// only closing the tab releases the surface and returns the row to Idle.
-fn ble_connection_readiness(status: BleConnectionStatus) -> ActiveSessionReadiness {
-    match status {
-        BleConnectionStatus::Connecting => ActiveSessionReadiness::Connecting,
-        BleConnectionStatus::Connected => ActiveSessionReadiness::Ready,
-        BleConnectionStatus::Disconnected => ActiveSessionReadiness::Error,
-    }
-}
-
-fn remote_desktop_readiness(status: RemoteDesktopSessionStatus) -> ActiveSessionReadiness {
-    match status {
-        RemoteDesktopSessionStatus::Connected => ActiveSessionReadiness::Ready,
-        RemoteDesktopSessionStatus::Connecting | RemoteDesktopSessionStatus::Reconnecting => {
-            ActiveSessionReadiness::Connecting
-        }
-        RemoteDesktopSessionStatus::Failed => ActiveSessionReadiness::Error,
-        RemoteDesktopSessionStatus::Idle | RemoteDesktopSessionStatus::Disconnected => {
-            ActiveSessionReadiness::Disconnected
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SessionNodeRowAction {
-    Connect,
-    Reconnect,
-    Disconnect,
-    CancelReconnect,
-    Remove,
-}
-
-fn session_node_row_actions(
-    status: ActiveSessionStatus,
-    reconnecting: bool,
-) -> [Option<SessionNodeRowAction>; 2] {
-    use SessionNodeRowAction::*;
-    if reconnecting {
-        return [Some(CancelReconnect), None];
-    }
-    match status {
-        ActiveSessionStatus::Active
-        | ActiveSessionStatus::Connected
-        | ActiveSessionStatus::Connecting => [Some(Disconnect), None],
-        ActiveSessionStatus::Error => [Some(Reconnect), Some(Remove)],
-        ActiveSessionStatus::Idle => [Some(Connect), Some(Remove)],
-    }
-}
-
-fn standalone_session_actions(status: ActiveSessionStatus) -> [Option<SessionNodeRowAction>; 2] {
-    use SessionNodeRowAction::*;
-    match status {
-        ActiveSessionStatus::Active
-        | ActiveSessionStatus::Connected
-        | ActiveSessionStatus::Connecting => [Some(Disconnect), None],
-        ActiveSessionStatus::Error | ActiveSessionStatus::Idle => [Some(Reconnect), Some(Remove)],
-    }
-}
-
-fn sort_active_session_rows(
-    rows: Vec<ActiveSessionSidebarRow>,
-    order: SessionSortOrder,
-    manual_order: &[String],
-) -> Vec<ActiveSessionSidebarRow> {
-    if order == SessionSortOrder::Default && manual_order.is_empty() {
-        return rows;
-    }
-    let known: HashSet<_> = rows.iter().map(|row| row.node_id.clone()).collect();
-    let names: Vec<_> = rows.iter().map(|row| row.title.to_lowercase()).collect();
-    let mut siblings: HashMap<Option<NodeId>, Vec<usize>> = HashMap::new();
-    for (index, row) in rows.iter().enumerate() {
-        let parent = row
-            .parent_id
-            .as_ref()
-            .filter(|id| known.contains(id))
-            .cloned();
-        siblings.entry(parent).or_default().push(index);
-    }
-    let readiness = |row: &ActiveSessionSidebarRow| match row.node_view.readiness {
-        ActiveSessionReadiness::Ready => 0,
-        ActiveSessionReadiness::Connecting => 1,
-        ActiveSessionReadiness::Error => 2,
-        ActiveSessionReadiness::Disconnected => 3,
-    };
-    let ranks: HashMap<_, _> = manual_order
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (id.as_str(), i))
-        .collect();
-    for group in siblings.values_mut() {
-        group.sort_by(|a, b| match order {
-            SessionSortOrder::NameAscending => names[*a].cmp(&names[*b]),
-            SessionSortOrder::NameDescending => names[*b].cmp(&names[*a]),
-            SessionSortOrder::ConnectedFirst => readiness(&rows[*a])
-                .cmp(&readiness(&rows[*b]))
-                .then_with(|| names[*a].cmp(&names[*b])),
-            SessionSortOrder::Default => ranks
-                .get(rows[*a].node_id.0.as_str())
-                .copied()
-                .unwrap_or(usize::MAX)
-                .cmp(
-                    &ranks
-                        .get(rows[*b].node_id.0.as_str())
-                        .copied()
-                        .unwrap_or(usize::MAX),
-                ),
-        });
-    }
-    let roots = siblings.remove(&None).unwrap_or_default();
-    let mut pending: Vec<_> = roots
-        .iter()
-        .enumerate()
-        .rev()
-        .map(|(position, index)| (*index, 0, position + 1 == roots.len()))
-        .collect();
-    let mut output = Vec::with_capacity(rows.len());
-    let mut rows: Vec<_> = rows.into_iter().map(Some).collect();
-    // Walk sorted sibling groups in preorder so descendants always follow their parent.
-    while let Some((index, depth, is_last)) = pending.pop() {
-        let mut row = rows[index].take().unwrap();
-        row.depth = depth;
-        row.is_last = is_last;
-        if let Some(children) = siblings.remove(&Some(row.node_id.clone())) {
-            pending.extend(
-                children
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .map(|(position, index)| (*index, depth + 1, position + 1 == children.len())),
-            );
-        }
-        output.push(row);
-    }
-    output
-}
-
-fn filter_active_session_rows(
-    mut rows: Vec<ActiveSessionSidebarRow>,
-    query: &str,
-) -> Vec<ActiveSessionSidebarRow> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return rows;
-    }
-    let parents: HashMap<_, _> = rows
-        .iter()
-        .map(|row| (row.node_id.clone(), row.parent_id.clone()))
-        .collect();
-    let mut retained = HashSet::new();
-    for row in &rows {
-        let protocol = if matches!(row.terminal_group, Some(TerminalGroup::Discovery(_))) {
-            "discovery".to_string()
-        } else if row.terminal_group.is_some() {
-            "local".to_string()
-        } else {
-            row.standalone_session
-                .as_ref()
-                .map(|session| format!("{:?}", session.kind))
-                .unwrap_or_else(|| "ssh".into())
-        };
-        let text = format!(
-            "{} {} {} {} {}",
-            row.title, row.host, row.username, row.port, protocol
-        )
-        .to_lowercase();
-        if query.split_whitespace().all(|term| text.contains(term)) {
-            let mut next = Some(row.node_id.clone());
-            while let Some(id) = next {
-                if !retained.insert(id.clone()) {
-                    break;
-                }
-                next = parents.get(&id).cloned().flatten();
-            }
-        }
-    }
-    rows.retain(|row| retained.contains(&row.node_id));
-    let last_children: HashMap<_, _> = rows
-        .iter()
-        .map(|row| (row.parent_id.clone(), row.node_id.clone()))
-        .collect();
-    for row in &mut rows {
-        row.is_last = last_children.get(&row.parent_id) == Some(&row.node_id);
-        row.has_children = last_children.contains_key(&Some(row.node_id.clone()));
-    }
-    rows
-}
-
-const SESSION_HOST_GROUP_ID_PREFIX: &str = "session-host-group:";
-/// Separator between host and user keys inside a synthetic user row id. A
-/// control character cannot appear in a DNS name or username, so ids stay
-/// collision-free against real node ids.
-const SESSION_HOST_GROUP_ID_SEPARATOR: char = '\u{1}';
-fn readiness_rank(readiness: &ActiveSessionReadiness) -> u8 {
-    match readiness {
-        ActiveSessionReadiness::Ready => 0,
-        ActiveSessionReadiness::Connecting => 1,
-        ActiveSessionReadiness::Error => 2,
-        ActiveSessionReadiness::Disconnected => 3,
-    }
-}
-
-fn readiness_from_rank(rank: u8) -> ActiveSessionReadiness {
-    match rank {
-        0 => ActiveSessionReadiness::Ready,
-        1 => ActiveSessionReadiness::Connecting,
-        2 => ActiveSessionReadiness::Error,
-        _ => ActiveSessionReadiness::Disconnected,
-    }
-}
-
-fn aggregate_group_readiness<'a>(
-    members: impl Iterator<Item = &'a ActiveSessionSidebarRow>,
-) -> ActiveSessionReadiness {
-    // Only ConnectedFirst ordering reads this value; the group rows never draw
-    // a status dot. Report the healthiest member so a group hides nothing.
-    members
-        .map(|row| readiness_rank(&row.node_view.readiness))
-        .min()
-        .map(readiness_from_rank)
-        .unwrap_or(ActiveSessionReadiness::Disconnected)
-}
-
-fn host_group_row_id(host_key: &str) -> NodeId {
-    NodeId::new(format!("{SESSION_HOST_GROUP_ID_PREFIX}{host_key}"))
-}
-
-fn user_group_row_id(host_key: &str, user_key: &str) -> NodeId {
-    NodeId::new(format!(
-        "{SESSION_HOST_GROUP_ID_PREFIX}{host_key}{SESSION_HOST_GROUP_ID_SEPARATOR}{user_key}"
-    ))
-}
-
-/// Synthetic ids must never collide with a real node id: restored session-tree
-/// snapshots are unvalidated strings, and a duplicate id would let the collapsed
-/// host filter hide rows that belong to a real node.
-fn unique_session_group_row_id(base: NodeId, taken: &mut HashSet<String>) -> NodeId {
-    if taken.insert(base.0.clone()) {
-        return base;
-    }
-    let mut suffix = 2u32;
-    loop {
-        let candidate = format!("{}#{}", base.0, suffix);
-        if taken.insert(candidate.clone()) {
-            return NodeId::new(candidate);
-        }
-        suffix += 1;
-    }
-}
-
-/// Groups rows and applies the configured ordering to the groups. Manual order
-/// only ranks real node ids, so the default mode must not re-sort grouped rows:
-/// doing so would rank every synthetic id last and push the draggable
-/// local/standalone rows above all host groups.
-fn arrange_active_session_group_rows(
-    rows: Vec<ActiveSessionSidebarRow>,
-    sort_order: SessionSortOrder,
-    manual_order: &[String],
-) -> Vec<ActiveSessionSidebarRow> {
-    let grouped = group_active_session_rows_by_host_user(rows);
-    if sort_order == SessionSortOrder::Default {
-        // `manual_order` is deliberately ignored: it ranks real node ids, and a
-        // synthetic group id would rank last, pushing ranked pass-through rows
-        // ahead of every group.
-        return grouped;
-    }
-    sort_active_session_rows(grouped, sort_order, manual_order)
-}
-
-fn group_active_session_rows_by_host_user(
-    rows: Vec<ActiveSessionSidebarRow>,
-) -> Vec<ActiveSessionSidebarRow> {
-    let mut taken_ids = rows
-        .iter()
-        .map(|row| row.node_id.0.clone())
-        .collect::<HashSet<_>>();
-    let (hosts, passthrough) = group::cluster(rows, |row| {
-        (row.terminal_group.is_none() && row.standalone_session.is_none())
-            .then_some((row.host.as_str(), row.username.as_str()))
-    });
-
-    let root_count = hosts.len() + passthrough.len();
-    let host_count = hosts.len();
-    let mut output = Vec::with_capacity(hosts.len() + root_count);
-    for (host_position, host) in hosts.into_iter().enumerate() {
-        let host_id = unique_session_group_row_id(host_group_row_id(&host.key), &mut taken_ids);
-        let host_label = host.label.clone();
-        let host_readiness =
-            aggregate_group_readiness(host.users.iter().flat_map(|user| user.members.iter()));
-        let user_count = host.users.len();
-        let mut user_rows = Vec::with_capacity(user_count);
-        for (user_position, user) in host.users.into_iter().enumerate() {
-            let user_id = unique_session_group_row_id(
-                user_group_row_id(&host.key, &user.key),
-                &mut taken_ids,
-            );
-            let user_readiness = aggregate_group_readiness(user.members.iter());
-            let user_connection_name = session_group_connection_name(&user.members);
-            user_rows.push(ActiveSessionSidebarRow {
-                node_id: user_id.clone(),
-                parent_id: Some(host_id.clone()),
-                saved_connection_id: None,
-                title: user.label.clone(),
-                host: host_label.clone(),
-                username: user.key,
-                port: 0,
-                node_view: ActiveSessionNode {
-                    id: user_id.0,
-                    title: user.label.clone(),
-                    port: 0,
-                    terminal_ids: Vec::new(),
-                    readiness: user_readiness,
-                },
-                depth: 1,
-                is_last: user_position + 1 == user_count,
-                has_children: false,
-                terminal_group: None,
-                active_local_session_count: 0,
-                standalone_session: None,
-                group: Some(SessionGroupRow {
-                    user_level: true,
-                    label: user.label,
-                    connection_name: user_connection_name,
-                    members: user.members,
-                }),
-            });
-        }
-        output.push(ActiveSessionSidebarRow {
-            node_id: host_id.clone(),
-            parent_id: None,
-            saved_connection_id: None,
-            title: host_label.clone(),
-            host: host_label.clone(),
-            username: String::new(),
-            port: 0,
-            node_view: ActiveSessionNode {
-                id: host_id.0,
-                title: host_label.clone(),
-                port: 0,
-                terminal_ids: Vec::new(),
-                readiness: host_readiness,
-            },
-            depth: 0,
-            // Depth and last-child flags are set here because the default sort
-            // order early-returns without recomputing them.
-            is_last: host_position + 1 == root_count,
-            has_children: user_count > 0,
-            terminal_group: None,
-            active_local_session_count: 0,
-            standalone_session: None,
-            group: Some(SessionGroupRow {
-                user_level: false,
-                label: host_label,
-                connection_name: None,
-                members: Vec::new(),
-            }),
-        });
-        output.extend(user_rows);
-    }
-    for (position, mut row) in passthrough.into_iter().enumerate() {
-        row.parent_id = None;
-        row.depth = 0;
-        row.has_children = false;
-        row.is_last = host_count + position + 1 == root_count;
-        output.push(row);
-    }
-    output
-}
-
-/// Computes which outer guide-rail columns (`0..row.depth - 1`) have following
-/// siblings below the row at `target_index`.
-fn session_row_ancestor_rails(rows: &[ActiveSessionSidebarRow], target_index: usize) -> Vec<bool> {
-    // Index `d` tracks whether the active ancestor at depth `d` continues below
-    // its subtree (`!is_last`). Index 0 is unused because roots have no outer rail.
-    let mut continues_at_depth: Vec<bool> = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
-        continues_at_depth.resize(row.depth, false);
-        if index == target_index {
-            return if row.depth > 1 {
-                continues_at_depth[1..row.depth].to_vec()
-            } else {
-                Vec::new()
-            };
-        }
-        continues_at_depth.push(row.depth > 0 && !row.is_last);
-    }
-    Vec::new()
-}
-
-struct SessionActionSpec {
-    debug_key: &'static str,
-    icon: LucideIcon,
-    label: String,
-    variant: SessionActionVariant,
-    listener: Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App) + 'static>,
 }
 
 impl WorkspaceApp {
@@ -758,66 +106,22 @@ impl WorkspaceApp {
     /// Selectable rows in the current render order. Host view folds SSH nodes
     /// into synthetic user rows, so their member nodes are expanded in render
     /// order to keep Shift-range selection aligned with the visible labels.
-    fn active_session_visible_selection_targets(
-        &self,
-        cx: &App,
-    ) -> Vec<ActiveSessionSelectionTarget> {
-        let mut targets = Vec::new();
-        for row in self.active_session_sidebar_display_rows(cx) {
-            if let Some(group) = row.group.as_ref().filter(|group| group.user_level) {
-                // Member labels render only while the group is expanded, so a
-                // collapsed multi-member group must not feed hidden rows into
-                // Shift ranges. A folded single-member row is still the
-                // member's visible surface (the header mirrors it) and stays
-                // in the target order.
-                if group.members.len() == 1 || self.session_group_row_expanded(&row) {
-                    for member in &group.members {
-                        targets.push(ActiveSessionSelectionTarget::Node(member.node_id.clone()));
-                    }
-                }
-                continue;
-            }
-            if let Some(target) = active_session_row_selection_target(&row) {
-                targets.push(target);
-            }
-        }
-        targets
-    }
-
     fn apply_active_session_selection(
         &mut self,
         target: ActiveSessionSelectionTarget,
         mode: ActiveSessionSelectionMode,
         cx: &mut Context<Self>,
     ) {
-        self.active_session_selection_summary = None;
-        match mode {
-            ActiveSessionSelectionMode::Single => {
-                self.active_session_selection.clear();
-                self.active_session_selection.insert(target.clone());
-                self.active_session_selection_anchor = Some(target);
-            }
-            ActiveSessionSelectionMode::Toggle => {
-                if !self.active_session_selection.remove(&target) {
-                    self.active_session_selection.insert(target.clone());
-                }
-                self.active_session_selection_anchor = Some(target);
-            }
-            ActiveSessionSelectionMode::Range => {
-                let visible = self.active_session_visible_selection_targets(cx);
-                let range = self
-                    .active_session_selection_anchor
-                    .as_ref()
-                    .and_then(|anchor| active_session_selection_range(&visible, anchor, &target))
-                    .unwrap_or_else(|| vec![target.clone()]);
-                self.active_session_selection.clear();
-                self.active_session_selection.extend(range);
-                self.active_session_selection_anchor = Some(target);
-            }
-        }
-        cx.notify();
+        let visible = if mode == ActiveSessionSelectionMode::Range {
+            let rows = self.unfiltered_active_session_sidebar_rows(cx);
+            self.active_sessions
+                .visible_targets(&self.active_session_sidebar_display_rows(rows))
+        } else {
+            Vec::new()
+        };
+        self.active_sessions.selection.apply(target, mode, &visible);
+        self.notify_session_selection(cx);
     }
-
     /// Node ownership of the currently visible content tab (SFTP/IDE/forwards),
     /// mirroring the lookups in `sync_active_tab_surface`.
     fn active_content_tab_ssh_node_id(&self, cx: &App) -> Option<NodeId> {
@@ -859,49 +163,26 @@ impl WorkspaceApp {
     }
 
     fn clear_active_session_selection(&mut self, cx: &mut Context<Self>) {
-        if self.active_session_selection.is_empty()
-            && self.active_session_selection_anchor.is_none()
-            && self.active_session_selection_summary.is_none()
-        {
-            return;
+        if self.active_sessions.selection.clear() {
+            self.notify_session_selection(cx);
         }
-        self.active_session_selection.clear();
-        self.active_session_selection_anchor = None;
-        self.active_session_selection_summary = None;
-        cx.notify();
     }
-
-    /// Drops selection targets and the range anchor whose session rows no
-    /// longer exist. Selection lives in the sidebar, but nodes can be removed
-    /// from other surfaces (Session Manager edits, remote cleanup), and dead
-    /// targets would otherwise inflate the footer's selected count forever.
+    fn notify_session_selection(&self, cx: &mut Context<Self>) {
+        // The context menu is mounted on the window; the rows and footer are local.
+        if self.active_sessions.context_menu.is_some() {
+            cx.notify();
+        } else {
+            App::notify(cx, self.active_sessions.panel.entity_id());
+        }
+    }
     pub(in crate::workspace) fn prune_active_session_selection(&mut self, cx: &mut Context<Self>) {
-        if self.active_session_selection.is_empty()
-            && self.active_session_selection_anchor.is_none()
+        if self.active_sessions.selection.selected.is_empty()
+            && self.active_sessions.selection.anchor.is_none()
         {
             return;
         }
-        // Unfiltered row list, not the search-filtered display rows: hiding a
-        // row behind the search box must not deselect it. Flat rows carry no
-        // synthetic group rows, so every selectable member appears as its own
-        // row here.
-        let mut live = HashSet::new();
-        for row in self.unfiltered_active_session_sidebar_rows(cx) {
-            if let Some(target) = active_session_row_selection_target(&row) {
-                live.insert(target);
-            }
-        }
-        let selected_before = self.active_session_selection.len();
-        self.active_session_selection
-            .retain(|target| live.contains(target));
-        let anchor_gone = self
-            .active_session_selection_anchor
-            .as_ref()
-            .is_some_and(|anchor| !live.contains(anchor));
-        if anchor_gone {
-            self.active_session_selection_anchor = None;
-        }
-        if self.active_session_selection.len() != selected_before || anchor_gone {
+        let rows = self.unfiltered_active_session_sidebar_rows(cx);
+        if self.active_sessions.selection.prune(&rows) {
             cx.notify();
         }
     }
@@ -933,9 +214,9 @@ impl WorkspaceApp {
     }
 
     fn remove_selected_active_sessions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rows = self.active_session_sidebar_rows(cx);
-        let planned = planned_active_session_removals(&rows, &self.active_session_selection);
-        let selected = self.active_session_selection.len();
+        let rows = self.filtered_session_rows(self.unfiltered_active_session_sidebar_rows(cx));
+        let planned = self.active_sessions.selection.plan_removals(&rows);
+        let selected = self.active_sessions.selection.selected.len();
         let mut removed = 0usize;
         // Nodes deleted together with an earlier selected ancestor are already
         // gone from the user's view, so they must not count as skipped.
@@ -972,18 +253,11 @@ impl WorkspaceApp {
                 }
             }
         }
-        let covered_selected = covered
-            .iter()
-            .filter(|target| self.active_session_selection.contains(target))
-            .count();
-        let skipped = selected.saturating_sub(removed + covered_selected);
-        self.active_session_selection.clear();
-        self.active_session_selection_anchor = None;
-        self.active_session_context_menu = None;
-        if removed > 0 || skipped > 0 {
-            self.active_session_selection_summary =
-                Some(ActiveSessionRemovalOutcome { removed, skipped });
-        }
+
+        self.active_sessions
+            .selection
+            .finish_removal(selected, removed, &covered);
+        self.active_sessions.context_menu = None;
         cx.notify();
     }
 
@@ -995,7 +269,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (pointer_x, pointer_y, deploy_node_id) = self.active_session_context_menu.clone()?;
+        let (pointer_x, pointer_y, deploy_node_id) = self.active_sessions.context_menu.clone()?;
         if self.rails.left.collapsed()
             || self.effective_sidebar_panel_section() != SidebarSection::Sessions
         {
@@ -1012,12 +286,12 @@ impl WorkspaceApp {
                 false,
                 false,
                 cx.listener(move |this, _, _, cx| {
-                    this.active_session_context_menu = None;
+                    this.active_sessions.context_menu = None;
                     this.open_deploy_public_key_dialog(node_id.clone(), cx);
                 }),
             ));
         }
-        if !self.active_session_selection.is_empty() {
+        if !self.active_sessions.selection.selected.is_empty() {
             actions.push(oxideterm_gpui_ui::select::select_option_action(
                 oxideterm_gpui_ui::select::select_option(
                     &self.tokens,
@@ -1039,7 +313,7 @@ impl WorkspaceApp {
             actions,
             self.privacy_mode,
             Self::toggle_privacy_mode,
-            |h, _| h.active_session_context_menu = None,
+            |h, _| h.active_sessions.context_menu = None,
             cx,
         ))
     }
@@ -1060,31 +334,10 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.session_sort_menu_open = false;
-        self.active_session_context_menu =
+        self.active_sessions.context_menu =
             Some((f32::from(position.x), f32::from(position.y), deploy_node_id));
         cx.stop_propagation();
         cx.notify();
-    }
-
-    pub(in crate::workspace) fn session_tree_node_height(&self) -> f32 {
-        tree::node_height(&self.tokens)
-    }
-
-    fn local_profile_session_icon(
-        &self,
-        local_profile_id: Option<&str>,
-    ) -> super::super::session_icons::SessionIcon {
-        local_profile_id
-            .and_then(|id| {
-                self.connection_store
-                    .local_terminal_profiles()
-                    .iter()
-                    .find(|profile| profile.id == id)
-            })
-            .and_then(|profile| {
-                super::super::session_icons::session_icon_from_id(profile.icon.as_deref())
-            })
-            .unwrap_or(LucideIcon::Terminal.into())
     }
 
     pub(in crate::workspace) fn queue_ssh_terminal_tab_for_sidebar_node(
@@ -1193,112 +446,31 @@ impl WorkspaceApp {
         )
     }
 
-    pub(in crate::workspace) fn render_active_sessions_sidebar_content(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // Node churn can outlive the groups that owned a disclosure entry.
-        self.prune_session_group_expanded();
-        self.prune_active_session_selection(cx);
-        let rows = self.active_session_sidebar_display_rows(cx);
-        if rows.is_empty() {
-            let empty = self
-                .session_search_query
-                .trim()
-                .is_empty()
-                .then(|| self.render_empty_sessions_sidebar_content(cx));
-            return session_view::empty_body(&self.tokens, &self.i18n, empty)
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        this.open_active_session_context_menu(event.position, cx);
-                    }),
-                )
-                .into_any_element();
-        }
-
-        let list_mode = self.active_session_sidebar_view_mode;
-        self.sync_active_session_sidebar_list_state(&rows, list_mode, cx);
-        let state = self.active_session_sidebar_list_state.clone();
-        let spec = self.active_session_sidebar_list_spec();
-        let workspace = cx.entity();
-        session_view::list("active-sessions-sidebar-scroll")
-            // Clicking blank list space dismisses the row selection; every
-            // interactive row stops the click from reaching this container.
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.clear_active_session_selection(cx);
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.open_active_session_context_menu(event.position, cx);
-                }),
-            )
-            .child(tauri_virtual_list(
-                state,
-                spec,
-                move |index, _window, cx| {
-                    workspace.update(cx, |this, cx| {
-                        this.render_active_session_sidebar_list_item(index, cx)
-                    })
-                },
-            ))
-            .into_any_element()
-    }
-
-    pub(in crate::workspace) fn active_session_sidebar_rows(
+    fn filtered_session_rows(
         &self,
-        cx: &App,
+        rows: Vec<ActiveSessionSidebarRow>,
     ) -> Vec<ActiveSessionSidebarRow> {
-        filter_active_session_rows(
-            sort_active_session_rows(
-                self.unfiltered_active_session_sidebar_rows(cx),
-                self.settings_store.settings().sidebar_ui.session_sort_order,
-                &self
-                    .settings_store
-                    .settings()
-                    .sidebar_ui
-                    .session_manual_order,
-            ),
+        let sidebar = &self.settings_store.settings().sidebar_ui;
+        ActiveSessions::filtered(
+            rows,
+            sidebar.session_sort_order,
+            &sidebar.session_manual_order,
             &self.session_search_query,
         )
     }
-
-    fn active_session_sidebar_display_rows(&self, cx: &App) -> Vec<ActiveSessionSidebarRow> {
-        let rows = self.active_session_sidebar_rows(cx);
-        if self.active_session_sidebar_view_mode != ActiveSessionSidebarViewMode::Host {
-            return rows;
-        }
-        // Host view folds real SSH nodes into synthetic host/user rows; every
-        // other consumer keeps the ungrouped list so counts and drag order stay
-        // tied to real nodes.
-        let mut rows = arrange_active_session_group_rows(
-            rows,
-            self.settings_store.settings().sidebar_ui.session_sort_order,
-            &self
-                .settings_store
-                .settings()
-                .sidebar_ui
-                .session_manual_order,
-        );
-        // User rows are their own virtual rows, so collapsing a host drops them
-        // from the list instead of animating height inside the header.
-        let collapsed_hosts = rows
-            .iter()
-            .filter(|row| row.parent_id.is_none() && !self.session_group_row_expanded(row))
-            .map(|row| row.node_id.clone())
-            .collect::<HashSet<_>>();
-        if !collapsed_hosts.is_empty() {
-            rows.retain(|row| match row.parent_id.as_ref() {
-                Some(parent) => !collapsed_hosts.contains(parent),
-                None => true,
-            });
-        }
-        rows
+    fn active_session_sidebar_display_rows(
+        &self,
+        rows: Vec<ActiveSessionSidebarRow>,
+    ) -> Vec<ActiveSessionSidebarRow> {
+        let sidebar = &self.settings_store.settings().sidebar_ui;
+        self.active_sessions.display(
+            self.filtered_session_rows(rows),
+            sidebar.session_sort_order,
+            &sidebar.session_manual_order,
+        )
     }
-
     fn unfiltered_active_session_sidebar_rows(&self, cx: &App) -> Vec<ActiveSessionSidebarRow> {
-        let mut tree_nodes = self.node_router.flatten_tree();
+        let tree_nodes = self.node_router.flatten_tree();
         let flat_node_child_counts = tree_nodes
             .iter()
             .filter_map(|node| node.parent_id.as_ref())
@@ -1308,11 +480,11 @@ impl WorkspaceApp {
             });
 
         let mut rows = tree_nodes
-            .drain(..)
+            .into_iter()
             .filter_map(|flat_node| {
-                let flat_node_id = flat_node.id.clone();
+                let flat_node_id = flat_node.id;
                 let node_id = NodeId::new(flat_node_id.clone());
-                let node = self.ssh_nodes.get(&node_id)?.clone();
+                let node = self.ssh_nodes.get(&node_id)?;
                 let node_view = ActiveSessionNode {
                     id: flat_node_id.clone(),
                     title: node.title.clone(),
@@ -1352,98 +524,34 @@ impl WorkspaceApp {
         let host = self.tab_host.read(cx);
         let mut local_instances = host.local_sessions.iter().collect::<Vec<_>>();
         local_instances.sort_by_key(|(id, _)| id.0);
-        let profiles = self.connection_store.local_terminal_profiles();
-        let known_profiles = profiles
-            .iter()
-            .map(|profile| profile.id.as_str())
-            .collect::<HashSet<_>>();
-        let mut local_rows =
-            std::collections::BTreeMap::<TerminalGroup, LocalSessionRowState>::new();
-        for (id, instance) in local_instances {
-            let Some(location) = host.terminal_location(*id) else {
-                continue;
-            };
-            let Some(pane) = host.panes().get(&location.pane_id) else {
-                continue;
-            };
-            let group = match &instance.discovery {
-                Some(source) => TerminalGroup::Discovery(source.source_id.clone()),
-                None => instance
-                    .profile_id
+
+        let locals = local_instances.into_iter().filter_map(|(id, instance)| {
+            let location = host.terminal_location(*id)?;
+            let pane = host.panes().get(&location.pane_id)?;
+            Some(LocalSession {
+                id: *id,
+                profile_id: instance.profile_id.as_deref(),
+                discovery: instance
+                    .discovery
                     .as_ref()
-                    .filter(|id| known_profiles.contains(id.as_str()))
-                    .map(|id| TerminalGroup::Profile(id.clone()))
-                    .unwrap_or(TerminalGroup::Local),
-            };
-            let state = local_rows.entry(group).or_default();
-            if let Some(source) = &instance.discovery {
-                state
-                    .source_name
-                    .get_or_insert_with(|| source.source_name.clone());
-            }
-            state.terminal_ids.push(*id);
-            state.search.push(' ');
-            state.search.push_str(&instance.title);
-            if let Some(cwd) = &instance.cwd {
-                state.search.push(' ');
-                state.search.push_str(&cwd.display().to_string());
-            }
-            let session_readiness = terminal_lifecycle_readiness(&pane.read(cx).lifecycle());
-            if session_readiness == ActiveSessionReadiness::Ready {
-                state.active_count += 1;
-            }
-            if session_readiness == ActiveSessionReadiness::Ready
-                || state.readiness == ActiveSessionReadiness::Disconnected
-            {
-                state.readiness = session_readiness;
-            }
-        }
-        for profile in profiles {
-            if self
-                .settings_store
-                .settings()
-                .sidebar_ui
-                .hidden_local_terminal_profile_ids
-                .contains(&profile.id)
-            {
-                continue;
-            }
-            let group = TerminalGroup::Profile(profile.id.clone());
-            let mut state = local_rows.remove(&group).unwrap_or_default();
-            if let Some(cwd) = profile.cwd.as_deref() {
-                state.search.push(' ');
-                state.search.push_str(cwd);
-            }
-            rows.push(state.into_sidebar_row(group, profile.name.clone()));
-        }
-        for (group, mut state) in local_rows {
-            let title = match &group {
-                TerminalGroup::Local => self
-                    .i18n
-                    .t("modals.new_connection.transport_local_terminal"),
-                TerminalGroup::Discovery(id) => self
-                    .settings_store
-                    .settings()
-                    .discovery_sources
-                    .iter()
-                    .find(|source| &source.id == id)
-                    .map(|source| source.name.clone())
-                    .or_else(|| state.source_name.take())
-                    .unwrap_or_else(|| self.i18n.t("settings_view.discovery.title")),
-                TerminalGroup::Profile(_) => continue,
-            };
-            rows.push(state.into_sidebar_row(group, title));
-        }
+                    .map(|source| (source.source_id.as_str(), source.source_name.as_str())),
+                title: &instance.title,
+                cwd: instance.cwd.as_deref(),
+                lifecycle: pane.read(cx).lifecycle(),
+            })
+        });
+        append_local_rows(
+            &mut rows,
+            locals,
+            self.connection_store.local_terminal_profiles(),
+            self.settings_store.settings(),
+            &self.i18n,
+        );
         rows
     }
-
-    pub(in crate::workspace) fn render_active_sessions_footer(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_active_sessions_footer(&self, rows: &[ActiveSessionSidebarRow]) -> AnyElement {
         let theme = self.tokens.ui;
         // Search and tree expansion affect presentation, never the workspace total.
-        let rows = self.unfiltered_active_session_sidebar_rows(cx);
         let node_connections: HashSet<_> = rows
             .iter()
             .filter_map(|row| self.node_router.connection_id_for_node(&row.node_id))
@@ -1472,7 +580,7 @@ impl WorkspaceApp {
             .values()
             .filter(|runtime| !runtime.cancel.is_cancelled())
             .count();
-        let count = active_connection_count(&rows)
+        let count = active_connection_count(rows)
             + standalone_sftp_count
             + ftp_count
             + container_files_count;
@@ -1482,8 +590,10 @@ impl WorkspaceApp {
             &self.tokens,
             &self.i18n,
             count,
-            self.active_session_selection.len(),
-            self.active_session_selection_summary
+            self.active_sessions.selection.selected.len(),
+            self.active_sessions
+                .selection
+                .summary
                 .map(|outcome| (outcome.removed, outcome.skipped)),
             self.workspace_sidebar_background(theme.shell_bg()),
             self.workspace_chrome_divider(),
@@ -1498,7 +608,7 @@ impl WorkspaceApp {
         let (readiness, terminal_ids) = match record.surface {
             Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(tab_id)) => {
                 let Some(session) = self.remote_desktop.read(cx).session(tab_id) else {
-                    return self.disconnected_standalone_sidebar_row(record);
+                    return ActiveSessionSidebarRow::standalone(record, None);
                 };
                 let session = session.read(cx);
                 (
@@ -1519,1714 +629,70 @@ impl WorkspaceApp {
                             .map(|pane| pane.read(cx).shared_session())
                     })
                 else {
-                    return self.disconnected_standalone_sidebar_row(record);
+                    return ActiveSessionSidebarRow::standalone(record, None);
                 };
                 let terminal = shared_session.lock();
-                let readiness = if record.kind
-                    == standalone_connections::StandaloneConnectionKind::Mosh
-                {
-                    terminal
-                        .mosh_connection_status()
-                        .map(|status| match status {
-                            oxideterm_terminal::MoshConnectionStatus::Connecting => {
-                                ActiveSessionReadiness::Connecting
-                            }
-                            oxideterm_terminal::MoshConnectionStatus::Connected => {
-                                ActiveSessionReadiness::Ready
-                            }
-                            oxideterm_terminal::MoshConnectionStatus::Interrupted => {
-                                ActiveSessionReadiness::Error
-                            }
-                        })
-                        .unwrap_or(ActiveSessionReadiness::Connecting)
-                } else if record.kind == standalone_connections::StandaloneConnectionKind::Et {
-                    use oxideterm_terminal::EtConnectionStatus;
-                    terminal.et_connection_status().map_or(
-                        ActiveSessionReadiness::Connecting,
-                        |status| match status {
-                            EtConnectionStatus::Connecting | EtConnectionStatus::Reconnecting => {
-                                ActiveSessionReadiness::Connecting
-                            }
-                            EtConnectionStatus::Connected => ActiveSessionReadiness::Ready,
-                            EtConnectionStatus::Interrupted => ActiveSessionReadiness::Error,
-                        },
-                    )
-                } else if record.kind == standalone_connections::StandaloneConnectionKind::Ble {
-                    terminal
-                        .ble_connection_status()
-                        .map(ble_connection_readiness)
-                        .unwrap_or_else(|| terminal_lifecycle_readiness(&terminal.lifecycle()))
-                } else {
-                    terminal_lifecycle_readiness(&terminal.lifecycle())
-                };
-                (readiness, vec![session_id])
+                (
+                    standalone_terminal_readiness(record.kind, &terminal),
+                    vec![session_id],
+                )
             }
-            None => (record.readiness.clone(), Vec::new()),
+            None => return ActiveSessionSidebarRow::standalone(record, None),
         };
-
-        let row_id = format!("standalone-connection-{}", record.id);
-        ActiveSessionSidebarRow {
-            node_id: NodeId::new(row_id.clone()),
-            parent_id: None,
-            saved_connection_id: None,
-            title: record.title.clone(),
-            host: String::new(),
-            username: String::new(),
-            port: 0,
-            node_view: ActiveSessionNode {
-                id: row_id,
-                title: record.title.clone(),
-                port: 0,
-                terminal_ids,
-                readiness,
-            },
-            depth: 0,
-            is_last: true,
-            has_children: false,
-            terminal_group: None,
-            active_local_session_count: 0,
-            group: None,
-            standalone_session: Some(StandaloneActiveSession {
-                connection_id: record.id.clone(),
-                kind: record.kind,
-                target: record.surface,
-            }),
-        }
+        ActiveSessionSidebarRow::standalone(record, Some((readiness, terminal_ids)))
     }
-
-    fn disconnected_standalone_sidebar_row(
-        &self,
-        record: &standalone_connections::StandaloneConnectionRecord,
-    ) -> ActiveSessionSidebarRow {
-        let row_id = format!("standalone-connection-{}", record.id);
-        ActiveSessionSidebarRow {
-            node_id: NodeId::new(row_id.clone()),
-            parent_id: None,
-            saved_connection_id: None,
-            title: record.title.clone(),
-            host: String::new(),
-            username: String::new(),
-            port: 0,
-            node_view: ActiveSessionNode {
-                id: row_id,
-                title: record.title.clone(),
-                port: 0,
-                terminal_ids: Vec::new(),
-                readiness: record.readiness.clone(),
-            },
-            depth: 0,
-            is_last: true,
-            has_children: false,
-            terminal_group: None,
-            active_local_session_count: 0,
-            group: None,
-            standalone_session: Some(StandaloneActiveSession {
-                connection_id: record.id.clone(),
-                kind: record.kind,
-                target: None,
-            }),
-        }
-    }
-
-    pub(in crate::workspace) fn sync_active_session_sidebar_list_state(
-        &mut self,
-        rows: &[ActiveSessionSidebarRow],
-        view_mode: ActiveSessionSidebarViewMode,
-        cx: &App,
-    ) {
-        let signatures = rows
-            .iter()
-            .map(|row| self.active_session_sidebar_row_signature(row, &rows, view_mode, cx))
-            .collect::<Vec<_>>();
-        sync_tauri_variable_list_state_by_signatures(
-            &self.active_session_sidebar_list_state,
-            &mut self.active_session_sidebar_list_cache.borrow_mut(),
-            "active-sessions-sidebar",
-            &signatures,
-            self.active_session_sidebar_list_spec(),
-        );
-    }
-
-    fn active_session_sidebar_list_spec(&self) -> TauriVirtualListSpec {
-        TauriVirtualListSpec::new(
-            px(ACTIVE_SESSION_SIDEBAR_LIST_ESTIMATED_HEIGHT),
-            ACTIVE_SESSION_SIDEBAR_LIST_OVERSCAN,
-        )
-    }
-
-    pub(in crate::workspace) fn render_active_session_sidebar_list_item(
-        &self,
-        index: usize,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let rows = self.active_session_sidebar_display_rows(cx);
-        let Some(row) = rows.get(index).cloned() else {
-            return div().into_any_element();
-        };
-        let ancestor_rails = session_row_ancestor_rails(&rows, index);
-        session_view::list_item(self.render_active_session_node_with_rails(
-            row,
-            &ancestor_rails,
-            &rows,
-            cx,
-        ))
-        .into_any_element()
-    }
-
-    pub(in crate::workspace) fn active_session_sidebar_row_signature(
-        &self,
-        row: &ActiveSessionSidebarRow,
-        rows: &[ActiveSessionSidebarRow],
-        view_mode: ActiveSessionSidebarViewMode,
-        cx: &App,
-    ) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        // This virtual row owns the node header plus expanded action/terminal
-        // children. Hash all state that can change its visible height or labels.
-        view_mode.hash(&mut hasher);
-        self.tokens.metrics.ui_text_xs.to_bits().hash(&mut hasher);
-        row.node_id.hash(&mut hasher);
-        row.parent_id.hash(&mut hasher);
-        row.title.hash(&mut hasher);
-        row.port.hash(&mut hasher);
-        row.node_view.title.hash(&mut hasher);
-        row.host.hash(&mut hasher);
-        row.node_view.terminal_ids.hash(&mut hasher);
-        format!("{:?}", row.node_view.status()).hash(&mut hasher);
-        row.depth.hash(&mut hasher);
-        row.is_last.hash(&mut hasher);
-        row.has_children.hash(&mut hasher);
-        row.standalone_session.hash(&mut hasher);
-        row.terminal_group.hash(&mut hasher);
-        // Owning a saved connection swaps "save as connection" for the
-        // port-forwarding row, so it changes the option stack height.
-        row.saved_connection_id.hash(&mut hasher);
-        (
-            self.node_allows_sftp(&row.node_id),
-            self.node_allows_ide(&row.node_id),
-            self.node_allows_port_forwarding(&row.node_id),
-            self.node_allows_drill_down(&row.node_id),
-        )
-            .hash(&mut hasher);
-        self.can_save_runtime_node_as_connection(&row.node_id, row.saved_connection_id.as_deref())
-            .hash(&mut hasher);
-        if row.terminal_group.is_some() {
-            row.active_local_session_count.hash(&mut hasher);
-            if matches!(row.terminal_group, Some(TerminalGroup::Local)) {
-                self.local_session_group_expanded.hash(&mut hasher);
-            }
-            self.active_terminal_session_id(cx).hash(&mut hasher);
-        }
-        row.standalone_session
-            .as_ref()
-            .is_some_and(|session| {
-                // Tab ownership drives the record's icon and accent bar.
-                self.standalone_session_owns_active_tab(session, cx)
-                    .hash(&mut hasher);
-                self.expanded_standalone_connections
-                    .contains(&session.connection_id)
-            })
-            .hash(&mut hasher);
-        self.disclosure_motions
-            .signature(&format!("session:{}:", row.node_id.0))
-            .hash(&mut hasher);
-        self.expanded_ssh_nodes
-            .contains(&row.node_id)
-            .hash(&mut hasher);
-        self.has_active_reconnect_job(&row.node_id, cx)
-            .hash(&mut hasher);
-        self.session_node_row_is_focused(&row.node_id, cx)
-            .hash(&mut hasher);
-        // SFTP/IDE/forwards tab ownership can highlight a node while
-        // active_ssh_node_id still points at the previously focused node, so
-        // the signature must track it or the cached row keeps the old accent.
-        (self.active_content_tab_ssh_node_id(cx).as_ref() == Some(&row.node_id)).hash(&mut hasher);
-        // Tool rows (sftp/ide/port-forwarding) light per content-tab kind, so
-        // both the owner match and the matched key belong in the signature.
-        let (active_action_key, active_action_node) = self.active_content_tab_action_key(cx);
-        (active_action_node.as_ref() == Some(&row.node_id)).hash(&mut hasher);
-        active_action_key.hash(&mut hasher);
-        if let Some(target) = active_session_row_selection_target(row) {
-            self.active_session_selection
-                .contains(&target)
-                .hash(&mut hasher);
-        }
-        if let Some(group) = &row.group {
-            group.user_level.hash(&mut hasher);
-            group.label.hash(&mut hasher);
-            group.connection_name.hash(&mut hasher);
-            // Expansion decides whether the user row renders its option stack,
-            // and the group disclosure keys live outside the tree namespace, so
-            // they need their own signature or the collapse animation would
-            // leave the measured expanded height cached.
-            self.session_group_row_expanded(row).hash(&mut hasher);
-            self.disclosure_motions
-                .signature(&format!("session-group:{}:", row.node_id.0))
-                .hash(&mut hasher);
-            for member in &group.members {
-                // Reuse the full member signature so option visibility, lifecycle
-                // actions, and reconnect state all invalidate the cached height.
-                self.active_session_sidebar_row_signature(member, rows, view_mode, cx)
-                    .hash(&mut hasher);
-                self.session_group_member_route(member).hash(&mut hasher);
-            }
-            // Host rows derive their accent from sibling user rows, so that
-            // resolved focus state must invalidate the cached row as well.
-            self.session_group_row_is_focused(row, rows, cx)
-                .hash(&mut hasher);
-        }
-        hasher.finish()
-    }
-
     pub(in crate::workspace) fn toggle_active_session_sidebar_view(
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        self.active_session_sidebar_view_mode = match self.active_session_sidebar_view_mode {
-            ActiveSessionSidebarViewMode::Tree => ActiveSessionSidebarViewMode::Host,
-            ActiveSessionSidebarViewMode::Host => ActiveSessionSidebarViewMode::Tree,
-        };
+        self.active_sessions.toggle_mode();
         cx.notify();
     }
 
-    fn render_local_session_sidebar_row(
-        &self,
-        row: ActiveSessionSidebarRow,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let expanded = if !matches!(row.terminal_group, Some(TerminalGroup::Local)) {
-            self.expanded_ssh_nodes.contains(&row.node_id)
-        } else {
-            self.local_session_group_expanded
-        };
-        let owns_active_tab = self
-            .active_terminal_session_id(cx)
-            .is_some_and(|id| row.node_view.terminal_ids.contains(&id));
-        let in_selection = self
-            .active_session_selection
-            .contains(&ActiveSessionSelectionTarget::Node(row.node_id.clone()));
-        let selected = owns_active_tab || in_selection;
-        let status = self.session_node_status(row.node_view.status());
-        let motion_key = format!("session:{}:children", row.node_id.0);
-        let mut children = Vec::new();
-        if self.disclosure_motions.retained(&motion_key, expanded) {
-            let mut tools = Vec::new();
-            if !matches!(row.terminal_group, Some(TerminalGroup::Discovery(_))) {
-                let profile_id = match &row.terminal_group {
-                    Some(TerminalGroup::Profile(id)) => Some(id.clone()),
-                    _ => None,
-                };
-                tools.push(SessionActionSpec {
-                    debug_key: "new-terminal",
-                    icon: LucideIcon::Plus,
-                    label: self.i18n.t("sessions.tree.actions.new_terminal"),
-                    variant: SessionActionVariant::Primary,
-                    listener: Box::new(cx.listener(move |this, _, window, cx| {
-                        if let Some(profile_id) = profile_id.as_deref() {
-                            this.open_saved_local_terminal_profile(profile_id, window, cx);
-                        } else {
-                            this.open_local_shell_launcher(cx);
-                        }
-                        cx.stop_propagation();
-                    })),
-                });
-            }
-            let mut lifecycle = Vec::new();
-            if let Some(TerminalGroup::Profile(profile_id)) = row.terminal_group.clone() {
-                lifecycle.push(SessionActionSpec {
-                    debug_key: "remove",
-                    icon: LucideIcon::Trash2,
-                    label: self.i18n.t("sessions.tree.actions.remove_session"),
-                    variant: SessionActionVariant::Danger,
-                    listener: Box::new(cx.listener(move |this, _, window, cx| {
-                        this.remove_local_profile_session(&profile_id, window, cx);
-                        cx.stop_propagation();
-                    })),
-                });
-            }
-            children = self.render_session_child_segments(
-                &row.node_id.0,
-                1,
-                &[],
-                false,
-                &row.node_view.terminal_ids,
-                tools,
-                lifecycle,
-                cx,
-            );
-        }
-        let header = self.render_session_node_header(
-            row.node_id,
-            row.node_view,
-            expanded,
-            selected,
-            in_selection,
-            status,
-            row.terminal_group,
-            cx,
-        );
-
-        tree::node(
-            &self.tokens,
-            &self.disclosure_motions,
-            &motion_key,
-            header,
-            children,
-        )
-    }
-
-    fn render_session_child_segments(
-        &self,
-        owner_key: &str,
-        depth: usize,
-        ancestor_continues: &[bool],
-        innermost_continues_below: bool,
-        terminal_ids: &[TerminalSessionId],
-        tools: Vec<SessionActionSpec>,
-        lifecycle: Vec<SessionActionSpec>,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        // The active SFTP/IDE/forwards content tab lights its matching tool row
-        // inside the owning node's tree, mirroring the terminal child rows.
-        let (active_action_key, active_action_node) = self.active_content_tab_action_key(cx);
-        let owner_has_active_tool = active_action_node
-            .as_ref()
-            .is_some_and(|node| node.0 == owner_key);
-
-        tree::segments(
-            &self.tokens,
-            depth,
-            ancestor_continues,
-            innermost_continues_below,
-            terminal_ids,
-            tools.into_iter(),
-            lifecycle.into_iter(),
-            |&session_id, index| {
-                let theme = self.tokens.ui;
-
-                let active = self.active_terminal_session_id(cx) == Some(session_id);
-                let (text, icon) = self.session_terminal_label_icon(session_id, index, cx);
-                let icon_color = if active {
-                    rgb(theme.accent)
-                } else {
-                    rgb(theme.text_muted)
-                };
-                tree::terminal(
-                    &self.tokens,
-                    session_id,
-                    active,
-                    text,
-                    icon.render(SESSION_TREE_CHILD_ICON_SIZE, icon_color, active),
-                    cx.listener(move |this, _event, window, cx| {
-                        this.close_terminal_session(session_id, window, cx);
-                        cx.stop_propagation();
-                    }),
-                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        // Modifier clicks must not focus the terminal or wipe
-                        // the active selection.
-                        if event.modifiers.control || event.modifiers.shift {
-                            cx.stop_propagation();
-                            return;
-                        }
-                        this.focus_terminal_session(session_id, window, cx);
-                        cx.stop_propagation();
-                    }),
-                )
-            },
-            |action, lifecycle| {
-                let active =
-                    !lifecycle && owner_has_active_tool && action.debug_key == active_action_key;
-                let listener = action.listener;
-                tree::action(
-                    &self.tokens,
-                    owner_key,
-                    action.debug_key,
-                    action.icon,
-                    action.label,
-                    action.variant,
-                    active,
-                    move |event: &MouseDownEvent, window, cx| {
-                        if event.modifiers.control || event.modifiers.shift {
-                            cx.stop_propagation();
-                            return;
-                        }
-                        listener(event, window, cx);
-                        cx.stop_propagation();
-                    },
-                )
-            },
-        )
-    }
-
-    /// Renders the children a node shows when expanded. Host view stacks this
-    /// block under a user group row, so the block must not depend on disclosure
-    /// state.
-    fn session_node_option_items(
-        &self,
-        node_id: &NodeId,
-        node_view: &ActiveSessionNode,
-        saved_connection_id: Option<&str>,
-        depth: usize,
-        ancestor_continues: &[bool],
-        innermost_continues_below: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut terminals: &[TerminalSessionId] = &[];
-        let mut tools = Vec::new();
-
-        if !self.has_active_reconnect_job(node_id, cx) {
-            if matches!(
-                node_view.status(),
-                ActiveSessionStatus::Active | ActiveSessionStatus::Connected
-            ) {
-                terminals = &node_view.terminal_ids;
-                let listener = cx.listener({
-                    let node_id = node_id.clone();
-                    move |this, event: &MouseDownEvent, window, cx| {
-                        let _ = this.queue_ssh_terminal_tab_for_sidebar_node_with_sftp(
-                            node_id.clone(),
-                            event.modifiers.control,
-                            window,
-                            cx,
-                        );
-                        cx.stop_propagation();
-                    }
-                });
-                tools.push(SessionActionSpec {
-                    debug_key: "new-terminal",
-                    icon: LucideIcon::Plus,
-                    label: self.i18n.t("sessions.tree.actions.new_terminal"),
-                    variant: SessionActionVariant::Primary,
-                    listener: Box::new(listener),
-                });
-                if self.node_allows_sftp(node_id) {
-                    let listener = cx.listener({
-                        let node_id = node_id.clone();
-                        move |this, _event, window, cx| {
-                            this.open_sftp_tab(node_id.clone(), window, cx);
-                            cx.stop_propagation();
-                        }
-                    });
-                    tools.push(SessionActionSpec {
-                        debug_key: "sftp",
-                        icon: LucideIcon::FolderOpen,
-                        label: self.i18n.t("sessions.tree.actions.sftp"),
-                        variant: SessionActionVariant::Primary,
-                        listener: Box::new(listener),
-                    });
-                    if self.settings_store.settings().sftp.console_enabled {
-                        let console_listener = cx.listener({
-                            let node_id = node_id.clone();
-                            move |this, _event, window, cx| {
-                                this.open_sftp_console_for_node(node_id.clone(), None, window, cx);
-                                cx.stop_propagation();
-                            }
-                        });
-                        tools.push(SessionActionSpec {
-                            debug_key: "sftp-console",
-                            icon: LucideIcon::FileTerminal,
-                            label: self.i18n.t("sessions.tree.actions.sftp_console"),
-                            variant: SessionActionVariant::Primary,
-                            listener: Box::new(console_listener),
-                        });
-                    }
-                }
-                if self.node_allows_ide(node_id) {
-                    let listener = cx.listener({
-                        let node_id = node_id.clone();
-                        move |this, _event, window, cx| {
-                            this.open_ide_folder_picker_tab(node_id.clone(), window, cx);
-                            cx.stop_propagation();
-                        }
-                    });
-                    tools.push(SessionActionSpec {
-                        debug_key: "ide",
-                        icon: LucideIcon::Code2,
-                        label: self.i18n.t("connections.monitor.ide"),
-                        variant: SessionActionVariant::Primary,
-                        listener: Box::new(listener),
-                    });
-                }
-                if self.node_allows_port_forwarding(node_id) {
-                    let listener = cx.listener({
-                        let node_id = node_id.clone();
-                        move |this, _event, window, cx| {
-                            this.open_forwards_tab(node_id.clone(), window, cx);
-                            cx.stop_propagation();
-                        }
-                    });
-                    tools.push(SessionActionSpec {
-                        debug_key: "port-forwarding",
-                        icon: LucideIcon::ArrowLeftRight,
-                        label: self.i18n.t("sessions.tree.actions.port_forwarding"),
-                        variant: SessionActionVariant::Primary,
-                        listener: Box::new(listener),
-                    });
-                }
-                if self.can_save_runtime_node_as_connection(node_id, saved_connection_id) {
-                    let listener = cx.listener({
-                        let node_id = node_id.clone();
-                        move |this, _event, window, cx| {
-                            this.open_save_runtime_node_form(node_id.clone(), window, cx);
-                            cx.stop_propagation();
-                        }
-                    });
-                    tools.push(SessionActionSpec {
-                        debug_key: "save-connection",
-                        icon: LucideIcon::Save,
-                        label: self.i18n.t("sessions.tree.actions.save_as_connection"),
-                        variant: SessionActionVariant::Primary,
-                        listener: Box::new(listener),
-                    });
-                }
-                if self.node_allows_drill_down(node_id) {
-                    let listener = cx.listener({
-                        let node_id = node_id.clone();
-                        move |this, _event, window, cx| {
-                            this.open_drill_down_form(node_id.clone(), window, cx);
-                            cx.stop_propagation();
-                        }
-                    });
-                    tools.push(SessionActionSpec {
-                        debug_key: "drill-in",
-                        icon: LucideIcon::ArrowDownRight,
-                        label: self.i18n.t("sessions.tree.actions.drill_in"),
-                        variant: SessionActionVariant::Primary,
-                        listener: Box::new(listener),
-                    });
-                }
-            } else if matches!(node_view.status(), ActiveSessionStatus::Error)
-                && self
-                    .node_router
-                    .runtime_store()
-                    .discovery_origin(node_id)
-                    .is_none()
-            {
-                let listener = cx.listener({
-                    let node_id = node_id.clone();
-                    let saved_connection_id = saved_connection_id.map(str::to_owned);
-                    move |this, _event, window, cx| {
-                        if let Some(saved_connection_id) = saved_connection_id.as_deref() {
-                            this.open_saved_connection_reconnect_editor(
-                                node_id.clone(),
-                                saved_connection_id,
-                                window,
-                                cx,
-                            );
-                        } else {
-                            this.open_runtime_node_reconnect_editor(node_id.clone(), window, cx);
-                        }
-                        cx.stop_propagation();
-                    }
-                });
-                tools.push(SessionActionSpec {
-                    debug_key: "edit-reconnect",
-                    icon: LucideIcon::Pencil,
-                    label: self.i18n.t("sessions.tree.actions.edit_and_reconnect"),
-                    variant: SessionActionVariant::Primary,
-                    listener: Box::new(listener),
-                });
-            }
-        }
-
-        if saved_connection_id.is_some()
-            && self.node_allows_port_forwarding(node_id)
-            && self
-                .node_router
-                .runtime_store()
-                .discovery_origin(node_id)
-                .is_none()
-            && !matches!(
-                node_view.status(),
-                ActiveSessionStatus::Active | ActiveSessionStatus::Connected
-            )
-        {
-            let forward_node = node_id.clone();
-            tools.push(SessionActionSpec {
-                debug_key: "port-forwarding",
-                icon: LucideIcon::ArrowLeftRight,
-                label: self.i18n.t("sessions.tree.actions.port_forwarding"),
-                variant: SessionActionVariant::Primary,
-                listener: Box::new(cx.listener(move |this, _, window, cx| {
-                    this.open_forwards_tab(forward_node.clone(), window, cx);
-                    cx.stop_propagation();
-                })),
-            });
-        }
-
-        let lifecycle = self.session_node_lifecycle_specs(node_id, node_view.status(), cx);
-        self.render_session_child_segments(
-            &node_id.0,
-            depth,
-            ancestor_continues,
-            innermost_continues_below,
-            terminals,
-            tools,
-            lifecycle,
-            cx,
-        )
-    }
-
-    fn session_group_row_expanded(&self, row: &ActiveSessionSidebarRow) -> bool {
-        // Host headers open by default so the host/user outline is visible at a
-        // glance; user rows stay closed so option stacks never crowd the list.
-        let default_expanded = row.group.as_ref().is_some_and(|group| !group.user_level);
-        self.session_group_expanded
-            .get(&row.node_id)
-            .copied()
-            .unwrap_or(default_expanded)
-    }
-
-    fn set_session_group_expanded(
-        &mut self,
-        node_id: NodeId,
-        expanded: bool,
-        default_expanded: bool,
-    ) {
-        // Store only deviations from the level default so a group that comes
-        // back after node churn cannot inherit a stale disclosure state.
-        if expanded == default_expanded {
-            self.session_group_expanded.remove(&node_id);
-        } else {
-            self.session_group_expanded.insert(node_id, expanded);
-        }
-    }
-
-    /// Drops disclosure entries whose host or user no longer exists. Called from
-    /// the sidebar content renderer so node churn cannot grow the map forever.
-    fn prune_session_group_expanded(&mut self) {
-        if self.session_group_expanded.is_empty() {
-            return;
-        }
-        let mut live = HashSet::new();
-        for node in self.ssh_nodes.values() {
-            let host = node.endpoint.host.trim();
-            if host.is_empty() {
-                continue;
-            }
-            let host_key = host.to_lowercase();
-            live.insert(host_group_row_id(&host_key).0);
-            live.insert(user_group_row_id(&host_key, &node.endpoint.username).0);
-        }
-        self.session_group_expanded.retain(|node_id, _| {
-            let id = node_id.0.as_str();
-            // Suffixed ids come from the collision guard, so compare the base.
-            live.contains(id)
-                || id
-                    .rsplit_once('#')
-                    .is_some_and(|(base, _)| live.contains(base))
-        });
-    }
-
-    /// Whether the node owns the currently visible surface. Derived entirely
-    /// at render time from the active terminal session and content tab, so a
-    /// tab switch puts the accent out immediately; the stored
-    /// `active_ssh_node_id` is stale-prone because activation flows bypass
-    /// `sync_active_tab_surface`, so it must not drive row lighting.
-    fn session_node_row_is_focused(&self, node_id: &NodeId, cx: &App) -> bool {
-        let terminal_owner = self.active_terminal_session_id(cx).and_then(|session_id| {
-            self.workspace_runtime
-                .read(cx)
-                .ssh_terminal_node_id(session_id)
-        });
-        terminal_owner.as_ref() == Some(node_id)
-            || self.active_content_tab_ssh_node_id(cx).as_ref() == Some(node_id)
-    }
-
-    /// Whether a host-view group row carries the focused node's accent. User
-    /// rows fold their member nodes; host rows only reference their user rows
-    /// as siblings, so the visible row list is needed to resolve them.
-    fn session_group_row_is_focused(
-        &self,
-        row: &ActiveSessionSidebarRow,
-        rows: &[ActiveSessionSidebarRow],
-        cx: &App,
-    ) -> bool {
-        let Some(group) = row.group.as_ref() else {
-            return false;
-        };
-        if group.user_level {
-            return group
-                .members
-                .iter()
-                .any(|member| self.session_node_row_is_focused(&member.node_id, cx));
-        }
-        rows.iter()
-            .filter(|candidate| candidate.parent_id.as_ref() == Some(&row.node_id))
-            .any(|user| {
-                user.group.as_ref().is_some_and(|user_group| {
-                    user_group
-                        .members
-                        .iter()
-                        .any(|member| self.session_node_row_is_focused(&member.node_id, cx))
-                })
-            })
-    }
-
-    fn render_session_group_row(
-        &self,
-        row: &ActiveSessionSidebarRow,
-        rows: &[ActiveSessionSidebarRow],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(group) = row.group.as_ref() else {
-            return div().into_any_element();
-        };
-        let expanded = self.session_group_row_expanded(row);
-        let node_id = row.node_id.clone();
-        // Group rows carry no selection target of their own. A folded
-        // single-member user row is the record row's Host-view surface, so it
-        // mirrors its member's selection; ownership keeps the selected
-        // background while the accent bar marks row selection only.
-        let focused = self.session_group_row_is_focused(row, rows, cx);
-        let member_target = if group.user_level && group.members.len() == 1 {
-            Some(ActiveSessionSelectionTarget::Node(
-                group.members[0].node_id.clone(),
-            ))
-        } else {
-            None
-        };
-        let in_selection = member_target
-            .as_ref()
-            .is_some_and(|target| self.active_session_selection.contains(target));
-        let default_expanded = !group.user_level;
-        let chevron_id = node_id.clone();
-        let header = GroupHeader {
-            id: &node_id.0,
-            user_level: group.user_level,
-            label: &group.label,
-            connection_name: group.connection_name.as_deref(),
-            expanded,
-            focused,
-            selected: in_selection,
-            privacy_mode: self.privacy_mode,
-        }
-        .render(
-            &self.tokens,
-            &self.i18n,
-            cx.listener(move |this, _, _, cx| {
-                this.set_session_group_expanded(chevron_id.clone(), !expanded, default_expanded);
-                this.begin_disclosure_motion(
-                    format!("session-group:{}:children", chevron_id.0),
-                    !expanded,
-                    cx,
-                );
-                cx.stop_propagation();
-                cx.notify();
-            }),
-        );
-        let toggle_id = node_id;
-        let expanded_target = !expanded;
-        let selection_target = member_target;
-        let header = header
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                let gpui::ClickEvent::Mouse(click) = event else {
-                    return;
-                };
-                let modifiers = click.down.modifiers;
-                match selection_target.as_ref() {
-                    Some(target) => {
-                        // The folded record row keeps its expand/collapse
-                        // behavior while carrying the member's selection.
-                        let mode = if modifiers.control {
-                            ActiveSessionSelectionMode::Toggle
-                        } else if modifiers.shift {
-                            ActiveSessionSelectionMode::Range
-                        } else {
-                            ActiveSessionSelectionMode::Single
-                        };
-                        this.apply_active_session_selection(target.clone(), mode, cx);
-                        if mode != ActiveSessionSelectionMode::Single {
-                            // Modifier clicks only steer the selection.
-                            cx.stop_propagation();
-                            cx.notify();
-                            return;
-                        }
-                    }
-                    None => this.clear_active_session_selection(cx),
-                }
-                this.set_session_group_expanded(
-                    toggle_id.clone(),
-                    expanded_target,
-                    default_expanded,
-                );
-                this.begin_disclosure_motion(
-                    format!("session-group:{}:children", toggle_id.0),
-                    expanded_target,
-                    cx,
-                );
-                cx.stop_propagation();
-                cx.notify();
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.open_active_session_context_menu(event.position, cx);
-                }),
-            )
-            .into_any_element();
-
-        if !group.user_level {
-            return header;
-        }
-
-        group::rows::user_row(
-            &self.tokens,
-            &self.disclosure_motions,
-            &row.node_id.0,
-            expanded,
-            row.depth,
-            row.is_last,
-            header,
-            &group.members,
-            |member, depth, rails| {
-                let label = (group.members.len() > 1)
-                    .then(|| self.render_session_group_member_label(member, cx));
-                let options = self.session_node_option_items(
-                    &member.node_id,
-                    &member.node_view,
-                    member.saved_connection_id.as_deref(),
-                    depth,
-                    rails,
-                    false,
-                    cx,
-                );
-                (label, options)
-            },
-        )
-    }
-
-    fn session_group_member_route(&self, member: &ActiveSessionSidebarRow) -> Option<String> {
-        member.parent_id.as_ref()?;
-        // Use the complete node-owned route, not a terminal pane or secret-bearing config.
-        // Two routes can share the same final jump host in different private networks.
-        let path = self.node_router.path_to_node(&member.node_id).ok()?;
-        let endpoints = path
-            .iter()
-            .map(|id| {
-                let node = self.node_router.node_metadata(id)?;
-                Some(session_endpoint_label(
-                    &node.username,
-                    &node.host,
-                    node.port,
-                ))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(endpoints.join(" → "))
-    }
-
-    fn render_session_group_member_label(
-        &self,
-        member: &ActiveSessionSidebarRow,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mono_font_family = settings_mono_font_family(self.settings_store.settings());
-        let route = self.session_group_member_route(member).map(|r| {
-            if self.privacy_mode {
-                oxideterm_gpui_ui::mask_endpoint(&r)
-            } else {
-                r
-            }
-        });
-        let endpoint = {
-            let raw = session_endpoint_label(&member.username, &member.host, member.port);
-            if self.privacy_mode {
-                oxideterm_gpui_ui::mask_endpoint(&raw)
-            } else {
-                raw
-            }
-        };
-        let member_title = if self.privacy_mode {
-            oxideterm_gpui_ui::mask_display_name(&member.title, Some(&member.host))
-        } else {
-            member.title.clone()
-        };
-        let member_port_text = if self.privacy_mode {
-            ":••••".to_string()
-        } else {
-            format!(":{}", member.port)
-        };
-        let tooltip = format!(
-            "{}\n{}",
-            member_title,
-            route.as_deref().unwrap_or(&endpoint)
-        );
-        let tooltip_id = format!("session-group-member-{}", member.node_id.0);
-        let leave_id = tooltip_id.clone();
-        let member_target = ActiveSessionSelectionTarget::Node(member.node_id.clone());
-        let in_selection = self.active_session_selection.contains(&member_target);
-        let owns_active_tab = self.session_node_row_is_focused(&member.node_id, cx);
-        MemberLabel {
-            id: &member.node_id.0,
-            member_title,
-            member_port_text,
-            route,
-            mono_font_family,
-            in_selection,
-            owns_active_tab,
-            dot_color: self
-                .session_node_status(member.node_view.status())
-                .dot_color,
-        }
-        .render(&self.tokens)
-        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-            this.queue_workspace_tooltip(
-                tooltip_id.clone(),
-                tooltip.clone(),
-                f32::from(event.position.x) + 12.0,
-                f32::from(event.position.y) + 16.0,
-                cx,
-            );
-        }))
-        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-            if !*hovered {
-                this.clear_workspace_tooltip(&leave_id, cx);
-            }
-        }))
-        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-            let gpui::ClickEvent::Mouse(click) = event else {
-                return;
-            };
-            let modifiers = click.down.modifiers;
-            let mode = if modifiers.control {
-                ActiveSessionSelectionMode::Toggle
-            } else if modifiers.shift {
-                ActiveSessionSelectionMode::Range
-            } else {
-                ActiveSessionSelectionMode::Single
-            };
-            this.apply_active_session_selection(member_target.clone(), mode, cx);
-            cx.stop_propagation();
-            cx.notify();
-        }))
-        .into_any_element()
-    }
-
-    pub(in crate::workspace) fn render_active_session_node_with_rails(
-        &self,
-        row: ActiveSessionSidebarRow,
-        ancestor_rails: &[bool],
-        rows: &[ActiveSessionSidebarRow],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        if row.group.is_some() {
-            return self.render_session_group_row(&row, rows, cx);
-        }
-        if row.terminal_group.is_some() {
-            return self.render_local_session_sidebar_row(row, cx);
-        }
-        if row.standalone_session.is_some() {
-            return self.render_standalone_session_sidebar_row(row, cx);
-        }
-        let node_id = row.node_id;
-        let node_view = row.node_view;
-        let node_depth = row.depth;
-        let is_last = row.is_last;
-        let has_children = row.has_children;
-        let expanded = self.expanded_ssh_nodes.contains(&node_id);
-        let motion_key = format!("session:{}:children", node_id.0);
-        // The accent bar marks row selection; tab ownership shows in the
-        // header icon and keeps the selected background. Node ownership of
-        // the visible surface is derived at render time via
-        // `session_node_row_is_focused`, so a tab switch puts the accent out
-        // immediately even when the activation flow skipped
-        // `sync_active_tab_surface`.
-        let focused = self.session_node_row_is_focused(&node_id, cx);
-        let in_selection = self
-            .active_session_selection
-            .contains(&ActiveSessionSelectionTarget::Node(node_id.clone()));
-        let selected = focused || in_selection;
-        let status = self.session_node_status(node_view.status());
-        let mut children = Vec::new();
-
-        if self.disclosure_motions.retained(&motion_key, expanded) {
-            let mut child_ancestor_rails = ancestor_rails.to_vec();
-            if node_depth > 0 {
-                child_ancestor_rails.push(!is_last);
-            }
-            // Host view stacks the same option block under a user row, so the
-            // block is shared instead of duplicated per view mode.
-            children.extend(self.session_node_option_items(
-                &node_id,
-                &node_view,
-                row.saved_connection_id.as_deref(),
-                node_depth + 1,
-                &child_ancestor_rails,
-                has_children,
-                cx,
-            ));
-        }
-
-        let header = self.render_session_node_header(
-            node_id,
-            node_view,
-            expanded,
-            selected,
-            in_selection,
-            status,
-            None,
-            cx,
-        );
-        let header = if node_depth == 0 {
-            header
-        } else {
-            self.render_session_tree_child_with_rails(node_depth, ancestor_rails, is_last, header)
-        };
-
-        tree::node(
-            &self.tokens,
-            &self.disclosure_motions,
-            &motion_key,
-            header,
-            children,
-        )
-    }
-
-    fn session_sidebar_row(&self, selected: bool, accent_bar: bool, height: f32) -> gpui::Div {
-        tree::node_row(&self.tokens, selected, accent_bar, height)
-    }
-
-    fn session_node_lifecycle_specs(
-        &self,
-        node_id: &NodeId,
-        status: ActiveSessionStatus,
-        cx: &mut Context<Self>,
-    ) -> Vec<SessionActionSpec> {
-        let actions = session_node_row_actions(status, self.has_active_reconnect_job(node_id, cx));
-        actions
-            .into_iter()
-            .flatten()
-            .map(|action| {
-                let (debug_key, icon, key, danger) = match action {
-                    SessionNodeRowAction::Connect
-                        if self
-                            .node_router
-                            .runtime_store()
-                            .discovery_origin(node_id)
-                            .is_some() =>
-                    {
-                        (
-                            "reconnect",
-                            LucideIcon::RefreshCw,
-                            "sessions.actions.reconnect",
-                            false,
-                        )
-                    }
-                    SessionNodeRowAction::Connect => (
-                        "connect",
-                        LucideIcon::Power,
-                        "sessions.actions.connect",
-                        false,
-                    ),
-                    SessionNodeRowAction::Reconnect => (
-                        "reconnect",
-                        LucideIcon::RefreshCw,
-                        "sessions.actions.reconnect",
-                        false,
-                    ),
-                    SessionNodeRowAction::Disconnect => (
-                        "disconnect",
-                        LucideIcon::WifiOff,
-                        "sessions.tree.actions.disconnect",
-                        true,
-                    ),
-                    SessionNodeRowAction::CancelReconnect => (
-                        "cancel-reconnect",
-                        LucideIcon::X,
-                        "sessions.tree.actions.cancel_reconnect",
-                        false,
-                    ),
-                    SessionNodeRowAction::Remove => (
-                        "remove",
-                        LucideIcon::Trash2,
-                        "sessions.tree.actions.remove_session",
-                        true,
-                    ),
-                };
-                let id = node_id.clone();
-                SessionActionSpec {
-                    debug_key,
-                    icon,
-                    label: self.i18n.t(key),
-                    variant: if danger {
-                        SessionActionVariant::Danger
-                    } else {
-                        SessionActionVariant::Primary
-                    },
-                    listener: Box::new(cx.listener(
-                        move |this, event: &MouseDownEvent, window, cx| {
-                            match action {
-                                SessionNodeRowAction::Remove => {
-                                    this.remove_inactive_session_tree_node(&id, window, cx)
-                                }
-                                SessionNodeRowAction::CancelReconnect => {
-                                    this.cancel_reconnect_for_node(&id, cx)
-                                }
-                                SessionNodeRowAction::Disconnect => {
-                                    this.request_disconnect_ssh_node(&id, window, cx)
-                                }
-                                SessionNodeRowAction::Connect | SessionNodeRowAction::Reconnect => {
-                                    let _ = this.queue_ssh_terminal_tab_for_sidebar_node_with_sftp(
-                                        id.clone(),
-                                        event.modifiers.control,
-                                        window,
-                                        cx,
-                                    );
-                                }
-                            }
-                            cx.stop_propagation();
-                        },
-                    )),
-                }
-            })
-            .collect()
-    }
-
-    /// Whether the active tab belongs to this standalone connection record.
-    /// Shared by the row renderer and the row-signature cache so both agree
-    /// on when the record's icon and accent bar change.
-    fn standalone_session_owns_active_tab(
-        &self,
-        session: &StandaloneActiveSession,
-        cx: &App,
-    ) -> bool {
-        match session.target {
-            Some(standalone_connections::StandaloneConnectionSurface::Terminal(session_id)) => {
-                self.active_terminal_session_id(cx) == Some(session_id)
-            }
-            Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(tab_id)) => {
-                self.active_tab_id(cx) == Some(tab_id)
-            }
-            None => false,
-        }
-    }
-
-    fn render_standalone_session_sidebar_row(
-        &self,
-        row: ActiveSessionSidebarRow,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(session) = row.standalone_session else {
-            return div().into_any_element();
-        };
-        let record = self.standalone_connections.record(&session.connection_id);
-        let serial_details = record.and_then(|record| match &record.launch {
-            standalone_connections::StandaloneConnectionLaunch::Serial { config, .. }
-            | standalone_connections::StandaloneConnectionLaunch::SavedSerial { config, .. } => {
-                Some(format!("{} · {}", config.port_path, config.baud_rate))
-            }
-            _ => None,
-        });
-        let protocol_badge = self
-            .settings_store
-            .settings()
-            .sidebar_ui
-            .show_connection_type_badges
-            .then(|| session.kind.protocol_badge(record));
-        let theme = self.tokens.ui;
-        let node_height = self.session_tree_node_height();
-        let text_size = self.tokens.metrics.ui_text_xs;
-        let meta_text_size = self.tokens.metrics.ui_text_2xs;
-        // The accent bar marks row selection; tab ownership shows in the
-        // record icon and keeps the selected background.
-        let tab_active = self.standalone_session_owns_active_tab(&session, cx);
-        let in_selection =
-            self.active_session_selection
-                .contains(&ActiveSessionSelectionTarget::Standalone(
-                    session.connection_id.clone(),
-                ));
-        let active = tab_active || in_selection;
-        let status = self.session_node_status(row.node_view.status());
-        let expanded = self
-            .expanded_standalone_connections
-            .contains(&session.connection_id);
-        let motion_key = format!("session:{}:children", row.node_id.0);
-        let expand_id = session.connection_id.clone();
-        let expand_motion_key = motion_key.clone();
-        let mut children = Vec::new();
-        if self.disclosure_motions.retained(&motion_key, expanded) {
-            let mut terminal_ids = Vec::new();
-            let mut tools = Vec::new();
-            match session.target {
-                Some(standalone_connections::StandaloneConnectionSurface::Terminal(id)) => {
-                    terminal_ids.push(id);
-                }
-                Some(standalone_connections::StandaloneConnectionSurface::RemoteDesktop(id)) => {
-                    tools.push(SessionActionSpec {
-                        debug_key: "open-session",
-                        icon: session.kind.icon(),
-                        label: self.i18n.t("sessions.tree.actions.open_session"),
-                        variant: SessionActionVariant::Primary,
-                        listener: Box::new(cx.listener(move |this, _, window, cx| {
-                            this.set_active_tab(id, window, cx);
-                            cx.stop_propagation();
-                        })),
-                    });
-                }
-                None => {}
-            }
-            let lifecycle = standalone_session_actions(row.node_view.status())
-                .into_iter()
-                .flatten()
-                .map(|action| {
-                    let connection_id = session.connection_id.clone();
-                    let (debug_key, icon, key, variant) = match action {
-                        SessionNodeRowAction::Disconnect => (
-                            "disconnect",
-                            LucideIcon::WifiOff,
-                            "sessions.tree.actions.disconnect",
-                            SessionActionVariant::Danger,
-                        ),
-                        SessionNodeRowAction::Remove => (
-                            "remove",
-                            LucideIcon::Trash2,
-                            "sessions.tree.actions.remove_session",
-                            SessionActionVariant::Danger,
-                        ),
-                        _ => (
-                            "reconnect",
-                            LucideIcon::RefreshCw,
-                            "sessions.actions.reconnect",
-                            SessionActionVariant::Primary,
-                        ),
-                    };
-                    SessionActionSpec {
-                        debug_key,
-                        icon,
-                        label: self.i18n.t(key),
-                        variant,
-                        listener: Box::new(cx.listener(move |this, _, window, cx| {
-                            match action {
-                                SessionNodeRowAction::Disconnect => this
-                                    .disconnect_standalone_connection(&connection_id, window, cx),
-                                SessionNodeRowAction::Remove => {
-                                    this.remove_standalone_connection(&connection_id, window, cx)
-                                }
-                                _ => {
-                                    this.reconnect_standalone_connection(&connection_id, window, cx)
-                                }
-                            }
-                            cx.stop_propagation();
-                        })),
-                    }
-                })
-                .collect();
-            children = self.render_session_child_segments(
-                &row.node_id.0,
-                1,
-                &[],
-                false,
-                &terminal_ids,
-                tools,
-                lifecycle,
-                cx,
-            );
-        }
-        let icon_selector = format!("session-header-icon-{}", row.node_id.0);
-        let title_selector = format!("session-header-title-{}", row.node_id.0);
-        let header = self
-            .reorderable_session_row(
-                self.session_sidebar_row(active, in_selection, node_height),
-                row.node_id.clone(),
-                None,
-                row.title.clone(),
-                cx,
-            )
-            .child(
-                div()
-                    .w(px(12.0))
-                    .h(px(20.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(self.render_animated_chevron(
-                        (
-                            SharedString::from(format!(
-                                "standalone-chevron-{}",
-                                session.connection_id
-                            )),
-                            expanded as usize,
-                        ),
-                        expanded,
-                        12.0,
-                        rgb(theme.text_muted),
-                    )),
-            )
-            .child(
-                div()
-                    .ml(px(6.0))
-                    .w(px(14.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .debug_selector(move || icon_selector)
-                    // Tab ownership lights the standalone record's icon too.
-                    .child(Self::render_lucide_icon(
-                        session.kind.icon(),
-                        SESSION_TREE_ICON_SIZE,
-                        if tab_active {
-                            rgb(theme.accent)
-                        } else {
-                            rgb(theme.text_muted)
-                        },
-                    )),
-            )
-            .child(
-                div()
-                    .ml(px(6.0))
-                    .min_w(px(0.0))
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .debug_selector(move || title_selector)
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(text_size))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .when(serial_details.is_some(), |title| {
-                                title.line_height(px(node_height / 2.0))
-                            })
-                            .text_color(rgb(theme.text))
-                            .child(if self.privacy_mode {
-                                oxideterm_gpui_ui::mask_display_name(&row.title, None)
-                            } else {
-                                row.title
-                            }),
-                    )
-                    .when_some(serial_details, |label, details| {
-                        label.child(
-                            div()
-                                .truncate()
-                                .text_size(px(meta_text_size))
-                                .line_height(px(node_height / 2.0))
-                                .text_color(rgb(theme.text_muted))
-                                .child(if self.privacy_mode {
-                                    oxideterm_gpui_ui::mask_endpoint(&details)
-                                } else {
-                                    details
-                                }),
-                        )
-                    }),
-            )
-            .when_some(protocol_badge, |row, (label, tone)| {
-                row.child(div().ml(px(6.0)).flex_none().child(
-                    oxideterm_gpui_ui::protocol_micro_badge(&self.tokens, label, tone),
-                ))
-            })
-            .child(self.render_session_status_dot(status))
-            .on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
-                    let gpui::ClickEvent::Mouse(click) = event else {
-                        return;
-                    };
-                    let modifiers = click.down.modifiers;
-                    // Every standalone record joins the selection in any status;
-                    // batch deletes still filter to removable records on execution.
-                    let mode = if modifiers.control {
-                        ActiveSessionSelectionMode::Toggle
-                    } else if modifiers.shift {
-                        ActiveSessionSelectionMode::Range
-                    } else {
-                        ActiveSessionSelectionMode::Single
-                    };
-                    this.apply_active_session_selection(
-                        ActiveSessionSelectionTarget::Standalone(expand_id.clone()),
-                        mode,
-                        cx,
-                    );
-                    if mode != ActiveSessionSelectionMode::Single {
-                        // Modifier clicks only steer the selection; expansion stays put.
-                        cx.stop_propagation();
-                        cx.notify();
-                        return;
-                    }
-                    if !this
-                        .expanded_standalone_connections
-                        .insert(expand_id.clone())
-                    {
-                        this.expanded_standalone_connections.remove(&expand_id);
-                    }
-                    this.begin_disclosure_motion(
-                        expand_motion_key.clone(),
-                        this.expanded_standalone_connections.contains(&expand_id),
-                        cx,
-                    );
-                    cx.stop_propagation();
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.open_active_session_context_menu(event.position, cx);
-                }),
-            );
-        tree::node(
-            &self.tokens,
-            &self.disclosure_motions,
-            &motion_key,
-            header.into_any_element(),
-            children,
-        )
-    }
-
-    pub(in crate::workspace) fn can_save_runtime_node_as_connection(
-        &self,
-        node_id: &NodeId,
-        saved_connection_id: Option<&str>,
-    ) -> bool {
-        if saved_connection_id.is_some()
-            || self
-                .node_router
-                .runtime_store()
-                .discovery_origin(node_id)
-                .is_some()
-        {
-            return false;
-        }
-        let Some(snapshot) = self.node_router.node_metadata(node_id) else {
-            return true;
-        };
-        // ManualPreset/Restored are already saved-connection materializations,
-        // while legacy AutoRoute nodes came from derived topology. Only live
-        // drill-down nodes and genuinely unsaved direct nodes expose this action.
-        matches!(
-            snapshot.origin,
-            NodeOrigin::DrillDown { .. } | NodeOrigin::Direct
-        )
-    }
-
-    fn render_session_node_header(
-        &self,
-        node_id: NodeId,
-        node: ActiveSessionNode,
-        expanded: bool,
-        selected: bool,
-        accent_bar: bool,
-        status: SessionStatusStyle,
-        terminal_group: Option<TerminalGroup>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let local_group = terminal_group.is_some();
-        let local_profile_id = match &terminal_group {
-            Some(TerminalGroup::Profile(id)) => Some(id.as_str()),
-            _ => None,
-        };
-        let theme = self.tokens.ui;
-        let mono_font_family = settings_mono_font_family(self.settings_store.settings());
-        let muted_text = rgb(theme.text_muted);
-        let row_text = rgb(theme.text);
-        // Tab ownership lights the header icon regardless of the accent bar,
-        // which now marks row selection. Local rows derive ownership from the
-        // active terminal session; SSH nodes reuse the focused-node lookup.
-        let owns_active_tab = if local_group {
-            self.active_terminal_session_id(cx)
-                .is_some_and(|id| node.terminal_ids.contains(&id))
-        } else {
-            self.session_node_row_is_focused(&node_id, cx)
-        };
-        let owned_tab_icon_color = if owns_active_tab {
-            rgb(theme.accent)
-        } else {
-            muted_text
-        };
-        let port_text = format!(":{}", node.port);
-        let terminal_count = node.terminal_ids.len();
-        let chevron_node_id = node_id.clone();
-        let chevron_is_unsaved_local_group = matches!(terminal_group, Some(TerminalGroup::Local));
-        let chevron_label = self.i18n.t(if expanded {
-            "settings_view.tool_use_collapse"
-        } else {
-            "settings_view.tool_use_expand"
-        });
-        let leading_icon = if matches!(status.icon, LucideIcon::LoaderCircle) {
-            self.render_connecting_session_icon(
-                (
-                    gpui::SharedString::from(format!("session-connecting-{node_id:?}")),
-                    0usize,
-                ),
-                SESSION_TREE_ICON_SIZE,
-                row_text,
-                cx,
-            )
-        } else if local_group {
-            self.local_profile_session_icon(local_profile_id).render(
-                SESSION_TREE_ICON_SIZE,
-                owned_tab_icon_color,
-                owns_active_tab,
-            )
-        } else {
-            self.node_session_icon(&node_id).render(
-                SESSION_TREE_ICON_SIZE,
-                owned_tab_icon_color,
-                owns_active_tab,
-            )
-        };
-        let show_ssh_badge = !local_group
-            && self
-                .settings_store
-                .settings()
-                .sidebar_ui
-                .show_connection_type_badges;
-        let display_node_title = if !local_group && self.privacy_mode {
-            let host = self
-                .node_router
-                .node_metadata(&node_id)
-                .map(|meta| meta.host);
-            oxideterm_gpui_ui::mask_display_name(&node.title, host.as_deref())
-        } else {
-            node.title
-        };
-        let display_port_text = if self.privacy_mode {
-            ":••••".to_string()
-        } else {
-            port_text
-        };
-        let right_click_deploy_node = (!local_group
-            && self
-                .node_router
-                .node_state(&node_id)
-                .is_ok_and(|s| s.state.readiness == oxideterm_ssh::NodeReadiness::Ready))
-        .then(|| node_id.clone());
-        let row = self.reorderable_session_row(
-            self.session_sidebar_row(selected, accent_bar, self.session_tree_node_height()),
-            node_id.clone(),
-            self.node_router
-                .node_metadata(&node_id)
-                .and_then(|node| node.parent_id),
-            display_node_title.clone(),
-            cx,
-        );
-        tree::NodeHeader {
-            id: &node_id.0,
-            title: display_node_title,
-            port: (!local_group && node.port != 22).then_some(display_port_text),
-            leading_icon,
-            expanded,
-            chevron_label,
-            mono_font_family,
-            terminal_count,
-            local_group,
-            show_ssh_badge,
-            dot_color: status.dot_color,
-            reorder_hint: local_profile_id.is_some(),
-        }
-        .render(
-            &self.tokens,
-            row,
-            cx.listener(move |this, _, _, cx| {
-                if cx.has_active_drag() {
-                    cx.stop_propagation();
-                    return;
-                }
-                let expanded = if chevron_is_unsaved_local_group {
-                    this.local_session_group_expanded = !this.local_session_group_expanded;
-                    this.local_session_group_expanded
-                } else if !this.expanded_ssh_nodes.insert(chevron_node_id.clone()) {
-                    this.expanded_ssh_nodes.remove(&chevron_node_id);
+    fn expand_session(&mut self, change: Disclosure, cx: &mut Context<Self>) {
+        let (key, expanded) = match change {
+            Disclosure::Node(id, local) => {
+                let expanded = if local {
+                    self.active_sessions.local_expanded = !self.active_sessions.local_expanded;
+                    self.active_sessions.local_expanded
+                } else if !self.expanded_ssh_nodes.insert(id.clone()) {
+                    self.expanded_ssh_nodes.remove(&id);
                     false
                 } else {
                     true
                 };
-                this.begin_disclosure_motion(
-                    format!("session:{}:children", chevron_node_id.0),
-                    expanded,
-                    cx,
-                );
-                cx.stop_propagation();
-                cx.notify();
-            }),
-        )
-        .on_click(
-            cx.listener(move |this, event: &gpui::ClickEvent, _window, cx| {
-                let gpui::ClickEvent::Mouse(click) = event else {
-                    return;
-                };
-                let modifiers = click.down.modifiers;
-                // Every record and local row joins the selection in any status;
-                // batch deletes still filter to removable records on execution.
-                let mode = if modifiers.control {
-                    ActiveSessionSelectionMode::Toggle
-                } else if modifiers.shift {
-                    ActiveSessionSelectionMode::Range
-                } else {
-                    ActiveSessionSelectionMode::Single
-                };
-                this.apply_active_session_selection(
-                    ActiveSessionSelectionTarget::Node(node_id.clone()),
-                    mode,
-                    cx,
-                );
-                if mode != ActiveSessionSelectionMode::Single {
-                    // Modifier clicks only steer the selection; expansion stays put.
-                    cx.stop_propagation();
-                    cx.notify();
-                    return;
+                (format!("session:{}:children", id.0), expanded)
+            }
+            Disclosure::Group {
+                id,
+                expanded,
+                default_expanded,
+            } => {
+                self.active_sessions
+                    .set_group_expanded(id.clone(), expanded, default_expanded);
+                (format!("session-group:{}:children", id.0), expanded)
+            }
+            Disclosure::Standalone(id, key) => {
+                if !self.expanded_standalone_connections.insert(id.clone()) {
+                    self.expanded_standalone_connections.remove(&id);
                 }
-                let expanded = if chevron_is_unsaved_local_group {
-                    this.local_session_group_expanded = !this.local_session_group_expanded;
-                    this.local_session_group_expanded
-                } else {
-                    // The accent bar follows tab ownership only; clicking the row
-                    // toggles expansion without stealing the highlight.
-                    if !this.expanded_ssh_nodes.insert(node_id.clone()) {
-                        this.expanded_ssh_nodes.remove(&node_id);
-                    }
-                    this.expanded_ssh_nodes.contains(&node_id)
-                };
-                this.begin_disclosure_motion(
-                    format!("session:{}:children", node_id.0),
-                    expanded,
-                    cx,
-                );
-                cx.stop_propagation();
-                cx.notify();
-            }),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.open_active_session_context_menu_for_node(
-                    event.position,
-                    right_click_deploy_node.clone(),
-                    cx,
-                );
-            }),
-        )
-        .into_any_element()
+                (key, self.expanded_standalone_connections.contains(&id))
+            }
+        };
+        self.begin_disclosure_motion(key, expanded, cx);
+        cx.notify();
+    }
+}
+
+impl SessionMetadata for WorkspaceApp {
+    fn reconnecting(&self, id: &NodeId, cx: &App) -> bool {
+        self.has_active_reconnect_job(id, cx)
+    }
+    fn icon(&self, id: &NodeId) -> oxideterm_gpui_connections::icons::SessionIcon {
+        self.node_session_icon(id)
     }
 
-    fn render_connecting_session_icon(
-        &self,
-        id: impl Into<gpui::ElementId>,
-        size: f32,
-        color: gpui::Rgba,
-        cx: &App,
-    ) -> AnyElement {
-        // Authentication waits on user input; background animation would keep
-        // repainting the window even when the user has not entered anything.
-        if self
-            .connections
-            .flow
-            .read(cx)
-            .has_keyboard_interactive_challenge()
-        {
-            return Self::render_lucide_icon(LucideIcon::LoaderCircle, size, color);
-        }
-        self.render_loading_icon(id, size, color)
-    }
-
-    pub(in crate::workspace) fn render_session_status_dot(
-        &self,
-        status: SessionStatusStyle,
-    ) -> AnyElement {
-        tree::status_dot(status.dot_color)
-    }
-
-    fn session_terminal_label_icon(
+    fn terminal_label(
         &self,
         session_id: TerminalSessionId,
         index: usize,
@@ -3268,84 +734,199 @@ impl WorkspaceApp {
             .unwrap_or(LucideIcon::Terminal.into());
         (text, icon)
     }
+}
+impl SessionPanelHost for WorkspaceApp {
+    fn session_frame(&mut self, cx: &mut Context<Self>) -> SessionFrame {
+        self.active_sessions.prune_groups(
+            self.ssh_nodes
+                .values()
+                .map(|node| (node.endpoint.host.as_str(), node.endpoint.username.as_str())),
+        );
+        let rows = self.unfiltered_active_session_sidebar_rows(cx);
+        self.active_sessions.selection.prune(&rows);
+        let footer = self.render_active_sessions_footer(&rows);
+        let rows = self.active_session_sidebar_display_rows(rows);
 
-    pub(in crate::workspace) fn render_session_tree_child_with_rails(
-        &self,
-        depth: usize,
-        ancestor_continues: &[bool],
-        line_stops_here: bool,
-        child: AnyElement,
+        let terminal = self.active_terminal_session_id(cx);
+        let owner =
+            terminal.and_then(|id| self.workspace_runtime.read(cx).ssh_terminal_node_id(id));
+        let focus = SessionFocus::new(
+            terminal,
+            self.active_tab_id(cx),
+            owner,
+            self.active_content_tab_action_key(cx),
+            &rows,
+        );
+        SessionFrame {
+            rows,
+            footer,
+            focus,
+        }
+    }
+    fn session_empty(&self, cx: &mut Context<Self>) -> Div {
+        let empty = self
+            .session_search_query
+            .trim()
+            .is_empty()
+            .then(|| self.render_empty_sessions_sidebar_content(cx));
+        session_view::empty_body(&self.tokens, &self.i18n, empty)
+    }
+    fn session_panel(
+        &mut self,
+        content: AnyElement,
+        footer: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        tree_guide_child(
-            &self.tokens,
-            TreeGuideMetrics::session_tree(),
-            depth,
-            ancestor_continues,
-            line_stops_here,
-            child,
-        )
+        self.render_sidebar_panel(Some(content), Some(footer), window, cx)
+    }
+    fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.clear_active_session_selection(cx);
+    }
+    fn open_menu(&mut self, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.open_active_session_context_menu(position, cx);
     }
 
-    pub(in crate::workspace) fn session_node_status(
-        &self,
-        status: ActiveSessionStatus,
-    ) -> SessionStatusStyle {
-        match status {
-            ActiveSessionStatus::Connecting => SessionStatusStyle {
-                icon: LucideIcon::LoaderCircle,
-                dot_color: self.tokens.ui.info,
+    fn session_tree<'a>(&'a self, cx: &'a App, focus: &'a SessionFocus) -> SessionTree<'a> {
+        SessionTree {
+            metadata: self,
+            focus,
+            tokens: &self.tokens,
+            i18n: &self.i18n,
+            settings: self.settings_store.settings(),
+            active_sessions: &self.active_sessions,
+            node_router: &self.node_router,
+            connection_store: &self.connection_store,
+            standalone_connections: &self.standalone_connections,
+            expanded_ssh_nodes: &self.expanded_ssh_nodes,
+            expanded_standalone_connections: &self.expanded_standalone_connections,
+            disclosure_motions: &self.disclosure_motions,
+            privacy_mode: self.privacy_mode,
+            auth_prompt: self
+                .connections
+                .flow
+                .read(cx)
+                .has_keyboard_interactive_challenge(),
+        }
+    }
+
+    fn session_request(
+        &mut self,
+        request: SessionRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use SessionRequest::*;
+        match request {
+            Select(target, mode, expand) => {
+                if let Some(target) = target {
+                    self.apply_active_session_selection(target, mode, cx);
+                } else {
+                    self.clear_active_session_selection(cx);
+                }
+                if let Some(change) = expand {
+                    self.expand_session(change, cx);
+                }
+            }
+            Expand(change) => self.expand_session(change, cx),
+            Reorder(from, to) => {
+                // A drop can outlive the rendered tree. Recheck both owners against the unfiltered order.
+                let rows = self.unfiltered_active_session_sidebar_rows(cx);
+                let sidebar = &mut self.settings_store.settings_mut().sidebar_ui;
+                if let Some(order) = self.active_sessions.reorder(
+                    rows,
+                    sidebar.session_sort_order,
+                    &sidebar.session_manual_order,
+                    &from,
+                    &to,
+                ) {
+                    sidebar.session_manual_order = order;
+                    sidebar.session_sort_order = SessionSortOrder::Default;
+                    self.persist_sidebar_settings(cx);
+                    cx.notify();
+                }
+            }
+            Menu(position, node) => {
+                self.open_active_session_context_menu_for_node(position, node, cx)
+            }
+            Tooltip(id, label, position) => self.queue_workspace_tooltip(
+                id,
+                label,
+                f32::from(position.x) + 12.0,
+                f32::from(position.y) + 16.0,
+                cx,
+            ),
+            Leave(id) => self.clear_workspace_tooltip(&id, cx),
+            OpenLocal(profile) => {
+                if let Some(profile) = profile {
+                    self.open_saved_local_terminal_profile(&profile, window, cx);
+                } else {
+                    self.open_local_shell_launcher(cx);
+                }
+            }
+            RemoveLocal(id) => {
+                self.remove_local_profile_session(&id, window, cx);
+            }
+            Focus(id) => {
+                self.focus_terminal_session(id, window, cx);
+            }
+            Close(id) => {
+                self.close_terminal_session(id, window, cx);
+            }
+            OpenDesktop(id) => {
+                self.set_active_tab(id, window, cx);
+            }
+            Standalone(id, action) => match action {
+                SessionNodeRowAction::Disconnect => {
+                    self.disconnect_standalone_connection(&id, window, cx)
+                }
+                SessionNodeRowAction::Remove => self.remove_standalone_connection(&id, window, cx),
+                _ => self.reconnect_standalone_connection(&id, window, cx),
             },
-            ActiveSessionStatus::Active | ActiveSessionStatus::Connected => SessionStatusStyle {
-                icon: LucideIcon::Server,
-                dot_color: self.tokens.ui.success,
-            },
-            ActiveSessionStatus::Error => SessionStatusStyle {
-                icon: LucideIcon::WifiOff,
-                dot_color: self.tokens.ui.error,
-            },
-            ActiveSessionStatus::Idle => SessionStatusStyle {
-                icon: LucideIcon::Server,
-                dot_color: self.tokens.ui.text_muted,
-            },
+            Lifecycle(id, SessionNodeRowAction::Remove) => {
+                self.remove_inactive_session_tree_node(&id, window, cx)
+            }
+            Lifecycle(id, SessionNodeRowAction::CancelReconnect) => {
+                self.cancel_reconnect_for_node(&id, cx)
+            }
+            Lifecycle(id, SessionNodeRowAction::Disconnect) => {
+                self.request_disconnect_ssh_node(&id, window, cx)
+            }
+            Lifecycle(id, SessionNodeRowAction::Connect | SessionNodeRowAction::Reconnect)
+            | Terminal(id) => {
+                let _ = self.queue_ssh_terminal_tab_for_sidebar_node(id, window, cx);
+            }
+            Sftp(id) => {
+                self.open_sftp_tab(id, window, cx);
+            }
+            Console(id) => {
+                self.open_sftp_console_for_node(id, None, window, cx);
+            }
+            Ide(id) => {
+                self.open_ide_folder_picker_tab(id, window, cx);
+            }
+            Forwards(id) => {
+                self.open_forwards_tab(id, window, cx);
+            }
+            Save(id) => {
+                self.open_save_runtime_node_form(id, window, cx);
+            }
+            DrillDown(id) => {
+                self.open_drill_down_form(id, window, cx);
+            }
+            Edit(id, saved) => {
+                if let Some(saved) = saved {
+                    self.open_saved_connection_reconnect_editor(id, &saved, window, cx);
+                } else {
+                    self.open_runtime_node_reconnect_editor(id, window, cx);
+                }
+            }
         }
     }
 }
-
 #[cfg(test)]
 mod terminal_open_tests {
     use super::*;
-
-    #[test]
-    fn node_row_actions_keep_disconnect_and_removal_separate() {
-        use SessionNodeRowAction::*;
-        for (status, expected) in [
-            (ActiveSessionStatus::Active, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Connected, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Connecting, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Error, [Some(Reconnect), Some(Remove)]),
-            (ActiveSessionStatus::Idle, [Some(Connect), Some(Remove)]),
-        ] {
-            assert_eq!(session_node_row_actions(status, false), expected);
-            assert_eq!(
-                session_node_row_actions(status, true),
-                [Some(CancelReconnect), None]
-            );
-        }
-    }
-
-    #[test]
-    fn standalone_lifecycle_actions_do_not_remove_live_or_connecting_sessions() {
-        use SessionNodeRowAction::*;
-        for (status, expected) in [
-            (ActiveSessionStatus::Active, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Connected, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Connecting, [Some(Disconnect), None]),
-            (ActiveSessionStatus::Error, [Some(Reconnect), Some(Remove)]),
-            (ActiveSessionStatus::Idle, [Some(Reconnect), Some(Remove)]),
-        ] {
-            assert_eq!(standalone_session_actions(status), expected);
-        }
-    }
 
     #[test]
     fn sidebar_terminal_uses_current_saved_command_or_temporary_node_command() {
@@ -3411,848 +992,6 @@ mod terminal_open_tests {
 }
 
 #[cfg(test)]
-mod sorting_tests {
-    use super::*;
-
-    fn row(id: &str, title: &str, parent: Option<&str>, ready: bool) -> ActiveSessionSidebarRow {
-        ActiveSessionSidebarRow {
-            node_id: NodeId::new(id),
-            parent_id: parent.map(NodeId::new),
-            saved_connection_id: None,
-            title: title.into(),
-            host: String::new(),
-            username: String::new(),
-            port: 22,
-            node_view: ActiveSessionNode {
-                id: id.into(),
-                title: title.into(),
-                port: 22,
-                terminal_ids: Vec::new(),
-                readiness: if ready {
-                    ActiveSessionReadiness::Ready
-                } else {
-                    ActiveSessionReadiness::Disconnected
-                },
-            },
-            depth: usize::from(parent.is_some()),
-            is_last: false,
-            has_children: false,
-            terminal_group: None,
-            active_local_session_count: 0,
-            standalone_session: None,
-            group: None,
-        }
-    }
-
-    #[test]
-    fn manual_reorder_moves_siblings_with_their_subtrees() {
-        let ids = |rows: &[ActiveSessionSidebarRow]| {
-            rows.iter()
-                .map(|row| row.node_id.0.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        let rows = vec![
-            row("ssh", "SSH", None, true),
-            row("child", "Child", Some("ssh"), true),
-            row("mosh", "Mosh", None, true),
-            row("last", "Last", None, false),
-        ];
-        let order =
-            reordered_session_ids(&rows, &NodeId::new("ssh"), &NodeId::new("last")).unwrap();
-        let sorted = sort_active_session_rows(rows.clone(), SessionSortOrder::Default, &order);
-        assert_eq!(ids(&sorted), "mosh,last,ssh,child");
-        assert_eq!(sorted[3].parent_id, Some(NodeId::new("ssh")));
-        let order =
-            reordered_session_ids(&sorted, &NodeId::new("ssh"), &NodeId::new("mosh")).unwrap();
-        assert_eq!(
-            ids(&sort_active_session_rows(
-                sorted,
-                SessionSortOrder::Default,
-                &order
-            )),
-            "ssh,child,mosh,last"
-        );
-        assert_eq!(
-            reordered_session_ids(&rows, &NodeId::new("child"), &NodeId::new("mosh")),
-            None
-        );
-        assert_eq!(
-            reordered_session_ids(&rows, &NodeId::new("missing"), &NodeId::new("mosh")),
-            None
-        );
-        let order = vec!["mosh".to_string(), "ssh".to_string()];
-        assert_eq!(
-            ids(&sort_active_session_rows(
-                rows,
-                SessionSortOrder::Default,
-                &order
-            )),
-            "mosh,ssh,child,last"
-        );
-    }
-
-    #[test]
-    fn batch_delete_targets_only_cover_rows_with_a_remove_action() {
-        let idle = row("idle", "Idle", None, false);
-        assert_eq!(
-            active_session_row_removal_target(&idle),
-            Some(ActiveSessionSelectionTarget::Node(NodeId::new("idle")))
-        );
-        let mut errored = row("errored", "Errored", None, false);
-        errored.node_view.readiness = ActiveSessionReadiness::Error;
-        assert_eq!(
-            active_session_row_removal_target(&errored),
-            Some(ActiveSessionSelectionTarget::Node(NodeId::new("errored")))
-        );
-        // Jump children are their own records, so they stay selectable.
-        let child = row("child", "Child", Some("parent"), false);
-        assert_eq!(
-            active_session_row_removal_target(&child),
-            Some(ActiveSessionSelectionTarget::Node(NodeId::new("child")))
-        );
-        let mut active = row("active", "Active", None, true);
-        active.node_view.terminal_ids = vec![TerminalSessionId(1)];
-        assert_eq!(active_session_row_removal_target(&active), None);
-        let mut connecting = row("connecting", "Connecting", None, false);
-        connecting.node_view.readiness = ActiveSessionReadiness::Connecting;
-        assert_eq!(active_session_row_removal_target(&connecting), None);
-        let mut standalone_idle = row("mosh", "Mosh", None, false);
-        standalone_idle.standalone_session = Some(StandaloneActiveSession {
-            connection_id: "mosh".into(),
-            kind: standalone_connections::StandaloneConnectionKind::Mosh,
-            target: None,
-        });
-        assert_eq!(
-            active_session_row_removal_target(&standalone_idle),
-            Some(ActiveSessionSelectionTarget::Standalone("mosh".into()))
-        );
-        let mut standalone_connected = row("rdp", "Rdp", None, true);
-        standalone_connected.standalone_session = Some(StandaloneActiveSession {
-            connection_id: "rdp".into(),
-            kind: standalone_connections::StandaloneConnectionKind::Rdp,
-            target: None,
-        });
-        assert_eq!(
-            active_session_row_removal_target(&standalone_connected),
-            None
-        );
-        let mut group = row("host-group", "Host", None, false);
-        group.group = Some(SessionGroupRow {
-            user_level: false,
-            label: "Host".into(),
-            connection_name: None,
-            members: Vec::new(),
-        });
-        assert_eq!(active_session_row_removal_target(&group), None);
-        let mut local = row("local", "Local", None, false);
-        local.terminal_group = Some(TerminalGroup::Local);
-        assert_eq!(active_session_row_removal_target(&local), None);
-    }
-
-    #[test]
-    fn shift_range_covers_the_contiguous_removable_span() {
-        let target = |id: &str| ActiveSessionSelectionTarget::Node(NodeId::new(id));
-        let visible = vec![target("a"), target("b"), target("c"), target("d")];
-        assert_eq!(
-            active_session_selection_range(&visible, &target("b"), &target("d")),
-            Some(vec![target("b"), target("c"), target("d")])
-        );
-        assert_eq!(
-            active_session_selection_range(&visible, &target("d"), &target("b")),
-            Some(vec![target("b"), target("c"), target("d")])
-        );
-        assert_eq!(
-            active_session_selection_range(&visible, &target("b"), &target("b")),
-            Some(vec![target("b")])
-        );
-        assert_eq!(
-            active_session_selection_range(&visible, &target("gone"), &target("b")),
-            None
-        );
-        assert_eq!(
-            active_session_selection_range(&visible, &target("b"), &target("gone")),
-            None
-        );
-    }
-
-    #[test]
-    fn planned_batch_removals_follow_row_order_and_skip_stale_targets() {
-        let idle = row("idle", "Idle", None, false);
-        let mut live = row("live", "Live", None, true);
-        live.node_view.terminal_ids = vec![TerminalSessionId(1)];
-        let mut standalone_idle = row("mosh", "Mosh", None, false);
-        standalone_idle.standalone_session = Some(StandaloneActiveSession {
-            connection_id: "mosh".into(),
-            kind: standalone_connections::StandaloneConnectionKind::Mosh,
-            target: None,
-        });
-        let mut standalone_connected = row("rdp", "Rdp", None, true);
-        standalone_connected.standalone_session = Some(StandaloneActiveSession {
-            connection_id: "rdp".into(),
-            kind: standalone_connections::StandaloneConnectionKind::Rdp,
-            target: None,
-        });
-        let selection: HashSet<ActiveSessionSelectionTarget> = [
-            ActiveSessionSelectionTarget::Node(NodeId::new("idle")),
-            ActiveSessionSelectionTarget::Node(NodeId::new("live")),
-            ActiveSessionSelectionTarget::Node(NodeId::new("ghost")),
-            ActiveSessionSelectionTarget::Standalone("mosh".into()),
-            ActiveSessionSelectionTarget::Standalone("rdp".into()),
-        ]
-        .into_iter()
-        .collect();
-        // Active sessions, a connected standalone record, and a target whose
-        // row no longer exists must not reach the delete loop; the remaining
-        // targets execute in render order.
-        assert_eq!(
-            planned_active_session_removals(
-                &[live, idle, standalone_connected, standalone_idle],
-                &selection,
-            ),
-            vec![
-                ActiveSessionSelectionTarget::Node(NodeId::new("idle")),
-                ActiveSessionSelectionTarget::Standalone("mosh".into()),
-            ]
-        );
-        assert!(
-            planned_active_session_removals(&[row("idle2", "Idle", None, false)], &HashSet::new(),)
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn local_session_search_keeps_the_group_and_its_terminal_instances() {
-        let mut local = row("local-terminal-group", "Local Terminal", None, true);
-        local.terminal_group = Some(TerminalGroup::Local);
-        local.host = "Zsh /projects Bash /tmp".into();
-        local.node_view.terminal_ids = vec![TerminalSessionId(7), TerminalSessionId(8)];
-        let remote = row("ssh", "Zsh server", None, true);
-
-        let filtered = filter_active_session_rows(vec![remote, local], "local zsh");
-        assert_eq!(
-            filtered
-                .iter()
-                .map(|row| row.node_id.0.as_str())
-                .collect::<Vec<_>>(),
-            vec!["local-terminal-group"],
-        );
-        assert_eq!(
-            filtered[0].node_view.terminal_ids,
-            vec![TerminalSessionId(7), TerminalSessionId(8)],
-        );
-    }
-
-    #[test]
-    fn session_search_retains_ancestors_and_respects_sort_order() {
-        let mut a = row("a", "Alpha", Some("parent"), true);
-        a.host = "prod.example".into();
-        a.username = "ops".into();
-        let mut z = row("z", "Zulu", Some("parent"), false);
-        z.host = "prod.example".into();
-        z.username = "ops".into();
-        let rows = vec![
-            row("parent", "Gateway", None, true),
-            z,
-            a,
-            row("other", "Unrelated", None, true),
-        ];
-        for (order, expected) in [
-            (SessionSortOrder::NameAscending, vec!["parent", "a", "z"]),
-            (SessionSortOrder::NameDescending, vec!["parent", "z", "a"]),
-        ] {
-            let sorted = sort_active_session_rows(rows.clone(), order, &[]);
-            let filtered = filter_active_session_rows(sorted, " PROD ops ");
-            assert_eq!(
-                filtered
-                    .iter()
-                    .map(|row| row.node_id.0.as_str())
-                    .collect::<Vec<_>>(),
-                expected
-            );
-            assert!(filtered[0].has_children);
-            assert!(!filtered[1].is_last);
-            assert!(filtered[2].is_last);
-        }
-        assert_eq!(
-            filter_active_session_rows(rows.clone(), " ")
-                .iter()
-                .map(|row| row.node_id.0.as_str())
-                .collect::<Vec<_>>(),
-            vec!["parent", "z", "a", "other"]
-        );
-        assert!(filter_active_session_rows(rows, "missing").is_empty());
-    }
-
-    #[test]
-    fn session_sort_preserves_subtrees_and_updates_branch_ends() {
-        let rows = vec![
-            row("parent", "Zulu", None, true),
-            row("z", "zeta", Some("parent"), false),
-            row("a", "Alpha", Some("parent"), true),
-            row("other", "Beta", None, false),
-        ];
-        let ids = |rows: &[ActiveSessionSidebarRow]| {
-            rows.iter()
-                .map(|row| row.node_id.0.as_str())
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        assert_eq!(
-            ids(&sort_active_session_rows(
-                rows.clone(),
-                SessionSortOrder::Default,
-                &[]
-            )),
-            "parent,z,a,other"
-        );
-        let sorted = sort_active_session_rows(rows.clone(), SessionSortOrder::NameAscending, &[]);
-        assert_eq!(ids(&sorted), "other,parent,a,z");
-        assert_eq!(
-            sorted
-                .iter()
-                .map(|row| (row.depth, row.is_last))
-                .collect::<Vec<_>>(),
-            [(0, false), (0, true), (1, false), (1, true)]
-        );
-        assert_eq!(
-            ids(&sort_active_session_rows(
-                rows.clone(),
-                SessionSortOrder::NameDescending,
-                &[]
-            )),
-            "parent,z,a,other"
-        );
-        assert_eq!(
-            ids(&sort_active_session_rows(
-                rows,
-                SessionSortOrder::ConnectedFirst,
-                &[]
-            )),
-            "parent,a,z,other"
-        );
-    }
-}
-
-#[derive(Clone)]
-struct ActiveSessionDrag {
-    id: NodeId,
-    parent: Option<NodeId>,
-    title: String,
-    tokens: ThemeTokens,
-}
-
-impl Render for ActiveSessionDrag {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_3()
-            .py_2()
-            .rounded(px(self.tokens.radii.sm))
-            .bg(rgb(self.tokens.ui.bg_elevated))
-            .text_color(rgb(self.tokens.ui.text))
-            .text_size(px(self.tokens.metrics.ui_text_xs))
-            .child(self.title.clone())
-    }
-}
-
-fn reordered_session_ids(
-    rows: &[ActiveSessionSidebarRow],
-    source: &NodeId,
-    target: &NodeId,
-) -> Option<Vec<String>> {
-    if source == target {
-        return None;
-    }
-    let source_row = rows.iter().find(|row| &row.node_id == source)?;
-    let target_row = rows.iter().find(|row| &row.node_id == target)?;
-    if source_row.parent_id != target_row.parent_id {
-        return None;
-    }
-    let mut siblings: Vec<_> = rows
-        .iter()
-        .filter(|row| row.parent_id == source_row.parent_id)
-        .map(|row| row.node_id.0.clone())
-        .collect();
-    let from = siblings.iter().position(|id| id == &source.0)?;
-    let to = siblings.iter().position(|id| id == &target.0)?;
-    let moved = siblings.remove(from);
-    siblings.insert(to, moved);
-    let mut reordered = siblings.into_iter();
-    Some(
-        rows.iter()
-            .map(|row| {
-                if row.parent_id == source_row.parent_id {
-                    reordered.next().unwrap()
-                } else {
-                    row.node_id.0.clone()
-                }
-            })
-            .collect(),
-    )
-}
-
-impl WorkspaceApp {
-    fn reorderable_session_row(
-        &self,
-        row: Div,
-        id: NodeId,
-        parent: Option<NodeId>,
-        title: String,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        let drag = ActiveSessionDrag {
-            id: id.clone(),
-            parent: parent.clone(),
-            title,
-            tokens: self.tokens,
-        };
-        let drop_id = id.clone();
-        let accent = self.tokens.ui.accent;
-        let base = row.id(SharedString::from(format!("session-reorder-{}", id.0)));
-        if self.active_session_sidebar_view_mode == ActiveSessionSidebarViewMode::Host {
-            // Host groups are derived ordering; dragging here would persist
-            // synthetic group parents into session_manual_order.
-            return base;
-        }
-        base.on_drag(drag, |drag, _, _, cx| cx.new(|_| drag.clone()))
-            .can_drop(move |value, _, _| {
-                value
-                    .downcast_ref::<ActiveSessionDrag>()
-                    .is_some_and(|drag| drag.parent == parent && drag.id != id)
-            })
-            .drag_over::<ActiveSessionDrag>(move |style, _, _, _| {
-                style.bg(rgba((accent << 8) | 0x26))
-            })
-            .on_drop(cx.listener(move |this, drag: &ActiveSessionDrag, _, cx| {
-                let rows = sort_active_session_rows(
-                    this.unfiltered_active_session_sidebar_rows(cx),
-                    this.settings_store.settings().sidebar_ui.session_sort_order,
-                    &this
-                        .settings_store
-                        .settings()
-                        .sidebar_ui
-                        .session_manual_order,
-                );
-                if let Some(order) = reordered_session_ids(&rows, &drag.id, &drop_id) {
-                    let sidebar = &mut this.settings_store.settings_mut().sidebar_ui;
-                    sidebar.session_manual_order = order;
-                    sidebar.session_sort_order = SessionSortOrder::Default;
-                    this.persist_sidebar_settings(cx);
-                    cx.notify();
-                }
-                cx.stop_propagation();
-            }))
-    }
-}
-
-#[cfg(test)]
-mod host_view_tests {
-    use super::*;
-
-    fn session_row(
-        id: &str,
-        title: &str,
-        host: &str,
-        username: &str,
-        readiness: ActiveSessionReadiness,
-    ) -> ActiveSessionSidebarRow {
-        ActiveSessionSidebarRow {
-            node_id: NodeId::new(id),
-            parent_id: None,
-            saved_connection_id: None,
-            title: title.into(),
-            host: host.into(),
-            username: username.into(),
-            port: 22,
-            node_view: ActiveSessionNode {
-                id: id.into(),
-                title: title.into(),
-                port: 22,
-                terminal_ids: Vec::new(),
-                readiness,
-            },
-            depth: 0,
-            is_last: false,
-            has_children: false,
-            terminal_group: None,
-            active_local_session_count: 0,
-            standalone_session: None,
-            group: None,
-        }
-    }
-
-    fn ids(rows: &[ActiveSessionSidebarRow]) -> Vec<String> {
-        rows.iter().map(|row| row.node_id.0.clone()).collect()
-    }
-
-    #[test]
-    fn host_view_groups_by_host_then_user() {
-        let mut standalone = session_row(
-            "standalone-connection-1",
-            "Serial",
-            "",
-            "",
-            ActiveSessionReadiness::Ready,
-        );
-        standalone.standalone_session = Some(StandaloneActiveSession {
-            connection_id: "1".into(),
-            kind: standalone_connections::StandaloneConnectionKind::Serial,
-            target: None,
-        });
-        let mut local = session_row(
-            "local-terminal-group",
-            "Local",
-            "",
-            "",
-            ActiveSessionReadiness::Ready,
-        );
-        local.terminal_group = Some(TerminalGroup::Local);
-
-        let grouped = group_active_session_rows_by_host_user(vec![
-            session_row(
-                "node-a",
-                "root@HKTkosl1102",
-                "HKTkosl1102",
-                "root",
-                ActiveSessionReadiness::Ready,
-            ),
-            session_row(
-                "node-b",
-                "root@hktkosl1102",
-                "hktkosl1102",
-                "root",
-                ActiveSessionReadiness::Ready,
-            ),
-            session_row(
-                "node-c",
-                "admin@hktkosl1102",
-                "hktkosl1102",
-                "admin",
-                ActiveSessionReadiness::Disconnected,
-            ),
-            // Unix usernames are case-sensitive: `Root` is a different account
-            // than `root` and must not be folded into the same user row.
-            session_row(
-                "node-d",
-                "Root@hktkosl1102",
-                "hktkosl1102",
-                "Root",
-                ActiveSessionReadiness::Disconnected,
-            ),
-            session_row(
-                "node-empty-host",
-                "orphan",
-                "",
-                "root",
-                ActiveSessionReadiness::Disconnected,
-            ),
-            session_row(
-                "node-anon",
-                "anon",
-                "other-host",
-                "",
-                ActiveSessionReadiness::Disconnected,
-            ),
-            standalone,
-            local,
-        ]);
-
-        assert_eq!(
-            ids(&grouped),
-            vec![
-                "session-host-group:hktkosl1102",
-                "session-host-group:hktkosl1102\u{1}root",
-                "session-host-group:hktkosl1102\u{1}admin",
-                "session-host-group:hktkosl1102\u{1}Root",
-                "session-host-group:other-host",
-                "session-host-group:other-host\u{1}",
-                "node-empty-host",
-                "standalone-connection-1",
-                "local-terminal-group",
-            ]
-        );
-
-        let host = &grouped[0];
-        let host_group = host.group.as_ref().unwrap();
-        assert!(!host_group.user_level);
-        assert_eq!(host_group.label, "HKTkosl1102");
-        assert_eq!(
-            host_group.connection_name, None,
-            "host rows span connections and never name one"
-        );
-        assert_eq!(host.depth, 0);
-        assert!(host.has_children);
-        assert!(!host.is_last);
-
-        let root = &grouped[1];
-        assert_eq!(root.parent_id, Some(host.node_id.clone()));
-        assert_eq!(root.depth, 1);
-        assert!(!root.is_last);
-        let root_group = root.group.as_ref().unwrap();
-        assert!(root_group.user_level);
-        assert_eq!(root_group.label, "root");
-        assert_eq!(
-            root_group
-                .members
-                .iter()
-                .map(|member| (member.node_id.0.as_str(), member.host.as_str()))
-                .collect::<Vec<_>>(),
-            vec![("node-a", "HKTkosl1102"), ("node-b", "hktkosl1102")]
-        );
-        assert_eq!(root_group.members[1].title, "root@hktkosl1102");
-        assert_eq!(
-            root_group.connection_name, None,
-            "nodes created without a saved connection have no name to show"
-        );
-
-        let admin = &grouped[2];
-        assert_eq!(admin.parent_id, Some(host.node_id.clone()));
-        assert!(!admin.is_last);
-        assert_eq!(
-            ids(&admin.group.as_ref().unwrap().members),
-            vec!["node-c".to_string()]
-        );
-        let case_sensitive = &grouped[3];
-        assert_eq!(case_sensitive.group.as_ref().unwrap().label, "Root");
-        assert!(case_sensitive.is_last);
-
-        let anon = &grouped[5];
-        assert_eq!(anon.group.as_ref().unwrap().label, "—");
-        assert_eq!(anon.username, "");
-
-        assert_eq!(
-            ids(&grouped[6..]),
-            vec![
-                "node-empty-host",
-                "standalone-connection-1",
-                "local-terminal-group"
-            ]
-        );
-        for row in &grouped[6..8] {
-            assert!(row.group.is_none());
-            assert!(row.parent_id.is_none());
-            assert_eq!(row.depth, 0);
-            assert!(!row.is_last);
-        }
-        assert!(grouped[8].group.is_none());
-        assert!(grouped[8].is_last);
-    }
-
-    #[test]
-    fn host_view_user_row_names_its_saved_connections() {
-        let saved = |id: &str, title: &str, connection: &str| {
-            let mut row = session_row(
-                id,
-                title,
-                "prod.example",
-                "root",
-                ActiveSessionReadiness::Ready,
-            );
-            row.saved_connection_id = Some(connection.into());
-            row
-        };
-        // The same saved connection opened twice must not repeat its name, and a
-        // second connection on the same host and user must still be reported.
-        let grouped = group_active_session_rows_by_host_user(vec![
-            saved("node-web", "prod-web", "conn-web"),
-            saved("node-db", "prod-db", "conn-db"),
-            saved("node-web-again", "prod-web", "conn-web"),
-            session_row(
-                "node-manual",
-                "root@prod.example",
-                "prod.example",
-                "root",
-                ActiveSessionReadiness::Disconnected,
-            ),
-        ]);
-
-        assert_eq!(
-            ids(&grouped),
-            vec![
-                "session-host-group:prod.example",
-                "session-host-group:prod.example\u{1}root",
-            ]
-        );
-        assert_eq!(
-            grouped[1]
-                .group
-                .as_ref()
-                .unwrap()
-                .connection_name
-                .as_deref(),
-            Some("prod-web · prod-db")
-        );
-    }
-
-    #[test]
-    fn host_view_group_ids_stay_disjoint_from_real_node_ids() {
-        // Restored snapshots are unvalidated strings, so a real node can already
-        // own the id a host group would generate.
-        let colliding = session_row(
-            "session-host-group:prod",
-            "real node",
-            "elsewhere.test",
-            "root",
-            ActiveSessionReadiness::Ready,
-        );
-        let grouped = group_active_session_rows_by_host_user(vec![
-            colliding,
-            session_row(
-                "node-prod",
-                "root@prod",
-                "prod",
-                "root",
-                ActiveSessionReadiness::Ready,
-            ),
-        ]);
-        assert_eq!(
-            ids(&grouped),
-            vec![
-                "session-host-group:elsewhere.test",
-                "session-host-group:elsewhere.test\u{1}root",
-                "session-host-group:prod#2",
-                "session-host-group:prod\u{1}root",
-            ]
-        );
-        // The real node keeps its own id; the synthetic host for `prod` had to
-        // pick a different one.
-        assert_eq!(
-            grouped[1].group.as_ref().unwrap().members[0].node_id.0,
-            "session-host-group:prod"
-        );
-        assert_ne!(grouped[2].node_id.0, "session-host-group:prod");
-    }
-
-    #[test]
-    fn host_view_sort_orders_preserve_groups_and_readiness() {
-        // Default ordering keeps pass-through rows after host groups even when
-        // manual order ranks a dragged local row first.
-        let mut local = session_row(
-            "local-terminal-group",
-            "Local",
-            "",
-            "",
-            ActiveSessionReadiness::Ready,
-        );
-        local.terminal_group = Some(TerminalGroup::Local);
-        let default_ordered = arrange_active_session_group_rows(
-            vec![
-                local,
-                session_row(
-                    "node-a",
-                    "root@z-host",
-                    "z-host",
-                    "root",
-                    ActiveSessionReadiness::Ready,
-                ),
-            ],
-            SessionSortOrder::Default,
-            &["local-terminal-group".to_string()],
-        );
-        assert_eq!(
-            ids(&default_ordered),
-            vec![
-                "session-host-group:z-host",
-                "session-host-group:z-host\u{1}root",
-                "local-terminal-group",
-            ]
-        );
-        assert_eq!(default_ordered[1].depth, 1);
-        assert_eq!(default_ordered[2].depth, 0);
-        assert!(default_ordered[2].is_last);
-
-        // NameAscending orders hosts and nested user groups alphabetically.
-        let name_sorted = sort_active_session_rows(
-            group_active_session_rows_by_host_user(vec![
-                session_row(
-                    "b-node",
-                    "b",
-                    "b-host",
-                    "root",
-                    ActiveSessionReadiness::Disconnected,
-                ),
-                session_row(
-                    "a-zed",
-                    "z",
-                    "a-host",
-                    "zed",
-                    ActiveSessionReadiness::Disconnected,
-                ),
-                session_row(
-                    "a-bob",
-                    "b",
-                    "a-host",
-                    "bob",
-                    ActiveSessionReadiness::Disconnected,
-                ),
-            ]),
-            SessionSortOrder::NameAscending,
-            &[],
-        );
-        assert_eq!(
-            ids(&name_sorted),
-            vec![
-                "session-host-group:a-host",
-                "session-host-group:a-host\u{1}bob",
-                "session-host-group:a-host\u{1}zed",
-                "session-host-group:b-host",
-                "session-host-group:b-host\u{1}root",
-            ]
-        );
-        assert_eq!(name_sorted[1].depth, 1);
-        assert_eq!(name_sorted[2].depth, 1);
-        assert!(name_sorted[4].is_last);
-
-        // ConnectedFirst uses aggregate readiness across all members (healthy
-        // member sits between two disconnected ones).
-        let connected_sorted = sort_active_session_rows(
-            group_active_session_rows_by_host_user(vec![
-                session_row(
-                    "down-node",
-                    "down",
-                    "down-host",
-                    "root",
-                    ActiveSessionReadiness::Disconnected,
-                ),
-                session_row(
-                    "up-idle",
-                    "up",
-                    "up-host",
-                    "root",
-                    ActiveSessionReadiness::Disconnected,
-                ),
-                session_row(
-                    "up-ready",
-                    "up",
-                    "up-host",
-                    "root",
-                    ActiveSessionReadiness::Ready,
-                ),
-                session_row(
-                    "up-admin",
-                    "up",
-                    "up-host",
-                    "admin",
-                    ActiveSessionReadiness::Disconnected,
-                ),
-            ]),
-            SessionSortOrder::ConnectedFirst,
-            &[],
-        );
-        assert_eq!(
-            ids(&connected_sorted),
-            vec![
-                "session-host-group:up-host",
-                "session-host-group:up-host\u{1}root",
-                "session-host-group:up-host\u{1}admin",
-                "session-host-group:down-host",
-                "session-host-group:down-host\u{1}root",
-            ]
-        );
-    }
-}
-
-#[cfg(test)]
 mod selection_prune_tests {
     use super::*;
     use crate::workspace::session_manager::tests::isolated_workspace_fixture;
@@ -4288,19 +1027,27 @@ mod selection_prune_tests {
             let beta =
                 ws.materialize_ssh_root_node(ssh_config("beta.invalid"), "Beta".into(), None);
             let target = |id: &NodeId| ActiveSessionSelectionTarget::Node(id.clone());
-            ws.active_session_selection = HashSet::from([target(&alpha), target(&beta)]);
-            ws.active_session_selection_anchor = Some(target(&alpha));
+            ws.active_sessions.selection.selected = HashSet::from([target(&alpha), target(&beta)]);
+            ws.active_sessions.selection.anchor = Some(target(&alpha));
             // The query hides the Alpha row; pruning must still treat it as
             // live because the unfiltered row list is the ownership source.
             ws.session_search_query = "beta".into();
             ws.prune_active_session_selection(cx);
             assert!(
-                ws.active_session_selection.contains(&target(&alpha)),
+                ws.active_sessions
+                    .selection
+                    .selected
+                    .contains(&target(&alpha)),
                 "search must not deselect a hidden row"
             );
-            assert!(ws.active_session_selection.contains(&target(&beta)));
+            assert!(
+                ws.active_sessions
+                    .selection
+                    .selected
+                    .contains(&target(&beta))
+            );
             assert_eq!(
-                ws.active_session_selection_anchor.as_ref(),
+                ws.active_sessions.selection.anchor.as_ref(),
                 Some(&target(&alpha))
             );
         });
@@ -4405,8 +1152,10 @@ mod host_view_render_tests {
                     ActiveSessionSidebarViewMode::Host,
                     ActiveSessionSidebarViewMode::Tree,
                 ] {
-                    ws.active_session_sidebar_view_mode = view;
-                    let rows = ws.active_session_sidebar_display_rows(cx);
+                    ws.active_sessions.mode = view;
+                    let rows = ws.active_session_sidebar_display_rows(
+                        ws.unfiltered_active_session_sidebar_rows(cx),
+                    );
                     let row = |group: TerminalGroup| {
                         rows.iter()
                             .find(|r| r.terminal_group.as_ref() == Some(&group))
