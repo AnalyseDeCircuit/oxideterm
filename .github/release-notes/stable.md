@@ -28,7 +28,7 @@ If SmartScreen warns, click **More info** -> **Run anyway**.
 chmod +x OxideTerm_*_linux_*.AppImage && ./OxideTerm_*_linux_*.AppImage
 
 # Debian/Ubuntu
-sudo dpkg -i OxideTerm_*_linux_*.deb && sudo apt-get install -f
+sudo apt install ./OxideTerm_*_linux_*.deb
 
 # Fedora/RHEL-compatible systems
 sudo dnf install ./OxideTerm_*_linux_*.rpm

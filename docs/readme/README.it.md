@@ -361,7 +361,7 @@ Se avvii manualmente il programma di installazione `.exe` e SmartScreen mostra u
 chmod +x OxideTerm_*_linux_*.AppImage && ./OxideTerm_*_linux_*.AppImage
 
 # Debian / Ubuntu
-sudo dpkg -i OxideTerm_*_linux_*.deb && sudo apt-get install -f
+sudo apt install ./OxideTerm_*_linux_*.deb
 
 # Fedora / RHEL-compatible
 sudo dnf install ./OxideTerm_*_linux_*.rpm
