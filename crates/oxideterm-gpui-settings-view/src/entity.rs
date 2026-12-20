@@ -83,7 +83,8 @@ pub fn settings_store_modified_time(path: &std::path::Path) -> Option<std::time:
         .ok()
 }
 
-const EXTERNAL_STORE_WATCH_INTERVAL: Duration = Duration::from_millis(530);
+// Only used if the native watch cannot be installed (e.g. missing parent).
+const EXTERNAL_STORE_RETRY_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Tracks persisted settings stores without retaining their contents.
 struct ExternalStoreWatch {
@@ -94,6 +95,49 @@ struct ExternalStoreWatch {
 }
 
 impl ExternalStoreWatch {
+    fn subscribe(
+        &self,
+    ) -> notify::Result<(notify::RecommendedWatcher, tokio::sync::mpsc::Receiver<()>)> {
+        use notify::{RecursiveMode, Watcher};
+        let paths = [&self.settings_path, &self.connections_path];
+        let names = paths.map(|path| path.file_name().map(|name| name.to_owned()));
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let mut sender = Some(tx);
+        let mut watcher =
+            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                let Ok(event) = event else {
+                    sender.take();
+                    return;
+                };
+                if event.need_rescan()
+                    || matches!(
+                        event.kind,
+                        notify::EventKind::Remove(notify::event::RemoveKind::Folder)
+                    )
+                {
+                    // The parent may have been replaced. Re-register before resampling.
+                    sender.take();
+                } else if let Some(tx) = &sender
+                    && !matches!(event.kind, notify::EventKind::Access(_))
+                    && event
+                        .paths
+                        .iter()
+                        .any(|path| names.iter().any(|name| name.as_deref() == path.file_name()))
+                {
+                    let _ = tx.try_send(());
+                }
+            })?;
+        // Watch directories, not inodes: both stores save by atomic replacement.
+        let mut parents = HashSet::new();
+        for path in paths {
+            let parent = path.parent().ok_or_else(notify::Error::path_not_found)?;
+            if parents.insert(parent) {
+                watcher.watch(parent, RecursiveMode::NonRecursive)?;
+            }
+        }
+        Ok((watcher, rx))
+    }
+
     fn new(settings_path: PathBuf, connections_path: PathBuf) -> Self {
         let settings_modified = settings_store_modified_time(&settings_path);
         let connections_modified = settings_store_modified_time(&connections_path);
@@ -1201,28 +1245,45 @@ impl SettingsWorkspaceEntity {
         cx: &mut Context<Self>,
     ) {
         self.external_store_watch = Some(ExternalStoreWatch::new(settings_path, connections_path));
-        // Retaining the task makes Entity release the only cancellation boundary.
         self.external_store_watch_task = Some(cx.spawn(async move |settings, cx| {
             loop {
-                cx.background_executor()
-                    .timer(EXTERNAL_STORE_WATCH_INTERVAL)
-                    .await;
-                let should_continue = settings
-                    .update(cx, |settings, cx| {
-                        let Some(watch) = settings.external_store_watch.as_mut() else {
-                            return false;
-                        };
-                        if let Some(change) = watch.take_external_change() {
-                            cx.emit(SettingsWorkspaceEvent::ExternalStoresChanged(change));
-                        }
-                        true
-                    })
-                    .unwrap_or(false);
-                if !should_continue {
-                    break;
+                let Ok(subscription) = settings.update(cx, |settings, cx| {
+                    let watch = settings.external_store_watch.as_ref()?.subscribe().ok();
+                    settings.check_external_stores(cx);
+                    watch
+                }) else {
+                    return;
+                };
+                let Some((_watcher, mut changes)) = subscription else {
+                    cx.background_executor()
+                        .timer(EXTERNAL_STORE_RETRY_INTERVAL)
+                        .await;
+                    continue;
+                };
+                while changes.recv().await.is_some() {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(80))
+                        .await;
+                    let _ = changes.try_recv();
+                    if settings
+                        .update(cx, |settings, cx| settings.check_external_stores(cx))
+                        .is_err()
+                    {
+                        return;
+                    }
                 }
             }
         }));
+    }
+
+    pub fn check_external_stores(&mut self, cx: &mut Context<Self>) {
+        if let Some(change) = self
+            .external_store_watch
+            .as_mut()
+            .and_then(ExternalStoreWatch::take_external_change)
+        {
+            cx.emit(SettingsWorkspaceEvent::ExternalStoresChanged(change));
+        }
     }
 
     pub fn acknowledge_external_store_state(&mut self) {
@@ -2928,6 +2989,34 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn external_store_watch_survives_atomic_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("settings.json");
+        std::fs::write(&target, b"{}").unwrap();
+        let mut watch =
+            ExternalStoreWatch::new(target.clone(), dir.path().join("connections.json"));
+        let (_watcher, mut changes) = watch.subscribe().unwrap();
+        for seconds in [100, 200] {
+            let replacement = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+            replacement.as_file().set_modified(modified).unwrap();
+            replacement.persist(&target).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), changes.recv())
+                .await
+                .expect("missing native change notification")
+                .expect("native watcher closed");
+            assert_eq!(
+                watch.take_external_change(),
+                Some(ExternalStoreChange {
+                    settings: true,
+                    connections: false
+                })
+            );
+            assert_eq!(watch.settings_modified, Some(modified));
+        }
+    }
+
     #[gpui::test]
     fn hidden_settings_page_keeps_single_flight_worker_completion_exact_once(
         cx: &mut TestAppContext,
@@ -3011,8 +3100,8 @@ mod tests {
             entity.start_external_store_watch(PathBuf::new(), PathBuf::new(), cx);
             entity.set_active_tab(SettingsTab::Help, cx);
         });
-        // A retained long-running watch parks between ticks instead of ending
-        // when no Settings page is currently mounted.
+        // Empty paths exercise the retry path without a native watcher thread
+        // entering GPUI's deterministic test executor.
         cx.executor().allow_parking();
         cx.run_until_parked();
 
@@ -3024,7 +3113,7 @@ mod tests {
                 .settings_modified = Some(SystemTime::UNIX_EPOCH);
         });
         cx.executor()
-            .advance_clock(super::EXTERNAL_STORE_WATCH_INTERVAL + Duration::from_millis(1));
+            .advance_clock(super::EXTERNAL_STORE_RETRY_INTERVAL + Duration::from_millis(1));
         cx.run_until_parked();
         assert_eq!(
             events.try_recv().expect("settings file change event"),
@@ -3043,7 +3132,7 @@ mod tests {
                 .connections_modified = Some(SystemTime::UNIX_EPOCH);
         });
         cx.executor()
-            .advance_clock(super::EXTERNAL_STORE_WATCH_INTERVAL + Duration::from_millis(1));
+            .advance_clock(super::EXTERNAL_STORE_RETRY_INTERVAL + Duration::from_millis(1));
         cx.run_until_parked();
         assert_eq!(
             events.try_recv().expect("connections file change event"),

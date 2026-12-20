@@ -1,5 +1,5 @@
 use oxideterm_gpui_command_sender::{
-    directory::TERMINAL_CWD_MENU_MARGIN,
+    directory::{TERMINAL_CWD_MENU_MARGIN, terminal_cwd_browse_element_id},
     toolbar::{
         TERMINAL_COMMAND_CONTEXT_CHIP_MAX_WIDTH, TERMINAL_COMMAND_PROJECT_CHIP_MAX_WIDTH,
         TERMINAL_COMMAND_TOOLBAR_HEIGHT,
@@ -31,9 +31,9 @@ use oxideterm_gpui_ui::text_input::{
 };
 use oxideterm_gpui_ui::{
     ActionChipOptions, ActionChipTextTone, CommandPanelOptions, ContextChipOptions,
-    EntityListRowOptions, MonospaceDatumOptions, MonospaceDatumTone, StatusPillOptions, StatusTone,
+    MonospaceDatumOptions, MonospaceDatumTone, StatusPillOptions, StatusTone, SurfacePadding,
     action_chip, action_chip_foreground, command_panel, command_panel_body, context_chip,
-    entity_list_row, monospace_datum, status_pill,
+    monospace_datum, status_pill,
 };
 use oxideterm_terminal_recording::format_recording_elapsed;
 
@@ -52,12 +52,11 @@ pub(in crate::workspace) use history::{SavedConsoleProfileKind, delete_saved_con
 
 const TERMINAL_BROADCAST_MENU_WIDTH: f32 = 340.0;
 const TERMINAL_BROADCAST_MENU_MAX_HEIGHT: f32 = 520.0;
-const TERMINAL_GIT_BRANCH_MENU_WIDTH: f32 = 460.0;
-const TERMINAL_GIT_BRANCH_MENU_BODY_HEIGHT: f32 = 360.0;
-const TERMINAL_GIT_BRANCH_MENU_BODY_MAX_HEIGHT: f32 = 520.0;
+const TERMINAL_GIT_BRANCH_MENU_WIDTH: f32 = 440.0;
+const TERMINAL_GIT_BRANCH_MENU_BODY_MAX_HEIGHT: f32 = 360.0;
 const TERMINAL_GIT_BRANCH_MENU_MARGIN: f32 = 12.0;
-const TERMINAL_PROJECT_MENU_WIDTH: f32 = 640.0;
-const TERMINAL_PROJECT_MENU_BODY_MAX_HEIGHT: f32 = 420.0;
+const TERMINAL_PROJECT_MENU_WIDTH: f32 = 500.0;
+const TERMINAL_PROJECT_MENU_BODY_MAX_HEIGHT: f32 = 360.0;
 const TERMINAL_PROJECT_MENU_MARGIN: f32 = 12.0;
 pub(in crate::workspace) const TERMINAL_SYNC_HEADER_HEIGHT: f32 = 26.0;
 const PRIVILEGE_PROMPT_DEBUG_ENV: &str = "OXIDETERM_PRIVILEGE_DEBUG";
@@ -131,7 +130,6 @@ fn terminal_git_section_icon(section: TerminalGitPanelSection) -> LucideIcon {
         TerminalGitPanelSection::Branches => LucideIcon::GitFork,
         TerminalGitPanelSection::Changes => LucideIcon::Pencil,
         TerminalGitPanelSection::Resolve => LucideIcon::AlertTriangle,
-        TerminalGitPanelSection::History => LucideIcon::History,
         TerminalGitPanelSection::More => LucideIcon::MoreVertical,
     }
 }

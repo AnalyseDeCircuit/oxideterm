@@ -1157,7 +1157,6 @@ impl WorkspaceApp {
             mosh_plugin_sessions: Arc::new(oxideterm_mosh::MoshPluginSessions::default()),
             et_plugin_sessions: Arc::new(oxideterm_et::EtPluginSessions::default()),
             plugin_overlay_members: HashMap::new(),
-            plugin_overlay_generation: 0,
             plugin_toolbar_states: HashMap::new(),
             needs_active_pane_focus: false,
             active_surface: ActiveSurface::Terminal,

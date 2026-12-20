@@ -1490,7 +1490,10 @@
     "confirm_close_tabs_to_right_title": "Tabs rechts schließen",
     "confirm_close_tabs_to_right_desc": "{{count}} Tabs rechts schließen? Aktive SSH-Sitzungen werden getrennt.",
     "send_to_background": "In den Hintergrund senden",
-    "child_process_warning": "Dieses Terminal hat laufende Kindprozesse. Trotzdem schließen?"
+    "child_process_warning": "Dieses Terminal hat laufende Kindprozesse. Trotzdem schließen?",
+    "session_submenu": "Host & Sitzung",
+    "layout_submenu": "Teilen & Fenster",
+    "close_more_submenu": "Weitere schließen"
   },
   "remote_desktop": {
     "rdp_preview_title": "RDP-Vorschau",
@@ -1498,7 +1501,13 @@
     "spice_preview_title": "SPICE-Vorschau",
     "provider_missing": "Remote-Desktop-Anbieter ist nicht verfügbar.",
     "plugin_ready": "Das Remotedesktop-Plugin ist installiert und aktiviert.",
+    "plugin_disabled": "Das {{name}}-Plugin ist installiert, aber deaktiviert. Aktivieren Sie es im Plugin-Manager und versuchen Sie es erneut.",
+    "plugin_status_not_installed": "Nicht installiert",
+    "plugin_status_disabled": "Deaktiviert",
+    "plugin_status_unavailable": "Nicht verfügbar",
     "plugin_required": "Installieren oder aktivieren Sie vor der Verbindung das Remotedesktop-Plugin.",
+    "install_plugin": "Plugin installieren",
+    "enable_plugin": "Plugin aktivieren",
     "manage_plugin": "Plugin verwalten",
     "session_missing": "Remote-Desktop-Sitzung ist nicht verfügbar.",
     "reconnect": "Neu verbinden",

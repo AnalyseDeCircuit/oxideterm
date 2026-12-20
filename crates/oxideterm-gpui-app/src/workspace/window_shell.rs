@@ -253,7 +253,15 @@ impl WorkspaceWindowShell {
             session.reserve_workspace_window(window_registry::WindowRole::Main)
         });
         let window_registered = session.update(cx, |session, cx| {
-            session.commit_workspace_window(window_registration, window_handle, cx)
+            let committed = session.commit_workspace_window(window_registration, window_handle, cx);
+            if committed {
+                session.handle_window_visibility_change(
+                    window_handle.window_id(),
+                    window.is_visible(),
+                    cx,
+                );
+            }
+            committed
         });
         debug_assert!(window_registered, "main window registration must commit");
         let session_on_close = session.clone();

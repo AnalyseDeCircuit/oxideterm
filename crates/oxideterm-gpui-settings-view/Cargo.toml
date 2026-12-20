@@ -33,6 +33,7 @@ sha2.workspace = true
 zeroize.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+notify = "8.2"
 oxideterm-atomic-file = { path = "../oxideterm-atomic-file" }
 tracing.workspace = true
 oxideterm-audit = { path = "../oxideterm-audit" }

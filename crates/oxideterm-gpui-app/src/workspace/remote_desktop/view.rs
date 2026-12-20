@@ -10,11 +10,13 @@ impl WorkspaceApp {
         protocol: RemoteDesktopProtocol,
         cx: &mut Context<Self>,
     ) {
-        self.show_required_plugin_notice(
-            &format!("com.oxideterm.remote-desktop.{}", protocol.provider_id()),
-            &protocol.provider_id().to_uppercase(),
-            cx,
-        );
+        let plugin_id = self
+            .plugin_entity
+            .read(cx)
+            .installed_remote_desktop_plugin_id(protocol)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("com.oxideterm.remote-desktop.{}", protocol.provider_id()));
+        self.show_required_plugin_notice(&plugin_id, &protocol.provider_id().to_uppercase(), cx);
     }
     pub(in crate::workspace) fn remote_desktop_provider(
         &self,

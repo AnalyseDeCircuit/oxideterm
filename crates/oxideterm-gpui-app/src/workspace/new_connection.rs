@@ -588,8 +588,9 @@ impl WorkspaceApp {
             mosh_available: plugins.mosh_executable().is_some(),
             et_available: plugins.et_executable().is_some(),
             x11_vcxsrv_available: plugins.x11_vcxsrv_available(),
-            rdp_available: plugins.remote_desktop_plugin_enabled(RemoteDesktopProtocol::Rdp),
-            vnc_available: plugins.remote_desktop_plugin_enabled(RemoteDesktopProtocol::Vnc),
+            rdp_plugin_status: plugins.remote_desktop_plugin_status(RemoteDesktopProtocol::Rdp),
+            vnc_plugin_status: plugins.remote_desktop_plugin_status(RemoteDesktopProtocol::Vnc),
+            spice_plugin_status: plugins.remote_desktop_plugin_status(RemoteDesktopProtocol::Spice),
             spice_capabilities: plugins
                 .remote_desktop_plugin_capabilities(RemoteDesktopProtocol::Spice)
                 .cloned(),

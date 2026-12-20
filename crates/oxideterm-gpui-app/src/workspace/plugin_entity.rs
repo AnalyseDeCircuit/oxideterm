@@ -593,11 +593,49 @@ impl PluginWorkspaceEntity {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::workspace) fn remote_desktop_plugin_enabled(
         &self,
         protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
     ) -> bool {
         self.remote_desktop_plugin_capabilities(protocol).is_some()
+    }
+
+    pub(in crate::workspace) fn installed_remote_desktop_plugin_id(
+        &self,
+        protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
+    ) -> Option<&str> {
+        self.registry
+            .installed_remote_desktop_plugin(protocol)
+            .map(|plugin| plugin.manifest.id.as_str())
+    }
+
+    pub(in crate::workspace) fn remote_desktop_plugin_status(
+        &self,
+        protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
+    ) -> oxideterm_gpui_connections::views::RemoteDesktopPluginStatus {
+        use oxideterm_gpui_connections::views::RemoteDesktopPluginStatus;
+
+        if self.remote_desktop_plugin_capabilities(protocol).is_some() {
+            return RemoteDesktopPluginStatus::Ready;
+        }
+        let Some(plugin) = self.registry.installed_remote_desktop_plugin(protocol) else {
+            return RemoteDesktopPluginStatus::NotInstalled;
+        };
+        if self.compatibility_refresh_pending
+            || self.release_shutdown_started
+            || self
+                .remote_desktop_install_pending
+                .contains(&plugin.manifest.id)
+            || self.remote_desktop_removals.contains(&plugin.manifest.id)
+        {
+            return RemoteDesktopPluginStatus::Unavailable;
+        }
+        if plugin.state == plugin_host::NativePluginState::Disabled {
+            RemoteDesktopPluginStatus::Disabled
+        } else {
+            RemoteDesktopPluginStatus::Unavailable
+        }
     }
 
     pub(in crate::workspace) fn remote_desktop_plugin_capabilities(

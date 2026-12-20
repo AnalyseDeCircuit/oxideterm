@@ -1,3 +1,5 @@
+type RoundTrip = futures_util::future::BoxFuture<'static, KeepaliveProbeResult>;
+
 struct PooledSshConnection {
     audit: Option<oxideterm_audit::AuditContext>,
     target: client::Handle<NativeClientHandler>,
@@ -10,6 +12,7 @@ struct PooledSshConnection {
     agent_forwarding_accepted: Arc<AtomicBool>,
     agent_forwarding_request: tokio::sync::Mutex<()>,
     last_rtt: RwLock<Option<(Duration, Instant)>>,
+    probe: parking_lot::Mutex<Option<(Instant, futures_util::future::WeakShared<RoundTrip>)>>,
 }
 
 fn append_limited_command_output(
@@ -56,6 +59,7 @@ impl PooledSshConnection {
             agent_forwarding_accepted,
             agent_forwarding_request: tokio::sync::Mutex::new(()),
             last_rtt: RwLock::new(None),
+            probe: Default::default(),
         }
     }
 
@@ -81,6 +85,7 @@ impl PooledSshConnection {
             agent_forwarding_accepted,
             agent_forwarding_request: tokio::sync::Mutex::new(()),
             last_rtt: RwLock::new(None),
+            probe: Default::default(),
         }
     }
 
@@ -95,6 +100,61 @@ impl PooledSshConnection {
 
     async fn is_closed(&self) -> bool {
         self.target.is_closed()
+    }
+
+    // Waiters own the request. The connection must neither keep itself alive
+    // through a pending future nor leave a detached timer after cancellation.
+    fn round_trip(self: &Arc<Self>, force: bool) -> futures_util::future::Shared<RoundTrip> {
+        use futures_util::FutureExt;
+        let mut slot = self.probe.lock();
+        if !force
+            && let Some((started, weak)) = slot.as_ref()
+            && started.elapsed() < SSH_LATENCY_TIMEOUT
+            && let Some(request) = weak.upgrade()
+            && request.peek().is_none()
+        {
+            return request;
+        }
+        let connection = self.clone();
+        let request = async move {
+            let started = Instant::now();
+            // A rejected global request also proves the server replied.
+            match connection
+                .target
+                .send_global_request("keepalive@openssh.com", &[], true)
+                .await
+            {
+                Ok(_) | Err(russh::Error::RequestDenied) => {
+                    connection.record_rtt(
+                        started.elapsed().max(Duration::from_millis(1)),
+                        Instant::now(),
+                    );
+                    KeepaliveProbeResult::Ok
+                }
+                Err(error) => {
+                    if connection.target.is_closed()
+                        || matches!(
+                            error,
+                            russh::Error::Disconnect
+                                | russh::Error::SendError
+                                | russh::Error::RecvError
+                                | russh::Error::IO(_)
+                        )
+                        || format!("{error:?}")
+                            .to_ascii_lowercase()
+                            .contains("disconnect")
+                    {
+                        KeepaliveProbeResult::IoError
+                    } else {
+                        KeepaliveProbeResult::Timeout
+                    }
+                }
+            }
+        }
+        .boxed()
+        .shared();
+        *slot = request.downgrade().map(|weak| (Instant::now(), weak));
+        request
     }
 }
 
@@ -179,54 +239,25 @@ impl SshConnectionHandle {
     }
 
     pub async fn probe_alive(&self, probe_timeout: Duration) -> KeepaliveProbeResult {
+        self.probe_active_round_trip(probe_timeout, true).await
+    }
+
+    pub(crate) async fn probe_active_round_trip(
+        &self,
+        probe_timeout: Duration,
+        force: bool,
+    ) -> KeepaliveProbeResult {
         let Some(pooled) = self.physical::<PooledSshConnection>() else {
             return KeepaliveProbeResult::IoError;
         };
-        if pooled.is_closed().await {
+        if pooled.target.is_closed() {
             return KeepaliveProbeResult::IoError;
         }
-
-        let handle = &pooled.target;
-        let started = Instant::now();
-        // russh's `send_keepalive(true)` only waits for local command-queue
-        // insertion and succeeds immediately on silent half-open sockets.
-        // `send_global_request` awaits the peer's reply (either success or
-        // `RequestDenied` proves a live round-trip).
-        match timeout(
-            probe_timeout,
-            handle.send_global_request("keepalive@openssh.com", &[], true),
-        )
-        .await
-        {
-            Ok(Ok(_)) | Ok(Err(russh::Error::RequestDenied)) => {
-                pooled.record_rtt(
-                    started.elapsed().max(Duration::from_millis(1)),
-                    Instant::now(),
-                );
-                KeepaliveProbeResult::Ok
-            }
-            Ok(Err(error)) => {
-                if pooled.is_closed().await
-                    || matches!(
-                        error,
-                        russh::Error::Disconnect
-                            | russh::Error::SendError
-                            | russh::Error::RecvError
-                            | russh::Error::IO(_)
-                    )
-                {
-                    KeepaliveProbeResult::IoError
-                } else {
-                    let error = format!("{error:?}");
-                    if error.contains("Disconnect") || error.contains("disconnect") {
-                        KeepaliveProbeResult::IoError
-                    } else {
-                        KeepaliveProbeResult::Timeout
-                    }
-                }
-            }
-            Err(_) => KeepaliveProbeResult::Timeout,
-        }
+        // Health checks never accept a cached sample. Resume, network changes
+        // and explicit verification require a request sent after the trigger.
+        timeout(probe_timeout, pooled.round_trip(force))
+            .await
+            .unwrap_or(KeepaliveProbeResult::Timeout)
     }
 
     pub async fn open_direct_tcpip(

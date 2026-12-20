@@ -154,6 +154,9 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn sync_active_tab_surface(&mut self, cx: &mut Context<Self>) {
+        self.workspace_runtime
+            .update(cx, |runtime, cx| runtime.clear_latency_demand(cx));
+        self.sync_plugin_overlay_visibility(cx);
         if !self.tabs(cx).iter().any(|tab| {
             tab.kind == TabKind::NotificationCenter
                 && self.tab_host.read(cx).surface_is_visible(tab.id)

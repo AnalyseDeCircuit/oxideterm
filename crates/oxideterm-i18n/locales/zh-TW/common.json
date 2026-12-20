@@ -1490,7 +1490,10 @@
     "confirm_close_tabs_to_right_title": "關閉右側標籤頁",
     "confirm_close_tabs_to_right_desc": "要關閉右側的 {{count}} 個標籤頁嗎？活動中的 SSH 工作階段將被中斷。",
     "send_to_background": "移至背景",
-    "child_process_warning": "此終端機有正在執行的子行程序。確定要關閉嗎？"
+    "child_process_warning": "此終端機有正在執行的子行程序。確定要關閉嗎？",
+    "session_submenu": "主機與工作階段",
+    "layout_submenu": "視窗與分割",
+    "close_more_submenu": "關閉更多"
   },
   "remote_desktop": {
     "rdp_preview_title": "RDP 預覽",
@@ -1498,7 +1501,13 @@
     "spice_preview_title": "SPICE 預覽",
     "provider_missing": "遠端桌面提供器無法使用。",
     "plugin_ready": "遠端桌面外掛已安裝並啟用。",
+    "plugin_disabled": "已安裝 {{name}} 外掛，但尚未啟用。請在外掛管理員中啟用後重試。",
+    "plugin_status_not_installed": "未安裝",
+    "plugin_status_disabled": "未啟用",
+    "plugin_status_unavailable": "無法使用",
     "plugin_required": "連線前請安裝或啟用遠端桌面外掛。",
+    "install_plugin": "安裝外掛",
+    "enable_plugin": "啟用外掛",
     "manage_plugin": "管理外掛",
     "session_missing": "遠端桌面工作階段無法使用。",
     "reconnect": "重新連線",

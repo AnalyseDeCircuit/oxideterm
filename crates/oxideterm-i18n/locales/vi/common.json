@@ -1490,7 +1490,10 @@
     "confirm_close_tabs_to_right_title": "Đóng các tab bên phải",
     "confirm_close_tabs_to_right_desc": "Đóng {{count}} tab bên phải? Các phiên SSH đang hoạt động sẽ bị ngắt kết nối.",
     "send_to_background": "Gửi vào nền",
-    "child_process_warning": "Terminal này có các tiến trình con đang chạy. Vẫn đóng?"
+    "child_process_warning": "Terminal này có các tiến trình con đang chạy. Vẫn đóng?",
+    "session_submenu": "Máy chủ & phiên",
+    "layout_submenu": "Chia khung & cửa sổ",
+    "close_more_submenu": "Đóng thêm"
   },
   "remote_desktop": {
     "rdp_preview_title": "Xem trước RDP",
@@ -1498,7 +1501,13 @@
     "spice_preview_title": "Xem trước SPICE",
     "provider_missing": "Trình cung cấp máy tính từ xa không khả dụng.",
     "plugin_ready": "Tiện ích máy tính từ xa đã được cài đặt và bật.",
+    "plugin_disabled": "Tiện ích {{name}} đã được cài đặt nhưng chưa bật. Hãy bật trong Trình quản lý tiện ích rồi thử lại.",
+    "plugin_status_not_installed": "Chưa cài đặt",
+    "plugin_status_disabled": "Chưa bật",
+    "plugin_status_unavailable": "Không khả dụng",
     "plugin_required": "Cài đặt hoặc bật tiện ích máy tính từ xa trước khi kết nối.",
+    "install_plugin": "Cài đặt tiện ích",
+    "enable_plugin": "Bật tiện ích",
     "manage_plugin": "Quản lý tiện ích",
     "session_missing": "Phiên máy tính từ xa không khả dụng.",
     "reconnect": "Kết nối lại",

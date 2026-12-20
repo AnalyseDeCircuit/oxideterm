@@ -40,11 +40,20 @@ pub struct Options {
     pub visible: Vec<TabId>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SubmenuKind {
+    Session,
+    Layout,
+    Merge(SplitDirection),
+    CloseMore,
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Choice {
     Run(Command),
-    Submenu(SplitDirection),
+    Submenu(SubmenuKind),
 }
+
 struct Row {
     label: String,
     icon: &'static str,
@@ -53,72 +62,174 @@ struct Row {
     active: bool,
 }
 
+struct SubmenuItem {
+    label: String,
+    icon: Option<&'static str>,
+    command: Command,
+    separator: bool,
+    active: bool,
+}
+
 impl Options {
-    fn rows(&self, tab: TabId, i: &I18n) -> Vec<Row> {
+    fn is_danger(cmd: Command) -> bool {
+        matches!(
+            cmd,
+            Command::Disconnect | Command::CloseTerminals | Command::Close | Command::All
+        )
+    }
+
+    fn debug_selector_for_command(cmd: Command) -> Option<&'static str> {
+        match cmd {
+            Command::Rename => Some("tab-context-menu-rename"),
+            Command::Edit => Some("tab-context-menu-edit-connection"),
+            Command::Detach | Command::Return => Some("tab-context-menu-detach"),
+            _ => None,
+        }
+    }
+
+    fn debug_selector_for_choice(choice: Choice) -> Option<&'static str> {
+        match choice {
+            Choice::Run(cmd) => Self::debug_selector_for_command(cmd),
+            Choice::Submenu(SubmenuKind::Session) => Some("tab-context-menu-session"),
+            Choice::Submenu(SubmenuKind::Layout) => Some("tab-context-menu-layout"),
+            Choice::Submenu(SubmenuKind::Merge(SplitDirection::Horizontal)) => {
+                Some("tab-context-menu-merge-horizontal")
+            }
+            Choice::Submenu(SubmenuKind::Merge(SplitDirection::Vertical)) => {
+                Some("tab-context-menu-merge-vertical")
+            }
+            Choice::Submenu(SubmenuKind::CloseMore) => Some("tab-context-menu-close-more"),
+        }
+    }
+
+    fn single_merge_target(&self) -> Option<TabId> {
+        self.active_merge
+            .or_else(|| (self.merge_targets.len() == 1).then(|| self.merge_targets[0].0))
+    }
+
+    fn needs_multi_target_merge(&self) -> bool {
+        self.active_merge.is_none() && self.merge_targets.len() > 1
+    }
+
+    fn push_submenu_item(
+        items: &mut Vec<SubmenuItem>,
+        label: String,
+        icon: &'static str,
+        command: Command,
+        separator: bool,
+        active: bool,
+    ) {
+        items.push(SubmenuItem {
+            label,
+            icon: Some(icon),
+            command,
+            separator,
+            active,
+        });
+    }
+
+    fn session_items(&self, i: &I18n) -> Vec<SubmenuItem> {
         use Command::*;
-        let mut rows = Vec::new();
-        let mut row = |label: String, icon, choice, separator, active| {
-            rows.push(Row {
-                label,
-                icon,
-                choice,
-                separator,
-                active,
-            })
-        };
-        if tab_is_renamable(&self.kind) {
-            row(
-                i.t("tabbar.rename_tab"),
-                "lucide/pencil.svg",
-                Choice::Run(Rename),
-                false,
-                false,
-            );
-        }
-        if self.actions.contains(&Edit) {
-            row(
-                i.t("tabbar.edit_connection"),
-                "lucide/settings.svg",
-                Choice::Run(Edit),
-                false,
-                false,
-            );
-        }
-        for (dir, icon, immediate, choose) in [
-            (
-                SplitDirection::Horizontal,
-                "lucide/square-split-horizontal.svg",
-                "tabbar.split_into_active_horizontal",
-                "tabbar.merge_side_by_side_into",
-            ),
-            (
-                SplitDirection::Vertical,
-                "lucide/square-split-vertical.svg",
-                "tabbar.split_into_active_vertical",
-                "tabbar.merge_stacked_into",
-            ),
-        ] {
-            let (choice, key) = if let Some(target) = self.active_merge {
-                (Choice::Run(Merge(target, dir)), immediate)
-            } else if !self.merge_targets.is_empty() {
-                (Choice::Submenu(dir), choose)
-            } else {
-                continue;
-            };
-            row(
-                i.t(key),
-                icon,
-                choice,
-                dir == SplitDirection::Horizontal,
-                false,
-            );
-        }
+        let mut items = Vec::new();
+
         for (cmd, key, icon) in [
+            (
+                NewTerminal,
+                "sessions.tree.actions.new_terminal",
+                "lucide/plus.svg",
+            ),
             (
                 DuplicateTerminal,
                 "tabbar.duplicate_terminal",
                 "lucide/copy.svg",
             ),
+        ] {
+            if self.actions.contains(&cmd) {
+                Self::push_submenu_item(&mut items, i.t(key), icon, cmd, false, false);
+            }
+        }
+
+        let had_terminal_actions = !items.is_empty();
+        let mut first_tool = true;
+        for (cmd, key, icon) in [
+            (Sftp, "sessions.tree.actions.sftp", "lucide/folder-open.svg"),
+            (Ide, "settings_view.tabs.ide", "lucide/code-2.svg"),
+            (
+                Forwards,
+                "sessions.tree.actions.port_forwarding",
+                "lucide/arrow-left-right.svg",
+            ),
+            (
+                DrillIn,
+                "sessions.tree.actions.drill_in",
+                "lucide/arrow-down-right.svg",
+            ),
+        ] {
+            if self.actions.contains(&cmd) {
+                Self::push_submenu_item(
+                    &mut items,
+                    i.t(key),
+                    icon,
+                    cmd,
+                    had_terminal_actions && first_tool,
+                    false,
+                );
+                first_tool = false;
+            }
+        }
+
+        // Skip listing a lone terminal when right-clicking that very terminal tab.
+        let show_terminal_list =
+            self.terminals.len() > 1 || self.terminals.iter().any(|(_, active)| !*active);
+        if show_terminal_list {
+            let had_preceding = !items.is_empty();
+            for (index, (session, active)) in self.terminals.iter().enumerate() {
+                Self::push_submenu_item(
+                    &mut items,
+                    i.t("sessions.tree.terminal")
+                        .replace("{{number}}", &(index + 1).to_string()),
+                    "lucide/terminal.svg",
+                    Terminal(*session),
+                    had_preceding && index == 0,
+                    *active,
+                );
+            }
+        }
+
+        items
+    }
+
+    fn layout_items(&self, i: &I18n) -> Vec<SubmenuItem> {
+        use Command::*;
+        let mut items = Vec::new();
+
+        if let Some(target) = self.single_merge_target() {
+            for (dir, icon, key) in [
+                (
+                    SplitDirection::Horizontal,
+                    "lucide/square-split-horizontal.svg",
+                    "tabbar.split_into_active_horizontal",
+                ),
+                (
+                    SplitDirection::Vertical,
+                    "lucide/square-split-vertical.svg",
+                    "tabbar.split_into_active_vertical",
+                ),
+            ] {
+                Self::push_submenu_item(
+                    &mut items,
+                    i.t(key),
+                    icon,
+                    Merge(target, dir),
+                    false,
+                    false,
+                );
+            }
+        }
+
+        let had_merge = !items.is_empty();
+        let mut first_window = true;
+        for (cmd, key, icon) in [
             (
                 NewTerminalInGroup,
                 "tabbar.new_terminal_in_group",
@@ -141,107 +252,265 @@ impl Options {
             ),
         ] {
             if self.actions.contains(&cmd) {
-                row(i.t(key), icon, Choice::Run(cmd), false, false);
-            }
-        }
-        for (index, (session, active)) in self.terminals.iter().enumerate() {
-            row(
-                i.t("sessions.tree.terminal")
-                    .replace("{{number}}", &(index + 1).to_string()),
-                "lucide/terminal.svg",
-                Choice::Run(Terminal(*session)),
-                index == 0,
-                *active,
-            );
-        }
-        let mut first_tool = true;
-        for (cmd, key, icon) in [
-            (
-                NewTerminal,
-                "sessions.tree.actions.new_terminal",
-                "lucide/plus.svg",
-            ),
-            (Sftp, "sessions.tree.actions.sftp", "lucide/folder-open.svg"),
-            (Ide, "settings_view.tabs.ide", "lucide/code-2.svg"),
-            (
-                Forwards,
-                "sessions.tree.actions.port_forwarding",
-                "lucide/arrow-left-right.svg",
-            ),
-            (
-                DrillIn,
-                "sessions.tree.actions.drill_in",
-                "lucide/arrow-down-right.svg",
-            ),
-            (
-                Disconnect,
-                "sessions.tree.actions.disconnect",
-                "lucide/wifi-off.svg",
-            ),
-            (
-                CloseTerminals,
-                "tabbar.close_terminals",
-                "lucide/terminal.svg",
-            ),
-            (Sidebar, "tabbar.switch_to_sidebar", "lucide/panel-left.svg"),
-        ] {
-            if self.actions.contains(&cmd) {
-                row(
+                Self::push_submenu_item(
+                    &mut items,
                     i.t(key),
                     icon,
-                    Choice::Run(cmd),
-                    first_tool || matches!(cmd, Disconnect | CloseTerminals),
+                    cmd,
+                    had_merge && first_window,
                     false,
                 );
-                first_tool = false;
+                first_window = false;
             }
         }
-        row(
-            i.t("tabbar.close_tab"),
-            "lucide/x.svg",
-            Choice::Run(Close),
-            true,
-            false,
-        );
+
+        items
+    }
+
+    fn close_more_items(&self, tab: TabId, i: &I18n) -> Vec<SubmenuItem> {
+        use Command::*;
+        let mut items = Vec::new();
+
         if self.visible.contains(&tab) && self.visible.len() > 1 {
-            row(
+            Self::push_submenu_item(
+                &mut items,
                 i.t("tabbar.close_other_tabs"),
                 "lucide/x.svg",
-                Choice::Run(Others),
+                Others,
                 false,
                 false,
             );
             if self.visible.last() != Some(&tab) {
-                row(
+                Self::push_submenu_item(
+                    &mut items,
                     i.t("tabbar.close_tabs_to_right"),
                     "lucide/arrow-right.svg",
-                    Choice::Run(Right),
+                    Right,
                     false,
                     false,
                 );
             }
-            row(
+            let sep = !items.is_empty();
+            Self::push_submenu_item(
+                &mut items,
                 i.t("tabbar.close_all_tabs"),
                 "lucide/x.svg",
-                Choice::Run(All),
+                All,
+                sep,
+                false,
+            );
+        }
+
+        if self.actions.contains(&CloseTerminals) {
+            let sep = !items.is_empty() && !self.visible.contains(&tab);
+            Self::push_submenu_item(
+                &mut items,
+                i.t("tabbar.close_terminals"),
+                "lucide/terminal.svg",
+                CloseTerminals,
+                sep,
+                false,
+            );
+        }
+
+        items
+    }
+
+    fn submenu_items(&self, kind: SubmenuKind, tab: TabId, i: &I18n) -> Vec<SubmenuItem> {
+        match kind {
+            SubmenuKind::Session => self.session_items(i),
+            SubmenuKind::Layout => self.layout_items(i),
+            SubmenuKind::Merge(dir) => self
+                .merge_targets
+                .iter()
+                .map(|(target, title)| SubmenuItem {
+                    label: title.clone(),
+                    icon: None,
+                    command: Command::Merge(*target, dir),
+                    separator: false,
+                    active: false,
+                })
+                .collect(),
+            SubmenuKind::CloseMore => self.close_more_items(tab, i),
+        }
+    }
+
+    fn rows(&self, tab: TabId, i: &I18n) -> Vec<Row> {
+        use Command::*;
+        let mut rows = Vec::new();
+        let mut row = |label: String, icon, choice, separator, active| {
+            rows.push(Row {
+                label,
+                icon,
+                choice,
+                separator,
+                active,
+            });
+        };
+
+        if tab_is_renamable(&self.kind) {
+            row(
+                i.t("tabbar.rename_tab"),
+                "lucide/pencil.svg",
+                Choice::Run(Rename),
                 false,
                 false,
             );
         }
+        if self.actions.contains(&Edit) {
+            row(
+                i.t("tabbar.edit_connection"),
+                "lucide/settings.svg",
+                Choice::Run(Edit),
+                false,
+                false,
+            );
+        }
+
+        let mut first_middle = true;
+        let session_items = self.session_items(i);
+        if session_items.len() == 1 {
+            let item = &session_items[0];
+            row(
+                item.label.clone(),
+                item.icon.unwrap_or("lucide/terminal.svg"),
+                Choice::Run(item.command),
+                first_middle,
+                item.active,
+            );
+            first_middle = false;
+        } else if session_items.len() > 1 {
+            row(
+                i.t("tabbar.session_submenu"),
+                "lucide/server.svg",
+                Choice::Submenu(SubmenuKind::Session),
+                first_middle,
+                false,
+            );
+            first_middle = false;
+        }
+
+        let layout_items = self.layout_items(i);
+        if layout_items.len() == 1 {
+            let item = &layout_items[0];
+            row(
+                item.label.clone(),
+                item.icon.unwrap_or("lucide/square-split-horizontal.svg"),
+                Choice::Run(item.command),
+                first_middle,
+                item.active,
+            );
+            first_middle = false;
+        } else if layout_items.len() > 1 {
+            row(
+                i.t("tabbar.layout_submenu"),
+                "lucide/square-split-horizontal.svg",
+                Choice::Submenu(SubmenuKind::Layout),
+                first_middle,
+                false,
+            );
+            first_middle = false;
+        }
+
+        if self.needs_multi_target_merge() {
+            for (dir, icon, key) in [
+                (
+                    SplitDirection::Horizontal,
+                    "lucide/square-split-horizontal.svg",
+                    "tabbar.merge_side_by_side_into",
+                ),
+                (
+                    SplitDirection::Vertical,
+                    "lucide/square-split-vertical.svg",
+                    "tabbar.merge_stacked_into",
+                ),
+            ] {
+                row(
+                    i.t(key),
+                    icon,
+                    Choice::Submenu(SubmenuKind::Merge(dir)),
+                    first_middle,
+                    false,
+                );
+                first_middle = false;
+            }
+        }
+
+        if self.actions.contains(&Sidebar) {
+            row(
+                i.t("tabbar.switch_to_sidebar"),
+                "lucide/panel-left.svg",
+                Choice::Run(Sidebar),
+                first_middle,
+                false,
+            );
+        }
+
+        let mut close_section_separated = true;
+        if self.actions.contains(&Disconnect) {
+            row(
+                i.t("sessions.tree.actions.disconnect"),
+                "lucide/wifi-off.svg",
+                Choice::Run(Disconnect),
+                close_section_separated,
+                false,
+            );
+            close_section_separated = false;
+        }
+
+        row(
+            i.t("tabbar.close_tab"),
+            "lucide/x.svg",
+            Choice::Run(Close),
+            close_section_separated,
+            false,
+        );
+
+        let close_more = self.close_more_items(tab, i);
+        if close_more.len() == 1 {
+            let item = &close_more[0];
+            row(
+                item.label.clone(),
+                item.icon.unwrap_or("lucide/x.svg"),
+                Choice::Run(item.command),
+                false,
+                false,
+            );
+        } else if close_more.len() > 1 {
+            row(
+                i.t("tabbar.close_more_submenu"),
+                "lucide/x.svg",
+                Choice::Submenu(SubmenuKind::CloseMore),
+                false,
+                false,
+            );
+        }
+
         if let Some(first) = rows.first_mut() {
             first.separator = false;
         }
         rows
     }
+
+    fn contains_command(&self, tab: TabId, i: &I18n, cmd: Command) -> bool {
+        let rows = self.rows(tab, i);
+        rows.iter().any(|row| match row.choice {
+            Choice::Run(run_cmd) => run_cmd == cmd,
+            Choice::Submenu(kind) => self
+                .submenu_items(kind, tab, i)
+                .iter()
+                .any(|item| item.command == cmd),
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BrowserOverlayPlacement, TAB_CONTEXT_SUBMENU_OVERLAP, place_tab_context_submenu};
+    use super::{BrowserOverlayPlacement, CONTEXT_SUBMENU_OVERLAP, place_context_submenu};
 
     #[test]
     fn tab_context_merge_submenu_placement_flips_left_and_clamps_bottom() {
-        let normal = place_tab_context_submenu(
+        let normal = place_context_submenu(
             BrowserOverlayPlacement { x: 120.0, y: 80.0 },
             228.0,
             64.0,
@@ -251,12 +520,12 @@ mod tests {
             800.0,
             8.0,
         );
-        assert_eq!(normal.x, 120.0 + 228.0 - TAB_CONTEXT_SUBMENU_OVERLAP);
+        assert_eq!(normal.x, 120.0 + 228.0 - CONTEXT_SUBMENU_OVERLAP);
         assert_eq!(normal.y, 144.0);
 
         // Near the right and bottom viewport edges, flip to the left of the
         // parent menu and clamp vertically within the viewport margin.
-        let flipped = place_tab_context_submenu(
+        let flipped = place_context_submenu(
             BrowserOverlayPlacement { x: 940.0, y: 680.0 },
             228.0,
             96.0,
@@ -266,7 +535,7 @@ mod tests {
             800.0,
             8.0,
         );
-        assert_eq!(flipped.x, 940.0 - 200.0 + TAB_CONTEXT_SUBMENU_OVERLAP);
+        assert_eq!(flipped.x, 940.0 - 200.0 + CONTEXT_SUBMENU_OVERLAP);
         assert_eq!(flipped.y, 800.0 - 160.0 - 8.0);
     }
 }
@@ -279,7 +548,7 @@ pub struct TabMenu {
     focus: FocusHandle,
     previous: Option<FocusHandle>,
     selected: usize,
-    sub: Option<(SplitDirection, usize)>,
+    sub: Option<(SubmenuKind, usize)>,
     scroll: ScrollHandle,
     sub_scroll: ScrollHandle,
     dispatch: Dispatch,
@@ -316,10 +585,9 @@ impl TabMenu {
         if let Some(previous) = &self.previous {
             w.focus(previous, cx);
         }
-        let cmd = cmd.filter(|cmd| (self.frame)(cx).is_some_and(|(_,i,opts)| {
-            opts.rows(self.tab,&i).iter().any(|r|r.choice==Choice::Run(*cmd))
-                || matches!(cmd,Command::Merge(target,_) if opts.active_merge.is_none() && opts.merge_targets.iter().any(|(id,_)|id==target))
-        }));
+        let cmd = cmd.filter(|cmd| {
+            (self.frame)(cx).is_some_and(|(_, i, opts)| opts.contains_command(self.tab, &i, *cmd))
+        });
         (self.dispatch)(cmd, mods, w, cx);
     }
 
@@ -332,19 +600,15 @@ impl TabMenu {
         };
         let rows = opts.rows(self.tab, &i);
         let key = e.keystroke.key.as_str();
-        if let Some((dir, index)) = self.sub {
-            let n = opts.merge_targets.len();
+        if let Some((kind, index)) = self.sub {
+            let items = opts.submenu_items(kind, self.tab, &i);
+            let n = items.len();
             let index = index.min(n.saturating_sub(1));
             match key {
                 "left" | "arrowleft" | "escape" => self.sub = None,
                 "enter" | "space" | " " => {
-                    if let Some((target, _)) = opts.merge_targets.get(index) {
-                        self.finish(
-                            Some(Command::Merge(*target, dir)),
-                            e.keystroke.modifiers,
-                            w,
-                            cx,
-                        );
+                    if let Some(item) = items.get(index) {
+                        self.finish(Some(item.command), e.keystroke.modifiers, w, cx);
                         return;
                     }
                 }
@@ -354,7 +618,7 @@ impl TabMenu {
                 }
                 _ => {
                     if let Some(next) = step(key, index, n) {
-                        self.sub = Some((dir, next));
+                        self.sub = Some((kind, next));
                         self.sub_scroll.scroll_to_item(next);
                     }
                 }
@@ -373,8 +637,8 @@ impl TabMenu {
                                 self.finish(Some(cmd), e.keystroke.modifiers, w, cx);
                                 return;
                             }
-                            Choice::Submenu(dir) => {
-                                self.sub = Some((dir, 0));
+                            Choice::Submenu(kind) => {
+                                self.sub = Some((kind, 0));
                                 self.sub_scroll.scroll_to_item(0);
                             }
                             _ => {}
@@ -391,32 +655,6 @@ impl TabMenu {
         }
         cx.notify();
     }
-}
-
-const TAB_CONTEXT_SUBMENU_OVERLAP: f32 = 2.0;
-
-/// Positions a cascading tab context submenu next to its trigger row,
-/// preferring the right side with a slight overlap to eliminate pointer dead
-/// zones and flipping to the left when it would overflow the viewport.
-fn place_tab_context_submenu(
-    parent_placement: BrowserOverlayPlacement,
-    parent_width: f32,
-    trigger_offset_y: f32,
-    sub_width: f32,
-    sub_height: f32,
-    viewport_width: f32,
-    viewport_height: f32,
-    margin: f32,
-) -> BrowserOverlayPlacement {
-    let right_x = parent_placement.x + parent_width - TAB_CONTEXT_SUBMENU_OVERLAP;
-    let x = if right_x + sub_width + margin <= viewport_width {
-        right_x
-    } else {
-        (parent_placement.x - sub_width + TAB_CONTEXT_SUBMENU_OVERLAP).max(margin)
-    };
-    let max_y = (viewport_height - sub_height - margin).max(margin);
-    let y = (parent_placement.y + trigger_offset_y).clamp(margin, max_y);
-    BrowserOverlayPlacement { x, y }
 }
 
 fn step(key: &str, index: usize, n: usize) -> Option<usize> {
@@ -445,12 +683,8 @@ impl Render for TabMenu {
         let max_h = (vh - 2. * margin).max(1.);
         let width = oxideterm_gpui_ui::estimate_menu_width(
             &t,
-            if opts.active_merge.is_some() {
-                320.
-            } else {
-                228.
-            },
-            380.,
+            212.,
+            340.,
             true,
             rows.iter().map(|r| r.label.as_str()),
         )
@@ -483,97 +717,70 @@ impl Render for TabMenu {
             if r.separator {
                 y += sep;
             }
-            if let Choice::Submenu(dir) = choice
-                && self.sub.is_some_and(|(s, _)| s == dir)
+            if let Choice::Submenu(kind) = choice
+                && self.sub.is_some_and(|(s, _)| s == kind)
             {
-                submenu = Some((dir, y));
+                submenu = Some((kind, y));
             }
             let owner = cx.weak_entity();
-            let row = context_menu_item_with_icon(
-                &t,
-                r.icon,
-                r.label.clone(),
-                matches!(
-                    choice,
-                    Choice::Run(
-                        Command::Disconnect
-                            | Command::CloseTerminals
-                            | Command::Close
-                            | Command::All
-                    )
-                ),
-                false,
-            )
-            .id(("tab-context-row", index))
-            .role(Role::MenuItem)
-            .aria_label(r.label)
-            .when_some(
-                match choice {
-                    Choice::Run(Command::Rename) => Some("tab-context-menu-rename"),
-                    Choice::Run(Command::Edit) => Some("tab-context-menu-edit-connection"),
-                    Choice::Run(Command::Detach | Command::Return) => {
-                        Some("tab-context-menu-detach")
-                    }
-                    Choice::Submenu(SplitDirection::Horizontal) => {
-                        Some("tab-context-menu-merge-horizontal")
-                    }
-                    Choice::Submenu(SplitDirection::Vertical) => {
-                        Some("tab-context-menu-merge-vertical")
-                    }
-                    _ => None,
-                },
-                |row, id| row.debug_selector(move || id.into()),
-            )
-            .on_a11y_action(AccessibleAction::Click, move |_, w, cx| {
-                let _ = owner.update(cx, |m, cx| match choice {
-                    Choice::Run(cmd) => m.finish(Some(cmd), Modifiers::default(), w, cx),
-                    Choice::Submenu(d) => {
-                        m.selected = index;
-                        m.sub = Some((d, 0));
-                        cx.notify();
-                    }
-                });
-            })
-            .when(index == self.selected, |row| row.bg(rgb(t.ui.bg_hover)))
-            .when(r.active, |row| {
-                row.text_color(rgb(t.ui.accent))
-                    .font_weight(FontWeight::MEDIUM)
-            })
-            .when(matches!(choice, Choice::Submenu(_)), |row| {
-                row.child(
-                    svg()
-                        .path("lucide/chevron-right.svg")
-                        .size(px(t.metrics.ui_menu_indicator_size)),
-                )
-            })
-            .on_hover(cx.listener(move |m, inside: &bool, _, cx| {
-                if *inside {
-                    let sub = match choice {
-                        Choice::Submenu(d) => Some((d, 0)),
-                        _ => None,
-                    };
-                    if m.selected != index || m.sub.map(|s| s.0) != sub.map(|s| s.0) {
-                        m.selected = index;
-                        m.sub = sub;
-                        m.sub_scroll.scroll_to_item(0);
-                        cx.notify();
-                    }
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |m, e: &MouseDownEvent, w, cx| {
-                    match choice {
-                        Choice::Run(cmd) => m.finish(Some(cmd), e.modifiers, w, cx),
-                        Choice::Submenu(d) => {
+            let danger = matches!(choice, Choice::Run(cmd) if Options::is_danger(cmd));
+            let row = context_menu_item_with_icon(&t, r.icon, r.label.clone(), danger, false)
+                .id(("tab-context-row", index))
+                .role(Role::MenuItem)
+                .aria_label(r.label)
+                .when_some(Options::debug_selector_for_choice(choice), |row, id| {
+                    row.debug_selector(move || id.into())
+                })
+                .on_a11y_action(AccessibleAction::Click, move |_, w, cx| {
+                    let _ = owner.update(cx, |m, cx| match choice {
+                        Choice::Run(cmd) => m.finish(Some(cmd), Modifiers::default(), w, cx),
+                        Choice::Submenu(kind) => {
                             m.selected = index;
-                            m.sub = Some((d, 0));
+                            m.sub = Some((kind, 0));
+                            cx.notify();
+                        }
+                    });
+                })
+                .when(index == self.selected, |row| row.bg(rgb(t.ui.bg_hover)))
+                .when(r.active, |row| {
+                    row.text_color(rgb(t.ui.accent))
+                        .font_weight(FontWeight::MEDIUM)
+                })
+                .when(matches!(choice, Choice::Submenu(_)), |row| {
+                    row.child(
+                        svg()
+                            .path("lucide/chevron-right.svg")
+                            .size(px(t.metrics.ui_menu_indicator_size)),
+                    )
+                })
+                .on_hover(cx.listener(move |m, inside: &bool, _, cx| {
+                    if *inside {
+                        let sub = match choice {
+                            Choice::Submenu(kind) => Some((kind, 0)),
+                            _ => None,
+                        };
+                        if m.selected != index || m.sub.map(|s| s.0) != sub.map(|s| s.0) {
+                            m.selected = index;
+                            m.sub = sub;
+                            m.sub_scroll.scroll_to_item(0);
                             cx.notify();
                         }
                     }
-                    cx.stop_propagation();
-                }),
-            );
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |m, e: &MouseDownEvent, w, cx| {
+                        match choice {
+                            Choice::Run(cmd) => m.finish(Some(cmd), e.modifiers, w, cx),
+                            Choice::Submenu(kind) => {
+                                m.selected = index;
+                                m.sub = Some((kind, 0));
+                                cx.notify();
+                            }
+                        }
+                        cx.stop_propagation();
+                    }),
+                );
             menu = menu.child(
                 div()
                     .when(r.separator, |d| d.child(context_menu_separator(&t)))
@@ -597,63 +804,78 @@ impl Render for TabMenu {
                     point(0., 0.),
                 )),
         );
-        if let Some((dir, offset)) = submenu {
+        if let Some((kind, offset)) = submenu {
+            let sub_items = opts.submenu_items(kind, self.tab, &i);
+            let has_icons = sub_items.iter().any(|item| item.icon.is_some());
             let width2 = oxideterm_gpui_ui::estimate_menu_width(
                 &t,
-                168.,
-                300.,
-                false,
-                opts.merge_targets.iter().map(|(_, s)| s.as_str()),
+                if has_icons { 196. } else { 168. },
+                320.,
+                has_icons,
+                sub_items.iter().map(|item| item.label.as_str()),
             )
             .min((vw - 2. * margin).max(1.));
-            let height2 =
-                (opts.merge_targets.len() as f32 * rh + 2. * t.metrics.ui_menu_padding).min(max_h);
-            let p = place_tab_context_submenu(pos, width, offset, width2, height2, vw, vh, margin);
+            let height2 = (sub_items.len() as f32 * rh
+                + sub_items.iter().filter(|item| item.separator).count() as f32 * sep
+                + 2. * t.metrics.ui_menu_padding)
+                .min(max_h);
+            let p = place_context_submenu(pos, width, offset, width2, height2, vw, vh, margin);
             let sub = context_menu_sub_content(&t)
                 .w(px(width2))
-                .id("tab-context-merge-submenu-content")
+                .id("tab-context-submenu-content")
                 .max_h(px(max_h))
                 .overflow_y_scroll()
                 .track_scroll(&self.sub_scroll)
-                .children(opts.merge_targets.into_iter().enumerate().map(
-                    |(index, (target, title))| {
-                        let owner = cx.weak_entity();
+                .children(sub_items.into_iter().enumerate().map(|(index, item)| {
+                    let owner = cx.weak_entity();
+                    let command = item.command;
+                    let danger = Options::is_danger(command);
+                    let row = if let Some(icon) = item.icon {
+                        context_menu_item_with_icon(&t, icon, item.label.clone(), danger, false)
+                    } else {
                         context_menu_item(
                             &t,
-                            title.clone(),
+                            item.label.clone(),
                             ContextMenuItemKind::Plain,
                             false,
                             false,
                         )
-                        .id(("tab-merge-target", target.0))
-                        .role(Role::MenuItem)
-                        .aria_label(title)
-                        .when(self.sub == Some((dir, index)), |r| r.bg(rgb(t.ui.bg_hover)))
-                        .on_a11y_action(AccessibleAction::Click, move |_, w, cx| {
-                            let _ = owner.update(cx, |m, cx| {
-                                m.finish(
-                                    Some(Command::Merge(target, dir)),
-                                    Modifiers::default(),
-                                    w,
-                                    cx,
-                                )
-                            });
-                        })
-                        .on_hover(cx.listener(move |m, over: &bool, _, cx| {
-                            if *over && m.sub != Some((dir, index)) {
-                                m.sub = Some((dir, index));
-                                cx.notify();
-                            }
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |m, e: &MouseDownEvent, w, cx| {
-                                m.finish(Some(Command::Merge(target, dir)), e.modifiers, w, cx);
-                                cx.stop_propagation();
-                            }),
-                        )
-                    },
-                ));
+                    }
+                    .id(("tab-context-sub-row", index))
+                    .role(Role::MenuItem)
+                    .aria_label(item.label)
+                    .when_some(Options::debug_selector_for_command(command), |row, id| {
+                        row.debug_selector(move || id.into())
+                    })
+                    .when(self.sub == Some((kind, index)), |r| {
+                        r.bg(rgb(t.ui.bg_hover))
+                    })
+                    .when(item.active, |row| {
+                        row.text_color(rgb(t.ui.accent))
+                            .font_weight(FontWeight::MEDIUM)
+                    })
+                    .on_a11y_action(AccessibleAction::Click, move |_, w, cx| {
+                        let _ = owner.update(cx, |m, cx| {
+                            m.finish(Some(command), Modifiers::default(), w, cx)
+                        });
+                    })
+                    .on_hover(cx.listener(move |m, over: &bool, _, cx| {
+                        if *over && m.sub != Some((kind, index)) {
+                            m.sub = Some((kind, index));
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |m, e: &MouseDownEvent, w, cx| {
+                            m.finish(Some(command), e.modifiers, w, cx);
+                            cx.stop_propagation();
+                        }),
+                    );
+                    div()
+                        .when(item.separator, |d| d.child(context_menu_separator(&t)))
+                        .child(row)
+                }));
             layer = layer.child(
                 anchored()
                     .anchor(Corner::TopLeft)

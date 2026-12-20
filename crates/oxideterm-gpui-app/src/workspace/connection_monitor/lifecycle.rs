@@ -46,15 +46,37 @@ impl WorkspaceApp {
         visible: bool,
         cx: &mut Context<Self>,
     ) {
+        let main_was_visible = self.window_registry.is_main_window_visible();
         let changed = self.window_registry.set_window_visible(window_id, visible);
         if !changed {
             return;
         }
         self.sync_host_tools_lifecycle(false, cx);
+        self.sync_forwarding_sampling_visibility(cx);
+        if main_was_visible != self.window_registry.is_main_window_visible() {
+            self.sync_main_window_activity(cx);
+        }
+        if visible {
+            self.settings_workspace
+                .update(cx, |settings, cx| settings.check_external_stores(cx));
+        }
         let runtime_visible = self.window_registry.any_window_visible() && !self.app_lock.locked;
         self.workspace_runtime.update(cx, |runtime, cx| {
             runtime.set_window_visible(runtime_visible, cx);
         });
+    }
+
+    pub(in crate::workspace) fn sync_main_window_activity(&mut self, cx: &mut Context<Self>) {
+        let visible = self.window_registry.is_main_window_visible() && !self.app_lock.locked;
+        if !visible {
+            self.workspace_runtime
+                .update(cx, |runtime, cx| runtime.clear_latency_demand(cx));
+        }
+        self.sync_active_terminal_metadata_context(cx);
+        self.sync_active_terminal_recording_elapsed_tick(cx);
+        self.terminal
+            .update(cx, |terminal, cx| terminal.set_cast_visible(visible, cx));
+        self.sync_plugin_overlay_visibility(cx);
     }
 
     pub(in crate::workspace) fn handle_window_activation_change(
@@ -64,6 +86,8 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         let unlocked = !self.app_lock.locked;
+        self.window_registry.main_active = active && visible;
+        self.sync_plugin_overlay_visibility(cx);
         self.host_tools.update(cx, |host_tools, cx| {
             host_tools.set_window_active(active && unlocked, cx);
         });

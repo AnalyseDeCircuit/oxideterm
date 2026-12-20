@@ -8,6 +8,7 @@ impl QuickCommandsView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let body = div()
+            .w_full()
             .flex_1()
             .h_full()
             .min_w(px(0.0))
@@ -38,12 +39,6 @@ impl QuickCommandsView {
             body.child(self.render_quick_command_editor(snapshot, cx))
         })
         .child(self.render_quick_command_rows(snapshot, cx))
-        .when(!snapshot.managing, |body| {
-            body.when_some(
-                self.render_launcher_context_strip(snapshot, cx),
-                |body, strip| body.child(strip),
-            )
-        })
         .into_any_element()
     }
 
@@ -288,57 +283,6 @@ impl QuickCommandsView {
                 .with_priority(TAURI_SELECT_LAYER_PRIORITY),
             )
             .into_any_element()
-    }
-
-    fn render_launcher_context_strip(
-        &self,
-        snapshot: &QuickCommandsRenderSnapshot,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let highlighted = snapshot
-            .highlighted_command
-            .as_deref()
-            .and_then(|id| {
-                snapshot
-                    .visible_commands
-                    .iter()
-                    .find(|command| command.id == id)
-            })
-            .or_else(|| snapshot.visible_commands.first())?;
-        let theme = self.tokens.ui;
-        let summary = match highlighted.description.as_deref().map(str::trim) {
-            Some(description) if !description.is_empty() => description.to_owned(),
-            _ => highlighted.command.clone(),
-        };
-        Some(
-            div()
-                .flex_none()
-                .h(px(24.0))
-                .px(px(12.0))
-                .border_t_1()
-                .border_color(rgba((theme.border << 8) | 0x66))
-                .bg(rgba((theme.bg_sunken << 8) | 0x70))
-                .flex()
-                .items_center()
-                .min_w_0()
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(self.tokens.metrics.ui_text_xs))
-                        .text_color(rgb(theme.text_muted))
-                        .child(self.render_display_text_with_role(
-                            SelectableTextRole::NonSelectable,
-                            "quick-commands-launcher-context",
-                            highlighted.id.as_str(),
-                            summary,
-                            theme.text_muted,
-                            cx,
-                        )),
-                )
-                .into_any_element(),
-        )
     }
 
     pub(super) fn render_quick_command_toolbar(
@@ -724,8 +668,10 @@ impl QuickCommandsView {
         let managing = snapshot.managing;
         let highlighted_command = snapshot.highlighted_command.clone();
         div()
+            .w_full()
             .flex_1()
             .min_h(px(0.0))
+            .overflow_hidden()
             .on_scroll(|_, _, cx| cx.stop_propagation())
             .child(tauri_virtual_list(
                 state,
@@ -763,9 +709,10 @@ impl QuickCommandsView {
         };
         if !managing {
             return div()
+                .w_full()
                 .px(px(6.0))
                 .when(index == 0, |item| item.pt(px(4.0)))
-                .pb(px(if index + 1 == total { 4.0 } else { 1.0 }))
+                .pb(px(if index + 1 == total { 4.0 } else { 2.0 }))
                 .child(self.render_quick_command_launcher_row(
                     command,
                     pinned,
@@ -802,24 +749,22 @@ impl QuickCommandsView {
         let command_id_for_hover = command.id.clone();
         let highlighted = highlighted_command == Some(command.id.as_str());
         let selection_group_id = selection_id("quick-command-launcher-row", command.id.as_str());
-        let name_color = if highlighted {
-            theme.text
-        } else {
-            theme.text_secondary
-        };
-        let command_color = if highlighted {
-            theme.accent
-        } else {
-            theme.text_muted
-        };
-        let command_alpha = if highlighted { 0.95 } else { 0.85 };
+        let command_alpha: f32 = if highlighted { 0.98 } else { 0.88 };
+        let command_alpha_byte = (command_alpha * 255.0).round() as u32;
+        let description = command
+            .description
+            .as_deref()
+            .map(str::trim)
+            .filter(|desc| !desc.is_empty())
+            .map(str::to_owned);
         div()
-            .h(px(31.0))
+            .w_full()
             .rounded(px(self.tokens.radii.sm))
             .px(px(8.0))
+            .py(px(5.0))
             .flex()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(8.0))
             .bg(if highlighted {
                 rgba((theme.bg_hover << 8) | 0xb3)
             } else {
@@ -839,10 +784,9 @@ impl QuickCommandsView {
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .h_full()
                     .flex()
-                    .items_center()
-                    .gap(px(12.0))
+                    .flex_col()
+                    .gap(px(2.0))
                     .cursor_pointer()
                     .on_mouse_down(
                         MouseButton::Left,
@@ -860,93 +804,120 @@ impl QuickCommandsView {
                     )
                     .child(
                         div()
-                            .w(px(164.0))
-                            .flex_none()
-                            .truncate()
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
-                            .font_weight(if highlighted {
-                                gpui::FontWeight::MEDIUM
-                            } else {
-                                gpui::FontWeight::NORMAL
+                            .w_full()
+                            .min_w(px(0.0))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .min_w(px(0.0))
+                                    .truncate()
+                                    .text_size(px(self.tokens.metrics.ui_text_sm))
+                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_color(rgb(theme.text))
+                                    .child(self.render_row_safe_selectable_display_text_in_group(
+                                        selection_group_id,
+                                        "quick-command-launcher-cell",
+                                        ("name", command.id.as_str()),
+                                        0,
+                                        command.name.clone(),
+                                        theme.text,
+                                        None,
+                                        cx,
+                                    )),
+                            )
+                            .when(!command.send_enter, |row| {
+                                row.child(status_pill(
+                                    &self.tokens,
+                                    self.i18n.t("terminal.quick_commands.text_only_badge"),
+                                    StatusPillOptions::new(StatusTone::Neutral).compact(),
+                                ))
                             })
-                            .text_color(rgb(name_color))
-                            .child(self.render_row_safe_selectable_display_text_in_group(
-                                selection_group_id,
-                                "quick-command-launcher-cell",
-                                ("name", command.id.as_str()),
-                                0,
-                                command.name.clone(),
-                                name_color,
-                                None,
-                                cx,
-                            )),
+                            .when_some(risk, |row, risk| {
+                                row.child(status_pill(
+                                    &self.tokens,
+                                    quick_command_risk_badge_label(&self.i18n, risk)
+                                        .to_uppercase(),
+                                    StatusPillOptions::new(quick_command_risk_badge_tone(risk))
+                                        .compact()
+                                        .strong(),
+                                ))
+                            })
+                            .when_some(
+                                (!command.availability.host_patterns.is_empty()).then(|| {
+                                    format!(
+                                        "{}: {}",
+                                        self.i18n.t(match command.availability.match_field {
+                                            QuickCommandMatchField::Host => {
+                                                "terminal.quick_commands.match_host"
+                                            }
+                                            QuickCommandMatchField::ConnectionName => {
+                                                "terminal.quick_commands.match_connection"
+                                            }
+                                            QuickCommandMatchField::All => {
+                                                "terminal.quick_commands.match_all"
+                                            }
+                                        }),
+                                        command.availability.host_patterns.join(", ")
+                                    )
+                                }),
+                                |row, pattern| {
+                                    row.child(
+                                        status_pill(
+                                            &self.tokens,
+                                            pattern,
+                                            StatusPillOptions::new(StatusTone::Neutral).compact(),
+                                        )
+                                        .font_family(self.mono_font.clone()),
+                                    )
+                                },
+                            )
+                            .when_some(description, |row, description| {
+                                row.child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .text_size(px(self.tokens.metrics.ui_text_xs))
+                                        .text_color(rgba((theme.text_muted << 8) | 0xb3))
+                                        .child(
+                                            self.render_row_safe_selectable_display_text_in_group_with_alpha(
+                                                selection_group_id,
+                                                "quick-command-launcher-cell",
+                                                ("description", command.id.as_str()),
+                                                1,
+                                                description,
+                                                theme.text_muted,
+                                                0xb3 as f32 / 255.0,
+                                                None,
+                                                cx,
+                                            ),
+                                        ),
+                                )
+                            }),
                     )
                     .child(
                         div()
-                            .flex_1()
+                            .w_full()
                             .min_w(px(0.0))
                             .truncate()
                             .text_size(px(self.tokens.metrics.ui_text_xs))
                             .font_family(self.mono_font.clone())
-                            .text_color(rgba((command_color << 8) | (command_alpha * 255.0) as u32))
+                            .text_color(rgba((theme.accent << 8) | command_alpha_byte))
                             .child(
                                 self.render_row_safe_selectable_display_text_in_group_with_alpha(
                                     selection_group_id,
                                     "quick-command-launcher-cell",
                                     ("command", command.id.as_str()),
-                                    1,
+                                    2,
                                     command.command.clone(),
-                                    command_color,
+                                    theme.accent,
                                     command_alpha,
-                                    None,
+                                    Some(self.mono_font.clone()),
                                     cx,
                                 ),
                             ),
-                    )
-                    .when(!command.send_enter, |row| {
-                        row.child(status_pill(
-                            &self.tokens,
-                            self.i18n.t("terminal.quick_commands.text_only_badge"),
-                            StatusPillOptions::new(StatusTone::Neutral).compact(),
-                        ))
-                    })
-                    .when_some(risk, |row, risk| {
-                        row.child(status_pill(
-                            &self.tokens,
-                            quick_command_risk_badge_label(&self.i18n, risk).to_uppercase(),
-                            StatusPillOptions::new(quick_command_risk_badge_tone(risk))
-                                .compact()
-                                .strong(),
-                        ))
-                    })
-                    .when_some(
-                        (!command.availability.host_patterns.is_empty()).then(|| {
-                            format!(
-                                "{}: {}",
-                                self.i18n.t(match command.availability.match_field {
-                                    QuickCommandMatchField::Host => {
-                                        "terminal.quick_commands.match_host"
-                                    }
-                                    QuickCommandMatchField::ConnectionName => {
-                                        "terminal.quick_commands.match_connection"
-                                    }
-                                    QuickCommandMatchField::All => {
-                                        "terminal.quick_commands.match_all"
-                                    }
-                                }),
-                                command.availability.host_patterns.join(", ")
-                            )
-                        }),
-                        |row, pattern| {
-                            row.child(
-                                status_pill(
-                                    &self.tokens,
-                                    pattern,
-                                    StatusPillOptions::new(StatusTone::Neutral).compact(),
-                                )
-                                .font_family(self.mono_font.clone()),
-                            )
-                        },
                     ),
             )
             .child(self.quick_command_launcher_run_button(
@@ -1125,7 +1096,7 @@ impl QuickCommandsView {
                                 command.command.clone(),
                                 theme.accent,
                                 0xd9 as f32 / 255.0,
-                                None,
+                                Some(self.mono_font.clone()),
                                 cx,
                             )),
                     )

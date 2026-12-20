@@ -24,6 +24,7 @@ oxideterm-security-key = { path = "../oxideterm-security-key" }
 oxideterm-topology = { path = "../oxideterm-topology" }
 oxideterm-x11-forwarding = { path = "../oxideterm-x11-forwarding" }
 parking_lot.workspace = true
+futures-util.workspace = true
 russh.workspace = true
 serde.workspace = true
 serde_json.workspace = true

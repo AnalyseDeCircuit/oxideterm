@@ -310,20 +310,15 @@ impl WorkspaceApp {
             .tab_node_mappings()
             .keys()
             .any(|tab_id| self.forwards_tab_is_visible(*tab_id, cx));
-        let visibility_changed = self.forwarding.update(cx, |forwarding, cx| {
+        self.forwarding.update(cx, |forwarding, cx| {
             forwarding.set_sampling_visible(sampling_visible, cx)
         });
-        if !visibility_changed || sampling_visible {
-            return;
-        }
 
         // Hiding the view stops only sampling profilers. Tunnel managers,
         // listeners, and SSH consumers retain their independent runtime owner.
         for node_id in self.forwarding.read(cx).tracked_port_profiler_nodes() {
             if let Some(connection_id) = self.forwarding_connection_id_for_node(&node_id) {
-                self.forwarding_service
-                    .registry()
-                    .stop_port_profiler(&connection_id);
+                self.stop_hidden_port_profiler(&connection_id, cx);
             }
         }
     }
@@ -582,7 +577,16 @@ impl WorkspaceApp {
     }
 
     fn forwards_tab_is_visible(&self, tab_id: TabId, cx: &App) -> bool {
-        self.tab_host.read(cx).surface_is_visible(tab_id)
+        let host = self.tab_host.read(cx);
+        if self.app_lock.locked || !host.surface_is_visible(tab_id) {
+            return false;
+        }
+        let container = host.container_tab_id(tab_id);
+        if host.is_detached(container) {
+            self.window_registry.is_detached_tab_visible(container)
+        } else {
+            self.window_registry.is_main_window_visible()
+        }
     }
 
     pub(in crate::workspace) fn forwarding_connection_id_for_node(

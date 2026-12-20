@@ -88,6 +88,25 @@ impl WorkspaceApp {
         cx.notify();
     }
 
+    pub(in crate::workspace) fn insert_terminal_project_task(
+        &mut self,
+        task: ProjectTask,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.active_terminal_project_key(cx) else {
+            return;
+        };
+        let Some(command) = self.terminal.read(cx).project_task_command(&key, &task) else {
+            return;
+        };
+        self.close_terminal_project_panel(cx);
+        self.ensure_terminal_command_sender_visible(cx);
+        let sender_id = self.replace_terminal_command_sender_text(command, cx);
+        self.focus_terminal_command_sender_input(sender_id, window, cx);
+        cx.notify();
+    }
+
     pub(in crate::workspace) fn handle_terminal_project_panel_key(
         &mut self,
         event: &KeyDownEvent,

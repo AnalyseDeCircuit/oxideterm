@@ -1021,6 +1021,7 @@ impl WorkspaceApp {
             self.set_main_window_active_tab(Some(tab_id), cx);
         }
         self.search.focused = Some(pane_id);
+        self.sync_plugin_overlay_visibility(cx);
     }
 
     pub(super) fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3682,8 +3683,9 @@ impl WorkspaceApp {
         cx: &mut App,
     ) {
         let pane_id = self.active_pane_id(cx);
-        let recording =
-            self.active_terminal_recording_status(cx).state == TerminalRecordingState::Recording;
+        let recording = !self.app_lock.locked
+            && self.window_registry.is_main_window_visible()
+            && self.active_terminal_recording_status(cx).state == TerminalRecordingState::Recording;
         self.tab_host.update(cx, |tab_host, cx| {
             tab_host.sync_recording_elapsed_tick(pane_id, recording, cx)
         });

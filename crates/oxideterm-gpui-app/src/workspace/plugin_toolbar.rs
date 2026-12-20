@@ -27,18 +27,8 @@ pub(in crate::workspace) struct PluginOverlayAnchor {
     /// card through a closed/opened pair while losing focus to a non-member
     /// pane only hides the holder.
     pub opened: bool,
-    /// Last visibility value delivered to the plugin; the poll only emits
-    /// changes so the plugin never receives duplicate notifications.
+    /// Last visibility delivered to the plugin, independent of open/close.
     pub visible: bool,
-    /// Whether a visibility poll loop was started for this member's
-    /// generation. The single-flight guard in the spawn helper checks it so
-    /// the member table never gets two concurrent loops.
-    pub timer_active: bool,
-    /// Monotonic counter captured at claim time. The visibility poll loop
-    /// compares it against the workspace counter each tick and exits when a
-    /// newer claim superseded it, so a release followed by a reclaim within
-    /// 1s cannot leave two concurrent loops polling the same table.
-    pub generation: u64,
 }
 
 /// Generic machinery for plugin-contributed terminal toolbar chips. The
@@ -133,7 +123,7 @@ impl WorkspaceApp {
     /// state. Membership is per pane and never preempts another pane: the
     /// card binding follows the active pane instead. A claim opens the card
     /// in place only when the claiming pane is already the bound one;
-    /// otherwise the pane only joins the table and the visibility poll opens
+    /// otherwise the pane only joins the table and the focus change opens
     /// the card when focus arrives. The runtime is started before
     /// `toolbar.overlayOpened` so the plugin process can receive it, and
     /// stopped only after `toolbar.overlayClosed` so a closing plugin still
@@ -149,7 +139,7 @@ impl WorkspaceApp {
     ) {
         if overlay {
             // One overlay action per pane: re-reporting the member's own
-            // action keeps its entry and generation; a different action
+            // action keeps its entry; a different action
             // replaces it.
             let reclaims = self
                 .plugin_overlay_members
@@ -197,11 +187,6 @@ impl WorkspaceApp {
                 }
             }
             if !reclaims {
-                // A fresh generation retires the previous poll loop: it
-                // observes the mismatch and exits, so a release followed by a
-                // quick reclaim cannot accumulate concurrent loops. The new
-                // loop is spawned below through the single-flight guard.
-                self.plugin_overlay_generation += 1;
                 self.plugin_overlay_members.insert(
                     pane_id,
                     PluginOverlayAnchor {
@@ -211,18 +196,11 @@ impl WorkspaceApp {
                         window: window_handle,
                         opened: false,
                         visible: false,
-                        timer_active: false,
-                        generation: self.plugin_overlay_generation,
                     },
                 );
             }
             self.sync_plugin_toolbar_runtime(plugin_id, cx);
-            if self.active_pane_id(cx) == Some(pane_id) {
-                // The new member owns the card now: hand it over from the
-                // previous holder in closed-then-opened order, mirroring the
-                // poll's rebind.
-                self.bind_plugin_overlay(pane_id, cx);
-            }
+            self.sync_plugin_overlay_visibility(cx);
             if let Some(previous) = &replaced {
                 // The replaced plugin's runtime may stop only after its
                 // overlay closed (dispatched above); otherwise a runtime still
@@ -232,7 +210,6 @@ impl WorkspaceApp {
                     self.sync_plugin_toolbar_runtime(&previous.plugin_id, cx);
                 }
             }
-            self.ensure_plugin_overlay_visibility_timer(cx);
         } else if self
             .plugin_overlay_members
             .get(&pane_id)
@@ -346,18 +323,18 @@ impl WorkspaceApp {
         });
     }
 
-    /// Poll-side mirror of the render gate for the member holding the card.
-    /// The card only paints in the member window, and `member.window` is
-    /// written only at claim time: after the pane moves to another window the
-    /// gate fails there while the pane can still be the active one, so the
-    /// poll must also require the member to point at the window that renders
-    /// it. Otherwise the plugin keeps polling the device for a card the user
-    /// cannot see.
+    /// Only the frontmost main window paints this card. A detached pane can
+    /// retain membership, but its former window must report it as hidden.
     fn plugin_overlay_member_visible(&self, pane_id: PaneId, cx: &App) -> bool {
         let Some(member) = self.plugin_overlay_members.get(&pane_id) else {
             return false;
         };
-        if self.active_pane_id(cx) != Some(member.pane_id) {
+        if self.active_pane_id(cx) != Some(member.pane_id)
+            || self.app_lock.locked
+            || !self.window_registry.is_main_window_visible()
+            || !self.window_registry.main_active
+            || !self.settings_store.settings().terminal.command_bar.enabled
+        {
             return false;
         }
         let Some(member_window) = member.window else {
@@ -372,115 +349,47 @@ impl WorkspaceApp {
         member_window.window_id() == main.window_id()
     }
 
-    /// Single-flight 1s poll that keeps the card bound to the active pane's
-    /// membership: when the bound member changes it reports the handover to
-    /// the plugins as `toolbar.overlayClosed` then `toolbar.overlayOpened`,
-    /// and while a member holds the card it reports focus or window changes as
-    /// `toolbar.overlayVisibilityChanged`. Losing focus to a non-member pane
-    /// only hides the card, so the holder keeps its open state. The loop owns
-    /// no business semantics and self-terminates once the member table is
-    /// empty or a newer claim superseded its generation, so at most one loop
-    /// is live for the table.
-    fn ensure_plugin_overlay_visibility_timer(&mut self, cx: &mut Context<Self>) {
-        // The loop serves the whole member table; only the newest claim's
-        // member carries it, so the single-flight guard lives there and older
-        // loops retire on their generation mismatch.
-        let generation = self.plugin_overlay_generation;
-        let Some(member) = self
+    pub(in crate::workspace) fn sync_plugin_overlay_visibility(&mut self, cx: &mut Context<Self>) {
+        if self.plugin_overlay_members.is_empty() {
+            return;
+        }
+        // Focus outside the member table hides the current card without closing it.
+        if let Some(bound) = self.plugin_overlay_bound(cx)
+            && !bound.opened
+        {
+            self.bind_plugin_overlay(bound.pane_id, cx);
+        }
+        let Some(holder) = self
             .plugin_overlay_members
-            .values_mut()
-            .find(|member| member.generation == generation)
+            .values()
+            .find(|member| member.opened)
+            .map(|member| member.pane_id)
         else {
             return;
         };
-        if member.timer_active {
+        let visible = self.plugin_overlay_member_visible(holder, cx);
+        let Some(member) = self.plugin_overlay_members.get_mut(&holder) else {
+            return;
+        };
+        if member.visible == visible {
             return;
         }
-        member.timer_active = true;
-        cx.spawn(async move |this, cx| {
-            loop {
-                // Background-executor timer (as in the settings watch loop) so
-                // the cadence is drivable by test virtual clocks.
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(1))
-                    .await;
-                let Ok(keep) = this.update(cx, |workspace, cx| {
-                    if workspace.plugin_overlay_members.is_empty() {
-                        return false;
-                    }
-                    if workspace.plugin_overlay_generation != generation {
-                        // A newer claim owns the loop now; its own loop serves
-                        // the table, so retire this one instead of polling the
-                        // replacement membership from two loops.
-                        return false;
-                    }
-                    let bound = workspace
-                        .active_pane_id(cx)
-                        .filter(|pane| workspace.plugin_overlay_members.contains_key(pane));
-                    let holder = workspace
-                        .plugin_overlay_members
-                        .iter()
-                        .find(|(_, member)| member.opened)
-                        .map(|(pane, _)| *pane);
-                    // A bound member takes the card from the previous holder;
-                    // an unbound table (focus on a non-member pane) keeps the
-                    // holder so the handover stays closed/opened-paired.
-                    if let Some(bound_pane) = bound {
-                        if bound != holder {
-                            workspace.bind_plugin_overlay(bound_pane, cx);
-                        }
-                    }
-                    // Mirror the render gate (window match included) for the
-                    // holder: a member whose window moved away, or a holder
-                    // that lost focus to a non-member pane, reports invisible.
-                    let Some(holder) = workspace
-                        .plugin_overlay_members
-                        .iter()
-                        .find(|(_, member)| member.opened)
-                        .map(|(pane, _)| *pane)
-                    else {
-                        return true;
-                    };
-                    let visible = workspace.plugin_overlay_member_visible(holder, cx);
-                    let changed = workspace
-                        .plugin_overlay_members
-                        .get(&holder)
-                        .is_some_and(|member| member.visible != visible);
-                    if changed {
-                        let member = &workspace.plugin_overlay_members[&holder];
-                        let plugin_id = member.plugin_id.clone();
-                        let payload = serde_json::json!({
-                            "actionId": member.action_id,
-                            "paneId": member.pane_id.0,
-                            "visible": visible,
-                        });
-                        if let Some(member) = workspace.plugin_overlay_members.get_mut(&holder) {
-                            member.visible = visible;
-                        }
-                        workspace.dispatch_native_plugin_event(
-                            plugin_id,
-                            plugin_host::NATIVE_PLUGIN_TOOLBAR_OVERLAY_VISIBILITY_CHANGED_EVENT,
-                            payload,
-                            cx,
-                        );
-                        cx.notify();
-                    }
-                    true
-                }) else {
-                    break;
-                };
-                if !keep {
-                    break;
-                }
-            }
-        })
-        .detach();
+        member.visible = visible;
+        let plugin_id = member.plugin_id.clone();
+        let payload = serde_json::json!({
+            "actionId": member.action_id,
+            "paneId": member.pane_id.0,
+            "visible": visible,
+        });
+        self.dispatch_native_plugin_event(
+            plugin_id,
+            plugin_host::NATIVE_PLUGIN_TOOLBAR_OVERLAY_VISIBILITY_CHANGED_EVENT,
+            payload,
+            cx,
+        );
+        cx.notify();
     }
 
-    /// The member the card is bound to: the overlay member in the active
-    /// pane. The binding is derived from focus and never stored, so a focus
-    /// change rebinds the render immediately while the visibility poll
-    /// reports the handover to the plugins.
     fn plugin_overlay_bound(&self, cx: &App) -> Option<&PluginOverlayAnchor> {
         let pane_id = self.active_pane_id(cx)?;
         self.plugin_overlay_members.get(&pane_id)
@@ -659,7 +568,7 @@ impl WorkspaceApp {
                 }
             });
         // A closed pane cannot hold the card: only its holder needs the closed
-        // event, and the remaining members rebind through the visibility poll.
+        // event, and remaining members follow the updated active pane.
         if let Some(member) = self.plugin_overlay_members.remove(pane_id) {
             if member.opened {
                 self.dispatch_native_plugin_event(
@@ -677,6 +586,7 @@ impl WorkspaceApp {
         for plugin_id in affected {
             self.sync_plugin_toolbar_runtime(&plugin_id, cx);
         }
+        self.sync_plugin_overlay_visibility(cx);
         self.sync_plugin_toolbar_state(cx);
     }
 
@@ -889,12 +799,11 @@ mod overlay_lifecycle_tests {
     use super::*;
     use crate::workspace::session_manager::tests::isolated_workspace_fixture;
     use gpui::TestAppContext;
-    use std::time::Duration;
 
     /// WorkspaceApp owns process-wide storage, so run the overlay state
     /// machine against an isolated portable fixture directory like the other
     /// workspace-level tests. The shell window registers as Main, which the
-    /// visibility poll compares against the member window.
+    /// visibility check compares against the member window.
     fn overlay_test_workspace(
         cx: &mut TestAppContext,
     ) -> Option<(Entity<WorkspaceApp>, gpui::AnyWindowHandle)> {
@@ -904,14 +813,14 @@ mod overlay_lifecycle_tests {
         settings.settings_mut().ssh_config.auto_load_hosts = false;
         settings.settings_mut().onboarding_completed = true;
         settings.save().unwrap();
-        // The claim path spawns the visibility poll loop on the workspace.
         cx.executor().allow_parking();
         let (shell, _window_cx) = cx.add_window_view(|window, cx| {
             let workspace = cx.new(|cx| WorkspaceApp::new(window, cx, None, None).unwrap());
             WorkspaceWindowShell::new(workspace, window, cx)
         });
         let workspace = shell.read_with(cx, |shell, _| shell.session_entity());
-        let window = workspace.update(cx, |workspace, _cx| {
+        let window = workspace.update(cx, |workspace, cx| {
+            workspace.handle_window_activation_change(true, true, cx);
             workspace
                 .window_registry
                 .handle_for_role(window_registry::WindowRole::Main)
@@ -978,7 +887,7 @@ mod overlay_lifecycle_tests {
                 ("p", "a1")
             );
             assert!(member.opened);
-            assert!(member.timer_active);
+            assert!(member.visible);
 
             ws.apply_plugin_overlay_lifecycle("p", "a2", true, second, Some(window), cx);
             assert_eq!(ws.plugin_overlay_members.len(), 2);
@@ -991,11 +900,8 @@ mod overlay_lifecycle_tests {
                 !second_member.opened,
                 "an inactive claim must not open the card"
             );
-            assert_eq!(second_member.generation, ws.plugin_overlay_generation);
-            assert!(
-                second_member.timer_active,
-                "the newest claim carries the poll loop"
-            );
+            assert!(!second_member.visible);
+            assert!(ws.plugin_overlay_members[&first].visible);
 
             // Releasing one member drops only that member.
             ws.apply_plugin_overlay_lifecycle("p", "a1", false, first, Some(window), cx);
@@ -1004,10 +910,8 @@ mod overlay_lifecycle_tests {
             ws.apply_plugin_overlay_lifecycle("p", "a2", false, second, Some(window), cx);
             assert!(ws.plugin_overlay_members.is_empty());
 
-            // A second action on the same pane replaces the member in place with a
-            // newer generation; re-reporting keeps it and non-member release is ignored.
+            // Re-reporting an action keeps its binding and ignores unrelated releases.
             ws.apply_plugin_overlay_lifecycle("p", "a1", true, first, Some(window), cx);
-            let first_generation = ws.plugin_overlay_members[&first].generation;
             assert!(ws.plugin_overlay_members[&first].opened);
 
             ws.apply_plugin_overlay_lifecycle("p", "a2", true, first, Some(window), cx);
@@ -1020,17 +924,17 @@ mod overlay_lifecycle_tests {
                 replaced.opened,
                 "the bound pane's card moved to the new action"
             );
-            assert!(replaced.generation > first_generation);
+            assert!(replaced.visible);
             assert_eq!(ws.plugin_overlay_members.len(), 1);
 
-            let generation = replaced.generation;
             ws.apply_plugin_overlay_lifecycle("p", "a2", true, first, Some(window), cx);
-            assert_eq!(ws.plugin_overlay_members[&first].generation, generation);
+            assert!(ws.plugin_overlay_members[&first].opened);
+            assert!(ws.plugin_overlay_members[&first].visible);
 
             ws.apply_plugin_overlay_lifecycle("p", "a1", false, first, Some(window), cx);
             assert_eq!(ws.plugin_overlay_members[&first].action_id, "a2");
 
-            // Release then reclaim advances the generation so retired poll loops cannot match.
+            // A fresh claim on the same pane must be visible without a timer tick.
             ws.apply_plugin_overlay_lifecycle("p", "a2", false, first, Some(window), cx);
             assert!(ws.plugin_overlay_members.is_empty());
 
@@ -1039,8 +943,7 @@ mod overlay_lifecycle_tests {
                 .plugin_overlay_members
                 .get(&first)
                 .expect("reclaim registers");
-            assert!(reclaimed.generation > generation);
-            assert!(reclaimed.timer_active);
+            assert!(reclaimed.opened && reclaimed.visible);
 
             // Closing a pane removes only that pane's membership and toolbar state entries.
             ws.apply_plugin_overlay_lifecycle("p", "a3", true, second, Some(window), cx);
@@ -1059,7 +962,7 @@ mod overlay_lifecycle_tests {
     }
 
     #[gpui::test]
-    fn plugin_overlay_poll_tracks_visibility_focus_loss_and_handover(cx: &mut TestAppContext) {
+    fn plugin_overlay_tracks_visibility_focus_loss_and_handover(cx: &mut TestAppContext) {
         let Some((workspace, window)) = overlay_test_workspace(cx) else {
             return;
         };
@@ -1069,8 +972,7 @@ mod overlay_lifecycle_tests {
             ws.apply_plugin_overlay_lifecycle("p", "a2", true, second, Some(window), cx);
         });
 
-        // Initial tick: the focused active member holds the card and reports visible.
-        cx.executor().advance_clock(Duration::from_secs(1));
+        // The active member reports visibility before any timer advances.
         cx.run_until_parked();
         workspace.read_with(cx, |ws, _cx| {
             let member = &ws.plugin_overlay_members[&first];
@@ -1079,13 +981,20 @@ mod overlay_lifecycle_tests {
             assert!(!ws.plugin_overlay_members[&second].opened);
         });
 
+        workspace.update(cx, |ws, cx| {
+            ws.handle_window_activation_change(false, true, cx);
+            assert!(!ws.plugin_overlay_members[&first].visible);
+            assert!(ws.plugin_overlay_members[&first].opened);
+            ws.handle_window_activation_change(true, true, cx);
+            assert!(ws.plugin_overlay_members[&first].visible);
+        });
         // Moving focus to a non-member pane hides the card without closing it.
         workspace.update(cx, |ws, cx| {
             ws.tab_host.update(cx, |host, _cx| {
                 assert!(host.set_active_pane(Some(TabId(1)), third));
             });
+            ws.sync_active_tab_surface(cx);
         });
-        cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         workspace.read_with(cx, |ws, _cx| {
             let member = &ws.plugin_overlay_members[&first];
@@ -1108,8 +1017,8 @@ mod overlay_lifecycle_tests {
             ws.tab_host.update(cx, |host, _cx| {
                 assert!(host.set_active_pane(Some(TabId(1)), second));
             });
+            ws.sync_active_tab_surface(cx);
         });
-        cx.executor().advance_clock(Duration::from_secs(1));
         cx.run_until_parked();
         workspace.read_with(cx, |ws, _cx| {
             let old_holder = &ws.plugin_overlay_members[&first];

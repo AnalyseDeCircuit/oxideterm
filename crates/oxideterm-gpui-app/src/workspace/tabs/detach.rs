@@ -2206,6 +2206,10 @@ mod tests {
         cx.simulate_mouse_down(position, MouseButton::Right, gpui::Modifiers::default());
         cx.simulate_mouse_up(position, MouseButton::Right, gpui::Modifiers::default());
         cx.update(|w, cx| w.draw(cx).clear(cx));
+        if let Some(layout_bounds) = cx.debug_bounds("tab-context-menu-layout") {
+            cx.simulate_click(layout_bounds.center(), gpui::Modifiers::default());
+            cx.update(|w, cx| w.draw(cx).clear(cx));
+        }
         assert!(cx.debug_bounds("tab-context-menu-detach").is_some());
         let rename = cx.debug_bounds("tab-context-menu-rename").unwrap().center();
         cx.simulate_click(rename, gpui::Modifiers::default());

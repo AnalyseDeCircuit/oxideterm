@@ -1490,7 +1490,10 @@
     "confirm_close_tabs_to_right_title": "Close Tabs to the Right",
     "confirm_close_tabs_to_right_desc": "Close {{count}} tabs to the right? Active SSH sessions will be disconnected.",
     "send_to_background": "Send to Background",
-    "child_process_warning": "This terminal has running child processes. Close anyway?"
+    "child_process_warning": "This terminal has running child processes. Close anyway?",
+    "session_submenu": "Host & session",
+    "layout_submenu": "Split & window",
+    "close_more_submenu": "Close more"
   },
   "remote_desktop": {
     "rdp_preview_title": "RDP Preview",
@@ -1498,7 +1501,13 @@
     "spice_preview_title": "SPICE Preview",
     "provider_missing": "Remote desktop provider is unavailable.",
     "plugin_ready": "The remote desktop plugin is installed and enabled.",
+    "plugin_disabled": "The {{name}} plugin is installed but disabled. Enable it in Plugin Manager, then retry.",
+    "plugin_status_not_installed": "Not installed",
+    "plugin_status_disabled": "Disabled",
+    "plugin_status_unavailable": "Unavailable",
     "plugin_required": "Install or enable the remote desktop plugin before connecting.",
+    "install_plugin": "Install plugin",
+    "enable_plugin": "Enable plugin",
     "manage_plugin": "Manage plugin",
     "session_missing": "Remote desktop session is unavailable.",
     "reconnect": "Reconnect",

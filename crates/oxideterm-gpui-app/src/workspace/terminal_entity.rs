@@ -62,8 +62,9 @@ pub(in crate::workspace) struct WorkspaceTerminalEntity {
     git_rx: std::sync::mpsc::Receiver<TerminalGitProbeDelivery>,
     git_store: GitStatusStore,
     active_git_probe_key: Option<GitProbeKey>,
-    git_probe_schedule_generation: u64,
-    git_probe_schedule_task: Option<Task<()>>,
+    metadata_generation: u64,
+    metadata_task: Option<Task<()>>,
+    metadata_backed_off: bool,
     pub(super) git_action_tx: delivery::ActiveDeliverySender<terminal_git::TerminalGitDelivery>,
     pub(super) git_action_rx: std::sync::mpsc::Receiver<terminal_git::TerminalGitDelivery>,
     // The command bar's mutually exclusive panels can stay open while the sender owns input.
@@ -73,8 +74,6 @@ pub(in crate::workspace) struct WorkspaceTerminalEntity {
     project_rx: std::sync::mpsc::Receiver<terminal_project::TerminalProjectDelivery>,
     project_store: ProjectStatusStore,
     active_project_probe_key: Option<ProjectProbeKey>,
-    project_probe_schedule_generation: u64,
-    project_probe_schedule_task: Option<Task<()>>,
     project_tasks_enabled: bool,
     project_panel: terminal_project::TerminalProjectPanelState,
     pub(super) cwd_tx: delivery::ActiveDeliverySender<terminal_cwd::TerminalCwdDelivery>,
@@ -86,6 +85,7 @@ pub(in crate::workspace) struct WorkspaceTerminalEntity {
     pub(super) cast_seek_dragging: bool,
     pub(super) cast_tick_generation: u64,
     pub(super) cast_tick_scheduled: bool,
+    pub(super) cast_hidden: bool,
     pub(super) cast_tick_task: Option<Task<()>>,
     pub(super) quick_commands: quick_commands::TerminalQuickCommandsState,
     broadcast: TerminalBroadcastState,
@@ -145,8 +145,9 @@ impl WorkspaceTerminalEntity {
             git_rx,
             git_store: GitStatusStore::default(),
             active_git_probe_key: None,
-            git_probe_schedule_generation: 0,
-            git_probe_schedule_task: None,
+            metadata_generation: 0,
+            metadata_task: None,
+            metadata_backed_off: false,
             git_action_tx,
             git_action_rx,
             command_panel_input_focused: false,
@@ -155,8 +156,6 @@ impl WorkspaceTerminalEntity {
             project_rx,
             project_store: ProjectStatusStore::default(),
             active_project_probe_key: None,
-            project_probe_schedule_generation: 0,
-            project_probe_schedule_task: None,
             project_tasks_enabled: false,
             project_panel: terminal_project::TerminalProjectPanelState::default(),
             cwd_tx,
@@ -168,6 +167,7 @@ impl WorkspaceTerminalEntity {
             cast_seek_dragging: false,
             cast_tick_generation: 0,
             cast_tick_scheduled: false,
+            cast_hidden: false,
             cast_tick_task: None,
             quick_commands: quick_commands::TerminalQuickCommandsState::load(settings_path),
             broadcast: TerminalBroadcastState::default(),
@@ -496,42 +496,82 @@ impl WorkspaceTerminalEntity {
         }
     }
 
-    pub(in crate::workspace) fn set_active_git_probe_key(
+    fn set_metadata_targets(
         &mut self,
-        key: Option<GitProbeKey>,
+        git: Option<GitProbeKey>,
+        project: Option<ProjectProbeKey>,
         cx: &mut Context<Self>,
     ) {
-        if self.active_git_probe_key == key {
+        if self.active_git_probe_key == git && self.active_project_probe_key == project {
             return;
         }
-        self.active_git_probe_key = key.clone();
-        self.git_probe_schedule_generation = self.git_probe_schedule_generation.wrapping_add(1);
-        self.git_probe_schedule_task = None;
-        let Some(key) = key else {
+        self.active_git_probe_key = git;
+        self.active_project_probe_key = project;
+        self.schedule_metadata(cx);
+    }
+
+    pub(in crate::workspace) fn metadata_activity(&mut self, cx: &mut Context<Self>) {
+        // Never restart a short deadline on every command in a burst.
+        if self.metadata_backed_off {
+            self.schedule_metadata(cx);
+        } else {
+            self.refresh_metadata(false, cx);
+        }
+    }
+
+    fn refresh_metadata(&mut self, idle: bool, cx: &mut Context<Self>) {
+        use oxideterm_environment::{GitProbeState, ProjectProbeState};
+        const NEGATIVE_TTL_MS: u64 = 60_000;
+        if let Some(key) = &self.active_git_probe_key {
+            let negative = self.git_store.get(key).is_some_and(|entry| {
+                matches!(
+                    entry.state(),
+                    GitProbeState::NotRepository | GitProbeState::GitUnavailable
+                ) && terminal_git::terminal_git_now_ms().saturating_sub(entry.updated_at_ms())
+                    < NEGATIVE_TTL_MS
+            });
+            if !idle || !negative {
+                self.maybe_refresh_git(key.clone(), cx);
+            }
+        }
+        if let Some(key) = &self.active_project_probe_key {
+            let negative = self.project_store.get(key).is_some_and(|entry| {
+                matches!(entry.state(), ProjectProbeState::NoProject)
+                    && terminal_project_now_ms().saturating_sub(entry.updated_at_ms())
+                        < NEGATIVE_TTL_MS
+            });
+            if !idle || !negative {
+                self.maybe_refresh_project(key.clone(), cx);
+            }
+        }
+    }
+
+    fn schedule_metadata(&mut self, cx: &mut Context<Self>) {
+        self.metadata_generation = self.metadata_generation.wrapping_add(1);
+        self.metadata_task = None;
+        self.metadata_backed_off = false;
+        if self.active_git_probe_key.is_none() && self.active_project_probe_key.is_none() {
             return;
-        };
-        self.maybe_refresh_git(key.clone(), cx);
-        let generation = self.git_probe_schedule_generation;
-        self.git_probe_schedule_task = Some(cx.spawn(async move |terminal, cx| {
+        }
+        self.refresh_metadata(false, cx);
+        let generation = self.metadata_generation;
+        self.metadata_task = Some(cx.spawn(async move |terminal, cx| {
+            let mut interval = Duration::from_millis(
+                terminal_git::TERMINAL_GIT_PROBE_TTL_MS.min(TERMINAL_PROJECT_PROBE_TTL_MS),
+            );
             loop {
-                Timer::after(Duration::from_millis(
-                    terminal_git::TERMINAL_GIT_PROBE_TTL_MS,
-                ))
-                .await;
-                let should_continue = terminal
-                    .update(cx, |terminal, cx| {
-                        if terminal.git_probe_schedule_generation != generation
-                            || terminal.active_git_probe_key.as_ref() != Some(&key)
-                        {
-                            return false;
-                        }
-                        terminal.maybe_refresh_git(key.clone(), cx);
-                        true
-                    })
-                    .unwrap_or(false);
-                if !should_continue {
-                    break;
-                }
+                cx.background_executor().timer(interval).await;
+                let Ok(true) = terminal.update(cx, |terminal, cx| {
+                    if generation != terminal.metadata_generation {
+                        return false;
+                    }
+                    terminal.metadata_backed_off = true;
+                    terminal.refresh_metadata(true, cx);
+                    true
+                }) else {
+                    return;
+                };
+                interval = (interval * 2).min(Duration::from_secs(60));
             }
         }));
     }
@@ -546,55 +586,13 @@ impl WorkspaceTerminalEntity {
         }
         self.project_tasks_enabled = enabled;
         if !enabled {
-            self.set_active_project_probe_key(None, cx);
+            self.set_metadata_targets(self.active_git_probe_key.clone(), None, cx);
             // Disabling invalidates in-flight generations so late completions
             // cannot leave a permanently loading cache entry.
             self.project_store.retain_keys(|_| false);
             self.project_panel.close();
             cx.emit(WorkspaceTerminalEvent::ProjectMetadataChanged);
         }
-    }
-
-    pub(in crate::workspace) fn set_active_project_probe_key(
-        &mut self,
-        key: Option<ProjectProbeKey>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.active_project_probe_key == key {
-            return;
-        }
-        self.active_project_probe_key = key.clone();
-        self.project_probe_schedule_generation =
-            self.project_probe_schedule_generation.wrapping_add(1);
-        self.project_probe_schedule_task = None;
-        let Some(key) = key else {
-            return;
-        };
-        if !self.project_tasks_enabled {
-            return;
-        }
-        self.maybe_refresh_project(key.clone(), cx);
-        let generation = self.project_probe_schedule_generation;
-        self.project_probe_schedule_task = Some(cx.spawn(async move |terminal, cx| {
-            loop {
-                Timer::after(Duration::from_millis(TERMINAL_PROJECT_PROBE_TTL_MS)).await;
-                let should_continue = terminal
-                    .update(cx, |terminal, cx| {
-                        if terminal.project_probe_schedule_generation != generation
-                            || terminal.active_project_probe_key.as_ref() != Some(&key)
-                            || !terminal.project_tasks_enabled
-                        {
-                            return false;
-                        }
-                        terminal.maybe_refresh_project(key.clone(), cx);
-                        true
-                    })
-                    .unwrap_or(false);
-                if !should_continue {
-                    break;
-                }
-            }
-        }));
     }
 
     pub(in crate::workspace) fn maybe_refresh_project(
@@ -834,14 +832,16 @@ impl WorkspaceApp {
             self.remember_ssh_terminal_pane(pane, cx);
         }
         let project_tasks_enabled = self.terminal_project_tasks_enabled();
-        let git_key = self.active_terminal_git_key(cx);
-        let project_key = project_tasks_enabled
+        let visible = !self.app_lock.locked
+            && self.window_registry.is_main_window_visible()
+            && self.settings_store.settings().terminal.command_bar.enabled;
+        let git_key = visible.then(|| self.active_terminal_git_key(cx)).flatten();
+        let project_key = (visible && project_tasks_enabled)
             .then(|| self.active_terminal_project_key(cx))
             .flatten();
         self.terminal.update(cx, |terminal, cx| {
             terminal.set_project_tasks_enabled(project_tasks_enabled, cx);
-            terminal.set_active_git_probe_key(git_key, cx);
-            terminal.set_active_project_probe_key(project_key, cx);
+            terminal.set_metadata_targets(git_key, project_key, cx);
         });
     }
 }
@@ -969,29 +969,28 @@ pub(super) mod tests {
 
         terminal.update(cx, |terminal, cx| {
             terminal.set_project_tasks_enabled(true, cx);
-            terminal.set_active_git_probe_key(Some(git_first.clone()), cx);
-            terminal.set_active_project_probe_key(Some(project_first.clone()), cx);
-            let git_generation = terminal.git_probe_schedule_generation;
-            let project_generation = terminal.project_probe_schedule_generation;
-            assert!(terminal.git_probe_schedule_task.is_some());
-            assert!(terminal.project_probe_schedule_task.is_some());
+            terminal.set_metadata_targets(Some(git_first.clone()), Some(project_first.clone()), cx);
+            let generation = terminal.metadata_generation;
+            assert!(terminal.metadata_task.is_some());
 
-            terminal.set_active_git_probe_key(Some(git_second.clone()), cx);
-            terminal.set_active_project_probe_key(Some(project_second.clone()), cx);
-            assert_ne!(terminal.git_probe_schedule_generation, git_generation);
-            assert_ne!(
-                terminal.project_probe_schedule_generation,
-                project_generation
+            terminal.set_metadata_targets(
+                Some(git_second.clone()),
+                Some(project_second.clone()),
+                cx,
+            );
+            assert_ne!(terminal.metadata_generation, generation);
+            assert_eq!(terminal.active_git_probe_key.as_ref(), Some(&git_second));
+            assert_eq!(
+                terminal.active_project_probe_key.as_ref(),
+                Some(&project_second)
             );
             // Switching the active context stops only future scheduling. The
             // previous key's cache and any in-flight delivery remain valid.
             assert!(terminal.git_store.get(&git_first).is_some());
             assert!(terminal.project_store.get(&project_first).is_some());
 
-            terminal.set_active_git_probe_key(None, cx);
-            terminal.set_active_project_probe_key(None, cx);
-            assert!(terminal.git_probe_schedule_task.is_none());
-            assert!(terminal.project_probe_schedule_task.is_none());
+            terminal.set_metadata_targets(None, None, cx);
+            assert!(terminal.metadata_task.is_none());
             assert!(terminal.git_store.get(&git_first).is_some());
             assert!(terminal.project_store.get(&project_first).is_some());
         });

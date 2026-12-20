@@ -142,7 +142,6 @@ pub(in crate::workspace) enum TerminalGitPanelSection {
     #[default]
     Changes,
     Resolve,
-    History,
     More,
 }
 
@@ -152,7 +151,6 @@ impl TerminalGitPanelSection {
             Self::Branches => "terminal.git.section_branches",
             Self::Changes => "terminal.git.section_changes",
             Self::Resolve => "terminal.git.section_resolve",
-            Self::History => "terminal.git.section_history",
             Self::More => "terminal.git.section_more",
         }
     }
@@ -1205,6 +1203,9 @@ pub(super) async fn run_local_git_probe(cwd: &str) -> GitProbeOutcome {
             ));
         }
     };
+    if !root.success {
+        return GitProbeOutcome::NotRepository;
+    }
     let branch = run_local_git_command(cwd, git_branch_args())
         .await
         .unwrap_or_else(|_| GitCommandOutput::failure(""));

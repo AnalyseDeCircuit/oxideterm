@@ -645,6 +645,14 @@ impl Drop for ConnectionConsumerLease {
 }
 
 impl SshConnectionHandle {
+    pub(crate) fn has_terminal_consumer(&self) -> bool {
+        self.entry
+            .consumers
+            .read()
+            .iter()
+            .any(|c| matches!(c, ConnectionConsumer::Terminal(_)))
+    }
+
     pub(crate) async fn lock_transport_setup(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.entry.transport_setup.lock().await
     }
@@ -1741,7 +1749,10 @@ impl SshConnectionRegistry {
             effective_active_probe_timeout(timeout, handle.recent_rtt(ACTIVE_PROBE_RTT_MAX_AGE));
         let fail_threshold = u64::from(handle.config().keep_alive_count_max.max(1));
 
-        match handle.probe_alive(effective_timeout).await {
+        match handle
+            .probe_active_round_trip(effective_timeout, force)
+            .await
+        {
             KeepaliveProbeResult::Ok => {
                 handle.entry.reset_heartbeat_failures();
                 handle.entry.touch();

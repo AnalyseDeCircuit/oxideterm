@@ -149,6 +149,7 @@ pub enum TerminalPaneEvent {
     BellActivity,
     // CWD payloads stay pane-owned; Workspace only recomputes the active metadata key.
     CurrentDirectoryChanged,
+    CommandCompleted,
     // Recording contents stay pane-owned; consumers only reschedule visible elapsed chrome.
     RecordingStatusChanged,
     // Session log contents and paths stay pane-owned; consumers only refresh log controls.
@@ -4227,8 +4228,14 @@ impl TerminalPane {
         let render_stats_changed = self.is_presented() && self.update_render_stats(&report, now);
 
         let mut event_effect = TerminalEventEffect::default();
+        let mut command_completed = false;
         for event in events {
+            command_completed |= matches!(&event, TerminalEvent::ShellIntegration(shell)
+                if shell.kind == oxideterm_terminal::ShellIntegrationEventKind::CommandEnd);
             event_effect.combine(self.handle_terminal_event(event, cx));
+        }
+        if command_completed && self.is_presented() {
+            cx.emit(TerminalPaneEvent::CommandCompleted);
         }
 
         let cleared_command_mark_selection = self.clear_command_mark_selection_for_tui_mode(mode);

@@ -196,6 +196,15 @@ impl BrowserConnectionCapabilities {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RemoteDesktopPluginStatus {
+    #[default]
+    NotInstalled,
+    Disabled,
+    Unavailable,
+    Ready,
+}
+
 #[derive(Clone, Default)]
 pub struct ConnectionFormEnvironment {
     pub global_upstream_proxy_configured: bool,
@@ -216,8 +225,9 @@ pub struct ConnectionFormEnvironment {
     pub mosh_available: bool,
     pub et_available: bool,
     pub x11_vcxsrv_available: bool,
-    pub rdp_available: bool,
-    pub vnc_available: bool,
+    pub rdp_plugin_status: RemoteDesktopPluginStatus,
+    pub vnc_plugin_status: RemoteDesktopPluginStatus,
+    pub spice_plugin_status: RemoteDesktopPluginStatus,
     pub spice_capabilities: Option<oxideterm_remote_desktop::RemoteDesktopProviderCapabilities>,
     pub panel_glass: bool,
 }

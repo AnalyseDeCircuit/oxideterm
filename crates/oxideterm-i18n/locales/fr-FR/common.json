@@ -1490,7 +1490,10 @@
     "confirm_close_tabs_to_right_title": "Fermer les onglets à droite",
     "confirm_close_tabs_to_right_desc": "Fermer les {{count}} onglets à droite ? Les sessions SSH actives seront déconnectées.",
     "send_to_background": "Envoyer en arrière-plan",
-    "child_process_warning": "Ce terminal a des processus enfants en cours d’exécution. Fermer quand même ?"
+    "child_process_warning": "Ce terminal a des processus enfants en cours d’exécution. Fermer quand même ?",
+    "session_submenu": "Hôte et session",
+    "layout_submenu": "Division et fenêtre",
+    "close_more_submenu": "Fermer plus"
   },
   "remote_desktop": {
     "rdp_preview_title": "Aperçu RDP",
@@ -1498,7 +1501,13 @@
     "spice_preview_title": "Aperçu SPICE",
     "provider_missing": "Le fournisseur de bureau distant est indisponible.",
     "plugin_ready": "Le module de bureau à distance est installé et activé.",
+    "plugin_disabled": "Le module {{name}} est installé mais désactivé. Activez-le dans le gestionnaire d’extensions puis réessayez.",
+    "plugin_status_not_installed": "Non installé",
+    "plugin_status_disabled": "Désactivé",
+    "plugin_status_unavailable": "Indisponible",
     "plugin_required": "Installez ou activez le module de bureau à distance avant la connexion.",
+    "install_plugin": "Installer le module",
+    "enable_plugin": "Activer le module",
     "manage_plugin": "Gérer le module",
     "session_missing": "La session de bureau distant est indisponible.",
     "reconnect": "Reconnecter",

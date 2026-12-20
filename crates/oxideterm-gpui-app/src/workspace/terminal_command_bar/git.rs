@@ -156,6 +156,10 @@ impl WorkspaceApp {
             (TerminalGitPanelSection::Resolve, None) => TerminalGitPanelSection::Changes,
             (section, _) => section,
         };
+        let changed_count = snapshot
+            .as_ref()
+            .map(|snapshot| snapshot.status.paths().len())
+            .unwrap_or(0);
 
         let mut panel = context_menu_pointer_event_boundary(
             command_panel(
@@ -163,8 +167,10 @@ impl WorkspaceApp {
                 CommandPanelOptions::new()
                     .width(TERMINAL_GIT_BRANCH_MENU_WIDTH)
                     .max_width_ratio(0.96)
+                    .padding(SurfacePadding::Compact)
                     .terminal_owned(),
             )
+            .gap(px(6.0))
             .absolute()
             // The retired command input no longer adds a second row below the toolbar.
             .bottom(px(TERMINAL_COMMAND_TOOLBAR_HEIGHT))
@@ -180,14 +186,18 @@ impl WorkspaceApp {
         );
 
         if let Some(snapshot) = snapshot {
-            panel = panel.child(self.render_terminal_git_context_header(snapshot));
+            panel = panel.child(self.render_terminal_git_context_header(snapshot, cx));
         }
-        panel = panel.child(self.render_terminal_git_section_tabs(active_section, operation, cx));
+        panel = panel.child(self.render_terminal_git_section_tabs(
+            active_section,
+            operation,
+            changed_count,
+            cx,
+        ));
 
         let section = match active_section {
             TerminalGitPanelSection::Branches => self.render_terminal_git_branches_section(cx),
             TerminalGitPanelSection::Changes => self.render_terminal_git_changes_section(cx),
-            TerminalGitPanelSection::History => self.render_terminal_git_history_section(cx),
             TerminalGitPanelSection::More => self.render_terminal_git_more_section(cx),
             TerminalGitPanelSection::Resolve => {
                 self.render_terminal_git_resolve_section(operation, cx)
@@ -195,9 +205,6 @@ impl WorkspaceApp {
         };
         panel = panel.child(
             command_panel_body(&self.tokens)
-                // GPUI scroll containers do not contribute a reliable intrinsic
-                // flex height, so the panel body owns an explicit stable viewport.
-                .h(px(TERMINAL_GIT_BRANCH_MENU_BODY_HEIGHT))
                 .min_h(px(0.0))
                 .max_h(px(TERMINAL_GIT_BRANCH_MENU_BODY_MAX_HEIGHT))
                 .overflow_y_scrollbar()
@@ -210,6 +217,7 @@ impl WorkspaceApp {
     pub(super) fn render_terminal_git_context_header(
         &self,
         snapshot: oxideterm_environment::GitRepositorySnapshot,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
         let branch_label = if snapshot.branch.is_detached() {
@@ -220,107 +228,178 @@ impl WorkspaceApp {
         let repo_root = snapshot.repo_root;
         let repository_name = terminal_git_path_label(&repo_root).file_name.to_string();
         let status = snapshot.status;
-        let mut metrics = div()
+        let upstream = status.upstream().map(str::to_string);
+        let ahead = status.ahead();
+        let behind = status.behind();
+        let push_action = if upstream.is_some() {
+            TerminalGitRepositoryAction::Push
+        } else {
+            TerminalGitRepositoryAction::Publish
+        };
+
+        let sync_actions = div()
             .flex_none()
-            .max_w(px(210.0))
-            .min_w(px(0.0))
-            .overflow_hidden()
             .flex()
             .items_center()
-            .justify_end()
-            .gap(px(4.0));
-
-        // The header is a probe result, not a command preview. It keeps the
-        // popover tied to the active terminal/worktree before any action runs.
-        if let Some(upstream) = status.upstream() {
-            metrics = metrics
-                .child(self.render_terminal_git_data_hint_with_width(upstream.to_string(), 260.0));
-        }
-        if status.ahead() > 0 {
-            metrics = metrics.child(self.render_terminal_git_icon_count_chip(
-                LucideIcon::ArrowUp,
-                status.ahead(),
-                rgba(0x86efacff),
-            ));
-        }
-        if status.behind() > 0 {
-            metrics = metrics.child(self.render_terminal_git_icon_count_chip(
+            .gap(px(4.0))
+            .child(self.render_terminal_git_header_sync_button(
+                TerminalGitRepositoryAction::Fetch,
+                LucideIcon::RefreshCw,
+                None,
+                rgb(theme.text_muted),
+                upstream.as_deref(),
+                cx,
+            ))
+            .child(self.render_terminal_git_header_sync_button(
+                TerminalGitRepositoryAction::Pull,
                 LucideIcon::ArrowDown,
-                status.behind(),
-                rgba(0x67e8f9ff),
+                (behind > 0).then_some(behind),
+                if behind > 0 {
+                    rgba(0x67e8f9ff)
+                } else {
+                    rgb(theme.text_muted)
+                },
+                upstream.as_deref(),
+                cx,
+            ))
+            .child(self.render_terminal_git_header_sync_button(
+                push_action,
+                LucideIcon::ArrowUp,
+                (ahead > 0).then_some(ahead),
+                if ahead > 0 {
+                    rgba(0x86efacff)
+                } else {
+                    rgb(theme.text_muted)
+                },
+                upstream.as_deref(),
+                cx,
             ));
-        }
-        if status.staged() > 0 {
-            metrics = metrics.child(self.render_terminal_git_label_count_chip(
-                "terminal.git.path_state_staged",
-                status.staged(),
-                StatusTone::Success,
-            ));
-        }
-        if status.modified() > 0 {
-            metrics = metrics.child(self.render_terminal_git_label_count_chip(
-                "terminal.git.path_state_modified",
-                status.modified(),
-                StatusTone::Warning,
-            ));
-        }
-        if status.untracked() > 0 {
-            metrics = metrics.child(self.render_terminal_git_label_count_chip(
-                "terminal.git.path_state_untracked",
-                status.untracked(),
-                StatusTone::Info,
-            ));
-        }
-        if status.conflicts() > 0 {
-            metrics = metrics.child(self.render_terminal_git_label_count_chip(
-                "terminal.git.path_state_conflict",
-                status.conflicts(),
-                StatusTone::Error,
-            ));
-        }
 
-        // Keep repository identity on one compact line. The active terminal
-        // already exposes the full CWD, so the SCM surface prioritizes the
-        // repository name and branch like a dedicated source-control sidebar.
         div()
-            .min_h(px(38.0))
-            .px(px(8.0))
+            .w_full()
+            .min_w_0()
+            .px(px(6.0))
+            .pb(px(6.0))
             .flex()
             .items_center()
-            .gap(px(7.0))
+            .justify_between()
+            .gap(px(8.0))
             .border_b_1()
-            .border_color(rgba((theme.border << 8) | 0x52))
-            .child(Self::render_lucide_icon(
-                LucideIcon::FolderOpen,
-                13.0,
-                rgb(theme.text_muted),
-            ))
-            .child(
-                div()
-                    .max_w(px(150.0))
-                    .truncate()
-                    .text_size(px(11.0))
-                    .font_family(self.terminal_git_mono_font())
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(theme.text))
-                    .child(repository_name),
-            )
-            .child(Self::render_lucide_icon(
-                LucideIcon::GitFork,
-                11.0,
-                rgb(theme.text_muted),
-            ))
+            .border_color(rgba((theme.border << 8) | 0x66))
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(10.0))
-                    .font_family(self.terminal_git_mono_font())
-                    .text_color(rgb(theme.accent))
-                    .child(branch_label),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(Self::render_lucide_icon(
+                        LucideIcon::GitFork,
+                        13.0,
+                        rgb(theme.text_muted),
+                    ))
+                    .child(
+                        div()
+                            .max_w(px(140.0))
+                            .truncate()
+                            .text_size(px(12.0))
+                            .font_family(self.terminal_git_mono_font())
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.text))
+                            .child(repository_name),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(11.0))
+                            .text_color(rgb(theme.text_muted))
+                            .child("/"),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .text_size(px(12.0))
+                            .font_family(self.terminal_git_mono_font())
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(theme.accent))
+                            .child(branch_label),
+                    ),
             )
-            .child(metrics)
+            .child(sync_actions)
+            .into_any_element()
+    }
+
+    fn render_terminal_git_header_sync_button(
+        &self,
+        action: TerminalGitRepositoryAction,
+        icon: LucideIcon,
+        count: Option<u32>,
+        color: Rgba,
+        upstream: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.tokens.ui;
+        let label = self
+            .i18n
+            .t(terminal_git_repository_action_label_key(action));
+        let tooltip = match upstream {
+            Some(upstream) => format!("{label} · {upstream}"),
+            None => label,
+        };
+        let tooltip_id = format!("terminal-git-header-sync-{action:?}");
+        let element_id = SharedString::from(tooltip_id.clone());
+
+        div()
+            .id(element_id)
+            .h(px(24.0))
+            .min_w(px(24.0))
+            .px(px(if count.is_some() { 6.0 } else { 0.0 }))
+            .rounded(px(self.tokens.radii.sm))
+            .border_1()
+            .border_color(rgba((theme.border << 8) | 0x66))
+            .bg(rgba((theme.bg_hover << 8) | 0x40))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(3.0))
+            .cursor_pointer()
+            .text_size(px(11.0))
+            .font_family(self.terminal_git_mono_font())
+            .text_color(color)
+            .hover(move |style| style.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+            .on_mouse_move({
+                let tooltip_id = tooltip_id.clone();
+                let tooltip = tooltip.clone();
+                cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                    this.queue_workspace_tooltip(
+                        tooltip_id.clone(),
+                        tooltip.clone(),
+                        f32::from(event.position.x) + 12.0,
+                        f32::from(event.position.y) + 16.0,
+                        cx,
+                    );
+                })
+            })
+            .on_hover(cx.listener({
+                let tooltip_id = tooltip_id.clone();
+                move |this, hovered: &bool, _window, cx| {
+                    if !*hovered {
+                        this.clear_workspace_tooltip(&tooltip_id, cx);
+                    }
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event, _window, cx| {
+                    this.clear_workspace_tooltip(&tooltip_id, cx);
+                    this.run_terminal_git_repository_action(action, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(Self::render_lucide_icon(icon, 12.0, color))
+            .when_some(count, |btn, count| btn.child(count.to_string()))
             .into_any_element()
     }
 
@@ -328,30 +407,37 @@ impl WorkspaceApp {
         &self,
         active_section: TerminalGitPanelSection,
         operation: Option<oxideterm_environment::GitOperationKind>,
+        changed_count: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let sections = [
             TerminalGitPanelSection::Changes,
             TerminalGitPanelSection::Branches,
-            TerminalGitPanelSection::History,
             TerminalGitPanelSection::More,
         ];
         let mut tabs = div()
-            .min_h(px(36.0))
-            .px(px(4.0))
-            .py(px(4.0))
+            .px(px(2.0))
+            .pb(px(6.0))
             .flex()
             .items_center()
             .gap(px(4.0))
             .border_b_1()
-            .border_color(rgba((self.tokens.ui.border << 8) | 0x40));
+            .border_color(rgba((self.tokens.ui.border << 8) | 0x52));
         for section in sections {
-            tabs = tabs.child(self.render_terminal_git_section_tab(section, active_section, cx));
+            let count = (section == TerminalGitPanelSection::Changes && changed_count > 0)
+                .then_some(changed_count);
+            tabs = tabs.child(self.render_terminal_git_section_tab(
+                section,
+                active_section,
+                count,
+                cx,
+            ));
         }
         if operation.is_some() {
             tabs = tabs.child(self.render_terminal_git_section_tab(
                 TerminalGitPanelSection::Resolve,
                 active_section,
+                None,
                 cx,
             ));
         }
@@ -362,16 +448,21 @@ impl WorkspaceApp {
         &self,
         section: TerminalGitPanelSection,
         active_section: TerminalGitPanelSection,
+        count: Option<usize>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = section == active_section;
-        let label = self.i18n.t(section.label_key());
+        let base_label = self.i18n.t(section.label_key());
+        let label = match count {
+            Some(count) => format!("{base_label} ({count})"),
+            None => base_label,
+        };
         let icon = terminal_git_section_icon(section);
         let chip_options = ActionChipOptions::new()
             .active(active)
             .height(26.0)
-            .padding_x(7.0)
-            .font_size(10.0)
+            .padding_x(9.0)
+            .font_size(12.0)
             .radius(ButtonRadius::Sm)
             .idle_text_tone(ActionChipTextTone::Muted);
         let foreground = action_chip_foreground(&self.tokens, chip_options);
@@ -410,11 +501,12 @@ impl WorkspaceApp {
             .git_panel_error()
             .map(|error| self.terminal_git_branch_error_message(error));
 
-        // Branch search owns branch keyboard navigation; other sections only run explicit actions.
+        // Branch search owns branch keyboard navigation; matching branches come first
+        // while query-derived creation/rebase actions sit below a subtle separator.
         let mut section = div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .child(self.render_terminal_git_branch_search(cx));
 
         if loading {
@@ -426,36 +518,54 @@ impl WorkspaceApp {
             section = section.child(self.render_terminal_git_branch_error(error));
         } else {
             let has_visible_branches = !visible_branches.is_empty();
-            if let Some(branch_name) = query_checkout_candidate.clone() {
-                section =
-                    section.child(self.render_terminal_git_query_checkout_row(branch_name, cx));
-            }
-            if let Some(branch_name) = query_create_candidate {
-                section = section.child(
-                    self.render_terminal_git_query_create_branch_row(branch_name.clone(), cx),
-                );
-                section = section
-                    .child(self.render_terminal_git_query_rename_branch_row(branch_name, cx));
-            }
-            if let Some(branch_name) = query_remote_tracking_candidate {
-                section =
-                    section.child(self.render_terminal_git_query_track_remote_row(branch_name, cx));
-            }
-            if let Some(branch_name) = query_rebase_candidate {
-                section = section.child(self.render_terminal_git_query_rebase_row(branch_name, cx));
-            }
-            if !has_visible_branches && query_checkout_candidate.is_none() {
+            if has_visible_branches {
+                let mut list = div().flex().flex_col().gap(px(2.0));
+                for branch in visible_branches {
+                    list = list.child(self.render_terminal_git_branch_row(branch, cx));
+                }
+                section = section.child(list);
+            } else if query_checkout_candidate.is_none()
+                && query_create_candidate.is_none()
+                && query_remote_tracking_candidate.is_none()
+            {
                 section = section.child(self.render_terminal_git_branch_message(
                     LucideIcon::Search,
                     self.i18n.t("terminal.git.no_branches"),
                 ));
             }
-            let mut list = div().flex().flex_col().gap(px(2.0));
-            for branch in visible_branches {
-                list = list.child(self.render_terminal_git_branch_row(branch, cx));
+
+            let mut query_actions = Vec::new();
+            if let Some(branch_name) = query_checkout_candidate {
+                query_actions.push(self.render_terminal_git_query_checkout_row(branch_name, cx));
             }
-            if has_visible_branches {
-                section = section.child(list);
+            if let Some(branch_name) = query_create_candidate {
+                query_actions.push(
+                    self.render_terminal_git_query_create_branch_row(branch_name.clone(), cx),
+                );
+                query_actions
+                    .push(self.render_terminal_git_query_rename_branch_row(branch_name, cx));
+            }
+            if let Some(branch_name) = query_remote_tracking_candidate {
+                query_actions
+                    .push(self.render_terminal_git_query_track_remote_row(branch_name, cx));
+            }
+            if let Some(branch_name) = query_rebase_candidate {
+                query_actions.push(self.render_terminal_git_query_rebase_row(branch_name, cx));
+            }
+            if !query_actions.is_empty() {
+                section = section.child(
+                    div()
+                        .when(has_visible_branches, |block| {
+                            block
+                                .pt(px(6.0))
+                                .border_t_1()
+                                .border_color(rgba((self.tokens.ui.border << 8) | 0x52))
+                        })
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .children(query_actions),
+                );
             }
         }
 
@@ -470,33 +580,39 @@ impl WorkspaceApp {
                 (status.paths().to_vec(), status.staged())
             })
             .unwrap_or_default();
-        let mut section = div().flex().flex_col().gap(px(8.0));
-
-        section = section.child(self.render_terminal_git_commit_controls(staged_count > 0, cx));
 
         if changed_paths.is_empty() {
-            section = section.child(self.render_terminal_git_clean_changes_state());
-        } else {
-            section = section.child(self.render_terminal_git_path_list(changed_paths, cx));
+            return self.render_terminal_git_clean_changes_state();
         }
-        section.into_any_element()
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(self.render_terminal_git_commit_controls(staged_count, cx))
+            .child(self.render_terminal_git_path_list(changed_paths, cx))
+            .into_any_element()
     }
 
     fn render_terminal_git_commit_controls(
         &self,
-        has_staged_changes: bool,
+        staged_count: u32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let commit_label = self.i18n.t(terminal_git_repository_action_label_key(
+        let base_commit_label = self.i18n.t(terminal_git_repository_action_label_key(
             TerminalGitRepositoryAction::Commit,
         ));
-        let commit_enabled =
-            has_staged_changes && self.terminal.read(cx).git_commit_message_ready();
+        let commit_label = if staged_count > 0 {
+            format!("{base_commit_label} ({staged_count})")
+        } else {
+            base_commit_label
+        };
+        let commit_enabled = staged_count > 0 && self.terminal.read(cx).git_commit_message_ready();
         let commit_options = ActionChipOptions::new()
             .active(commit_enabled)
             .disabled(!commit_enabled)
-            .height(32.0)
+            .height(28.0)
             .radius(ButtonRadius::Sm)
             .idle_text_tone(ActionChipTextTone::Primary);
         let commit_foreground = action_chip_foreground(&self.tokens, commit_options);
@@ -505,7 +621,7 @@ impl WorkspaceApp {
             commit_label,
             Some(Self::render_lucide_icon(
                 LucideIcon::Check,
-                13.0,
+                12.0,
                 commit_foreground,
             )),
             commit_options,
@@ -534,7 +650,7 @@ impl WorkspaceApp {
             .map(|error| self.terminal_git_ai_commit_error_message(error));
 
         div()
-            .px(px(4.0))
+            .px(px(2.0))
             .pb(px(8.0))
             .border_b_1()
             .border_color(rgba((theme.border << 8) | 0x52))
@@ -548,7 +664,7 @@ impl WorkspaceApp {
                     div()
                         .px(px(4.0))
                         .truncate()
-                        .text_size(px(10.0))
+                        .text_size(px(11.0))
                         .text_color(rgba(0xfca5a5ff))
                         .child(error),
                 )
@@ -578,7 +694,7 @@ impl WorkspaceApp {
                     marked_text,
                 },
             )
-            .h(px(32.0))
+            .h(px(28.0))
             .flex_1(),
             Self::focus_command_panel_input,
             cx,
@@ -589,8 +705,8 @@ impl WorkspaceApp {
     pub(super) fn render_terminal_git_clean_changes_state(&self) -> AnyElement {
         let theme = self.tokens.ui;
         div()
-            .min_h(px(96.0))
-            .p(px(12.0))
+            .min_h(px(120.0))
+            .p(px(16.0))
             .flex()
             .flex_col()
             .items_center()
@@ -610,7 +726,7 @@ impl WorkspaceApp {
             )
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .text_color(rgb(theme.text_muted))
                     .child(self.i18n.t("terminal.git.clean_description")),
             )
@@ -621,18 +737,14 @@ impl WorkspaceApp {
         div()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(10.0))
             .child(self.render_terminal_git_labeled_action_group(
-                "terminal.git.section_sync",
-                LucideIcon::RefreshCw,
+                "terminal.git.section_history",
+                LucideIcon::History,
                 &[
-                    TerminalGitRepositoryAction::Fetch,
-                    TerminalGitRepositoryAction::Pull,
-                    TerminalGitRepositoryAction::RebasePull,
-                    TerminalGitRepositoryAction::Push,
-                    TerminalGitRepositoryAction::Publish,
-                    TerminalGitRepositoryAction::FetchAll,
-                    TerminalGitRepositoryAction::PushTags,
+                    TerminalGitRepositoryAction::Log,
+                    TerminalGitRepositoryAction::LogStat,
+                    TerminalGitRepositoryAction::Reflog,
                 ],
                 cx,
             ))
@@ -646,6 +758,17 @@ impl WorkspaceApp {
                     TerminalGitRepositoryAction::StashPop,
                     TerminalGitRepositoryAction::StashApplyLatest,
                     TerminalGitRepositoryAction::StashDropLatest,
+                ],
+                cx,
+            ))
+            .child(self.render_terminal_git_labeled_action_group(
+                "terminal.git.section_sync",
+                LucideIcon::RefreshCw,
+                &[
+                    TerminalGitRepositoryAction::RebasePull,
+                    TerminalGitRepositoryAction::FetchAll,
+                    TerminalGitRepositoryAction::PushTags,
+                    TerminalGitRepositoryAction::Publish,
                 ],
                 cx,
             ))
@@ -683,7 +806,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let mut list = div().flex().flex_col().gap(px(2.0));
+        let mut list = div().flex().flex_col().gap(px(1.0));
         for action in actions {
             list = list.child(self.render_terminal_git_action_row(*action, cx));
         }
@@ -691,10 +814,13 @@ impl WorkspaceApp {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(3.0))
             .child(
                 div()
-                    .px(px(4.0))
+                    .px(px(6.0))
+                    .pb(px(2.0))
+                    .border_b_1()
+                    .border_color(rgba((theme.border << 8) | 0x40))
                     .flex()
                     .items_center()
                     .gap(px(6.0))
@@ -704,19 +830,8 @@ impl WorkspaceApp {
                     .child(Self::render_lucide_icon(icon, 12.0, rgb(theme.text_muted)))
                     .child(self.i18n.t(label_key)),
             )
-            .child(self.render_terminal_git_plain_panel(list))
+            .child(list)
             .into_any_element()
-    }
-
-    pub(super) fn render_terminal_git_history_section(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.render_terminal_git_action_section(
-            &[
-                TerminalGitRepositoryAction::Log,
-                TerminalGitRepositoryAction::LogStat,
-                TerminalGitRepositoryAction::Reflog,
-            ],
-            cx,
-        )
     }
 
     pub(super) fn render_terminal_git_resolve_section(
@@ -743,22 +858,11 @@ impl WorkspaceApp {
         actions: &[TerminalGitRepositoryAction],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut list = div().flex().flex_col().gap(px(2.0));
+        let mut list = div().flex().flex_col().gap(px(1.0));
         for action in actions {
             list = list.child(self.render_terminal_git_action_row(*action, cx));
         }
-        self.render_terminal_git_plain_panel(list)
-    }
-
-    pub(super) fn render_terminal_git_plain_panel(&self, list: gpui::Div) -> AnyElement {
-        div()
-            .min_h(px(0.0))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgba((self.tokens.ui.border << 8) | 0x66))
-            .p(px(4.0))
-            .child(list)
-            .into_any_element()
+        list.into_any_element()
     }
 
     pub(super) fn render_terminal_git_query_checkout_row(
@@ -971,7 +1075,7 @@ impl WorkspaceApp {
                             .flex_none()
                             .max_w(relative(0.62))
                             .truncate()
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .font_family(self.terminal_git_mono_font())
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(theme.text))
@@ -983,7 +1087,7 @@ impl WorkspaceApp {
                                 .flex_1()
                                 .min_w(px(0.0))
                                 .truncate()
-                                .text_size(px(10.0))
+                                .text_size(px(11.0))
                                 .font_family(self.terminal_git_mono_font())
                                 .text_color(rgb(theme.text_muted))
                                 .child(parent_path),
@@ -995,7 +1099,7 @@ impl WorkspaceApp {
                                 .flex_none()
                                 .max_w(px(100.0))
                                 .truncate()
-                                .text_size(px(9.0))
+                                .text_size(px(10.0))
                                 .font_family(self.terminal_git_mono_font())
                                 .text_color(rgb(theme.text_muted))
                                 .child(format!("← {original_path}")),
@@ -1153,19 +1257,36 @@ impl WorkspaceApp {
             .i18n
             .t(terminal_git_repository_action_label_key(action));
         let icon = terminal_git_action_icon(action);
+        let destructive = matches!(
+            action,
+            TerminalGitRepositoryAction::StashDropLatest
+                | TerminalGitRepositoryAction::RebaseInteractive
+                | TerminalGitRepositoryAction::Abort(_)
+        );
+        let text_color = if destructive {
+            rgb(theme.warning)
+        } else {
+            rgb(theme.text)
+        };
+        let icon_color = if destructive {
+            rgb(theme.warning)
+        } else {
+            rgb(theme.text_muted)
+        };
 
         // Action rows intentionally render current Git state, not shell text.
         // The command remains in `TerminalGitActionPlan` so execution is still
         // visible in the active terminal after the user chooses an action.
         let mut row = div()
-            .h(px(34.0))
+            .h(px(30.0))
             .min_w(px(0.0))
-            .rounded(px(self.tokens.radii.md))
+            .rounded(px(self.tokens.radii.sm))
             .px(px(8.0))
             .flex()
             .items_center()
             .gap(px(8.0))
-            .text_color(rgb(theme.text))
+            .text_size(px(12.0))
+            .text_color(text_color)
             .cursor_pointer()
             .hover(move |style| style.bg(rgb(theme.bg_hover)))
             .on_mouse_down(
@@ -1175,7 +1296,7 @@ impl WorkspaceApp {
                     cx.stop_propagation();
                 }),
             )
-            .child(Self::render_lucide_icon(icon, 13.0, rgb(theme.text_muted)))
+            .child(Self::render_lucide_icon(icon, 13.0, icon_color))
             .child(div().flex_1().min_w(px(0.0)).truncate().child(label));
 
         if let Some(summary) = self.render_terminal_git_action_summary(action, cx) {
@@ -1193,30 +1314,6 @@ impl WorkspaceApp {
         let snapshot = self.active_terminal_git_snapshot(cx);
         let status = snapshot.as_ref().map(|snapshot| &snapshot.status);
         match action {
-            TerminalGitRepositoryAction::Fetch
-            | TerminalGitRepositoryAction::FetchAll
-            | TerminalGitRepositoryAction::Pull
-            | TerminalGitRepositoryAction::Push
-            | TerminalGitRepositoryAction::Publish
-            | TerminalGitRepositoryAction::PushTags
-            | TerminalGitRepositoryAction::RebasePull
-            | TerminalGitRepositoryAction::RebaseInteractive => {
-                status.and_then(|status| self.render_terminal_git_sync_summary(status))
-            }
-            TerminalGitRepositoryAction::StageAll
-            | TerminalGitRepositoryAction::Status
-            | TerminalGitRepositoryAction::Diff
-            | TerminalGitRepositoryAction::DiffStaged => {
-                status.and_then(|status| self.render_terminal_git_change_count_chips(status))
-            }
-            TerminalGitRepositoryAction::UnstageAll
-            | TerminalGitRepositoryAction::Commit
-            | TerminalGitRepositoryAction::CommitVerbose
-            | TerminalGitRepositoryAction::CommitSignoff
-            | TerminalGitRepositoryAction::Amend
-            | TerminalGitRepositoryAction::AmendNoEdit => {
-                status.and_then(|status| self.render_terminal_git_staged_count_chip(status))
-            }
             TerminalGitRepositoryAction::BranchVerbose => snapshot.map(|snapshot| {
                 self.render_terminal_git_data_hint(snapshot.branch.display_text().to_string())
             }),
@@ -1236,87 +1333,14 @@ impl WorkspaceApp {
             | TerminalGitRepositoryAction::Skip(_) => {
                 status.and_then(|status| self.render_terminal_git_conflict_count_chip(status))
             }
-            TerminalGitRepositoryAction::Log
-            | TerminalGitRepositoryAction::LogStat
-            | TerminalGitRepositoryAction::Reflog
-            | TerminalGitRepositoryAction::Stash
-            | TerminalGitRepositoryAction::StashList
-            | TerminalGitRepositoryAction::StashPop
-            | TerminalGitRepositoryAction::StashShowLatest
-            | TerminalGitRepositoryAction::StashApplyLatest
-            | TerminalGitRepositoryAction::StashDropLatest
-            | TerminalGitRepositoryAction::RemoteList
-            | TerminalGitRepositoryAction::TagList => None,
+            TerminalGitRepositoryAction::CommitVerbose
+            | TerminalGitRepositoryAction::CommitSignoff
+            | TerminalGitRepositoryAction::Amend
+            | TerminalGitRepositoryAction::AmendNoEdit => {
+                status.and_then(|status| self.render_terminal_git_staged_count_chip(status))
+            }
+            _ => None,
         }
-    }
-
-    pub(super) fn render_terminal_git_sync_summary(
-        &self,
-        status: &GitRepositoryStatus,
-    ) -> Option<AnyElement> {
-        if status.upstream().is_none() && status.ahead() == 0 && status.behind() == 0 {
-            return None;
-        }
-        let mut summary = div().flex().items_center().justify_end().gap(px(4.0));
-        if let Some(upstream) = status.upstream() {
-            summary = summary.child(self.render_terminal_git_data_hint(upstream.to_string()));
-        }
-        if status.ahead() > 0 {
-            summary = summary.child(self.render_terminal_git_icon_count_chip(
-                LucideIcon::ArrowUp,
-                status.ahead(),
-                rgba(0x86efacff),
-            ));
-        }
-        if status.behind() > 0 {
-            summary = summary.child(self.render_terminal_git_icon_count_chip(
-                LucideIcon::ArrowDown,
-                status.behind(),
-                rgba(0x67e8f9ff),
-            ));
-        }
-        Some(summary.into_any_element())
-    }
-
-    pub(super) fn render_terminal_git_change_count_chips(
-        &self,
-        status: &GitRepositoryStatus,
-    ) -> Option<AnyElement> {
-        let mut has_result = false;
-        let mut chips = div().flex().items_center().justify_end().gap(px(4.0));
-        if status.staged() > 0 {
-            has_result = true;
-            chips = chips.child(self.render_terminal_git_label_count_chip(
-                "terminal.git.path_state_staged",
-                status.staged(),
-                StatusTone::Success,
-            ));
-        }
-        if status.modified() > 0 {
-            has_result = true;
-            chips = chips.child(self.render_terminal_git_label_count_chip(
-                "terminal.git.path_state_modified",
-                status.modified(),
-                StatusTone::Warning,
-            ));
-        }
-        if status.untracked() > 0 {
-            has_result = true;
-            chips = chips.child(self.render_terminal_git_label_count_chip(
-                "terminal.git.path_state_untracked",
-                status.untracked(),
-                StatusTone::Info,
-            ));
-        }
-        if status.conflicts() > 0 {
-            has_result = true;
-            chips = chips.child(self.render_terminal_git_label_count_chip(
-                "terminal.git.path_state_conflict",
-                status.conflicts(),
-                StatusTone::Error,
-            ));
-        }
-        has_result.then(|| chips.into_any_element())
     }
 
     pub(super) fn render_terminal_git_staged_count_chip(
@@ -1346,21 +1370,13 @@ impl WorkspaceApp {
     }
 
     pub(super) fn render_terminal_git_data_hint(&self, text: String) -> AnyElement {
-        self.render_terminal_git_data_hint_with_width(text, 160.0)
-    }
-
-    pub(super) fn render_terminal_git_data_hint_with_width(
-        &self,
-        text: String,
-        max_width: f32,
-    ) -> AnyElement {
         monospace_datum(
             &self.tokens,
             text,
             Some(self.terminal_git_mono_font()),
             MonospaceDatumOptions::new(MonospaceDatumTone::Muted).text_size(11.0),
         )
-        .max_w(px(max_width))
+        .max_w(px(160.0))
         .into_any_element()
     }
 
@@ -1416,7 +1432,7 @@ impl WorkspaceApp {
         let has_error = self.terminal.read(cx).git_ai_commit_error().is_some();
         let options = ActionChipOptions::new()
             .disabled(loading)
-            .height(32.0)
+            .height(28.0)
             .radius(ButtonRadius::Sm)
             .idle_text_tone(ActionChipTextTone::Primary)
             .hover_border_accent(true);
@@ -1467,7 +1483,7 @@ impl WorkspaceApp {
                     marked_text,
                 },
             )
-            .h(px(32.0)),
+            .h(px(28.0)),
             Self::focus_command_panel_input,
             cx,
         )

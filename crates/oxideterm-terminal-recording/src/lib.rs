@@ -242,13 +242,19 @@ impl TerminalRecordingPlayback {
     }
 
     pub fn take_due_events(&mut self) -> Vec<AsciicastEvent> {
+        self.take_due_slice().to_vec()
+    }
+
+    /// A long occlusion may leave most of a recording due at once. Borrow it
+    /// for synchronous playback rather than duplicating all pending payloads.
+    pub fn take_due_slice(&mut self) -> &[AsciicastEvent] {
         let start = self.replayed_event_index;
         let mut end = start;
         while end < self.recording.events.len() && self.recording.events[end].at <= self.position {
             end += 1;
         }
         self.replayed_event_index = end;
-        self.recording.events[start..end].to_vec()
+        &self.recording.events[start..end]
     }
 
     pub fn search(&self, query: &str) -> Vec<TerminalRecordingSearchResult> {

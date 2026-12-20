@@ -1069,6 +1069,37 @@ impl WorkspaceApp {
                 cx.notify();
                 true
             }
+            "right" | "arrowright" if self.terminal.read(cx).cwd_query().is_empty() => {
+                if let Some(entry) = self.terminal.read(cx).selected_cwd_entry()
+                    && matches!(
+                        entry.kind,
+                        TerminalCwdVisibleEntryKind::Parent
+                            | TerminalCwdVisibleEntryKind::Directory
+                    )
+                {
+                    self.terminal.update(cx, |terminal, cx| {
+                        terminal.enter_cwd_directory(entry.path, cx);
+                    });
+                    cx.notify();
+                    return true;
+                }
+                false
+            }
+            "left" | "arrowleft" | "backspace" if self.terminal.read(cx).cwd_query().is_empty() => {
+                let parent = self
+                    .terminal
+                    .read(cx)
+                    .cwd_browse_path()
+                    .and_then(current_directory_parent);
+                if let Some(parent) = parent {
+                    self.terminal.update(cx, |terminal, cx| {
+                        terminal.enter_cwd_directory(parent, cx);
+                    });
+                    cx.notify();
+                    return true;
+                }
+                false
+            }
             "enter" => {
                 let selected = self.terminal.read(cx).selected_cwd_entry();
                 if let Some(entry) = selected {

@@ -365,7 +365,7 @@ impl UiMetrics {
             tab_padding_x: 9.0,
             tab_gap: 6.0,
             tab_title_width_ratio: 0.62,
-            tab_font_size: 12.5,
+            tab_font_size: 13.0,
             tab_icon_size: 13.0,
             tab_close_button_size: 16.0,
             tab_close_icon_size: 12.0,

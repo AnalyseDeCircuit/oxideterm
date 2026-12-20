@@ -54,8 +54,8 @@ impl TerminalCastPlayerState {
         self.playback.reset_replay();
     }
 
-    fn take_due_events(&mut self) -> Vec<AsciicastEvent> {
-        self.playback.take_due_events()
+    fn take_due_events(&mut self) -> &[AsciicastEvent] {
+        self.playback.take_due_slice()
     }
 }
 
@@ -282,8 +282,31 @@ impl WorkspaceTerminalEntity {
         was_dragging
     }
 
+    pub(in crate::workspace) fn set_cast_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.cast_hidden != visible {
+            return;
+        }
+        self.cast_hidden = !visible;
+        if !visible {
+            self.cast_tick_generation = self.cast_tick_generation.wrapping_add(1);
+            self.cast_tick_scheduled = false;
+            self.cast_tick_task = None;
+        } else if let Some(player) = self.cast_player.as_mut()
+            && player.playback.playing()
+        {
+            // Preserve the playback clock; a hidden window doesn't pause the recording.
+            player.advance_to_now();
+            let playing = player.playback.playing();
+            self.feed_due_cast_events(cx);
+            if playing {
+                self.schedule_cast_tick(cx);
+            }
+            cx.notify();
+        }
+    }
+
     fn schedule_cast_tick(&mut self, cx: &mut Context<Self>) {
-        if self.cast_tick_scheduled {
+        if self.cast_tick_scheduled || self.cast_hidden {
             return;
         }
         self.cast_tick_scheduled = true;
@@ -296,7 +319,6 @@ impl WorkspaceTerminalEntity {
                 let should_continue = terminal
                     .update(cx, |terminal, cx| {
                         if terminal.cast_tick_generation != generation {
-                            terminal.cast_tick_scheduled = false;
                             return false;
                         }
                         let should_continue = terminal.cast_player.as_mut().is_some_and(|player| {
@@ -332,7 +354,7 @@ impl WorkspaceTerminalEntity {
         let events = player.take_due_events();
         let _ = pane.update(cx, |pane, cx| {
             pane.reset_recording_playback(width, height, cx);
-            apply_terminal_cast_events(pane, &events, cx);
+            apply_terminal_cast_events(pane, events, cx);
             pane.set_search_query(query, Some(0), cx);
         });
     }
@@ -350,7 +372,7 @@ impl WorkspaceTerminalEntity {
             return;
         }
         let _ = pane.update(cx, |pane, cx| {
-            apply_terminal_cast_events(pane, &events, cx);
+            apply_terminal_cast_events(pane, events, cx);
             pane.set_search_query(query, Some(0), cx);
         });
     }
@@ -546,7 +568,12 @@ mod tests {
             terminal.cast_tick_generation
         });
 
-        terminal.update(cx, |terminal, _cx| {
+        terminal.update(cx, |terminal, cx| {
+            terminal.set_cast_visible(false, cx);
+            assert!(terminal.cast_tick_task.is_none());
+            assert!(terminal.cast_render_snapshot().unwrap().playing);
+            terminal.set_cast_visible(true, cx);
+            assert!(terminal.cast_tick_task.is_some());
             assert!(terminal.close_cast_player());
         });
         terminal.read_with(cx, |terminal, _cx| {

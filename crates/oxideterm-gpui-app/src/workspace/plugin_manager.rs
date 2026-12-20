@@ -360,11 +360,13 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_required_plugin(
-            &format!("com.oxideterm.remote-desktop.{}", protocol.provider_id()),
-            window,
-            cx,
-        );
+        let plugin_id = self
+            .plugin_entity
+            .read(cx)
+            .installed_remote_desktop_plugin_id(protocol)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("com.oxideterm.remote-desktop.{}", protocol.provider_id()));
+        self.open_required_plugin(&plugin_id, window, cx);
     }
 
     pub(in crate::workspace) fn open_required_plugin(

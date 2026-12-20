@@ -491,6 +491,12 @@ impl WorkspaceApp {
                 };
                 self.handle_sftp_terminal_clipboard_image_paste(pane_id, session_id, image, cx);
             }
+            TerminalPaneEvent::CommandCompleted => {
+                if self.active_pane_id(cx) == Some(pane_id) {
+                    self.terminal
+                        .update(cx, |terminal, cx| terminal.metadata_activity(cx));
+                }
+            }
             TerminalPaneEvent::CurrentDirectoryChanged => {
                 self.maybe_auto_follow_sftp_terminal_directory(Some(pane_id), cx);
                 if self.active_pane_id(cx) == Some(pane_id) {
@@ -604,6 +610,7 @@ impl WorkspaceApp {
                 if let Some(tab_id) = tab_id {
                     self.tab_host
                         .update(cx, |host, _| host.set_active_pane(Some(tab_id), pane_id));
+                    self.sync_plugin_overlay_visibility(cx);
                     self.needs_active_pane_focus = true;
                 }
                 if !self.native_plugin_available(plugin_id, cx) {

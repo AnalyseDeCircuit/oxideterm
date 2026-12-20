@@ -51,30 +51,47 @@ pub fn choices(path: &str, entries: &[CurrentDirectoryEntry], input: &str) -> Ve
     let query = input.trim().to_ascii_lowercase();
     let mut rows = Vec::new();
 
-    if let Some(parent) = current_directory_parent(path) {
+    // Only keep the parent shortcut when browsing unfiltered or when the query
+    // targets `..` or the parent path, so typing a folder name + Enter hits the match.
+    if let Some(parent) = current_directory_parent(path)
+        && (query.is_empty()
+            || "..".contains(&query)
+            || parent.to_ascii_lowercase().contains(&query))
+    {
         rows.push(Entry {
             kind: Kind::Parent,
             name: "..".to_string(),
             path: parent,
         });
     }
-    rows.extend(
-        entries
-            .iter()
-            .filter(|entry| {
-                query.is_empty()
-                    || entry.name().to_ascii_lowercase().contains(&query)
-                    || entry.path().to_ascii_lowercase().contains(&query)
-            })
-            .map(|entry| Entry {
-                kind: match entry.kind() {
-                    CurrentDirectoryEntryKind::Directory => Kind::Directory,
-                    CurrentDirectoryEntryKind::File => Kind::File,
-                },
-                name: entry.name().to_string(),
-                path: entry.path().to_string(),
-            }),
-    );
+
+    let mut matched: Vec<Entry> = entries
+        .iter()
+        .filter(|entry| {
+            query.is_empty()
+                || entry.name().to_ascii_lowercase().contains(&query)
+                || entry.path().to_ascii_lowercase().contains(&query)
+        })
+        .map(|entry| Entry {
+            kind: match entry.kind() {
+                CurrentDirectoryEntryKind::Directory => Kind::Directory,
+                CurrentDirectoryEntryKind::File => Kind::File,
+            },
+            name: entry.name().to_string(),
+            path: entry.path().to_string(),
+        })
+        .collect();
+
+    // Surface regular directories and files before dotfiles unless searching dotfiles.
+    if !query.starts_with('.') {
+        matched.sort_by_key(|entry| {
+            let is_dir = matches!(entry.kind, Kind::Directory);
+            let is_hidden = entry.name.starts_with('.');
+            (!is_dir, is_hidden)
+        });
+    }
+    rows.extend(matched);
+
     if let Some(path) = typed_path(input, entries) {
         rows.push(Entry {
             kind: Kind::TypedPath,

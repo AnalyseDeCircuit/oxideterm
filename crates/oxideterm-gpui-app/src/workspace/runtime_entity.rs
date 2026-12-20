@@ -2969,6 +2969,11 @@ impl WorkspaceRuntimeEntity {
         self.sync_latency_sampling(cx);
     }
 
+    pub(in crate::workspace) fn clear_latency_demand(&mut self, cx: &mut Context<Self>) {
+        self.latency_monitor.clear_visible();
+        self.sync_latency_sampling(cx);
+    }
+
     pub(in crate::workspace) fn sync_background_timers(&mut self, cx: &mut Context<Self>) {
         self.sync_latency_sampling(cx);
         self.sync_active_probe_timer(cx);
@@ -3034,12 +3039,16 @@ impl WorkspaceRuntimeEntity {
         &mut self,
         node: &NodeId,
         visible: bool,
+        cx: &mut Context<Self>,
     ) -> oxideterm_ssh::SshLatencySnapshot {
         let Some(id) = self.node_router.connection_id_for_node(node) else {
             return oxideterm_ssh::SshLatencySnapshot::Unavailable;
         };
         if visible {
             self.latency_monitor.mark_visible(&id);
+            if self.latency_timer.is_none() {
+                self.sync_latency_sampling(cx);
+            }
         }
         self.ssh_registry
             .get(&id)
@@ -3191,6 +3200,13 @@ impl WorkspaceRuntimeEntity {
         if active_probe_completed {
             self.ssh_active_probe_in_flight = false;
             self.active_probe_task = None;
+            if self.latency_timer.is_some()
+                && self
+                    .latency_monitor
+                    .refresh(&self.ssh_registry, self.task_runtime.handle())
+            {
+                cx.emit(WorkspaceRuntimeEvent::LatencyUpdated);
+            }
             let follow_up_needed = std::mem::take(&mut self.pending_immediate_active_probe);
             if self.sync_network_watch() {
                 if follow_up_needed {

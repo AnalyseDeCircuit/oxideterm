@@ -108,7 +108,7 @@ impl WorkspaceApp {
             })
             .map(|node| {
                 self.workspace_runtime
-                    .update(cx, |runtime, _| runtime.ssh_latency(&node, visible))
+                    .update(cx, |runtime, cx| runtime.ssh_latency(&node, visible, cx))
             });
         let chip_style = ContextChipOptions::new();
         latency.map(|sample| {
@@ -697,8 +697,10 @@ impl WorkspaceApp {
                 CommandPanelOptions::new()
                     .width(TERMINAL_PROJECT_MENU_WIDTH)
                     .max_width_ratio(0.96)
+                    .padding(SurfacePadding::Compact)
                     .terminal_owned(),
             )
+            .gap(px(6.0))
             .absolute()
             // The retired command input no longer adds a second row below the toolbar.
             .bottom(px(TERMINAL_COMMAND_TOOLBAR_HEIGHT))
@@ -746,50 +748,62 @@ impl WorkspaceApp {
         git_root_disagreement: Option<&str>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
-        let trailing = git_root_disagreement
-            .map(|git_root| {
-                vec![
+        let mono_font = settings_mono_font_family(self.settings_store.settings());
+        div()
+            .w_full()
+            .min_w_0()
+            .px(px(6.0))
+            .pb(px(6.0))
+            .border_b_1()
+            .border_color(rgba((theme.border << 8) | 0x66))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(Self::render_lucide_icon(
+                        LucideIcon::Folder,
+                        13.0,
+                        rgb(theme.text_muted),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(mono_font.clone())
+                            .text_size(px(11.5))
+                            .text_color(rgb(theme.text_secondary))
+                            .child(snapshot.root_path().to_string()),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(10.5))
+                            .text_color(rgb(theme.text_muted))
+                            .child(snapshot.display_label()),
+                    ),
+            )
+            .when_some(git_root_disagreement, |col, git_root| {
+                col.child(
                     div()
+                        .pl(px(19.0))
                         .truncate()
-                        .max_w(px(260.0))
-                        .font_family(settings_mono_font_family(self.settings_store.settings()))
-                        .text_size(px(10.0))
+                        .font_family(mono_font)
+                        .text_size(px(10.5))
                         .text_color(rgb(theme.text_muted))
                         .child(format!(
                             "{}: {git_root}",
                             self.i18n.t("terminal.project.git_root")
-                        ))
-                        .into_any_element(),
-                ]
+                        )),
+                )
             })
-            .unwrap_or_default();
-        entity_list_row(
-            &self.tokens,
-            EntityListRowOptions::new().compact(),
-            Some(Self::render_lucide_icon(
-                LucideIcon::Folder,
-                13.0,
-                rgb(theme.text_muted),
-            )),
-            div()
-                .truncate()
-                .font_family(settings_mono_font_family(self.settings_store.settings()))
-                .text_size(px(11.0))
-                .text_color(rgb(theme.text))
-                .child(snapshot.root_path().to_string())
-                .into_any_element(),
-            Some(
-                div()
-                    .truncate()
-                    .text_size(px(10.0))
-                    .text_color(rgb(theme.text_muted))
-                    .child(snapshot.display_label())
-                    .into_any_element(),
-            ),
-            trailing,
-            Vec::new(),
-        )
-        .into_any_element()
+            .into_any_element()
     }
 
     pub(super) fn render_terminal_project_search(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -812,7 +826,7 @@ impl WorkspaceApp {
                     marked_text,
                 },
             )
-            .h(px(32.0)),
+            .h(px(28.0)),
             Self::focus_command_panel_input,
             cx,
         )
@@ -835,13 +849,15 @@ impl WorkspaceApp {
 
         let mut list = div().flex().flex_col().gap(px(8.0));
         for (group, tasks) in groups {
-            let mut section = div().flex().flex_col().gap(px(3.0)).child(
+            let mut section = div().flex().flex_col().gap(px(2.0)).child(
                 div()
-                    .px(px(4.0))
+                    .px(px(6.0))
+                    .pb(px(1.0))
                     .flex()
                     .items_center()
                     .gap(px(5.0))
-                    .text_size(px(10.0))
+                    .text_size(px(11.0))
+                    .font_weight(gpui::FontWeight::MEDIUM)
                     .text_color(rgb(self.tokens.ui.text_muted))
                     .child(Self::render_lucide_icon(
                         terminal_project_group_icon(group),
@@ -870,77 +886,152 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = self.tokens.ui;
+        let mono_font = settings_mono_font_family(self.settings_store.settings());
         let active = self.terminal.read(cx).project_task_highlighted(task.id());
         let task_id = task.id().to_string();
         let task_label = task.label().to_string();
         let task_command = task.command().to_string();
         let task_source = task.source().display_name();
+        let insert_task = task.clone();
         let row_task = task;
-        entity_list_row(
-            &self.tokens,
-            EntityListRowOptions::new().active(active).compact(),
-            Some(Self::render_lucide_icon(
-                LucideIcon::FilePlay,
-                13.0,
-                if active {
-                    rgb(theme.accent)
-                } else {
-                    rgb(theme.text_muted)
-                },
-            )),
-            div()
-                .truncate()
-                .text_color(if active {
-                    rgb(theme.accent)
-                } else {
-                    rgb(theme.text)
-                })
-                .child(task_label)
-                .into_any_element(),
-            Some(
-                div()
-                    .truncate()
-                    .text_size(px(10.0))
-                    .font_family(settings_mono_font_family(self.settings_store.settings()))
-                    .text_color(rgb(theme.text_muted))
-                    .child(task_command)
-                    .into_any_element(),
-            ),
-            vec![
-                status_pill(
-                    &self.tokens,
-                    task_source,
-                    StatusPillOptions::new(StatusTone::Neutral).compact(),
-                )
-                .into_any_element(),
-            ],
-            Vec::new(),
-        )
-        .cursor_pointer()
-        .on_mouse_move(cx.listener({
-            move |this, _event: &MouseMoveEvent, _window, cx| {
-                if this.terminal.update(cx, |terminal, _cx| {
-                    terminal.set_project_task_highlight(&task_id)
-                }) {
-                    cx.notify();
+        let insert_tooltip_id = format!("terminal-project-insert-{task_id}");
+        let insert_tooltip_label = self.i18n.t("terminal.ai.insert");
+        let insert_element_id = terminal_cwd_browse_element_id(&task_id);
+
+        div()
+            .w_full()
+            .rounded(px(self.tokens.radii.sm))
+            .px(px(8.0))
+            .py(px(5.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .cursor_pointer()
+            .bg(if active {
+                rgba((theme.bg_hover << 8) | 0xb3)
+            } else {
+                rgba(0x00000000)
+            })
+            .hover(move |style| style.bg(rgba((theme.bg_hover << 8) | 0xb3)))
+            .on_mouse_move(cx.listener({
+                move |this, _event: &MouseMoveEvent, _window, cx| {
+                    if this.terminal.update(cx, |terminal, _cx| {
+                        terminal.set_project_task_highlight(&task_id)
+                    }) {
+                        cx.notify();
+                    }
                 }
-            }
-        }))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, event: &MouseDownEvent, _window, cx| {
-                this.terminal.update(cx, |terminal, _cx| {
-                    terminal.set_project_task_highlight(row_task.id());
-                });
-                if event.click_count >= 2 {
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _event: &MouseDownEvent, _window, cx| {
                     this.run_terminal_project_task(row_task.clone(), cx);
-                } else {
-                    cx.notify();
-                }
-                cx.stop_propagation();
-            }),
-        )
-        .into_any_element()
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(Self::render_lucide_icon(
+                        LucideIcon::FilePlay,
+                        13.0,
+                        if active {
+                            rgb(theme.accent)
+                        } else {
+                            rgb(theme.text_muted)
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.5))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(if active {
+                                rgb(theme.accent)
+                            } else {
+                                rgb(theme.text)
+                            })
+                            .child(task_label),
+                    )
+                    .child(status_pill(
+                        &self.tokens,
+                        task_source,
+                        StatusPillOptions::new(StatusTone::Neutral).compact(),
+                    ))
+                    .when(active, |row| {
+                        row.child(
+                            div()
+                                .size(px(20.0))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(self.tokens.radii.sm))
+                                .id(("terminal-project-insert-task", insert_element_id))
+                                .hover(move |style| style.bg(rgba((theme.accent << 8) | 0x26)))
+                                .on_mouse_move({
+                                    let tooltip_id = insert_tooltip_id.clone();
+                                    let tooltip_label = insert_tooltip_label;
+                                    cx.listener(move |this, event: &MouseMoveEvent, _window, cx| {
+                                        this.queue_workspace_tooltip(
+                                            tooltip_id.clone(),
+                                            tooltip_label.clone(),
+                                            f32::from(event.position.x) + 12.0,
+                                            f32::from(event.position.y) + 16.0,
+                                            cx,
+                                        );
+                                    })
+                                })
+                                .on_hover(cx.listener({
+                                    let tooltip_id = insert_tooltip_id.clone();
+                                    move |this, hovered: &bool, _window, cx| {
+                                        if !*hovered {
+                                            this.clear_workspace_tooltip(&tooltip_id, cx);
+                                        }
+                                    }
+                                }))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _event, window, cx| {
+                                        this.clear_workspace_tooltip(&insert_tooltip_id, cx);
+                                        this.insert_terminal_project_task(
+                                            insert_task.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                        cx.stop_propagation();
+                                    }),
+                                )
+                                .child(Self::render_lucide_icon(
+                                    LucideIcon::Terminal,
+                                    12.0,
+                                    rgb(theme.text_secondary),
+                                )),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .pl(px(19.0))
+                    .truncate()
+                    .font_family(mono_font)
+                    .text_size(px(11.5))
+                    .text_color(if active {
+                        rgba((theme.accent << 8) | 0xd9)
+                    } else {
+                        rgb(theme.text_muted)
+                    })
+                    .child(task_command),
+            )
+            .into_any_element()
     }
 
     pub(super) fn render_terminal_project_message(

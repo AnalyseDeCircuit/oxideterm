@@ -158,7 +158,9 @@ impl RailSide {
 
 pub fn clamp_responsive_sidebar_width(width: f32, viewport: f32, min: f32, max: f32) -> f32 {
     let viewport = viewport.max(0.0);
-    let min = min.max(viewport * 0.16);
+    let min = min.max(0.0);
+    // Keep the lower bound fixed in logical pixels so 4K/ultrawide viewports do
+    // not force inflated minimum sidebar widths, while still letting max scale up.
     let max = max.max(viewport * 0.45).min(viewport.max(min)).max(min);
     width.clamp(min, max)
 }

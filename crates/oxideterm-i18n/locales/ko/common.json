@@ -1490,7 +1490,10 @@
     "confirm_close_tabs_to_right_title": "오른쪽 탭 닫기",
     "confirm_close_tabs_to_right_desc": "오른쪽의 {{count}}개 탭을 닫으시겠습니까? 활성 SSH 세션의 연결이 끊어집니다.",
     "send_to_background": "백그라운드로 보내기",
-    "child_process_warning": "이 터미널에 실행 중인 자식 프로세스가 있습니다. 그래도 닫으시겠습니까?"
+    "child_process_warning": "이 터미널에 실행 중인 자식 프로세스가 있습니다. 그래도 닫으시겠습니까?",
+    "session_submenu": "호스트 및 세션",
+    "layout_submenu": "분할 및 창",
+    "close_more_submenu": "더 닫기"
   },
   "remote_desktop": {
     "rdp_preview_title": "RDP 미리보기",
@@ -1498,7 +1501,13 @@
     "spice_preview_title": "SPICE 미리보기",
     "provider_missing": "원격 데스크톱 제공자를 사용할 수 없습니다.",
     "plugin_ready": "원격 데스크톱 플러그인이 설치되어 활성화되었습니다.",
+    "plugin_disabled": "{{name}} 플러그인이 설치되어 있지만 비활성화되어 있습니다. 플러그인 관리자에서 활성화한 후 다시 시도하세요.",
+    "plugin_status_not_installed": "미설치",
+    "plugin_status_disabled": "비활성화됨",
+    "plugin_status_unavailable": "사용 불가",
     "plugin_required": "연결하기 전에 원격 데스크톱 플러그인을 설치하거나 활성화하세요.",
+    "install_plugin": "플러그인 설치",
+    "enable_plugin": "플러그인 활성화",
     "manage_plugin": "플러그인 관리",
     "session_missing": "원격 데스크톱 세션을 사용할 수 없습니다.",
     "reconnect": "다시 연결",

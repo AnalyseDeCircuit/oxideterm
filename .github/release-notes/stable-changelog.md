@@ -6,6 +6,44 @@ Stable releases are listed newest first. The release workflow combines each vers
 section with `stable-changelog.zh.md` as the bilingual changelog attached to the
 corresponding GitHub Release.
 
+## 2.5.6
+
+#### ✨ Key Highlights
+
+- **Streamlined chrome & cascading context menus**: Converged the terminal command bar, SFTP toolbars, tab titles, and tab/terminal right-click menus into cleaner layouts with 2-level submenus.
+- **Actionable SSH failure diagnostics**: Identifies the failing jump hop and transport/auth/PTY stage with redacted diagnostic reports and one-off keyboard-interactive (2FA) retries.
+- **GPUI 0.3.0 & WGPU 31.0.1 engine upgrade**: Migrated to Zed GPUI 0.3.0 / WGPU 31.0.1, coalesced SSH terminal wakeups by visibility, and eliminated nested frosted-glass blur passes.
+- **Compact quick-commands drawer & expanded catalog**: Rebuilt Quick Commands as a tight categorized launcher drawer with 28 built-in ops commands.
+- **Zero-footprint log Off mode & transfer hardening**: Added **Off / Standard / Debug** diagnostics logging with zero disk writes in **Off** mode, bounded SFTP RPC timeouts with `uid/gid` preservation, and per-credential TOTP replay serialization.
+
+#### 🎨 Interface refinement & ergonomics
+
+- **Converged terminal command bar**: Consolidated secondary controls into a single **View & Rules** popover with in-popover Highlight Rules switching, merged the active broadcast pill into one clickable button, removed duplicate bottom-bar recording controls and decorative local/remote indicators, exposed a one-click exit chip only while Long-Line View is active, and removed the full-width top accent border on compact sender focus.
+- **Streamlined SFTP sidebar & dual-pane headers**: Reduced the embedded SFTP sidebar header from 12–13 wrapped icons to 5 icons on two non-wrapping rows with a unified pane action menu (including single-layer in-popover bookmarks and a subtle corner indicator when terminal follow or server pin is active). Reduced dual-pane SFTP headers from 14–15 icons to 3 local and 4 remote icons, moved **Up** left of the path bar, enabled single-click path editing on the breadcrumb trailing space, fixed the local root `/` icon, and surfaced the synchronized-browsing indicator only while enabled.
+- **Shorter tabs & cascading right-click menus**: Dropped redundant type prefixes from SFTP, IDE, and Port Forwards tabs (which already carry distinct icons) while keeping full type-qualified hover tooltips, unified Simplified Chinese `SFTP` labeling, and tightened tab font size and horizontal padding. Grouped both the tab context menu (18 items → 7) and terminal context menu (18–22 items → 9) into clean 2-level cascading submenus with shared edge-flipping placement.
+- **Quick Commands, Settings & toast polish**: Redesigned Quick Commands into a compact categorized launcher drawer and expanded the built-in catalog to 28 practical system, network, disk, and Docker commands; lightened Settings sub-navigation pills; refreshed GPUI toast borders and surfaces for consistent readability.
+
+#### 🔗 SSH diagnostics, SFTP & authentication
+
+- **SSH failure diagnostics & guided recovery**: Classifies network, handshake, host-key, authentication, private-key, agent, PTY, and shell failures, pinpoints the failing hop in multi-hop jump chains, offers targeted recovery actions (edit connection, pick key, adjust algorithms, edit hop, or run a one-off keyboard-interactive retry without altering saved auth settings), and copies a allowlist-redacted report free of raw logs or credentials. Unified keyboard-interactive auth wording across connection forms.
+- **SFTP timeouts & ownership preservation**: Added explicit timeouts for SFTP channel open, subsystem startup, metadata (`stat`/`symlink_stat`), and directory RPCs so half-open dead SSH links return clear errors instead of hanging indefinitely. Regular remote file saves now preserve `uid/gid` on a best-effort basis with `chown` applied before `chmod` so `setuid`/`setgid` bits survive saves, gracefully falling back to permission-only updates on restricted servers.
+- **Concurrent TOTP anti-replay waiting**: Serializes TOTP code consumption per `totp_credential_id` so concurrent logins to the same bastion wait cleanly for the next time-step (with cancellation support) instead of failing with replayed codes.
+
+#### ⚡ Rendering engine, performance & platform
+
+- **Zed GPUI 0.3.0 & WGPU 31.0.1 migration**: Migrated the vendored UI stack to Zed GPUI 0.3.0 and WGPU 31.0.1 with OxideTerm patches, invalidated stale DPI-scaled glyph caches, rejected failed GPU texture uploads cleanly, honored synchronous XIM commit flags for combined X11 text input, and streamed desktop HTTP asset responses while preserving browser read deadlines.
+- **Terminal scheduling & frosted-glass GPU reduction**: Coalesced SSH terminal wakeups, scheduled background parsing by pane visibility, reclaimed hidden view caches, moved scrollback search matching off the UI thread, and prioritized focused panes under split contention. Removed nested frosted `backdrop_blur` from sticky AI prompt headers and consolidated the bottom command bar + sender into a single blur pass.
+- **Windows version metadata & package managers**: Embedded and verified Windows product version metadata in release executables, and updated all 11 README translations with official Homebrew Cask (`brew install --cask oxideterm`) and Windows Winget (`winget install AnalyseDeCircuit.OxideTerm`) install commands.
+- **Fewer wakeups while idle**: Replaced periodic polling with file notifications for settings and saved connections, and window and focus events for plugin overlays. Git and project checks now run less often during idle periods and pick up again after a command finishes.
+- **On-demand SSH latency and recording updates**: Hidden latency indicators no longer start probes. Concurrent samples on the same connection can share a request, while health checks still send a fresh probe. Hiding the main window or locking the app stops recording timer and playback updates. Playback catches up to the original timeline when you return.
+
+#### 🛠️ Diagnostics privacy & reliability fixes
+
+- **Windows startup on mixed-DPI displays**: Fixed a crash when restoring a window that filled the width or height of a monitor’s work area at fractional scaling. Valid negative coordinates on secondary monitors are preserved. ([#990](https://github.com/AnalyseDeCircuit/oxideterm/issues/990))
+- **Debian / Ubuntu installation**: Updated the READMEs and release notes to use `sudo apt install ./OxideTerm_*_linux_*.deb` so APT installs missing dependencies in the same step. If the previous command left the package unconfigured, run `sudo apt --fix-broken install` to finish installation. ([#989](https://github.com/AnalyseDeCircuit/oxideterm/issues/989))
+- **Three-mode diagnostics logging (`Off / Standard / Debug`)**: Replaced the boolean debug-logging toggle in Help settings with **Off**, **Standard**, and **Debug** modes while keeping backward compatibility with `diagnostics.debugLogging`. In **Off** mode, OxideTerm creates no runtime or crash log files, skips starting the background non-blocking log queue, clears the in-memory flight recorder, and skips snapshot dumps on **Open Logs**, activating lazily if re-enabled mid-session.
+- **AI prompt tracking & Help settings reliability**: Prevented AI command prompt tracking from deadlocking on common prompts or full scrollback buffers, persisted draft AI safety mode choices before the first conversation is created, and moved external Help URL/path launches off the UI thread so Windows `ShellExecuteW` cannot pump a nested message loop during input dispatch. ([#987](https://github.com/AnalyseDeCircuit/oxideterm/issues/987))
+
 ## 2.5.5
 
 #### ✨ Key Highlights

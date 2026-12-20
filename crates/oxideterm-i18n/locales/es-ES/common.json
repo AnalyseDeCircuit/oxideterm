@@ -1490,7 +1490,10 @@
     "confirm_close_tabs_to_right_title": "Cerrar pestañas a la derecha",
     "confirm_close_tabs_to_right_desc": "¿Cerrar las {{count}} pestañas a la derecha? Las sesiones SSH activas se desconectarán.",
     "send_to_background": "Enviar al fondo",
-    "child_process_warning": "Este terminal tiene procesos hijos en ejecución. ¿Cerrar de todos modos?"
+    "child_process_warning": "Este terminal tiene procesos hijos en ejecución. ¿Cerrar de todos modos?",
+    "session_submenu": "Host y sesión",
+    "layout_submenu": "División y ventana",
+    "close_more_submenu": "Cerrar más"
   },
   "remote_desktop": {
     "rdp_preview_title": "Vista previa RDP",
@@ -1498,7 +1501,13 @@
     "spice_preview_title": "Vista previa SPICE",
     "provider_missing": "El proveedor de escritorio remoto no está disponible.",
     "plugin_ready": "El complemento de escritorio remoto está instalado y activado.",
+    "plugin_disabled": "El complemento {{name}} está instalado pero desactivado. Actívalo en el gestor de complementos e inténtalo de nuevo.",
+    "plugin_status_not_installed": "No instalado",
+    "plugin_status_disabled": "Desactivado",
+    "plugin_status_unavailable": "No disponible",
     "plugin_required": "Instala o activa el complemento de escritorio remoto antes de conectarte.",
+    "install_plugin": "Instalar complemento",
+    "enable_plugin": "Activar complemento",
     "manage_plugin": "Gestionar complemento",
     "session_missing": "La sesión de escritorio remoto no está disponible.",
     "reconnect": "Reconectar",

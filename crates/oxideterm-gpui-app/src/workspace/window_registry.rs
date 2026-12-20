@@ -54,6 +54,7 @@ enum WindowTargetHint {
 
 /// Selects live window targets and retains reliable effects while none exist.
 pub(in crate::workspace) struct WindowRegistry<Handle, Effect, CoalescingKey> {
+    pub(in crate::workspace) main_active: bool,
     next_generation: u64,
     reservations: HashMap<WindowRegistration, WindowRole>,
     windows: BTreeMap<WindowRegistration, RegisteredWindow<Handle>>,
@@ -66,6 +67,7 @@ impl<Handle, Effect, CoalescingKey> Default for WindowRegistry<Handle, Effect, C
     fn default() -> Self {
         Self {
             next_generation: 0,
+            main_active: false,
             reservations: HashMap::new(),
             windows: BTreeMap::new(),
             pending_effects: VecDeque::new(),

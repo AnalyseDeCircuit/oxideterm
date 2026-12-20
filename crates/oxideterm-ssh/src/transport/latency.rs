@@ -25,6 +25,23 @@ struct LatencyEntry {
     published: SshLatencySnapshot,
 }
 
+impl LatencyEntry {
+    fn latest(&self, transport: &PooledSshConnection) -> SshLatencySnapshot {
+        let sample = *self.sample.read();
+        let Some((rtt, measured_at)) = *transport.last_rtt.read() else {
+            return sample;
+        };
+        // Never conceal a more recent timeout with a previous success.
+        if self.started_at.is_some_and(|start| start > measured_at) {
+            return sample;
+        }
+        SshLatencySnapshot::Measured {
+            millis: (rtt.as_millis() as u64).max(1),
+            measured_at,
+        }
+    }
+}
+
 impl Drop for LatencyEntry {
     fn drop(&mut self) {
         if let Some(task) = self.task.take() {
@@ -78,45 +95,43 @@ impl SshLatencyMonitor {
         self.paused = paused;
     }
 
-    pub fn has_pending_work(&self, registry: &SshConnectionRegistry) -> bool {
-        if self
-            .entries
-            .values()
-            .any(|entry| entry.task.as_ref().is_some_and(|task| !task.is_finished()))
-        {
-            return true;
-        }
-        if self.suspended || self.paused {
-            return false;
-        }
-        registry.list().into_iter().any(|info| {
-            if !matches!(info.state, ConnectionState::Active | ConnectionState::Idle)
-                || !info
-                    .consumers
-                    .iter()
-                    .any(|c| matches!(c, ConnectionConsumer::Terminal(_)))
-            {
-                return false;
-            }
-            let Some(handle) = registry.get(&info.connection_id) else {
-                return false;
-            };
-            if handle
+    fn target(registry: &SshConnectionRegistry, id: &str) -> Option<Arc<PooledSshConnection>> {
+        let handle = registry.get(id)?;
+        if !matches!(
+            handle.state(),
+            ConnectionState::Active | ConnectionState::Idle
+        ) || !handle.has_terminal_consumer()
+            || handle
                 .config()
                 .ssh_channel_strategy
                 .requires_dedicated_consumers()
-            {
-                return false;
-            }
-            handle
-                .physical::<PooledSshConnection>()
-                .is_some_and(|transport| !transport.target.is_closed())
-        })
+        {
+            return None;
+        }
+        handle
+            .physical::<PooledSshConnection>()
+            .filter(|transport| !transport.target.is_closed())
+    }
+
+    pub fn has_pending_work(&self, registry: &SshConnectionRegistry) -> bool {
+        !self.suspended
+            && !self.paused
+            && self.visible.iter().any(|(id, at)| {
+                at.elapsed() < self.interval * 2 && Self::target(registry, id).is_some()
+            })
     }
 
     pub fn mark_visible(&mut self, connection_id: &str) {
-        self.visible
-            .insert(connection_id.to_owned(), Instant::now());
+        if let Some(at) = self.visible.get_mut(connection_id) {
+            *at = Instant::now();
+        } else {
+            self.visible
+                .insert(connection_id.to_owned(), Instant::now());
+        }
+    }
+
+    pub fn clear_visible(&mut self) {
+        self.visible.clear();
     }
 
     pub fn clear(&mut self) {
@@ -147,13 +162,21 @@ impl SshLatencyMonitor {
             return SshLatencySnapshot::Unavailable;
         }
         let Some(entry) = self.entries.get(handle.connection_id()) else {
-            return SshLatencySnapshot::Pending;
+            return match *transport.last_rtt.read() {
+                Some((rtt, measured_at)) if measured_at.elapsed() <= self.interval * 6 => {
+                    SshLatencySnapshot::Measured {
+                        millis: (rtt.as_millis() as u64).max(1),
+                        measured_at,
+                    }
+                }
+                _ => SshLatencySnapshot::Pending,
+            };
         };
         // Reconnect may replace the transport without replacing its registry id.
         if !Weak::ptr_eq(&entry.transport, &Arc::downgrade(&transport)) {
             return SshLatencySnapshot::Pending;
         }
-        let sample = *entry.sample.read();
+        let sample = entry.latest(&transport);
         match sample {
             SshLatencySnapshot::Measured { measured_at, .. }
                 if measured_at.elapsed() > self.interval * 6 =>
@@ -172,115 +195,63 @@ impl SshLatencyMonitor {
         let now = Instant::now();
         let previous_count = self.entries.len();
         let mut changed = false;
-        let mut retained = HashSet::new();
-        for info in registry.list() {
-            if !matches!(info.state, ConnectionState::Active | ConnectionState::Idle)
-                || !info
-                    .consumers
-                    .iter()
-                    .any(|c| matches!(c, ConnectionConsumer::Terminal(_)))
-            {
-                continue;
-            }
-            let Some(handle) = registry.get(&info.connection_id) else {
-                continue;
-            };
-            if handle
-                .config()
-                .ssh_channel_strategy
-                .requires_dedicated_consumers()
-            {
-                continue;
-            }
-            let Some(transport) = handle.physical::<PooledSshConnection>() else {
+        // A hidden chip never starts a request. Retain only live outstanding
+        // replies and displayed transports, not a snapshot of the entire registry.
+        self.visible
+            .retain(|_, at| now.duration_since(*at) < self.interval * 2);
+        self.entries.retain(|id, entry| {
+            (self.visible.contains_key(id)
+                || entry.task.as_ref().is_some_and(|task| !task.is_finished()))
+                && Self::target(registry, id).is_some_and(|transport| {
+                    Weak::ptr_eq(&entry.transport, &Arc::downgrade(&transport))
+                })
+        });
+        if self.suspended || self.paused {
+            return previous_count != self.entries.len();
+        }
+        for id in self.visible.keys() {
+            let Some(transport) = Self::target(registry, id) else {
                 continue;
             };
-            if transport.target.is_closed() {
-                continue;
-            }
-            retained.insert(info.connection_id.clone());
-            let identity = Arc::downgrade(&transport);
-            if self
-                .entries
-                .get(&info.connection_id)
-                .is_some_and(|e| !Weak::ptr_eq(&e.transport, &identity))
-            {
-                self.entries.remove(&info.connection_id);
-                changed = true;
-            }
-            if self.suspended {
-                continue;
-            }
-            if self.paused {
-                if let Some(entry) = self.entries.get_mut(&info.connection_id) {
-                    let sample = *entry.sample.read();
-                    if sample != entry.published {
-                        entry.published = sample;
-                        changed = true;
-                    }
-                }
-                continue;
-            }
             let entry = self
                 .entries
-                .entry(info.connection_id.clone())
+                .entry(id.clone())
                 .or_insert_with(|| LatencyEntry {
-                    transport: identity,
+                    transport: Arc::downgrade(&transport),
                     sample: Arc::new(RwLock::new(SshLatencySnapshot::Pending)),
                     started_at: None,
                     task: None,
                     published: SshLatencySnapshot::Pending,
                 });
-            let sample = *entry.sample.read();
+            let sample = entry.latest(&transport);
             if sample != entry.published {
                 entry.published = sample;
                 changed = true;
             }
-            let interval = if self
-                .visible
-                .get(&info.connection_id)
-                .is_some_and(|at| now.duration_since(*at) < self.interval * 2)
-            {
-                self.interval
-            } else {
-                self.interval * 3
-            };
             if entry.task.as_ref().is_some_and(|task| !task.is_finished())
                 || entry
                     .started_at
-                    .is_some_and(|at| now.duration_since(at) < interval)
+                    .is_some_and(|at| now.duration_since(at) < self.interval)
+                || transport.recent_rtt(self.interval).is_some()
             {
                 continue;
             }
             entry.started_at = Some(now);
             let sample = entry.sample.clone();
-            let transport_for_rtt = transport.clone();
             entry.task = Some(runtime.spawn(async move {
                 measure_reply(
                     async {
-                        // Either protocol success or rejection proves the peer replied. Unlike
-                        // send_keepalive, this API also reports a closed reply channel as an error.
-                        match transport
-                            .target
-                            .send_global_request("keepalive@openssh.com", &[], true)
-                            .await
-                        {
-                            Ok(_) | Err(russh::Error::RequestDenied) => Ok(()),
-                            Err(error) => Err(error),
+                        match transport.round_trip(false).await {
+                            KeepaliveProbeResult::Ok => Ok(()),
+                            _ => Err(russh::Error::Disconnect),
                         }
                     },
                     sample,
-                    Some(transport_for_rtt),
+                    Some(transport.clone()),
                 )
                 .await;
             }));
         }
-        self.entries.retain(|id, entry| {
-            retained.contains(id)
-                && (!self.suspended || entry.task.as_ref().is_some_and(|task| !task.is_finished()))
-        });
-        self.visible
-            .retain(|id, at| retained.contains(id) && now.duration_since(*at) < self.interval * 2);
         changed || previous_count != self.entries.len()
     }
 }
@@ -303,11 +274,11 @@ async fn measure_reply(
     };
     *sample.write() = match result {
         Ok(()) => {
-            let millis = (started.elapsed().as_millis() as u64).max(1);
-            let measured_at = Instant::now();
-            if let Some(transport) = transport {
-                transport.record_rtt(Duration::from_millis(millis), measured_at);
-            }
+            // A joined request may have started earlier than this display waiter.
+            let (elapsed, measured_at) = transport
+                .and_then(|transport| *transport.last_rtt.read())
+                .unwrap_or_else(|| (started.elapsed(), Instant::now()));
+            let millis = (elapsed.as_millis() as u64).max(1);
             SshLatencySnapshot::Measured {
                 millis,
                 measured_at,
@@ -414,14 +385,44 @@ mod tests {
         ));
         assert_eq!(monitor.snapshot(&second), sample);
 
+        let pooled = handle.physical::<PooledSshConnection>().unwrap();
+        let first = pooled.round_trip(false);
+        let second_waiter = pooled.round_trip(false);
+        assert!(first.ptr_eq(&second_waiter));
+        let after_wake = pooled.round_trip(true);
+        assert!(!first.ptr_eq(&after_wake));
+        let (a, b, fresh) = tokio::join!(first, second_waiter, after_wake);
+        assert_eq!([a, b, fresh], [KeepaliveProbeResult::Ok; 3]);
+        let id = handle.connection_id();
+        let previous_start = Instant::now() - Duration::from_secs(12);
+        monitor.entries.get_mut(id).unwrap().started_at = Some(previous_start);
+        monitor.mark_visible(id);
+        assert_eq!(
+            handle.probe_alive(Duration::from_secs(3)).await,
+            KeepaliveProbeResult::Ok
+        );
+        monitor.refresh(&registry, &tokio::runtime::Handle::current());
+        assert_eq!(monitor.entries[id].started_at, Some(previous_start));
+        let (rtt, measured_at) = pooled.last_rtt.read().unwrap();
+        assert_eq!(
+            monitor.snapshot(&second),
+            SshLatencySnapshot::Measured {
+                millis: rtt.as_millis() as u64,
+                measured_at
+            }
+        );
+        // Age the physical sample too, not just the monitor's private result.
+        pooled.record_rtt(
+            Duration::from_millis(128),
+            Instant::now() - Duration::from_secs(61),
+        );
         *monitor.entries[handle.connection_id()].sample.write() = SshLatencySnapshot::Measured {
             millis: 128,
             measured_at: Instant::now() - Duration::from_secs(61),
         };
         assert_eq!(monitor.snapshot(&handle), SshLatencySnapshot::Stale);
-        let id = handle.connection_id();
-        let previous_start = Instant::now() - Duration::from_secs(12);
-        monitor.entries.get_mut(id).unwrap().started_at = Some(previous_start);
+        monitor.clear_visible();
+        assert!(!monitor.has_pending_work(&registry));
         monitor.set_interval_secs(30);
         monitor.mark_visible(id);
         monitor.refresh(&registry, &tokio::runtime::Handle::current());

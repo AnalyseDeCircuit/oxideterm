@@ -9,8 +9,8 @@ use oxideterm_quick_commands::QuickCommandTargetContext;
 
 use crate::{bridge::QuickCommandsRequest, view::QuickCommandsView};
 
-const DEFAULT_HEIGHT: f32 = 192.0;
-const MIN_HEIGHT: f32 = 136.0;
+const DEFAULT_HEIGHT: f32 = 248.0;
+const MIN_HEIGHT: f32 = 156.0;
 const MIN_TERMINAL_HEIGHT: f32 = 180.0;
 const RESIZE_HOTZONE: f32 = 6.0;
 

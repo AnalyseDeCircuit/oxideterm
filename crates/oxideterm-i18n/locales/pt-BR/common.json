@@ -1490,7 +1490,10 @@
     "confirm_close_tabs_to_right_title": "Fechar abas à direita",
     "confirm_close_tabs_to_right_desc": "Fechar as {{count}} abas à direita? As sessões SSH ativas serão desconectadas.",
     "send_to_background": "Enviar para segundo plano",
-    "child_process_warning": "Este terminal tem processos filhos em execução. Fechar mesmo assim?"
+    "child_process_warning": "Este terminal tem processos filhos em execução. Fechar mesmo assim?",
+    "session_submenu": "Host e sessão",
+    "layout_submenu": "Divisão e janela",
+    "close_more_submenu": "Fechar mais"
   },
   "remote_desktop": {
     "rdp_preview_title": "Prévia RDP",
@@ -1498,7 +1501,13 @@
     "spice_preview_title": "Prévia SPICE",
     "provider_missing": "O provedor de área de trabalho remota está indisponível.",
     "plugin_ready": "O plugin de área de trabalho remota está instalado e ativado.",
+    "plugin_disabled": "O plugin {{name}} está instalado, mas desativado. Ative-o no Gerenciador de plugins e tente novamente.",
+    "plugin_status_not_installed": "Não instalado",
+    "plugin_status_disabled": "Desativado",
+    "plugin_status_unavailable": "Indisponível",
     "plugin_required": "Instale ou ative o plugin de área de trabalho remota antes de conectar.",
+    "install_plugin": "Instalar plugin",
+    "enable_plugin": "Ativar plugin",
     "manage_plugin": "Gerenciar plugin",
     "session_missing": "A sessão de área de trabalho remota está indisponível.",
     "reconnect": "Reconectar",

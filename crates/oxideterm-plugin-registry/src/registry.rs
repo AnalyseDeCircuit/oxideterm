@@ -381,6 +381,50 @@ impl NativePluginRegistry {
             .map(|(id, _)| id)
     }
 
+    /// Returns an installed plugin for `protocol` regardless of enabled state,
+    /// preferring active providers, then disabled providers, then other matches.
+    pub fn installed_remote_desktop_plugin(
+        &self,
+        protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
+    ) -> Option<&NativePluginInfo> {
+        let official_id = format!("com.oxideterm.remote-desktop.{}", protocol.provider_id());
+        let matches_protocol = |plugin: &&NativePluginInfo| {
+            plugin
+                .manifest
+                .contributes
+                .as_ref()
+                .and_then(|contributes| contributes.remote_desktop.as_ref())
+                .is_some_and(|definition| definition.protocol == protocol)
+                || plugin.manifest.id == official_id
+        };
+        self.plugins
+            .iter()
+            .filter(matches_protocol)
+            .min_by_key(|plugin| {
+                if native_plugin_state_is_active_like(plugin.state)
+                    && !native_plugin_requires_permission_review(
+                        &plugin.manifest,
+                        &plugin.runtime_plan,
+                        &plugin.config,
+                    )
+                    && plugin
+                        .runtime_plan
+                        .helper_entry(
+                            "remote-desktop",
+                            "oxideterm-remote-desktop",
+                            oxideterm_remote_desktop::REMOTE_DESKTOP_PLUGIN_PROTOCOL_VERSION,
+                        )
+                        .is_some()
+                {
+                    0u8
+                } else if plugin.state == NativePluginState::Disabled {
+                    1u8
+                } else {
+                    2u8
+                }
+            })
+    }
+
     pub fn enabled_remote_desktop_plugins(
         &self,
         protocol: oxideterm_remote_desktop::RemoteDesktopProtocol,
