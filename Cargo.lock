@@ -8578,6 +8578,7 @@ dependencies = [
  "oxideterm-terminal",
  "oxideterm-terminal-recording",
  "oxideterm-terminal-tools",
+ "oxideterm-terminal-triggers",
  "oxideterm-theme",
  "oxideterm-workspace",
  "tempfile",

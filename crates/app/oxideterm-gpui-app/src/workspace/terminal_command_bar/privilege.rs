@@ -946,7 +946,7 @@ impl WorkspaceApp {
             quick_bar,
             self.render_terminal_command_bar(window, cx),
             self.render_terminal_quick_commands_panel(cx),
-            self.render_terminal_command_sender_panel(window, cx),
+            self.render_terminal_command_sender_panel(cx),
         );
         measurements.wrap(terminal, bottom_dock, |surface| {
             surface

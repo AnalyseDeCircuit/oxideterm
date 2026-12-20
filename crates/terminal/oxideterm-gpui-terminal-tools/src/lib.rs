@@ -13,9 +13,11 @@ pub mod options;
 pub mod privilege;
 pub mod suggestions;
 pub mod sync_groups;
+pub mod targets;
 pub mod terminal_cwd;
 pub mod terminal_git;
 mod terminal_project;
+pub mod triggers;
 pub mod view;
 
 pub use model::{TerminalTools, ToolEvent};

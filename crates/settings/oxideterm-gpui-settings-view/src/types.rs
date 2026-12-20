@@ -58,6 +58,7 @@ impl SettingsSelectAnchorExt for SettingsSelect {
             Self::Language => SelectAnchorId::SettingsLanguage,
             Self::UpdateChannel => SelectAnchorId::SettingsUpdateChannel,
             Self::UpdateSource => SelectAnchorId::SettingsUpdateSource,
+            Self::DiagnosticsLogLevel => SelectAnchorId::SettingsDiagnosticsLogLevel,
             Self::UpdateProxyMode => SelectAnchorId::SettingsUpdateProxyMode,
             Self::UpdateProxyProtocol => SelectAnchorId::SettingsUpdateProxyProtocol,
             Self::AppearanceTheme => SelectAnchorId::SettingsAppearanceTheme,

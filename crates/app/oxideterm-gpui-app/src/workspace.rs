@@ -270,7 +270,6 @@ use oxideterm_gpui_settings_view::{
     ActiveSurface, SettingsInput, SettingsSelect, SettingsSlider, SettingsTab,
 };
 use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId, select_anchor_probe};
-use oxideterm_gpui_ui::text_input::TextInputAnchor;
 use oxideterm_gpui_ui::typography::tauri_ui_font_family as settings_ui_font_family;
 pub(super) use selectable_text::{SelectableTextRole, SelectableTextScrollExt};
 pub(super) use virtual_list::{TauriVirtualListSpec, tauri_virtual_list};
@@ -370,17 +369,6 @@ struct DetachedTabReturnHandoff {
     generation: u64,
 }
 
-#[derive(Clone)]
-pub(super) struct SelectableTextFragmentState {
-    pub join_previous: bool,
-    pub group_id: u64,
-    pub order: usize,
-    pub generation: u64,
-    pub text: String,
-    pub layout: TextLayout,
-    pub anchor: TextInputAnchor,
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct ThemeTransitionState {
     pub from: ThemeTokens,
@@ -425,7 +413,7 @@ pub(crate) struct WorkspaceApp {
     terminal_saved_connection_refs:
         HashMap<TerminalSessionId, oxideterm_terminal_triggers::SavedConnectionRef>,
     terminal_command_sender: Entity<terminal_command_sender::TerminalCommandSenderEntity>,
-    _terminal_command_sender_observation: Subscription,
+    sender_views: terminal_command_sender::compact::SenderViews<Self>,
     local_terminal_histories:
         HashMap<oxideterm_terminal::LocalShellHistoryFile, SharedTerminalCommandHistory>,
     terminal_history_store: TerminalHistoryStore,
@@ -501,13 +489,10 @@ pub(crate) struct WorkspaceApp {
     text_input_anchors: TextInputAnchorStore,
     selectable_text_values: HashMap<u64, String>,
     selectable_text_layouts: HashMap<u64, TextLayout>,
-    selectable_text_fragments: HashMap<u64, SelectableTextFragmentState>,
-    selectable_text_generation: u64,
+    selectable_text_fragments: oxideterm_gpui_ui::text_selection::fragments::FragmentStore,
     selectable_text_pending_updates: Rc<RefCell<selectable_text::SelectableTextFrameUpdates>>,
     selectable_text_flush_scheduled: Rc<Cell<bool>>,
-    selectable_text_autoscroll_position: Option<Point<Pixels>>,
-    selectable_text_autoscroll_scheduled: bool,
-    selectable_text_scroll_handles: RefCell<HashMap<String, ScrollHandle>>,
+    selectable_text_scroll: oxideterm_gpui_ui::text_selection::drag::DragScroll,
     mermaid_zoom: Option<MermaidZoomState>,
     ime_marked_text: Option<ime::WorkspaceImeMarkedText>,
     pending_platform_text_commit: Option<ime::PendingPlatformTextCommit>,

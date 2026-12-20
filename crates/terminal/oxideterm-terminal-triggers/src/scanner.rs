@@ -900,15 +900,63 @@ mod tests {
 
     #[test]
     fn matches_multiple_candidate_rules() {
-        let mut stream = make_stream(vec![
-            rule("literal", "alpha", TerminalTriggerMatchMode::Literal),
-            rule("regex", r"beta-\d+", TerminalTriggerMatchMode::Regex),
-        ]);
-
-        let events = observe_at(&mut stream, "alpha beta-42", Instant::now());
+        let snapshot = Arc::new(TerminalTriggersSnapshot {
+            version: TERMINAL_TRIGGERS_SCHEMA_VERSION,
+            triggers: vec![
+                rule("literal", "alpha", TerminalTriggerMatchMode::Literal),
+                rule("regex", r"beta-\d+", TerminalTriggerMatchMode::Regex),
+            ],
+            updated_at: 1,
+        });
+        let mut cache = crate::TriggerRuleCache::default();
+        let all = cache.rules_for(&snapshot, 11, |_| true).unwrap().unwrap();
+        let shared = cache.rules_for(&snapshot, 11, |_| true).unwrap().unwrap();
+        assert!(Arc::ptr_eq(&all, &shared));
+        let mut stream = TerminalTriggerStream::new(all);
+        let mut peer = TerminalTriggerStream::new(shared);
+        let now = Instant::now();
+        let events = observe_at(&mut stream, "alpha beta-42", now);
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].trigger_id(), "literal");
         assert_eq!(events[1].trigger_id(), "regex");
+        let peer_events = observe_at(&mut peer, "alpha", now);
+        assert_eq!(peer_events[0].trigger_id(), "literal");
+        let subset = cache
+            .rules_for(&snapshot, 11, |rule| rule.id == "regex")
+            .unwrap()
+            .unwrap();
+        let mut filtered = TerminalTriggerStream::new(subset);
+        let events = observe_at(&mut filtered, "alpha beta-42", now);
+        assert_eq!(
+            events
+                .iter()
+                .map(TriggerMatched::trigger_id)
+                .collect::<Vec<_>>(),
+            ["regex"]
+        );
+        let updated = cache.rules_for(&snapshot, 12, |_| true).unwrap().unwrap();
+        assert_eq!(updated.generation(), 12);
+        let replacement = Arc::new(TerminalTriggersSnapshot {
+            version: TERMINAL_TRIGGERS_SCHEMA_VERSION,
+            triggers: vec![
+                rule("third", "gamma", TerminalTriggerMatchMode::Literal),
+                rule("fourth", "delta", TerminalTriggerMatchMode::Literal),
+            ],
+            updated_at: 1,
+        });
+        let new_rules = cache
+            .rules_for(&replacement, 12, |_| true)
+            .unwrap()
+            .unwrap();
+        let mut replaced = TerminalTriggerStream::new(new_rules);
+        let events = observe_at(&mut replaced, "alpha gamma", now);
+        assert_eq!(
+            events
+                .iter()
+                .map(TriggerMatched::trigger_id)
+                .collect::<Vec<_>>(),
+            ["third"]
+        );
     }
 
     #[test]

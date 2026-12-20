@@ -7,7 +7,7 @@ use oxideterm_quick_commands::{
     prepare_quick_command,
 };
 use oxideterm_terminal::TerminalCommandMarkDetectionSource;
-use oxideterm_workspace::{PaneId, PaneNode};
+use oxideterm_workspace::PaneId;
 use zeroize::Zeroizing;
 
 pub fn prepare_immediate(
@@ -118,18 +118,6 @@ pub fn dispatch_quick_command_batch(
         None,
     );
     sent_count
-}
-pub fn broadcast_candidates<'a>(
-    roots: impl Iterator<Item = &'a PaneNode>,
-    source: PaneId,
-    mut eligible: impl FnMut(PaneId) -> bool,
-) -> Vec<PaneId> {
-    let mut candidates = Vec::new();
-    for root in roots {
-        root.collect_pane_ids(&mut candidates);
-    }
-    candidates.retain(|pane| *pane != source && eligible(*pane));
-    candidates
 }
 
 pub fn apply_saved_quick_command_context(

@@ -1,7 +1,10 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Weak},
+};
 
 use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 
@@ -49,14 +52,22 @@ impl CompiledTriggerSet {
         snapshot: &TerminalTriggersSnapshot,
         generation: u64,
     ) -> Result<Self, TerminalTriggerError> {
-        validate_snapshot(snapshot)?;
+        Self::compile_selected(snapshot, generation, |_| true)
+    }
 
+    fn compile_selected(
+        snapshot: &TerminalTriggersSnapshot,
+        generation: u64,
+        selected: impl Fn(usize) -> bool,
+    ) -> Result<Self, TerminalTriggerError> {
         let mut triggers = Vec::new();
         let mut candidate_patterns = Vec::new();
         let mut interactions = Vec::new();
         let mut interactive_patterns = Vec::new();
-        for trigger in snapshot.triggers.iter().filter(|trigger| trigger.enabled) {
-            let (matcher, candidate_pattern) = compile_matcher(trigger)?;
+        visit_validated(snapshot, selected, |trigger, matcher, candidate_pattern| {
+            if !trigger.enabled {
+                return;
+            }
             let capture_names = matcher
                 .capture_names()
                 .flatten()
@@ -82,7 +93,7 @@ impl CompiledTriggerSet {
                 triggers.push(compiled);
                 candidate_patterns.push(candidate_pattern);
             }
-        }
+        })?;
         let candidates = RegexSetBuilder::new(candidate_patterns)
             .size_limit(MAX_COMPILED_REGEX_BYTES)
             .build()
@@ -130,22 +141,81 @@ pub fn compile_active(
     Ok((!compiled.is_empty()).then(|| Arc::new(compiled)))
 }
 
+/// Rules are immutable. Streams, input buffers and cooldowns always belong to one session.
+#[derive(Default)]
+pub struct TriggerRuleCache {
+    snapshot: Weak<TerminalTriggersSnapshot>,
+    generation: u64,
+    sets: HashMap<u128, Weak<CompiledTriggerSet>>,
+}
+
+impl TriggerRuleCache {
+    pub fn rules_for(
+        &mut self,
+        snapshot: &Arc<TerminalTriggersSnapshot>,
+        generation: u64,
+        mut applies: impl FnMut(&TerminalTrigger) -> bool,
+    ) -> Result<Option<Arc<CompiledTriggerSet>>, TerminalTriggerError> {
+        if self.generation != generation || self.snapshot.as_ptr() != Arc::as_ptr(snapshot) {
+            self.sets.clear();
+            self.snapshot = Arc::downgrade(snapshot);
+            self.generation = generation;
+        }
+        // Positions identify rules only inside this immutable snapshot, including their order.
+        const _: () = assert!(MAX_TRIGGERS <= u128::BITS as usize);
+        ensure_collection_len("triggers", snapshot.triggers.len(), MAX_TRIGGERS)?;
+        let mut mask = 0u128;
+        for (index, trigger) in snapshot.triggers.iter().enumerate() {
+            if trigger.enabled && applies(trigger) {
+                mask |= 1u128 << index;
+            }
+        }
+        if mask == 0 {
+            return Ok(None);
+        }
+        if let Some(rules) = self.sets.get(&mask).and_then(Weak::upgrade) {
+            return Ok(Some(rules));
+        }
+        let compiled = Arc::new(CompiledTriggerSet::compile_selected(
+            snapshot,
+            generation,
+            |index| mask & (1u128 << index) != 0,
+        )?);
+        // A closed session must not keep compiled regexes resident.
+        self.sets.retain(|_, set| set.strong_count() != 0);
+        self.sets.insert(mask, Arc::downgrade(&compiled));
+        Ok(Some(compiled))
+    }
+}
+
 pub fn validate_snapshot(snapshot: &TerminalTriggersSnapshot) -> Result<(), TerminalTriggerError> {
+    visit_validated(snapshot, |_| true, |_, _, _| {})
+}
+
+fn visit_validated(
+    snapshot: &TerminalTriggersSnapshot,
+    selected: impl Fn(usize) -> bool,
+    mut visit: impl FnMut(&TerminalTrigger, Regex, String),
+) -> Result<(), TerminalTriggerError> {
     if snapshot.version != TERMINAL_TRIGGERS_SCHEMA_VERSION {
         return Err(TerminalTriggerError::UnsupportedSchema(snapshot.version));
     }
     ensure_collection_len("triggers", snapshot.triggers.len(), MAX_TRIGGERS)?;
     let mut trigger_ids = HashSet::with_capacity(snapshot.triggers.len());
-    for trigger in &snapshot.triggers {
-        validate_trigger(trigger)?;
+    for (index, trigger) in snapshot.triggers.iter().enumerate() {
+        if !selected(index) {
+            continue;
+        }
+        let (matcher, pattern) = validate_trigger(trigger)?;
         if !trigger_ids.insert(trigger.id.as_str()) {
             return Err(TerminalTriggerError::DuplicateId);
         }
+        visit(trigger, matcher, pattern);
     }
     Ok(())
 }
 
-fn validate_trigger(trigger: &TerminalTrigger) -> Result<(), TerminalTriggerError> {
+fn validate_trigger(trigger: &TerminalTrigger) -> Result<(Regex, String), TerminalTriggerError> {
     ensure_required("trigger.id", &trigger.id, MAX_TRIGGER_ID_BYTES)?;
     ensure_required("trigger.name", &trigger.name, MAX_TRIGGER_NAME_BYTES)?;
     ensure_optional(
@@ -165,7 +235,7 @@ fn validate_trigger(trigger: &TerminalTrigger) -> Result<(), TerminalTriggerErro
         return Err(TerminalTriggerError::InvalidCooldown);
     }
 
-    let (matcher, _) = compile_matcher(trigger)?;
+    let (matcher, pattern) = compile_matcher(trigger)?;
     if matcher.is_match("") {
         return Err(TerminalTriggerError::EmptyRegexMatch);
     }
@@ -176,7 +246,8 @@ fn validate_trigger(trigger: &TerminalTrigger) -> Result<(), TerminalTriggerErro
         .collect::<HashSet<_>>();
     captures.insert("match".to_string());
     validate_action(&trigger.action, &captures)?;
-    validate_scope(&trigger.scope)
+    validate_scope(&trigger.scope)?;
+    Ok((matcher, pattern))
 }
 
 fn compile_matcher(trigger: &TerminalTrigger) -> Result<(Regex, String), TerminalTriggerError> {

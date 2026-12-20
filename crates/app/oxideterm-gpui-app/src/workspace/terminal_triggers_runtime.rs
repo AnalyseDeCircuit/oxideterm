@@ -1,67 +1,27 @@
-use std::{collections::HashMap, path::Path, process::Stdio, time::Duration};
-
-use gpui::{AnyElement, App, Context, EntityId, Task, Timer, WeakEntity, div, prelude::*};
+use gpui::{AnyElement, App, Context, WeakEntity, div, prelude::*};
 use oxideterm_gpui_terminal::TerminalPane;
+use oxideterm_gpui_terminal_tools::triggers::{
+    TerminalTriggerActionTarget, TriggerActivation, TriggerHost, TriggerScheduler,
+    terminal_trigger_scope_applies,
+};
 use oxideterm_quick_commands::{QuickCommandRisk, prepare_quick_command};
 use oxideterm_terminal::TerminalSessionKind;
 use oxideterm_terminal_triggers::{
-    ExpandedLocalProcessSpec, ExpandedTriggerAction, SavedConnectionKind, SavedConnectionRef,
-    TerminalTrigger, TerminalTriggerAction, TerminalTriggerScope, TerminalTriggersSnapshot,
-    TriggerMatched, compile_active, expand_template,
+    ExpandedTriggerAction, SavedConnectionKind, SavedConnectionRef, TerminalTrigger,
+    TriggerMatched, expand_template,
 };
-use tokio::process::Command;
 use zeroize::Zeroizing;
 
 use super::{
     ConfirmDialogVariant, ConfirmDialogView, PaneId, TerminalNotice, TerminalNoticeVariant,
     TerminalSessionId, WorkspaceApp,
 };
-
-#[cfg(windows)]
-const TERMINAL_TRIGGER_PROCESS_CREATE_NO_WINDOW: u32 = 0x08000000;
-const MAX_PENDING_TRIGGER_ACTIONS: usize = 128;
-
-enum TriggerActivation {
-    Output,
-    Link,
-    Menu(usize),
-}
-
+#[derive(Default)]
 pub(super) struct TerminalTriggerRuntimeState {
-    generation: u64,
-    next_action_id: u64,
-    session_overrides: HashMap<TerminalSessionId, HashMap<String, bool>>,
-    delayed_tasks: HashMap<u64, Task<()>>,
-    process_tasks: HashMap<u64, LocalTriggerProcessTask>,
+    scheduler: TriggerScheduler,
     pending_quick_command: Option<PendingTriggerQuickCommand>,
+    reported_compile_failure: bool,
 }
-
-impl Default for TerminalTriggerRuntimeState {
-    fn default() -> Self {
-        Self {
-            generation: 0,
-            next_action_id: 1,
-            session_overrides: HashMap::new(),
-            delayed_tasks: HashMap::new(),
-            process_tasks: HashMap::new(),
-            pending_quick_command: None,
-        }
-    }
-}
-
-#[derive(Clone)]
-struct TerminalTriggerActionTarget {
-    pane_id: PaneId,
-    session_id: TerminalSessionId,
-    pane: WeakEntity<TerminalPane>,
-}
-
-impl TerminalTriggerActionTarget {
-    fn entity_id(&self) -> Option<EntityId> {
-        self.pane.upgrade().map(|pane| pane.entity_id())
-    }
-}
-
 struct PendingTriggerQuickCommand {
     target: TerminalTriggerActionTarget,
     trigger_id: String,
@@ -74,18 +34,31 @@ struct PendingTriggerQuickCommand {
     risk: Option<QuickCommandRisk>,
 }
 
-struct LocalTriggerProcessTask {
-    _completion: Task<()>,
-    abort_handle: tokio::task::AbortHandle,
-}
-
-impl Drop for LocalTriggerProcessTask {
-    fn drop(&mut self) {
-        // Workspace shutdown owns cancellation of every process it launched.
-        self.abort_handle.abort();
+impl TriggerHost for WorkspaceApp {
+    fn scheduler(&mut self) -> &mut TriggerScheduler {
+        &mut self.terminal_trigger_runtime.scheduler
+    }
+    fn deliver(
+        &mut self,
+        target: TerminalTriggerActionTarget,
+        matched: TriggerMatched,
+        cx: &mut Context<Self>,
+    ) {
+        self.execute_terminal_trigger_match(target, matched, TriggerActivation::Output, cx);
+    }
+    fn process_failed(&self, cx: &mut Context<Self>) {
+        self.push_workspace_notice(
+            TerminalNotice {
+                title: self.i18n.t("terminal.triggers.launch_failed"),
+                description: None,
+                status_text: None,
+                progress: None,
+                variant: TerminalNoticeVariant::Error,
+            },
+            cx,
+        );
     }
 }
-
 impl WorkspaceApp {
     pub(in crate::workspace) fn terminal_trigger_quick_command_pending(&self) -> bool {
         self.terminal_trigger_runtime
@@ -106,52 +79,8 @@ impl WorkspaceApp {
             session_id,
             pane,
         };
-        for matched in matches {
-            if matched.generation() != self.terminal_trigger_runtime.generation {
-                continue;
-            }
-            if matched.delay_ms() == 0 {
-                self.execute_terminal_trigger_match(
-                    target.clone(),
-                    matched,
-                    TriggerActivation::Output,
-                    cx,
-                );
-                continue;
-            }
-            if self.terminal_trigger_runtime.delayed_tasks.len() >= MAX_PENDING_TRIGGER_ACTIONS {
-                continue;
-            }
-            let action_id = self.next_terminal_trigger_action_id();
-            let delay = Duration::from_millis(matched.delay_ms());
-            let target = target.clone();
-            let task = cx.spawn(async move |weak, cx| {
-                Timer::after(delay).await;
-                let _ = weak.update(cx, |workspace, cx| {
-                    workspace.execute_terminal_trigger_match(
-                        target,
-                        matched,
-                        TriggerActivation::Output,
-                        cx,
-                    );
-                    workspace
-                        .terminal_trigger_runtime
-                        .delayed_tasks
-                        .remove(&action_id);
-                });
-            });
-            self.terminal_trigger_runtime
-                .delayed_tasks
-                .insert(action_id, task);
-        }
+        TriggerScheduler::dispatch(self, target, matches, cx);
     }
-
-    fn next_terminal_trigger_action_id(&mut self) -> u64 {
-        let action_id = self.terminal_trigger_runtime.next_action_id;
-        self.terminal_trigger_runtime.next_action_id = action_id.wrapping_add(1).max(1);
-        action_id
-    }
-
     fn execute_terminal_trigger_match(
         &mut self,
         target: TerminalTriggerActionTarget,
@@ -160,7 +89,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         if !self.terminal_trigger_target_is_live(&target, cx)
-            || matched.generation() != self.terminal_trigger_runtime.generation
+            || matched.generation() != self.terminal_trigger_runtime.scheduler.generation()
         {
             return;
         }
@@ -182,18 +111,7 @@ impl WorkspaceApp {
         {
             return;
         }
-        let configured_action = match (&trigger.action, activation) {
-            (TerminalTriggerAction::CustomLink { action }, TriggerActivation::Link) => {
-                action.as_ref()
-            }
-            (TerminalTriggerAction::CustomMenu { items }, TriggerActivation::Menu(index)) => {
-                let Some(item) = items.get(index) else { return };
-                &item.action
-            }
-            (action, TriggerActivation::Output) if !action.is_interactive() => action,
-            _ => return,
-        };
-        let Ok(action) = configured_action.expand(&matched) else {
+        let Some(action) = activation.expand(&trigger, &matched) else {
             return;
         };
         match action {
@@ -231,7 +149,16 @@ impl WorkspaceApp {
                 );
             }
             ExpandedTriggerAction::LaunchLocalProcess { process } => {
-                self.launch_terminal_trigger_process(process, cx);
+                self.terminal_trigger_runtime.scheduler.launch(
+                    process,
+                    self.settings_store
+                        .settings()
+                        .terminal
+                        .triggers
+                        .explicit_shell_enabled,
+                    &self.forwarding_runtime,
+                    cx,
+                );
             }
         }
     }
@@ -282,13 +209,9 @@ impl WorkspaceApp {
         trigger_id: &str,
     ) -> bool {
         self.terminal_trigger_runtime
-            .session_overrides
-            .get(&session_id)
-            .and_then(|overrides| overrides.get(trigger_id))
-            .copied()
-            .unwrap_or(true)
+            .scheduler
+            .enabled(session_id, trigger_id)
     }
-
     pub(in crate::workspace) fn set_terminal_trigger_session_override(
         &mut self,
         session_id: TerminalSessionId,
@@ -296,21 +219,17 @@ impl WorkspaceApp {
         enabled: bool,
     ) {
         self.terminal_trigger_runtime
-            .session_overrides
-            .entry(session_id)
-            .or_default()
-            .insert(trigger_id, enabled);
+            .scheduler
+            .set_enabled(session_id, trigger_id, enabled);
     }
-
     pub(in crate::workspace) fn clear_terminal_trigger_session_overrides(
         &mut self,
         session_id: TerminalSessionId,
     ) {
         self.terminal_trigger_runtime
-            .session_overrides
-            .remove(&session_id);
+            .scheduler
+            .clear_session(session_id);
     }
-
     pub(in crate::workspace) fn terminal_trigger_effective_enabled_for_pane(
         &self,
         pane_id: PaneId,
@@ -399,78 +318,79 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) {
-        self.terminal_trigger_runtime.generation = self
-            .terminal_trigger_runtime
-            .generation
-            .wrapping_add(1)
-            .max(1);
-        self.terminal_trigger_runtime.delayed_tasks.clear();
+        self.terminal_trigger_runtime.scheduler.refresh();
+        self.terminal_trigger_runtime.reported_compile_failure = false;
         self.terminal_trigger_runtime.pending_quick_command = None;
-        let pane_ids = self
-            .tab_host
-            .read(cx)
-            .panes()
-            .keys()
-            .copied()
-            .collect::<Vec<_>>();
-        for pane_id in pane_ids {
-            self.refresh_terminal_trigger_pane(pane_id, cx);
+        let mut locations = Vec::with_capacity(self.tab_host.read(cx).panes().len());
+        oxideterm_gpui_terminal_tools::targets::visit_targets(self.tabs(cx), |_, pane, session| {
+            if let Some(session) = session {
+                locations.push((pane, session));
+            }
+        });
+        for (pane, session) in locations {
+            self.install_trigger_rules(pane, session, cx);
         }
     }
-
     pub(in crate::workspace) fn shutdown_terminal_trigger_runtime(&mut self) {
         // Workspace release cancels timers and aborts every still-running local child.
-        self.terminal_trigger_runtime.delayed_tasks.clear();
+        self.terminal_trigger_runtime.scheduler.shutdown();
         self.terminal_trigger_runtime.pending_quick_command = None;
-        self.terminal_trigger_runtime.process_tasks.clear();
     }
-
     pub(in crate::workspace) fn refresh_terminal_trigger_pane(
         &mut self,
         pane_id: PaneId,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() else {
-            return;
-        };
         let Some(session_id) = self.session_id_for_pane(pane_id, cx) else {
             return;
         };
-        let mut snapshot = TerminalTriggersSnapshot {
-            version: self
-                .settings_workspace
-                .read(cx)
-                .terminal_triggers
-                .snapshot
-                .version,
-            triggers: self
-                .settings_workspace
-                .read(cx)
-                .terminal_triggers
-                .snapshot
-                .triggers
-                .iter()
-                .filter(|trigger| {
-                    trigger.enabled
-                        && self.terminal_trigger_enabled_for_session(session_id, &trigger.id)
-                        && self.terminal_trigger_applies_to_pane(pane_id, trigger, cx)
-                })
-                .cloned()
-                .collect(),
-            updated_at: self
-                .settings_workspace
-                .read(cx)
-                .terminal_triggers
-                .snapshot
-                .updated_at,
+        self.install_trigger_rules(pane_id, session_id, cx);
+    }
+
+    fn install_trigger_rules(
+        &mut self,
+        pane_id: PaneId,
+        session_id: TerminalSessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() else {
+            return;
         };
-        // Session overrides only filter validated global rules; they never mutate persistence.
-        for trigger in &mut snapshot.triggers {
-            trigger.enabled = true;
-        }
-        let rules = compile_active(&snapshot, self.terminal_trigger_runtime.generation)
-            .ok()
-            .flatten();
+        let snapshot = &self.settings_workspace.read(cx).terminal_triggers.snapshot;
+        let rules = if snapshot.triggers.is_empty()
+            || !self.discovery_session_allows_target(pane_id, Some(session_id), cx)
+        {
+            None
+        } else {
+            // Discovery PTYs were excluded above. Only matcher data is shared, never stream state.
+            let is_local = pane.read(cx).session_kind() == TerminalSessionKind::LocalPty;
+            let saved = self.terminal_saved_connection_refs.get(&session_id);
+            match self
+                .terminal_trigger_runtime
+                .scheduler
+                .rules_for(snapshot, session_id, is_local, saved)
+            {
+                Ok(rules) => rules,
+                Err(_) => {
+                    if !self.terminal_trigger_runtime.reported_compile_failure {
+                        self.terminal_trigger_runtime.reported_compile_failure = true;
+                        self.push_workspace_notice(
+                            TerminalNotice {
+                                title: self
+                                    .i18n
+                                    .t("settings_view.terminal.triggers.validation_failed"),
+                                description: None,
+                                status_text: None,
+                                progress: None,
+                                variant: TerminalNoticeVariant::Error,
+                            },
+                            cx,
+                        );
+                    }
+                    None
+                }
+            }
+        };
         pane.update(cx, |pane, cx| pane.set_trigger_rules(rules, cx));
     }
 
@@ -639,7 +559,8 @@ impl WorkspaceApp {
             .iter()
             .find(|trigger| trigger.id == pending.trigger_id && trigger.enabled)
             .cloned();
-        let trigger_is_current = pending.generation == self.terminal_trigger_runtime.generation
+        let trigger_is_current = pending.generation
+            == self.terminal_trigger_runtime.scheduler.generation()
             && current_trigger.as_ref().is_some_and(|trigger| {
                 self.terminal_trigger_applies_to_pane(pending.target.pane_id, trigger, cx)
             });
@@ -705,254 +626,5 @@ impl WorkspaceApp {
             )
             .into_any_element(),
         )
-    }
-
-    fn launch_terminal_trigger_process(
-        &mut self,
-        process: ExpandedLocalProcessSpec,
-        cx: &mut Context<Self>,
-    ) {
-        if self.terminal_trigger_runtime.process_tasks.len() >= MAX_PENDING_TRIGGER_ACTIONS {
-            return;
-        }
-        let (launch, explicit_shell) = LocalTriggerProcessLaunch::from_expanded(process);
-        if explicit_shell
-            && !self
-                .settings_store
-                .settings()
-                .terminal
-                .triggers
-                .explicit_shell_enabled
-        {
-            return;
-        }
-        let action_id = self.next_terminal_trigger_action_id();
-        let worker = self
-            .forwarding_runtime
-            .spawn(run_local_trigger_process(launch));
-        let abort_handle = worker.abort_handle();
-        let completion = cx.spawn(async move |weak, cx| {
-            let result = worker.await;
-            let _ = weak.update(cx, |workspace, cx| {
-                workspace
-                    .terminal_trigger_runtime
-                    .process_tasks
-                    .remove(&action_id);
-                if !matches!(result, Ok(Ok(()))) {
-                    workspace.push_workspace_notice(
-                        TerminalNotice {
-                            title: workspace.i18n.t("terminal.triggers.launch_failed"),
-                            description: None,
-                            status_text: None,
-                            progress: None,
-                            variant: TerminalNoticeVariant::Error,
-                        },
-                        cx,
-                    );
-                }
-            });
-        });
-        self.terminal_trigger_runtime.process_tasks.insert(
-            action_id,
-            LocalTriggerProcessTask {
-                _completion: completion,
-                abort_handle,
-            },
-        );
-    }
-}
-
-fn terminal_trigger_scope_applies(
-    scope: &TerminalTriggerScope,
-    is_local: bool,
-    saved_connection: Option<&SavedConnectionRef>,
-) -> bool {
-    match scope {
-        TerminalTriggerScope::AllTerminals => true,
-        TerminalTriggerScope::LocalTerminals => is_local,
-        TerminalTriggerScope::SavedConnections { connections } => {
-            saved_connection.is_some_and(|source| connections.contains(source))
-        }
-    }
-}
-
-struct LocalTriggerProcessLaunch {
-    executable: Zeroizing<String>,
-    arguments: Vec<Zeroizing<String>>,
-    working_directory: Option<Zeroizing<String>>,
-}
-
-impl LocalTriggerProcessLaunch {
-    fn from_expanded(process: ExpandedLocalProcessSpec) -> (Self, bool) {
-        match process {
-            ExpandedLocalProcessSpec::DirectProgram {
-                executable,
-                arguments,
-                working_directory,
-            } => (
-                Self {
-                    executable,
-                    arguments,
-                    working_directory,
-                },
-                false,
-            ),
-            ExpandedLocalProcessSpec::ExplicitShell {
-                shell_executable,
-                arguments,
-                working_directory,
-            } => (
-                Self {
-                    executable: shell_executable,
-                    arguments,
-                    working_directory,
-                },
-                true,
-            ),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LocalTriggerProcessError {
-    SpawnFailed,
-    WaitFailed,
-}
-
-async fn run_local_trigger_process(
-    launch: LocalTriggerProcessLaunch,
-) -> Result<(), LocalTriggerProcessError> {
-    let mut command = build_local_trigger_process_command(&launch);
-    drop(launch);
-    let mut child = command
-        .spawn()
-        .map_err(|_| LocalTriggerProcessError::SpawnFailed)?;
-    // The builder owns unavoidable OS argument copies; release them immediately after spawn.
-    drop(command);
-    child
-        .wait()
-        .await
-        .map_err(|_| LocalTriggerProcessError::WaitFailed)?;
-    Ok(())
-}
-
-fn build_local_trigger_process_command(launch: &LocalTriggerProcessLaunch) -> Command {
-    let mut command = Command::new(launch.executable.as_str());
-    command
-        .args(launch.arguments.iter().map(|argument| argument.as_str()))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    if let Some(working_directory) = launch
-        .working_directory
-        .as_deref()
-        .filter(|working_directory| !working_directory.trim().is_empty())
-    {
-        command.current_dir(Path::new(working_directory));
-    }
-    configure_local_trigger_process(&mut command);
-    command
-}
-
-fn configure_local_trigger_process(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        // Trigger processes run without a console owned by the GUI application.
-        command.creation_flags(TERMINAL_TRIGGER_PROCESS_CREATE_NO_WINDOW);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = command;
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn launch(arguments: &[&str]) -> LocalTriggerProcessLaunch {
-        LocalTriggerProcessLaunch {
-            executable: Zeroizing::new("program".to_string()),
-            arguments: arguments
-                .iter()
-                .map(|argument| Zeroizing::new((*argument).to_string()))
-                .collect(),
-            working_directory: None,
-        }
-    }
-
-    #[test]
-    fn direct_process_arguments_are_not_shell_split() {
-        let launch = launch(&["value with spaces", "; touch unexpected", "$(whoami)"]);
-        let command = build_local_trigger_process_command(&launch);
-        let arguments = command
-            .as_std()
-            .get_args()
-            .map(|argument| argument.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-
-        assert_eq!(
-            arguments,
-            ["value with spaces", "; touch unexpected", "$(whoami)"]
-        );
-    }
-
-    #[test]
-    fn empty_working_directory_is_not_applied() {
-        let mut launch = launch(&[]);
-        launch.working_directory = Some(Zeroizing::new("   ".to_string()));
-
-        assert!(
-            build_local_trigger_process_command(&launch)
-                .as_std()
-                .get_current_dir()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn explicit_shell_mode_remains_distinct_from_direct_program_mode() {
-        let direct = ExpandedLocalProcessSpec::DirectProgram {
-            executable: Zeroizing::new("program".to_string()),
-            arguments: Vec::new(),
-            working_directory: None,
-        };
-        let shell = ExpandedLocalProcessSpec::ExplicitShell {
-            shell_executable: Zeroizing::new("shell".to_string()),
-            arguments: Vec::new(),
-            working_directory: None,
-        };
-
-        assert!(!LocalTriggerProcessLaunch::from_expanded(direct).1);
-        assert!(LocalTriggerProcessLaunch::from_expanded(shell).1);
-    }
-
-    #[test]
-    fn trigger_scope_uses_protocol_qualified_saved_connection_identity() {
-        let ssh = SavedConnectionRef {
-            kind: SavedConnectionKind::Ssh,
-            id: "shared-id".to_string(),
-        };
-        let telnet = SavedConnectionRef {
-            kind: SavedConnectionKind::Telnet,
-            id: "shared-id".to_string(),
-        };
-        let scope = TerminalTriggerScope::SavedConnections {
-            connections: vec![ssh.clone()],
-        };
-
-        assert!(terminal_trigger_scope_applies(&scope, false, Some(&ssh)));
-        assert!(!terminal_trigger_scope_applies(
-            &scope,
-            false,
-            Some(&telnet)
-        ));
-        assert!(!terminal_trigger_scope_applies(&scope, true, None));
-        assert!(terminal_trigger_scope_applies(
-            &TerminalTriggerScope::LocalTerminals,
-            true,
-            None
-        ));
     }
 }

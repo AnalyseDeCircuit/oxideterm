@@ -12,9 +12,9 @@ use crate::workspace::terminal_command_sender::{
 use oxideterm_editor_core::utf16::{byte_index_for_utf16, replace_utf16};
 use zeroize::Zeroizing;
 
-use oxideterm_gpui_command_sender::dock::{
-    self, SenderLayout, TERMINAL_SENDER_COMPACT_BACKGROUND_ALPHA,
-    TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT,
+use oxideterm_gpui_command_sender::{
+    compact::{CompactFrame, CompactHost},
+    dock::{SenderLayout, TERMINAL_SENDER_COMPACT_BACKGROUND_ALPHA},
 };
 use oxideterm_gpui_quick_commands::favorites::Favorites;
 #[cfg(test)]
@@ -23,31 +23,22 @@ use oxideterm_gpui_quick_commands::favorites::quick_command_preview;
 impl WorkspaceApp {
     pub(in crate::workspace) fn render_terminal_command_sender_panel(
         &self,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let layout = SenderLayout::read(self.terminal_command_sender.read(cx));
         layout.reveal(
             self.tokens,
-            self.render_terminal_command_sender_content(window, cx),
+            self.render_terminal_command_sender_content(layout, cx),
         )
     }
 
     fn render_terminal_command_sender_content(
         &self,
-        window: &mut Window,
+        layout: SenderLayout,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let layout = SenderLayout::read(self.terminal_command_sender.read(cx));
-        let Some(active) = self
-            .terminal_command_sender
-            .read(cx)
-            .active_document_snapshot()
-        else {
-            return div().into_any_element();
-        };
         if !layout.expanded {
-            return self.render_compact_terminal_command_sender(&active, window, cx);
+            return self.sender_views.compact(&self.terminal_command_sender, cx);
         }
         let targets = self.terminal_command_sender_target_entries(cx);
         layout.expanded_panel(
@@ -60,128 +51,6 @@ impl WorkspaceApp {
                 this.update_terminal_command_sender_resize(event, window, cx)
             }),
             cx.listener(|this, _, _, cx| this.finish_terminal_command_sender_resize(cx)),
-        )
-    }
-
-    fn render_compact_terminal_command_sender(
-        &self,
-        snapshot: &TerminalCommandSenderDocumentSnapshot,
-        _window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let target = WorkspaceImeTarget::TerminalCommandSenderCompact;
-        let sender = self.terminal_command_sender.read(cx);
-        let focused = sender.compact_focused();
-        let draft = Zeroizing::new(
-            sender
-                .active_compact_draft()
-                .unwrap_or_default()
-                .to_string(),
-        );
-        let viewport = sender.active_compact_viewport().unwrap_or_default();
-        let placeholder = sender.compact_placeholder().to_string();
-        let suggestion_mode = sender.compact_suggestion_mode();
-        let suggestion_highlighted = sender.compact_suggestion_highlighted();
-        let suggestions = if focused {
-            self.terminal_command_sender_compact_suggestions(snapshot, suggestion_mode, cx)
-        } else {
-            Vec::new()
-        };
-        let show_history =
-            suggestion_mode == CompactSuggestionMode::History && snapshot.supports_suggestions();
-        let show_suggestions = focused && (show_history || !suggestions.is_empty());
-        let selected_range = self.ime_selected_range_for_target(target, cx);
-        let marked_text = self.marked_text_for_target(target, cx);
-        let active_offset = self.ime_active_offset_for_target(target, cx);
-        let ghost_text = (focused && !show_history && suggestion_highlighted.is_none())
-            .then(|| self.terminal_command_sender_compact_ghost_text(snapshot, &draft, cx))
-            .flatten();
-        let quick_commands_enabled = self
-            .settings_store
-            .settings()
-            .terminal
-            .command_bar
-            .quick_commands_enabled;
-        let quick_commands_open = self.terminal.read(cx).quick_commands.is_open();
-        let background = if self.window_background_preferences().is_some()
-            || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
-        {
-            self.workspace_chrome_background(theme.bg)
-        } else {
-            rgba((theme.bg << 8) | TERMINAL_SENDER_COMPACT_BACKGROUND_ALPHA)
-        };
-        let terminal_settings = &self.settings_store.settings().terminal;
-        let workspace = cx.entity();
-        let compact_input = text_input_anchor_probe(
-            target.anchor_id(),
-            text_input_with_viewport_and_ghost_text(
-                &self.tokens,
-                TextInputView {
-                    value: &draft,
-                    placeholder,
-                    focused,
-                    caret_visible: self.input_caret.visible(),
-                    secret: false,
-                    selected_all: false,
-                    selected_range,
-                    marked_text,
-                },
-                &viewport,
-                active_offset,
-                ghost_text.as_deref(),
-            )
-            .h(px(TERMINAL_SENDER_COMPACT_EDITOR_HEIGHT))
-            .px_0()
-            .border_0()
-            .rounded_none()
-            .bg(rgba(0x00000000))
-            .font_family(settings_mono_font_family(self.settings_store.settings()))
-            .text_size(px(terminal_settings.font_size as f32))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.focus_compact_terminal_command_sender(window, cx);
-                    this.ime_marked_text = None;
-                    this.begin_ime_selection_from_mouse_down(target, event, window, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
-                this.update_ime_selection_drag_from_mouse_move(event, window, cx);
-            })),
-            move |anchor, _window, cx| {
-                let _ = workspace.update(cx, |this, cx| {
-                    this.update_text_input_anchor(anchor, cx);
-                });
-            },
-        );
-
-        let menu = show_suggestions.then(|| {
-            self.render_terminal_command_sender_suggestions(
-                &suggestions,
-                suggestion_highlighted,
-                show_history,
-                cx,
-            )
-        });
-        dock::compact_sender(
-            &self.tokens,
-            background,
-            quick_commands_enabled.then_some(quick_commands_open),
-            menu,
-            compact_input,
-            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                this.focus_compact_terminal_command_sender(window, cx);
-                this.ime_marked_text = None;
-                this.begin_ime_selection_from_mouse_down(target, event, window, cx);
-                cx.stop_propagation();
-            }),
-            cx.listener(|this, _event, window, cx| {
-                this.toggle_terminal_quick_commands_panel(window, cx);
-                cx.stop_propagation();
-            }),
-            None,
         )
     }
 
@@ -256,7 +125,6 @@ impl WorkspaceApp {
         self.set_ime_selection_from_anchor(target, caret, caret);
         self.ime_marked_text = None;
         self.show_active_input_caret(cx);
-        cx.notify();
     }
 
     fn expanded_sender(
@@ -710,7 +578,6 @@ impl WorkspaceApp {
         });
         self.set_ime_selection_from_anchor(target, caret, caret);
         self.show_active_input_caret(cx);
-        cx.notify();
         true
     }
 
@@ -827,5 +694,100 @@ mod quick_command_preview_tests {
             quick_command_preview("多行", "1\n2\n3\n4\n5\n6\n7\n8\n9").as_str(),
             "多行\n1\n2\n3\n4\n5\n6\n7\n8…"
         );
+    }
+}
+
+impl CompactHost for WorkspaceApp {
+    fn compact_frame(
+        &self,
+        snapshot: &TerminalCommandSenderDocumentSnapshot,
+        cx: &mut Context<Self>,
+    ) -> CompactFrame {
+        let theme = self.tokens.ui;
+        let target = WorkspaceImeTarget::TerminalCommandSenderCompact;
+        let sender = self.terminal_command_sender.read(cx);
+        let focused = sender.compact_focused();
+        let suggestion_mode = sender.compact_suggestion_mode();
+        let suggestion_highlighted = sender.compact_suggestion_highlighted();
+        let suggestions = if focused {
+            self.terminal_command_sender_compact_suggestions(snapshot, suggestion_mode, cx)
+        } else {
+            Vec::new()
+        };
+        let show_history =
+            suggestion_mode == CompactSuggestionMode::History && snapshot.supports_suggestions();
+        let show_suggestions = focused && (show_history || !suggestions.is_empty());
+
+        let menu = show_suggestions.then(|| {
+            self.render_terminal_command_sender_suggestions(
+                &suggestions,
+                suggestion_highlighted,
+                show_history,
+                cx,
+            )
+        });
+        let selected_range = self.ime_selected_range_for_target(target, cx);
+        let marked_text = self
+            .marked_text_for_target(target, cx)
+            .map(|v| Zeroizing::new(v.to_owned()));
+        let active_offset = self.ime_active_offset_for_target(target, cx);
+        let draft = self
+            .terminal_command_sender
+            .read(cx)
+            .active_compact_draft()
+            .unwrap_or_default();
+        let ghost_text = (focused && !show_history && suggestion_highlighted.is_none())
+            .then(|| self.terminal_command_sender_compact_ghost_text(snapshot, draft, cx))
+            .flatten();
+        let quick_commands_enabled = self
+            .settings_store
+            .settings()
+            .terminal
+            .command_bar
+            .quick_commands_enabled;
+        let quick_commands_open = self.terminal.read(cx).quick_commands.is_open();
+        let background = if self.window_background_preferences().is_some()
+            || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
+        {
+            self.workspace_chrome_background(theme.bg)
+        } else {
+            rgba((theme.bg << 8) | TERMINAL_SENDER_COMPACT_BACKGROUND_ALPHA)
+        };
+        let terminal_settings = &self.settings_store.settings().terminal;
+        CompactFrame {
+            tokens: self.tokens,
+            background,
+            quick: quick_commands_enabled.then_some(quick_commands_open),
+            menu,
+            anchor_id: target.anchor_id(),
+            caret_visible: self.input_caret.visible(),
+            selected_range,
+            active_offset,
+            marked_text,
+            ghost_text,
+            font: settings_mono_font_family(self.settings_store.settings()),
+            font_size: terminal_settings.font_size as f32,
+        }
+    }
+    fn focus_input(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let target = WorkspaceImeTarget::TerminalCommandSenderCompact;
+        self.focus_compact_terminal_command_sender(window, cx);
+        self.ime_marked_text = None;
+        self.begin_ime_selection_from_mouse_down(target, event, window, cx);
+        cx.stop_propagation();
+    }
+    fn drag_input(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_ime_selection_drag_from_mouse_move(event, window, cx);
+    }
+    fn update_anchor(
+        &mut self,
+        anchor: oxideterm_gpui_ui::text_input::TextInputAnchor,
+        cx: &mut Context<Self>,
+    ) {
+        self.update_text_input_anchor(anchor, cx);
+    }
+    fn toggle_commands(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_terminal_quick_commands_panel(window, cx);
+        cx.stop_propagation();
     }
 }

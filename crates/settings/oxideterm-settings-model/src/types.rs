@@ -90,6 +90,7 @@ pub enum SettingsSelect {
     Language,
     UpdateChannel,
     UpdateSource,
+    DiagnosticsLogLevel,
     UpdateProxyMode,
     UpdateProxyProtocol,
     AppearanceTheme,

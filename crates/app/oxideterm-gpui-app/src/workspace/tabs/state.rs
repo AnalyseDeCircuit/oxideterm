@@ -239,16 +239,26 @@ impl WorkspaceApp {
         self.terminal_kind_for_pane(self.active_pane_id(cx)?, cx)
     }
 
+    pub(in crate::workspace) fn ssh_target_label(
+        &self,
+        session: Option<TerminalSessionId>,
+        cx: &App,
+    ) -> Option<oxideterm_gpui_terminal_tools::targets::SshLabel<'_>> {
+        let id = self
+            .workspace_runtime
+            .read(cx)
+            .ssh_terminal_node_id(session?)?;
+        let node = self.ssh_nodes.get(&id)?;
+        Some(oxideterm_gpui_terminal_tools::targets::SshLabel {
+            host: &node.endpoint.host,
+            username: &node.endpoint.username,
+            port: node.endpoint.port,
+            title: &node.title,
+        })
+    }
     pub(in crate::workspace) fn terminal_pane_label(&self, pane_id: PaneId, cx: &App) -> String {
-        if let Some(node) = self
-            .session_id_for_pane(pane_id, cx)
-            .and_then(|id| self.workspace_runtime.read(cx).ssh_terminal_node_id(id))
-            .and_then(|id| self.ssh_nodes.get(&id))
-        {
-            return format!(
-                "{} · {}@{}:{}",
-                node.title, node.endpoint.username, node.endpoint.host, node.endpoint.port
-            );
+        if let Some(node) = self.ssh_target_label(self.session_id_for_pane(pane_id, cx), cx) {
+            return node.label();
         }
         self.tab_host
             .read(cx)

@@ -4,10 +4,10 @@ use oxideterm_gpui_ui::select::SelectAnchorId;
 use oxideterm_i18n::I18n;
 use oxideterm_settings::{
     AiThinkingStyle, AnimationSpeed, BackgroundFit, ConflictAction,
-    CursorStyle as SettingsCursorStyle, FontFamily, IdeAgentMode, Language, PersistedSettings,
-    TerminalBackspaceSequence, TerminalDeleteSequence, TerminalEncoding, TerminalRightClickAction,
-    TerminalSessionLogFileMode, TerminalUnicodeWidthMode, UiDensity, UpdateChannel,
-    UpdateProxyMode, UpdateProxyProtocol, UpdateSource,
+    CursorStyle as SettingsCursorStyle, DiagnosticsLogLevel, FontFamily, IdeAgentMode, Language,
+    PersistedSettings, TerminalBackspaceSequence, TerminalDeleteSequence, TerminalEncoding,
+    TerminalRightClickAction, TerminalSessionLogFileMode, TerminalUnicodeWidthMode, UiDensity,
+    UpdateChannel, UpdateProxyMode, UpdateProxyProtocol, UpdateSource,
 };
 pub use oxideterm_settings_model::{background_tab_options, theme_display_name};
 use oxideterm_theme::BUILT_IN_THEMES;
@@ -687,6 +687,14 @@ pub fn update_source_label(source: UpdateSource, i18n: &I18n) -> String {
         UpdateSource::Auto => i18n.t("settings_view.help.source_auto"),
         UpdateSource::Github => i18n.t("settings_view.help.source_github"),
         UpdateSource::Atomgit => i18n.t("settings_view.help.source_atomgit"),
+    }
+}
+
+pub fn diagnostics_log_level_label(level: DiagnosticsLogLevel, i18n: &I18n) -> String {
+    match level {
+        DiagnosticsLogLevel::Off => i18n.t("settings_view.help.log_level_off"),
+        DiagnosticsLogLevel::Standard => i18n.t("settings_view.help.log_level_standard"),
+        DiagnosticsLogLevel::Debug => i18n.t("settings_view.help.log_level_debug"),
     }
 }
 

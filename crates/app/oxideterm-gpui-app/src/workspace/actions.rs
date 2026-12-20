@@ -5,8 +5,7 @@ use gpui::EntityInputHandler;
 use oxideterm_gpui_editor::{EditorContextMenuLabels, TextEditorView};
 use oxideterm_gpui_terminal::{TerminalSearchAction, TerminalSearchBar};
 use oxideterm_quick_commands::{
-    PreparedQuickCommand, QuickCommand, QuickCommandContextValues, QuickCommandRisk,
-    QuickCommandTargetContext, QuickCommandTargetProtocol,
+    PreparedQuickCommand, QuickCommand, QuickCommandRisk, QuickCommandTargetContext,
     classify_command_risk as classify_quick_command_risk, prepare_quick_command,
 };
 use oxideterm_terminal::TerminalSessionKind;
@@ -32,52 +31,9 @@ pub(in crate::workspace) use oxideterm_gpui_terminal_tools::broadcast::{
     TerminalBroadcastEntry, TerminalBroadcastMenuPlacement,
 };
 
-pub(in crate::workspace) fn terminal_broadcast_target_ref(
-    saved: &oxideterm_terminal_triggers::SavedConnectionRef,
-) -> oxideterm_settings::TerminalBroadcastTargetRef {
-    let kind = match saved.kind {
-        oxideterm_terminal_triggers::SavedConnectionKind::Ssh => {
-            oxideterm_settings::TerminalBroadcastTargetKind::Ssh
-        }
-        oxideterm_terminal_triggers::SavedConnectionKind::Mosh => {
-            oxideterm_settings::TerminalBroadcastTargetKind::Mosh
-        }
-        oxideterm_terminal_triggers::SavedConnectionKind::Et => {
-            oxideterm_settings::TerminalBroadcastTargetKind::Et
-        }
-        oxideterm_terminal_triggers::SavedConnectionKind::Telnet => {
-            oxideterm_settings::TerminalBroadcastTargetKind::Telnet
-        }
-        oxideterm_terminal_triggers::SavedConnectionKind::Serial => {
-            oxideterm_settings::TerminalBroadcastTargetKind::Serial
-        }
-        oxideterm_terminal_triggers::SavedConnectionKind::Ble => {
-            oxideterm_settings::TerminalBroadcastTargetKind::Ble
-        }
-    };
-    oxideterm_settings::TerminalBroadcastTargetRef {
-        kind,
-        saved_connection_id: saved.id.clone(),
-    }
-}
-
-fn resolve_terminal_broadcast_entries(
-    members: &[oxideterm_settings::TerminalBroadcastTargetRef],
-    entries: Vec<TerminalBroadcastEntry>,
-) -> Vec<PaneId> {
-    // Membership is durable, but delivery borrows only currently registered pane consumers.
-    let members = members.iter().collect::<HashSet<_>>();
-    entries
-        .into_iter()
-        .filter_map(|entry| {
-            entry
-                .saved_connection
-                .as_ref()
-                .filter(|target| members.contains(target))
-                .map(|_| entry.pane_id)
-        })
-        .collect()
-}
+use oxideterm_gpui_terminal_tools::targets::{
+    self, resolve_terminal_broadcast_entries, terminal_broadcast_target_ref,
+};
 
 #[derive(Default)]
 pub(super) struct TerminalSearchState {
@@ -2978,15 +2934,16 @@ impl WorkspaceApp {
         let Some(active_pane_id) = self.active_pane_id(cx) else {
             return Vec::new();
         };
-        let mut pane_ids = vec![active_pane_id];
-        pane_ids.extend(self.terminal_broadcast_target_panes(active_pane_id, cx));
-        pane_ids
-            .into_iter()
-            .filter_map(|pane_id| {
-                self.quick_command_context_for_pane(pane_id, cx)
-                    .map(|context| (pane_id, context))
-            })
-            .collect()
+        let mut result = Vec::new();
+        if let Some(context) = self.quick_command_context_for_pane(active_pane_id, cx) {
+            result.push((active_pane_id, context));
+        }
+        self.visit_broadcast_targets(active_pane_id, cx, |id, session| {
+            if let Some(context) = self.quick_command_context_for_session(id, session, cx) {
+                result.push((id, context));
+            }
+        });
+        result
     }
 
     pub(super) fn quick_command_context_for_pane(
@@ -2994,110 +2951,42 @@ impl WorkspaceApp {
         pane_id: PaneId,
         cx: &App,
     ) -> Option<QuickCommandTargetContext> {
-        // Context uses user-visible metadata and the explicit terminal selection;
-        // protected connection credentials are never read into this path.
-        let pane_entity = self.tab_host.read(cx).panes().get(&pane_id).cloned()?;
-        let pane = pane_entity.read(cx);
-        let selected_group_name = self
-            .terminal
-            .read(cx)
-            .broadcast
-            .sync_groups()
-            .member(pane_id)
-            .and_then(|member| member.group)
-            .and_then(|group_id| {
-                self.settings_store
-                    .settings()
-                    .terminal
-                    .broadcast_groups
-                    .iter()
-                    .find(|group| group.id == group_id)
-                    .map(|group| group.name.clone())
-            });
-        if let Some(instance) = self
-            .session_id_for_pane(pane_id, cx)
-            .and_then(|id| self.tab_host.read(cx).local_sessions.get(&id))
+        self.quick_command_context_for_session(pane_id, self.session_id_for_pane(pane_id, cx), cx)
+    }
+
+    fn quick_command_context_for_session(
+        &self,
+        pane_id: PaneId,
+        session: Option<TerminalSessionId>,
+        cx: &App,
+    ) -> Option<QuickCommandTargetContext> {
+        let host = self.tab_host.read(cx);
+        let pane = host.panes().get(&pane_id)?.read(cx);
+        let group = self.terminal.read(cx).broadcast.target_group_name(
+            pane_id,
+            &self.settings_store.settings().terminal.broadcast_groups,
+        );
+        if let Some(instance) = session
+            .and_then(|id| host.local_sessions.get(&id))
             .filter(|instance| instance.discovery.is_some())
         {
-            // A provider PTY identifies the target, but its local helper cannot supply remote host or cwd.
             return self
                 .plugin_entity
                 .read(cx)
                 .discovery_terminal_is_live(&pane.shared_session())
-                .then(|| QuickCommandTargetContext {
-                    target_id: pane_id.to_string(),
-                    label: instance.title.clone(),
-                    protocol: None,
-                    values: QuickCommandContextValues {
-                        connection: Some(Zeroizing::new(instance.title.clone())),
-                        group: selected_group_name.map(Zeroizing::new),
-                        selection: pane.selected_text_snapshot().map(Zeroizing::new),
-                        ..Default::default()
-                    },
-                });
+                .then(|| targets::provider_context(pane_id, pane, &instance.title, group));
         }
-        if !self.discovery_pane_allows_target(pane_id, cx) {
+        if !self.discovery_session_allows_target(pane_id, session, cx) {
             return None;
         }
-        let entry = self
-            .terminal_broadcast_entries(cx)
-            .into_iter()
-            .find(|entry| entry.pane_id == pane_id);
-        let mut values = QuickCommandContextValues {
-            cwd: pane.current_working_directory().map(Zeroizing::new),
-            host: pane.current_working_directory_host().map(Zeroizing::new),
-            connection: Some(Zeroizing::new(pane.title().to_string())),
-            group: selected_group_name.map(Zeroizing::new),
-            selection: pane.selected_text_snapshot().map(Zeroizing::new),
-            ..QuickCommandContextValues::default()
-        };
-        let mut protocol = match pane.session_kind() {
-            TerminalSessionKind::LocalPty => QuickCommandTargetProtocol::Local,
-            TerminalSessionKind::SshPty => QuickCommandTargetProtocol::Ssh,
-            TerminalSessionKind::Telnet => QuickCommandTargetProtocol::Telnet,
-            TerminalSessionKind::Mosh => QuickCommandTargetProtocol::Mosh,
-            TerminalSessionKind::Et => QuickCommandTargetProtocol::Et,
-            TerminalSessionKind::Serial => QuickCommandTargetProtocol::Serial,
-            TerminalSessionKind::Ble => QuickCommandTargetProtocol::Ble,
-            TerminalSessionKind::ContainerExec => QuickCommandTargetProtocol::Container,
-            TerminalSessionKind::SftpConsole => QuickCommandTargetProtocol::Ssh,
-        };
-        if pane.is_tmux_control_mode() {
-            protocol = QuickCommandTargetProtocol::Tmux;
-        }
-        if let Some(node) = self
-            .session_id_for_pane(pane_id, cx)
-            .and_then(|session_id| {
-                self.workspace_runtime
-                    .read(cx)
-                    .ssh_terminal_node_id(session_id)
-            })
-            .and_then(|node_id| self.ssh_nodes.get(&node_id))
-        {
-            // Temporary SSH sessions have endpoint metadata even before the shell reports a cwd.
-            values.host = Some(Zeroizing::new(node.endpoint.host.clone()));
-            values.username = Some(Zeroizing::new(node.endpoint.username.clone()));
-            values.port = Some(node.endpoint.port);
-            values.connection = Some(Zeroizing::new(node.title.clone()));
-        }
-        if let Some(saved) = entry
-            .as_ref()
-            .and_then(|entry| entry.saved_connection.as_ref())
-        {
-            execution::apply_saved_quick_command_context(
-                &self.connection_store,
-                saved,
-                &mut values,
-            );
-        }
-        Some(QuickCommandTargetContext {
-            target_id: pane_id.to_string(),
-            label: entry
-                .map(|entry| entry.label)
-                .unwrap_or_else(|| pane.title().to_string()),
-            protocol: Some(protocol),
-            values,
-        })
+        Some(targets::quick_command_context(
+            pane_id,
+            pane,
+            group,
+            self.ssh_target_label(session, cx),
+            session.and_then(|id| self.terminal_saved_connection_refs.get(&id)),
+            &self.connection_store,
+        ))
     }
 
     pub(super) fn confirm_quick_command_execution(
@@ -3433,23 +3322,28 @@ impl WorkspaceApp {
         source_pane_id: PaneId,
         cx: &App,
     ) -> Vec<PaneId> {
-        let tab_host = self.tab_host.read(cx);
-        let candidates = execution::broadcast_candidates(
-            self.tabs(cx)
-                .iter()
-                .filter_map(|tab| tab.root_pane.as_ref()),
+        let mut result = Vec::new();
+        self.visit_broadcast_targets(source_pane_id, cx, |id, _| result.push(id));
+        result
+    }
+
+    fn visit_broadcast_targets(
+        &self,
+        source_pane_id: PaneId,
+        cx: &App,
+        visit: impl FnMut(PaneId, Option<TerminalSessionId>),
+    ) {
+        let host = self.tab_host.read(cx);
+        self.terminal.read(cx).broadcast.ordered_targets(
+            self.tabs(cx),
             source_pane_id,
             |id| {
-                tab_host.panes().get(&id).is_some_and(|pane| {
+                host.panes().get(&id).is_some_and(|pane| {
                     pane.read(cx).session_kind() != TerminalSessionKind::SftpConsole
                 })
             },
+            visit,
         );
-
-        self.terminal
-            .read(cx)
-            .broadcast
-            .filter_broadcast_targets(source_pane_id, candidates)
     }
 
     fn retain_live_terminal_broadcast_targets(&mut self, cx: &mut Context<Self>) {
@@ -3468,29 +3362,24 @@ impl WorkspaceApp {
     ) -> Vec<TerminalBroadcastEntry> {
         let tab_host = self.tab_host.read(cx);
         let mut entries = Vec::new();
-        for tab in self.tabs(cx) {
-            let Some(root) = tab.root_pane.as_ref() else {
-                continue;
+        targets::visit_targets(self.tabs(cx), |tab, pane_id, session| {
+            let Some(pane) = tab_host.panes().get(&pane_id) else {
+                return;
             };
-            let mut pane_ids = Vec::new();
-            root.collect_pane_ids(&mut pane_ids);
-            for pane_id in pane_ids {
-                if !tab_host.panes().contains_key(&pane_id) {
-                    continue;
-                }
-                let label = self.terminal_pane_label(pane_id, cx);
-                let saved_connection = root
-                    .session_id_for_pane(pane_id)
-                    .and_then(|session_id| self.terminal_saved_connection_refs.get(&session_id))
-                    .map(terminal_broadcast_target_ref);
-                entries.push(TerminalBroadcastEntry {
-                    pane_id,
-                    label,
-                    kind: tab.kind.clone(),
-                    saved_connection,
-                });
-            }
-        }
+            let label = self
+                .ssh_target_label(session, cx)
+                .map(|node| node.label())
+                .unwrap_or_else(|| pane.read(cx).title().to_string());
+            let saved_connection = session
+                .and_then(|id| self.terminal_saved_connection_refs.get(&id))
+                .map(terminal_broadcast_target_ref);
+            entries.push(TerminalBroadcastEntry {
+                pane_id,
+                label,
+                kind: tab.kind.clone(),
+                saved_connection,
+            });
+        });
         entries
     }
 
@@ -3686,23 +3575,22 @@ impl WorkspaceApp {
         {
             return;
         }
-        let entry = self
-            .terminal_broadcast_entries(cx)
-            .into_iter()
-            .find(|entry| entry.pane_id == pane_id);
+        let entries = self.terminal_broadcast_entries(cx);
+        let entry = entries.iter().find(|entry| entry.pane_id == pane_id);
         self.terminal.update(cx, |terminal, _| {
             terminal.broadcast.toggle_broadcast_target(pane_id)
         });
-        if let (Some(group_id), Some(target)) =
-            (group_id, entry.and_then(|entry| entry.saved_connection))
-        {
+        if let (Some(group_id), Some(target)) = (
+            group_id,
+            entry.and_then(|entry| entry.saved_connection.clone()),
+        ) {
             let members = self
                 .terminal
                 .read(cx)
                 .broadcast
                 .sync_groups()
                 .panes(Some(group_id));
-            let profile_still_used = self.terminal_broadcast_entries(cx).iter().any(|entry| {
+            let profile_still_used = entries.iter().any(|entry| {
                 members.contains(&entry.pane_id) && entry.saved_connection.as_ref() == Some(&target)
             });
             self.edit_settings(

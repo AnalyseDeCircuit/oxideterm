@@ -8,6 +8,7 @@ use oxideterm_terminal_triggers::{
 };
 use oxideterm_workspace::PaneId;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 const TERMINAL_TRIGGER_DEFAULT_COOLDOWN_MS: u64 = 1_000;
 pub fn editable_trigger_action(
@@ -60,7 +61,7 @@ pub struct TerminalTriggersSettingsState {
     pub pane: Option<PaneId>,
     pub shell_confirmation_pending: bool,
     pub modal_scroll: gpui::ScrollHandle,
-    pub snapshot: TerminalTriggersSnapshot,
+    pub snapshot: Arc<TerminalTriggersSnapshot>,
     pub editor: Option<TerminalTrigger>,
     pub editor_open: bool,
     pub menu_item: usize,
@@ -77,7 +78,7 @@ impl Default for TerminalTriggersSettingsState {
             pane: None,
             shell_confirmation_pending: false,
             modal_scroll: gpui::ScrollHandle::new(),
-            snapshot: default_snapshot(),
+            snapshot: Arc::new(default_snapshot()),
             editor: None,
             editor_open: false,
             menu_item: 0,
@@ -172,7 +173,7 @@ impl TerminalTriggersSettingsState {
                 let editor = snapshot.triggers.first().cloned();
                 Self {
                     settings_path: settings_path.to_path_buf(),
-                    snapshot,
+                    snapshot: Arc::new(snapshot),
                     editor,
                     ..Self::default()
                 }
@@ -277,7 +278,7 @@ impl TerminalTriggersSettingsState {
         }
         match save_snapshot(&self.settings_path, &snapshot) {
             Ok(()) => {
-                self.snapshot = snapshot;
+                self.snapshot = Arc::new(snapshot);
                 self.error_key = None;
                 true
             }
@@ -300,7 +301,7 @@ impl TerminalTriggersSettingsState {
         let timestamp = now_ms();
         trigger.updated_at = timestamp;
         let trigger_id = trigger.id.clone();
-        let mut snapshot = self.snapshot.clone();
+        let mut snapshot = (*self.snapshot).clone();
         snapshot.updated_at = timestamp;
         if let Some(existing) = snapshot
             .triggers
@@ -327,7 +328,7 @@ impl TerminalTriggersSettingsState {
     }
 
     pub fn delete_rule(&mut self, trigger_id: &str) -> bool {
-        let mut snapshot = self.snapshot.clone();
+        let mut snapshot = (*self.snapshot).clone();
         snapshot.triggers.retain(|trigger| trigger.id != trigger_id);
         snapshot.updated_at = now_ms();
         let changed = self.persist_snapshot(snapshot);
@@ -346,7 +347,7 @@ impl TerminalTriggersSettingsState {
     }
 
     pub fn toggle_rule(&mut self, trigger_id: &str) -> bool {
-        let mut snapshot = self.snapshot.clone();
+        let mut snapshot = (*self.snapshot).clone();
         let Some(trigger) = snapshot
             .triggers
             .iter_mut()

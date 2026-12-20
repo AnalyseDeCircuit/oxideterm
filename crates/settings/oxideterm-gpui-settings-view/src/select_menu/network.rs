@@ -1,7 +1,8 @@
 use super::*;
 use crate::proxy_page::{NetworkProxyAuthMode, network_proxy_auth_label};
 use oxideterm_settings::{
-    SettingsUpstreamProxyAuth, UpdateChannel, UpdateProxyMode, UpdateProxyProtocol, UpdateSource,
+    DiagnosticsLogLevel, SettingsUpstreamProxyAuth, UpdateChannel, UpdateProxyMode,
+    UpdateProxyProtocol, UpdateSource,
 };
 
 impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
@@ -94,6 +95,34 @@ impl<S: CoreSelectOwner> CoreSelectMenu<'_, S> {
                                     settings.general.update_source = source
                                 })),
                                 _window,
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ));
+                }
+                Some(popup)
+            }
+            (SettingsTab::Help, SettingsSelect::DiagnosticsLogLevel) => {
+                let mut popup = select_overlay_popup(&self.tokens, width);
+                let current = settings.diagnostics.log_level;
+                for level in [
+                    DiagnosticsLogLevel::Off,
+                    DiagnosticsLogLevel::Standard,
+                    DiagnosticsLogLevel::Debug,
+                ] {
+                    let label = diagnostics_log_level_label(level, &self.i18n);
+                    popup = popup.child(select_option_action(
+                        select_option(&self.tokens, label, level == current),
+                        false,
+                        false,
+                        self.action(move |this, _event, window, cx| {
+                            this.send(SelectMenuRequest::Close, window, cx);
+                            this.send(
+                                SelectMenuRequest::Edit(Box::new(move |settings| {
+                                    set_diagnostics_log_level(settings, level);
+                                })),
+                                window,
                                 cx,
                             );
                             cx.stop_propagation();

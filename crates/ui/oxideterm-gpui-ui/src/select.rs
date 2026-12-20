@@ -150,6 +150,7 @@ pub enum SelectAnchorId {
     SessionManagerBatchKeyAuth,
     SettingsUpdateChannel,
     SettingsUpdateSource,
+    SettingsDiagnosticsLogLevel,
     SettingsAppearanceTheme,
     SettingsAppearanceTerminalTheme,
     SettingsAppearanceThemeLight,
@@ -350,6 +351,7 @@ impl SelectAnchorId {
             Self::SettingsLanguage
                 | Self::SettingsUpdateChannel
                 | Self::SettingsUpdateSource
+                | Self::SettingsDiagnosticsLogLevel
                 | Self::SettingsUpdateProxyMode
                 | Self::SettingsUpdateProxyProtocol
                 | Self::SettingsAppearanceTheme

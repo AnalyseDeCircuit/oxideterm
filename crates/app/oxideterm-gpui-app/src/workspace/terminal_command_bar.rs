@@ -10,9 +10,7 @@ use oxideterm_gpui_ui::button::IconButtonOptions;
 use oxideterm_gpui_ui::context_menu::{
     ContextMenuActionableStyle, context_menu_pointer_event_boundary,
 };
-use oxideterm_gpui_ui::text_input::{
-    TextInputView, text_input_anchor_probe, text_input_with_viewport_and_ghost_text,
-};
+use oxideterm_gpui_ui::text_input::TextInputView;
 use oxideterm_gpui_ui::{CommandPanelOptions, command_panel};
 
 pub(in crate::workspace) mod completion;

@@ -24,6 +24,7 @@ oxideterm-session-adapter.workspace = true
 oxideterm-settings.workspace = true
 oxideterm-ssh.workspace = true
 oxideterm-terminal.workspace = true
+oxideterm-terminal-triggers.workspace = true
 oxideterm-terminal-recording.workspace = true
 oxideterm-terminal-tools.workspace = true
 oxideterm-theme.workspace = true

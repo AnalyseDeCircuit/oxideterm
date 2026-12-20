@@ -1,4 +1,5 @@
 //! Editable command drafts, paced sends and per-pane ownership for the terminal command bar.
+pub mod compact;
 pub mod cwd;
 pub mod directory;
 pub mod dock;

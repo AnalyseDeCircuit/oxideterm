@@ -1,3 +1,5 @@
+pub mod drag;
+pub mod fragments;
 use gpui::{
     AnyElement, App, Bounds, CursorStyle, DispatchPhase, HitboxBehavior, Hsla, IntoElement,
     MouseButton, Pixels, Styled, TextAlign, TextLayout, TextRun, Window, canvas, point, size,

@@ -156,6 +156,12 @@ pub enum MaterialRole {
 
 /// Only overlapping surfaces sample the framebuffer; fixed panels retain their cached wallpaper.
 pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) -> Div {
+    // StickyHeader sits directly over scrolling transcript lines inside an already-styled
+    // sidebar; keep it solidly opaque with no backdrop blur pass so scrolled text stays
+    // cleanly occluded without triggering an extra framebuffer blur pass.
+    if role == MaterialRole::StickyHeader {
+        return surface.bg(rgb(tokens.ui.bg));
+    }
     // Floating overlays sit over arbitrary UI text rather than just the
     // wallpaper, so keep a minimum tint even when the user lowers background
     // surface opacity toward 0%.
@@ -163,9 +169,7 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
     if crate::modal::in_app_frosted_glass_enabled() {
         let glass_opacity = crate::modal::in_app_frosted_glass_opacity();
         let (color, opacity, blur) = match role {
-            MaterialRole::StickyHeader => {
-                (tokens.ui.bg, (glass_opacity + 0.08).clamp(0.55, 1.0), 10.0)
-            }
+            MaterialRole::StickyHeader => unreachable!(),
             MaterialRole::Popover => (
                 tokens.ui.bg_elevated,
                 (glass_opacity + 0.12).clamp(0.12, 1.0),
@@ -182,25 +186,13 @@ pub fn material_surface(tokens: &ThemeTokens, surface: Div, role: MaterialRole) 
                 .backdrop_blur(radius)
                 .bg(rgba((color << 8) | (opacity * 255.0).round() as u32));
         }
-        // Without a backdrop blur pass, StickyHeader must stay opaque so scrolled
-        // transcript content underneath never bleeds sharply through the pinned prompt.
-        if role == MaterialRole::StickyHeader {
-            return surface.bg(rgb(color));
-        }
         if crate::modal::backdrop_blur_allowed() {
             return surface.bg(rgba((color << 8) | (opacity * 255.0).round() as u32));
         }
         return surface.bg(rgb(color));
     }
     let (color, opacity, blur) = match role {
-        MaterialRole::StickyHeader => (
-            tokens.ui.bg,
-            tokens
-                .metrics
-                .sidebar_vibrancy_alpha
-                .max(FLOATING_OVERLAY_MIN_ALPHA),
-            8.0,
-        ),
+        MaterialRole::StickyHeader => unreachable!(),
         MaterialRole::Popover => (
             tokens.ui.bg_elevated,
             tokens

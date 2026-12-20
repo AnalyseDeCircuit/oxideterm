@@ -90,6 +90,14 @@ impl WorkspaceApp {
         pane_id: PaneId,
         cx: &App,
     ) -> bool {
+        self.discovery_session_allows_target(pane_id, self.session_id_for_pane(pane_id, cx), cx)
+    }
+    pub(in crate::workspace) fn discovery_session_allows_target(
+        &self,
+        pane_id: PaneId,
+        session: Option<TerminalSessionId>,
+        cx: &App,
+    ) -> bool {
         if let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id)
             && self
                 .plugin_entity
@@ -98,7 +106,7 @@ impl WorkspaceApp {
         {
             return false;
         }
-        self.session_id_for_pane(pane_id, cx)
+        session
             .and_then(|session| {
                 self.workspace_runtime
                     .read(cx)

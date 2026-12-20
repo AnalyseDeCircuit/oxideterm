@@ -1,14 +1,13 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, Hsla, InteractiveElement, IntoElement, MouseButton,
     ParentElement, Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    StyledText, TextLayout, TextRun, Timer, Window, div, font, prelude::FluentBuilder, px, rgb,
+    StyledText, TextLayout, TextRun, Window, div, font, prelude::FluentBuilder, px, rgb,
 };
 use oxideterm_gpui_ui::{
     scroll::ScrollableElement,
@@ -17,11 +16,12 @@ use oxideterm_gpui_ui::{
     text_selection::selectable_text_hit_target,
 };
 
+use super::WorkspaceApp;
 use super::ime::WorkspaceImeTarget;
-use super::{SelectableTextFragmentState, WorkspaceApp};
-
-const SELECTABLE_TEXT_AUTOSCROLL_EDGE_PX: f32 = 48.0;
-const SELECTABLE_TEXT_AUTOSCROLL_MAX_STEP_PX: f32 = 26.0;
+use oxideterm_gpui_ui::text_selection::{
+    drag,
+    fragments::{FragmentUpdate as SelectableTextFragmentUpdate, GroupIndex},
+};
 
 pub(crate) trait SelectableTextScrollExt:
     StatefulInteractiveElement + ScrollableElement + Sized
@@ -40,7 +40,7 @@ pub(super) struct SelectableTextRenderState {
     ui_font_family: SharedString,
     accent: u32,
     active_group_selection: Option<(u64, Range<usize>)>,
-    fragments: HashMap<u64, SelectableTextFragmentState>,
+    fragments: Option<Rc<GroupIndex>>,
     pending_updates: Rc<RefCell<SelectableTextFrameUpdates>>,
     flush_scheduled: Rc<Cell<bool>>,
 }
@@ -56,40 +56,6 @@ struct SelectableTextAnchorUpdate {
     value: String,
     layout: TextLayout,
     anchor: TextInputAnchor,
-}
-
-struct SelectableTextFragmentUpdate {
-    join_previous: bool,
-    group_id: u64,
-    fragment_id: u64,
-    order: usize,
-    text: String,
-    layout: TextLayout,
-    anchor: TextInputAnchor,
-}
-
-fn selectable_text_fragment_selection_content_changed(
-    existing: Option<(u64, usize, &str)>,
-    group_id: u64,
-    order: usize,
-    text: &str,
-) -> bool {
-    existing.is_none_or(|(existing_group_id, existing_order, existing_text)| {
-        existing_group_id != group_id || existing_order != order || existing_text != text
-    })
-}
-
-fn join_selectable_fragment_text<'a>(
-    fragments: impl IntoIterator<Item = (bool, &'a str)>,
-) -> String {
-    let mut text = String::new();
-    for (index, (join_previous, fragment)) in fragments.into_iter().enumerate() {
-        if index > 0 && !join_previous {
-            text.push('\n');
-        }
-        text.push_str(fragment);
-    }
-    text
 }
 
 fn begin_selectable_text_frame_flush(flush_scheduled: &Cell<bool>) -> bool {
@@ -131,22 +97,15 @@ pub(super) fn selectable_document_group_id() -> u64 {
 
 impl WorkspaceApp {
     pub(super) fn begin_selectable_text_frame(&mut self) {
-        self.selectable_text_generation = self.selectable_text_generation.saturating_add(1);
-        let oldest_live_generation = self.selectable_text_generation.saturating_sub(1);
-        self.selectable_text_fragments
-            .retain(|_, fragment| fragment.generation >= oldest_live_generation);
+        self.selectable_text_fragments.begin_frame();
     }
 
     pub(super) fn stop_selectable_text_autoscroll(&mut self) {
-        self.selectable_text_autoscroll_position = None;
+        self.selectable_text_scroll.stop();
     }
 
     pub(super) fn selectable_text_scroll_handle(&self, key: impl Into<String>) -> ScrollHandle {
-        self.selectable_text_scroll_handles
-            .borrow_mut()
-            .entry(key.into())
-            .or_insert_with(ScrollHandle::new)
-            .clone()
+        self.selectable_text_scroll.handle(key)
     }
 
     pub(super) fn update_selectable_text_autoscroll(
@@ -158,37 +117,31 @@ impl WorkspaceApp {
             self.stop_selectable_text_autoscroll();
             return;
         }
-        self.selectable_text_autoscroll_position = Some(position);
-        self.schedule_selectable_text_autoscroll(cx);
 
         if self.apply_selectable_text_autoscroll(position, cx) {
+            self.selectable_text_scroll
+                .schedule(position, cx, Self::continue_drag_scroll);
             cx.notify();
+        } else {
+            self.stop_selectable_text_autoscroll();
         }
     }
 
-    fn schedule_selectable_text_autoscroll(&mut self, cx: &mut Context<Self>) {
-        if self.selectable_text_autoscroll_scheduled {
+    fn continue_drag_scroll(&mut self, cx: &mut Context<Self>) {
+        let Some(position) = self.selectable_text_scroll.take_tick() else {
             return;
+        };
+        // Stop ticking at the boundary or when the pointer leaves the edge zone.
+        // A subsequent pointer move can restart the gesture without a polling timer.
+        if self.read_only_selection_drag_active()
+            && self.apply_selectable_text_autoscroll(position, cx)
+        {
+            self.update_read_only_selection_drag_at_position(position, cx);
+            if self.read_only_selection_drag_active() {
+                self.selectable_text_scroll
+                    .schedule(position, cx, Self::continue_drag_scroll);
+            }
         }
-        self.selectable_text_autoscroll_scheduled = true;
-        cx.spawn(async move |weak, cx| {
-            Timer::after(Duration::from_millis(16)).await;
-            let _ = weak.update(cx, |this, cx| {
-                this.selectable_text_autoscroll_scheduled = false;
-                let Some(position) = this.selectable_text_autoscroll_position else {
-                    return;
-                };
-                if !this.read_only_selection_drag_active() {
-                    this.stop_selectable_text_autoscroll();
-                    return;
-                }
-                if this.apply_selectable_text_autoscroll(position, cx) {
-                    this.update_read_only_selection_drag_at_position(position, cx);
-                }
-                this.schedule_selectable_text_autoscroll(cx);
-            });
-        })
-        .detach();
     }
 
     fn apply_selectable_text_autoscroll(
@@ -206,12 +159,7 @@ impl WorkspaceApp {
                 .scroll_by(px(delta));
             scrolled = true;
         }
-        let handles = self
-            .selectable_text_scroll_handles
-            .borrow()
-            .values()
-            .cloned()
-            .collect::<Vec<_>>();
+
         // IDE page entities own their scroll state; the root selection adapter
         // borrows those handles only while applying a drag-autoscroll tick.
         let page_handles = {
@@ -229,10 +177,10 @@ impl WorkspaceApp {
             Some(super::sftp::SftpDialog::Diff { view }) => Some(view.read(cx).document_scroll()),
             _ => None,
         };
-        for handle in handles.into_iter().chain(diff_scroll).chain(page_handles) {
-            scrolled |= self.selectable_text_scroll_handle_autoscroll(&handle, position);
-        }
         scrolled
+            | self
+                .selectable_text_scroll
+                .scroll(position, diff_scroll.into_iter().chain(page_handles))
     }
 
     fn selectable_text_ai_chat_autoscroll_delta(
@@ -250,44 +198,7 @@ impl WorkspaceApp {
             .chat_ui()
             .message_list_state
             .viewport_bounds();
-        if bounds.size.height <= px(1.0) || bounds.size.width <= px(1.0) {
-            return None;
-        }
-        if position.x < bounds.left() || position.x > bounds.right() {
-            return None;
-        }
-
-        selectable_text_edge_scroll_step(bounds.top(), bounds.bottom(), position.y)
-    }
-
-    fn selectable_text_scroll_handle_autoscroll(
-        &self,
-        handle: &ScrollHandle,
-        position: Point<Pixels>,
-    ) -> bool {
-        let bounds = handle.bounds();
-        let max_offset = handle.max_offset();
-        if max_offset.y <= px(0.0)
-            || bounds.size.height <= px(1.0)
-            || bounds.size.width <= px(1.0)
-            || position.x < bounds.left()
-            || position.x > bounds.right()
-        {
-            return false;
-        }
-
-        let Some(step) =
-            selectable_text_edge_scroll_step(bounds.top(), bounds.bottom(), position.y)
-        else {
-            return false;
-        };
-        let offset = handle.offset();
-        let next_y = (offset.y - px(step)).clamp(-max_offset.y, px(0.0));
-        if next_y == offset.y {
-            return false;
-        }
-        handle.set_offset(Point::new(offset.x, next_y));
-        true
+        drag::edge_delta(bounds, position)
     }
 
     pub(super) fn render_selectable_text_scoped(
@@ -393,17 +304,16 @@ impl WorkspaceApp {
             } else {
                 None
             };
-        // Virtual rows only need cached fragments for the selection currently being painted.
+        self.group_render_state(workspace, active_group_selection)
+    }
+    fn group_render_state(
+        &self,
+        workspace: Entity<Self>,
+        active_group_selection: Option<(u64, Range<usize>)>,
+    ) -> SelectableTextRenderState {
         let fragments = active_group_selection
             .as_ref()
-            .map(|(active_group_id, _)| {
-                self.selectable_text_fragments
-                    .iter()
-                    .filter(|(_, fragment)| fragment.group_id == *active_group_id)
-                    .map(|(fragment_id, fragment)| (*fragment_id, fragment.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+            .map(|(id, _)| self.selectable_text_fragments.index(*id));
         SelectableTextRenderState {
             workspace: workspace.downgrade(),
             ui_font_family: tauri_ui_font_family(
@@ -656,84 +566,20 @@ impl WorkspaceApp {
         if role == SelectableTextRole::NonSelectable {
             return render_non_selectable_styled_text(text.to_string(), runs);
         }
-        let target = WorkspaceImeTarget::ReadOnlyText(group_id);
-        let value = text.to_string();
-        let selection_range = self
-            .ime_selected_range_for_target(target, cx)
-            .and_then(|range| {
-                self.local_range_for_selectable_fragment(group_id, fragment_id, range)
-            })
-            .filter(|range| range.start < range.end);
-        let display_runs = selection_range
-            .map(|range| {
-                selected_text_runs(&value, &runs, range, selection_bg(self.tokens.ui.accent))
-            })
-            .unwrap_or(runs);
-        let workspace = cx.entity();
-        let pending_updates = self.selectable_text_pending_updates.clone();
-        let flush_scheduled = self.selectable_text_flush_scheduled.clone();
-        let value_for_anchor = value.clone();
-        let value_for_mouse = value;
-        let styled_text = StyledText::new(text).with_runs(display_runs);
-        let layout = styled_text.layout().clone();
-        let hit_target = selectable_text_hit_target(
-            layout.clone(),
-            cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                if !selectable_text_should_begin_selection(role, event.click_count) {
-                    return;
-                }
-                this.selectable_text_fragments
-                    .entry(fragment_id)
-                    .and_modify(|fragment| fragment.text = value_for_mouse.clone());
-                this.blur_text_inputs(cx);
-                window.focus(&this.focus_handle, cx);
-                let selection_started =
-                    this.begin_ime_selection_from_mouse_down(target, event, window, cx);
-                if selection_started && selectable_text_should_stop_propagation(role) {
-                    cx.stop_propagation();
-                }
-            }),
-        );
-
-        text_input_anchor_probe(
-            target.anchor_id(),
-            div()
-                .relative()
-                .min_w(px(0.0))
-                // RowSafe is reserved for table/tree/breadcrumb cells; Tauri renders these as single-line cells.
-                .when(role == SelectableTextRole::RowSafe, |text| {
-                    text.whitespace_nowrap()
-                })
-                .child(styled_text)
-                .when(role.is_interactive(), |element| element.child(hit_target))
-                .on_mouse_move(
-                    cx.listener(|this, event: &gpui::MouseMoveEvent, window, cx| {
-                        this.update_ime_selection_drag_from_mouse_move(event, window, cx);
-                    }),
-                ),
-            move |anchor, window: &mut Window, cx| {
-                pending_updates
-                    .borrow_mut()
-                    .fragments
-                    .push(SelectableTextFragmentUpdate {
-                        join_previous: false,
-                        group_id,
-                        fragment_id,
-                        order,
-                        text: value_for_anchor,
-                        layout,
-                        anchor,
-                    });
-                schedule_selectable_text_frame_flush(
-                    workspace.downgrade(),
-                    pending_updates,
-                    flush_scheduled,
-                    window,
-                    cx,
-                );
-            },
-        )
-        .into_any_element()
+        let selection = self
+            .ime_selected_range_for_target(WorkspaceImeTarget::ReadOnlyText(group_id), cx)
+            .map(|range| (group_id, range));
+        self.group_render_state(cx.entity(), selection)
+            .render_styled_text_in_group(
+                role,
+                group_id,
+                fragment_id,
+                order,
+                text,
+                runs,
+                Vec::new(),
+                false,
+            )
     }
 
     fn update_selectable_text_anchor(
@@ -769,199 +615,37 @@ impl WorkspaceApp {
                 cx,
             );
         }
-        self.update_selectable_text_group_fragments(updates.fragments, cx);
-    }
-
-    fn update_selectable_text_group_fragments(
-        &mut self,
-        updates: Vec<SelectableTextFragmentUpdate>,
-        cx: &mut Context<Self>,
-    ) {
-        if updates.is_empty() {
+        if updates.fragments.is_empty() {
             return;
         }
-
-        // One virtual-list frame can report hundreds of cell anchors. Replace stale row
-        // fragments in one scan instead of scanning the whole cache once per visible row.
-        let replaced_groups = updates
-            .iter()
-            .filter(|update| update.group_id != selectable_document_group_id() && update.order == 0)
-            .map(|update| update.group_id)
-            .collect::<HashSet<_>>();
         let active_group = match self.active_ime_target(cx) {
             Some(WorkspaceImeTarget::ReadOnlyText(group_id)) => Some(group_id),
             _ => None,
         };
-        let should_notify = active_group.is_some_and(|active_group_id| {
-            let updated_fragment_ids = updates
-                .iter()
-                .filter(|update| update.group_id == active_group_id)
-                .map(|update| update.fragment_id)
-                .collect::<HashSet<_>>();
-            let fragment_changed =
-                updates
-                    .iter()
-                    .filter(|update| update.group_id == active_group_id)
-                    .any(|update| {
-                        let existing = self.selectable_text_fragments.get(&update.fragment_id).map(
-                            |fragment| (fragment.group_id, fragment.order, fragment.text.as_str()),
-                        );
-                        selectable_text_fragment_selection_content_changed(
-                            existing,
-                            update.group_id,
-                            update.order,
-                            &update.text,
-                        )
-                    });
-            let fragment_removed = replaced_groups.contains(&active_group_id)
-                && self
-                    .selectable_text_fragments
-                    .iter()
-                    .any(|(fragment_id, fragment)| {
-                        fragment.group_id == active_group_id
-                            && !updated_fragment_ids.contains(fragment_id)
-                    });
-            fragment_changed || fragment_removed
-        });
-        // Compare against the previous frame before replacing its fragments.
-        // Removing them first makes every selected frame look like changed text.
-        if !replaced_groups.is_empty() {
-            self.selectable_text_fragments
-                .retain(|_, fragment| !replaced_groups.contains(&fragment.group_id));
-        }
-        for update in updates {
-            self.selectable_text_fragments.insert(
-                update.fragment_id,
-                SelectableTextFragmentState {
-                    join_previous: update.join_previous,
-                    group_id: update.group_id,
-                    order: update.order,
-                    generation: self.selectable_text_generation,
-                    text: update.text,
-                    layout: update.layout,
-                    anchor: update.anchor,
-                },
-            );
-        }
-        if should_notify {
+        if self.selectable_text_fragments.apply(
+            updates.fragments,
+            selectable_document_group_id(),
+            active_group,
+        ) {
             cx.notify();
         }
     }
-
     pub(super) fn selectable_text_group_text(&self, group_id: u64) -> Option<String> {
-        let fragments = self.ordered_selectable_text_fragments(group_id);
-        if fragments.is_empty() {
-            return None;
-        }
-        Some(join_selectable_fragment_text(fragments.into_iter().map(
-            |fragment| (fragment.join_previous, fragment.text.as_str()),
-        )))
+        self.selectable_text_fragments.text(group_id)
     }
-
     pub(super) fn selectable_text_group_closest_index_for_position(
         &self,
         group_id: u64,
         position: Point<Pixels>,
     ) -> Option<usize> {
-        // Active drags remain continuous between fragments and outside their
-        // glyph bounds by resolving against the nearest rendered fragment.
-        let fragments = self.ordered_selectable_text_fragments(group_id);
-        let fragment = fragments.iter().copied().min_by(|a, b| {
-            let a_distance = distance_from_bounds(position, a.anchor.bounds);
-            let b_distance = distance_from_bounds(position, b.anchor.bounds);
-            a_distance
-                .partial_cmp(&b_distance)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.order.cmp(&b.order))
-        })?;
-        let local_byte_index = match fragment.layout.index_for_position(position) {
-            Ok(index) | Err(index) => index.min(fragment.text.len()),
-        };
-        let local_utf16 = utf16_offset_for_byte_index(&fragment.text, local_byte_index);
-        let global_range = self.selectable_text_fragment_global_range(group_id, fragment)?;
-        Some(global_range.start + local_utf16)
+        self.selectable_text_fragments.closest(group_id, position)
     }
-
     pub(super) fn selectable_text_group_exact_index_for_position(
         &self,
         group_id: u64,
         position: Point<Pixels>,
     ) -> Option<usize> {
-        // Starting a selection must hit a shaped fragment; nearest-fragment
-        // fallback is reserved for a drag that already owns the gesture.
-        for fragment in self.ordered_selectable_text_fragments(group_id) {
-            let Ok(local_byte_index) = fragment.layout.index_for_position(position) else {
-                continue;
-            };
-            let local_byte_index = local_byte_index.min(fragment.text.len());
-            let local_utf16 = utf16_offset_for_byte_index(&fragment.text, local_byte_index);
-            let global_range = self.selectable_text_fragment_global_range(group_id, fragment)?;
-            return Some(global_range.start + local_utf16);
-        }
-        None
-    }
-
-    fn local_range_for_selectable_fragment(
-        &self,
-        group_id: u64,
-        fragment_id: u64,
-        group_range: Range<usize>,
-    ) -> Option<Range<usize>> {
-        let fragment = self.selectable_text_fragments.get(&fragment_id)?;
-        let fragment_range = self.selectable_text_fragment_global_range(group_id, fragment)?;
-        let start = group_range.start.max(fragment_range.start);
-        let end = group_range.end.min(fragment_range.end);
-        (start < end).then(|| start - fragment_range.start..end - fragment_range.start)
-    }
-
-    fn selectable_text_fragment_global_range(
-        &self,
-        group_id: u64,
-        target_fragment: &SelectableTextFragmentState,
-    ) -> Option<Range<usize>> {
-        let mut cursor = 0usize;
-        for (index, fragment) in self
-            .ordered_selectable_text_fragments(group_id)
-            .into_iter()
-            .enumerate()
-        {
-            if index > 0 && !fragment.join_previous {
-                cursor = cursor.saturating_add(1);
-            }
-            let start = cursor;
-            let end = start + fragment.text.encode_utf16().count();
-            if std::ptr::eq(fragment, target_fragment) {
-                return Some(start..end);
-            }
-            cursor = end;
-        }
-        None
-    }
-
-    fn ordered_selectable_text_fragments(
-        &self,
-        group_id: u64,
-    ) -> Vec<&SelectableTextFragmentState> {
-        let mut fragments = self
-            .selectable_text_fragments
-            .values()
-            .filter(|fragment| fragment.group_id == group_id)
-            .collect::<Vec<_>>();
-        fragments.sort_by(|a, b| {
-            a.order
-                .cmp(&b.order)
-                .then_with(|| {
-                    f32::from(a.anchor.bounds.top())
-                        .partial_cmp(&f32::from(b.anchor.bounds.top()))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .then_with(|| {
-                    f32::from(a.anchor.bounds.left())
-                        .partial_cmp(&f32::from(b.anchor.bounds.left()))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-        });
-        fragments
+        self.selectable_text_fragments.exact(group_id, position)
     }
 }
 
@@ -1064,13 +748,15 @@ impl SelectableTextRenderState {
     ) -> AnyElement {
         debug_assert_ne!(role, SelectableTextRole::NonSelectable);
         let target = WorkspaceImeTarget::ReadOnlyText(group_id);
-        let value = text.to_string();
+        let value = text.clone();
         let selection_range = self
             .active_group_selection
             .as_ref()
             .filter(|(active_group_id, _)| *active_group_id == group_id)
             .and_then(|(_, range)| {
-                self.local_range_for_selectable_fragment(group_id, fragment_id, range.clone())
+                self.fragments
+                    .as_ref()?
+                    .local_range(group_id, fragment_id, range.clone())
             })
             .filter(|range| range.start < range.end);
         let display_runs = selection_range
@@ -1094,8 +780,7 @@ impl SelectableTextRenderState {
                 }
                 let selection_started = workspace_for_mouse.update(cx, |this, cx| {
                     this.selectable_text_fragments
-                        .entry(fragment_id)
-                        .and_modify(|fragment| fragment.text = value.clone());
+                        .update_text(fragment_id, &value);
                     this.begin_selectable_text_group_from_mouse_down(group_id, event, window, cx)
                 });
                 if selection_started.unwrap_or(false)
@@ -1168,92 +853,12 @@ impl SelectableTextRenderState {
         )
         .into_any_element()
     }
-
-    fn local_range_for_selectable_fragment(
-        &self,
-        group_id: u64,
-        fragment_id: u64,
-        group_range: Range<usize>,
-    ) -> Option<Range<usize>> {
-        let fragment_range = self.selectable_text_fragment_global_range(group_id, fragment_id)?;
-        let start = group_range.start.max(fragment_range.start);
-        let end = group_range.end.min(fragment_range.end);
-        (start < end).then(|| start - fragment_range.start..end - fragment_range.start)
-    }
-
-    fn selectable_text_fragment_global_range(
-        &self,
-        group_id: u64,
-        target_fragment_id: u64,
-    ) -> Option<Range<usize>> {
-        let mut cursor = 0usize;
-        for (index, (fragment_id, fragment)) in self
-            .ordered_selectable_text_fragments(group_id)
-            .into_iter()
-            .enumerate()
-        {
-            if index > 0 && !fragment.join_previous {
-                cursor = cursor.saturating_add(1);
-            }
-            let start = cursor;
-            let end = start + fragment.text.encode_utf16().count();
-            if fragment_id == target_fragment_id {
-                return Some(start..end);
-            }
-            cursor = end;
-        }
-        None
-    }
-
-    fn ordered_selectable_text_fragments(
-        &self,
-        group_id: u64,
-    ) -> Vec<(u64, &SelectableTextFragmentState)> {
-        let mut fragments = self
-            .fragments
-            .iter()
-            .filter(|(_, fragment)| fragment.group_id == group_id)
-            .collect::<Vec<_>>();
-        fragments.sort_by(|(_, a), (_, b)| {
-            a.order
-                .cmp(&b.order)
-                .then_with(|| {
-                    f32::from(a.anchor.bounds.top())
-                        .partial_cmp(&f32::from(b.anchor.bounds.top()))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .then_with(|| {
-                    f32::from(a.anchor.bounds.left())
-                        .partial_cmp(&f32::from(b.anchor.bounds.left()))
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-        });
-        fragments
-            .into_iter()
-            .map(|(id, fragment)| (*id, fragment))
-            .collect()
-    }
 }
 
 fn selection_bg(accent: u32) -> Hsla {
     let mut color: Hsla = rgb(accent).into();
     color.a = 0.25;
     color
-}
-
-fn selectable_text_edge_scroll_step(top: Pixels, bottom: Pixels, y: Pixels) -> Option<f32> {
-    let edge = SELECTABLE_TEXT_AUTOSCROLL_EDGE_PX;
-    let top = f32::from(top);
-    let bottom = f32::from(bottom);
-    let y = f32::from(y);
-    let step = if y < top + edge {
-        -((top + edge - y) / edge).clamp(0.0, 1.0) * SELECTABLE_TEXT_AUTOSCROLL_MAX_STEP_PX
-    } else if y > bottom - edge {
-        ((y - (bottom - edge)) / edge).clamp(0.0, 1.0) * SELECTABLE_TEXT_AUTOSCROLL_MAX_STEP_PX
-    } else {
-        0.0
-    };
-    (step.abs() >= 1.0).then_some(step)
 }
 
 fn selected_text_runs(
@@ -1281,51 +886,9 @@ fn byte_index_for_utf16(value: &str, offset: usize) -> usize {
     value.len()
 }
 
-fn utf16_offset_for_byte_index(value: &str, byte_index: usize) -> usize {
-    value[..byte_index.min(value.len())]
-        .chars()
-        .map(char::len_utf16)
-        .sum()
-}
-
-fn distance_from_bounds(point: Point<Pixels>, bounds: gpui::Bounds<Pixels>) -> f32 {
-    let x = f32::from(point.x);
-    let y = f32::from(point.y);
-    let left = f32::from(bounds.left());
-    let right = f32::from(bounds.right());
-    let top = f32::from(bounds.top());
-    let bottom = f32::from(bounds.bottom());
-    let dx = if x < left {
-        left - x
-    } else if x > right {
-        x - right
-    } else {
-        0.0
-    };
-    let dy = if y < top {
-        top - y
-    } else if y > bottom {
-        y - bottom
-    } else {
-        0.0
-    };
-    (dx * dx + dy * dy).sqrt()
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn copying_wrapped_inline_fragments_preserves_paragraph_boundaries() {
-        assert_eq!(
-            super::join_selectable_fragment_text([
-                (false, "中文"),
-                (true, "与 English "),
-                (true, "🙂"),
-                (false, "下一段"),
-            ]),
-            "中文与 English 🙂\n下一段"
-        );
-    }
+
     use super::*;
 
     #[test]
@@ -1356,23 +919,5 @@ mod tests {
 
         flush_scheduled.set(false);
         assert!(begin_selectable_text_frame_flush(&flush_scheduled));
-    }
-
-    #[test]
-    fn unchanged_selectable_text_fragment_does_not_request_another_render() {
-        let existing = Some((7, 3, "same text"));
-
-        assert!(!selectable_text_fragment_selection_content_changed(
-            existing,
-            7,
-            3,
-            "same text",
-        ));
-        assert!(selectable_text_fragment_selection_content_changed(
-            existing,
-            7,
-            3,
-            "changed text",
-        ));
     }
 }

@@ -230,7 +230,24 @@ pub struct TerminalCommandSenderEntity {
     editor_tokens: ThemeTokens,
 }
 
+#[derive(PartialEq)]
+pub(crate) struct SenderChromeState {
+    layout: TerminalCommandSenderLayout,
+    height: f32,
+    resizing: bool,
+    focused: bool,
+    running: usize,
+}
 impl TerminalCommandSenderEntity {
+    pub(crate) fn chrome_state(&self) -> SenderChromeState {
+        SenderChromeState {
+            layout: self.layout,
+            height: self.panel_height,
+            resizing: self.is_resizing(),
+            focused: self.compact_focused,
+            running: self.running_count(),
+        }
+    }
     pub fn new(
         tokens: ThemeTokens,
         compact_editor_placeholder: String,

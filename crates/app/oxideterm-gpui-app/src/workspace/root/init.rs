@@ -1002,8 +1002,8 @@ impl WorkspaceApp {
                 cx,
             )
         });
-        let terminal_command_sender_observation =
-            cx.observe(&terminal_command_sender, |_, _, cx| cx.notify());
+        let sender_views =
+            terminal_command_sender::compact::SenderViews::new(&terminal_command_sender, cx);
         let ide_workspace = cx.new({
             let fs = ai_agent_fs;
             let backend_runtime = forwarding_runtime.clone();
@@ -1100,7 +1100,7 @@ impl WorkspaceApp {
                 terminal_triggers_runtime::TerminalTriggerRuntimeState::default(),
             terminal_saved_connection_refs: HashMap::new(),
             terminal_command_sender,
-            _terminal_command_sender_observation: terminal_command_sender_observation,
+            sender_views,
             local_terminal_histories: HashMap::new(),
             terminal_history_store,
             _terminal_history_updates: terminal_history_updates,
@@ -1221,15 +1221,12 @@ impl WorkspaceApp {
             text_input_anchors,
             selectable_text_values: HashMap::new(),
             selectable_text_layouts: HashMap::new(),
-            selectable_text_fragments: HashMap::new(),
-            selectable_text_generation: 0,
+            selectable_text_fragments: Default::default(),
             selectable_text_pending_updates: Rc::new(RefCell::new(
                 selectable_text::SelectableTextFrameUpdates::default(),
             )),
             selectable_text_flush_scheduled: Rc::new(Cell::new(false)),
-            selectable_text_autoscroll_position: None,
-            selectable_text_autoscroll_scheduled: false,
-            selectable_text_scroll_handles: RefCell::new(HashMap::new()),
+            selectable_text_scroll: Default::default(),
             mermaid_zoom: None,
             ime_marked_text: None,
             pending_platform_text_commit: None,

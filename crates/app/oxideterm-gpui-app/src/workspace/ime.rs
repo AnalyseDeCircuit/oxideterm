@@ -1163,6 +1163,10 @@ impl WorkspaceApp {
 
     pub(super) fn notify_ime_target(&self, target: WorkspaceImeTarget, cx: &mut Context<Self>) {
         match target {
+            WorkspaceImeTarget::TerminalCommandSenderCompact => {
+                App::notify(cx, self.terminal_command_sender.entity_id());
+                return;
+            }
             WorkspaceImeTarget::Host(input) => {
                 if input.in_dialog() {
                     App::notify(cx, self.host_tool_dialogs.entity_id());
@@ -1865,19 +1869,8 @@ impl WorkspaceApp {
         let WorkspaceImeTarget::ReadOnlyText(id) = drag.target else {
             return;
         };
-        let Some(text) = self.text_for_ime_target(drag.target, cx) else {
+        let Some(index) = self.read_only_drag_index(id, position) else {
             return;
-        };
-        let text_len = text.encode_utf16().count();
-        let index = if let Some(layout) = self.selectable_text_layouts.get(&id) {
-            let byte_index = match layout.index_for_position(position) {
-                Ok(index) | Err(index) => index.min(text.len()),
-            };
-            utf16_offset_for_byte_index(&text, byte_index)
-        } else {
-            self.selectable_text_group_closest_index_for_position(id, position)
-                .unwrap_or(text_len)
-                .min(text_len)
         };
         if self.set_ime_selection_from_anchor(drag.target, drag.anchor, index) {
             cx.notify();
@@ -1939,6 +1932,21 @@ impl WorkspaceApp {
         changed
     }
 
+    // Offsets for a group already account for soft wraps and UTF-16 separators.
+    // Avoid assembling a document just to move the mouse or advance autoscroll.
+    fn read_only_drag_index(&self, id: u64, position: Point<Pixels>) -> Option<usize> {
+        let Some(text) = self.selectable_text_values.get(&id) else {
+            return self.selectable_text_group_closest_index_for_position(id, position);
+        };
+        let Some(layout) = self.selectable_text_layouts.get(&id) else {
+            return Some(text.encode_utf16().count());
+        };
+        let byte_index = match layout.index_for_position(position) {
+            Ok(index) | Err(index) => index.min(text.len()),
+        };
+        Some(utf16_offset_for_byte_index(text, byte_index))
+    }
+
     fn ime_index_for_position(
         &self,
         target: WorkspaceImeTarget,
@@ -1946,25 +1954,13 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &App,
     ) -> Option<usize> {
+        if let WorkspaceImeTarget::ReadOnlyText(id) = target {
+            return self.read_only_drag_index(id, position);
+        }
         let text = self.text_for_ime_target(target, cx)?;
         let text_len = text.encode_utf16().count();
         if text_len == 0 {
             return Some(0);
-        }
-
-        if let WorkspaceImeTarget::ReadOnlyText(id) = target
-            && let Some(layout) = self.selectable_text_layouts.get(&id)
-        {
-            let byte_index = match layout.index_for_position(position) {
-                Ok(index) | Err(index) => index.min(text.len()),
-            };
-            return Some(utf16_offset_for_byte_index(&text, byte_index));
-        }
-
-        if let WorkspaceImeTarget::ReadOnlyText(id) = target
-            && let Some(index) = self.selectable_text_group_closest_index_for_position(id, position)
-        {
-            return Some(index.min(text_len));
         }
 
         let viewport = match target {
@@ -2071,18 +2067,19 @@ impl WorkspaceApp {
             // the nearest caret position across their complete input surface.
             return self.ime_index_for_position(target, position, window, cx);
         };
-        let text = self.text_for_ime_target(target, cx)?;
+        let Some(text) = self.selectable_text_values.get(&id) else {
+            return self.selectable_text_group_exact_index_for_position(id, position);
+        };
         if text.is_empty() {
             return None;
         }
-
-        if let Some(layout) = self.selectable_text_layouts.get(&id) {
-            let byte_index = layout.index_for_position(position).ok()?.min(text.len());
-            return Some(utf16_offset_for_byte_index(&text, byte_index));
-        }
-
-        self.selectable_text_group_exact_index_for_position(id, position)
-            .map(|index| index.min(text.encode_utf16().count()))
+        let byte_index = self
+            .selectable_text_layouts
+            .get(&id)?
+            .index_for_position(position)
+            .ok()?
+            .min(text.len());
+        Some(utf16_offset_for_byte_index(text, byte_index))
     }
 
     fn multiline_ime_index_for_position(
@@ -3328,7 +3325,6 @@ impl WorkspaceApp {
                     });
                 }
                 self.show_active_input_caret(cx);
-                cx.notify();
             }
             WorkspaceImeTarget::TerminalCwdSearch => {
                 if self.terminal_tools.update(cx, |terminal, _cx| {
