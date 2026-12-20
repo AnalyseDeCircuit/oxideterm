@@ -1934,6 +1934,11 @@ impl WorkspaceApp {
                 clear_screen: self.i18n.t("terminal.command_selection.clear_screen"),
                 clear_screen_shortcut,
                 long_line_view: self.i18n.t("terminal.long_line_view.menu"),
+                copy_edit_submenu: self.i18n.t("terminal.command_selection.copy_edit_submenu"),
+                commands_submenu: self.i18n.t("terminal.command_selection.commands_submenu"),
+                session_view_submenu: self
+                    .i18n
+                    .t("terminal.command_selection.session_view_submenu"),
             },
             modem_labels: TerminalModemLabels {
                 binary_transfer: self.i18n.t("terminal.modem.binary_transfer"),
@@ -2319,33 +2324,7 @@ pub(in crate::workspace) fn terminal_preference_overrides(
 pub(in crate::workspace) fn terminal_highlight_rules(
     rules: &[HighlightRule],
 ) -> Arc<[UiHighlightRule]> {
-    Arc::from(
-        rules
-            .iter()
-            .map(|rule| UiHighlightRule {
-                id: rule.id.clone(),
-                pattern: rule.pattern.clone(),
-                is_regex: rule.is_regex,
-                case_sensitive: rule.case_sensitive,
-                foreground: rule.foreground.clone(),
-                background: rule.background.clone(),
-                render_mode: match rule.render_mode {
-                    HighlightRuleRenderMode::Background => TerminalHighlightRenderMode::Background,
-                    HighlightRuleRenderMode::Underline => TerminalHighlightRenderMode::Underline,
-                    HighlightRuleRenderMode::Outline => TerminalHighlightRenderMode::Outline,
-                },
-                match_scope: match rule.match_scope {
-                    HighlightRuleMatchScope::Match => TerminalHighlightMatchScope::Match,
-                    HighlightRuleMatchScope::LogicalLine => {
-                        TerminalHighlightMatchScope::LogicalLine
-                    }
-                },
-                preserve_background: rule.preserve_background,
-                enabled: rule.enabled,
-                priority: rule.priority,
-            })
-            .collect::<Vec<_>>(),
-    )
+    oxideterm_gpui_terminal::terminal_highlight_rules(rules)
 }
 
 fn semantic_shell_dialect(shell_id: &str) -> SemanticShellDialect {

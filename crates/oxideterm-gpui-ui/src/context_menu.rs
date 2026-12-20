@@ -62,6 +62,33 @@ pub fn clamp_context_menu_position(
     }
 }
 
+pub const CONTEXT_SUBMENU_OVERLAP: f32 = 2.0;
+
+/// Positions a cascading submenu next to its trigger row, preferring the right
+/// side with a slight overlap to eliminate pointer dead zones and flipping left
+/// when it would overflow the viewport.
+#[allow(clippy::too_many_arguments)]
+pub fn place_context_submenu(
+    parent_placement: BrowserOverlayPlacement,
+    parent_width: f32,
+    trigger_offset_y: f32,
+    sub_width: f32,
+    sub_height: f32,
+    viewport_width: f32,
+    viewport_height: f32,
+    margin: f32,
+) -> BrowserOverlayPlacement {
+    let right_x = parent_placement.x + parent_width - CONTEXT_SUBMENU_OVERLAP;
+    let x = if right_x + sub_width + margin <= viewport_width {
+        right_x
+    } else {
+        (parent_placement.x - sub_width + CONTEXT_SUBMENU_OVERLAP).max(margin)
+    };
+    let max_y = (viewport_height - sub_height - margin).max(margin);
+    let y = (parent_placement.y + trigger_offset_y).clamp(margin, max_y);
+    BrowserOverlayPlacement { x, y }
+}
+
 pub fn context_menu_line_height(tokens: &ThemeTokens) -> f32 {
     // Menu overlays can be mounted under terminal/editor roots that set their
     // own text metrics. Normalize the line box so rows do not inherit those

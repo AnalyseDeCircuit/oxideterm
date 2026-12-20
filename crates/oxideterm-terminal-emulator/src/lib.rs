@@ -1,6 +1,8 @@
 //! A transport-independent terminal grid, parser, and snapshot renderer.
 
+mod clear;
 pub mod convert;
+pub use clear::clear_terminal_buffer;
 mod emulator;
 pub mod graphics;
 mod grid_text;

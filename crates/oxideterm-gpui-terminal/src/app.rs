@@ -727,6 +727,13 @@ pub struct TerminalPane {
     window_subscriptions: [Subscription; 4],
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TerminalContextSubmenu {
+    CopyEdit,
+    Commands,
+    SessionView,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct TerminalContextMenu {
     pub x: f32,
@@ -741,6 +748,7 @@ pub(crate) struct TerminalContextMenu {
     pub command_mark_id: Option<String>,
     pub has_previous_command: bool,
     pub has_next_command: bool,
+    pub active_submenu: Option<TerminalContextSubmenu>,
 }
 
 #[derive(Clone, Debug)]

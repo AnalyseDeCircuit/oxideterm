@@ -3,20 +3,22 @@ use std::{path::PathBuf, rc::Rc, sync::Arc, time::Instant};
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, BoxShadow, ClipboardItem, Context,
     ExternalPaths, FocusHandle, Focusable, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Render, SharedString, Window, anchored, deferred, div, point, prelude::*, px,
-    relative, rgb, rgba,
+    MouseUpEvent, Render, SharedString, Window, anchored, div, point, prelude::*, px, relative,
+    rgb, rgba,
 };
 use oxideterm_gpui_ui::button::{
     ButtonRadius, ContextChipOptions, IconButtonOptions, context_chip, icon_button,
 };
 use oxideterm_gpui_ui::confirm::{ConfirmDialogVariant, ConfirmDialogView, confirm_dialog};
 use oxideterm_gpui_ui::context_menu::{
-    context_menu_action, context_menu_backdrop, context_menu_content, context_menu_event_boundary,
-    context_menu_item_with_icon, context_menu_item_with_icon_and_shortcut, context_menu_separator,
-    context_menu_shortcut,
+    clamp_context_menu_position, context_menu_action, context_menu_content,
+    context_menu_event_boundary, context_menu_item_height_estimate, context_menu_item_with_icon,
+    context_menu_item_with_icon_and_shortcut, context_menu_separator,
+    context_menu_separator_height_estimate, context_menu_shortcut, context_menu_sub_content,
+    place_context_submenu,
 };
 use oxideterm_gpui_ui::menu::menu_content;
-use oxideterm_gpui_ui::modal::{TAURI_POPOVER_LAYER_PRIORITY, overlay_content_boundary};
+use oxideterm_gpui_ui::modal::overlay_content_boundary;
 use oxideterm_gpui_ui::progress::progress;
 use oxideterm_gpui_ui::scroll::ScrollableElement;
 use oxideterm_gpui_ui::separator::{SeparatorOrientation, separator};
@@ -32,13 +34,16 @@ use oxideterm_terminal::{
 use super::{
     BACKGROUND_IMAGE_COMPLETION_POLL_INTERVAL, DropFallbackPrompt, ImageRenderCache,
     ModemProgressState, SmoothScrollSnapshotCache, TerminalBleStatus,
-    TerminalCommandNavigationDirection, TerminalContextAction, TerminalContextMenu, TerminalPane,
-    TerminalPaneEvent, TmuxPromptKind, TmuxPromptState, command_mark_ui_available,
-    reconcile_snapshot_line_ids_from_sources,
+    TerminalCommandNavigationDirection, TerminalContextAction, TerminalContextMenu,
+    TerminalContextSubmenu, TerminalPane, TerminalPaneEvent, TmuxPromptKind, TmuxPromptState,
+    command_mark_ui_available, reconcile_snapshot_line_ids_from_sources,
 };
 use crate::background_cache::background_display_target;
 use crate::terminal_ui::*;
 use crate::terminal_view::*;
+use oxideterm_gpui_terminal_view::surface::{
+    TerminalPointer, TerminalSurface, TerminalSurfaceHost,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CommandBlockCopy {
@@ -79,7 +84,9 @@ fn claim_secondary_snapshot_retry(window: &Window, cx: &mut App) -> bool {
     true
 }
 
-const TERMINAL_CONTEXT_MENU_WIDTH: f32 = 228.0;
+use oxideterm_gpui_terminal_view::context_menu::{
+    self as terminal_menu, WIDTH as TERMINAL_CONTEXT_MENU_WIDTH,
+};
 const TERMINAL_CONTROL_ROW_HEIGHT: f32 = 34.0;
 const SERIAL_CONTROL_BUTTON_RADIUS: f32 = 999.0;
 // Keep diagnostic chrome away from the prompt and command text at the left edge.
@@ -273,6 +280,45 @@ fn cursor_trail_active(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
         && window.is_visible()
         && window.is_window_active()
         && !cx.reduce_motion()
+}
+
+impl TerminalSurfaceHost for TerminalPane {
+    fn pointer_event(
+        &mut self,
+        event: TerminalPointer<'_>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            TerminalPointer::Down(event) => {
+                self.handle_mouse_down(event, cx);
+                if event.button == MouseButton::Right
+                    && self.tracked_right_application_modifiers.is_none()
+                {
+                    window.prevent_default();
+                }
+            }
+            TerminalPointer::Move(event) => self.handle_mouse_move(event, cx),
+            TerminalPointer::Leave => {
+                self.clear_terminal_hover(cx);
+                self.set_scrollbar_hovered(false, cx);
+            }
+            TerminalPointer::Up(event) => self.handle_mouse_up(event, cx),
+            TerminalPointer::UpOutside(event) => self.handle_mouse_up_out(event, cx),
+            TerminalPointer::Scroll(event) => self.handle_scroll(event, cx),
+        }
+    }
+    fn terminal_key_down(&mut self, event: &gpui::KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        self.handle_key(event, cx)
+    }
+    fn terminal_key_up(
+        &mut self,
+        event: &gpui::KeyUpEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.handle_key_up(event, cx);
+    }
 }
 
 impl Render for TerminalPane {
@@ -916,57 +962,26 @@ impl Render for TerminalPane {
         } else {
             0.0
         };
-        let optical_bloom = self.preferences.optical_bloom;
-        let crt_effect = self.preferences.crt_effect;
-        let post_process = (optical_bloom || crt_effect || crt_collapse > 0.0).then(|| {
-            gpui::TerminalPostProcessFilter {
-                bloom: if optical_bloom {
-                    0.42
-                } else if crt_effect {
-                    // Subtle phosphor bloom pairs naturally with CRT scanlines without blurring text.
-                    0.22
-                } else {
-                    0.0
-                },
-                bloom_radius: px(if optical_bloom { 9.0 } else { 6.5 }),
-                crt_curvature: if crt_effect { 0.026 } else { 0.0 },
-                crt_scanlines: if crt_effect { 1.0 } else { 0.0 },
-                crt_collapse,
-            }
-        });
-        div()
-            .id("terminal-pane")
-            .size_full()
-            .relative()
-            .when_some(post_process, |pane, filter| {
-                pane.terminal_post_process(filter)
-            })
-            .cursor(if self.scrollbar_drag.is_some() {
-                gpui::CursorStyle::ClosedHand
-            } else if self.scrollbar_hovered {
-                gpui::CursorStyle::OpenHand
-            } else {
-                gpui::CursorStyle::IBeam
-            })
-            .bg(if transparent_pane_base {
+        let post_process = oxideterm_gpui_terminal_view::surface::post_process(
+            self.preferences.optical_bloom,
+            self.preferences.crt_effect,
+            crt_collapse,
+        );
+        let pane = TerminalSurface {
+            theme: &self.theme,
+            metrics: &self.metrics,
+            font_family: SharedString::from(self.preferences.font_family.clone()),
+            background: if transparent_pane_base {
                 rgba(0x00000000)
             } else {
                 rgb(self.theme.background)
-            })
-            .text_color(rgb(self.theme.foreground))
-            .font_family(SharedString::from(self.preferences.font_family.clone()))
-            .text_size(self.metrics.font_size)
-            .line_height(self.metrics.line_height)
-            .track_focus(&self.focus_handle)
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, event, _window, cx| this.handle_mouse_up_out(event, cx)),
-            )
-            .on_mouse_up_out(
-                MouseButton::Right,
-                cx.listener(|this, event, _window, cx| this.handle_mouse_up_out(event, cx)),
-            )
-            .when(accepts_ssh_path_drop, |pane| {
+            },
+            post_process,
+            scrollbar_drag: self.scrollbar_drag.is_some(),
+            scrollbar_hovered: self.scrollbar_hovered,
+        }
+        .render(&self.focus_handle, cx, |pane, cx| {
+            pane.when(accepts_ssh_path_drop, |pane| {
                 let accent = self.theme.tokens.ui.accent;
                 pane.drag_over::<ExternalPaths>(move |style, _paths, _window, _cx| {
                     style.bg(rgba((accent << 8) | 0x1a))
@@ -997,90 +1012,23 @@ impl Render for TerminalPane {
                 cx.emit(TerminalPaneEvent::ExternalPathsDropped);
                 cx.stop_propagation();
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.handle_mouse_down(event, cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.handle_mouse_down(event, cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    window.focus(&this.focus_handle, cx);
-                    this.handle_mouse_down(event, cx);
-                    if this.tracked_right_application_modifiers.is_none() {
-                        window.prevent_default();
-                    }
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _window, cx| {
-                this.handle_mouse_move(event, cx);
-            }))
-            .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
-                if !*hovered {
-                    this.clear_terminal_hover(cx);
-                    this.set_scrollbar_hovered(false, cx);
-                }
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                    this.handle_mouse_up(event, cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                    this.handle_mouse_up(event, cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Right,
-                cx.listener(|this, event: &MouseUpEvent, _window, cx| {
-                    this.handle_mouse_up(event, cx);
-                }),
-            )
-            .on_key_down(cx.listener(|this, event, window, cx| {
-                if this.handle_key(event, cx) {
-                    // Terminal-owned shortcuts and control keys must not fall
-                    // through to GPUI defaults after being sent to the PTY.
-                    window.prevent_default();
-                    cx.stop_propagation();
-                }
-            }))
-            .on_key_up(cx.listener(|this, event, _window, cx| {
-                this.handle_key_up(event, cx);
-            }))
-            .on_scroll(cx.listener(|this, event, _window, cx| {
-                this.handle_scroll(event, cx);
-            }))
-            .when(
-                self.scrollbar_drag.is_some() || self.horizontal_scrollbar_drag.is_some(),
-                |pane| pane.child(self.render_scrollbar_drag_capture(cx)),
-            )
-            .when_some(background_layer, |pane, background| pane.child(background))
+        })
+        .when(
+            self.scrollbar_drag.is_some() || self.horizontal_scrollbar_drag.is_some(),
+            |pane| pane.child(self.render_scrollbar_drag_capture(cx)),
+        );
+        pane.when_some(background_layer, |pane, background| pane.child(background))
             .when_some(background_scrim, |pane, scrim| pane.child(scrim))
             .child(
-                div()
-                    .absolute()
-                    // The element's inset bounds are shared by painting, hit testing and PTY sizing.
-                    .top(px(terminal_top + self.preferences.padding_vertical))
-                    .left(px(self.preferences.padding_horizontal))
-                    .right(px(self.preferences.padding_horizontal))
-                    .bottom(px(self.preferences.padding_vertical))
-                    .overflow_hidden()
-                    .child(terminal_element)
-                    .when_some(cursor_bell_layer, |inner, pulse| inner.child(pulse))
-                    .children(self.render_command_gutter_controls(cx))
-                    .children(self.render_fold_summaries(cx)),
+                TerminalSurface::content(
+                    terminal_element,
+                    terminal_top,
+                    self.preferences.padding_horizontal,
+                    self.preferences.padding_vertical,
+                )
+                .when_some(cursor_bell_layer, |inner, pulse| inner.child(pulse))
+                .children(self.render_command_gutter_controls(cx))
+                .children(self.render_fold_summaries(cx)),
             )
             .when_some(bell_overlay_layer, |pane, overlay| pane.child(overlay))
             .when(self.is_serial_transport(), |pane| {
@@ -1204,7 +1152,7 @@ impl Render for TerminalPane {
                 pane.child(self.render_modem_progress_overlay(transfer, cx))
             })
             .when_some(self.context_menu.clone(), |pane, menu| {
-                pane.child(self.render_terminal_context_menu(menu, cx))
+                pane.child(self.render_terminal_context_menu(menu, window, cx))
             })
             .when_some(autosuggest_overlay, |pane, overlay| pane.child(overlay))
             .when(self.preferences.show_performance_overlay, |pane| {
@@ -2782,9 +2730,23 @@ impl TerminalPane {
         snapshot
     }
 
+    fn set_terminal_context_submenu(
+        &mut self,
+        submenu: Option<TerminalContextSubmenu>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(menu) = self.context_menu.as_mut()
+            && menu.active_submenu != submenu
+        {
+            menu.active_submenu = submenu;
+            cx.notify();
+        }
+    }
+
     fn render_terminal_context_menu(
         &self,
         menu: TerminalContextMenu,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let origin = self.bounds.map(|bounds| bounds.origin).unwrap_or_default();
@@ -2862,6 +2824,8 @@ impl TerminalPane {
         let tokens = &self.theme.tokens;
         let menu_visible =
             self.context_menu_presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Visible;
+        let mut submenu_overlay: Option<AnyElement> = None;
+        let mut clamped_main_position: Option<gpui::Point<gpui::Pixels>> = None;
         let popup = if menu.command_copy {
             self.render_command_copy_menu(menu.command_mark_id.as_deref(), cx)
         } else if let Some(trigger) = menu.trigger.as_ref() {
@@ -2895,408 +2859,594 @@ impl TerminalPane {
             let telnet_line_endings = self.terminal.lock().telnet_line_endings();
             let labels = &self.preferences.command_selection_labels;
             let long_line_label = labels.long_line_view.clone();
+            let copy_edit_label = labels.copy_edit_submenu.clone();
+            let commands_label = labels.commands_submenu.clone();
+            let session_view_label = labels.session_view_submenu.clone();
+            let can_open_shell_ide = self.can_open_shell_ide();
+            let has_link = menu.link.is_some();
+
             let mut label_rows: Vec<(&str, Option<&str>)> = vec![
                 (copy_label.as_str(), None),
-                (&labels.copy_all, labels.copy_all_shortcut.as_deref()),
-                (&labels.select_all, labels.select_all_shortcut.as_deref()),
-                (copy_command_label.as_str(), None),
                 (paste_label.as_str(), None),
-                (self.preferences.paste_labels.edit_title.as_str(), None),
-                (insert_selection_label.as_str(), None),
-                (replace_command_label.as_str(), None),
+                (&labels.select_all, labels.select_all_shortcut.as_deref()),
+                (copy_edit_label.as_str(), None),
                 (send_to_ai_label.as_str(), None),
-                (fill_command_bar_label.as_str(), None),
                 (find_label.as_str(), None),
-                (long_line_label.as_str(), None),
-                (manage_triggers_label.as_str(), None),
-                (select_command_label.as_str(), None),
-                (previous_command_label.as_str(), None),
-                (next_command_label.as_str(), None),
+                (commands_label.as_str(), None),
+                (session_view_label.as_str(), None),
                 (
                     clear_screen_label.as_str(),
                     clear_screen_shortcut.as_deref(),
                 ),
             ];
-            if menu.link.is_some() {
+            if has_link {
                 label_rows.push((open_link_label.as_str(), None));
-            }
-            let can_open_shell_ide = self.can_open_shell_ide();
-            if can_open_shell_ide {
-                label_rows.push((
-                    self.preferences.command_selection_labels.shell_ide.as_str(),
-                    None,
-                ));
-            }
-            if self.kitty_file_transmission.is_some() {
-                label_rows.push((
-                    self.preferences
-                        .kitty_file_transmission_labels
-                        .title
-                        .as_str(),
-                    None,
-                ));
-            }
-            if let Some((_, fold_label)) = fold_action.as_ref() {
-                label_rows.push((fold_label.as_str(), None));
-            }
-            for action in &self.plugin_text_actions {
-                label_rows.push((action.label.as_str(), None));
             }
             let menu_width = oxideterm_gpui_ui::estimate_menu_width_with_shortcuts(
                 tokens,
                 TERMINAL_CONTEXT_MENU_WIDTH,
-                360.0,
+                320.0,
                 true,
                 label_rows,
             );
-            context_menu_event_boundary(
-                context_menu_content(tokens)
-                    .w(px(menu_width))
-                    .when_some(menu.link.clone(), |menu_el, link| {
-                        menu_el
-                            .child(self.render_terminal_context_menu_item(
-                                "lucide/external-link.svg",
-                                open_link_label.clone(),
+
+            let viewport = window.viewport_size();
+            let vw = f32::from(viewport.width);
+            let vh = f32::from(viewport.height);
+            let margin = 8.0;
+            let rh = context_menu_item_height_estimate(tokens);
+            let sep = context_menu_separator_height_estimate(tokens);
+            let main_row_count = if has_link { 10 } else { 9 };
+            let main_sep_count = if has_link { 3 } else { 2 };
+            let main_height = (main_row_count as f32 * rh
+                + main_sep_count as f32 * sep
+                + 2.0 * tokens.metrics.ui_menu_padding)
+                .min((vh - 2.0 * margin).max(1.0));
+            let main_placement = clamp_context_menu_position(
+                f32::from(position.x),
+                f32::from(position.y),
+                vw,
+                vh,
+                menu_width,
+                main_height,
+                margin,
+            );
+            clamped_main_position = Some(point(px(main_placement.x), px(main_placement.y)));
+
+            let link_offset = if has_link { rh + sep } else { 0.0 };
+            let active_submenu = menu.active_submenu;
+
+            if menu_visible && let Some(kind) = active_submenu {
+                let trigger_offset_y = tokens.metrics.ui_menu_padding
+                    + link_offset
+                    + match kind {
+                        TerminalContextSubmenu::CopyEdit => 3.0 * rh,
+                        TerminalContextSubmenu::Commands => 4.0 * rh + sep + 2.0 * rh,
+                        TerminalContextSubmenu::SessionView => 4.0 * rh + sep + 3.0 * rh,
+                    };
+
+                let (sub_width, sub_row_count, sub_sep_count, sub_content) = match kind {
+                    TerminalContextSubmenu::CopyEdit => {
+                        let sub_labels: Vec<(&str, Option<&str>)> = vec![
+                            (&labels.copy_all, labels.copy_all_shortcut.as_deref()),
+                            (copy_command_label.as_str(), None),
+                            (self.preferences.paste_labels.edit_title.as_str(), None),
+                            (insert_selection_label.as_str(), None),
+                            (replace_command_label.as_str(), None),
+                            (fill_command_bar_label.as_str(), None),
+                        ];
+                        let w = oxideterm_gpui_ui::estimate_menu_width_with_shortcuts(
+                            tokens, 212.0, 340.0, true, sub_labels,
+                        )
+                        .min((vw - 2.0 * margin).max(1.0));
+                        let el = context_menu_sub_content(tokens)
+                            .w(px(w))
+                            .child(self.render_terminal_context_menu_item_with_shortcut(
+                                "lucide/copy.svg",
+                                labels.copy_all.clone(),
+                                labels.copy_all_shortcut.clone(),
                                 false,
-                                move |this, _, _, cx| {
+                                |this, _, _, cx| {
                                     this.dismiss_terminal_context_menu(cx);
-                                    this.activate_terminal_link(&link, cx);
+                                    this.copy_all(cx);
+                                },
+                                cx,
+                            ))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/terminal.svg",
+                                copy_command_label.clone(),
+                                !has_command_text,
+                                move |this, _event, _window, cx| {
+                                    this.dismiss_terminal_context_menu(cx);
+                                    this.copy_command_mark_command_to_clipboard(
+                                        copy_command_mark_id.as_deref(),
+                                        cx,
+                                    );
                                 },
                                 cx,
                             ))
                             .child(context_menu_separator(tokens))
-                    })
-                    .children(self.plugin_text_actions.iter().cloned().map(|action| {
-                        self.render_terminal_context_menu_item(
-                            "lucide/puzzle.svg",
-                            action.label.clone(),
-                            !menu.has_selection,
-                            move |this, _, _, cx| {
-                                this.request_plugin_text_action(action.clone(), cx);
-                            },
-                            cx,
-                        )
-                    }))
-                    .when(can_open_shell_ide, |menu| {
-                        menu.child(self.render_terminal_context_menu_item(
-                            "lucide/code-2.svg",
-                            self.preferences.command_selection_labels.shell_ide.clone(),
-                            self.terminal_exited,
-                            |this, _, _, cx| {
-                                this.request_context_action(
-                                    TerminalContextAction::ConvertToShellIde,
-                                    false,
-                                    cx,
-                                )
-                            },
-                            cx,
-                        ))
-                    })
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/copy.svg",
-                        copy_label,
-                        !menu.has_selection,
-                        |this, _event, _window, cx| {
-                            this.copy_selection_from_context_menu(cx);
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item_with_shortcut(
-                        "lucide/copy.svg",
-                        labels.copy_all.clone(),
-                        labels.copy_all_shortcut.clone(),
-                        false,
-                        |this, _, _, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.copy_all(cx);
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item_with_shortcut(
-                        "lucide/check-square.svg",
-                        labels.select_all.clone(),
-                        labels.select_all_shortcut.clone(),
-                        false,
-                        |this, _, _, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.select_all(cx);
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/terminal.svg",
-                        copy_command_label,
-                        !has_command_text,
-                        move |this, _event, _window, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.copy_command_mark_command_to_clipboard(
-                                copy_command_mark_id.as_deref(),
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/pencil.svg",
+                                self.preferences.paste_labels.edit_title.clone(),
+                                false,
+                                |this, _, _, cx| this.edit_clipboard_paste(cx),
                                 cx,
-                            );
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/file-text.svg",
-                        paste_label,
-                        false,
-                        |this, _event, _window, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.paste_from_clipboard(cx);
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/pencil.svg",
-                        self.preferences.paste_labels.edit_title.clone(),
-                        false,
-                        |this, _, _, cx| this.edit_clipboard_paste(cx),
-                        cx,
-                    ))
-                    .when(self.kitty_file_transmission.is_some(), |menu| {
-                        menu.child(
-                            self.render_terminal_context_menu_item(
-                                "lucide/upload.svg",
+                            ))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/corner-down-left.svg",
+                                insert_selection_label.clone(),
+                                !free_type_insert_selection_available,
+                                move |this, _event, _window, cx| {
+                                    this.dismiss_terminal_context_menu(cx);
+                                    this.insert_selection_into_free_type_command_from_context_menu(
+                                        insert_target,
+                                        false,
+                                        cx,
+                                    );
+                                },
+                                cx,
+                            ))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/refresh-cw.svg",
+                                replace_command_label.clone(),
+                                !free_type_replace_command_available,
+                                move |this, _event, _window, cx| {
+                                    this.dismiss_terminal_context_menu(cx);
+                                    this.insert_selection_into_free_type_command_from_context_menu(
+                                        replace_target,
+                                        true,
+                                        cx,
+                                    );
+                                },
+                                cx,
+                            ))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/terminal.svg",
+                                fill_command_bar_label.clone(),
+                                !menu.has_selection,
+                                |this, _event, _window, cx| {
+                                    this.request_context_action(
+                                        TerminalContextAction::FillCommandBarFromSelection,
+                                        true,
+                                        cx,
+                                    );
+                                },
+                                cx,
+                            ));
+                        (w, 6usize, 1usize, el)
+                    }
+                    TerminalContextSubmenu::Commands => {
+                        let mut sub_labels: Vec<(&str, Option<&str>)> = vec![
+                            (select_command_label.as_str(), None),
+                            (previous_command_label.as_str(), None),
+                            (next_command_label.as_str(), None),
+                        ];
+                        if let Some((_, fold_label)) = fold_action.as_ref() {
+                            sub_labels.push((fold_label.as_str(), None));
+                        }
+                        let w = oxideterm_gpui_ui::estimate_menu_width_with_shortcuts(
+                            tokens, 196.0, 320.0, true, sub_labels,
+                        )
+                        .min((vw - 2.0 * margin).max(1.0));
+                        let row_count = 3 + usize::from(fold_action.is_some());
+                        let el = context_menu_sub_content(tokens)
+                            .w(px(w))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/check-square.svg",
+                                select_command_label.clone(),
+                                !has_command_mark,
+                                move |this, _event, _window, cx| {
+                                    this.dismiss_terminal_context_menu(cx);
+                                    this.select_command_mark_by_id(
+                                        select_command_mark_id.clone(),
+                                        cx,
+                                    );
+                                },
+                                cx,
+                            ))
+                            .when_some(fold_action.clone(), |sub_el, (id, label)| {
+                                sub_el.child(self.render_terminal_context_menu_item(
+                                    "lucide/layers.svg",
+                                    label,
+                                    false,
+                                    move |this, _, _, cx| {
+                                        this.dismiss_terminal_context_menu(cx);
+                                        this.toggle_command_fold(&id, cx);
+                                    },
+                                    cx,
+                                ))
+                            })
+                            .child(context_menu_separator(tokens))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/arrow-up.svg",
+                                previous_command_label.clone(),
+                                !menu.has_previous_command,
+                                move |this, _event, _window, cx| {
+                                    this.dismiss_terminal_context_menu(cx);
+                                    this.jump_to_command_mark_from_context_menu(
+                                        previous_reference_line,
+                                        TerminalCommandNavigationDirection::Previous,
+                                        cx,
+                                    );
+                                },
+                                cx,
+                            ))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/arrow-down.svg",
+                                next_command_label.clone(),
+                                !menu.has_next_command,
+                                move |this, _event, _window, cx| {
+                                    this.dismiss_terminal_context_menu(cx);
+                                    this.jump_to_command_mark_from_context_menu(
+                                        next_reference_line,
+                                        TerminalCommandNavigationDirection::Next,
+                                        cx,
+                                    );
+                                },
+                                cx,
+                            ));
+                        (w, row_count, 1usize, el)
+                    }
+                    TerminalContextSubmenu::SessionView => {
+                        let mut sub_labels: Vec<String> = vec![
+                            long_line_label.clone(),
+                            manage_triggers_label.clone(),
+                        ];
+                        let mut row_count = 2usize;
+                        let mut sep_count = 0usize;
+                        if can_open_shell_ide {
+                            sub_labels
+                                .push(self.preferences.command_selection_labels.shell_ide.clone());
+                            row_count += 1;
+                        }
+                        if self.kitty_file_transmission.is_some() {
+                            sub_labels.push(
                                 self.preferences
                                     .kitty_file_transmission_labels
                                     .title
                                     .clone(),
-                                self.terminal_exited,
+                            );
+                            row_count += 1;
+                        }
+                        if !self.plugin_text_actions.is_empty() {
+                            sep_count += 1;
+                            for action in &self.plugin_text_actions {
+                                sub_labels.push(action.label.clone());
+                                row_count += 1;
+                            }
+                        }
+                        if let Some(options) = telnet_line_endings {
+                            let serial_labels = &self.preferences.serial_control_labels;
+                            sep_count += 1;
+                            sub_labels.push(format!(
+                                "{}: {}",
+                                serial_labels.line_ending,
+                                serial_line_ending_label(options.input, serial_labels)
+                            ));
+                            sub_labels.push(format!(
+                                "{}: {}",
+                                serial_labels.output_line_ending,
+                                serial_line_ending_label(options.output, serial_labels)
+                            ));
+                            row_count += 2;
+                        }
+                        let w = oxideterm_gpui_ui::estimate_menu_width(
+                            tokens,
+                            212.0,
+                            340.0,
+                            true,
+                            sub_labels.iter().map(String::as_str),
+                        )
+                        .min((vw - 2.0 * margin).max(1.0));
+                        let el = context_menu_sub_content(tokens)
+                            .w(px(w))
+                            .child(self.render_terminal_context_menu_item(
+                                if self.long_line_view_enabled() {
+                                    "lucide/check.svg"
+                                } else {
+                                    "lucide/arrow-left-right.svg"
+                                },
+                                long_line_label.clone(),
+                                false,
                                 |this, _, _, cx| {
+                                    this.toggle_long_line_view(cx);
                                     this.dismiss_terminal_context_menu(cx);
-                                    if !this.terminal_exited {
-                                        this.kitty_file_transmission_prompt =
-                                            this.kitty_file_transmission.as_ref().and_then(
-                                                KittyFileTransmissionControl::authorization_prompt,
-                                            );
-                                        cx.notify();
-                                    }
                                 },
                                 cx,
-                            ),
-                        )
-                    })
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/corner-down-left.svg",
-                        insert_selection_label,
-                        !free_type_insert_selection_available,
-                        move |this, _event, _window, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.insert_selection_into_free_type_command_from_context_menu(
-                                insert_target,
+                            ))
+                            .child(self.render_terminal_context_menu_item(
+                                "lucide/zap.svg",
+                                manage_triggers_label.clone(),
                                 false,
+                                |this, _event, _window, cx| {
+                                    this.request_context_action(
+                                        TerminalContextAction::OpenSessionTriggers,
+                                        false,
+                                        cx,
+                                    );
+                                },
                                 cx,
-                            );
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/refresh-cw.svg",
-                        replace_command_label,
-                        !free_type_replace_command_available,
-                        move |this, _event, _window, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.insert_selection_into_free_type_command_from_context_menu(
-                                replace_target,
-                                true,
-                                cx,
-                            );
-                        },
-                        cx,
-                    ))
-                    .child(context_menu_separator(tokens))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/sparkles.svg",
-                        send_to_ai_label,
-                        !menu.has_selection,
-                        |this, _event, _window, cx| {
-                            this.request_context_action(
-                                TerminalContextAction::SendSelectionToAi,
-                                true,
-                                cx,
-                            );
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/terminal.svg",
-                        fill_command_bar_label,
-                        !menu.has_selection,
-                        |this, _event, _window, cx| {
-                            this.request_context_action(
-                                TerminalContextAction::FillCommandBarFromSelection,
-                                true,
-                                cx,
-                            );
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/search.svg",
-                        find_label,
-                        false,
-                        |this, _event, _window, cx| {
-                            this.request_context_action(
-                                TerminalContextAction::OpenSearch,
-                                false,
-                                cx,
-                            );
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item(
-                        if self.long_line_view_enabled() {
-                            "lucide/check.svg"
-                        } else {
-                            "lucide/arrow-left-right.svg"
-                        },
-                        long_line_label,
-                        false,
-                        |this, _, _, cx| {
-                            this.toggle_long_line_view(cx);
-                            this.dismiss_terminal_context_menu(cx);
-                        },
-                        cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/zap.svg",
-                        manage_triggers_label,
-                        false,
-                        |this, _event, _window, cx| {
-                            this.request_context_action(
-                                TerminalContextAction::OpenSessionTriggers,
-                                false,
-                                cx,
-                            );
-                        },
-                        cx,
-                    ))
-                    .child(context_menu_separator(tokens))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/check-square.svg",
-                        select_command_label,
-                        !has_command_mark,
-                        move |this, _event, _window, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.select_command_mark_by_id(select_command_mark_id.clone(), cx);
-                        },
-                        cx,
-                    ))
-                    .when_some(fold_action, |menu, (id, label)| {
-                        menu.child(self.render_terminal_context_menu_item(
-                            "lucide/layers.svg",
-                            label,
+                            ))
+                            .when(can_open_shell_ide, |sub_el| {
+                                sub_el.child(self.render_terminal_context_menu_item(
+                                    "lucide/code-2.svg",
+                                    self.preferences.command_selection_labels.shell_ide.clone(),
+                                    self.terminal_exited,
+                                    |this, _, _, cx| {
+                                        this.request_context_action(
+                                            TerminalContextAction::ConvertToShellIde,
+                                            false,
+                                            cx,
+                                        )
+                                    },
+                                    cx,
+                                ))
+                            })
+                            .when(self.kitty_file_transmission.is_some(), |sub_el| {
+                                sub_el.child(self.render_terminal_context_menu_item(
+                                    "lucide/upload.svg",
+                                    self.preferences
+                                        .kitty_file_transmission_labels
+                                        .title
+                                        .clone(),
+                                    self.terminal_exited,
+                                    |this, _, _, cx| {
+                                        this.dismiss_terminal_context_menu(cx);
+                                        if !this.terminal_exited {
+                                            this.kitty_file_transmission_prompt = this
+                                                .kitty_file_transmission
+                                                .as_ref()
+                                                .and_then(
+                                                    KittyFileTransmissionControl::authorization_prompt,
+                                                );
+                                            cx.notify();
+                                        }
+                                    },
+                                    cx,
+                                ))
+                            })
+                            .when(!self.plugin_text_actions.is_empty(), |sub_el| {
+                                sub_el.child(context_menu_separator(tokens)).children(
+                                    self.plugin_text_actions.iter().cloned().map(|action| {
+                                        self.render_terminal_context_menu_item(
+                                            "lucide/puzzle.svg",
+                                            action.label.clone(),
+                                            !menu.has_selection,
+                                            move |this, _, _, cx| {
+                                                this.request_plugin_text_action(action.clone(), cx);
+                                            },
+                                            cx,
+                                        )
+                                    }),
+                                )
+                            })
+                            .when_some(telnet_line_endings, |sub_el, options| {
+                                let serial_labels = &self.preferences.serial_control_labels;
+                                sub_el.child(context_menu_separator(tokens)).children(
+                                    [
+                                        (false, &serial_labels.line_ending, options.input),
+                                        (true, &serial_labels.output_line_ending, options.output),
+                                    ]
+                                    .into_iter()
+                                    .map(|(output, label, value)| {
+                                        self.render_terminal_context_menu_item(
+                                            "lucide/corner-down-left.svg",
+                                            format!(
+                                                "{}: {}",
+                                                label,
+                                                serial_line_ending_label(value, serial_labels)
+                                            ),
+                                            false,
+                                            move |this, _, _, cx| {
+                                                this.cycle_telnet_line_ending(output, cx)
+                                            },
+                                            cx,
+                                        )
+                                    }),
+                                )
+                            });
+                        (w, row_count, sep_count, el)
+                    }
+                };
+
+                let sub_height = (sub_row_count as f32 * rh
+                    + sub_sep_count as f32 * sep
+                    + 2.0 * tokens.metrics.ui_menu_padding)
+                    .min((vh - 2.0 * margin).max(1.0));
+                let sub_pos = place_context_submenu(
+                    main_placement,
+                    menu_width,
+                    trigger_offset_y,
+                    sub_width,
+                    sub_height,
+                    vw,
+                    vh,
+                    margin,
+                );
+                submenu_overlay = Some(
+                    anchored()
+                        .anchor(Anchor::TopLeft)
+                        .position(point(px(sub_pos.x), px(sub_pos.y)))
+                        .position_mode(AnchoredPositionMode::Window)
+                        .child(overlay_content_boundary(context_menu_event_boundary(
+                            sub_content,
+                        )))
+                        .into_any_element(),
+                );
+            }
+
+            let wrap_clear_submenu = |id: &'static str, item: AnyElement, cx: &mut Context<Self>| {
+                div()
+                    .id(id)
+                    .w_full()
+                    .on_hover(cx.listener(|this, inside: &bool, _window, cx| {
+                        if *inside {
+                            this.set_terminal_context_submenu(None, cx);
+                        }
+                    }))
+                    .child(item)
+            };
+
+terminal_menu::MenuBody {
+link:menu.link.clone().map(|link|{
+                        let item = self.render_terminal_context_menu_item(
+                            "lucide/external-link.svg",
+                            open_link_label.clone(),
                             false,
                             move |this, _, _, cx| {
                                 this.dismiss_terminal_context_menu(cx);
-                                this.toggle_command_fold(&id, cx);
+                                this.activate_terminal_link(&link, cx);
                             },
                             cx,
-                        ))
-                    })
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/arrow-up.svg",
-                        previous_command_label,
-                        !menu.has_previous_command,
-                        move |this, _event, _window, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.jump_to_command_mark_from_context_menu(
-                                previous_reference_line,
-                                TerminalCommandNavigationDirection::Previous,
-                                cx,
-                            );
-                        },
+                        );
+wrap_clear_submenu("terminal-menu-open-link",item,cx).into_any_element()}),
+copy:wrap_clear_submenu(
+                        "terminal-menu-copy",
+                        self.render_terminal_context_menu_item(
+                            "lucide/copy.svg",
+                            copy_label,
+                            !menu.has_selection,
+                            |this, _event, _window, cx| {
+                                this.copy_selection_from_context_menu(cx);
+                            },
+                            cx,
+                        ),
                         cx,
-                    ))
-                    .child(self.render_terminal_context_menu_item(
-                        "lucide/arrow-down.svg",
-                        next_command_label,
-                        !menu.has_next_command,
-                        move |this, _event, _window, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.jump_to_command_mark_from_context_menu(
-                                next_reference_line,
-                                TerminalCommandNavigationDirection::Next,
-                                cx,
-                            );
-                        },
+                    ).into_any_element(),paste:wrap_clear_submenu(
+                        "terminal-menu-paste",
+                        self.render_terminal_context_menu_item(
+                            "lucide/file-text.svg",
+                            paste_label,
+                            false,
+                            |this, _event, _window, cx| {
+                                this.dismiss_terminal_context_menu(cx);
+                                this.paste_from_clipboard(cx);
+                            },
+                            cx,
+                        ),
                         cx,
-                    ))
-                    .child(context_menu_separator(tokens))
-                    .child(self.render_terminal_context_menu_item_with_shortcut(
-                        "lucide/rotate-ccw.svg",
-                        clear_screen_label,
-                        clear_screen_shortcut,
-                        false,
-                        |this, _event, _window, cx| {
-                            this.dismiss_terminal_context_menu(cx);
-                            this.clear_buffer(cx);
-                        },
+                    ).into_any_element(),select_all:wrap_clear_submenu(
+                        "terminal-menu-select-all",
+                        self.render_terminal_context_menu_item_with_shortcut(
+                            "lucide/check-square.svg",
+                            labels.select_all.clone(),
+                            labels.select_all_shortcut.clone(),
+                            false,
+                            |this, _, _, cx| {
+                                this.dismiss_terminal_context_menu(cx);
+                                this.select_all(cx);
+                            },
+                            cx,
+                        ),
                         cx,
-                    ))
-                    .when_some(telnet_line_endings, |menu, options| {
-                        let labels = &self.preferences.serial_control_labels;
-                        menu.child(context_menu_separator(tokens)).children(
-                            [
-                                (false, &labels.line_ending, options.input),
-                                (true, &labels.output_line_ending, options.output),
-                            ]
-                            .into_iter()
-                            .map(|(output, label, value)| {
-                                self.render_terminal_context_menu_item(
-                                    "lucide/corner-down-left.svg",
-                                    format!(
-                                        "{}: {}",
-                                        label,
-                                        serial_line_ending_label(value, labels)
-                                    ),
-                                    false,
-                                    move |this, _, _, cx| this.cycle_telnet_line_ending(output, cx),
+                    ).into_any_element(),
+edit:Some(self.render_terminal_context_submenu_trigger(
+                        "terminal-menu-sub-copy-edit",
+                        "lucide/pencil.svg",
+                        copy_edit_label,
+                        TerminalContextSubmenu::CopyEdit,
+                        active_submenu == Some(TerminalContextSubmenu::CopyEdit),
+                        cx,
+                    ).into_any_element()),ai:Some(wrap_clear_submenu(
+                        "terminal-menu-send-ai",
+                        self.render_terminal_context_menu_item(
+                            "lucide/sparkles.svg",
+                            send_to_ai_label,
+                            !menu.has_selection,
+                            |this, _event, _window, cx| {
+                                this.request_context_action(
+                                    TerminalContextAction::SendSelectionToAi,
+                                    true,
                                     cx,
-                                )
-                            }),
-                        )
-                    }),
-            )
+                                );
+                            },
+                            cx,
+                        ),
+                        cx,
+                    ).into_any_element()),find:wrap_clear_submenu(
+                        "terminal-menu-find",
+                        self.render_terminal_context_menu_item(
+                            "lucide/search.svg",
+                            find_label,
+                            false,
+                            |this, _event, _window, cx| {
+                                this.request_context_action(
+                                    TerminalContextAction::OpenSearch,
+                                    false,
+                                    cx,
+                                );
+                            },
+                            cx,
+                        ),
+                        cx,
+                    ).into_any_element(),commands:Some(self.render_terminal_context_submenu_trigger(
+                        "terminal-menu-sub-commands",
+                        "lucide/layers.svg",
+                        commands_label,
+                        TerminalContextSubmenu::Commands,
+                        active_submenu == Some(TerminalContextSubmenu::Commands),
+                        cx,
+                    ).into_any_element()),session:Some(self.render_terminal_context_submenu_trigger(
+                        "terminal-menu-sub-session-view",
+                        "lucide/settings.svg",
+                        session_view_label,
+                        TerminalContextSubmenu::SessionView,
+                        active_submenu == Some(TerminalContextSubmenu::SessionView),
+                        cx,
+                    ).into_any_element()),clear:wrap_clear_submenu(
+                        "terminal-menu-clear",
+                        self.render_terminal_context_menu_item_with_shortcut(
+                            "lucide/rotate-ccw.svg",
+                            clear_screen_label,
+                            clear_screen_shortcut,
+                            false,
+                            |this, _event, _window, cx| {
+                                this.dismiss_terminal_context_menu(cx);
+                                this.clear_buffer(cx);
+                            },
+                            cx,
+                        ),
+                        cx,
+                    ).into_any_element()
+}.render(tokens,menu_width)
         }
         .debug_selector(|| "terminal-context-menu".into());
 
-        deferred(
-            context_menu_backdrop()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event: &MouseDownEvent, _window, cx| {
-                        this.dismiss_terminal_context_menu(cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _event: &MouseDownEvent, window, cx| {
-                        window.prevent_default();
-                        this.dismiss_terminal_context_menu(cx);
-                        cx.stop_propagation();
-                    }),
-                )
-                .child(
-                    anchored()
-                        .anchor(Anchor::TopLeft)
-                        .position(position)
-                        .position_mode(AnchoredPositionMode::Window)
-                        .child(oxideterm_gpui_ui::motion::zoom_fade_y(
-                            tokens,
-                            "terminal-context-menu-presence",
-                            div().child(overlay_content_boundary(popup)),
-                            0.0,
-                            0.95,
-                            gpui::point(0.0, 0.0),
-                            oxideterm_gpui_ui::motion::MotionDuration::Micro,
-                            menu_visible,
-                        )),
-                ),
+        let main_anchor = clamped_main_position.unwrap_or(position);
+        terminal_menu::portal(
+            tokens,
+            main_anchor,
+            popup,
+            submenu_overlay,
+            menu_visible,
+            Self::dismiss_terminal_context_menu,
+            cx,
         )
-        .with_priority(TAURI_POPOVER_LAYER_PRIORITY)
-        .into_any_element()
+    }
+
+    fn render_terminal_context_submenu_trigger(
+        &self,
+        id: &'static str,
+        icon_path: &'static str,
+        label: String,
+        submenu: TerminalContextSubmenu,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tokens = &self.theme.tokens;
+        let exiting =
+            self.context_menu_presence.phase() == oxideterm_gpui_ui::motion::ExitPhase::Exiting;
+        terminal_menu::submenu_trigger(
+            tokens,
+            id,
+            icon_path,
+            label,
+            open,
+            exiting,
+            move |this, cx| this.set_terminal_context_submenu(Some(submenu), cx),
+            cx,
+        )
     }
 
     fn render_serial_transfer_menu(&self, cx: &mut Context<Self>) -> gpui::Div {

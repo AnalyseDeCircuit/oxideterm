@@ -193,6 +193,11 @@ impl TerminalEmulator {
         out
     }
 
+    pub fn clear_buffer(&mut self) {
+        crate::clear_terminal_buffer(&mut self.term);
+        self.graphics.clear();
+        self.set_selection(None);
+    }
     pub fn mode(&self) -> TermMode {
         *self.term.mode()
     }

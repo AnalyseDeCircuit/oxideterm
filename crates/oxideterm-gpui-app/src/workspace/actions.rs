@@ -3,10 +3,7 @@ use super::tabs::TabCloseConfirmKeyAction;
 use super::*;
 use gpui::EntityInputHandler;
 use oxideterm_gpui_editor::{EditorContextMenuLabels, TextEditorView};
-use oxideterm_gpui_ui::search_bar::{
-    search_action_button, search_input_height, search_mode_button, search_mode_group, search_panel,
-    search_row,
-};
+use oxideterm_gpui_terminal::{TerminalSearchAction, TerminalSearchBar};
 use oxideterm_quick_commands::{
     PreparedQuickCommand, QuickCommand, QuickCommandContextValues, QuickCommandRisk,
     QuickCommandTargetContext, QuickCommandTargetProtocol,
@@ -1157,10 +1154,14 @@ impl WorkspaceApp {
             editor.update(cx, |editor, cx| editor.select_all(cx));
             return true;
         }
-        match event.keystroke.key.as_str() {
-            "enter" => self.search_next_for_pane(pane_id, !event.keystroke.modifiers.shift, cx),
-            "escape" | "tab" => {
-                if event.keystroke.key == "escape" {
+        match TerminalSearchAction::for_key(event) {
+            Some(TerminalSearchAction::Navigate(next)) => {
+                self.search_next_for_pane(pane_id, next, cx)
+            }
+            Some(
+                action @ (TerminalSearchAction::Close | TerminalSearchAction::ReturnToTerminal),
+            ) => {
+                if matches!(action, TerminalSearchAction::Close) {
                     self.hide_search(pane_id, cx);
                 } else {
                     self.search.blur();
@@ -4229,204 +4230,51 @@ impl WorkspaceApp {
     }
 
     pub(super) fn render_search_bar(&self, pane_id: PaneId, cx: &mut Context<Self>) -> AnyElement {
-        let theme = self.tokens.ui;
         let Some(search) = self.search.panes.get(&pane_id) else {
             return div().into_any_element();
         };
         let Some(editor) = search.editor.clone() else {
             return div().into_any_element();
         };
-        let input_height = search_input_height(
-            editor.read(cx).buffer().line_count(),
-            editor.read(cx).line_height(),
-        );
-        let has_query = !search.query.is_empty();
-        let match_count = search.match_count;
-        let active_match = search.active_match.filter(|index| *index < match_count);
-        let navigation_disabled = !has_query || match_count == 0;
-        let invalid_pattern = search.invalid_regex;
-        let result_label = if invalid_pattern {
-            self.i18n.t("search.invalid_regex")
-        } else if !has_query {
-            String::new()
-        } else if match_count == 0 {
-            self.i18n.t("search.no_results")
-        } else {
-            format!("{}/{}", active_match.unwrap_or(0) + 1, match_count)
-        };
-
-        let visible = search.visible;
-        let panel = search_panel(&self.tokens)
-            .id(("terminal-search", pane_id.0))
-            .relative()
-            .top_0()
-            .right_0()
-            .when(visible, |panel| {
-                panel.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            })
-            .child(
-                search_row()
-                    .border_b_1()
-                    .border_color(rgba((theme.border << 8) | 0x99))
-                    .child(Self::render_lucide_icon(
-                        LucideIcon::Search,
-                        15.0,
-                        rgb(theme.text_muted),
-                    ))
-                    .child(
-                        div()
-                            .id(("terminal-search-input", pane_id.0))
-                            .aria_label(self.i18n.t("search.placeholder"))
-                            .flex_1()
-                            .min_w(px(160.0))
-                            .max_w_full()
-                            .h(px(input_height))
-                            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
-                                this.focus_search_pane(pane_id, cx);
-                            }))
-                            .child(editor),
-                    )
-                    .child({
-                        let mut row = search_mode_group();
-                        for (index, text, key, selected) in [
-                            (
-                                0usize,
-                                "Aa",
-                                "search.match_case",
-                                search.options.case_sensitive,
-                            ),
-                            (1, ".*", "search.use_regex", search.options.regex),
-                        ] {
-                            let tokens = self.tokens;
-                            let label = self.i18n.t(key);
-                            row = row.child(
-                                search_mode_button(&tokens, text, selected)
-                                    .id(("terminal-search-mode", index))
-                                    .aria_label(label.clone())
-                                    .tooltip(move |_, cx| {
-                                        oxideterm_gpui_ui::tooltip::tooltip_view(
-                                            tokens,
-                                            label.clone(),
-                                            None,
-                                            cx,
-                                        )
-                                    })
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _, window, cx| {
-                                            if let Some(search) =
-                                                this.search.panes.get_mut(&pane_id)
-                                            {
-                                                match index {
-                                                    0 => {
-                                                        search.options.case_sensitive =
-                                                            !search.options.case_sensitive
-                                                    }
-                                                    _ => {
-                                                        search.options.regex = !search.options.regex
-                                                    }
-                                                }
-                                            }
-                                            this.focus_search_editor(pane_id, window, cx);
-                                            this.update_search_query_for_pane(pane_id, true, cx);
-                                            cx.stop_propagation();
-                                        }),
-                                    ),
-                            );
-                        }
-                        row
-                    })
-                    .when(has_query, |row| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .max_w_full()
-                                .min_w(px(48.0))
-                                .text_size(px(12.0))
-                                .text_color(rgb(theme.text_muted))
-                                .child(result_label),
-                        )
-                    })
-                    .child(
-                        search_action_button(
-                            &self.tokens,
-                            ("terminal-search-arrow-up", pane_id.0),
-                            "lucide/arrow-up.svg",
-                            self.i18n.t("ide.find_previous"),
-                            navigation_disabled,
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, _window, cx| {
-                                this.search_next_for_pane(pane_id, false, cx);
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    )
-                    .child(
-                        search_action_button(
-                            &self.tokens,
-                            ("terminal-search-arrow-down", pane_id.0),
-                            "lucide/arrow-down.svg",
-                            self.i18n.t("ide.find_next"),
-                            navigation_disabled,
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, _window, cx| {
-                                this.search_next_for_pane(pane_id, true, cx);
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    )
-                    .child(
-                        search_action_button(
-                            &self.tokens,
-                            ("terminal-search-x", pane_id.0),
-                            "lucide/x.svg",
-                            self.i18n.t("ide.close_search"),
-                            false,
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _event, window, cx| {
-                                let restore_focus = this.search.focused == Some(pane_id)
-                                    || this.active_pane_id(cx) == Some(pane_id);
-                                this.hide_search(pane_id, cx);
-                                if restore_focus
-                                    && let Some(pane) =
-                                        this.tab_host.read(cx).panes().get(&pane_id).cloned()
-                                {
-                                    pane.update(cx, |pane, cx| pane.focus(window, cx));
-                                }
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    ),
-            );
-        let panel = panel.child(
-            div()
-                .px(px(12.0))
-                .py(px(7.0))
-                .text_size(px(11.0))
-                .text_color(rgb(theme.text_muted))
-                .child(self.i18n.t("search.visible_terminal_hint")),
-        );
-        div()
-            .absolute()
-            .top(px(12.0))
-            .right(px(12.0))
-            .child(oxideterm_gpui_ui::motion::zoom_fade_y(
-                &self.tokens,
-                ("terminal-search-bar", pane_id.0),
-                div().child(panel),
-                -8.0,
-                0.96,
-                gpui::point(1.0, 0.0),
-                oxideterm_gpui_ui::motion::MotionDuration::Micro,
-                visible,
-            ))
-            .into_any_element()
+        TerminalSearchBar {
+            id: pane_id.0,
+            tokens: &self.tokens,
+            i18n: &self.i18n,
+            editor,
+            visible: search.visible,
+            options: search.options,
+            has_query: !search.query.is_empty(),
+            invalid_pattern: search.invalid_regex,
+            pending: false,
+            match_count: search.match_count,
+            active_match: search.active_match,
+        }
+        .render(cx, move |this, action, window, cx| match action {
+            TerminalSearchAction::Focus => {
+                this.focus_search_pane(pane_id, cx);
+            }
+            TerminalSearchAction::Toggle(toggle) => {
+                if let Some(search) = this.search.panes.get_mut(&pane_id) {
+                    toggle(&mut search.options);
+                }
+                this.focus_search_editor(pane_id, window, cx);
+                this.update_search_query_for_pane(pane_id, true, cx);
+            }
+            TerminalSearchAction::Navigate(next) => this.search_next_for_pane(pane_id, next, cx),
+            TerminalSearchAction::Close => {
+                let restore_focus = this.search.focused == Some(pane_id)
+                    || this.active_pane_id(cx) == Some(pane_id);
+                this.hide_search(pane_id, cx);
+                if restore_focus
+                    && let Some(pane) = this.tab_host.read(cx).panes().get(&pane_id).cloned()
+                {
+                    pane.update(cx, |pane, cx| pane.focus(window, cx));
+                }
+            }
+            TerminalSearchAction::ReturnToTerminal => {
+                this.search.blur();
+            }
+        })
     }
 }
 

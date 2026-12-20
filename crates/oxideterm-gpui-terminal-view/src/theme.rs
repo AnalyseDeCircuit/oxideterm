@@ -33,6 +33,38 @@ pub fn resolved_terminal_semantic_scheme(
     shared_builtin_scheme(built_in)
 }
 
+pub fn terminal_highlight_rules(
+    rules: &[oxideterm_settings::HighlightRule],
+) -> Arc<[TerminalHighlightRule]> {
+    use oxideterm_settings::{HighlightRuleMatchScope, HighlightRuleRenderMode};
+    Arc::from(
+        rules
+            .iter()
+            .map(|rule| TerminalHighlightRule {
+                id: rule.id.clone(),
+                pattern: rule.pattern.clone(),
+                is_regex: rule.is_regex,
+                case_sensitive: rule.case_sensitive,
+                foreground: rule.foreground.clone(),
+                background: rule.background.clone(),
+                render_mode: match rule.render_mode {
+                    HighlightRuleRenderMode::Background => TerminalHighlightRenderMode::Background,
+                    HighlightRuleRenderMode::Underline => TerminalHighlightRenderMode::Underline,
+                    HighlightRuleRenderMode::Outline => TerminalHighlightRenderMode::Outline,
+                },
+                match_scope: match rule.match_scope {
+                    HighlightRuleMatchScope::Match => TerminalHighlightMatchScope::Match,
+                    HighlightRuleMatchScope::LogicalLine => {
+                        TerminalHighlightMatchScope::LogicalLine
+                    }
+                },
+                preserve_background: rule.preserve_background,
+                enabled: rule.enabled,
+                priority: rule.priority,
+            })
+            .collect::<Vec<_>>(),
+    )
+}
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum TerminalHighlightRenderMode {
     #[default]

@@ -143,7 +143,10 @@
       "folded_exit_code": "Mã thoát {{code}}",
       "previous_command": "Lệnh trước",
       "next_command": "Lệnh tiếp theo",
-      "clear_screen": "Xóa màn hình"
+      "clear_screen": "Xóa màn hình",
+      "copy_edit_submenu": "Sao chép & chỉnh sửa",
+      "commands_submenu": "Khối lệnh",
+      "session_view_submenu": "Phiên & hiển thị"
     },
     "modem": {
       "timeout": "Thiết bị bên kia không phản hồi kịp thời. Hãy khởi động chương trình truyền tệp trên thiết bị đó rồi thử lại.",

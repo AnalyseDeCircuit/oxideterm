@@ -234,7 +234,10 @@
       "folded_exit_code": "Exit code {{code}}",
       "previous_command": "Previous command",
       "next_command": "Next command",
-      "clear_screen": "Clear screen"
+      "clear_screen": "Clear screen",
+      "copy_edit_submenu": "Copy & edit",
+      "commands_submenu": "Command blocks",
+      "session_view_submenu": "Session & view"
     },
     "modem": {
       "timeout": "The peer did not respond in time. Start its transfer program, then retry.",

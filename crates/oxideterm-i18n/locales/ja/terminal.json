@@ -143,7 +143,10 @@
       "folded_exit_code": "終了コード {{code}}",
       "previous_command": "前のコマンド",
       "next_command": "次のコマンド",
-      "clear_screen": "画面をクリア"
+      "clear_screen": "画面をクリア",
+      "copy_edit_submenu": "コピーと編集",
+      "commands_submenu": "コマンドブロック",
+      "session_view_submenu": "セッションと表示"
     },
     "modem": {
       "timeout": "相手側からの応答がタイムアウトしました。相手側の転送プログラムを起動してから再試行してください。",

@@ -143,7 +143,10 @@
       "folded_exit_code": "Código de saída {{code}}",
       "previous_command": "Comando anterior",
       "next_command": "Próximo comando",
-      "clear_screen": "Limpar tela"
+      "clear_screen": "Limpar tela",
+      "copy_edit_submenu": "Copiar e editar",
+      "commands_submenu": "Blocos de comando",
+      "session_view_submenu": "Sessão e visualização"
     },
     "modem": {
       "timeout": "O outro dispositivo não respondeu a tempo. Inicie o programa de transferência nele e tente novamente.",

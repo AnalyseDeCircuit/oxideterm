@@ -31,7 +31,10 @@ pub use command_facts::{
     TerminalHistoryStore,
 };
 pub use oxideterm_gpui_terminal_view::metrics::TerminalCjkLoader;
-pub use oxideterm_gpui_terminal_view::{CommandMarkAnnotation, TransientCommandHighlight};
+pub use oxideterm_gpui_terminal_view::theme::terminal_highlight_rules;
+pub use oxideterm_gpui_terminal_view::{
+    CommandMarkAnnotation, TerminalSearchAction, TerminalSearchBar, TransientCommandHighlight,
+};
 pub use oxideterm_terminal::TerminalOutputProcessor;
 pub use oxideterm_terminal_recording::{TerminalRecordingState, TerminalRecordingStatus};
 pub use oxideterm_terminal_semantic::SemanticShellDialect;

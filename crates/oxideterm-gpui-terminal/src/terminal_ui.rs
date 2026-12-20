@@ -600,6 +600,9 @@ pub struct TerminalCommandSelectionLabels {
     pub next_command: String,
     pub clear_screen: String,
     pub clear_screen_shortcut: Option<String>,
+    pub copy_edit_submenu: String,
+    pub commands_submenu: String,
+    pub session_view_submenu: String,
 }
 
 impl Default for TerminalCommandSelectionLabels {
@@ -635,6 +638,9 @@ impl Default for TerminalCommandSelectionLabels {
             next_command: "Next command".to_string(),
             clear_screen: "Clear screen".to_string(),
             clear_screen_shortcut: Some("Ctrl+L".to_string()),
+            copy_edit_submenu: i18n.t("terminal.command_selection.copy_edit_submenu"),
+            commands_submenu: i18n.t("terminal.command_selection.commands_submenu"),
+            session_view_submenu: i18n.t("terminal.command_selection.session_view_submenu"),
         }
     }
 }

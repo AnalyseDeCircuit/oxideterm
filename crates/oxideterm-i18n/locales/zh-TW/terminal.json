@@ -143,7 +143,10 @@
       "folded_exit_code": "結束代碼 {{code}}",
       "previous_command": "上一個命令",
       "next_command": "下一個命令",
-      "clear_screen": "清除螢幕"
+      "clear_screen": "清除螢幕",
+      "copy_edit_submenu": "複製與編輯",
+      "commands_submenu": "命令區塊",
+      "session_view_submenu": "工作階段與檢視"
     },
     "modem": {
       "timeout": "等待對端回應逾時。請啟動對端的傳輸程式後重試。",

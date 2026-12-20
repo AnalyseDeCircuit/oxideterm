@@ -2,15 +2,18 @@
 //! to route input and terminal replies back to the same peer.
 
 mod annotations;
+pub mod context_menu;
 pub mod element;
 mod highlight;
 mod host;
 pub mod input;
 pub mod links;
 pub mod metrics;
+mod search_bar;
 pub mod selection;
 pub mod semantic;
 pub mod style;
+pub mod surface;
 pub mod theme;
 pub mod timestamps;
 mod view;
@@ -24,6 +27,7 @@ pub use element::{
 };
 pub use host::{TerminalCanvasHost, TerminalElementInput};
 pub use metrics::TerminalMetrics;
+pub use search_bar::{TerminalSearchAction, TerminalSearchBar};
 pub use theme::TerminalUiTheme;
 pub use timestamps::TerminalRowTimestampStore;
 pub use view::{TerminalView, TerminalViewEvent, TerminalViewPreferences};

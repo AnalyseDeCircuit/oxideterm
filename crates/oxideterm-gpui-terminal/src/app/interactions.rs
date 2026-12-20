@@ -2291,6 +2291,7 @@ impl TerminalPane {
                 && self
                     .next_command_mark_id_after_line(navigation_line)
                     .is_some(),
+            active_submenu: None,
         });
         self.selecting = false;
         cx.notify();

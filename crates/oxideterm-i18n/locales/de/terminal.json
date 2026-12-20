@@ -143,7 +143,10 @@
       "folded_exit_code": "Exit-Code {{code}}",
       "previous_command": "Vorheriger Befehl",
       "next_command": "Nächster Befehl",
-      "clear_screen": "Bildschirm leeren"
+      "clear_screen": "Bildschirm leeren",
+      "copy_edit_submenu": "Kopieren & Bearbeiten",
+      "commands_submenu": "Befehlsblöcke",
+      "session_view_submenu": "Sitzung & Ansicht"
     },
     "modem": {
       "timeout": "Die Gegenstelle hat nicht rechtzeitig geantwortet. Starten Sie dort das Übertragungsprogramm und versuchen Sie es erneut.",

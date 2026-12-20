@@ -143,7 +143,10 @@
       "folded_exit_code": "종료 코드 {{code}}",
       "previous_command": "이전 명령",
       "next_command": "다음 명령",
-      "clear_screen": "화면 지우기"
+      "clear_screen": "화면 지우기",
+      "copy_edit_submenu": "복사 및 편집",
+      "commands_submenu": "명령 블록",
+      "session_view_submenu": "세션 및 보기"
     },
     "modem": {
       "timeout": "상대 측의 응답 시간이 초과되었습니다. 상대 측 전송 프로그램을 실행한 뒤 다시 시도하세요.",

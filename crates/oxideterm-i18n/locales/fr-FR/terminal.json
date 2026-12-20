@@ -143,7 +143,10 @@
       "folded_exit_code": "Code de sortie {{code}}",
       "previous_command": "Commande précédente",
       "next_command": "Commande suivante",
-      "clear_screen": "Effacer l'écran"
+      "clear_screen": "Effacer l'écran",
+      "copy_edit_submenu": "Copier et modifier",
+      "commands_submenu": "Blocs de commande",
+      "session_view_submenu": "Session et affichage"
     },
     "modem": {
       "timeout": "Le correspondant n’a pas répondu à temps. Lancez son programme de transfert, puis réessayez.",

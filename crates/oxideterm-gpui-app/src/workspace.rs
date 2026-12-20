@@ -142,7 +142,6 @@ use oxideterm_gpui_terminal::{
     SharedTerminalCommandHistory, SharedTerminalSession, TerminalAutosuggestLabels,
     TerminalBackgroundPreferences, TerminalBellPolicy, TerminalBellStyle,
     TerminalBroadcastInputKind, TerminalCommandSelectionLabels, TerminalContextAction,
-    TerminalHighlightMatchScope, TerminalHighlightRenderMode,
     TerminalHighlightRule as UiHighlightRule, TerminalHighlightRuleSetOverride,
     TerminalHistoryStore, TerminalInputBroadcaster, TerminalInputInterceptor,
     TerminalInputInterceptorResult, TerminalKittyFileTransmissionLabels, TerminalModemLabels,
@@ -186,8 +185,8 @@ use oxideterm_session_adapter::{
 use oxideterm_settings::{
     AI_SIDEBAR_ABSOLUTE_MAX_WIDTH, AI_SIDEBAR_ABSOLUTE_MIN_WIDTH, BackgroundScope,
     CursorStyle as SettingsCursorStyle, FrostedGlassMode, GLOBAL_HIGHLIGHT_RULE_SET_ID,
-    HighlightRule, HighlightRuleMatchScope, HighlightRuleRenderMode, Language, PersistedSettings,
-    SettingsStore, TerminalBellStyle as SettingsTerminalBellStyle, background_images_directory,
+    HighlightRule, Language, PersistedSettings, SettingsStore,
+    TerminalBellStyle as SettingsTerminalBellStyle, background_images_directory,
     default_settings_path, ensure_bundled_background_image, list_background_images,
 };
 use oxideterm_sftp::{

@@ -143,7 +143,10 @@
       "folded_exit_code": "Codice di uscita {{code}}",
       "previous_command": "Comando precedente",
       "next_command": "Comando successivo",
-      "clear_screen": "Pulisci schermo"
+      "clear_screen": "Pulisci schermo",
+      "copy_edit_submenu": "Copia e modifica",
+      "commands_submenu": "Blocchi di comando",
+      "session_view_submenu": "Sessione e vista"
     },
     "modem": {
       "timeout": "Il dispositivo remoto non ha risposto in tempo. Avvia il suo programma di trasferimento e riprova.",

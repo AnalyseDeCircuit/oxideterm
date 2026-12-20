@@ -1,6 +1,6 @@
+use crate::search_bar::{TerminalSearchAction, TerminalSearchBar};
 use gpui::{prelude::*, *};
 use oxideterm_gpui_editor::{EditorContextMenuLabels, TextEditorView};
-use oxideterm_gpui_ui::search_bar::*;
 use oxideterm_i18n::I18n;
 use oxideterm_terminal_emulator::{
     TerminalSearchMatch,
@@ -79,7 +79,11 @@ impl TerminalView {
             .is_some_and(|s| s.visible && s.editor.read(cx).focus_handle(cx).is_focused(w))
     }
 
-    fn close_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub fn search_visible(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| s.visible)
+    }
+
+    pub fn close_search(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(s) = &mut self.search {
             s.visible = false;
             s.task = None;
@@ -219,129 +223,66 @@ impl TerminalView {
 
     pub(super) fn search_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.search.as_ref().filter(|s| s.visible)?;
-        let t = &self.theme.tokens;
-        let mut modes = search_mode_group();
-        for (regex, label, key, active) in [
-            (false, "Aa", "search.match_case", s.options.case_sensitive),
-            (true, ".*", "search.use_regex", s.options.regex),
-        ] {
-            let name = s.i18n.t(key);
-            let tokens = *t;
-            modes = modes.child(
-                search_mode_button(t, label, active)
-                    .id(label)
-                    .aria_label(name.clone())
-                    .tooltip(move |_, cx| {
-                        oxideterm_gpui_ui::tooltip::tooltip_view(tokens, name.clone(), None, cx)
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |v, _, w, cx| {
-                            let s = v.search.as_mut().unwrap();
-                            if regex {
-                                s.options.regex = !s.options.regex;
-                            } else {
-                                s.options.case_sensitive = !s.options.case_sensitive;
-                            }
-                            w.focus(&s.editor.read(cx).focus_handle(cx), cx);
-                            v.change_search(cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-            );
+        let panel = TerminalSearchBar {
+            id: cx.entity_id().as_u64(),
+            tokens: &self.theme.tokens,
+            i18n: &s.i18n,
+            editor: s.editor.clone(),
+            visible: s.visible,
+            options: s.options,
+            has_query: s.query.is_some() || s.invalid,
+            invalid_pattern: s.invalid,
+            pending: s.task.is_some(),
+            match_count: s.matches.len(),
+            active_match: s.selected,
         }
-        let status = if s.invalid {
-            s.i18n.t("search.invalid_regex")
-        } else if let Some(i) = s.selected {
-            format!("{}/{}", i + 1, s.matches.len())
-        } else if s.query.is_some() && s.task.is_none() {
-            s.i18n.t("search.no_results")
-        } else {
-            String::new()
-        };
-        let editor = s.editor.read(cx);
-        let mut row = search_row()
-            .child(
-                svg()
-                    .path("lucide/search.svg")
-                    .size(px(15.))
-                    .text_color(rgb(t.ui.text_muted)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(100.))
-                    .h(px(search_input_height(
-                        editor.buffer().line_count(),
-                        editor.line_height(),
-                    )))
-                    .child(s.editor.clone()),
-            )
-            .child(modes)
-            .child(div().text_color(rgb(t.ui.text_muted)).child(status));
-        for (next, icon, key) in [
-            (false, "lucide/arrow-up.svg", "ide.find_previous"),
-            (true, "lucide/arrow-down.svg", "ide.find_next"),
-        ] {
-            row = row.child(
-                search_action_button(t, key, icon, s.i18n.t(key), s.matches.is_empty())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |v, _, w, cx| {
-                            w.focus(
-                                &v.search.as_ref().unwrap().editor.read(cx).focus_handle(cx),
-                                cx,
-                            );
-                            v.navigate_search(next, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-            );
-        }
+        .render(cx, Self::search_action);
         Some(
-            search_panel(t)
-                .id("terminal-search")
-                .capture_key_down(cx.listener(|v, e: &KeyDownEvent, w, cx| {
-                    let editor = &v.search.as_ref().unwrap().editor;
-                    if editor.update(cx, |ed, cx| ed.marked_text_range(w, cx).is_some()) {
+            div()
+                .absolute()
+                .inset_0()
+                .capture_key_down(cx.listener(|v, event: &KeyDownEvent, w, cx| {
+                    let Some(s) = v.search.as_ref().filter(|s| s.visible) else {
+                        return;
+                    };
+                    if s.editor
+                        .update(cx, |ed, cx| ed.marked_text_range(w, cx).is_some())
+                    {
                         return;
                     }
-                    match e.keystroke.key.as_str() {
-                        "escape" => v.close_search(w, cx),
-                        "enter" => v.navigate_search(!e.keystroke.modifiers.shift, cx),
-                        "tab" => w.focus(&v.focus, cx),
-                        _ => return,
+                    if let Some(action) = TerminalSearchAction::for_key(event) {
+                        v.search_action(action, w, cx);
+                        cx.stop_propagation();
+                        w.prevent_default();
                     }
-                    cx.stop_propagation();
-                    w.prevent_default();
                 }))
-                .child(
-                    row.child(
-                        search_action_button(
-                            t,
-                            "terminal-search-close",
-                            "lucide/x.svg",
-                            s.i18n.t("ide.close_search"),
-                            false,
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|v, _, w, cx| {
-                                v.close_search(w, cx);
-                                cx.stop_propagation();
-                            }),
-                        ),
-                    ),
-                )
-                .child(
-                    div()
-                        .px(px(12.))
-                        .py(px(7.))
-                        .text_size(px(11.))
-                        .text_color(rgb(t.ui.text_muted))
-                        .child(s.i18n.t("search.visible_terminal_hint")),
-                )
+                .child(panel)
                 .into_any_element(),
         )
+    }
+
+    fn search_action(
+        &mut self,
+        action: TerminalSearchAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self.search.as_mut().filter(|s| s.visible) else {
+            return;
+        };
+        match action {
+            TerminalSearchAction::Focus => {}
+            TerminalSearchAction::Toggle(toggle) => {
+                toggle(&mut s.options);
+                w.focus(&s.editor.read(cx).focus_handle(cx), cx);
+                self.change_search(cx);
+            }
+            TerminalSearchAction::Navigate(next) => {
+                w.focus(&s.editor.read(cx).focus_handle(cx), cx);
+                self.navigate_search(next, cx);
+            }
+            TerminalSearchAction::Close => self.close_search(w, cx),
+            TerminalSearchAction::ReturnToTerminal => w.focus(&self.focus, cx),
+        }
     }
 }

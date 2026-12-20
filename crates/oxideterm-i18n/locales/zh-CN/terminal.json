@@ -234,7 +234,10 @@
       "folded_exit_code": "退出码 {{code}}",
       "previous_command": "上一个命令",
       "next_command": "下一个命令",
-      "clear_screen": "清屏"
+      "clear_screen": "清屏",
+      "copy_edit_submenu": "复制与编辑",
+      "commands_submenu": "命令块",
+      "session_view_submenu": "会话与视图"
     },
     "modem": {
       "timeout": "等待对端响应超时。请启动对端的传输程序后重试。",
