@@ -1144,7 +1144,7 @@ fn api_invoke_native_adapters_cover_system_transfer_and_capability_paths() {
     let forwarding_registry = ForwardingRegistry::new();
     let transfer_manager = Arc::new(SftpTransferManager::new());
 
-    oxideterm_environment::init_app_version(env!("CARGO_PKG_VERSION"));
+    oxideterm_environment::init_app_version(crate::TEST_HOST_VERSION);
     let version = native_plugin_api_invoke_response(
         &snapshot,
         "com.example.demo",
@@ -1167,7 +1167,7 @@ fn api_invoke_native_adapters_cover_system_transfer_and_capability_paths() {
     assert_eq!(
         version.result,
         plugin_runtime::PluginResponseResult::Ok {
-            value: serde_json::json!(env!("CARGO_PKG_VERSION"))
+            value: serde_json::json!(crate::TEST_HOST_VERSION)
         }
     );
 

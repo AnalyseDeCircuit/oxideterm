@@ -4215,7 +4215,7 @@ mod tests {
         ];
         let mut anchor_ids = std::collections::BTreeSet::new();
         for input in inputs {
-            let target = super::modal::host_target(input);
+            let target = WorkspaceImeTarget::Host(input);
             assert!(
                 anchor_ids.insert(target.anchor_id().0),
                 "{input:?} shares a text-input anchor id with another target"

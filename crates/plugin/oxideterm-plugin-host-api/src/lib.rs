@@ -24,3 +24,7 @@ pub mod sync;
 pub mod terminal;
 pub mod transfers;
 pub mod workspace;
+
+// Both version tests share the process-wide host registration, even when run in parallel.
+#[cfg(test)]
+const TEST_HOST_VERSION: &str = "9.8.7-test.1";

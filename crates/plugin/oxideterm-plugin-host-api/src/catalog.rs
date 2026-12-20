@@ -1492,6 +1492,7 @@ mod tests {
 
     #[test]
     fn serialized_catalog_uses_stable_plugin_facing_fields() {
+        oxideterm_environment::init_app_version(crate::TEST_HOST_VERSION);
         let catalog = host_api_catalog_json();
         let entries = catalog.as_array().expect("catalog must be an array");
         let legacy = entries
@@ -1501,7 +1502,7 @@ mod tests {
 
         assert_eq!(legacy["accessTier"], "mutating");
         assert_eq!(legacy["capability"], NATIVE_PLUGIN_CAPABILITY_LEGACY_INVOKE);
-        assert_eq!(legacy["since"], oxideterm_environment::app_version());
+        assert_eq!(legacy["since"], crate::TEST_HOST_VERSION);
         assert!(
             legacy["summary"]
                 .as_str()

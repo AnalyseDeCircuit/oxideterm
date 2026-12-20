@@ -425,7 +425,7 @@ impl PanelView {
 }
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{GitChangedPath, TerminalGitPathGroup, TerminalGitPathState};
 
     #[test]
     fn worktree_group_preserves_modified_and_untracked_status() {

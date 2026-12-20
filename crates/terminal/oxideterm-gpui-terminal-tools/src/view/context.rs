@@ -627,7 +627,7 @@ fn terminal_display_path_key(path: &str) -> String {
 
 #[cfg(test)]
 mod terminal_project_git_root_tests {
-    use super::*;
+    use super::terminal_project_git_root_disagreement;
 
     #[test]
     fn project_git_root_disagreement_compares_normalized_roots() {
