@@ -144,8 +144,12 @@ impl TerminalInputBroadcastRoute {
             .retain(|pane_id| *pane_id != self.source_pane_id && live_panes.contains(pane_id));
 
         terminal.update(cx, |terminal, _cx| {
-            terminal.retain_live_broadcast_targets(&live_panes);
-            terminal.filter_broadcast_targets(self.source_pane_id, candidates)
+            terminal
+                .broadcast
+                .retain_live_broadcast_targets(&live_panes);
+            terminal
+                .broadcast
+                .filter_broadcast_targets(self.source_pane_id, candidates)
         })
     }
 
@@ -831,7 +835,7 @@ impl WorkspaceApp {
         }
         self.search.remove(*pane_id);
         self.terminal.update(cx, |terminal, _| {
-            terminal.sync_groups_mut().remove(*pane_id);
+            terminal.broadcast.sync_groups_mut().remove(*pane_id);
             terminal
                 .last_ssh_terminal_panes
                 .retain(|_, pane| pane != pane_id);
@@ -1808,9 +1812,9 @@ mod tests {
 
         terminal.update(cx, |terminal, _| {
             for pane_id in [source_id, target_id, console_id] {
-                terminal.toggle_broadcast_target(pane_id);
+                terminal.broadcast.toggle_broadcast_target(pane_id);
             }
-            terminal.toggle_broadcast();
+            terminal.broadcast.toggle_broadcast();
         });
 
         let make_route = |pane_id: PaneId, session_id: TerminalSessionId, is_console: bool| {

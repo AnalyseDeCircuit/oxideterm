@@ -10,23 +10,8 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (result, failed_intent) = self.connections.flow.update(cx, |flow, cx| {
-            let intent = flow.host_key_challenge_intent();
-            let approval = flow.accept_host_key(persist, &self.i18n, cx);
-            let failed_intent = match (&approval, intent) {
-                (
-                    None | Some(HostKeyApproval::Report(_)),
-                    Some(intent @ SshConnectionIntent::Et(_)),
-                ) => Some(intent),
-                _ => None,
-            };
-            (approval, failed_intent)
-        });
-        if let Some(intent) = failed_intent {
-            let message = match &result {
-                Some(HostKeyApproval::Report(message)) => message.clone(),
-                _ => self.i18n.t("sftp.standalone.route_host_key_unavailable"),
-            };
+        let (result, failed) = self.connections.confirm_host_key(persist, &self.i18n, cx);
+        if let Some((intent, message)) = failed {
             self.fail_standalone_terminal_open(&intent, message);
             cx.notify();
         }
@@ -68,17 +53,7 @@ impl WorkspaceApp {
             }) => {
                 // The trust dialog retired the visible card. Restore its saved
                 // identity before the transport starts reporting a physical node.
-                if let (Some(target), Some(attempt)) = (
-                    intent.saved_preflight_target(),
-                    intent.preflight_attempt_id(),
-                ) {
-                    let event = oxideterm_gpui_connections::preflight::terminal_preflight_event(
-                        target,
-                        attempt.to_owned(),
-                        title.clone(),
-                        format!("{}@{}:{}", config.username, config.host, config.port),
-                        self.i18n.t("connections.trace.stage.preparing"),
-                    );
+                if let Some(event) = intent.restored_trace(&title, &config, &self.i18n) {
                     self.apply_workspace_runtime_connection_trace_event(event, cx);
                 }
                 self.continue_verified_ssh_flow(config, title, intent, window, cx);

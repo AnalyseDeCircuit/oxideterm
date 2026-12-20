@@ -1,5 +1,4 @@
 use super::*;
-use oxideterm_sftp::{discard_sftp_relay_progress, update_stored_transfer_progress};
 
 impl WorkspaceApp {
     pub(in crate::workspace::sftp) fn queue_quick_scp_download(&mut self, cx: &mut Context<Self>) {
@@ -59,62 +58,8 @@ impl WorkspaceApp {
         transfer_id: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(progress) = self
-            .sftp_view()
-            .read(cx)
-            .incomplete_transfers
-            .iter()
-            .find(|progress| progress.transfer_id == transfer_id)
-            .cloned()
-        else {
-            return;
-        };
-        let Some(relay) = progress.remote_relay.as_ref() else {
-            return;
-        };
-        let profile_revision_matches = self
-            .connection_store
-            .get_standalone_sftp_profile(&relay.profile_id)
-            .is_some_and(|profile| profile.updated_at.to_rfc3339() == relay.profile_revision);
-        if !profile_revision_matches {
-            let tx = self.sftp_view().read(cx).worker_sender();
-            let _ = tx.send(SftpWorkerResult::IncompleteTransferDiscarded {
-                transfer_id,
-                result: Err(self
-                    .i18n
-                    .t("sftp.errors.relay_config_changed_cleanup_skipped")),
-            });
-            return;
-        }
-        let destination_remote_id = SftpRemoteId::Standalone(relay.destination_endpoint_id.clone());
-        let cleanup_owner = format!("discard-{}", progress.transfer_id);
-        let tx = self.sftp_view().read(cx).worker_sender();
-        let Some((backend, lease)) =
-            self.acquire_sftp_transfer_backend(&destination_remote_id, &cleanup_owner)
-        else {
-            let _ = tx.send(SftpWorkerResult::IncompleteTransferDiscarded {
-                transfer_id,
-                result: Err("SFTP destination endpoint is no longer available".to_string()),
-            });
-            return;
-        };
-        let progress_store = self.sftp_progress_store.clone();
-        self.forwarding_runtime.spawn(async move {
-            // The cleanup lease owns the destination connection until the exact
-            // transfer-owned staging sibling has been removed or rejected.
-            let _lease = lease;
-            let result = async {
-                let destination = backend.acquire_transfer_sftp().await?;
-                discard_sftp_relay_progress(&destination, progress_store.as_ref(), &progress)
-                    .await
-                    .map_err(|error| error.to_string())
-            }
-            .await;
-            let _ = tx.send(SftpWorkerResult::IncompleteTransferDiscarded {
-                transfer_id,
-                result,
-            });
-        });
+        self.sftp_workers()
+            .discard_incomplete(self.sftp_view(), transfer_id, cx);
     }
 
     pub(in crate::workspace) fn request_sftp_transfer_resume_for_node(
@@ -160,35 +105,7 @@ impl WorkspaceApp {
         else {
             return;
         };
-        match control {
-            SftpTransferControl::Pause(transfer_id) => {
-                self.sftp_transfer_manager.pause(&transfer_id);
-                let progress_store = self.sftp_progress_store.clone();
-                self.forwarding_runtime.spawn(async move {
-                    let _ = update_stored_transfer_progress(
-                        progress_store.as_ref(),
-                        &transfer_id,
-                        StoredTransferProgress::mark_paused,
-                    )
-                    .await;
-                });
-            }
-            SftpTransferControl::Resume(transfer_id) => {
-                self.sftp_transfer_manager.resume(&transfer_id);
-                let progress_store = self.sftp_progress_store.clone();
-                self.forwarding_runtime.spawn(async move {
-                    let _ = update_stored_transfer_progress(
-                        progress_store.as_ref(),
-                        &transfer_id,
-                        StoredTransferProgress::mark_active,
-                    )
-                    .await;
-                });
-            }
-            SftpTransferControl::Cancel(transfer_id) => {
-                self.sftp_transfer_manager.cancel(&transfer_id);
-            }
-        }
+        self.sftp_workers().control_transfer(control);
     }
 
     pub(in crate::workspace) fn cancel_or_remove_sftp_transfer(
@@ -210,27 +127,7 @@ impl WorkspaceApp {
         error: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        // Runtime ownership is authoritative because reconnect can resume a
-        // transfer without materializing a row in the currently visible view.
-        let transfer_ids_to_interrupt = self
-            .sftp_transfer_manager
-            .interrupt_node(&node_id.0, error.clone());
-        let mut changed = !transfer_ids_to_interrupt.is_empty();
-        changed |= self.sftp_view().update(cx, |sftp, cx| {
-            sftp.interrupt_transfers_by_remote(&SftpRemoteId::Node(node_id.clone()), &error, cx)
-        });
-        for transfer_id in transfer_ids_to_interrupt {
-            let progress_store = self.sftp_progress_store.clone();
-            let error = error.clone();
-            self.forwarding_runtime.spawn(async move {
-                let _ = update_stored_transfer_progress(
-                    progress_store.as_ref(),
-                    &transfer_id,
-                    |progress| progress.mark_failed(error),
-                )
-                .await;
-            });
-        }
-        changed
+        self.sftp_workers()
+            .interrupt_node(self.sftp_view(), node_id, error, cx)
     }
 }

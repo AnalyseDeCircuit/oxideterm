@@ -78,7 +78,6 @@ mod terminal_cwd;
 mod terminal_entity;
 mod terminal_git;
 mod terminal_project;
-mod terminal_sync_groups;
 mod terminal_triggers_runtime;
 mod version_migration;
 mod virtual_list;
@@ -117,7 +116,7 @@ use oxideterm_connection_monitor::ConnectionPoolEntryState;
 use oxideterm_connections::{
     ConnectionStore, ConnectionTerminalBellPolicy, ConnectionTerminalOptions,
     ConnectionTerminalSessionLogPolicy, MoshIpFamily as SavedMoshIpFamily, MoshPredictionMode,
-    MoshUdpPortSelection as SavedMoshUdpPortSelection, PrivilegePromptType, PrivilegeResponseMode,
+    MoshUdpPortSelection as SavedMoshUdpPortSelection, PrivilegeResponseMode,
     SaveConnectionWithSftpPolicy, SavedPrivilegeCredential, SshConfigSyncService,
 };
 use oxideterm_forwarding::{
@@ -146,8 +145,7 @@ use oxideterm_gpui_terminal::{
     TerminalSerialControlLabels, TerminalSessionLogContext, TerminalSessionLogLabels,
     TerminalSessionLogOptions, TerminalSessionLogState, TerminalSessionLogStatus,
     TerminalTmuxLabels, TerminalTrzszLabels, TerminalUiPreferenceOverrides, TerminalUiPreferences,
-    TerminalUiTheme, TerminalWorkingDirectorySource, detect_custom_privilege_prompt,
-    prune_terminal_session_logs,
+    TerminalUiTheme, TerminalWorkingDirectorySource, prune_terminal_session_logs,
 };
 use oxideterm_gpui_ui::scroll::ScrollableElement;
 use oxideterm_gpui_ui::{

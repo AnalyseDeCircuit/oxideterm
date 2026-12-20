@@ -172,6 +172,7 @@ impl WorkspaceApp {
         );
         self.terminal.update(cx, |terminal, _| {
             terminal
+                .broadcast
                 .sync_groups_mut()
                 .remount(location.pane_id, location.pane_id)
         });

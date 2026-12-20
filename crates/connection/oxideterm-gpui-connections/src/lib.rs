@@ -12,6 +12,8 @@ pub mod configuration;
 #[cfg(not(target_family = "wasm"))]
 pub mod conversion;
 #[cfg(not(target_family = "wasm"))]
+pub mod desktop_flow;
+#[cfg(not(target_family = "wasm"))]
 pub mod diagnostic;
 #[cfg(not(target_family = "wasm"))]
 pub mod discovery_form;
@@ -42,6 +44,8 @@ pub mod session_sort;
 pub mod standalone;
 #[cfg(not(target_family = "wasm"))]
 pub mod submission;
+#[cfg(not(target_family = "wasm"))]
+pub mod verified;
 pub mod views;
 pub use views::{
     NewConnectionSelect, PortableCatalogData, PortableCatalogEvent, PortableCatalogView,

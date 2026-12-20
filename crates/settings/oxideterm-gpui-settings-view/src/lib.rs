@@ -52,6 +52,12 @@ pub mod connections_page;
 #[cfg(not(target_family = "wasm"))]
 pub mod credentials_page;
 #[cfg(not(target_family = "wasm"))]
+pub mod desktop_controls;
+#[cfg(not(target_family = "wasm"))]
+pub mod desktop_edits;
+#[cfg(not(target_family = "wasm"))]
+pub mod desktop_select;
+#[cfg(not(target_family = "wasm"))]
 pub mod entity;
 pub mod highlight;
 mod highlight_cards;

@@ -1,22 +1,6 @@
 use super::*;
 
 impl WorkspaceApp {
-    pub(in crate::workspace) fn settings_select_trigger(
-        &self,
-        select_id: SettingsSelect,
-        value: String,
-        placeholder: bool,
-        disabled: bool,
-    ) -> Div {
-        self.settings_components().select_trigger(
-            value,
-            placeholder,
-            disabled,
-            self.open_settings_select == Some(select_id),
-            self.settings_select_focus_origin,
-        )
-    }
-
     pub(in crate::workspace) fn settings_select_control(
         &self,
         select_id: SettingsSelect,
@@ -25,37 +9,9 @@ impl WorkspaceApp {
         width: Option<f32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.settings_select_control_with_trigger_style(
-            select_id,
-            value,
-            disabled,
-            width,
-            |trigger| trigger,
-            cx,
-        )
+        self.settings_controls_for(cx.entity(), cx)
+            .settings_select_control(select_id, value, disabled, width, cx)
     }
-
-    pub(in crate::workspace) fn settings_select_control_with_trigger_style(
-        &self,
-        select_id: SettingsSelect,
-        value: String,
-        disabled: bool,
-        width: Option<f32>,
-        trigger_style: impl FnOnce(Div) -> Div,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // Match settings-view deterministic trigger widths so controls align on a shared rail.
-        let trigger =
-            trigger_style(self.settings_select_trigger(select_id, value, false, disabled));
-        self.settings_components().select_control(
-            select_id,
-            disabled,
-            width,
-            trigger,
-            Self::settings_window_dispatch(cx),
-        )
-    }
-
     pub(in crate::workspace) fn settings_components(
         &self,
     ) -> oxideterm_gpui_settings_view::components::SettingsComponents<'_> {
@@ -192,110 +148,59 @@ impl WorkspaceApp {
         input: SettingsInput,
         cx: &mut Context<Self>,
     ) {
-        if let SettingsInput::LocalShellPath(index) = input {
-            let shells = self.effective_local_shells_for_settings(self.settings_store.settings());
-            if let Some(shell) = shells.get(index) {
-                let draft = self.settings_input_draft.trim();
-                if draft.is_empty() {
-                    self.set_local_shell_path(&shell.id, None, cx);
-                    if !self.local_shells.iter().any(|known| known.id == shell.id) {
-                        // Removing an undiscovered shell also removes its indexed input.
-                        self.focused_settings_input = None;
-                        self.clear_settings_input_draft(input);
-                        self.clear_ime_selection();
-                    }
-                } else if expand_local_terminal_cwd(draft).is_absolute() {
-                    self.set_local_shell_path(&shell.id, Some(draft.to_string()), cx);
-                }
-            }
-            cx.notify();
-            return;
-        }
-        use oxideterm_gpui_settings_view::input::SettingsDraftEdit;
-        let edit = self.settings_workspace.read(cx).prepare_draft_edit(
-            self.settings_store.settings(),
+        use oxideterm_gpui_settings_view::desktop_edits::{
+            DraftTarget, ManagerField, draft_target,
+        };
+        match draft_target(
+            self.settings_workspace.read(cx),
+            || {
+                oxideterm_gpui_ai::knowledge::page::KnowledgePage::owns_settings_input(input)
+                    || cloud_sync_form_input_value_ref(&self.cloud_sync.read(cx).view.form, input)
+                        .is_some()
+            },
             input,
             &self.settings_input_draft,
-        );
-        match edit {
-            SettingsDraftEdit::Background(background) => {
+            self.settings_store.settings(),
+            &self.local_shells,
+        ) {
+            DraftTarget::Background(background) => {
                 self.edit_background_style(move |style| *style = background, cx);
                 return;
             }
-            SettingsDraftEdit::Settings(next) => {
+            DraftTarget::Settings(next) => {
                 self.edit_settings(move |settings| *settings = next, cx);
                 return;
             }
-            SettingsDraftEdit::Invalid => {
+            DraftTarget::Invalid => {
                 self.settings_views.surface.update(cx, |_, cx| cx.notify());
                 self.notify_onboarding_view(cx);
                 return;
             }
-            SettingsDraftEdit::Unhandled => {}
-        }
-
-        if oxideterm_gpui_ai::knowledge::page::KnowledgePage::owns_settings_input(input) {
-            // Entity-owned inputs are updated directly by the IME adapter and
-            // must not be copied into the legacy settings page model.
-            cx.notify();
-            return;
-        }
-        let cloud_sync_input = {
-            let cloud_sync = self.cloud_sync.read(cx);
-            cloud_sync_form_input_value_ref(&cloud_sync.view.form, input).is_some()
-        };
-        if cloud_sync_input {
-            // The root draft remains the only owner while the IME is focused;
-            // persistence moves it back through `apply_focused_*`.
-            cx.notify();
-            return;
-        }
-        if oxideterm_gpui_settings_view::input::has_dedicated_draft_owner(input) {
-            return;
-        }
-        match input {
-            SettingsInput::PublicMcpPort => {
-                self.public_mcp
-                    .set_port_draft(self.settings_input_draft.clone());
-                cx.notify();
+            DraftTarget::Shell {
+                id,
+                path,
+                clear_focus,
+            } => {
+                self.set_local_shell_path(&id, path, cx);
+                if clear_focus {
+                    self.focused_settings_input = None;
+                    self.clear_settings_input_draft(input);
+                    self.clear_ime_selection();
+                }
             }
-            SettingsInput::NativePluginInstalledPageSize
-            | SettingsInput::NativePluginMarketplacePageSize
-            | SettingsInput::NativePluginInstalledPageJump
-            | SettingsInput::NativePluginMarketplacePageJump => {
-                // Commit on Enter or Apply so typing does not move the plugin list.
-                cx.notify();
+            DraftTarget::PublicMcpPort => self
+                .public_mcp
+                .set_port_draft(self.settings_input_draft.clone()),
+            DraftTarget::Manager(field, value) => {
+                self.update_plugin_manager_state(cx, |manager| match field {
+                    ManagerField::InstallUrl => manager.install_url_draft = value,
+                    ManagerField::Checksum => manager.install_checksum_draft = value,
+                    ManagerField::Registry => manager.registry_url_draft = value,
+                    ManagerField::Search => manager.marketplace_search_draft = value,
+                })
             }
-            SettingsInput::NativePluginInstallUrl => {
-                let draft = self.settings_input_draft.trim().to_string();
-                self.update_plugin_manager_state(cx, |manager| {
-                    manager.install_url_draft = draft;
-                });
-                cx.notify();
-            }
-            SettingsInput::NativePluginInstallChecksum => {
-                let draft = self.settings_input_draft.trim().to_string();
-                self.update_plugin_manager_state(cx, |manager| {
-                    manager.install_checksum_draft = draft;
-                });
-                cx.notify();
-            }
-            SettingsInput::NativePluginRegistryUrl => {
-                let draft = self.settings_input_draft.trim().to_string();
-                self.update_plugin_manager_state(cx, |manager| {
-                    manager.registry_url_draft = draft;
-                });
-                cx.notify();
-            }
-            SettingsInput::NativePluginMarketplaceSearch => {
-                let draft = self.settings_input_draft.trim().to_string();
-                self.update_plugin_manager_state(cx, |manager| {
-                    manager.marketplace_search_draft = draft;
-                });
-                cx.notify();
-            }
-            SettingsInput::PluginSetting(index) => {
-                let Some(setting) = self
+            DraftTarget::Plugin(index) => {
+                if let Some(setting) = self
                     .plugin_entity
                     .read(cx)
                     .registry()
@@ -303,42 +208,31 @@ impl WorkspaceApp {
                     .settings
                     .get(index)
                     .cloned()
-                else {
-                    cx.notify();
-                    return;
-                };
-                let value = match plugin_setting_draft_to_value(
-                    &setting.definition.setting_type,
-                    &self.settings_input_draft,
-                ) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        self.plugin_entity.update(cx, |plugins, _cx| {
+                {
+                    let result = plugin_setting_draft_to_value(
+                        &setting.definition.setting_type,
+                        &self.settings_input_draft,
+                    )
+                    .and_then(|value| {
+                        self.set_native_plugin_setting_value_and_emit(
+                            &setting.plugin_id,
+                            &setting.definition.id,
+                            value,
+                            cx,
+                        )
+                    });
+                    if let Err(error) = result {
+                        self.plugin_entity.update(cx, |plugins, _| {
                             plugins
                                 .registry_mut()
-                                .record_manager_error(setting.plugin_id.clone(), error);
+                                .record_manager_error(setting.plugin_id, error)
                         });
-                        cx.notify();
-                        return;
                     }
-                };
-                if let Err(error) = self.set_native_plugin_setting_value_and_emit(
-                    &setting.plugin_id,
-                    &setting.definition.id,
-                    value,
-                    cx,
-                ) {
-                    self.plugin_entity.update(cx, |plugins, _cx| {
-                        plugins
-                            .registry_mut()
-                            .record_manager_error(setting.plugin_id.clone(), error);
-                    });
                 }
-                cx.notify();
             }
-            _ => {
-                cx.notify();
-            }
+            DraftTarget::Retain => return,
+            DraftTarget::External => {}
         }
+        cx.notify();
     }
 }

@@ -3,73 +3,44 @@ use oxideterm_environment::CurrentDirectoryScope;
 
 use oxideterm_gpui_sftp::{sftp_open_presentation, sidebar_sftp_target};
 
+use oxideterm_gpui_sftp::native::{BrowserEffect, BrowserPolicy, BrowserRoutes, SurfaceBinding};
+impl BrowserPolicy for WorkspaceApp {
+    fn channel_strategy(&self, id: &NodeId) -> oxideterm_connections::SshChannelStrategy {
+        self.ssh_nodes
+            .get(id)
+            .map(|node| node.ssh_channel_strategy)
+            .unwrap_or_default()
+    }
+    fn allows_sftp(&self, id: &NodeId) -> bool {
+        self.node_allows_sftp(id)
+    }
+}
 impl WorkspaceApp {
-    fn dedicated_sftp_connection_slot(
-        &self,
-        node_id: &NodeId,
-        route: Option<&ConnectionConsumerLease>,
-    ) -> Arc<DedicatedSftpConnectionSlot> {
-        let Some(route) = route else {
-            return Arc::default();
-        };
-        let mut slots = self.dedicated_sftp_connections.lock();
-        if let Some(previous) = slots.get(node_id)
-            && previous.connection_id == route.connection_id()
-            && let Some(slot) = previous.slot.upgrade()
-        {
-            return slot;
+    pub(super) fn browser_routes(&self) -> BrowserRoutes<'_> {
+        BrowserRoutes {
+            ftp_sessions: &self.ftp_sessions,
+            container_file_sessions: &self.container_file_sessions,
+            standalone_sftp_sessions: &self.standalone_sftp_sessions,
+            ssh_registry: &self.ssh_registry,
+            node_router: &self.node_router,
+            dedicated_sftp_connections: &self.dedicated_sftp_connections,
+            ssh_consumer_prompt_handler: &self.ssh_consumer_prompt_handler,
+            ssh_consumer_managed_key_resolver: &self.ssh_consumer_managed_key_resolver,
+            policy: self,
         }
-        // A replacement route can use another jump transport while old requests drain.
-        let slot = Arc::default();
-        slots.insert(
-            node_id.clone(),
-            DedicatedSftpRouteSlot {
-                connection_id: route.connection_id().to_owned(),
-                slot: Arc::downgrade(&slot),
-            },
-        );
-        slot
     }
-
-    fn lease_sftp_route(&self, node_id: &NodeId) -> Option<Arc<ConnectionConsumerLease>> {
-        let id = self.node_router.connection_id_for_node(node_id)?;
-        if self
-            .ssh_nodes
-            .get(node_id)
-            .is_some_and(|node| node.ssh_channel_strategy.requires_dedicated_consumers())
-        {
-            // The browsing transport owns the SFTP consumer; this lease only keeps its route alive.
-            return self.node_router.lease_connection_handoff(&id).map(Arc::new);
-        }
-        self.ssh_registry
-            .lease_consumer(
-                &id,
-                ConnectionConsumer::Sftp(uuid::Uuid::new_v4().to_string()),
-            )
-            .map(Arc::new)
-    }
-
     fn bind_sftp_surface_lease(&mut self, surface: SftpSurfaceId, node_id: &NodeId) {
-        if !self.node_allows_sftp(node_id) {
-            self.sftp_surface_leases.remove(&surface);
-            return;
-        }
-        if self.sftp_surface_leases.get(&surface).is_some_and(|lease| {
-            &lease.node_id == node_id
-                && self.node_router.connection_id_for_node(node_id).as_deref()
-                    == Some(lease.route.connection_id())
-        }) {
-            return;
-        }
-        if let Some(route) = self.lease_sftp_route(node_id) {
-            let lease = SftpSurfaceLease {
-                node_id: node_id.clone(),
-                _dedicated_slot: self.dedicated_sftp_connection_slot(node_id, Some(&route)),
-                route,
-            };
-            self.sftp_surface_leases.insert(surface, lease);
-        } else {
-            self.sftp_surface_leases.remove(&surface);
+        match self
+            .browser_routes()
+            .surface_binding(self.sftp_surface_leases.get(&surface), node_id)
+        {
+            SurfaceBinding::Keep => {}
+            SurfaceBinding::Replace(lease) => {
+                self.sftp_surface_leases.insert(surface, lease);
+            }
+            SurfaceBinding::Clear => {
+                self.sftp_surface_leases.remove(&surface);
+            }
         }
     }
 
@@ -91,13 +62,7 @@ impl WorkspaceApp {
             self.bind_sftp_surface_lease(SftpSurfaceId::Tab(tab), node_id);
         }
         let sidebar = self.sftp_view.read(cx);
-        if sidebar.current_surface_id == Some(SftpSurfaceId::Sidebar)
-            && sidebar
-                .current_remote_id
-                .as_ref()
-                .and_then(SftpRemoteId::node_id)
-                == Some(node_id)
-        {
+        if sidebar.bound_to_sidebar(node_id) {
             self.bind_sftp_surface_lease(SftpSurfaceId::Sidebar, node_id);
         }
     }
@@ -130,111 +95,26 @@ impl WorkspaceApp {
         &self,
         remote_id: &SftpRemoteId,
     ) -> Option<SftpRemoteBackend> {
-        match remote_id {
-            SftpRemoteId::Ftp(id) => self
-                .ftp_sessions
-                .get(id)
-                .cloned()
-                .map(|runtime| SftpRemoteBackend::Ftp { runtime }),
-            SftpRemoteId::Container(id) => self
-                .container_file_sessions
-                .get(id)
-                .cloned()
-                .map(|runtime| SftpRemoteBackend::Container { runtime }),
-            SftpRemoteId::Node(node_id) => {
-                if !self.node_allows_sftp(node_id) {
-                    return None;
-                }
-                let route = self.lease_sftp_route(node_id);
-                Some(SftpRemoteBackend::Node {
-                    router: self.node_router.clone(),
-                    node_id: node_id.clone(),
-                    channel_strategy: self
-                        .ssh_nodes
-                        .get(node_id)
-                        .map(|node| node.ssh_channel_strategy)
-                        .unwrap_or_default(),
-                    prompt_handler: self.ssh_consumer_prompt_handler.clone(),
-                    managed_key_resolver: self.ssh_consumer_managed_key_resolver.clone(),
-                    dedicated_slot: self.dedicated_sftp_connection_slot(node_id, route.as_deref()),
-                    _route_lease: route,
-                })
-            }
-            SftpRemoteId::Standalone(profile_id) => self
-                .standalone_sftp_sessions
-                .get(profile_id)
-                .map(|runtime| SftpRemoteBackend::Standalone {
-                    handle: runtime.handle.clone(),
-                }),
-        }
+        self.browser_routes().sftp_remote_backend(remote_id)
     }
-
     pub(in crate::workspace::sftp) fn acquire_sftp_transfer_backend(
         &self,
         remote_id: &SftpRemoteId,
         transfer_id: &str,
     ) -> Option<(SftpRemoteBackend, Option<ConnectionConsumerLease>)> {
-        match remote_id {
-            SftpRemoteId::Ftp(id) => self
-                .ftp_sessions
-                .get(id)
-                .cloned()
-                .map(|runtime| (SftpRemoteBackend::Ftp { runtime }, None)),
-            SftpRemoteId::Container(id) => self
-                .container_file_sessions
-                .get(id)
-                .cloned()
-                .map(|runtime| (SftpRemoteBackend::Container { runtime }, None)),
-            SftpRemoteId::Node(_) => Some((self.sftp_remote_backend(remote_id)?, None)),
-            SftpRemoteId::Standalone(profile_id) => {
-                let runtime = self.standalone_sftp_sessions.get(profile_id)?;
-                let consumer = ConnectionConsumer::Sftp(format!(
-                    "standalone-transfer:{profile_id}:{transfer_id}:{}",
-                    uuid::Uuid::new_v4()
-                ));
-                let lease = self
-                    .ssh_registry
-                    .lease_consumer(&runtime.connection_id, consumer)?;
-                Some((
-                    SftpRemoteBackend::Standalone {
-                        handle: lease.handle().clone(),
-                    },
-                    Some(lease),
-                ))
-            }
-        }
+        self.browser_routes()
+            .acquire_sftp_transfer_backend(remote_id, transfer_id)
     }
-
     pub(in crate::workspace::sftp) fn sftp_remote_id_for_tab(
         &self,
         tab_id: TabId,
     ) -> Option<SftpRemoteId> {
-        self.sftp_tab_nodes
-            .get(&tab_id)
-            .cloned()
-            .map(SftpRemoteId::Node)
-            .or_else(|| {
-                self.standalone_sftp_tabs.get(&tab_id).map(|binding| {
-                    if self.ftp_sessions.contains_key(&binding.primary_endpoint_id) {
-                        return SftpRemoteId::Ftp(binding.primary_endpoint_id.clone());
-                    }
-                    if self
-                        .container_file_sessions
-                        .contains_key(&binding.primary_endpoint_id)
-                    {
-                        return SftpRemoteId::Container(binding.primary_endpoint_id.clone());
-                    }
-                    SftpRemoteId::Standalone(
-                        binding
-                            .secondary_endpoint_id
-                            .as_ref()
-                            .unwrap_or(&binding.primary_endpoint_id)
-                            .clone(),
-                    )
-                })
-            })
+        self.browser_routes().sftp_remote_id_for_tab(
+            tab_id,
+            &self.sftp_tab_nodes,
+            &self.standalone_sftp_tabs,
+        )
     }
-
     pub(in crate::workspace::sftp) fn sftp_pair_primary_remote_id(
         &self,
         cx: &App,
@@ -251,40 +131,8 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn request_sftp_pair_primary_load(&mut self, cx: &mut Context<Self>) {
-        let Some((surface_id, remote_id, path, view_generation, delivery)) = ({
-            let sftp = self.sftp_view().read(cx);
-            match (sftp.current_surface_id, sftp.pair_primary_remote_id.clone()) {
-                (Some(surface_id), Some(remote_id)) => Some((
-                    surface_id,
-                    remote_id,
-                    sftp.local_path.clone(),
-                    sftp.view_generation,
-                    sftp.worker_sender(),
-                )),
-                _ => None,
-            }
-        }) else {
-            return;
-        };
-        let Some(backend) = self.sftp_remote_backend(&remote_id) else {
-            return;
-        };
-        self.sftp_view().update(cx, |sftp, cx| {
-            sftp.pair_primary_loading = true;
-            cx.notify();
-        });
-        self.forwarding_runtime.spawn(async move {
-            let result = load_remote_sftp_listing(backend, &path).await;
-            let _ = delivery.send(SftpWorkerResult::PairPrimaryList {
-                surface_id,
-                remote_id,
-                view_generation,
-                path,
-                result,
-            });
-        });
+        self.sftp_workers().load_primary(self.sftp_view(), cx);
     }
-
     /// Resolve the terminal pane that a terminal-directory action should target.
     ///
     /// This intentionally does not consult the cwd-awareness setting: reading the
@@ -425,32 +273,18 @@ impl WorkspaceApp {
         let Some(node) = self.embedded_sftp_node_id.as_ref() else {
             return;
         };
-        if self.embedded_sftp_target(cx).as_ref() != Some(node) {
-            return;
-        }
-        let Some(target) = self.sftp_terminal_target_pane(cx) else {
-            return;
-        };
-        if triggering_pane.is_some_and(|pane| pane != target) {
-            return;
-        }
-        // A login default or a pending cd is not a directory reported by the shell.
-        let snapshot = self.terminal_cwd_snapshot_for_pane(
-            CurrentDirectoryScope::ssh_node(node.0.clone()),
-            target,
-            cx,
-        );
-        if let Some(snapshot) = snapshot
-            && snapshot.source() == oxideterm_environment::CurrentDirectorySource::ShellIntegration
-            && let Some(path) =
-                self.sftp_view()
-                    .read(cx)
-                    .auto_follow_path(enabled, node, snapshot.path())
-        {
-            self.set_sftp_path(SftpPane::Remote, path.to_owned(), cx);
+
+        if let Some(path) = self.sftp_view().read(cx).follow_directory(
+            enabled,
+            node,
+            self.embedded_sftp_target(cx).as_ref(),
+            triggering_pane,
+            || self.sftp_terminal_target_pane(cx),
+            |scope, pane| self.terminal_cwd_snapshot_for_pane(scope, pane, cx),
+        ) {
+            self.set_sftp_path(SftpPane::Remote, path, cx);
         }
     }
-
     pub(in crate::workspace::sftp) fn reveal_sftp_terminal_directory(
         &mut self,
         cx: &mut Context<Self>,
@@ -551,18 +385,7 @@ impl WorkspaceApp {
         {
             *tab_id
         } else {
-            let tab_id = self.alloc_tab_id(cx);
-            self.insert_tab(
-                Tab {
-                    id: tab_id,
-                    kind: TabKind::Sftp,
-                    title,
-                    title_source: TabTitleSource::Static,
-                    root_pane: None,
-                    active_pane_id: None,
-                },
-                cx,
-            );
+            let tab_id = self.create_sftp_browser_tab(title, cx);
             self.sftp_tab_nodes.insert(tab_id, node_id.clone());
             tab_id
         };
@@ -596,65 +419,13 @@ impl WorkspaceApp {
         initial_remote_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let ftp = self.ftp_sessions.get(&endpoint_id);
-        let container = self.container_file_sessions.get(&endpoint_id);
-        let title = endpoint_title;
-        let remote_id = if ftp.is_some() {
-            SftpRemoteId::Ftp(endpoint_id.clone())
-        } else if container.is_some() {
-            SftpRemoteId::Container(endpoint_id.clone())
-        } else {
-            SftpRemoteId::Standalone(endpoint_id.clone())
+        let binding = StandaloneSftpTabBinding {
+            primary_endpoint_id: endpoint_id,
+            secondary_endpoint_id: None,
+            secondary_initial_remote_path: None,
         };
-        let tab_id = if let Some((tab_id, _)) = self
-            .standalone_sftp_tabs
-            .iter()
-            .find(|(_, binding)| binding.primary_endpoint_id == endpoint_id)
-        {
-            *tab_id
-        } else {
-            let tab_id = self.alloc_tab_id(cx);
-            self.insert_tab(
-                Tab {
-                    id: tab_id,
-                    kind: TabKind::Sftp,
-                    title,
-                    title_source: TabTitleSource::Static,
-                    root_pane: None,
-                    active_pane_id: None,
-                },
-                cx,
-            );
-            self.standalone_sftp_tabs.insert(
-                tab_id,
-                StandaloneSftpTabBinding {
-                    primary_endpoint_id: endpoint_id.clone(),
-                    secondary_endpoint_id: None,
-                    secondary_initial_remote_path: None,
-                },
-            );
-            tab_id
-        };
-
-        if self.focus_detached_tab_window(tab_id, cx) {
-            return;
-        }
-        let _scope = self.enter_sftp_surface(SftpSurfaceId::Tab(tab_id));
-        self.sftp_focused_surface = SftpSurfaceId::Tab(tab_id);
-        self.set_main_window_active_tab(Some(tab_id), cx);
-        self.active_surface = ActiveSurface::Terminal;
-        self.active_ssh_node_id = None;
-        self.sftp_view().update(cx, |sftp, cx| {
-            sftp.activate_view(SftpSurfaceId::Tab(tab_id), remote_id);
-            cx.notify();
-        });
-        if let Some(path) = initial_remote_path.filter(|path| !path.trim().is_empty()) {
-            self.set_sftp_path(SftpPane::Remote, path, cx);
-        }
-        self.request_sftp_remote_load(cx);
-        cx.notify();
+        self.open_endpoint_browser(binding, endpoint_title, initial_remote_path, cx);
     }
-
     /// Opens one tab that owns two independent standalone SFTP endpoint consumers.
     pub(in crate::workspace) fn open_standalone_sftp_pair_tab_surface(
         &mut self,
@@ -665,63 +436,69 @@ impl WorkspaceApp {
         secondary_initial_remote_path: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let title = endpoint_title;
-        let tab_id = if let Some((tab_id, _)) =
-            self.standalone_sftp_tabs.iter().find(|(_, binding)| {
-                binding.primary_endpoint_id == primary_endpoint_id
-                    && binding.secondary_endpoint_id.as_deref()
-                        == Some(secondary_endpoint_id.as_str())
-            }) {
-            *tab_id
-        } else {
-            let tab_id = self.alloc_tab_id(cx);
-            self.insert_tab(
-                Tab {
-                    id: tab_id,
-                    kind: TabKind::Sftp,
-                    title,
-                    title_source: TabTitleSource::Static,
-                    root_pane: None,
-                    active_pane_id: None,
-                },
-                cx,
-            );
-            self.standalone_sftp_tabs.insert(
-                tab_id,
-                StandaloneSftpTabBinding {
-                    primary_endpoint_id: primary_endpoint_id.clone(),
-                    secondary_endpoint_id: Some(secondary_endpoint_id.clone()),
-                    secondary_initial_remote_path: secondary_initial_remote_path.clone(),
-                },
-            );
-            tab_id
+        let binding = StandaloneSftpTabBinding {
+            primary_endpoint_id,
+            secondary_endpoint_id: Some(secondary_endpoint_id),
+            secondary_initial_remote_path,
         };
+        self.open_endpoint_browser(binding, endpoint_title, primary_initial_remote_path, cx);
+    }
 
+    fn open_endpoint_browser(
+        &mut self,
+        binding: StandaloneSftpTabBinding,
+        title: String,
+        primary_path: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let tab_id = binding
+            .existing_tab(&self.standalone_sftp_tabs)
+            .unwrap_or_else(|| {
+                let tab_id = self.create_sftp_browser_tab(title, cx);
+                self.standalone_sftp_tabs.insert(tab_id, binding.clone());
+                tab_id
+            });
         if self.focus_detached_tab_window(tab_id, cx) {
             return;
         }
-        let _scope = self.enter_sftp_surface(SftpSurfaceId::Tab(tab_id));
-        self.sftp_focused_surface = SftpSurfaceId::Tab(tab_id);
+        let surface = SftpSurfaceId::Tab(tab_id);
+        let _scope = self.enter_sftp_surface(surface);
+        self.sftp_focused_surface = surface;
         self.set_main_window_active_tab(Some(tab_id), cx);
         self.active_surface = ActiveSurface::Terminal;
         self.active_ssh_node_id = None;
-        self.sftp_view().update(cx, |sftp, cx| {
-            sftp.activate_pair_view(
-                SftpSurfaceId::Tab(tab_id),
-                SftpRemoteId::Standalone(primary_endpoint_id),
-                SftpRemoteId::Standalone(secondary_endpoint_id),
-                primary_initial_remote_path,
-            );
-            cx.notify();
-        });
-        if let Some(path) = secondary_initial_remote_path.filter(|path| !path.trim().is_empty()) {
+        let pair = binding.secondary_endpoint_id.is_some();
+        if let Some(path) = self.browser_routes().activate_standalone(
+            self.sftp_view(),
+            tab_id,
+            binding,
+            primary_path,
+            cx,
+        ) {
             self.set_sftp_path(SftpPane::Remote, path, cx);
         }
-        self.request_sftp_pair_primary_load(cx);
+        if pair {
+            self.request_sftp_pair_primary_load(cx);
+        }
         self.request_sftp_remote_load(cx);
         cx.notify();
     }
 
+    fn create_sftp_browser_tab(&mut self, title: String, cx: &mut Context<Self>) -> TabId {
+        let tab_id = self.alloc_tab_id(cx);
+        self.insert_tab(
+            Tab {
+                id: tab_id,
+                kind: TabKind::Sftp,
+                title,
+                title_source: TabTitleSource::Static,
+                root_pane: None,
+                active_pane_id: None,
+            },
+            cx,
+        );
+        tab_id
+    }
     pub(in crate::workspace) fn open_sftp_tab_at_remote_path(
         &mut self,
         node_id: NodeId,
@@ -892,24 +669,11 @@ impl WorkspaceApp {
             return;
         }
         let target = self.embedded_sftp_target(cx);
-        let previous = {
-            let sftp = self.sftp_view().read(cx);
-            (sftp.current_surface_id == Some(SftpSurfaceId::Sidebar))
-                .then(|| sftp.current_remote_id.clone())
-                .flatten()
-        };
-        if let Some(previous) = previous.filter(|previous| {
-            Some(previous)
-                != target
-                    .as_ref()
-                    .map(|node| SftpRemoteId::Node(node.clone()))
-                    .as_ref()
-        }) {
-            // Retire pending dialogs and selections with the old target. Transfers
-            // retain their own remote identity and node consumer.
-            self.sftp_view().update(cx, |sftp, cx| {
-                sftp.deactivate_view(SftpSurfaceId::Sidebar, &previous, cx);
-            });
+
+        if self
+            .sftp_view()
+            .update(cx, |sftp, cx| sftp.retire_sidebar(target.as_ref(), cx))
+        {
             self.ime_marked_text = None;
         }
         let Some(node_id) = target else {
@@ -918,17 +682,8 @@ impl WorkspaceApp {
         };
         self.bind_sftp_surface_lease(SftpSurfaceId::Sidebar, &node_id);
         self.embedded_sftp_node_id = Some(node_id.clone());
-        let already_active = {
-            let sftp = self.sftp_view().read(cx);
-            sftp.current_surface_id == Some(SftpSurfaceId::Sidebar)
-                && sftp.current_remote_id.as_ref() == Some(&SftpRemoteId::Node(node_id.clone()))
-        };
-        if !already_active {
-            self.sftp_view().update(cx, |sftp, cx| {
-                sftp.activate_view(SftpSurfaceId::Sidebar, SftpRemoteId::Node(node_id));
-                cx.notify();
-            });
-        }
+        self.sftp_view()
+            .update(cx, |sftp, cx| sftp.resume_sidebar(node_id, cx));
         // Hidden views may already be active while retaining a queued load;
         // every visibility transition must wake that pending request.
         self.maybe_start_sftp_remote_load(cx);
@@ -960,29 +715,12 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (surface_id, remote_id) = {
-            let sftp = self.sftp_view().read(cx);
-            let Some(surface_id) = sftp.current_surface_id else {
-                return false;
-            };
-            let Some(remote_id) = sftp.current_remote_id.clone() else {
-                return false;
-            };
-            (surface_id, remote_id)
-        };
-        if !self.sftp_surface_is_visible(surface_id, &remote_id, cx) {
-            return false;
-        }
-        let Some(request) = self.sftp_view().update(cx, |state, _| {
-            state.start_remote_load(surface_id, &remote_id)
-        }) else {
-            return false;
-        };
-        self.sftp_workers()
-            .spawn_sftp_remote_load(request, self.sftp_view().read(cx).worker_sender());
-        true
+        self.sftp_workers().start_pending(
+            self.sftp_view(),
+            |surface, id, cx| self.sftp_surface_is_visible(surface, id, cx),
+            cx,
+        )
     }
-
     pub(in crate::workspace) fn handle_sftp_worker_effects(
         &mut self,
         effect_batch: &SftpWorkspaceEffects,
@@ -990,105 +728,29 @@ impl WorkspaceApp {
     ) {
         let delivery = effect_batch.delivery();
         for effect in effect_batch.take() {
-            match effect {
-                SftpWorkspaceEffect::BindSession {
-                    remote_id,
-                    session_id,
-                    cwd,
-                } => {
-                    if let Some(node_id) = remote_id.node_id()
-                        && let Ok(event) =
-                            self.node_router
-                                .bind_sftp_session(node_id, session_id, Some(cwd))
+            let action = self
+                .sftp_workers()
+                .dispatch_browser(effect, delivery, |surface, id| {
+                    self.sftp_surface_is_visible(surface, id, cx)
+                });
+            match action {
+                Some(BrowserEffect::Bind(node, session, cwd)) => {
+                    if let Ok(event) = self
+                        .node_router
+                        .bind_sftp_session(&node, session, Some(cwd))
                     {
-                        // Binding only reports node-owned readiness. It never
-                        // grants SFTP authority to start or stop the SSH link.
                         self.emit_node_event(event);
                     }
                 }
-                SftpWorkspaceEffect::LoadBackgroundTransfers { remote_id } => {
-                    self.sftp_workers()
-                        .spawn_sftp_background_transfer_load_with_sender(
-                            remote_id,
-                            delivery.clone(),
-                        );
+                Some(BrowserEffect::Toast(title, description, variant)) => {
+                    self.push_sftp_toast(title, description, variant, cx)
                 }
-                SftpWorkspaceEffect::LoadIncompleteTransfers { remote_id } => {
-                    self.sftp_workers()
-                        .spawn_sftp_incomplete_load_with_sender(remote_id, delivery.clone());
+                Some(BrowserEffect::Reconnect(id, transfer, success)) => {
+                    self.on_sftp_transfer_finished_for_reconnect(&id, &transfer, success, cx)
                 }
-                SftpWorkspaceEffect::RemoteLoadPending {
-                    surface_id,
-                    remote_id,
-                } => {
-                    if self.sftp_surface_is_visible(surface_id, &remote_id, cx) {
-                        let _ = delivery.send(SftpWorkerResult::StartRemoteLoad {
-                            surface_id,
-                            remote_id,
-                        });
-                    }
-                }
-                SftpWorkspaceEffect::StartRemoteLoad(request) => {
-                    self.sftp_workers()
-                        .spawn_sftp_remote_load(request, delivery.clone());
-                }
-                SftpWorkspaceEffect::TreeChildrenLoadFailed { path, error } => {
-                    self.push_sftp_toast(
-                        self.i18n.t("sftp.toast.load_more_failed"),
-                        Some(format!("{path}: {error}")),
-                        TerminalNoticeVariant::Error,
-                        cx,
-                    );
-                }
-                SftpWorkspaceEffect::StartTreeChildrenLoad {
-                    surface_id,
-                    remote_id,
-                    view_generation,
-                    tree_generation,
-                    path,
-                } => {
-                    self.sftp_workers().spawn_sftp_tree_children_load(
-                        surface_id,
-                        remote_id,
-                        view_generation,
-                        tree_generation,
-                        path,
-                        delivery.clone(),
-                    );
-                }
-                SftpWorkspaceEffect::TransferFinishedForReconnect {
-                    remote_id,
-                    transfer_id,
-                    success,
-                } => {
-                    if let Some(node_id) = remote_id.node_id() {
-                        self.on_sftp_transfer_finished_for_reconnect(
-                            node_id,
-                            &transfer_id,
-                            success,
-                            cx,
-                        );
-                    }
-                }
-                SftpWorkspaceEffect::TransferBatchCompleted(batch) => {
-                    if let Some(notice) = batch.notice(&self.i18n) {
-                        self.push_workspace_notice(notice, cx);
-                    }
-                }
-                SftpWorkspaceEffect::StartTransfer(launch) => {
-                    self.sftp_workers()
-                        .spawn_sftp_transfer_launch_with_sender(launch, delivery.clone());
-                }
-                SftpWorkspaceEffect::Toast {
-                    title,
-                    description,
-                    variant,
-                } => {
-                    self.push_sftp_toast(title, description, variant, cx);
-                }
-                SftpWorkspaceEffect::ReloadPairPrimaryDirectory => {
-                    self.request_sftp_pair_primary_load(cx);
-                }
+                Some(BrowserEffect::Notice(notice)) => self.push_workspace_notice(notice, cx),
+                Some(BrowserEffect::ReloadPair) => self.request_sftp_pair_primary_load(cx),
+                None => {}
             }
         }
     }
@@ -1162,11 +824,7 @@ impl WorkspaceApp {
         for surface in surfaces {
             let _scope = self.enter_sftp_surface(surface);
             self.sftp_view().update(cx, |sftp, cx| {
-                if sftp.current_remote_id.as_ref() != Some(&SftpRemoteId::Node(node_id.clone())) {
-                    return;
-                }
-                sftp.apply_router_sftp_ready(ready, cwd.clone());
-                cx.notify();
+                sftp.update_ready_for(node_id, ready, &cwd, cx)
             });
         }
     }

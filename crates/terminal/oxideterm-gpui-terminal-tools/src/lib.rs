@@ -3,9 +3,13 @@
 
 //! Native command bar, its contextual tools and their asynchronous UI state.
 pub mod bar;
+pub mod broadcast;
+pub mod history;
 mod model;
 pub mod options;
+pub mod privilege;
 pub mod suggestions;
+pub mod sync_groups;
 pub mod terminal_cwd;
 pub mod terminal_git;
 mod terminal_project;

@@ -1,32 +1,32 @@
 use super::*;
+use oxideterm_gpui_settings_view::desktop_edits::Destination;
 
 impl WorkspaceApp {
+    pub(in crate::workspace) fn open_settings_destination(
+        &mut self,
+        destination: Destination,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.settings_workspace.update(cx, |state, cx| {
+            state.navigate_to_destination(destination, cx)
+        });
+        self.close_settings_select();
+        self.focused_settings_input = None;
+        self.clear_ime_selection();
+        self.sync_settings_section_list_state(cx);
+        self.settings_workspace
+            .read(cx)
+            .scroll_to_destination(destination, || self.settings_dynamic_section_counts(cx));
+        self.open_settings(window, cx);
+    }
     pub(in crate::workspace) fn open_appearance_settings(
         &mut self,
         scheme: Option<bool>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings_workspace.update(cx, |settings, cx| {
-            settings.appearance_edit_dark = scheme.or(settings.appearance_edit_dark);
-            settings.set_active_tab(SettingsTab::Appearance, cx);
-            cx.notify();
-        });
-        self.close_settings_select();
-        self.focused_settings_input = None;
-        self.settings_workspace
-            .update(cx, |settings, _| settings.set_slider_drag(None));
-        self.clear_ime_selection();
-        self.sync_settings_section_list_state(cx);
-        self.settings_workspace
-            .read(cx)
-            .section_list
-            .state()
-            .scroll_to(gpui::ListOffset {
-                item_ix: 0,
-                offset_in_item: px(0.0),
-            });
-        self.open_settings(window, cx);
+        self.open_settings_destination(Destination::Appearance(scheme), window, cx);
     }
 
     pub(in crate::workspace) fn open_settings(
@@ -45,30 +45,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings_workspace.update(cx, |settings, cx| {
-            settings.set_active_tab(SettingsTab::Connections, cx);
-            settings.set_connections_page(
-                oxideterm_settings_model::ConnectionsSettingsPage::Import,
-                cx,
-            );
-        });
-        self.close_settings_select();
-        self.focused_settings_input = None;
-        self.settings_workspace
-            .update(cx, |settings, _| settings.set_slider_drag(None));
-        self.clear_ime_selection();
-        self.sync_settings_section_list_state(cx);
-        // Target the importer row directly so callers do not merely land at
-        // the top of a long Connections settings page.
-        self.settings_workspace
-            .read(cx)
-            .section_list
-            .scroll_to_section(
-                SettingsTab::Connections,
-                SettingsSectionId::ConnectionsImporters,
-                self.settings_dynamic_section_counts(cx),
-            );
-        self.open_settings(window, cx);
+        self.open_settings_destination(Destination::Import, window, cx);
     }
 
     pub(in crate::workspace) fn open_knowledge_settings(
@@ -76,16 +53,7 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings_workspace.update(cx, |settings, cx| {
-            settings.set_active_tab(SettingsTab::Knowledge, cx);
-        });
-        self.close_settings_select();
-        self.focused_settings_input = None;
-        self.settings_workspace
-            .update(cx, |settings, _| settings.set_slider_drag(None));
-        self.clear_ime_selection();
-        self.sync_settings_section_list_state(cx);
-        self.open_settings(window, cx);
+        self.open_settings_destination(Destination::Knowledge, window, cx);
     }
 
     pub(in crate::workspace) fn close_settings(

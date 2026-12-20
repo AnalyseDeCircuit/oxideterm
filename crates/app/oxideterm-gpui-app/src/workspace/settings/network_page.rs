@@ -1,9 +1,26 @@
 use super::*;
 use oxideterm_gpui_settings_view::mcp_page::McpSettingsRequest;
 use oxideterm_gpui_settings_view::proxy_page::ProxyRequest;
+use oxideterm_public_mcp_host::PublicMcpClientChange;
 
 use oxideterm_gpui_settings_view::mcp_page::public_mcp_stdio_json;
 impl WorkspaceApp {
+    fn apply_client_change(
+        &mut self,
+        id: oxideterm_public_mcp::ClientRef,
+        change: PublicMcpClientChange,
+        cx: &mut Context<Self>,
+    ) {
+        let start = matches!(change, PublicMcpClientChange::Enabled(true));
+        let close = matches!(change, PublicMcpClientChange::Remove);
+        match self.change_public_mcp_client(&id, change, cx) {
+            Ok(()) if start => self.start_public_mcp_delivery(cx),
+            Ok(()) if close => self.close_public_mcp_client_editor(cx),
+            Ok(()) => {}
+            Err(error) => self.public_mcp.record_action_error(error),
+        }
+        self.settings_workspace.update(cx, |_, cx| cx.notify());
+    }
     pub(in crate::workspace) fn open_public_mcp_client_editor(
         &mut self,
         client_ref: String,
@@ -138,45 +155,20 @@ impl WorkspaceApp {
             McpSettingsRequest::OpenEditor(client_ref_for_edit) => {
                 self.open_public_mcp_client_editor(client_ref_for_edit, cx);
             }
-            McpSettingsRequest::SetToolGroup(client_ref, tool_group, enabled) => {
-                if let Err(error) =
-                    self.set_public_mcp_client_tool_group(&client_ref, tool_group, enabled, cx)
-                {
-                    self.public_mcp.record_action_error(error);
-                }
-                self.settings_workspace.update(cx, |_, cx| cx.notify());
+            McpSettingsRequest::SetToolGroup(id, group, enabled) => {
+                self.apply_client_change(id, PublicMcpClientChange::ToolGroup(group, enabled), cx)
             }
-            McpSettingsRequest::SetMode(client_ref_for_mode, next_approval_mode) => {
-                if let Err(error) = self.set_public_mcp_client_approval_mode(
-                    &client_ref_for_mode,
-                    next_approval_mode,
-                    cx,
-                ) {
-                    self.public_mcp.record_action_error(error);
-                }
-                self.settings_workspace.update(cx, |_, cx| cx.notify());
+            McpSettingsRequest::SetMode(id, mode) => {
+                self.apply_client_change(id, PublicMcpClientChange::ApprovalMode(mode), cx)
             }
-            McpSettingsRequest::SetIncludeUserTerminals(client, include) => {
-                if let Err(error) = self.set_public_mcp_include_user_terminals(&client, include, cx)
-                {
-                    self.public_mcp.record_action_error(error);
-                }
-                self.settings_workspace.update(cx, |_, cx| cx.notify());
+            McpSettingsRequest::SetIncludeUserTerminals(id, value) => {
+                self.apply_client_change(id, PublicMcpClientChange::IncludeUserTerminals(value), cx)
             }
-            McpSettingsRequest::SetEnabled(client_ref_for_toggle, next_enabled) => {
-                if let Err(error) =
-                    self.set_public_mcp_client_enabled(&client_ref_for_toggle, next_enabled, cx)
-                {
-                    self.public_mcp.record_action_error(error);
-                }
-                self.settings_workspace.update(cx, |_, cx| cx.notify());
+            McpSettingsRequest::SetEnabled(id, enabled) => {
+                self.apply_client_change(id, PublicMcpClientChange::Enabled(enabled), cx)
             }
-            McpSettingsRequest::RemoveClient(client_ref_for_remove) => {
-                match self.remove_public_mcp_client(&client_ref_for_remove, cx) {
-                    Ok(()) => self.close_public_mcp_client_editor(cx),
-                    Err(error) => self.public_mcp.record_action_error(error),
-                }
-                self.settings_workspace.update(cx, |_, cx| cx.notify());
+            McpSettingsRequest::RemoveClient(id) => {
+                self.apply_client_change(id, PublicMcpClientChange::Remove, cx)
             }
             McpSettingsRequest::CloseEditor => {
                 self.close_public_mcp_client_editor(cx);

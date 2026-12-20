@@ -9,9 +9,8 @@ pub(super) use oxideterm_gpui_sftp::{
 use oxideterm_preview::TextLineEnding;
 pub(super) use oxideterm_sftp::SftpFileEntry;
 use oxideterm_sftp::{
-    RemoteSftpListing, SftpFileType, StoredTransferProgress,
-    TransferDirection as SftpTransferDirection, TransferProtocol as RemoteTransferProtocol,
-    browser_files::parent_path,
+    RemoteSftpListing, SftpFileType, TransferDirection as SftpTransferDirection,
+    TransferProtocol as RemoteTransferProtocol, browser_files::parent_path,
 };
 pub(in crate::workspace) mod bookmarks;
 pub(in crate::workspace) mod console;
@@ -19,13 +18,13 @@ pub(super) mod ftp;
 pub(super) use oxideterm_gpui_sftp::native_video;
 
 pub(super) use oxideterm_gpui_sftp::SftpPane;
-use oxideterm_gpui_sftp::native::{
-    DedicatedSftpConnectionSlot, SftpRoutes, SftpWorkers, configured_transfer_protocol,
-    load_remote_sftp_completion_listing, load_remote_sftp_listing, sftp_terminal_directory_pane,
-};
 pub(super) use oxideterm_gpui_sftp::native::{
     DedicatedSftpRouteSlot, SftpRemoteBackend, SftpSurfaceLease, StandaloneSftpRuntime,
     StandaloneSftpTabBinding,
+};
+use oxideterm_gpui_sftp::native::{
+    SftpRoutes, SftpWorkers, configured_transfer_protocol, load_remote_sftp_completion_listing,
+    sftp_terminal_directory_pane,
 };
 use oxideterm_sftp::join_remote_path as join_sftp_path;
 impl SftpRoutes for WorkspaceApp {

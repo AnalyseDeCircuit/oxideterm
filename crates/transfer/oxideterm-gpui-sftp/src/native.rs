@@ -14,7 +14,9 @@ use oxideterm_ssh::{
     ManagedKeyResolver, NodeRouter, SshConnectionHandle, SshPromptHandler,
 };
 use oxideterm_workspace::PaneId;
+mod browsing;
 mod console;
+pub use browsing::{BrowserEffect, BrowserPolicy, BrowserRoutes, SurfaceBinding};
 mod transfers;
 pub use console::{SftpConsoleRuntime, WorkspaceSftpConsoleHost};
 mod files;

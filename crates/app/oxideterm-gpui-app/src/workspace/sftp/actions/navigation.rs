@@ -98,45 +98,8 @@ impl WorkspaceApp {
         input: SftpInput,
         cx: &mut Context<Self>,
     ) {
-        let view = self.sftp_view().clone();
-        let Some(SftpCompletionLoad {
-            pane,
-            generation,
-            remote_id,
-            parent_path,
-        }) = view.update(cx, |state, cx| state.refresh_path_completion(input, cx))
-        else {
-            return;
-        };
-        let Some(backend) = self.sftp_remote_backend(&remote_id) else {
-            return;
-        };
-        let tx = view.read(cx).worker_sender();
-        self.forwarding_runtime.spawn(async move {
-            let result = load_remote_sftp_completion_listing(backend, &parent_path)
-                .await
-                .map(|listing| {
-                    listing
-                        .files
-                        .into_iter()
-                        .map(sftp_path_completion_candidate)
-                        .collect()
-                });
-            let _ = tx.send(match pane {
-                SftpPane::Local => SftpWorkerResult::PairPrimaryPathCompletion {
-                    generation,
-                    remote_id,
-                    parent_path,
-                    result,
-                },
-                SftpPane::Remote => SftpWorkerResult::RemotePathCompletion {
-                    generation,
-                    remote_id,
-                    parent_path,
-                    result,
-                },
-            });
-        });
+        self.sftp_workers()
+            .complete_path(self.sftp_view(), input, cx);
     }
 
     pub(in crate::workspace) fn accept_sftp_path_completion(

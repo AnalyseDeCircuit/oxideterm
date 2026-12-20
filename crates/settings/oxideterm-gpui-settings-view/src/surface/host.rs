@@ -46,7 +46,10 @@ pub trait SettingsSurfaceHost: Sized + 'static {
     fn settings_path(&self) -> &Path;
     fn data_directory(&self) -> oxideterm_settings::DataDirectoryInfo;
     fn history_failed(&self) -> bool;
-    fn command_specs(&self) -> (String, String);
+    fn components(&self) -> crate::components::SettingsComponents<'_>;
+    fn command_specs(&self) -> (String, String) {
+        crate::desktop_controls::command_specs_info(self.settings_path(), self.components().i18n)
+    }
     fn local_shells(&self) -> Vec<oxideterm_terminal::ShellInfo>;
     fn focused_input(&self) -> Option<(SettingsInput, &str)>;
     fn keybindings(&self, cx: &App) -> Vec<crate::keybindings::ActionDefinition>;

@@ -71,7 +71,7 @@ impl WorkspaceApp {
                     | SelectAnchorId::AiAutocomplete
             ) && self.has_ai_sidebar_floating_overlay(cx))
             || (anchor.id == SelectAnchorId::TerminalBroadcastMenu
-                && self.terminal.read(cx).broadcast_menu_open())
+                && self.terminal.read(cx).broadcast.broadcast_menu_open())
             || (anchor.id == SelectAnchorId::TerminalCommandBar
                 && self.terminal.read(cx).quick_commands.is_open())
             || (anchor.id == SelectAnchorId::TerminalCwdMenu

@@ -2,29 +2,15 @@ use super::{
     ClientRef, DomainRequest, PublicToolCall, ToolEnvelope, WorkspaceApp, finish_serialized,
 };
 use gpui::{App, Context};
+use oxideterm_gpui_public_mcp::routing::WindowLocation;
 use oxideterm_public_mcp::TerminalRef;
 use oxideterm_public_mcp_host::VisibleTerminal;
-use oxideterm_terminal::TerminalSessionKind;
 use oxideterm_workspace::TerminalSessionId;
 
 #[cfg(test)]
 use oxideterm_public_mcp::ToolGroup;
 #[cfg(test)]
 use std::sync::Arc;
-
-fn transport(kind: TerminalSessionKind) -> &'static str {
-    match kind {
-        TerminalSessionKind::LocalPty => "local",
-        TerminalSessionKind::SshPty => "ssh",
-        TerminalSessionKind::Telnet => "telnet",
-        TerminalSessionKind::Mosh => "mosh",
-        TerminalSessionKind::Et => "et",
-        TerminalSessionKind::Serial => "serial",
-        TerminalSessionKind::Ble => "ble",
-        TerminalSessionKind::ContainerExec => "container",
-        TerminalSessionKind::SftpConsole => "sftp_console",
-    }
-}
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn mark_manual_terminal_created(
@@ -102,65 +88,32 @@ impl WorkspaceApp {
 
     fn visible_mcp_terminals(&self, cx: &App) -> Vec<VisibleTerminal> {
         let host = self.tab_host.read(cx);
-        let mut rows = Vec::new();
-        let (mut main_tab, mut detached_windows) = (0, 0);
-        for tab in host.tabs() {
-            let (window, tab_index) = if host.detached_window_handle(tab.id).is_some() {
-                detached_windows += 1;
-                (1 + detached_windows, 1)
-            } else {
-                if host.is_outside_main_window(tab.id) {
-                    continue;
-                }
-                main_tab += 1;
-                (1, main_tab)
-            };
-            let Some(root) = &tab.root_pane else {
-                continue;
-            };
-            let mut panes = Vec::new();
-            root.collect_pane_ids(&mut panes);
-            for (index, pane_id) in panes.into_iter().enumerate() {
-                let Some(session_id) = root.session_id_for_pane(pane_id) else {
-                    continue;
-                };
-                let Some((creator, label)) = self.public_mcp.terminal_creator(session_id) else {
-                    continue;
-                };
-                let Some(pane) = host
-                    .terminal_location(session_id)
-                    .filter(|l| l.tab_id == tab.id && l.pane_id == pane_id)
-                    .and_then(|l| host.panes().get(&l.pane_id))
-                else {
-                    continue;
-                };
-                let pane = pane.read(cx);
-                let kind = if host
-                    .local_sessions
-                    .get(&session_id)
-                    .is_some_and(|local| local.discovery.is_some())
-                {
-                    "discovery_terminal"
+
+        self.public_mcp.visible_terminals(
+            host.tabs(),
+            |id| {
+                if host.detached_window_handle(id).is_some() {
+                    WindowLocation::Detached
+                } else if host.is_outside_main_window(id) {
+                    WindowLocation::Hidden
                 } else {
-                    transport(pane.session_kind())
-                };
-                rows.push(VisibleTerminal {
-                    session_id,
-                    session: pane.shared_session(),
-                    creator: creator.clone(),
-                    title: if label.is_empty() {
-                        kind.to_owned()
-                    } else {
-                        label.clone()
-                    },
-                    transport: kind,
-                    window,
-                    tab: tab_index,
-                    pane: index + 1,
-                });
-            }
-        }
-        rows
+                    WindowLocation::Main
+                }
+            },
+            |tab_id, pane_id, session_id| {
+                let location = host
+                    .terminal_location(session_id)
+                    .filter(|l| l.tab_id == tab_id && l.pane_id == pane_id)?;
+                let pane = host.panes().get(&location.pane_id)?.read(cx);
+                Some((
+                    host.local_sessions
+                        .get(&session_id)
+                        .is_some_and(|local| local.discovery.is_some()),
+                    pane.session_kind(),
+                    pane.shared_session(),
+                ))
+            },
+        )
     }
 
     pub(super) fn public_mcp_visible_terminal_label(

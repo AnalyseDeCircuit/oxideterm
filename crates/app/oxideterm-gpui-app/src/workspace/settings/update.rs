@@ -17,32 +17,10 @@ impl WorkspaceApp {
                 let _ = self.reload_watched_stores(*change, cx);
             }
             SettingsWorkspaceEvent::HighlightDraftChanged(input) => {
-                let Some(draft) = settings.read(cx).settings_entity_input_value(*input) else {
-                    return;
-                };
-                let mut next = self.settings_store.settings().clone();
-                if matches!(
-                    apply_persisted_settings_input_draft(&mut next, *input, draft),
-                    SettingsInputDraftApply::Applied
-                ) && &next != self.settings_store.settings()
-                {
-                    match self.settings_store.replace_and_save(next) {
-                        Ok(saved) => {
-                            settings.update(cx, |settings, cx| {
-                                settings.acknowledge_external_store_state();
-                                settings.queue_highlight_preferences_refresh(cx);
-                            });
-                            if let Ok(value) = serde_json::to_value(saved.settings) {
-                                self.emit_native_plugin_app_settings_changed(value, cx);
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(
-                                error = %format!("{error:#}"),
-                                "failed to save terminal highlight settings"
-                            );
-                        }
-                    }
+                if let Some(value) = settings.update(cx, |state, cx| {
+                    state.commit_highlight_draft(*input, &mut self.settings_store, cx)
+                }) {
+                    self.emit_native_plugin_app_settings_changed(value, cx);
                 }
             }
             SettingsWorkspaceEvent::RefreshTerminalHighlightPreferences => {

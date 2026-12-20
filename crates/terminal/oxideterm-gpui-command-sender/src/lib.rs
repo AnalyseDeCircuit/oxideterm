@@ -4,6 +4,7 @@ pub mod directory;
 pub mod dock;
 mod panel;
 mod state;
+pub mod suggestions;
 pub mod toolbar;
 pub use oxideterm_terminal_encoding::command_sender::{
     TerminalSenderFrame, TerminalSenderInputMode, TerminalSenderPacing,

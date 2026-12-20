@@ -181,12 +181,16 @@ impl WorkspaceApp {
             .collect();
         self.terminal.update(cx, |terminal, _| {
             // Settings refresh cannot recruit new windows into an already-running group.
-            terminal.sync_groups_mut().retain_groups(&saved_group_ids);
+            terminal
+                .broadcast
+                .sync_groups_mut()
+                .retain_groups(&saved_group_ids);
             if terminal
+                .broadcast
                 .selected_broadcast_group_id()
                 .is_some_and(|id| !saved_group_ids.contains(&id))
             {
-                terminal.clear_selected_broadcast_group();
+                terminal.broadcast.clear_selected_broadcast_group();
             }
         });
         if previous_settings.sidebar_ui.closed_session_retention_secs

@@ -25,6 +25,17 @@ pub enum PublicMcpSavedTerminal {
 }
 
 impl PublicMcpHost {
+    pub fn cancel_public_mcp_terminal_open_if_request_ended(&mut self, token: &str) -> bool {
+        let cancelled = self
+            .pending_terminal_opens
+            .get(token)
+            .is_none_or(|pending| pending.request.is_cancelled());
+        if cancelled {
+            self.pending_terminal_opens.remove(token);
+        }
+        cancelled
+    }
+
     pub fn terminal(
         &self,
         client: &ClientRef,

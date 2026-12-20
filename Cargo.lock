@@ -8446,6 +8446,7 @@ dependencies = [
  "oxideterm-terminal",
  "oxideterm-theme",
  "oxideterm-workspace",
+ "parking_lot",
  "raw-window-handle",
  "tempfile",
  "tokio",
@@ -8558,8 +8559,10 @@ dependencies = [
 name = "oxideterm-gpui-terminal-tools"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gpui",
  "oxideterm-ai",
+ "oxideterm-connections",
  "oxideterm-editor-core",
  "oxideterm-environment",
  "oxideterm-gpui-command-sender",
@@ -8575,6 +8578,7 @@ dependencies = [
  "oxideterm-workspace",
  "tempfile",
  "tokio",
+ "uuid",
  "zeroize",
 ]
 

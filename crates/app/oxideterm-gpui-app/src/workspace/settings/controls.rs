@@ -1,10 +1,10 @@
 use super::*;
 use oxideterm_gpui_settings_view::components::{SettingsWindowDispatch, SettingsWindowRequest};
-use oxideterm_gpui_settings_view::select_menu::{
-    ExternalSelect, KnowledgeSelectInputs, SelectMenuRequest, SettingsSelectMenu,
-    settings_select_popover,
+use oxideterm_gpui_settings_view::{
+    desktop_select::{self, SelectEffect, SelectHost, SelectInputs},
+    select_menu::KnowledgeSelectInputs,
+    theme_picker::{SettingsThemePicker, SettingsThemePickerFrame},
 };
-use oxideterm_gpui_settings_view::theme_picker::SettingsThemePickerFrame;
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn theme_picker_bindings(
@@ -13,48 +13,8 @@ impl WorkspaceApp {
         Rc<dyn Fn(&Window, &App) -> Option<SettingsThemePickerFrame>>,
         Rc<dyn Fn(SettingsSelect, String, &mut App)>,
     ) {
-        let owner = cx.entity().downgrade();
-        let frame = Rc::new({
-            let owner = owner.clone();
-            move |window: &Window, cx: &App| {
-                let owner = owner.upgrade()?;
-                let app = owner.read(cx);
-                let select = app.open_settings_select?;
-                select.theme_target()?;
-                let window_id = window.window_handle().window_id();
-                if app.open_settings_select_owner_window_id != Some(window_id) {
-                    return None;
-                }
-                let anchor = app
-                    .settings_select_anchors
-                    .get(&(window_id, select.anchor_id()))?;
-                Some(SettingsThemePickerFrame {
-                    tokens: app.tokens,
-                    i18n: app.i18n.clone(),
-                    width: f32::from(anchor.bounds.size.width)
-                        .max(app.tokens.metrics.ui_select_min_width),
-                    select,
-                })
-            }
-        });
-        let apply = Rc::new(move |select: SettingsSelect, id, cx: &mut App| {
-            let _ = owner.update(cx, |app, cx| {
-                if app.open_settings_select == Some(select)
-                    && let Some(target) = select.theme_target()
-                {
-                    app.close_settings_select();
-                    app.edit_settings(
-                        |settings| {
-                            target.apply_for_scheme(settings, select.theme_system_dark(), id)
-                        },
-                        cx,
-                    );
-                }
-            });
-        });
-        (frame, apply)
+        desktop_select::theme_picker_bindings(cx.weak_entity())
     }
-
     pub(super) fn settings_window_dispatch(cx: &Context<Self>) -> SettingsWindowDispatch {
         Self::settings_window_dispatch_for(cx.entity().downgrade())
     }
@@ -147,171 +107,8 @@ impl WorkspaceApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        // Select content follows the logical open state directly. Dropdowns
-        // never retain a second render-only state for exit animation.
-        let open_select = self.open_settings_select?;
-        let window_id = window.window_handle().window_id();
-        if self.open_settings_select_owner_window_id != Some(window_id) {
-            return None;
-        }
-        let anchor = self
-            .settings_select_anchors
-            .get(&(window_id, open_select.anchor_id()))
-            .copied()?;
-        let width =
-            f32::from(anchor.bounds.size.width).max(self.tokens.metrics.ui_select_min_width);
-        let popup = if open_select.theme_target().is_some() {
-            self.settings_views.theme_picker.clone().into_any_element()
-        } else {
-            self.render_settings_select_popup(open_select, window_id, width, cx)?
-        };
-
-        let owner = cx.entity().downgrade();
-        Some(settings_select_popover(
-            &self.tokens,
-            open_select,
-            anchor,
-            popup,
-            move |window, cx| {
-                let _ = owner.update(cx, |app, cx| {
-                    app.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
-                });
-            },
-        ))
+        desktop_select::overlay(self, window, cx)
     }
-
-    fn render_settings_select_popup(
-        &self,
-        open_select: SettingsSelect,
-        window_id: gpui::WindowId,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let knowledge_dialog_visible = self
-            .knowledge_page(cx)
-            .read(cx)
-            .knowledge_document_dialog_owned_by(window_id);
-        let active_tab = if knowledge_dialog_visible {
-            SettingsTab::Knowledge
-        } else {
-            self.settings_workspace.read(cx).route_snapshot().active_tab
-        };
-
-        let owner = cx.entity().downgrade();
-        let dispatch = Rc::new(move |request, window: &mut Window, cx: &mut App| {
-            let _ = owner.update(cx, |app, cx| match request {
-                SelectMenuRequest::Close => {
-                    app.close_settings_select();
-                    cx.notify();
-                }
-                SelectMenuRequest::AddDiscoverySource(source) => {
-                    app.close_settings_select();
-                    app.settings_workspace.update(cx, |state, cx| {
-                        state.edit_discovery_source(*source, &app.connection_store, &app.i18n, cx);
-                    });
-                    cx.notify();
-                }
-                SelectMenuRequest::Blur => app.blur_text_inputs(cx),
-                SelectMenuRequest::Focus(input) => {
-                    let value = app.current_settings_input_value(input, cx);
-                    app.focus_settings_input(input, value, cx);
-                    window.focus(&app.focus_handle, cx);
-                }
-                SelectMenuRequest::Edit(edit) => app.edit_settings(edit, cx),
-                SelectMenuRequest::Background(edit) => app.edit_background_style(edit, cx),
-                SelectMenuRequest::RemoteShell(mode) => {
-                    app.remote_shell_integration_mode_changed(mode, cx)
-                }
-                SelectMenuRequest::Trigger(clear_input, edit) => {
-                    app.edit_terminal_trigger(clear_input, edit, cx)
-                }
-                SelectMenuRequest::KnowledgeCollectionScope(scope) => {
-                    app.knowledge_page(cx).update(cx, |entity, cx| {
-                        entity.set_knowledge_collection_connection_id(scope);
-                        cx.notify();
-                    });
-                }
-                SelectMenuRequest::KnowledgeDocumentFormat(format) => {
-                    app.knowledge_page(cx).update(cx, |entity, cx| {
-                        entity.set_knowledge_document_format(format.to_owned());
-                        cx.notify();
-                    });
-                }
-                SelectMenuRequest::External(action) => match action {
-                    ExternalSelect::MarketplaceSort(sort) => {
-                        app.set_plugin_marketplace_sort(sort, cx)
-                    }
-                    ExternalSelect::ProviderType(provider_type) => {
-                        app.settings_views
-                            .ai_providers
-                            .update(cx, |view, cx| view.select_type(provider_type, cx));
-                    }
-                    ExternalSelect::McpTransport(transport) => {
-                        app.settings_workspace.update(cx, |state, cx| {
-                            state.update_ai_mcp(|draft| draft.transport = transport, cx)
-                        });
-                    }
-                    ExternalSelect::McpAuth(mode) => {
-                        app.settings_workspace.update(cx, |state, cx| {
-                            state.update_ai_mcp(|draft| draft.auth_header_mode = mode, cx)
-                        });
-                    }
-                },
-                SelectMenuRequest::CloseSemantic => app.close_semantic_scheme_editor(cx),
-                SelectMenuRequest::CloseHighlight => app.close_highlight_rule_editor(cx),
-                SelectMenuRequest::Highlight(index, edit) => app.edit_settings(
-                    |settings| {
-                        let _ = oxideterm_gpui_settings_view::highlight_page::HighlightEdit::Rule(
-                            index, edit,
-                        )
-                        .apply(settings);
-                    },
-                    cx,
-                ),
-                SelectMenuRequest::HighlightPreset(rules) => app.edit_settings(
-                    |settings| {
-                        let _ =
-                            oxideterm_gpui_settings_view::highlight_page::HighlightEdit::Preset(
-                                rules,
-                            )
-                            .apply(settings);
-                    },
-                    cx,
-                ),
-                SelectMenuRequest::ProxyAuth(mode) => app.handle_proxy_request(
-                    oxideterm_gpui_settings_view::proxy_page::ProxyRequest::Auth(mode),
-                    cx,
-                ),
-                SelectMenuRequest::SftpPresentation(preference) => {
-                    app.edit_settings(|settings| settings.sftp.presentation = preference, cx);
-                    if preference != oxideterm_settings::SftpPresentationPreference::Sidebar
-                        && let Some(node_id) = app.embedded_sftp_node_id.clone()
-                    {
-                        app.close_embedded_sftp_for_node(&node_id, cx);
-                    }
-                }
-            });
-        });
-        let ai = self.knowledge_page(cx).read(cx);
-        let select_menu = SettingsSelectMenu::for_settings(
-            self.settings_components(),
-            &self.settings_workspace,
-            &self.connection_store,
-            open_select,
-            &self.local_shells,
-            &self.terminal.read(cx).quick_commands.store.commands,
-            self.settings_views.ai_providers.read(cx).provider_type(),
-            KnowledgeSelectInputs {
-                connections: self.connection_store.connections(),
-                collection_scope: ai.knowledge_new_collection_connection_id(),
-                document_format: ai.knowledge_new_document_format(),
-            },
-            dispatch,
-            cx,
-        );
-        select_menu.render(active_tab, open_select, width, cx)
-    }
-
     pub(in crate::workspace) fn open_settings_select_from_pointer(
         &mut self,
         select_id: SettingsSelect,
@@ -352,50 +149,91 @@ impl WorkspaceApp {
         event: &KeyDownEvent,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(target) = self
-            .open_settings_select
-            .and_then(SettingsSelect::theme_target)
-        else {
-            return false;
-        };
-        let system_dark = self
-            .open_settings_select
-            .and_then(SettingsSelect::theme_system_dark);
-        if event.keystroke.modifiers.platform
-            || event.keystroke.modifiers.control
-            || event.keystroke.modifiers.alt
-        {
-            return false;
+        desktop_select::theme_key(self, event, cx)
+    }
+}
+impl SelectHost for WorkspaceApp {
+    fn select_id(&self) -> Option<SettingsSelect> {
+        self.open_settings_select
+    }
+    fn anchor(
+        &self,
+        window: gpui::WindowId,
+        select: SettingsSelect,
+    ) -> Option<oxideterm_gpui_ui::select::OverlayAnchor> {
+        if self.open_settings_select_owner_window_id != Some(window) {
+            return None;
         }
-        match event.keystroke.key.as_str() {
-            "escape" | "tab" => {
-                self.close_settings_select();
-                cx.notify();
-                true
+        self.settings_select_anchors
+            .get(&(window, select.anchor_id()))
+            .copied()
+    }
+    fn picker(&self) -> &Entity<SettingsThemePicker> {
+        &self.settings_views.theme_picker
+    }
+    fn inputs<'a>(&'a self, window: gpui::WindowId, cx: &'a App) -> SelectInputs<'a> {
+        let ai = self.knowledge_page(cx).read(cx);
+        SelectInputs {
+            shells: &self.local_shells,
+            commands: &self.terminal.read(cx).quick_commands.store.commands,
+            knowledge_dialog: ai.knowledge_document_dialog_owned_by(window),
+            knowledge: KnowledgeSelectInputs {
+                connections: self.connection_store.connections(),
+                collection_scope: ai.knowledge_new_collection_connection_id(),
+                document_format: ai.knowledge_new_document_format(),
+            },
+        }
+    }
+    fn close_select(&mut self) {
+        self.close_settings_select();
+    }
+    fn apply_select(
+        &mut self,
+        edit: Box<dyn FnOnce(&mut PersistedSettings)>,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit_settings(edit, cx);
+    }
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_transient_workspace_overlays_from_outside_pointer(window, cx);
+    }
+    fn select_effect(&mut self, action: SelectEffect, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            SelectEffect::Blur => self.blur_text_inputs(cx),
+            SelectEffect::Focus(input) => {
+                let value = self.current_settings_input_value(input, cx);
+                self.focus_settings_input(input, value, cx);
+                window.focus(&self.focus_handle, cx);
             }
-            "enter" | "space" | " " => {
-                if let Some(id) = self
-                    .settings_views
-                    .theme_picker
-                    .read(cx)
-                    .preview()
-                    .map(str::to_owned)
-                {
-                    self.close_settings_select();
-                    self.edit_settings(
-                        |settings| target.apply_for_scheme(settings, system_dark, id),
-                        cx,
-                    );
+            SelectEffect::Background(edit) => self.edit_background_style(edit, cx),
+            SelectEffect::RemoteShell(mode) => self.remote_shell_integration_mode_changed(mode, cx),
+            SelectEffect::Trigger(clear_input, edit) => {
+                self.edit_terminal_trigger(clear_input, edit, cx)
+            }
+            SelectEffect::KnowledgeCollectionScope(scope) => {
+                self.knowledge_page(cx).update(cx, |entity, cx| {
+                    entity.set_knowledge_collection_connection_id(scope);
+                    cx.notify();
+                });
+            }
+            SelectEffect::KnowledgeDocumentFormat(format) => {
+                self.knowledge_page(cx).update(cx, |entity, cx| {
+                    entity.set_knowledge_document_format(format.to_owned());
+                    cx.notify();
+                });
+            }
+            SelectEffect::MarketplaceSort(sort) => self.set_plugin_marketplace_sort(sort, cx),
+            SelectEffect::CloseSemantic => self.close_semantic_scheme_editor(cx),
+            SelectEffect::CloseHighlight => self.close_highlight_rule_editor(cx),
+            SelectEffect::ProxyAuth(mode) => self.handle_proxy_request(
+                oxideterm_gpui_settings_view::proxy_page::ProxyRequest::Auth(mode),
+                cx,
+            ),
+            SelectEffect::CloseSftp => {
+                if let Some(id) = self.embedded_sftp_node_id.clone() {
+                    self.close_embedded_sftp_for_node(&id, cx);
                 }
-                true
             }
-            "up" | "arrowup" | "down" | "arrowdown" | "home" | "end" => {
-                self.settings_views
-                    .theme_picker
-                    .update(cx, |picker, cx| picker.navigate(&event.keystroke.key, cx));
-                true
-            }
-            _ => false,
         }
     }
 }

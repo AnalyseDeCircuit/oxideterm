@@ -1,3 +1,4 @@
+use oxideterm_gpui_terminal_tools::broadcast::{BroadcastAction, BroadcastHost, BroadcastMenu};
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -133,9 +134,15 @@ impl WorkspaceApp {
         let broadcast_targets =
             self.terminal_broadcast_target_panes(active_pane_id.unwrap_or(PaneId(0)), cx);
         let broadcast_enabled = active_pane_id
-            .and_then(|pane| self.terminal.read(cx).sync_groups().member(pane))
+            .and_then(|pane| self.terminal.read(cx).broadcast.sync_groups().member(pane))
             .is_some_and(|member| {
-                !member.isolated && self.terminal.read(cx).sync_groups().enabled(member.group)
+                !member.isolated
+                    && self
+                        .terminal
+                        .read(cx)
+                        .broadcast
+                        .sync_groups()
+                        .enabled(member.group)
             });
         let broadcast_label = if broadcast_enabled {
             broadcast_targets.len().to_string()
@@ -314,474 +321,57 @@ impl WorkspaceApp {
         placement: TerminalBroadcastMenuPlacement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let entries = self.terminal_broadcast_entries(cx);
-        let groups = self.terminal_broadcast_groups().to_vec();
-        let active_pane_id = self.active_pane_id(cx);
-        let selected_group_id = self.terminal.read(cx).selected_broadcast_group_id();
         let group_editor = self
             .terminal
             .read(cx)
+            .broadcast
             .broadcast_group_editor()
             .map(|(kind, value)| (kind, value.to_string()));
-        let anchor_left = self
-            .select_anchors
-            .get(&SelectAnchorId::TerminalBroadcastMenu)
-            .map(|anchor| {
-                // Tauri uses Radix DropdownMenuContent with `align="end"`.
-                // Align to the trigger instead of the workspace root, because
-                // the AI sidebar changes the root width but not the terminal
-                // command-bar button's visual anchor.
-                terminal_broadcast_menu_left_for_trigger_right(f32::from(anchor.bounds.right()))
-            });
-
-        let mut menu = context_menu_event_boundary({
-            let menu = div()
-                .absolute()
-                .w(px(TERMINAL_BROADCAST_MENU_WIDTH))
-                .max_h(px(TERMINAL_BROADCAST_MENU_MAX_HEIGHT))
-                .rounded(px(self.tokens.radii.lg))
-                .border_1()
-                .border_color(rgb(theme.border))
-                .bg(rgba((theme.bg_elevated << 8) | 0xf2))
-                .shadow_lg()
-                .p(px(6.0))
-                .text_size(px(12.0));
-            if let Some(left) = anchor_left {
-                menu.left(px(left))
-            } else {
-                menu.right(px(12.0))
-            }
-        })
-        .id("terminal-broadcast-menu-scroll")
-        .overflow_y_scroll()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px(px(6.0))
-                .py(px(4.0))
-                .text_size(px(11.0))
-                .text_color(rgb(theme.text_muted))
-                .child(self.i18n.t("terminal.broadcast.groups"))
-                .child(
-                    div()
-                        .h(px(24.0))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .px(px(6.0))
-                        .rounded(px(self.tokens.radii.sm))
-                        .cursor_pointer()
-                        .hover(|button| button.bg(rgb(theme.bg_hover)))
-                        .child(Self::render_lucide_icon(
-                            LucideIcon::Plus,
-                            12.0,
-                            rgb(theme.accent),
-                        ))
-                        .child(self.i18n.t("terminal.broadcast.create_group"))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _event, window, cx| {
-                                this.begin_terminal_broadcast_group_create(window, cx);
-                                cx.stop_propagation();
-                            }),
-                        ),
-                ),
-        );
-        menu = match placement {
-            TerminalBroadcastMenuPlacement::Bottom(offset) => menu.bottom(px(offset)),
-            TerminalBroadcastMenuPlacement::Top(offset) => menu.top(px(offset)),
-        };
-
-        if groups.is_empty() && group_editor.is_none() {
-            menu = menu.child(
-                div()
-                    .px(px(8.0))
-                    .pb(px(8.0))
-                    .text_size(px(11.0))
-                    .text_color(rgb(theme.text_muted))
-                    .child(self.i18n.t("terminal.broadcast.no_groups")),
-            );
-        }
-
-        menu = menu.child(
-            div()
-                .h(px(30.0))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .rounded(px(self.tokens.radii.md))
-                .cursor_pointer()
-                .when(selected_group_id.is_none(), |row| {
-                    row.bg(rgba((theme.accent << 8) | 0x1f))
-                })
-                .hover(|row| row.bg(rgb(theme.bg_hover)))
-                .child(if selected_group_id.is_none() {
-                    Self::render_lucide_icon(LucideIcon::Check, 12.0, rgb(theme.accent))
-                } else {
-                    div().size(px(12.0)).into_any_element()
-                })
-                .child(self.i18n.t("terminal.broadcast.temporary_group"))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _event, _window, cx| {
-                        this.terminal.update(cx, |terminal, _cx| {
-                            terminal.clear_selected_broadcast_group();
-                        });
-                        cx.notify();
-                        cx.stop_propagation();
-                    }),
-                ),
-        );
-
-        for group in &groups {
-            let group_id = group.id;
-            let selected = selected_group_id == Some(group_id);
-            let member_count = self
-                .terminal
-                .read(cx)
-                .sync_groups()
-                .panes(Some(group_id))
-                .len();
-            let name = group.name.clone();
-            menu = menu.child(
-                div()
-                    .h(px(30.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .px(px(8.0))
-                    .rounded(px(self.tokens.radii.md))
-                    .cursor_pointer()
-                    .when(selected, |row| row.bg(rgba((theme.accent << 8) | 0x1f)))
-                    .hover(|row| row.bg(rgb(theme.bg_hover)))
-                    .child(if selected {
-                        Self::render_lucide_icon(LucideIcon::Check, 12.0, rgb(theme.accent))
-                    } else {
-                        div().size(px(12.0)).into_any_element()
-                    })
-                    .child(div().flex_1().truncate().child(name))
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(rgb(theme.accent))
-                            .child(self.i18n.t(
-                                if self.terminal.read(cx).sync_groups().enabled(Some(group_id)) {
-                                    "terminal.broadcast.sync_enabled"
-                                } else {
-                                    "terminal.broadcast.sync_disabled"
-                                },
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(rgb(theme.text_muted))
-                            .child(member_count.to_string()),
-                    )
-                    .child(
-                        div()
-                            .size(px(22.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(self.tokens.radii.sm))
-                            .hover(|button| button.bg(rgb(theme.bg_panel)))
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::Pencil,
-                                11.0,
-                                rgb(theme.text_muted),
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, window, cx| {
-                                    this.begin_terminal_broadcast_group_rename(
-                                        group_id, window, cx,
-                                    );
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .size(px(22.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(self.tokens.radii.sm))
-                            .hover(|button| button.bg(rgba((theme.error << 8) | 0x22)))
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::Trash2,
-                                11.0,
-                                rgb(theme.error),
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, _window, cx| {
-                                    this.delete_terminal_broadcast_group(group_id, cx);
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _event, _window, cx| {
-                            this.select_terminal_broadcast_group(group_id, cx);
-                            cx.stop_propagation();
-                        }),
-                    ),
-            );
-        }
-
-        if let Some((edit_kind, value)) = group_editor {
+        let editor = group_editor.map(|(edit_kind, value)| {
             let target = WorkspaceImeTarget::TerminalBroadcastGroupName;
             let valid = self.terminal_broadcast_group_name_valid(edit_kind, &value);
-            menu = menu.child(
-                div()
-                    .mt(px(4.0))
-                    .px(px(6.0))
-                    .pb(px(6.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        self.text_input_with_workspace_ime(
-                            target,
-                            self.workspace_text_input(
-                                target,
-                                TextInputView {
-                                    value: &value,
-                                    placeholder: self
-                                        .i18n
-                                        .t("terminal.broadcast.group_name_placeholder"),
-                                    focused: self
-                                        .terminal_tools
-                                        .read(cx)
-                                        .command_panel_input_focused,
-                                    caret_visible: self.input_caret.visible(),
-                                    secret: false,
-                                    selected_all: false,
-                                    selected_range: self.ime_selected_range_for_target(target, cx),
-                                    marked_text: self.marked_text_for_target(target, cx),
-                                },
-                            )
-                            .h(px(28.0)),
-                            Self::focus_command_panel_input,
-                            cx,
-                        ),
+            (
+                valid,
+                self.text_input_with_workspace_ime(
+                    target,
+                    self.workspace_text_input(
+                        target,
+                        TextInputView {
+                            value: &value,
+                            placeholder: self.i18n.t("terminal.broadcast.group_name_placeholder"),
+                            focused: self.terminal_tools.read(cx).command_panel_input_focused,
+                            caret_visible: self.input_caret.visible(),
+                            secret: false,
+                            selected_all: false,
+                            selected_range: self.ime_selected_range_for_target(target, cx),
+                            marked_text: self.marked_text_for_target(target, cx),
+                        },
                     )
-                    .child(
-                        div()
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(self.tokens.radii.sm))
-                            .when(valid, |button| {
-                                button
-                                    .cursor_pointer()
-                                    .hover(|button| button.bg(rgb(theme.bg_hover)))
-                            })
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::Save,
-                                12.0,
-                                rgb(if valid {
-                                    theme.accent
-                                } else {
-                                    theme.text_muted
-                                }),
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _event, _window, cx| {
-                                    if valid {
-                                        this.commit_terminal_broadcast_group_edit(cx);
-                                    }
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(self.tokens.radii.sm))
-                            .cursor_pointer()
-                            .hover(|button| button.bg(rgb(theme.bg_hover)))
-                            .child(Self::render_lucide_icon(
-                                LucideIcon::X,
-                                12.0,
-                                rgb(theme.text_muted),
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.terminal.update(cx, |terminal, _cx| {
-                                        terminal.cancel_broadcast_group_edit();
-                                    });
-                                    this.clear_ime_selection();
-                                    cx.notify();
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    ),
-            );
-        }
-
-        let tiled_panes = self.selected_terminal_tile_panes(cx);
-        let can_tile = self.tab_host.read(cx).can_tile_terminal_panes(&tiled_panes);
-        menu = menu.child(
-            div()
-                .px(px(6.0))
-                .py(px(4.0))
-                .child(self.terminal_sync_action_button(
-                    self.i18n.t("terminal.broadcast.tile_selected"),
-                    can_tile,
-                    |this, _, window, cx| {
-                        this.tile_selected_terminal_panes(window, cx);
-                        cx.stop_propagation();
-                    },
+                    .h(px(28.0)),
+                    Self::focus_command_panel_input,
                     cx,
-                ))
-                .when(!can_tile, |row| {
-                    row.child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(rgb(theme.text_muted))
-                            .child(
-                                self.i18n
-                                    .t("terminal.broadcast.tile_selection_hint")
-                                    .replace("{{max}}", &MAX_PANES_PER_TAB.to_string()),
-                            ),
-                    )
-                }),
-        );
-        let enabled = self.terminal.read(cx).broadcast_enabled();
-        let selected_count = self
-            .terminal
-            .read(cx)
-            .sync_groups()
-            .panes(selected_group_id)
-            .len();
-        menu = menu.child(
-            div()
-                .border_t_1()
-                .border_color(rgb(theme.border))
-                .mt(px(4.0))
-                .p(px(6.0))
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(self.i18n.t("terminal.broadcast.group_members"))
-                .child(self.terminal_sync_action_button(
-                    self.i18n.t(if enabled {
-                        "terminal.broadcast.pause_group"
-                    } else {
-                        "terminal.broadcast.start_group"
-                    }),
-                    selected_count > 0,
-                    |this, _, _, cx| {
-                        this.terminal
-                            .update(cx, |terminal, _| terminal.toggle_broadcast());
-                        cx.stop_propagation();
-                        cx.notify();
-                    },
-                    cx,
-                )),
-        );
-        menu = menu.child(
-            div()
-                .px(px(6.0))
-                .pb(px(6.0))
-                .text_size(px(11.0))
-                .text_color(rgb(theme.text_muted))
-                .child(self.i18n.t("terminal.broadcast.members_hint")),
-        );
-        if entries.is_empty() {
-            menu = menu.child(
-                div()
-                    .p(px(8.0))
-                    .child(self.i18n.t("terminal.broadcast.no_targets")),
-            );
-        }
-        for entry in entries {
-            let pane_id = entry.pane_id;
-            let member = self.terminal.read(cx).sync_groups().member(pane_id);
-            let checked = member.is_some_and(|member| member.group == selected_group_id);
-            let other_group = member.filter(|member| member.group != selected_group_id);
-            let row = div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .px(px(8.0))
-                .py(px(5.0))
-                .child(if checked {
-                    Self::render_lucide_icon(LucideIcon::Check, 12.0, rgb(theme.accent))
-                } else {
-                    div().size(px(12.0)).into_any_element()
-                })
-                .child(div().flex_1().min_w_0().truncate().child(entry.label))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(10.0))
-                        .text_color(rgb(theme.text_muted))
-                        .child(format!("#{}", pane_id.0)),
                 )
-                .when(Some(pane_id) == active_pane_id, |row| {
-                    row.child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(rgb(theme.accent))
-                            .child(self.i18n.t("terminal.broadcast.current")),
-                    )
-                })
-                .when_some(other_group, |row, member| {
-                    row.child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(rgb(theme.text_muted))
-                            .child(self.terminal_sync_group_name(member.group)),
-                    )
-                })
-                .when(checked, |row| {
-                    row.child(
-                        self.terminal_sync_action_button(
-                            self.i18n
-                                .t(if member.is_some_and(|member| member.isolated) {
-                                    "terminal.broadcast.resume_member"
-                                } else {
-                                    "terminal.broadcast.isolate_member"
-                                }),
-                            true,
-                            move |this, _, _, cx| {
-                                this.toggle_terminal_sync_isolation(pane_id, cx);
-                                cx.stop_propagation();
-                            },
-                            cx,
-                        ),
-                    )
-                });
-            menu = menu.child(self.render_terminal_broadcast_menu_action(
-                row,
-                other_group.is_some(),
-                false,
-                Some(rgb(theme.bg_hover)),
-                move |this, _, _, cx| {
-                    this.toggle_terminal_broadcast_group_member(pane_id, cx);
-                },
-                cx,
-            ));
+                .into_any_element(),
+            )
+        });
+        let entries = self.terminal_broadcast_entries(cx);
+        let tiled_panes = self.selected_terminal_tile_panes(cx);
+        BroadcastMenu {
+            state: &self.terminal.read(cx).broadcast,
+            groups: self.terminal_broadcast_groups(),
+            tokens: &self.tokens,
+            i18n: &self.i18n,
+            entries,
+            active_pane_id: self.active_pane_id(cx),
+            trigger_right: self
+                .select_anchors
+                .get(&SelectAnchorId::TerminalBroadcastMenu)
+                .map(|anchor| f32::from(anchor.bounds.right())),
+            can_tile: self.tab_host.read(cx).can_tile_terminal_panes(&tiled_panes),
+            placement,
         }
-
-        menu.into_any_element()
+        .render(self, editor, cx)
     }
-
     pub(in crate::workspace) fn terminal_sync_action_button(
         &self,
         label: String,
@@ -789,20 +379,12 @@ impl WorkspaceApp {
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        self.workspace_toolbar_action_button(
+        oxideterm_gpui_terminal_tools::broadcast::sync_button(
+            &self.tokens,
             label,
-            None,
-            oxideterm_gpui_ui::button::ToolbarButtonOptions {
-                button: oxideterm_gpui_ui::button::ButtonOptions {
-                    variant: oxideterm_gpui_ui::button::ButtonVariant::Ghost,
-                    disabled: !enabled,
-                    ..Default::default()
-                },
-                height: Some(22.0),
-                padding_x: Some(6.0),
-                ..Default::default()
-            },
-            cx.listener(listener),
+            enabled,
+            listener,
+            cx,
         )
     }
 
@@ -811,8 +393,18 @@ impl WorkspaceApp {
         pane_id: PaneId,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let member = self.terminal.read(cx).sync_groups().member(pane_id)?;
-        let enabled = self.terminal.read(cx).sync_groups().enabled(member.group);
+        let member = self
+            .terminal
+            .read(cx)
+            .broadcast
+            .sync_groups()
+            .member(pane_id)?;
+        let enabled = self
+            .terminal
+            .read(cx)
+            .broadcast
+            .sync_groups()
+            .enabled(member.group);
         let theme = self.tokens.ui;
         let state = if member.isolated {
             "terminal.broadcast.sync_isolated"
@@ -874,15 +466,66 @@ impl WorkspaceApp {
                 .into_any_element(),
         )
     }
-
-    pub(super) fn render_terminal_broadcast_menu_action(
+}
+impl BroadcastHost for WorkspaceApp {
+    fn broadcast_action(
+        &mut self,
+        action: BroadcastAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            BroadcastAction::Create => {
+                self.begin_terminal_broadcast_group_create(window, cx);
+            }
+            BroadcastAction::Temporary => {
+                self.terminal.update(cx, |terminal, _cx| {
+                    terminal.broadcast.clear_selected_broadcast_group();
+                });
+                cx.notify();
+            }
+            BroadcastAction::Rename(group_id) => {
+                self.begin_terminal_broadcast_group_rename(group_id, window, cx);
+            }
+            BroadcastAction::Delete(group_id) => {
+                self.delete_terminal_broadcast_group(group_id, cx);
+            }
+            BroadcastAction::Select(group_id) => {
+                self.select_terminal_broadcast_group(group_id, cx);
+            }
+            BroadcastAction::Commit => {
+                self.commit_terminal_broadcast_group_edit(cx);
+            }
+            BroadcastAction::Cancel => {
+                self.terminal.update(cx, |terminal, _cx| {
+                    terminal.broadcast.cancel_broadcast_group_edit();
+                });
+                self.clear_ime_selection();
+                cx.notify();
+            }
+            BroadcastAction::Tile => {
+                self.tile_selected_terminal_panes(window, cx);
+            }
+            BroadcastAction::Toggle => {
+                self.terminal
+                    .update(cx, |terminal, _| terminal.broadcast.toggle_broadcast());
+            }
+            BroadcastAction::Isolate(pane_id) => {
+                self.toggle_terminal_sync_isolation(pane_id, cx);
+            }
+            BroadcastAction::Member(pane_id) => {
+                self.toggle_terminal_broadcast_group_member(pane_id, cx);
+            }
+        }
+    }
+    fn render_terminal_broadcast_menu_action(
         &self,
         item: gpui::Div,
         disabled: bool,
         loading: bool,
         hover_bg: Option<gpui::Rgba>,
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> gpui::Div {
         // A pane owned by another group stays disabled until explicitly removed there.
         // Persistent menu rows still use one shared cx.listener wrapper so

@@ -65,20 +65,9 @@ fn adjusted_terminal_font_size(current: i64, delta: i64) -> Option<i64> {
     (next != current).then_some(next)
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum TerminalBroadcastMenuPlacement {
-    Bottom(f32),
-    Top(f32),
-}
-
-#[derive(Clone)]
-pub(in crate::workspace) struct TerminalBroadcastEntry {
-    pub(in crate::workspace) pane_id: PaneId,
-    pub(in crate::workspace) label: String,
-    pub(in crate::workspace) kind: TabKind,
-    pub(in crate::workspace) saved_connection:
-        Option<oxideterm_settings::TerminalBroadcastTargetRef>,
-}
+pub(in crate::workspace) use oxideterm_gpui_terminal_tools::broadcast::{
+    TerminalBroadcastEntry, TerminalBroadcastMenuPlacement,
+};
 
 pub(in crate::workspace) fn terminal_broadcast_target_ref(
     saved: &oxideterm_terminal_triggers::SavedConnectionRef,
@@ -1725,18 +1714,22 @@ impl WorkspaceApp {
 
     pub(super) fn toggle_terminal_broadcast(&mut self, cx: &mut Context<Self>) {
         let active = self.active_pane_id(cx);
-        let member = active.and_then(|pane| self.terminal.read(cx).sync_groups().member(pane));
+        let member =
+            active.and_then(|pane| self.terminal.read(cx).broadcast.sync_groups().member(pane));
         self.terminal.update(cx, |terminal, _| {
             if let Some(member) = member {
                 if member.isolated {
                     if let Some(pane) = active {
-                        terminal.sync_groups_mut().toggle_isolated(pane);
+                        terminal.broadcast.sync_groups_mut().toggle_isolated(pane);
                     }
                 } else {
-                    terminal.sync_groups_mut().toggle_enabled(member.group);
+                    terminal
+                        .broadcast
+                        .sync_groups_mut()
+                        .toggle_enabled(member.group);
                 }
             } else {
-                terminal.set_broadcast_menu_open(true);
+                terminal.broadcast.set_broadcast_menu_open(true);
             }
         });
         cx.notify();
@@ -1748,7 +1741,7 @@ impl WorkspaceApp {
         cx: &mut Context<Self>,
     ) {
         self.terminal.update(cx, |terminal, _| {
-            terminal.sync_groups_mut().toggle_isolated(pane)
+            terminal.broadcast.sync_groups_mut().toggle_isolated(pane)
         });
         cx.notify();
     }
@@ -1774,15 +1767,16 @@ impl WorkspaceApp {
         // Broadcast target selection is rendered as a Radix-style context menu.
         // Keep Esc, outside click, command overlay close, and toolbar toggles
         // on the same owner path instead of mutating the open flag ad hoc.
-        self.terminal
-            .update(cx, |terminal, _cx| terminal.dismiss_broadcast_menu())
+        self.terminal.update(cx, |terminal, _cx| {
+            terminal.broadcast.dismiss_broadcast_menu()
+        })
     }
 
     pub(in crate::workspace) fn toggle_terminal_broadcast_menu(&mut self, cx: &mut Context<Self>) {
         // Opening the broadcast target menu replaces sibling terminal command
         // popovers, matching browser overlay ownership where only one floating
         // command surface receives pointer/wheel events at a time.
-        let should_open = !self.terminal.read(cx).broadcast_menu_open();
+        let should_open = !self.terminal.read(cx).broadcast.broadcast_menu_open();
         self.dismiss_terminal_broadcast_menu(cx);
         if should_open {
             self.blur_terminal_quick_commands_input(cx);
@@ -1792,7 +1786,7 @@ impl WorkspaceApp {
             self.close_terminal_git_branch_picker(cx);
             self.close_terminal_project_panel(cx);
             self.terminal.update(cx, |terminal, _cx| {
-                terminal.set_broadcast_menu_open(true);
+                terminal.broadcast.set_broadcast_menu_open(true);
             });
         }
     }
@@ -1865,7 +1859,12 @@ impl WorkspaceApp {
         let modifiers = event.keystroke.modifiers;
 
         if self.terminal_tools.read(cx).command_panel_input_focused
-            && self.terminal.read(cx).broadcast_group_editor().is_some()
+            && self
+                .terminal
+                .read(cx)
+                .broadcast
+                .broadcast_group_editor()
+                .is_some()
             && !modifiers.platform
             && !modifiers.control
             && !modifiers.alt
@@ -1873,7 +1872,7 @@ impl WorkspaceApp {
             match key {
                 "escape" => {
                     self.terminal.update(cx, |terminal, _cx| {
-                        terminal.cancel_broadcast_group_edit();
+                        terminal.broadcast.cancel_broadcast_group_edit();
                     });
                     self.clear_ime_selection();
                     cx.notify();
@@ -3063,6 +3062,7 @@ impl WorkspaceApp {
         let selected_group_name = self
             .terminal
             .read(cx)
+            .broadcast
             .sync_groups()
             .member(pane_id)
             .and_then(|member| member.group)
@@ -3937,6 +3937,7 @@ impl WorkspaceApp {
 
         self.terminal
             .read(cx)
+            .broadcast
             .filter_broadcast_targets(source_pane_id, candidates)
     }
 
@@ -3944,7 +3945,9 @@ impl WorkspaceApp {
         let tab_host = self.tab_host.read(cx);
         let live_panes = tab_host.panes().keys().copied().collect::<HashSet<_>>();
         self.terminal.update(cx, |terminal, _cx| {
-            terminal.retain_live_broadcast_targets(&live_panes);
+            terminal
+                .broadcast
+                .retain_live_broadcast_targets(&live_panes);
         });
     }
 
@@ -3993,7 +3996,9 @@ impl WorkspaceApp {
     ) {
         let targets = self.resolve_terminal_broadcast_group(group_id, cx);
         self.terminal.update(cx, |terminal, _cx| {
-            terminal.select_broadcast_group(group_id, &targets);
+            terminal
+                .broadcast
+                .select_broadcast_group(group_id, &targets);
         });
         cx.notify();
     }
@@ -4021,7 +4026,7 @@ impl WorkspaceApp {
         self.terminal_tools
             .update(cx, |tools, _| tools.command_panel_input_focused = true);
         self.terminal.update(cx, |terminal, _cx| {
-            terminal.begin_broadcast_group_create();
+            terminal.broadcast.begin_broadcast_group_create();
         });
         self.ime_marked_text = None;
         self.clear_ime_selection();
@@ -4046,7 +4051,9 @@ impl WorkspaceApp {
         self.terminal_tools
             .update(cx, |tools, _| tools.command_panel_input_focused = true);
         self.terminal.update(cx, |terminal, _cx| {
-            terminal.begin_broadcast_group_rename(group_id, name);
+            terminal
+                .broadcast
+                .begin_broadcast_group_rename(group_id, name);
         });
         self.ime_marked_text = None;
         self.selected_ime_target = Some(WorkspaceImeTarget::TerminalBroadcastGroupName);
@@ -4060,15 +4067,11 @@ impl WorkspaceApp {
         edit_kind: terminal_entity::TerminalBroadcastGroupEditKind,
         name: &str,
     ) -> bool {
-        let name = name.trim();
-        !name.is_empty()
-            && self.terminal_broadcast_groups().iter().all(|group| {
-                matches!(
-                    edit_kind,
-                    terminal_entity::TerminalBroadcastGroupEditKind::Rename(group_id)
-                        if group.id == group_id
-                ) || !group.name.eq_ignore_ascii_case(name)
-            })
+        oxideterm_gpui_terminal_tools::broadcast::valid_name(
+            self.terminal_broadcast_groups(),
+            edit_kind,
+            name,
+        )
     }
 
     pub(in crate::workspace) fn commit_terminal_broadcast_group_edit(
@@ -4078,6 +4081,7 @@ impl WorkspaceApp {
         let Some((edit_kind, value)) = self
             .terminal
             .read(cx)
+            .broadcast
             .broadcast_group_editor()
             .map(|(kind, value)| (kind, value.trim().to_string()))
         else {
@@ -4116,7 +4120,7 @@ impl WorkspaceApp {
             cx,
         );
         self.terminal.update(cx, |terminal, _cx| {
-            terminal.cancel_broadcast_group_edit();
+            terminal.broadcast.cancel_broadcast_group_edit();
         });
         self.clear_ime_selection();
         if matches!(
@@ -4143,10 +4147,10 @@ impl WorkspaceApp {
             cx,
         );
         self.terminal.update(cx, |terminal, _cx| {
-            if terminal.selected_broadcast_group_id() == Some(group_id) {
-                terminal.clear_selected_broadcast_group();
+            if terminal.broadcast.selected_broadcast_group_id() == Some(group_id) {
+                terminal.broadcast.clear_selected_broadcast_group();
             }
-            terminal.cancel_broadcast_group_edit();
+            terminal.broadcast.cancel_broadcast_group_edit();
         });
         cx.notify();
     }
@@ -4156,10 +4160,15 @@ impl WorkspaceApp {
         pane_id: PaneId,
         cx: &mut Context<Self>,
     ) {
-        let group_id = self.terminal.read(cx).selected_broadcast_group_id();
+        let group_id = self
+            .terminal
+            .read(cx)
+            .broadcast
+            .selected_broadcast_group_id();
         if self
             .terminal
             .read(cx)
+            .broadcast
             .sync_groups()
             .member(pane_id)
             .is_some_and(|member| member.group != group_id)
@@ -4170,12 +4179,18 @@ impl WorkspaceApp {
             .terminal_broadcast_entries(cx)
             .into_iter()
             .find(|entry| entry.pane_id == pane_id);
-        self.terminal
-            .update(cx, |terminal, _| terminal.toggle_broadcast_target(pane_id));
+        self.terminal.update(cx, |terminal, _| {
+            terminal.broadcast.toggle_broadcast_target(pane_id)
+        });
         if let (Some(group_id), Some(target)) =
             (group_id, entry.and_then(|entry| entry.saved_connection))
         {
-            let members = self.terminal.read(cx).sync_groups().panes(Some(group_id));
+            let members = self
+                .terminal
+                .read(cx)
+                .broadcast
+                .sync_groups()
+                .panes(Some(group_id));
             let profile_still_used = self.terminal_broadcast_entries(cx).iter().any(|entry| {
                 members.contains(&entry.pane_id) && entry.saved_connection.as_ref() == Some(&target)
             });

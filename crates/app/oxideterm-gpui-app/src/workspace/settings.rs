@@ -1,8 +1,7 @@
 use gpui::{Div, Rgba};
 use oxideterm_settings::{Language, PersistedSettings, RemoteShellIntegrationMode};
 use oxideterm_settings_model::{
-    SettingsDynamicSectionCounts, SettingsInputDraftApply, SettingsSectionId, ThemeTarget,
-    ai_mcp_configs, ai_provider_views, apply_persisted_settings_input_draft,
+    SettingsDynamicSectionCounts, SettingsSectionId, ai_mcp_configs, ai_provider_views,
     cloud_sync_form_input_value_ref, plugin_setting_draft_to_value,
 };
 

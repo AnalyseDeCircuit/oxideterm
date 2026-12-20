@@ -31,9 +31,9 @@ impl WorkspaceApp {
         placeholder: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        self.settings_text_input_control_inner(
+        self.settings_controls_for(cx.entity(), cx).field(
             input,
-            value,
+            value.as_ref(),
             placeholder,
             None,
             TextInputContentAlign::Start,
@@ -41,57 +41,19 @@ impl WorkspaceApp {
             cx,
         )
     }
-
-    pub(in crate::workspace) fn settings_text_input_control_inner(
-        &self,
-        input: SettingsInput,
-        value: impl AsRef<str>,
-        placeholder: String,
-        width: Option<f32>,
-        align: TextInputContentAlign,
-        secret: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.settings_controls_for(cx.entity(), cx).field(
-            input,
-            value.as_ref(),
-            placeholder,
-            width,
-            align,
-            secret,
-            cx,
-        )
-    }
-
     pub(super) fn with_settings_controls<R>(
         &self,
         cx: &Context<Self>,
         render: impl FnOnce(oxideterm_gpui_settings_view::components::SettingsControls<'_>, &App) -> R,
     ) -> R {
-        self.with_settings_controls_for(cx.entity(), cx, render)
-    }
-
-    pub(super) fn with_settings_controls_for<R>(
-        &self,
-        owner: Entity<Self>,
-        cx: &App,
-        render: impl FnOnce(oxideterm_gpui_settings_view::components::SettingsControls<'_>, &App) -> R,
-    ) -> R {
-        render(self.settings_controls_for(owner, cx), cx)
+        render(self.settings_controls_for(cx.entity(), cx), cx)
     }
 
     pub(super) fn settings_document_text(
         &self,
         owner: Entity<Self>,
         cx: &App,
-    ) -> Rc<
-        dyn Fn(
-            oxideterm_gpui_settings_view::keybinding_page::KeybindingTextRole,
-            u64,
-            String,
-            u32,
-        ) -> AnyElement,
-    > {
+    ) -> oxideterm_gpui_settings_view::surface::SettingsDocumentText {
         use oxideterm_gpui_settings_view::keybinding_page::KeybindingTextRole;
         let text = self.selectable_text_render_state_for_entity(owner, cx);
         Rc::new(move |role, id, value, color| {

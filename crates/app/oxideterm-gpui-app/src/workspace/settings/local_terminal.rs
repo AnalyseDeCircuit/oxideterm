@@ -1,8 +1,6 @@
 use super::*;
 pub(in crate::workspace) use oxideterm_gpui_settings_view::local_terminal::expand_local_terminal_cwd;
-use oxideterm_gpui_settings_view::local_terminal::{
-    LOCAL_GIT_BASH_ID, LocalTerminalRequest, effective_local_shells,
-};
+use oxideterm_gpui_settings_view::local_terminal::{LocalTerminalRequest, effective_local_shells};
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn effective_local_shells_for_settings(
@@ -48,20 +46,9 @@ impl WorkspaceApp {
     ) {
         self.edit_settings(
             |settings| {
-                if let Some(path) = path {
-                    if settings.local_terminal.default_shell_id.is_none() {
-                        settings.local_terminal.default_shell_id = Some(shell_id.to_string());
-                    }
-                    settings
-                        .local_terminal
-                        .shell_paths
-                        .insert(shell_id.to_string(), path);
-                } else {
-                    settings.local_terminal.shell_paths.remove(shell_id);
-                }
-                if shell_id == LOCAL_GIT_BASH_ID {
-                    settings.local_terminal.git_bash_path = None;
-                }
+                oxideterm_gpui_settings_view::desktop_controls::update_shell_path(
+                    settings, shell_id, path,
+                )
             },
             cx,
         );

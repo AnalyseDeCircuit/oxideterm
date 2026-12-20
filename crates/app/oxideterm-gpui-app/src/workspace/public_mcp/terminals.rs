@@ -464,21 +464,6 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace) fn cancel_public_mcp_terminal_open_if_request_ended(
-        &mut self,
-        token: &str,
-    ) -> bool {
-        let cancelled = self
-            .public_mcp
-            .pending_terminal_opens
-            .get(token)
-            .is_none_or(|pending| pending.request.is_cancelled());
-        if cancelled {
-            self.public_mcp.pending_terminal_opens.remove(token);
-        }
-        cancelled
-    }
-
     pub(in crate::workspace) fn fail_standalone_terminal_open(
         &mut self,
         intent: &SshConnectionIntent,
@@ -505,45 +490,6 @@ impl WorkspaceApp {
         }
     }
 
-    pub(super) fn revoke_public_mcp_client_terminals(
-        &mut self,
-        client_ref: &oxideterm_public_mcp::ClientRef,
-        node_terminals: Option<Vec<TerminalRef>>,
-        cx: &mut Context<Self>,
-    ) {
-        let node_only = node_terminals.is_some();
-        let terminal_refs = node_terminals.unwrap_or_else(|| {
-            self.public_mcp
-                .client_terminals(client_ref)
-                .into_iter()
-                .filter(|id| self.public_mcp.terminal(client_ref, id).is_some())
-                .collect()
-        });
-        for terminal_ref in &terminal_refs {
-            self.live_sessions().stop_public_mcp_recordings(
-                client_ref,
-                Some(terminal_ref),
-                node_only,
-                cx,
-            );
-        }
-        let session_ids = terminal_refs
-            .into_iter()
-            .filter_map(|terminal_ref| self.public_mcp.remove_terminal(&terminal_ref))
-            .map(|record| record.session_id)
-            .collect::<Vec<_>>();
-        // The queued saved Mosh/ET opens do not use a public node lease.
-        if !node_only {
-            self.public_mcp.revoke_pending_terminal_opens(client_ref);
-        }
-        if !session_ids.is_empty() {
-            let _ = self.enqueue_public_mcp_terminal_window_effect(
-                PublicMcpTerminalWindowEffect::Revoke(session_ids),
-                cx,
-            );
-        }
-    }
-
     pub(in crate::workspace) fn release_public_mcp_terminal_for_closed_session(
         &mut self,
         session_id: TerminalSessionId,
@@ -552,19 +498,8 @@ impl WorkspaceApp {
         if !self.detached_local_terminals.contains_key(&session_id) {
             self.public_mcp.forget_creator(session_id);
         }
-        self.public_mcp.revoke_borrowed_session_handles(session_id);
-        let terminal_refs = self.public_mcp.terminals_for_session(session_id);
-        for (terminal_ref, client_ref) in terminal_refs {
-            // A UI-owned pane close revokes only its public handle; an SSH node
-            // remains owned by NodeRouter and any other registered consumers.
-            self.live_sessions().stop_public_mcp_recordings(
-                &client_ref,
-                Some(&terminal_ref),
-                false,
-                cx,
-            );
-            self.public_mcp.remove_terminal(&terminal_ref);
-        }
+        self.live_sessions()
+            .end_terminal_backend(session_id, true, cx);
     }
 
     pub(in crate::workspace) fn stop_public_mcp_recordings_for_session(
@@ -572,18 +507,8 @@ impl WorkspaceApp {
         session_id: TerminalSessionId,
         cx: &mut Context<Self>,
     ) {
-        self.public_mcp.revoke_borrowed_session_handles(session_id);
-        let terminal_refs = self.public_mcp.terminals_for_session(session_id);
-        for (terminal_ref, client_ref) in terminal_refs {
-            self.public_mcp.replace_terminal_backend(&terminal_ref);
-            // The public handle stays stable; recordings end at the old shell boundary.
-            self.live_sessions().stop_public_mcp_recordings(
-                &client_ref,
-                Some(&terminal_ref),
-                false,
-                cx,
-            );
-        }
+        self.live_sessions()
+            .end_terminal_backend(session_id, false, cx);
     }
 
     pub(in crate::workspace) fn terminal_pane_for_session(

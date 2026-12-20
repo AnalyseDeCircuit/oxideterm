@@ -6,6 +6,7 @@ mod desktops;
 mod directory;
 mod history;
 mod recordings;
+pub mod routing;
 mod terminals;
 
 pub use bridge::{Delivery, PublicMcpWorkspaceBridge};

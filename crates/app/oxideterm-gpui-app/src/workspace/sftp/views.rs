@@ -19,24 +19,11 @@ impl Drop for SftpSurfaceScope {
 
 impl WorkspaceApp {
     pub(in crate::workspace) fn background_transfer_host_label(&self, remote_key: &str) -> String {
-        if let Some(endpoint_id) = remote_key.strip_prefix("standalone-sftp:") {
-            self.standalone_sftp_sessions
-                .get(endpoint_id)
-                .map(|runtime| runtime.title.clone())
-        } else if let Some(endpoint_id) = remote_key.strip_prefix("ftp:") {
-            self.ftp_sessions
-                .get(endpoint_id)
-                .map(|runtime| runtime.options.host.clone())
-        } else if let Some(endpoint_id) = remote_key.strip_prefix("container:") {
-            self.container_file_sessions
-                .get(endpoint_id)
-                .map(|runtime| runtime.config.label.clone())
-        } else {
-            self.ssh_nodes
-                .get(&NodeId::new(remote_key))
-                .map(|node| node.title.clone())
-        }
-        .unwrap_or_else(|| self.i18n.t("sidebar.panels.sftp"))
+        self.browser_routes().transfer_title(
+            remote_key,
+            |node_id| self.ssh_nodes.get(node_id).map(|node| node.title.clone()),
+            &self.i18n,
+        )
     }
 
     pub(in crate::workspace) fn reveal_background_transfer(
@@ -64,27 +51,22 @@ impl WorkspaceApp {
             return;
         };
         let title = self.background_transfer_host_label(&transfer.node_id);
-        if let Some(endpoint) = transfer.node_id.strip_prefix("standalone-sftp:") {
-            if self.standalone_sftp_sessions.contains_key(endpoint) {
-                self.open_standalone_sftp_tab_surface(endpoint.to_owned(), title, None, cx);
-            }
-        } else if let Some(endpoint) = transfer.node_id.strip_prefix("ftp:") {
-            if self.ftp_sessions.contains_key(endpoint) {
-                self.open_standalone_sftp_tab_surface(endpoint.to_owned(), title, None, cx);
-            }
-        } else if let Some(endpoint) = transfer.node_id.strip_prefix("container:") {
-            if self.container_file_sessions.contains_key(endpoint) {
-                self.open_standalone_sftp_tab_surface(endpoint.to_owned(), title, None, cx);
-            }
-        } else {
-            let node_id = NodeId::new(transfer.node_id);
-            if self.ssh_nodes.contains_key(&node_id) {
-                if self.embedded_sftp_node_id.as_ref() == Some(&node_id) {
-                    self.open_sftp_sidebar_surface(node_id, None, cx);
-                } else {
-                    self.open_sftp_tab_surface(node_id, None, cx);
+        match self.browser_routes().transfer_target(&transfer.node_id) {
+            Some(
+                SftpRemoteId::Standalone(endpoint)
+                | SftpRemoteId::Ftp(endpoint)
+                | SftpRemoteId::Container(endpoint),
+            ) => self.open_standalone_sftp_tab_surface(endpoint, title, None, cx),
+            Some(SftpRemoteId::Node(node_id)) => {
+                if self.ssh_nodes.contains_key(&node_id) {
+                    if self.embedded_sftp_node_id.as_ref() == Some(&node_id) {
+                        self.open_sftp_sidebar_surface(node_id, None, cx);
+                    } else {
+                        self.open_sftp_tab_surface(node_id, None, cx);
+                    }
                 }
             }
+            _ => {}
         }
     }
 

@@ -3,28 +3,9 @@
 
 use super::*;
 use gpui::Task;
-use oxideterm_editor_core::utf16::replace_utf16;
-use std::{ops::Range, path::Path};
-#[derive(Default)]
-/// Keeps broadcast selection semantics together so stale targets cannot widen a command.
-struct TerminalBroadcastState {
-    groups: super::terminal_sync_groups::TerminalSyncGroups,
-    selected_group_id: Option<uuid::Uuid>,
-    group_editor: Option<TerminalBroadcastGroupEditor>,
-    menu_open: bool,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::workspace) enum TerminalBroadcastGroupEditKind {
-    Create,
-    Rename(uuid::Uuid),
-}
-
-struct TerminalBroadcastGroupEditor {
-    kind: TerminalBroadcastGroupEditKind,
-    value: String,
-}
-
+pub(in crate::workspace) use oxideterm_gpui_terminal_tools::broadcast::TerminalBroadcastGroupEditKind;
+use oxideterm_gpui_terminal_tools::broadcast::TerminalBroadcastState;
+use std::path::Path;
 pub(in crate::workspace) struct WorkspaceTerminalEntity {
     pub(super) last_ssh_terminal_panes: HashMap<NodeId, PaneId>,
     pub(super) sftp_focus_pane: Option<PaneId>,
@@ -35,7 +16,7 @@ pub(in crate::workspace) struct WorkspaceTerminalEntity {
     pub(super) cast_hidden: bool,
     pub(super) cast_tick_task: Option<Task<()>>,
     pub(super) quick_commands: quick_commands::TerminalQuickCommandsState,
-    broadcast: TerminalBroadcastState,
+    pub(super) broadcast: TerminalBroadcastState,
 }
 impl WorkspaceTerminalEntity {
     pub(in crate::workspace) fn new(settings_path: &Path) -> Self {
@@ -53,145 +34,8 @@ impl WorkspaceTerminalEntity {
         }
     }
 
-    pub(in crate::workspace) fn broadcast_enabled(&self) -> bool {
-        self.broadcast
-            .groups
-            .enabled(self.broadcast.selected_group_id)
-    }
-
-    pub(in crate::workspace) fn broadcast_menu_open(&self) -> bool {
-        self.broadcast.menu_open
-    }
-
     pub(in crate::workspace) fn cast_player_open(&self) -> bool {
         self.cast_player.is_some()
-    }
-
-    pub(in crate::workspace) fn sync_groups(
-        &self,
-    ) -> &super::terminal_sync_groups::TerminalSyncGroups {
-        &self.broadcast.groups
-    }
-
-    pub(in crate::workspace) fn sync_groups_mut(
-        &mut self,
-    ) -> &mut super::terminal_sync_groups::TerminalSyncGroups {
-        &mut self.broadcast.groups
-    }
-
-    pub(in crate::workspace) fn selected_broadcast_group_id(&self) -> Option<uuid::Uuid> {
-        self.broadcast.selected_group_id
-    }
-
-    pub(in crate::workspace) fn broadcast_group_editor(
-        &self,
-    ) -> Option<(TerminalBroadcastGroupEditKind, &str)> {
-        self.broadcast
-            .group_editor
-            .as_ref()
-            .map(|editor| (editor.kind, editor.value.as_str()))
-    }
-
-    pub(in crate::workspace) fn begin_broadcast_group_create(&mut self) {
-        self.broadcast.group_editor = Some(TerminalBroadcastGroupEditor {
-            kind: TerminalBroadcastGroupEditKind::Create,
-            value: String::new(),
-        });
-        self.broadcast.menu_open = true;
-    }
-
-    pub(in crate::workspace) fn begin_broadcast_group_rename(
-        &mut self,
-        group_id: uuid::Uuid,
-        name: String,
-    ) {
-        self.broadcast.group_editor = Some(TerminalBroadcastGroupEditor {
-            kind: TerminalBroadcastGroupEditKind::Rename(group_id),
-            value: name,
-        });
-        self.broadcast.menu_open = true;
-    }
-
-    pub(in crate::workspace) fn replace_broadcast_group_editor_text(
-        &mut self,
-        replacement_range: Option<Range<usize>>,
-        text: &str,
-    ) -> bool {
-        let Some(editor) = self.broadcast.group_editor.as_mut() else {
-            return false;
-        };
-        replace_utf16(&mut editor.value, replacement_range, text);
-        true
-    }
-
-    pub(in crate::workspace) fn cancel_broadcast_group_edit(&mut self) -> bool {
-        self.broadcast.group_editor.take().is_some()
-    }
-
-    pub(in crate::workspace) fn toggle_broadcast(&mut self) {
-        self.broadcast
-            .groups
-            .toggle_enabled(self.broadcast.selected_group_id);
-    }
-
-    pub(in crate::workspace) fn select_broadcast_group(
-        &mut self,
-        group_id: uuid::Uuid,
-        targets: &[PaneId],
-    ) {
-        self.broadcast.groups.initialize(Some(group_id), targets);
-        self.broadcast.selected_group_id = Some(group_id);
-    }
-
-    pub(in crate::workspace) fn clear_selected_broadcast_group(&mut self) {
-        // Selecting the temporary group does not stop any named group.
-        self.broadcast.selected_group_id = None;
-        self.broadcast.groups.initialize(None, &[]);
-    }
-
-    pub(in crate::workspace) fn dismiss_broadcast_menu(&mut self) -> bool {
-        let was_open = self.broadcast.menu_open;
-        self.broadcast.menu_open = false;
-        self.broadcast.group_editor = None;
-        was_open
-    }
-
-    pub(in crate::workspace) fn set_broadcast_menu_open(&mut self, open: bool) {
-        self.broadcast.menu_open = open;
-    }
-
-    pub(in crate::workspace) fn toggle_broadcast_target(&mut self, pane_id: PaneId) {
-        let group = self.broadcast.selected_group_id;
-        if self
-            .broadcast
-            .groups
-            .member(pane_id)
-            .is_some_and(|member| member.group == group)
-        {
-            self.broadcast.groups.remove(pane_id);
-        } else {
-            self.broadcast.groups.add(group, pane_id);
-        }
-        self.broadcast.menu_open = true;
-    }
-
-    pub(in crate::workspace) fn retain_live_broadcast_targets(
-        &mut self,
-        live_panes: &HashSet<PaneId>,
-    ) {
-        self.broadcast.groups.retain_panes(live_panes);
-    }
-
-    pub(in crate::workspace) fn filter_broadcast_targets(
-        &self,
-        source: PaneId,
-        candidates: Vec<PaneId>,
-    ) -> Vec<PaneId> {
-        let targets: HashSet<_> = self.broadcast.groups.targets(source).into_iter().collect();
-        candidates
-            .into_iter()
-            .filter(|pane| targets.contains(pane))
-            .collect()
     }
 }
 impl WorkspaceApp {
@@ -260,33 +104,51 @@ pub(super) mod tests {
         let second = uuid::Uuid::from_u128(2);
         let [a, b, c, d, outside] = [1, 2, 3, 4, 5].map(PaneId);
         terminal.update(cx, |terminal, _| {
-            terminal.select_broadcast_group(first, &[a, b]);
-            assert!(!terminal.broadcast_enabled());
-            terminal.toggle_broadcast();
-            terminal.select_broadcast_group(second, &[c, d]);
-            terminal.toggle_broadcast();
-            assert_eq!(terminal.selected_broadcast_group_id(), Some(second));
+            terminal.broadcast.select_broadcast_group(first, &[a, b]);
+            assert!(!terminal.broadcast.broadcast_enabled());
+            terminal.broadcast.toggle_broadcast();
+            terminal.broadcast.select_broadcast_group(second, &[c, d]);
+            terminal.broadcast.toggle_broadcast();
             assert_eq!(
-                terminal.filter_broadcast_targets(a, vec![b, c, d, outside]),
+                terminal.broadcast.selected_broadcast_group_id(),
+                Some(second)
+            );
+            assert_eq!(
+                terminal
+                    .broadcast
+                    .filter_broadcast_targets(a, vec![b, c, d, outside]),
                 vec![b]
             );
             assert_eq!(
-                terminal.filter_broadcast_targets(c, vec![a, b, d, outside]),
+                terminal
+                    .broadcast
+                    .filter_broadcast_targets(c, vec![a, b, d, outside]),
                 vec![d]
             );
             assert_eq!(
-                terminal.filter_broadcast_targets(outside, vec![a, b, c, d]),
+                terminal
+                    .broadcast
+                    .filter_broadcast_targets(outside, vec![a, b, c, d]),
                 vec![]
             );
-            terminal.retain_live_broadcast_targets(&HashSet::from([a, outside]));
-            assert_eq!(terminal.filter_broadcast_targets(a, vec![outside]), vec![]);
-            assert!(!terminal.broadcast_enabled());
+            terminal
+                .broadcast
+                .retain_live_broadcast_targets(&HashSet::from([a, outside]));
+            assert_eq!(
+                terminal
+                    .broadcast
+                    .filter_broadcast_targets(a, vec![outside]),
+                vec![]
+            );
+            assert!(!terminal.broadcast.broadcast_enabled());
 
             // An empty named broadcast group cannot be enabled.
-            terminal.select_broadcast_group(uuid::Uuid::new_v4(), &[]);
-            assert!(!terminal.broadcast_enabled());
-            terminal.toggle_broadcast();
-            assert!(!terminal.broadcast_enabled());
+            terminal
+                .broadcast
+                .select_broadcast_group(uuid::Uuid::new_v4(), &[]);
+            assert!(!terminal.broadcast.broadcast_enabled());
+            terminal.broadcast.toggle_broadcast();
+            assert!(!terminal.broadcast.broadcast_enabled());
         });
     }
 }

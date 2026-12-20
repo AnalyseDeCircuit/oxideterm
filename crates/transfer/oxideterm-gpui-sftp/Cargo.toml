@@ -28,6 +28,7 @@ tracing.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 uuid.workspace = true
+parking_lot.workspace = true
 oxideterm-connections.workspace = true
 oxideterm-ssh.workspace = true
 oxideterm-sftp-console.workspace = true

@@ -1,19 +1,22 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
 use std::collections::{HashMap, HashSet};
 
-use super::PaneId;
+use oxideterm_workspace::PaneId;
 
 // None identifies the temporary group; saved UUIDs retain their existing on-disk meaning.
-pub(super) type SyncGroupId = Option<uuid::Uuid>;
+pub type SyncGroupId = Option<uuid::Uuid>;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct SyncMember {
+pub struct SyncMember {
     pub group: SyncGroupId,
     pub isolated: bool,
 }
 
 /// Runtime membership owns no transport, terminal entity, input buffer, or background task.
 #[derive(Default)]
-pub(super) struct TerminalSyncGroups {
+pub struct TerminalSyncGroups {
     enabled: HashMap<SyncGroupId, bool>,
     members: HashMap<PaneId, SyncMember>,
 }

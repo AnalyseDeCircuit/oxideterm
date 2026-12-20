@@ -2,7 +2,7 @@ use super::*;
 use oxideterm_gpui_settings_view::general_page::GeneralRequest;
 
 use oxideterm_gpui_settings_view::command_specs::{
-    CommandSpecsBindings, CommandSpecsFrame, CommandSpecsOutcome, TerminalCommandSpecsAction,
+    CommandSpecsBindings, CommandSpecsOutcome, TerminalCommandSpecsAction,
 };
 
 impl WorkspaceApp {
@@ -60,21 +60,7 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn settings_data_directory_info(
         &self,
     ) -> oxideterm_settings::DataDirectoryInfo {
-        oxideterm_settings::data_directory_info().unwrap_or_else(|_| {
-            let path = self
-                .settings_store
-                .path()
-                .parent()
-                .unwrap_or_else(|| self.settings_store.path())
-                .to_path_buf();
-            oxideterm_settings::DataDirectoryInfo {
-                default_path: path.clone(),
-                path,
-                is_custom: false,
-                is_portable: false,
-                can_change: false,
-            }
-        })
+        oxideterm_gpui_settings_view::desktop_edits::data_directory_info(self.settings_store.path())
     }
 
     pub(in crate::workspace) fn cancel_settings_data_directory_confirm(
@@ -172,41 +158,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn command_specs_bindings(cx: &Context<Self>) -> CommandSpecsBindings {
-        let owner = cx.entity().downgrade();
-        let bindings = CommandSpecsBindings {
-            frame: Rc::new({
-                let owner = owner.clone();
-                move |cx| {
-                    let owner = owner.upgrade()?;
-                    let app = owner.read(cx);
-                    Some(CommandSpecsFrame {
-                        tokens: app.tokens,
-                        i18n: app.i18n.clone(),
-                        mono_font: settings_mono_font_family(app.settings_store.settings()),
-                        scroll: app
-                            .selectable_text_scroll_handle("terminal-command-specs-editor-scroll"),
-                    })
-                }
-            }),
-            controls: oxideterm_gpui_settings_view::surface::settings_controls_source(
-                owner.clone(),
-            ),
-            scroll: Rc::new({
-                let owner = owner.clone();
-                move |key, cx| {
-                    owner
-                        .upgrade()
-                        .map(|app| app.read(cx).selectable_text_scroll_handle(key))
-                        .unwrap_or_default()
-                }
-            }),
-            dispatch: Rc::new(move |action, window, cx| {
-                let _ = owner.update(cx, |app, cx| {
-                    app.handle_terminal_command_specs_action(action, window, cx)
-                });
-            }),
-        };
-        bindings
+        oxideterm_gpui_settings_view::desktop_controls::command_specs_bindings(cx.weak_entity())
     }
 
     pub(in crate::workspace) fn open_terminal_command_specs_editor(
@@ -214,14 +166,9 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let value = self.terminal_command_specs_editor_initial_value();
         self.prepare_modal_interaction_boundary(cx);
-        let path = super::terminal_command_bar::completion::terminal_command_specs_path(
-            self.settings_store.path(),
-        );
-        let summary = self.terminal_command_specs_summary();
-        self.settings_workspace.update(cx, |settings, cx| {
-            settings.open_command_specs(path.display().to_string(), summary, value, cx);
+        self.settings_workspace.update(cx, |state, cx| {
+            state.open_specs_file(self.settings_store.path(), &self.i18n, cx)
         });
         self.show_active_input_caret(cx);
         window.focus(&self.focus_handle, cx);
@@ -240,57 +187,14 @@ impl WorkspaceApp {
         }
     }
 
-    pub(in crate::workspace) fn load_terminal_command_specs_editor_value(&self) -> String {
-        let path = super::terminal_command_bar::completion::terminal_command_specs_path(
-            self.settings_store.path(),
-        );
-        std::fs::read_to_string(path).unwrap_or_default()
-    }
-
-    pub(in crate::workspace) fn terminal_command_specs_editor_initial_value(&self) -> String {
-        super::terminal_command_bar::completion::terminal_command_specs_editor_initial_json(
-            &self.load_terminal_command_specs_editor_value(),
-        )
-    }
-
-    pub(in crate::workspace) fn terminal_command_specs_summary(&self) -> String {
-        let built_in_count =
-            super::terminal_command_bar::completion::built_in_terminal_fig_specs().len();
-        let custom_count = super::terminal_command_bar::completion::user_terminal_fig_specs_count(
-            self.settings_store.path(),
-        );
-        self.i18n
-            .t("settings_view.terminal.command_specs_summary")
-            .replace("{builtIn}", &built_in_count.to_string())
-            .replace("{custom}", &custom_count.to_string())
-    }
-
-    pub(in crate::workspace) fn handle_terminal_command_specs_action(
+    pub(super) fn handle_terminal_command_specs_action(
         &mut self,
         action: TerminalCommandSpecsAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use super::terminal_command_bar::completion::{
-            normalize_terminal_command_specs_json, terminal_command_specs_example_json,
-            terminal_command_specs_path,
-        };
-        let path = terminal_command_specs_path(self.settings_store.path());
-        let result = self.settings_workspace.update(cx, |settings, cx| {
-            settings.apply_command_specs_action(
-                action,
-                &path,
-                terminal_command_specs_example_json,
-                normalize_terminal_command_specs_json,
-                || {
-                    oxideterm_terminal::command_completion::invalidate_user_terminal_fig_specs(
-                        self.settings_store.path(),
-                    );
-                    self.terminal_command_specs_summary()
-                },
-                &self.i18n,
-                cx,
-            )
+        let result = self.settings_workspace.update(cx, |state, cx| {
+            state.edit_specs_file(action, self.settings_store.path(), &self.i18n, cx)
         });
         match result {
             CommandSpecsOutcome::Closed => {

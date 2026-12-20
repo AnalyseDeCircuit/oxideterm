@@ -2,17 +2,12 @@ use std::collections::HashMap;
 
 use gpui::{App, Context, Window};
 use oxideterm_connections::SaveConnectionWithSftpPolicy;
-use oxideterm_et::EtBootstrapContext;
-use oxideterm_mosh::MoshBootstrapContext;
 use oxideterm_remote_desktop::RemoteDesktopSecret;
-use oxideterm_session_adapter::{
-    managed_key_resolver_from_store, ssh_config_from_saved_connection,
-};
+use oxideterm_session_adapter::ssh_config_from_saved_connection;
 use oxideterm_ssh::{
     HostKeyStatus, NativeSessionTreeConnectEndpoint, NativeSessionTreeConnectPlan, NodeId,
     NodeReadiness, SshConfig,
 };
-use oxideterm_terminal::{EtTerminalConfig, MoshTerminalConfig};
 
 use super::{
     ConnectionFormState, NativeProxyConnectRun,

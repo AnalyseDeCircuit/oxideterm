@@ -1576,7 +1576,14 @@ impl WorkspaceApp {
         let terminal_tab_visible = self.keyboard_content_tab(cx).is_some_and(is_terminal_tab);
         if terminal_tab_visible {
             let panel_focused = self.terminal_tools.read(cx).command_panel_input_focused;
-            if panel_focused && self.terminal.read(cx).broadcast_group_editor().is_some() {
+            if panel_focused
+                && self
+                    .terminal
+                    .read(cx)
+                    .broadcast
+                    .broadcast_group_editor()
+                    .is_some()
+            {
                 return Some(WorkspaceImeTarget::TerminalBroadcastGroupName);
             }
             let quick_command_input = {
@@ -2710,6 +2717,7 @@ impl WorkspaceApp {
             WorkspaceImeTarget::TerminalBroadcastGroupName => self
                 .terminal
                 .read(cx)
+                .broadcast
                 .broadcast_group_editor()
                 .map(|(_, value)| value.to_string()),
             WorkspaceImeTarget::TerminalCastSearch => self
@@ -3804,7 +3812,9 @@ impl WorkspaceApp {
             }
             WorkspaceImeTarget::TerminalBroadcastGroupName => {
                 if self.terminal.update(cx, |terminal, _cx| {
-                    terminal.replace_broadcast_group_editor_text(replacement_range, text)
+                    terminal
+                        .broadcast
+                        .replace_broadcast_group_editor_text(replacement_range, text)
                 }) {
                     self.show_active_input_caret(cx);
                     cx.notify();

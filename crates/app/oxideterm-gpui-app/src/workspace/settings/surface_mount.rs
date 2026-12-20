@@ -145,15 +145,8 @@ impl SettingsSurfaceHost for WorkspaceApp {
     fn history_failed(&self) -> bool {
         self.terminal_history_store.failed()
     }
-    fn command_specs(&self) -> (String, String) {
-        (
-            super::terminal_command_bar::completion::terminal_command_specs_path(
-                self.settings_store.path(),
-            )
-            .display()
-            .to_string(),
-            self.terminal_command_specs_summary(),
-        )
+    fn components(&self) -> oxideterm_gpui_settings_view::components::SettingsComponents<'_> {
+        self.settings_components()
     }
     fn local_shells(&self) -> Vec<ShellInfo> {
         self.effective_local_shells_for_settings(self.settings_store.settings())

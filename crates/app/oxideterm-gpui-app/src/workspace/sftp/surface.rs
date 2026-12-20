@@ -88,70 +88,13 @@ impl WorkspaceApp {
                 cx,
             );
         }
-        let remote_title = {
-            let raw = match &remote_id {
-                SftpRemoteId::Ftp(id) => self
-                    .connection_store
-                    .get_ftp_profile(id)
-                    .map(|p| p.name.clone())
-                    .or_else(|| {
-                        self.ftp_sessions.get(id).map(|r| {
-                            format!(
-                                "{}@{}:{}",
-                                r.options.username, r.options.host, r.options.port
-                            )
-                        })
-                    })
-                    .unwrap_or_else(|| id.clone()),
-                SftpRemoteId::Container(id) => self
-                    .container_file_sessions
-                    .get(id)
-                    .map(|r| r.config.label.clone())
-                    .unwrap_or_else(|| id.clone()),
-                SftpRemoteId::Node(node_id) => self
-                    .ssh_nodes
-                    .get(node_id)
-                    .map(|node| node.title.clone())
-                    .unwrap_or_else(|| node_id.0.clone()),
-                SftpRemoteId::Standalone(endpoint_id) => self
-                    .standalone_sftp_sessions
-                    .get(endpoint_id)
-                    .map(|runtime| runtime.title.clone())
-                    .unwrap_or_else(|| endpoint_id.clone()),
-            };
-            if self.privacy_mode {
-                oxideterm_gpui_ui::mask_display_name(&raw, None)
-            } else {
-                raw
-            }
-        };
-        let pair_primary_title =
-            self.sftp_pair_primary_remote_id(cx)
-                .map(|remote_id| match remote_id {
-                    SftpRemoteId::Ftp(id) => id,
-                    SftpRemoteId::Container(id) => self
-                        .container_file_sessions
-                        .get(&id)
-                        .map(|r| r.config.label.clone())
-                        .unwrap_or(id),
-                    SftpRemoteId::Node(node_id) => node_id.0,
-                    SftpRemoteId::Standalone(endpoint_id) => self
-                        .connection_store
-                        .get_standalone_sftp_profile(&endpoint_id)
-                        .map(|profile| profile.host.clone())
-                        .unwrap_or(endpoint_id),
-                });
-        let remote_title = match &remote_id {
-            SftpRemoteId::Standalone(endpoint_id) if endpoint_id.ends_with(":secondary") => {
-                let profile_id = endpoint_id.trim_end_matches(":secondary");
-                self.connection_store
-                    .get_standalone_sftp_profile(profile_id)
-                    .and_then(|profile| profile.secondary_endpoint.as_ref())
-                    .map(|endpoint| endpoint.host.clone())
-                    .unwrap_or(remote_title)
-            }
-            _ => remote_title,
-        };
+        let (remote_title, pair_primary_title) = self.browser_routes().browser_titles(
+            &remote_id,
+            self.sftp_pair_primary_remote_id(cx),
+            &self.connection_store,
+            self.privacy_mode,
+            |id| self.ssh_nodes.get(id).map(|node| node.title.clone()),
+        );
 
         self.mount_sftp_browser(
             false,

@@ -431,8 +431,9 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn selected_terminal_tile_panes(&self, cx: &App) -> Vec<PaneId> {
         let terminal = self.terminal.read(cx);
         let members = terminal
+            .broadcast
             .sync_groups()
-            .panes(terminal.selected_broadcast_group_id());
+            .panes(terminal.broadcast.selected_broadcast_group_id());
         // Match the visible checklist order, not the set's iteration order.
         self.terminal_broadcast_entries(cx)
             .into_iter()

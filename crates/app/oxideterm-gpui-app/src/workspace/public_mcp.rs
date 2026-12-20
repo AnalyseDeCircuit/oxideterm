@@ -1,8 +1,7 @@
 use gpui::{App, Context, Window};
 use oxideterm_gpui_ai::floating_approval::ExternalFloatingApproval;
 use oxideterm_public_mcp::{
-    ApprovalRef, ApprovalStatus, ClientApprovalMode, ClientRef, DomainRequest, PublicToolCall,
-    ToolEnvelope, ToolGroup,
+    ApprovalRef, ApprovalStatus, ClientRef, DomainRequest, PublicToolCall, ToolEnvelope,
 };
 use oxideterm_public_mcp_host::{
     PublicMcpClientChange, PublicMcpClientEffect, PublicMcpHostEffect,
@@ -192,81 +191,14 @@ impl WorkspaceApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.settings_workspace.update(cx, |settings, cx| {
-            settings.set_active_tab(oxideterm_settings_model::SettingsTab::Ai, cx);
-            settings.set_ai_page(oxideterm_settings_model::AiSettingsPage::Mcp, cx);
-        });
-        self.close_settings_select();
-        self.focused_settings_input = None;
-        self.settings_workspace
-            .update(cx, |settings, _| settings.set_slider_drag(None));
-        self.clear_ime_selection();
-        self.sync_settings_section_list_state(cx);
-        self.settings_workspace
-            .read(cx)
-            .section_list
-            .scroll_to_section(
-                oxideterm_settings_model::SettingsTab::Ai,
-                oxideterm_settings_model::SettingsSectionId::NetworkPublicMcp,
-                self.settings_dynamic_section_counts(cx),
-            );
-        self.open_settings(window, cx);
-    }
-
-    pub(in crate::workspace) fn set_public_mcp_client_enabled(
-        &mut self,
-        client: &ClientRef,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.change_public_mcp_client(client, PublicMcpClientChange::Enabled(enabled), cx)?;
-        if enabled {
-            self.start_public_mcp_delivery(cx);
-        }
-        Ok(())
-    }
-
-    pub(in crate::workspace) fn set_public_mcp_client_approval_mode(
-        &mut self,
-        client: &ClientRef,
-        mode: ClientApprovalMode,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.change_public_mcp_client(client, PublicMcpClientChange::ApprovalMode(mode), cx)
-    }
-
-    pub(in crate::workspace) fn set_public_mcp_include_user_terminals(
-        &mut self,
-        client: &ClientRef,
-        include: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.change_public_mcp_client(
-            client,
-            PublicMcpClientChange::IncludeUserTerminals(include),
+        self.open_settings_destination(
+            oxideterm_gpui_settings_view::desktop_edits::Destination::PublicMcp,
+            window,
             cx,
-        )
+        );
     }
 
-    pub(in crate::workspace) fn set_public_mcp_client_tool_group(
-        &mut self,
-        client: &ClientRef,
-        group: ToolGroup,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.change_public_mcp_client(client, PublicMcpClientChange::ToolGroup(group, enabled), cx)
-    }
-
-    pub(in crate::workspace) fn remove_public_mcp_client(
-        &mut self,
-        client: &ClientRef,
-        cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        self.change_public_mcp_client(client, PublicMcpClientChange::Remove, cx)
-    }
-
-    fn change_public_mcp_client(
+    pub(in crate::workspace) fn change_public_mcp_client(
         &mut self,
         client: &ClientRef,
         change: PublicMcpClientChange,
@@ -286,30 +218,30 @@ impl WorkspaceApp {
         effects: Vec<PublicMcpClientEffect>,
         cx: &mut Context<Self>,
     ) {
-        use PublicMcpClientEffect::*;
+        use oxideterm_gpui_public_mcp::routing::ClientCleanup;
         for effect in effects {
-            match effect {
-                RevokeRecordings => self
-                    .live_sessions()
-                    .stop_public_mcp_recordings(client, None, true, cx),
-                StopRecordings => self
-                    .live_sessions()
-                    .stop_public_mcp_recordings(client, None, false, cx),
-                CloseTerminals => self.revoke_public_mcp_client_terminals(client, None, cx),
-                CloseNodeTerminals(ids) => {
-                    self.revoke_public_mcp_client_terminals(client, Some(ids), cx)
+            match self.live_sessions().apply_client_effect(client, effect, cx) {
+                Some(ClientCleanup::Terminals {
+                    sessions: ids,
+                    revoke_pending,
+                }) => {
+                    if revoke_pending {
+                        self.public_mcp.revoke_pending_terminal_opens(client);
+                    }
+                    if !ids.is_empty() {
+                        let _ = self.enqueue_public_mcp_terminal_window_effect(
+                            terminals::PublicMcpTerminalWindowEffect::Revoke(ids),
+                            cx,
+                        );
+                    }
                 }
-                ReleaseBorrowedTerminals => self
-                    .public_mcp
-                    .release_public_mcp_borrowed_terminals(client),
-                CloseDesktops => self.revoke_public_mcp_client_desktops(client, cx),
-                SetDesktopObservation(enabled) => {
-                    self.set_public_mcp_client_desktop_observation(client, enabled, cx)
+                Some(ClientCleanup::Desktops(ids)) if !ids.is_empty() => {
+                    let _ = self.enqueue_public_mcp_desktop_window_effect(
+                        desktops::PublicMcpDesktopWindowEffect::Revoke(ids),
+                        cx,
+                    );
                 }
-                ReleaseDesktopInputs => self.release_public_mcp_client_desktop_inputs(client, cx),
-                ClearDesktopClipboard => {
-                    self.revoke_public_mcp_client_desktop_clipboard_content(client, cx)
-                }
+                _ => {}
             }
         }
     }
@@ -349,199 +281,111 @@ impl WorkspaceApp {
         delivery: PublicMcpWindowRequest,
         cx: &mut Context<Self>,
     ) {
-        let admission = self.public_mcp.admission();
-        let _dispatch = admission.lock();
-        let audit_context = {
-            let request = delivery.request();
-            if request.is_cancelled() {
-                return;
-            }
-            request.audit_context.clone()
-        };
-        oxideterm_audit::AuditContext::with_sync_request(audit_context.as_ref(), || {
-            if self.app_lock.locked {
-                delivery
-                    .into_request()
-                    .finish(ToolEnvelope::failed("The OxideTerm workspace is locked"));
-                return;
-            }
-            let request = match delivery {
-                PublicMcpWindowRequest::ConnectionDirectory(request) => {
-                    self.handle_public_mcp_connection_directory(*request);
+        delivery.with_admission(
+            self.public_mcp.admission(),
+            self.app_lock.locked,
+            |delivery| {
+                let request = match delivery {
+                    PublicMcpWindowRequest::ConnectionDirectory(request) => {
+                        self.handle_public_mcp_connection_directory(*request);
+                        return;
+                    }
+                    PublicMcpWindowRequest::InstallAddon { request, package } => {
+                        self.handle_public_mcp_addons_install(*request, package, cx);
+                        return;
+                    }
+                    PublicMcpWindowRequest::Call(request) => *request,
+                };
+                let Some(request) = self.live_sessions().dispatch_session(request, cx) else {
                     return;
-                }
-                PublicMcpWindowRequest::InstallAddon { request, package } => {
-                    self.handle_public_mcp_addons_install(*request, package, cx);
+                };
+                let Some(request) = self.dispatch_public_store_request(request, cx) else {
                     return;
-                }
-                PublicMcpWindowRequest::Call(request) => *request,
-            };
-            match &request.call {
-                PublicToolCall::RequestAccess(_) | PublicToolCall::RevokeAccess(_) => {
-                    let background = self.public_mcp.background().clone();
-                    match self
-                        .public_mcp
-                        .change_requested_access(&background, &request)
-                    {
-                        Ok((effects, response)) => {
-                            self.apply_public_mcp_client_effects(&request.client_ref, effects, cx);
-                            finish_serialized(request, response);
-                            cx.notify();
+                };
+                match &request.call {
+                    PublicToolCall::RequestAccess(_) | PublicToolCall::RevokeAccess(_) => {
+                        let background = self.public_mcp.background().clone();
+                        match self
+                            .public_mcp
+                            .change_requested_access(&background, &request)
+                        {
+                            Ok((effects, response)) => {
+                                self.apply_public_mcp_client_effects(
+                                    &request.client_ref,
+                                    effects,
+                                    cx,
+                                );
+                                finish_serialized(request, response);
+                                cx.notify();
+                            }
+                            Err(error) => request.finish(ToolEnvelope::failed(error)),
                         }
-                        Err(error) => request.finish(ToolEnvelope::failed(error)),
                     }
-                }
-                PublicToolCall::SaveConnection(_) => {
-                    self.handle_public_mcp_save_connection(request, cx)
-                }
-                PublicToolCall::RemoveConnection(_) => {
-                    self.handle_public_mcp_remove_connection(request, cx)
-                }
-                PublicToolCall::CredentialStatus(_) => {
-                    self.handle_public_mcp_credential_status(request)
-                }
-                PublicToolCall::StoreCredential(_) => {
-                    self.handle_public_mcp_store_credential(request, cx)
-                }
-                PublicToolCall::ForgetCredential(_) => {
-                    self.handle_public_mcp_forget_credential(request, cx)
-                }
-                PublicToolCall::SyncStatus(_)
-                | PublicToolCall::SyncPullPreview(_)
-                | PublicToolCall::SyncPublishPreview(_)
-                | PublicToolCall::SyncApplyPlan(_)
-                | PublicToolCall::SyncRestore(_) => self.handle_public_mcp_sync(request, cx),
-                PublicToolCall::ConnectNode(_) => self.handle_public_mcp_connect_node(request, cx),
-                PublicToolCall::DisconnectNode(_) => {
-                    self.handle_public_mcp_disconnect_node(request, cx)
-                }
-                PublicToolCall::OpenTerminal(_) => {
-                    self.handle_public_mcp_terminal_open(request, cx)
-                }
-                PublicToolCall::BrowseTerminals(_) => {
-                    self.handle_public_mcp_terminal_browse(request, cx)
-                }
-                PublicToolCall::ReleaseTerminal(_) => {
-                    self.public_mcp.handle_public_mcp_terminal_release(request)
-                }
-                PublicToolCall::TerminalState(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_terminal_state(request, cx),
-                PublicToolCall::TerminalHistory(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_terminal_history(request, cx),
-                PublicToolCall::ReadTerminal(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_terminal_read(request, cx),
-                PublicToolCall::FindTerminal(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_terminal_find(request, cx),
-                PublicToolCall::CheckDiscoveryTarget { target_ref } => {
-                    let available = self
-                        .public_mcp
-                        .resolve_discovery_target(&request.client_ref, target_ref)
-                        .is_some();
-                    if available {
-                        finish_serialized(request, serde_json::Value::Bool(true));
-                    } else {
-                        request.finish(ToolEnvelope::failed(
-                            "The discovery target changed or is unavailable",
-                        ));
+
+                    PublicToolCall::SyncStatus(_)
+                    | PublicToolCall::SyncPullPreview(_)
+                    | PublicToolCall::SyncPublishPreview(_)
+                    | PublicToolCall::SyncApplyPlan(_)
+                    | PublicToolCall::SyncRestore(_) => self.handle_public_mcp_sync(request, cx),
+                    PublicToolCall::ConnectNode(_) => {
+                        self.handle_public_mcp_connect_node(request, cx)
                     }
-                }
-                PublicToolCall::CheckTerminalInput {
-                    terminal_ref,
-                    input_state,
-                    control,
-                } => {
-                    match self.live_sessions().public_mcp_terminal_input_check(
-                        &request.client_ref,
-                        terminal_ref,
-                        input_state.as_ref(),
-                        *control,
-                        cx,
-                    ) {
-                        Ok(confirm) => {
-                            let mut result = ToolEnvelope::completed(confirm)
-                                .expect("booleans are serializable");
-                            result.terminal_backend = self
-                                .public_mcp
-                                .observable_terminal(&request.client_ref, terminal_ref)
-                                .map(|record| record.backend_lifetime);
-                            request.finish(result);
-                        }
-                        Err(reason) => request.finish(ToolEnvelope::failed(reason)),
+                    PublicToolCall::DisconnectNode(_) => {
+                        self.handle_public_mcp_disconnect_node(request, cx)
                     }
+                    PublicToolCall::OpenTerminal(_) => {
+                        self.handle_public_mcp_terminal_open(request, cx)
+                    }
+                    PublicToolCall::BrowseTerminals(_) => {
+                        self.handle_public_mcp_terminal_browse(request, cx)
+                    }
+
+                    PublicToolCall::CloseTerminal(_) => {
+                        self.handle_public_mcp_terminal_close(request, cx)
+                    }
+
+                    PublicToolCall::OpenDesktop(_) => {
+                        self.handle_public_mcp_desktop_open(request, cx)
+                    }
+
+                    PublicToolCall::ReconnectDesktop(_) => {
+                        self.handle_public_mcp_desktop_reconnect(request, cx)
+                    }
+                    PublicToolCall::CloseDesktop(_) => {
+                        self.handle_public_mcp_desktop_close(request, cx)
+                    }
+                    PublicToolCall::QuickCommandsSave(_) => {
+                        self.handle_public_mcp_quick_commands_save(request, cx)
+                    }
+                    PublicToolCall::QuickCommandsRemove(_) => {
+                        self.handle_public_mcp_quick_commands_remove(request, cx)
+                    }
+                    PublicToolCall::QuickCommandsRun(_) => {
+                        self.handle_public_mcp_quick_commands_run(request)
+                    }
+                    PublicToolCall::AddonsList(_) => {
+                        self.handle_public_mcp_addons_list(request, cx)
+                    }
+                    PublicToolCall::AddonsSetEnabled(_) => {
+                        self.handle_public_mcp_addons_set_enabled(request, cx)
+                    }
+                    PublicToolCall::AddonsRemove(_) => {
+                        self.handle_public_mcp_addons_remove(request, cx)
+                    }
+                    PublicToolCall::WorkspaceMount(_) => {
+                        let owner = self
+                            .ide_workspace
+                            .read(cx)
+                            .automation_file_system()
+                            .scoped_owner();
+                        self.public_mcp
+                            .background()
+                            .handle_public_mcp_workspace_mount(request, owner);
+                    }
+                    _ => request.finish(ToolEnvelope::failed("The request has no window handler")),
                 }
-                PublicToolCall::SubmitTerminal(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_terminal_submit(request, cx),
-                PublicToolCall::ResizeTerminal(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_terminal_resize(request, cx),
-                PublicToolCall::ControlTerminal(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_terminal_control(request, cx),
-                PublicToolCall::CloseTerminal(_) => {
-                    self.handle_public_mcp_terminal_close(request, cx)
-                }
-                PublicToolCall::RecordingsControl(_) | PublicToolCall::RecordingsStatus(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_recording(request, cx),
-                PublicToolCall::OpenDesktop(_) => self.handle_public_mcp_desktop_open(request, cx),
-                PublicToolCall::DesktopState(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_desktop_state(request, cx),
-                PublicToolCall::DesktopFrame(_) | PublicToolCall::DesktopAct(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_desktop_frame(request, cx),
-                PublicToolCall::DesktopInput(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_desktop_input(request, cx),
-                PublicToolCall::ResizeDesktop(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_desktop_resize(request, cx),
-                PublicToolCall::ReadDesktopClipboard(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_desktop_clipboard_read(request, cx),
-                PublicToolCall::WriteDesktopClipboard(_) => self
-                    .live_sessions()
-                    .handle_public_mcp_desktop_clipboard_write(request, cx),
-                PublicToolCall::ReconnectDesktop(_) => {
-                    self.handle_public_mcp_desktop_reconnect(request, cx)
-                }
-                PublicToolCall::CloseDesktop(_) => {
-                    self.handle_public_mcp_desktop_close(request, cx)
-                }
-                PublicToolCall::QuickCommandsSave(_) => {
-                    self.handle_public_mcp_quick_commands_save(request, cx)
-                }
-                PublicToolCall::QuickCommandsRemove(_) => {
-                    self.handle_public_mcp_quick_commands_remove(request, cx)
-                }
-                PublicToolCall::QuickCommandsRun(_) => {
-                    self.handle_public_mcp_quick_commands_run(request)
-                }
-                PublicToolCall::AddonsList(_) => self.handle_public_mcp_addons_list(request, cx),
-                PublicToolCall::AddonsSetEnabled(_) => {
-                    self.handle_public_mcp_addons_set_enabled(request, cx)
-                }
-                PublicToolCall::AddonsRemove(_) => {
-                    self.handle_public_mcp_addons_remove(request, cx)
-                }
-                PublicToolCall::WorkspaceMount(_) => {
-                    let owner = self
-                        .ide_workspace
-                        .read(cx)
-                        .automation_file_system()
-                        .scoped_owner();
-                    self.public_mcp
-                        .background()
-                        .handle_public_mcp_workspace_mount(request, owner);
-                }
-                _ => request.finish(ToolEnvelope::failed("The request has no window handler")),
-            }
-        });
+            },
+        );
     }
 
     fn handle_public_mcp_connect_node(&mut self, request: DomainRequest, cx: &mut Context<Self>) {

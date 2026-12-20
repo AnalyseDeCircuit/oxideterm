@@ -8,6 +8,8 @@ license.workspace = true
 version = "0.1.0"
 
 [dependencies]
+oxideterm-connections.workspace = true
+uuid.workspace = true
 gpui.workspace = true
 oxideterm-ai.workspace = true
 oxideterm-editor-core.workspace = true
@@ -27,5 +29,6 @@ tokio.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempfile = "3.23"

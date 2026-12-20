@@ -468,7 +468,7 @@ impl WorkspaceApp {
         disabled: bool,
         loading: bool,
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> gpui::Div {
         self.workspace_context_menu_action_with_dismissal(
             item,
@@ -488,7 +488,7 @@ impl WorkspaceApp {
         loading: bool,
         style: oxideterm_gpui_ui::context_menu::ContextMenuActionableStyle,
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> gpui::Div {
         // Checkbox-like Radix menu rows, such as terminal broadcast targets,
         // keep the menu open after activation but must still share the same
@@ -507,7 +507,7 @@ impl WorkspaceApp {
         dismissal: WorkspaceContextMenuDismissal,
         close_menu: impl Fn(&mut Self) + 'static,
         listener: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
+        cx: &Context<Self>,
     ) -> gpui::Div {
         // Browser/Radix context-menu item activation has a common sequence:
         // ignore disabled/loading rows, apply the menu's dismissal policy, run

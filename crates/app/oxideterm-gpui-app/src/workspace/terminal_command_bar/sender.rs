@@ -7,10 +7,9 @@
 use super::*;
 use crate::workspace::terminal_command_sender::{
     CompactSuggestionMode, TerminalCommandSenderDocumentSnapshot, TerminalCommandSenderId,
-    TerminalCommandSenderStatus, TerminalCommandSenderTarget, TerminalCommandSenderTargetScope,
+    TerminalCommandSenderTarget, TerminalCommandSenderTargetScope,
 };
 use oxideterm_editor_core::utf16::{byte_index_for_utf16, replace_utf16};
-use oxideterm_terminal::TerminalSenderInputMode;
 use zeroize::Zeroizing;
 
 use oxideterm_gpui_command_sender::dock::{
@@ -89,8 +88,8 @@ impl WorkspaceApp {
         } else {
             Vec::new()
         };
-        let show_history = suggestion_mode == CompactSuggestionMode::History
-            && Self::terminal_command_sender_supports_suggestions(snapshot);
+        let show_history =
+            suggestion_mode == CompactSuggestionMode::History && snapshot.supports_suggestions();
         let show_suggestions = focused && (show_history || !suggestions.is_empty());
         let selected_range = self.ime_selected_range_for_target(target, cx);
         let marked_text = self.marked_text_for_target(target, cx);
@@ -192,31 +191,10 @@ impl WorkspaceApp {
         draft: &str,
         cx: &App,
     ) -> Option<String> {
-        if snapshot.input_mode != TerminalSenderInputMode::Text
-            || snapshot.target_scope != TerminalCommandSenderTargetScope::Current
-            || snapshot.status == TerminalCommandSenderStatus::Running
-            || draft.is_empty()
-            || draft
-                .chars()
-                .any(|character| matches!(character, '\n' | '\r'))
-        {
-            return None;
-        }
-        self.active_pane(cx)
-            .and_then(|pane| pane.read(cx).history_ghost_text_for_input(draft))
-            .filter(|suffix| {
-                !suffix
-                    .chars()
-                    .any(|character| matches!(character, '\n' | '\r'))
-            })
-    }
-
-    fn terminal_command_sender_supports_suggestions(
-        snapshot: &TerminalCommandSenderDocumentSnapshot,
-    ) -> bool {
-        snapshot.input_mode == TerminalSenderInputMode::Text
-            && snapshot.target_scope == TerminalCommandSenderTargetScope::Current
-            && snapshot.status != TerminalCommandSenderStatus::Running
+        snapshot.ghost_text(draft, |input| {
+            self.active_pane(cx)
+                .and_then(|pane| pane.read(cx).history_ghost_text_for_input(input))
+        })
     }
 
     fn terminal_command_sender_compact_suggestions(
@@ -225,7 +203,7 @@ impl WorkspaceApp {
         mode: CompactSuggestionMode,
         cx: &mut Context<Self>,
     ) -> Vec<TerminalCommandSuggestion> {
-        if !Self::terminal_command_sender_supports_suggestions(snapshot) {
+        if !snapshot.supports_suggestions() {
             return Vec::new();
         }
         let draft = self
@@ -464,7 +442,13 @@ impl WorkspaceApp {
         self.close_terminal_quick_commands_panel(cx);
         self.dismiss_terminal_recording_menu();
         self.dismiss_terminal_highlight_popover();
-        if self.terminal.read(cx).broadcast_group_editor().is_none() {
+        if self
+            .terminal
+            .read(cx)
+            .broadcast
+            .broadcast_group_editor()
+            .is_none()
+        {
             self.dismiss_terminal_broadcast_menu(cx);
         }
         self.ime_marked_text = None;
