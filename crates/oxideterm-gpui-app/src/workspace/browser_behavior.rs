@@ -1,12 +1,7 @@
-pub(crate) use oxideterm_gpui_ui::context_menu::clamp_context_menu_position;
-
 use super::WorkspaceApp;
 use gpui::Context;
 
-pub(crate) use oxideterm_gpui_ui::select::{
-    BrowserFocusOrigin, BrowserSelectKeyDirection, browser_select_next_index,
-    close_browser_trigger_select,
-};
+pub(crate) use oxideterm_gpui_ui::select::{BrowserFocusOrigin, close_browser_trigger_select};
 
 pub(crate) use oxideterm_gpui_ui::confirm::{
     ModalFooterInputKeyAction, ModalFooterKeyAction, modal_footer_input_key_action,

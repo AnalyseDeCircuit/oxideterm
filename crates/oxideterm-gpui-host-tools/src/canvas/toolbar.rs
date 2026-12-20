@@ -129,6 +129,7 @@ impl ConnectionCanvasView {
             .child(
                 div()
                     .min_w_0()
+                    .when(self.workspace_preview, |group| group.overflow_hidden())
                     .flex()
                     .items_center()
                     .gap(px(10.0))
@@ -163,13 +164,17 @@ impl ConnectionCanvasView {
                             .font_family(mono_family.clone())
                             .text_size(px(frame.tokens.metrics.ui_text_2xs))
                             .text_color(rgb(theme.text_muted))
-                            .child(format!(
-                                "{} {} · {} {}",
-                                active,
-                                frame.i18n.t("connections.monitor.active"),
-                                idle,
-                                frame.i18n.t("connections.monitor.idle"),
-                            )),
+                            .child(if self.workspace_preview {
+                                format!("{} {}", active, frame.i18n.t("connections.monitor.active"))
+                            } else {
+                                format!(
+                                    "{} {} · {} {}",
+                                    active,
+                                    frame.i18n.t("connections.monitor.active"),
+                                    idle,
+                                    frame.i18n.t("connections.monitor.idle"),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -187,63 +192,70 @@ impl ConnectionCanvasView {
                             .text_color(rgb(theme.text_muted))
                             .child(format!("T:{}", terminals))
                             .child(format!("SFTP:{}", sftp))
-                            .child(format!("FWD:{}", layout.active_forward_count))
+                            .when(!self.workspace_preview, |row| {
+                                row.child(format!("FWD:{}", layout.active_forward_count))
+                            })
                             .when(ide > 0, |row| row.child(format!("IDE:{}", ide))),
                     )
-                    .child(
-                        div()
-                            .id("canvas-attention-pill")
-                            .px(px(8.0))
-                            .py(px(3.0))
-                            .rounded(px(frame.tokens.radii.md))
-                            .cursor(CursorStyle::PointingHand)
-                            .border_1()
-                            .border_color(rgba(
-                                (attention_color << 8) | if attention_open { 0xbb } else { 0x55 },
-                            ))
-                            .bg(rgba(
-                                (attention_color << 8)
-                                    | if attention_count > 0 { 0x20 } else { 0x10 },
-                            ))
-                            .hover(|s| s.bg(rgba((attention_color << 8) | 0x2c)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _event, _window, cx| {
-                                    this.host_tools.update(cx, |host_tools, cx| {
-                                        host_tools.toggle_canvas_attention(cx);
-                                    });
-                                    cx.stop_propagation();
-                                }),
-                            )
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .child(Self::render_lucide_icon(
-                                if attention_count > 0 {
-                                    LucideIcon::AlertTriangle
-                                } else {
-                                    LucideIcon::CheckCircle
-                                },
-                                12.0,
-                                rgb(attention_color),
-                            ))
-                            .child(
-                                div()
-                                    .font_family(mono_family)
-                                    .text_size(px(frame.tokens.metrics.ui_text_2xs))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(rgb(attention_color))
-                                    .child(if attention_count > 0 {
-                                        format!(
-                                            "{} {}",
-                                            attention_count,
-                                            frame.i18n.t("connections.monitor.overview_attention")
-                                        )
-                                    } else {
-                                        frame.i18n.t("connections.monitor.live")
+                    .when(!self.workspace_preview, |group| {
+                        group.child(
+                            div()
+                                .id("canvas-attention-pill")
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(frame.tokens.radii.md))
+                                .cursor(CursorStyle::PointingHand)
+                                .border_1()
+                                .border_color(rgba(
+                                    (attention_color << 8)
+                                        | if attention_open { 0xbb } else { 0x55 },
+                                ))
+                                .bg(rgba(
+                                    (attention_color << 8)
+                                        | if attention_count > 0 { 0x20 } else { 0x10 },
+                                ))
+                                .hover(|s| s.bg(rgba((attention_color << 8) | 0x2c)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _event, _window, cx| {
+                                        this.host_tools.update(cx, |host_tools, cx| {
+                                            host_tools.toggle_canvas_attention(cx);
+                                        });
+                                        cx.stop_propagation();
                                     }),
-                            ),
-                    ),
+                                )
+                                .flex()
+                                .items_center()
+                                .gap(px(5.0))
+                                .child(Self::render_lucide_icon(
+                                    if attention_count > 0 {
+                                        LucideIcon::AlertTriangle
+                                    } else {
+                                        LucideIcon::CheckCircle
+                                    },
+                                    12.0,
+                                    rgb(attention_color),
+                                ))
+                                .child(
+                                    div()
+                                        .font_family(mono_family)
+                                        .text_size(px(frame.tokens.metrics.ui_text_2xs))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(attention_color))
+                                        .child(if attention_count > 0 {
+                                            format!(
+                                                "{} {}",
+                                                attention_count,
+                                                frame
+                                                    .i18n
+                                                    .t("connections.monitor.overview_attention")
+                                            )
+                                        } else {
+                                            frame.i18n.t("connections.monitor.live")
+                                        }),
+                                ),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -266,11 +278,13 @@ impl ConnectionCanvasView {
                                 RuntimeCanvasFilter::All,
                                 frame.i18n.t("topology.canvas.filter_all"),
                             ))
-                            .child(filter_tab(
-                                "canvas-filter-forwards",
-                                RuntimeCanvasFilter::ActiveForwards,
-                                frame.i18n.t("topology.canvas.filter_forwards"),
-                            ))
+                            .when(!self.workspace_preview, |filters| {
+                                filters.child(filter_tab(
+                                    "canvas-filter-forwards",
+                                    RuntimeCanvasFilter::ActiveForwards,
+                                    frame.i18n.t("topology.canvas.filter_forwards"),
+                                ))
+                            })
                             .child(filter_tab(
                                 "canvas-filter-attention",
                                 RuntimeCanvasFilter::Attention,

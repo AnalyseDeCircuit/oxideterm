@@ -18,7 +18,29 @@ impl ConnectionCanvasView {
         CanvasActions {
             on_begin_node_drag: Rc::new({
                 let host_tools = host_tools.clone();
-                move |target_id, event, _window, cx| {
+                let view = view.clone();
+                let workspace_preview = self.workspace_preview;
+                move |target_id, event, window, cx| {
+                    // The browser also exposes node actions by double-click.
+                    if workspace_preview
+                        && event.click_count == 2
+                        && let Some(view) = view.upgrade()
+                        && let Some(host) = view
+                            .read(cx)
+                            .layout
+                            .as_ref()
+                            .and_then(|layout| {
+                                layout.hosts.iter().find(|h| h.connection_id == target_id)
+                            })
+                            .cloned()
+                    {
+                        let mount = (view.entity_id(), window.window_handle().window_id());
+                        host_tools.update(cx, |tools, cx| {
+                            tools.dismiss_canvas_overlays(cx);
+                            tools.open_canvas_node_menu(&host, mount, event, window, cx);
+                        });
+                        return;
+                    }
                     host_tools.update(cx, |host_tools, cx| {
                         host_tools.dismiss_topology_menu(cx);
                         host_tools.dismiss_canvas_overlays(cx);

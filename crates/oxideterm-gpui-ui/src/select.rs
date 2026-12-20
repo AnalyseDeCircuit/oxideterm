@@ -65,6 +65,39 @@ pub fn browser_select_next_index(
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenSelectKey {
+    Dismiss,
+    Highlight(usize),
+    Activate(usize),
+}
+
+/// Resolve only the open list. Each host decides where focus goes when it closes.
+pub fn open_select_key(key: &str, current: usize, len: usize) -> Option<OpenSelectKey> {
+    use OpenSelectKey::*;
+    let Some(last) = len.checked_sub(1) else {
+        return Some(Dismiss);
+    };
+    let current = current.min(last);
+    Some(match key {
+        "escape" | "tab" => Dismiss,
+        "enter" | "space" | " " => Activate(current),
+        "home" => Highlight(0),
+        "end" => Highlight(last),
+        "arrowup" | "up" => Highlight(browser_select_next_index(
+            current,
+            len,
+            BrowserSelectKeyDirection::Previous,
+        )),
+        "arrowdown" | "down" => Highlight(browser_select_next_index(
+            current,
+            len,
+            BrowserSelectKeyDirection::Next,
+        )),
+        _ => return None,
+    })
+}
+
 const TAURI_SELECT_TRIGGER_BG_ALPHA: u32 = 0x80;
 const TAURI_INLINE_SELECT_SELECTED_BG_ALPHA: u32 = 0x1f;
 const TAURI_INLINE_SELECT_HIGHLIGHT_BG_ALPHA: u32 = 0x26;

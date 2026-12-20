@@ -24,8 +24,8 @@ mod lifecycle;
 mod multiplexer;
 mod panel;
 pub use panel::{
-    HostToolsContextPanelView, HostToolsPanelFrame, HostToolsPanelWindow,
-    render_host_tool_monitoring_toggle,
+    HostToolsContextPanelView, HostToolsPanelFrame, HostToolsPanelWindow, monitoring_toggle,
+    render_host_panel, render_host_tool_monitoring_toggle,
 };
 pub mod rail;
 mod topology;

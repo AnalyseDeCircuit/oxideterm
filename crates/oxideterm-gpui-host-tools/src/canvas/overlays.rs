@@ -234,11 +234,15 @@ impl ConnectionCanvasView {
     ) -> AnyElement {
         let theme = frame.tokens.ui;
         let mono_family = frame.mono_font.clone();
-        let mut summary_text = frame
-            .i18n
-            .t("topology.canvas.forwards_running")
-            .replace("{{active}}", &full_layout.active_forward_count.to_string())
-            .replace("{{nodes}}", &full_layout.hosts.len().to_string());
+        let mut summary_text = if self.workspace_preview {
+            frame.i18n.t("topology.demo_workspace")
+        } else {
+            frame
+                .i18n
+                .t("topology.canvas.forwards_running")
+                .replace("{{active}}", &full_layout.active_forward_count.to_string())
+                .replace("{{nodes}}", &full_layout.hosts.len().to_string())
+        };
         if total_bytes_sent > 0 || total_bytes_received > 0 {
             summary_text.push_str(&format!(
                 " · ↑ {} ↓ {}",

@@ -13,6 +13,82 @@ use oxideterm_gpui_ui::{
 use oxideterm_i18n::I18n;
 use oxideterm_theme::ThemeTokens;
 
+const ACTIVE_SESSION_SELECTION_MENU_WIDTH: f32 = 220.0;
+const ACTIVE_SESSION_SELECTION_MENU_HEIGHT: f32 = 36.0;
+pub fn selection_menu<H: 'static>(
+    tokens: &ThemeTokens,
+    i18n: &I18n,
+    pointer: Point<Pixels>,
+    window: &Window,
+    actions: Vec<Div>,
+    private: bool,
+    toggle: fn(&mut H, &mut Context<H>),
+    dismiss: fn(&mut H, &mut Context<H>),
+    cx: &Context<H>,
+) -> AnyElement {
+    use oxideterm_gpui_ui::{modal::popover_backdrop, select::*};
+    let extra_rows = actions.len();
+    let menu_height =
+        ACTIVE_SESSION_SELECTION_MENU_HEIGHT * (1 + extra_rows) as f32 + (extra_rows as f32 * 9.0);
+    let viewport = window.viewport_size();
+    let placement = oxideterm_gpui_ui::context_menu::clamp_context_menu_position(
+        pointer.x.into(),
+        pointer.y.into(),
+        f32::from(viewport.width),
+        f32::from(viewport.height),
+        ACTIVE_SESSION_SELECTION_MENU_WIDTH,
+        menu_height,
+        tokens.spacing.two,
+    );
+    let mut popup = oxideterm_gpui_ui::select::select_overlay_popup(
+        tokens,
+        ACTIVE_SESSION_SELECTION_MENU_WIDTH,
+    );
+    for action in actions {
+        popup = popup.child(action).child(select_separator(tokens));
+    }
+    popup = popup.child(select_option_action(
+        select_option(
+            tokens,
+            i18n.t("sessionManager.toolbar.privacy_mode"),
+            private,
+        ),
+        false,
+        false,
+        cx.listener(move |h, _, _, cx| {
+            dismiss(h, cx);
+            toggle(h, cx);
+        }),
+    ));
+    let close = || {
+        cx.listener(move |h, _: &MouseDownEvent, _, cx| {
+            dismiss(h, cx);
+            cx.stop_propagation();
+            cx.notify();
+        })
+    };
+    popover_backdrop()
+        .on_mouse_down(MouseButton::Left, close())
+        .on_mouse_down(MouseButton::Right, close())
+        .child(
+            deferred(
+                anchored()
+                    .anchor(Corner::TopLeft)
+                    .position(point(px(placement.x), px(placement.y)))
+                    .position_mode(AnchoredPositionMode::Window)
+                    .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
+                        tokens,
+                        "session-selection-menu-motion",
+                        div().child(popup),
+                        -6.0,
+                        point(0.5, 0.0),
+                    )),
+            )
+            .with_priority(oxideterm_gpui_ui::modal::TAURI_SELECT_LAYER_PRIORITY),
+        )
+        .into_any_element()
+}
+
 pub const SEARCH_HEIGHT: f32 = 36.0;
 #[allow(clippy::too_many_arguments)]
 pub fn panel(

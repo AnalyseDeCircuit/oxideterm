@@ -41,6 +41,7 @@ pub struct LocalGatewayTelemetry {
 
 #[derive(Clone, Default)]
 pub struct CanvasLabels {
+    pub workspace_preview: bool,
     pub local_machine: String,
     pub pool_label: String,
     pub forwards_heading: String,
@@ -329,7 +330,9 @@ pub fn render_local_hub_card(
     } else {
         telemetry.terminals.to_string()
     };
-    let fourth_tile = if telemetry.ide_projects > 0 && local.total_forward_count == 0 {
+    let fourth_tile = if labels.workspace_preview
+        || (telemetry.ide_projects > 0 && local.total_forward_count == 0)
+    {
         metric_tile(
             labels.ide_label.clone(),
             telemetry.ide_projects.to_string(),

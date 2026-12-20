@@ -3,6 +3,7 @@
 pub mod activity;
 mod assets;
 pub mod chrome;
+pub mod context_panel;
 mod frame;
 mod host;
 pub mod notifications;

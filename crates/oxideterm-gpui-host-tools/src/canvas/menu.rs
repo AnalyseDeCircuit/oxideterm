@@ -116,7 +116,7 @@ impl ConnectionCanvasView {
                     CanvasWindowRequest::OpenIde(node_id.clone()),
                 ),
                 (
-                    tools.sftp,
+                    tools.sftp && !self.workspace_preview,
                     LucideIcon::KeyRound,
                     theme.accent,
                     frame.i18n.t("topology.menu.deploy_public_key"),
@@ -137,9 +137,10 @@ impl ConnectionCanvasView {
             }
         }
 
-        if let Some(request) = node_id
-            .map(CanvasWindowRequest::DisconnectSsh)
-            .or_else(|| non_ssh_id.map(CanvasWindowRequest::DisconnectNonSsh))
+        if !self.workspace_preview
+            && let Some(request) = node_id
+                .map(CanvasWindowRequest::DisconnectSsh)
+                .or_else(|| non_ssh_id.map(CanvasWindowRequest::DisconnectNonSsh))
         {
             actions = actions.child(self.render_topology_menu_action(
                 LucideIcon::Power,

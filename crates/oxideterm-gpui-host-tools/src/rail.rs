@@ -43,6 +43,46 @@ pub fn overflow_tools(visible: usize) -> Vec<ContextSidebarTool> {
     TOOLS[visible..].to_vec()
 }
 
+pub enum OverflowKey {
+    Inactive,
+    Consumed,
+    Activate(ContextSidebarTool),
+}
+
+/// Resolve the highlight by tool identity again after a rail resize.
+pub fn overflow_key<H: 'static>(
+    visible: usize,
+    key: &str,
+    highlighted: &mut Option<ContextSidebarTool>,
+    scroll: &gpui::ScrollHandle,
+    cx: &mut gpui::Context<H>,
+) -> OverflowKey {
+    use oxideterm_gpui_ui::select::{OpenSelectKey, open_select_key};
+    let options = &TOOLS[visible..];
+    if options.is_empty() {
+        *highlighted = None;
+        return OverflowKey::Inactive;
+    }
+    let index = options
+        .iter()
+        .position(|t| Some(*t) == *highlighted)
+        .unwrap_or(0);
+    match open_select_key(key, index, options.len()) {
+        Some(OpenSelectKey::Dismiss) => *highlighted = None,
+        Some(OpenSelectKey::Activate(i)) => {
+            *highlighted = None;
+            return OverflowKey::Activate(options[i]);
+        }
+        Some(OpenSelectKey::Highlight(i)) => {
+            *highlighted = Some(options[i]);
+            scroll.scroll_to_item(i);
+        }
+        None => return OverflowKey::Consumed,
+    }
+    cx.notify();
+    OverflowKey::Consumed
+}
+
 pub const DIVIDER_MARGIN: f32 = 2.0;
 
 pub fn separator_height(metrics: UiMetrics) -> f32 {

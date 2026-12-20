@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{Div, StatefulInteractiveElement, point};
+use gpui::{Div, StatefulInteractiveElement};
 use oxideterm_gpui_shell::sessions::{
     group::{
         self,
@@ -1047,107 +1047,47 @@ impl WorkspaceApp {
         {
             return None;
         }
-        let has_deploy = deploy_node_id.is_some();
-        let has_selection = !self.active_session_selection.is_empty();
-        let extra_rows = usize::from(has_deploy) + usize::from(has_selection);
-        let menu_height = ACTIVE_SESSION_SELECTION_MENU_HEIGHT * (1 + extra_rows) as f32
-            + (extra_rows as f32 * 9.0);
-        let viewport = window.viewport_size();
-        let placement = browser_behavior::clamp_context_menu_position(
-            pointer_x,
-            pointer_y,
-            f32::from(viewport.width),
-            f32::from(viewport.height),
-            ACTIVE_SESSION_SELECTION_MENU_WIDTH,
-            menu_height,
-            self.tokens.spacing.two,
-        );
-        let mut popup = oxideterm_gpui_ui::select::select_overlay_popup(
-            &self.tokens,
-            ACTIVE_SESSION_SELECTION_MENU_WIDTH,
-        );
+        let mut actions = Vec::new();
         if let Some(node_id) = deploy_node_id {
-            popup = popup
-                .child(oxideterm_gpui_ui::select::select_option_action(
-                    oxideterm_gpui_ui::select::select_option(
-                        &self.tokens,
-                        self.i18n.t("modals.deploy_key.title"),
-                        false,
-                    ),
+            actions.push(oxideterm_gpui_ui::select::select_option_action(
+                oxideterm_gpui_ui::select::select_option(
+                    &self.tokens,
+                    self.i18n.t("modals.deploy_key.title"),
                     false,
-                    false,
-                    cx.listener(move |this, _, _, cx| {
-                        this.active_session_context_menu = None;
-                        this.open_deploy_public_key_dialog(node_id.clone(), cx);
-                    }),
-                ))
-                .child(oxideterm_gpui_ui::select::select_separator(&self.tokens));
+                ),
+                false,
+                false,
+                cx.listener(move |this, _, _, cx| {
+                    this.active_session_context_menu = None;
+                    this.open_deploy_public_key_dialog(node_id.clone(), cx);
+                }),
+            ));
         }
-        if has_selection {
-            popup = popup
-                .child(oxideterm_gpui_ui::select::select_option_action(
-                    oxideterm_gpui_ui::select::select_option(
-                        &self.tokens,
-                        self.i18n.t("sessions.tree.actions.remove_selected"),
-                        false,
-                    ),
+        if !self.active_session_selection.is_empty() {
+            actions.push(oxideterm_gpui_ui::select::select_option_action(
+                oxideterm_gpui_ui::select::select_option(
+                    &self.tokens,
+                    self.i18n.t("sessions.tree.actions.remove_selected"),
                     false,
-                    false,
-                    cx.listener(move |this, _, window, cx| {
-                        this.remove_selected_active_sessions(window, cx);
-                    }),
-                ))
-                .child(oxideterm_gpui_ui::select::select_separator(&self.tokens));
+                ),
+                false,
+                false,
+                cx.listener(move |this, _, window, cx| {
+                    this.remove_selected_active_sessions(window, cx);
+                }),
+            ));
         }
-        popup = popup.child(oxideterm_gpui_ui::select::select_option_action(
-            oxideterm_gpui_ui::select::select_option(
-                &self.tokens,
-                self.i18n.t("sessionManager.toolbar.privacy_mode"),
-                self.privacy_mode,
-            ),
-            false,
-            false,
-            cx.listener(move |this, _, _, cx| {
-                this.active_session_context_menu = None;
-                this.toggle_privacy_mode(cx);
-            }),
-        ));
-        Some(
-            popover_backdrop()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.active_session_context_menu = None;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _, _, cx| {
-                        this.active_session_context_menu = None;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                )
-                .child(
-                    deferred(
-                        anchored()
-                            .anchor(Corner::TopLeft)
-                            .position(point(px(placement.x), px(placement.y)))
-                            .position_mode(AnchoredPositionMode::Window)
-                            .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
-                                &self.tokens,
-                                "session-selection-menu-motion",
-                                div().child(popup),
-                                -6.0,
-                                point(0.5, 0.0),
-                            )),
-                    )
-                    .with_priority(oxideterm_gpui_ui::modal::TAURI_SELECT_LAYER_PRIORITY),
-                )
-                .into_any_element(),
-        )
+        Some(session_view::selection_menu(
+            &self.tokens,
+            &self.i18n,
+            gpui::point(px(pointer_x), px(pointer_y)),
+            window,
+            actions,
+            self.privacy_mode,
+            Self::toggle_privacy_mode,
+            |h, _| h.active_session_context_menu = None,
+            cx,
+        ))
     }
 
     /// Opens the active sessions context menu at the pointer position.

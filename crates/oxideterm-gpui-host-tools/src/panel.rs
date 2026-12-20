@@ -34,256 +34,241 @@ impl HostToolsContextPanelView {
         cx.observe(&host_tools, |_, _, cx| cx.notify()).detach();
         Self { host_tools, window }
     }
+}
+fn render_tool(
+    host_tools: &Entity<HostToolsEntity>,
+    window: &dyn HostToolsPanelWindow,
+    tool: ContextSidebarTool,
+    render: &MonitorRenderContext,
+    cx: &mut App,
+) -> AnyElement {
+    use ContextSidebarTool::*;
+    use HostToolsTextInput::*;
 
-    fn render_tool(
-        &self,
-        tool: ContextSidebarTool,
-        render: &MonitorRenderContext,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        use ContextSidebarTool::*;
-        use HostToolsTextInput::*;
-
-        let tokens = &render.tokens;
-        let i18n = &render.i18n;
-        let font = &render.mono_font_family;
-        let text = &render.selectable_text;
-        let width = render.sidebar_width;
-        // Resolve window inputs before updating Host Tools: the window's IME routing
-        // may itself read the focused field from the entity.
-        let ime = |input, cx: &App| self.window.plain_text_ime(input, cx);
-        let has_terminal = |cx: &App, first_connection_fallback| {
-            let host = self.host_tools.read(cx);
-            let fallback = if first_connection_fallback && host.selected_connection_id().is_none() {
-                host.monitor_connections().into_iter().next()
-            } else {
-                None
-            };
-            host.selected_connection_id()
-                .or_else(|| fallback.as_ref().map(|row| row.connection_id.as_str()))
-                .is_some_and(|id| self.window.terminal_available(id, cx))
+    let tokens = &render.tokens;
+    let i18n = &render.i18n;
+    let font = &render.mono_font_family;
+    let text = &render.selectable_text;
+    let width = render.sidebar_width;
+    // Resolve window inputs before updating Host Tools: the window's IME routing
+    // may itself read the focused field from the entity.
+    let ime = |input, cx: &App| window.plain_text_ime(input, cx);
+    let has_terminal = |cx: &App, first_connection_fallback| {
+        let host = host_tools.read(cx);
+        let fallback = if first_connection_fallback && host.selected_connection_id().is_none() {
+            host.monitor_connections().into_iter().next()
+        } else {
+            None
         };
+        host.selected_connection_id()
+            .or_else(|| fallback.as_ref().map(|row| row.connection_id.as_str()))
+            .is_some_and(|id| window.terminal_available(id, cx))
+    };
 
-        match tool {
-            Monitor => div()
-                .id("host-tools-monitor-context-panel")
-                .w_full()
-                .min_w_0()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .occlude()
-                .child(self.host_tools.update(cx, |host, cx| {
-                    host.render_host_monitor_panel(render, true, cx)
-                }))
-                .into_any_element(),
-            Gpu => self.host_tools.update(cx, |host, cx| {
-                host.render_host_gpu_panel(tokens, i18n, font.clone(), text, cx)
-            }),
-            Processes => {
-                let search = ime(ProcessSearch, cx);
-                let renice = ime(ProcessRenice, cx);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_processes_panel(
-                        search,
-                        renice,
-                        width,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        cx,
-                    )
-                })
-            }
-            Services => {
-                let search = ime(ServiceSearch, cx);
-                let terminal = has_terminal(cx, true);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_services_panel(
-                        search,
-                        terminal,
-                        width,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        cx,
-                    )
-                })
-            }
-            Logs => {
-                let search = ime(LogSearch, cx);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_logs_panel(
-                        search,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        width >= HOST_LOG_CONTEXT_COLUMNS_MIN_WIDTH,
-                        cx,
-                    )
-                })
-            }
-            Tmux => {
-                let search = ime(TmuxSearch, cx);
-                let terminal = has_terminal(cx, false);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_tmux_panel(
-                        search,
-                        width,
-                        terminal,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        cx,
-                    )
-                })
-            }
-            Container => {
-                let search = ime(ContainerSearch, cx);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_container_panel(search, tokens, i18n, font.clone(), text, cx)
-                })
-            }
-            Ports => {
-                let search = ime(PortSearch, cx);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_ports_panel(
-                        search,
-                        width,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        cx,
-                    )
-                })
-            }
-            Schedules => {
-                let search = ime(ScheduleSearch, cx);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_schedules_panel(
-                        search,
-                        width,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        cx,
-                    )
-                })
-            }
-            Filesystems => {
-                let focused = self
-                    .host_tools
-                    .read(cx)
-                    .ui
-                    .input_is_focused(FilesystemSearch);
-                let search = ime(FilesystemSearch, cx).into_filesystem_search(focused);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_filesystems_panel(
-                        search,
-                        width,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        cx,
-                    )
-                })
-            }
-            Packages => {
-                let search = ime(PackageSearch, cx);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_packages_panel(
-                        search,
-                        width,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        cx,
-                    )
-                })
-            }
-            Redis => {
-                let password = self.window.redis_password_ime(cx);
-                let search = ime(RedisSearch, cx);
-                self.host_tools.update(cx, |host, cx| {
-                    host.render_host_redis_panel(
-                        password,
-                        search,
-                        tokens,
-                        i18n,
-                        font.clone(),
-                        text,
-                        cx,
-                    )
-                })
-            }
+    match tool {
+        Monitor => div()
+            .id("host-tools-monitor-context-panel")
+            .w_full()
+            .min_w_0()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .occlude()
+            .child(host_tools.update(cx, |host, cx| {
+                host.render_host_monitor_panel(render, true, cx)
+            }))
+            .into_any_element(),
+        Gpu => host_tools.update(cx, |host, cx| {
+            host.render_host_gpu_panel(tokens, i18n, font.clone(), text, cx)
+        }),
+        Processes => {
+            let search = ime(ProcessSearch, cx);
+            let renice = ime(ProcessRenice, cx);
+            host_tools.update(cx, |host, cx| {
+                host.render_host_processes_panel(
+                    search,
+                    renice,
+                    width,
+                    tokens,
+                    i18n,
+                    font.clone(),
+                    text,
+                    cx,
+                )
+            })
+        }
+        Services => {
+            let search = ime(ServiceSearch, cx);
+            let terminal = has_terminal(cx, true);
+            host_tools.update(cx, |host, cx| {
+                host.render_host_services_panel(
+                    search,
+                    terminal,
+                    width,
+                    tokens,
+                    i18n,
+                    font.clone(),
+                    text,
+                    cx,
+                )
+            })
+        }
+        Logs => {
+            let search = ime(LogSearch, cx);
+            host_tools.update(cx, |host, cx| {
+                host.render_host_logs_panel(
+                    search,
+                    tokens,
+                    i18n,
+                    font.clone(),
+                    text,
+                    width >= HOST_LOG_CONTEXT_COLUMNS_MIN_WIDTH,
+                    cx,
+                )
+            })
+        }
+        Tmux => {
+            let search = ime(TmuxSearch, cx);
+            let terminal = has_terminal(cx, false);
+            host_tools.update(cx, |host, cx| {
+                host.render_host_tmux_panel(
+                    search,
+                    width,
+                    terminal,
+                    tokens,
+                    i18n,
+                    font.clone(),
+                    text,
+                    cx,
+                )
+            })
+        }
+        Container => {
+            let search = ime(ContainerSearch, cx);
+            host_tools.update(cx, |host, cx| {
+                host.render_host_container_panel(search, tokens, i18n, font.clone(), text, cx)
+            })
+        }
+        Ports => {
+            let search = ime(PortSearch, cx);
+            host_tools.update(cx, |host, cx| {
+                host.render_host_ports_panel(search, width, tokens, i18n, font.clone(), text, cx)
+            })
+        }
+        Schedules => {
+            let search = ime(ScheduleSearch, cx);
+            host_tools.update(cx, |host, cx| {
+                host.render_host_schedules_panel(
+                    search,
+                    width,
+                    tokens,
+                    i18n,
+                    font.clone(),
+                    text,
+                    cx,
+                )
+            })
+        }
+        Filesystems => {
+            let focused = host_tools.read(cx).ui.input_is_focused(FilesystemSearch);
+            let search = ime(FilesystemSearch, cx).into_filesystem_search(focused);
+            host_tools.update(cx, |host, cx| {
+                host.render_filesystems_panel(search, width, tokens, i18n, font.clone(), text, cx)
+            })
+        }
+        Packages => {
+            let search = ime(PackageSearch, cx);
+            host_tools.update(cx, |host, cx| {
+                host.render_host_packages_panel(search, width, tokens, i18n, font.clone(), text, cx)
+            })
+        }
+        Redis => {
+            let password = window.redis_password_ime(cx);
+            let search = ime(RedisSearch, cx);
+            host_tools.update(cx, |host, cx| {
+                host.render_host_redis_panel(password, search, tokens, i18n, font.clone(), text, cx)
+            })
         }
     }
 }
 
 impl Render for HostToolsContextPanelView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(frame) = self.window.panel_frame(cx) else {
-            return div().into_any_element();
-        };
-        let tool = self.host_tools.read(cx).active_tool();
-        let content = if tool.monitoring_enabled(&frame.monitoring) {
-            self.render_tool(tool, &frame.render, cx)
-        } else {
-            render_monitoring_disabled(tool, &frame.render, cx)
-        };
-        div()
-            .id("host-tools-context-panel")
-            .size_full()
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .overflow_hidden()
-            .bg(frame.background)
-            .text_size(px(frame.render.tokens.metrics.ui_text_sm))
-            .text_color(rgb(frame.render.tokens.ui.text))
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    // Tool bodies must remain clipped to the companion-sidebar width.
-                    .overflow_hidden()
-                    .child(fade_in(
-                        &frame.render.tokens,
-                        SharedString::from(format!("host-tools-page-{tool:?}")),
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .overflow_hidden()
-                            .child(content),
-                        MotionDuration::Micro,
-                    )),
-            )
-            .into_any_element()
+        render_host_panel(
+            &self.host_tools,
+            self.window.as_ref(),
+            request_monitoring,
+            cx,
+        )
     }
+}
+pub fn render_host_panel(
+    host_tools: &Entity<HostToolsEntity>,
+    window: &dyn HostToolsPanelWindow,
+    request: impl Fn(ContextSidebarTool, bool, &mut Window, &mut App) + 'static,
+    cx: &mut App,
+) -> AnyElement {
+    let Some(frame) = window.panel_frame(cx) else {
+        return div().into_any_element();
+    };
+    let tool = host_tools.read(cx).active_tool();
+    let content = if tool.monitoring_enabled(&frame.monitoring) {
+        render_tool(host_tools, window, tool, &frame.render, cx)
+    } else {
+        render_monitoring_disabled(tool, &frame.render, request, cx)
+    };
+    div()
+        .id("host-tools-context-panel")
+        .size_full()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .overflow_hidden()
+        .bg(frame.background)
+        .text_size(px(frame.render.tokens.metrics.ui_text_sm))
+        .text_color(rgb(frame.render.tokens.ui.text))
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                // Tool bodies must remain clipped to the companion-sidebar width.
+                .overflow_hidden()
+                .child(fade_in(
+                    &frame.render.tokens,
+                    SharedString::from(format!("host-tools-page-{tool:?}")),
+                    div()
+                        .w_full()
+                        .min_w_0()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(content),
+                    MotionDuration::Micro,
+                )),
+        )
+        .into_any_element()
 }
 
 pub fn render_host_tool_monitoring_toggle(
     tool: ContextSidebarTool,
     settings: &oxideterm_settings::HostToolsSettings,
     tokens: &ThemeTokens,
+) -> Option<AnyElement> {
+    monitoring_toggle(tool, settings, tokens, request_monitoring)
+}
+pub fn monitoring_toggle(
+    tool: ContextSidebarTool,
+    settings: &oxideterm_settings::HostToolsSettings,
+    tokens: &ThemeTokens,
+    request: impl Fn(ContextSidebarTool, bool, &mut Window, &mut App) + 'static,
 ) -> Option<AnyElement> {
     let enabled = tool.monitoring_enabled(settings);
     let color = if enabled {
@@ -299,7 +284,7 @@ pub fn render_host_tool_monitoring_toggle(
         )
         .id("host-tool-monitoring-toggle")
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            request_monitoring(tool, !enabled, window, cx);
+            request(tool, !enabled, window, cx);
         })
         .into_any_element(),
     )
@@ -308,6 +293,7 @@ pub fn render_host_tool_monitoring_toggle(
 fn render_monitoring_disabled(
     tool: ContextSidebarTool,
     render: &MonitorRenderContext,
+    request: impl Fn(ContextSidebarTool, bool, &mut Window, &mut App) + 'static,
     cx: &mut App,
 ) -> AnyElement {
     let theme = render.tokens.ui;
@@ -359,7 +345,7 @@ fn render_monitoring_disabled(
                     cx,
                 ))
                 .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    request_monitoring(tool, true, window, cx);
+                    request(tool, true, window, cx);
                 }),
         )
         .into_any_element()

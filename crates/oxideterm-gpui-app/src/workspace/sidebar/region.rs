@@ -18,10 +18,6 @@ pub(in crate::workspace) fn context_sidebar_frame_chrome(
         .flex_row()
 }
 
-pub(in crate::workspace) fn context_sidebar_region_chrome() -> gpui::Div {
-    div().relative().flex_1().min_w(px(0.0)).h_full().min_h_0()
-}
-
 impl WorkspaceApp {
     pub(in crate::workspace) fn render_sidebar_region(
         &mut self,
@@ -59,81 +55,48 @@ impl WorkspaceApp {
                 (tool.label_key(), "host-tools", tool.icon())
             }
         };
-        let region = context_sidebar_region_chrome()
-            .child(
-                div()
-                    .size_full()
-                    .min_w_0()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .when_some(
-                        oxideterm_gpui_ui::in_app_frosted_glass_blur(16.0),
-                        |region, radius| region.backdrop_blur(radius),
-                    )
-                    .child(
-                        self.sidebar_placement_menu_target(cx)
-                            .w_full()
-                            .min_w_0()
-                            // The context sidebar header sits beside the main
-                            // tabbar, so keep both chrome rows exactly aligned.
-                            .h(px(self.tokens.metrics.tabbar_height))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .px_3()
-                            // Match the center tab bar's chrome opacity instead
-                            // of inheriting the more transparent sidebar body.
-                            .bg(self.workspace_chrome_background(theme.shell_bg()))
-                            // The context-sidebar titlebar is fixed chrome.
-                            // Give it its own hitbox so wheel/drag events
-                            // cannot fall through to a scrollable tool body.
-                            .occlude()
-                            .border_b_1()
-                            .border_color(self.workspace_chrome_divider())
-                            .child(self.render_context_sidebar_panel_title(
-                                title_key, title_role, icon, cx,
-                            ))
-                            .when(
-                                self.rails.context_panel == ContextSidebarPanel::HostTools,
-                                |header| {
-                                    header.children(oxideterm_gpui_host_tools::render_host_tool_monitoring_toggle(
-                                        self.host_tools.read(cx).active_tool(),
-                                        &self.settings_store.settings().host_tools,
-                                        &self.tokens,
-                                    ))
-                                },
-                            ),
-                    )
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .overflow_hidden()
-                            // Keep the sidebar tint below the titlebar so the
-                            // translucent chrome is composited exactly once.
-                            .bg(self.workspace_sidebar_background(theme.shell_bg()))
-                            .child({
-                                let content = match self.rails.context_panel {
-                                    ContextSidebarPanel::Assistant => {
-                                        self.ai.transcript.clone().into_any_element()
-                                    }
-                                    ContextSidebarPanel::HostTools => {
-                                        self.host_tools_panel.clone().into_any_element()
-                                    }
-                                };
-                                // Content refreshes and virtual-list remounts are not panel
-                                // entrances. The frame owns explicit open/close motion.
-                                div().size_full().child(content)
-                            }),
-                    ),
+        use oxideterm_gpui_shell::context_panel;
+        let title = context_panel::title(
+            &self.tokens,
+            Self::render_lucide_icon(
+                icon,
+                self.tokens.metrics.tab_icon_size,
+                rgb(theme.text_secondary),
+            ),
+            self.render_display_text_with_role(
+                SelectableTextRole::NonSelectable,
+                "context-sidebar-title",
+                title_role,
+                self.i18n.t(title_key),
+                theme.text,
+                cx,
+            ),
+        );
+        let title =
+            self.render_window_drag_content_region("context-sidebar-titlebar-title", title, cx);
+        let toggle = if self.rails.context_panel == ContextSidebarPanel::HostTools {
+            oxideterm_gpui_host_tools::render_host_tool_monitoring_toggle(
+                self.host_tools.read(cx).active_tool(),
+                &self.settings_store.settings().host_tools,
+                &self.tokens,
             )
-            .into_any_element();
+        } else {
+            None
+        };
+        let content = match self.rails.context_panel {
+            ContextSidebarPanel::Assistant => self.ai.transcript.clone().into_any_element(),
+            ContextSidebarPanel::HostTools => self.host_tools_panel.clone().into_any_element(),
+        };
+        let region = context_panel::panel(
+            &self.tokens,
+            self.sidebar_placement_menu_target(cx),
+            title,
+            toggle,
+            content,
+            self.workspace_chrome_background(theme.shell_bg()),
+            self.workspace_chrome_divider(),
+            self.workspace_sidebar_background(theme.shell_bg()),
+        );
         if self.window_background_preferences().is_some()
             || oxideterm_gpui_ui::in_app_frosted_glass_enabled()
         {
@@ -141,50 +104,6 @@ impl WorkspaceApp {
         } else {
             region
         }
-    }
-
-    pub(in crate::workspace) fn render_context_sidebar_panel_title(
-        &self,
-        title_key: &'static str,
-        title_role: &'static str,
-        icon: LucideIcon,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        self.render_window_drag_content_region(
-            "context-sidebar-titlebar-title",
-            div()
-                .w_full()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .items_center()
-                .gap(px(self.tokens.spacing.two))
-                .child(Self::render_lucide_icon(
-                    icon,
-                    self.tokens.metrics.tab_icon_size,
-                    rgb(theme.text_secondary),
-                ))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .truncate()
-                        .text_size(px(self.tokens.metrics.titlebar_label_font_size))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(rgb(theme.text))
-                        .child(self.render_display_text_with_role(
-                            SelectableTextRole::NonSelectable,
-                            "context-sidebar-title",
-                            title_role,
-                            self.i18n.t(title_key),
-                            theme.text,
-                            cx,
-                        )),
-                )
-                .into_any_element(),
-            cx,
-        )
     }
 
     pub(in crate::workspace) fn render_sidebar(

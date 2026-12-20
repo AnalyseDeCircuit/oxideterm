@@ -169,7 +169,7 @@ impl ConnectionCanvasView {
             )
         });
 
-        let labels = CanvasLabels::from_i18n(&frame.i18n);
+        let labels = CanvasLabels::from_i18n(&frame.i18n, self.workspace_preview);
         let actions = self.build_canvas_actions(cx);
 
         let backdrop = runtime_canvas_backdrop_and_wires(

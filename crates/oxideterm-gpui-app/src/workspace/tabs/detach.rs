@@ -5,10 +5,7 @@ use oxideterm_gpui_connections::session_manager::SessionManagerOpenTarget;
 
 use oxideterm_gpui_shell::tabs::GroupClose;
 use oxideterm_gpui_shell::tabs::menu::{Command as TabCommand, Options as TabMenuOptions, TabMenu};
-use oxideterm_gpui_ui::button::ButtonVariant;
-use oxideterm_gpui_ui::modal::overlay_content_boundary;
-
-const TAB_RENAME_DIALOG_WIDTH: f32 = 420.0;
+use oxideterm_gpui_shell::tabs::rename;
 const TAB_HANDOFF_PREVIEW_WIDTH_EXTRA: f32 = 96.0;
 const TAB_HANDOFF_PREVIEW_MIN_WIDTH: f32 = 220.0;
 const TAB_HANDOFF_PREVIEW_MAX_WIDTH: f32 = 360.0;
@@ -554,7 +551,7 @@ impl WorkspaceApp {
         let Some(dialog) = self.tab_rename_dialog.as_ref() else {
             return false;
         };
-        if dialog.draft.trim().is_empty() {
+        if !rename::can_submit(&dialog.draft) {
             return false;
         }
         let tab_id = dialog.tab_id;
@@ -600,7 +597,6 @@ impl WorkspaceApp {
     ) -> Option<AnyElement> {
         let dialog = self.tab_rename_dialog.as_ref()?;
         let target = WorkspaceImeTarget::TabRename;
-        let submit_disabled = dialog.draft.trim().is_empty();
         let input = self
             .workspace_text_input(
                 target,
@@ -615,7 +611,7 @@ impl WorkspaceApp {
                     marked_text: self.marked_text_for_target(target, cx),
                 },
             )
-            .h(px(34.0));
+            .h(px(rename::INPUT_HEIGHT));
         let input = self.text_input_with_workspace_ime(
             target,
             input,
@@ -624,84 +620,19 @@ impl WorkspaceApp {
             },
             cx,
         );
-        let cancel_action = self.workspace_confirm_footer_action_button(
-            self.i18n.t("common.cancel"),
-            ButtonVariant::Secondary,
-            ConfirmDialogAction::Cancel,
-            false,
-            None,
-            |this, _event, window, cx| {
-                this.cancel_tab_rename(window, cx);
-            },
-            cx,
-        );
-        let rename_action = self.workspace_confirm_footer_action_button(
-            self.i18n.t("tabbar.rename_tab_action"),
-            ButtonVariant::Default,
-            ConfirmDialogAction::Confirm,
-            submit_disabled,
-            None,
-            |this, _event, window, cx| {
-                this.submit_tab_rename(window, cx);
-            },
-            cx,
-        );
-        let theme = self.tokens.ui;
-        let content = oxideterm_gpui_ui::modal::dialog_content(&self.tokens)
-            .w(px(TAB_RENAME_DIALOG_WIDTH))
-            .child(
-                div()
-                    .px_4()
-                    .py_3()
-                    .border_b_1()
-                    .border_color(rgb(theme.border))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(theme.text))
-                            .child(self.i18n.t("tabbar.rename_tab")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_2xs))
-                            .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t("tabbar.rename_tab_description")),
-                    ),
-            )
-            .child(div().px_4().py_4().child(input))
-            .child(
-                div()
-                    .px_4()
-                    .py_3()
-                    .border_t_1()
-                    .border_color(rgb(theme.border))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap_2()
-                    .child(cancel_action)
-                    .child(rename_action),
-            );
-
-        Some(oxideterm_gpui_ui::modal::staged_dialog_overlay(
+        Some(rename::dialog(
             &self.tokens,
-            "tab-rename-dialog",
-            oxideterm_gpui_ui::modal::TauriBackdropRole::Dialog,
-            oxideterm_gpui_ui::modal::staged_overlay_root().on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _event, window, cx| {
-                    this.cancel_tab_rename(window, cx);
-                    cx.stop_propagation();
-                }),
-            ),
-            overlay_content_boundary(content),
-            8.0,
-            oxideterm_gpui_ui::motion::MotionDuration::Control,
-            true,
+            &self.i18n,
+            &dialog.draft,
+            input,
+            |this, commit, w, cx| {
+                if commit {
+                    this.submit_tab_rename(w, cx);
+                } else {
+                    this.cancel_tab_rename(w, cx);
+                }
+            },
+            cx,
         ))
     }
 

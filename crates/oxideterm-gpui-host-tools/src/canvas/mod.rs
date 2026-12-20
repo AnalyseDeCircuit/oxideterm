@@ -97,6 +97,7 @@ pub struct ConnectionCanvasView {
     host_tools: Entity<HostToolsEntity>,
     bindings: CanvasViewBindings,
     surface_key: &'static str,
+    workspace_preview: bool,
     window_id: Option<WindowId>,
     viewport: Option<CanvasViewport>,
     layout: Option<Rc<ConnectionCanvasLayout>>,
@@ -122,10 +123,17 @@ impl ConnectionCanvasView {
             bindings,
             surface_key,
             window_id: None,
+            workspace_preview: false,
             viewport: None,
             layout: None,
             _host_tools_observation: observation,
         }
+    }
+
+    /// A workspace snapshot has no server-side connection pool or SSH administration.
+    pub fn workspace_preview(mut self) -> Self {
+        self.workspace_preview = true;
+        self
     }
 
     fn request(&self, request: CanvasWindowRequest, window: &mut Window, cx: &mut App) {
@@ -134,10 +142,15 @@ impl ConnectionCanvasView {
 }
 
 impl CanvasLabels {
-    pub(super) fn from_i18n(i18n: &I18n) -> Self {
+    pub(super) fn from_i18n(i18n: &I18n, workspace_preview: bool) -> Self {
         CanvasLabels {
+            workspace_preview,
             local_machine: i18n.t("topology.canvas.local_machine"),
-            pool_label: i18n.t("connections.monitor.title"),
+            pool_label: i18n.t(if workspace_preview {
+                "connections.monitor.active"
+            } else {
+                "connections.monitor.title"
+            }),
             forwards_heading: i18n.t("forwards.table.title"),
             terminals_label: i18n.t("connections.monitor.terminals"),
             local_shells_label: i18n.t("modals.new_connection.transport_local_terminal"),

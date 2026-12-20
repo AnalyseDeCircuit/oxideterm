@@ -223,45 +223,23 @@ impl WorkspaceApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(highlighted) = self.context_tools_menu else {
-            return false;
-        };
-        let overflow = overflow_tools(self.context_tool_count(window));
-        if overflow.is_empty() {
-            self.context_tools_menu = None;
+        use oxideterm_gpui_host_tools::rail::{OverflowKey, overflow_key};
+        if self.context_tools_menu.is_none() {
             return false;
         }
-        let index = overflow
-            .iter()
-            .position(|tool| *tool == highlighted)
-            .unwrap_or(0);
-        let next = match key {
-            "escape" | "tab" => {
-                self.context_tools_menu = None;
-                cx.notify();
-                return true;
+        match overflow_key(
+            self.context_tool_count(window),
+            key,
+            &mut self.context_tools_menu,
+            &self.context_tools_menu_scroll,
+            cx,
+        ) {
+            OverflowKey::Inactive => false,
+            OverflowKey::Consumed => true,
+            OverflowKey::Activate(tool) => {
+                self.activate_context_tool(tool, cx);
+                true
             }
-            "enter" | "space" | " " => {
-                self.activate_context_tool(overflow[index], cx);
-                return true;
-            }
-            "arrowdown" | "down" => browser_behavior::browser_select_next_index(
-                index,
-                overflow.len(),
-                browser_behavior::BrowserSelectKeyDirection::Next,
-            ),
-            "arrowup" | "up" => browser_behavior::browser_select_next_index(
-                index,
-                overflow.len(),
-                browser_behavior::BrowserSelectKeyDirection::Previous,
-            ),
-            "home" => 0,
-            "end" => overflow.len() - 1,
-            _ => return true,
-        };
-        self.context_tools_menu = Some(overflow[next]);
-        self.context_tools_menu_scroll.scroll_to_item(next);
-        cx.notify();
-        true
+        }
     }
 }

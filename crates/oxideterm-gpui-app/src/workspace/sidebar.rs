@@ -5,8 +5,6 @@ use oxideterm_gpui_ui::tree::{TreeGuideMetrics, tree_guide_child};
 
 use oxideterm_gpui_shell::activity::PRIMARY_SIDEBAR_CONTENT_TOP_INSET;
 use oxideterm_gpui_shell::sessions as session_view;
-pub(super) const ACTIVE_SESSION_SELECTION_MENU_WIDTH: f32 = 220.0;
-pub(super) const ACTIVE_SESSION_SELECTION_MENU_HEIGHT: f32 = 36.0;
 // Tauri EventLogPanel rows use `min-h-[24px]` with `px-3 py-1`; keep the
 // native estimate next to the shared virtual-list call so scroll-to-index and
 // sticky-bottom behavior stay browser-like.
