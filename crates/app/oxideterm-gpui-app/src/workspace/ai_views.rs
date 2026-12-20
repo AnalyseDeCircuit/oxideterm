@@ -10,10 +10,7 @@ use super::acp_workspace::AcpWorkspaceEntity;
 pub(super) struct AiWorkspaceViews {
     pub state: Entity<AiWorkspaceEntity>,
     pub authority: Entity<super::ai_runtime_context::AiRuntimeContextEntity>,
-    pub conversations: oxideterm_gpui_ai::conversation::AiConversationController<
-        oxideterm_ssh::NodeId,
-        super::SharedTerminalSession,
-    >,
+    pub conversations: oxideterm_gpui_ai::conversation::runtime::NativeConversations,
     pub acp: Entity<AcpWorkspaceEntity>,
     pub background: Entity<AiBackgroundTaskEntity>,
     pub inline_panel: Entity<AiInlinePanelView>,

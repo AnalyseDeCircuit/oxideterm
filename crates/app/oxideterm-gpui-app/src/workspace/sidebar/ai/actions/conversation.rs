@@ -22,10 +22,22 @@ impl AiChatActions for WorkspaceApp {
         references: &[AiReferenceMatch],
         cx: &mut Context<Self>,
     ) -> AiDraftContext {
+        let sidebar = self.resolve_ai_sidebar_context_block(cx);
+        let panes = self.ai_panes(cx);
+        let ui = self.ai.state.read(cx).chat_ui();
         AiDraftContext {
-            sidebar: self.resolve_ai_sidebar_context_block(cx),
-            terminal: self.resolve_ai_selected_terminal_context(cx),
-            references: self.resolve_ai_reference_context(references, cx),
+            sidebar,
+            terminal: if ui.include_context {
+                panes.selected(
+                    ui.include_all_panes,
+                    self.chat_settings(),
+                    |id| self.terminal_pane_label(id, cx),
+                    cx,
+                )
+            } else {
+                None
+            },
+            references: panes.references(references, cx),
         }
     }
     fn resolve_ai_sidebar_system_prompt_segment(
@@ -58,7 +70,7 @@ impl AiChatActions for WorkspaceApp {
         cx.notify();
     }
     fn start_ai_compact_conversation(&mut self, focus: Option<String>, cx: &mut Self::Cx<'_>) {
-        WorkspaceApp::start_ai_compact_conversation(self, focus, cx);
+        self.compact_active_conversation(focus, cx);
     }
     fn reset_ai_chat_input_after_submit(&mut self, cx: &mut App) {
         WorkspaceApp::reset_ai_chat_input_after_submit(self, cx);
@@ -165,48 +177,6 @@ impl WorkspaceApp {
     ) {
         self.record_ai_memory_usage(&pending.config.memory_entry_ids, cx);
         self.launch_chat_turn(pending, cx);
-    }
-
-    pub(in crate::workspace) fn start_ai_chat_stream_after_api_key_lookup(
-        &mut self,
-        conversation_id: String,
-        config: AiChatStreamConfig,
-        request_content: Option<String>,
-        task_system_prompt: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        use oxideterm_gpui_ai::state::launch::{IntentReady, start_chat_launch};
-        let host = cx.weak_entity();
-        let notice = host.clone();
-        let backend = host.clone();
-        let context_window = self.ai_active_model_context_window(&config);
-        let pending = AiPendingChatStream {
-            launch_id: None,
-            conversation_id,
-            config,
-            request_content,
-            task_system_prompt,
-            rag_system_prompt: None,
-        };
-        start_chat_launch(
-            &self.ai.state,
-            pending,
-            context_window,
-            self.i18n.clone(),
-            move |cx| Some(backend.upgrade()?.read(cx).ai_model_backend_services(cx)),
-            move |ready, cx| {
-                let _ = host.update(cx, |app, cx| match ready {
-                    IntentReady::Acp(turn) => app.start_acp_chat_thread(turn, cx),
-                    IntentReady::Provider(turn) => {
-                        app.start_ai_chat_stream_after_budget_preflight(turn, true, cx)
-                    }
-                });
-            },
-            move |error, cx| {
-                let _ = notice.update(cx, |app, cx| app.chat_notice(error, true, cx));
-            },
-            cx,
-        );
     }
 
     pub(in crate::workspace) fn delete_ai_message(

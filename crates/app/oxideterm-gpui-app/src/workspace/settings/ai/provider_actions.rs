@@ -62,23 +62,12 @@ impl WorkspaceApp {
                 cx.notify();
             }
             ai_state::AiWorkspaceEvent::ChatStreamDeliveryReady => {
-                let request = self
-                    .ai
-                    .state
-                    .update(cx, |ai, cx| ai.take_chat_window_request(cx));
-                if let Some((ticket, request)) = request {
-                    self.apply_ai_chat_window_request(request, window, cx);
-                    self.ai
-                        .state
-                        .update(cx, |ai, cx| ai.acknowledge_chat_window_request(ticket, cx));
-                }
+                oxideterm_gpui_ai::conversation::runtime::deliver_next(self, window, cx);
             }
             ai_state::AiWorkspaceEvent::CompactionDeliveryReady => {
-                let deliveries = self
-                    .ai
-                    .state
-                    .update(cx, |ai, _cx| ai.take_compaction_deliveries());
-                self.apply_ai_compaction_deliveries(deliveries, cx);
+                oxideterm_gpui_ai::conversation::runtime::AiCompactionRuntime::drain_compaction(
+                    self, cx,
+                );
                 cx.notify();
             }
             ai_state::AiWorkspaceEvent::CompactionStateChanged => cx.notify(),

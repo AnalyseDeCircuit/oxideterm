@@ -265,6 +265,58 @@ fn page_args(args: &Value) -> (usize, usize) {
     (offset as usize, limit as usize)
 }
 
+/// Read a committed branch. Cross-conversation reads must explicitly select
+/// a different conversation and always use its own active branch.
+#[cfg(not(target_family = "wasm"))]
+pub fn ai_query_conversation_history(
+    store: &crate::ConversationStore,
+    current_conversation_id: &str,
+    current_branch: String,
+    current: bool,
+    args: &Value,
+) -> Result<Value, String> {
+    if current {
+        let branch = store
+            .conversation_head(current_conversation_id)
+            .ok()
+            .flatten()
+            .map(|head| head.active_branch)
+            .unwrap_or(current_branch);
+        ai_read_conversation_transcript_from_store(store, current_conversation_id, &branch, args)
+    } else {
+        match args.get("action").and_then(Value::as_str) {
+            Some("list") => {
+                ai_list_other_conversations_from_store(store, current_conversation_id, args)
+            }
+            Some("read") => {
+                let target_id = args
+                    .get("conversation_id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(|| "Missing target `conversation_id` for read.".to_string())?;
+                if target_id == current_conversation_id {
+                    return Err(
+                        "Use `read_conversation_transcript` to read the current conversation."
+                            .to_string(),
+                    );
+                }
+                let head = store
+                    .conversation_head(target_id)
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| format!("Conversation `{target_id}` was not found."))?;
+                ai_read_conversation_transcript_from_store(
+                    store,
+                    target_id,
+                    &head.active_branch,
+                    args,
+                )
+            }
+            _ => Err("Unsupported `read_other_conversation` action.".to_string()),
+        }
+    }
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub fn ai_read_conversation_transcript_from_store(
     store: &crate::ConversationStore,

@@ -34,19 +34,13 @@ impl WorkspaceApp {
                     oxideterm_ai::RuntimeValidationFailure::CapabilityUnavailable,
                 )
             })?;
-        let connection = self.connection_store.get(resource_id).ok_or_else(|| {
+        // Stable saved-connection authority must resolve through the same route
+        // and owner checks as terminal opens, never through a stale index alone.
+        self.saved_connection_node(resource_id).ok_or_else(|| {
             oxideterm_ai::RuntimeValidationError::new(
                 oxideterm_ai::RuntimeValidationFailure::OwnerClosed,
             )
-        })?;
-        // Stable saved-connection authority must resolve through the same route
-        // and owner checks as terminal opens, never through a stale index alone.
-        self.indexed_saved_ssh_node_for_connection(resource_id, connection)
-            .ok_or_else(|| {
-                oxideterm_ai::RuntimeValidationError::new(
-                    oxideterm_ai::RuntimeValidationFailure::OwnerClosed,
-                )
-            })
+        })
     }
 
     fn ai_node_connection_id(&self, node_id: &NodeId) -> Result<String, String> {
@@ -56,7 +50,7 @@ impl WorkspaceApp {
             .map_err(|_| "The selected SSH node is not currently connected.".to_string())
     }
 
-    pub(in crate::workspace) fn execute_ai_inspect_host_tools(
+    fn execute_ai_inspect_host_tools(
         &mut self,
         tool_session_id: &ToolSessionId,
         arguments: &serde_json::Value,
@@ -85,7 +79,7 @@ impl WorkspaceApp {
         ))
     }
 
-    pub(in crate::workspace) fn execute_ai_list_forwards(
+    fn execute_ai_list_forwards(
         &self,
         tool_session_id: &ToolSessionId,
         arguments: &serde_json::Value,
@@ -100,7 +94,7 @@ impl WorkspaceApp {
         Ok(self.forwarding.read(cx).ai_snapshot_for_node(&node_id))
     }
 
-    pub(in crate::workspace) fn execute_ai_control_host_tool(
+    fn execute_ai_control_host_tool(
         &mut self,
         tool_session_id: &ToolSessionId,
         arguments: &serde_json::Value,
@@ -124,7 +118,7 @@ impl WorkspaceApp {
         Ok(command.accepted())
     }
 
-    pub(in crate::workspace) fn execute_ai_manage_forward(
+    fn execute_ai_manage_forward(
         &mut self,
         tool_session_id: &ToolSessionId,
         arguments: &serde_json::Value,
@@ -192,11 +186,11 @@ impl WorkspaceApp {
         Ok(ai_action_accepted(action))
     }
 
-    pub(in crate::workspace) fn execute_ai_list_plugins(&self, cx: &App) -> serde_json::Value {
+    fn execute_ai_list_plugins(&self, cx: &App) -> serde_json::Value {
         self.plugin_entity.read(cx).registry().ai_tool_inventory()
     }
 
-    pub(in crate::workspace) fn execute_ai_manage_plugin(
+    fn execute_ai_manage_plugin(
         &mut self,
         arguments: &serde_json::Value,
         window: &mut Window,
@@ -327,7 +321,7 @@ impl WorkspaceApp {
         Ok(ai_plugin_action_accepted(action, plugin_id))
     }
 
-    pub(in crate::workspace) fn execute_ai_list_transport_profiles(&self) -> serde_json::Value {
+    fn execute_ai_list_transport_profiles(&self) -> serde_json::Value {
         ai_list_transport_profiles(
             self.connection_store.serial_profiles(),
             self.connection_store.telnet_profiles(),
@@ -335,7 +329,7 @@ impl WorkspaceApp {
         )
     }
 
-    pub(in crate::workspace) fn execute_ai_open_transport_profile(
+    fn execute_ai_open_transport_profile(
         &mut self,
         arguments: &serde_json::Value,
         window: &mut Window,
@@ -357,63 +351,11 @@ impl WorkspaceApp {
         Ok(action.accepted())
     }
 
-    fn execute_ai_terminal_transport_tool(
-        &self,
-        operation: &AiApplicationTool,
-        turn: &ToolSessionId,
-        arguments: &serde_json::Value,
-        cx: &mut Context<Self>,
-    ) -> Result<serde_json::Value, String> {
-        use oxideterm_ai::RuntimeCapability;
-        use oxideterm_gpui_ai::conversation::terminal_tools::{
-            serial_control, telnet_control, transport_state,
-        };
-        let (capability, missing, effect) = match operation {
-            AiApplicationTool::ManageSerialSession => (
-                RuntimeCapability::TerminalSendInput,
-                "The serial terminal owner is no longer available.",
-                Some(serial_control as fn(_, _, _, &mut App) -> _),
-            ),
-            AiApplicationTool::ManageTelnetSession => (
-                RuntimeCapability::TerminalSendInput,
-                "The Telnet terminal owner is no longer available.",
-                Some(telnet_control as fn(_, _, _, &mut App) -> _),
-            ),
-            _ => (
-                RuntimeCapability::TerminalObserve,
-                "The terminal session owner is no longer available.",
-                None,
-            ),
-        };
-        let id = self
-            .ai
-            .authority
-            .read(cx)
-            .validate_terminal_handle(
-                turn,
-                arguments
-                    .get("handle_id")
-                    .and_then(serde_json::Value::as_str),
-                capability,
-            )
-            .map_err(|error| error.public_code().to_owned())?;
-        let pane = self
-            .ai_terminal_pane_for_session(id, cx)
-            .ok_or_else(|| missing.to_owned())?;
-        match effect {
-            Some(apply) => apply(&pane, id, arguments, cx),
-            None => transport_state(&pane, cx),
-        }
-    }
-
-    pub(in crate::workspace) fn execute_ai_list_remote_desktop_sessions(
-        &self,
-        cx: &App,
-    ) -> serde_json::Value {
+    fn execute_ai_list_remote_desktop_sessions(&self, cx: &App) -> serde_json::Value {
         self.remote_desktop.read(cx).ai_snapshot(cx)
     }
 
-    pub(in crate::workspace) fn execute_ai_manage_remote_desktop_session(
+    fn execute_ai_manage_remote_desktop_session(
         &mut self,
         arguments: &serde_json::Value,
         window: &mut Window,
@@ -432,14 +374,11 @@ impl WorkspaceApp {
         Ok(completion)
     }
 
-    pub(in crate::workspace) fn execute_ai_get_cloud_sync_state(
-        &self,
-        cx: &App,
-    ) -> serde_json::Value {
+    fn execute_ai_get_cloud_sync_state(&self, cx: &App) -> serde_json::Value {
         oxideterm_ai::sanitize_json_for_ai(&self.cloud_sync.read(cx).ai_snapshot())
     }
 
-    pub(in crate::workspace) fn execute_ai_manage_cloud_sync(
+    fn execute_ai_manage_cloud_sync(
         &mut self,
         arguments: &serde_json::Value,
         window: &mut Window,
@@ -456,7 +395,7 @@ impl WorkspaceApp {
         Ok(action.accepted())
     }
 
-    pub(in crate::workspace) fn execute_ai_configure_cloud_sync(
+    fn execute_ai_configure_cloud_sync(
         &mut self,
         arguments: &serde_json::Value,
         cx: &mut Context<Self>,
@@ -482,14 +421,14 @@ impl WorkspaceApp {
         }))
     }
 
-    pub(in crate::workspace) fn execute_ai_list_credentials(
+    fn execute_ai_list_credentials(
         &self,
         arguments: &serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         ai_connection_credential_inventory(&self.connection_store, arguments)
     }
 
-    pub(in crate::workspace) fn execute_ai_manage_credential(
+    fn execute_ai_manage_credential(
         &mut self,
         arguments: &serde_json::Value,
         window: &mut Window,
@@ -518,49 +457,14 @@ impl WorkspaceApp {
         Ok(credential.result(action, id, deleted))
     }
 
-    pub(in crate::workspace) fn execute_ai_send_conversation_message(
-        &mut self,
-        source_conversation_id: &str,
-        arguments: &serde_json::Value,
-        cx: &mut Context<Self>,
-    ) -> Result<serde_json::Value, String> {
-        let parsed = oxideterm_ai::tool_resources::ai_parse_send_conversation_message_args(
-            source_conversation_id,
-            arguments,
-        )?;
-        let config = self.resolve_ai_stream_config(cx)?;
-        if parsed.enqueue && config.execution_backend == oxideterm_ai::AiExecutionBackend::Acp {
-            return Err(
-                "Cross-conversation replies (`mode: \"enqueue\"`) are not supported when using an external ACP backend; use `mode: \"note\"` instead."
-                    .to_string(),
-            );
-        }
-        let enqueue = parsed.enqueue;
-        let (target_id, target_title, status, pending) = self.ai.state.update(cx, |ai, cx| {
-            ai.deliver_cross_conversation_message(source_conversation_id, parsed, config, cx)
-        })?;
-        if let Some(pending) = pending {
-            self.launch_prepared_queued_turn(pending, cx);
-        }
-        Ok(serde_json::json!({
-            "conversationId": target_id,
-            "title": target_title,
-            "mode": if enqueue { "enqueue" } else { "note" },
-            "status": status,
-        }))
-    }
-
-    pub(in crate::workspace) fn execute_ai_list_memory_entries(
-        &self,
-        arguments: &serde_json::Value,
-    ) -> serde_json::Value {
+    fn execute_ai_list_memory_entries(&self, arguments: &serde_json::Value) -> serde_json::Value {
         oxideterm_ai::tool_resources::ai_list_memory_entries(
             &self.settings_store.settings().ai.memory.entries,
             arguments,
         )
     }
 
-    pub(in crate::workspace) fn execute_ai_manage_memory_entry(
+    fn execute_ai_manage_memory_entry(
         &mut self,
         arguments: &serde_json::Value,
         cx: &mut Context<Self>,

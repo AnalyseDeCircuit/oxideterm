@@ -618,30 +618,10 @@ impl WorkspaceApp {
         let chat_header = Self::mount_ai_chat_header(&ai_entity, cx);
         let (composer_editor, message_editor) = Self::mount_ai_editors(&ai_entity, cx);
         let model_picker = Self::mount_ai_model_picker(&ai_entity, cx);
-        let stream_owner = cx.weak_entity();
-        ai_entity.update(cx, |ai, _| {
-            ai.set_chat_stream_frame(Rc::new(move |cx| {
-                let workspace = stream_owner.upgrade()?.read(cx);
-                let settings = &workspace.settings_store.settings().ai;
-                Some(oxideterm_gpui_ai::stream::AiChatStreamFrame {
-                    i18n: workspace.i18n.clone(),
-                    tool_use_enabled: settings.tool_use.enabled,
-                    provider_id: settings.active_provider_id.clone(),
-                    model: settings.active_model.clone(),
-                })
-            }));
-        });
-        let ai_entity_subscription = cx.subscribe(
+        let ai_entity_subscription = oxideterm_gpui_ai::conversation::runtime::follow_chat(
             &ai_entity,
-            |workspace, ai_entity, event: &ai_state::AiWorkspaceEvent, cx| match event {
-                ai_state::AiWorkspaceEvent::CompactionDeliveryReady => {
-                    let deliveries =
-                        ai_entity.update(cx, |state, _| state.take_compaction_deliveries());
-                    workspace.apply_ai_compaction_deliveries(deliveries, cx);
-                }
-                ai_state::AiWorkspaceEvent::CompactionStateChanged => {}
-                _ => workspace.enqueue_ai_window_effect(event, cx),
-            },
+            Self::enqueue_ai_window_effect,
+            cx,
         );
         let acp_entity =
             cx.new(|cx| acp_workspace::new_acp_workspace(forwarding_runtime.clone(), cx));
@@ -828,15 +808,7 @@ impl WorkspaceApp {
                 cx,
             )
         });
-        let ai_runtime_context = cx.new(|cx| {
-            cx.on_release(
-                |authority: &mut ai_runtime_context::AiRuntimeContextEntity, _| {
-                    authority.shutdown()
-                },
-            )
-            .detach();
-            ai_runtime_context::AiRuntimeContextEntity::new()
-        });
+        let ai_runtime_context = oxideterm_gpui_ai::conversation::runtime::new_authority(cx);
         let plugin_task_runtime = forwarding_runtime.clone();
         oxideterm_gpui_editor::EditorLanguagePlugins::set_labels(
             i18n.t("plugin.language_missing"),

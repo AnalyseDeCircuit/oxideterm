@@ -16,6 +16,8 @@ pub(crate) mod native {
     pub(super) mod tools;
     pub(super) mod watch;
 }
+#[cfg(not(target_family = "wasm"))]
+pub mod runtime;
 pub mod terminal_tools;
 pub mod terminal_watch;
 #[cfg(not(target_family = "wasm"))]

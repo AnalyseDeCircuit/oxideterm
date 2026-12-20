@@ -17,10 +17,4 @@ impl WorkspaceApp {
             });
         }
     }
-
-
-
-    pub(in crate::workspace) fn ai_tool_display_name(&self, name: &str) -> String {
-        oxideterm_gpui_ai::sidebar::transcript::tool_display_name(&self.i18n, name)
-    }
 }
