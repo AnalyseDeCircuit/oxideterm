@@ -1,5 +1,17 @@
 {
   "settings_view": {
+    "web_limits": {
+      "terminal": "Diese Funktion ist derzeit nur im Desktop-Terminal verfügbar.",
+      "desktop": "Der Browser kann die Einstellungen der Desktop-App oder des Betriebssystems nicht ändern.",
+      "system": "Erfordert die lokale Shell oder die Terminalintegration der Desktop-App.",
+      "vault": "Der Browser hat keinen Zugriff auf den Anmeldedatenspeicher der Desktop-App oder den Systemschlüsselbund.",
+      "transport": "Dieser Verbindungsdienst ist in diesem Web-Arbeitsbereich nicht verfügbar.",
+      "browser": "Webanfragen verwenden die Netzwerk- und Proxy-Einstellungen des Browsers.",
+      "agent": "Erfordert ein Desktop-Plugin, einen Agenten oder einen lokalen Dienst.",
+      "catalog": "Die aktuelle Browsersitzung verwaltet die Verbindungsgruppen.",
+      "unavailable": "Nicht verfügbar",
+      "file_import": "Eine OpenSSH-Konfigurationsdatei zur Vorschau und zum Import auswählen. Der Browser durchsucht oder synchronisiert keine lokalen Ordner."
+    },
     "discovery": {
       "passphrase_unavailable": "Die gespeicherte Passphrase für den privaten SSH-Schlüssel konnte nicht gelesen werden.",
       "install_provider_hint": "Installiere oder aktiviere ein Erkennungs-Plugin, um eine Quelle hinzuzufügen.",

@@ -7,7 +7,6 @@ use gpui::{
     AnyElement, CursorStyle, IntoElement, ParentElement, Rgba, SharedString, Styled, div,
     prelude::*, px, rgb, rgba,
 };
-#[cfg(not(target_family = "wasm"))]
 use oxideterm_ai::ContextWindowSource;
 use oxideterm_theme::ThemeTokens;
 
@@ -439,7 +438,6 @@ pub fn settings_ai_context_source_badge(
         .into_any_element()
 }
 
-#[cfg(not(target_family = "wasm"))]
 pub fn settings_ai_context_source_badge_for_source(
     tokens: &ThemeTokens,
     label: String,
@@ -449,7 +447,6 @@ pub fn settings_ai_context_source_badge_for_source(
     settings_ai_context_source_badge(tokens, label, text_color, bg_color)
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn settings_ai_context_source_badge_colors(
     tokens: &ThemeTokens,
     source: ContextWindowSource,
@@ -674,9 +671,30 @@ pub mod text_editor;
 #[cfg(not(target_family = "wasm"))]
 pub mod acp;
 pub(crate) mod basic;
+pub(crate) trait AiContextOwner: 'static {
+    fn context_windows(&self) -> &context_windows::AiContextWindowState;
+    fn context_windows_mut(&mut self) -> &mut context_windows::AiContextWindowState;
+    fn tool_policy_expanded(&self) -> bool;
+    fn toggle_tool_policy(&mut self);
+}
+
 #[cfg(not(target_family = "wasm"))]
+impl AiContextOwner for crate::entity::SettingsWorkspaceEntity {
+    fn context_windows(&self) -> &context_windows::AiContextWindowState {
+        &self.ai_context_windows
+    }
+    fn context_windows_mut(&mut self) -> &mut context_windows::AiContextWindowState {
+        &mut self.ai_context_windows
+    }
+    fn tool_policy_expanded(&self) -> bool {
+        self.ai_tool_policy_expanded
+    }
+    fn toggle_tool_policy(&mut self) {
+        self.ai_tool_policy_expanded = !self.ai_tool_policy_expanded;
+    }
+}
+
 pub(crate) mod context;
-#[cfg(not(target_family = "wasm"))]
 pub(crate) mod context_windows;
 #[cfg(not(target_family = "wasm"))]
 pub mod mcp;
@@ -687,7 +705,6 @@ pub mod mcp_draft;
 pub mod providers;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) mod skills;
-#[cfg(not(target_family = "wasm"))]
 pub mod subagents;
 
 pub(crate) fn available(section: AnyElement, enabled: bool) -> AnyElement {

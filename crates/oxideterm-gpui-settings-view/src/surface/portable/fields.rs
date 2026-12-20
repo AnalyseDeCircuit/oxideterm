@@ -150,6 +150,9 @@ impl SettingsImeSource for PageState {
             .clone();
         let focused = self.fields.active == Some(input);
         let stored_value = self.fields.value(input).or_else(|| match input {
+            SettingsInput::AiContextWindowSearch => {
+                Some(self.ai_context_windows.search_query.as_str())
+            }
             SettingsInput::AiProviderApiKey(index) => self
                 .ai_api_key_drafts
                 .get(self.provider_id_at(index)?)
@@ -201,6 +204,9 @@ impl PageState {
         }
         let value = match id {
             SettingsInput::KnownHostsSearch => Some(self.known_hosts.query.clone()),
+            SettingsInput::AiContextWindowSearch => {
+                Some(self.ai_context_windows.search_query.clone())
+            }
             SettingsInput::NetworkProxyTestHost => Some(self.probe.form.test_host.clone()),
             SettingsInput::NetworkProxyTestPort => Some(self.probe.form.test_port.clone()),
             SettingsInput::SettingsSearch => Some(self.query.clone()),
@@ -252,6 +258,9 @@ impl PageState {
                 self.probe.clear_result();
             }
             SettingsInput::KnownHostsSearch => self.known_hosts.query.clone_from(draft),
+            SettingsInput::AiContextWindowSearch => {
+                self.ai_context_windows.search_query.clone_from(draft)
+            }
             SettingsInput::NetworkProxyTestHost | SettingsInput::NetworkProxyTestPort => {
                 if input == SettingsInput::NetworkProxyTestHost {
                     self.probe.form.test_host.clone_from(draft);

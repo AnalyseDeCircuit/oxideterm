@@ -1,4 +1,5 @@
 //! Window-local command picker. Native providers retain their executable payloads.
+pub mod catalog;
 pub mod model;
 mod session;
 mod state;
@@ -75,6 +76,14 @@ pub fn key_request<A>(
     index.map(Select)
 }
 
+pub fn query_placeholder(i18n: &I18n, palette: &CommandPaletteView) -> String {
+    i18n.t(match palette.content {
+        PaletteContent::TabScopes => "sidebar.tab_scope.search",
+        PaletteContent::QuickBarCategories => "terminal.quick_commands.search_groups",
+        PaletteContent::BackgroundTasks => "sidebar.background_tasks.search",
+        PaletteContent::Commands => command_palette_placeholder_key(palette.mode),
+    })
+}
 pub fn query_input(
     tokens: &ThemeTokens,
     i18n: &I18n,
@@ -85,12 +94,7 @@ pub fn query_input(
     active_offset: Option<usize>,
     marked_text: Option<&str>,
 ) -> gpui::Div {
-    let placeholder = i18n.t(match palette.content {
-        PaletteContent::TabScopes => "sidebar.tab_scope.search",
-        PaletteContent::QuickBarCategories => "terminal.quick_commands.search_groups",
-        PaletteContent::BackgroundTasks => "sidebar.background_tasks.search",
-        PaletteContent::Commands => command_palette_placeholder_key(palette.mode),
-    });
+    let placeholder = query_placeholder(i18n, palette);
 
     oxideterm_gpui_ui::text_input::text_input_with_viewport(
         tokens,

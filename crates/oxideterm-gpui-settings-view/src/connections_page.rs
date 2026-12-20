@@ -3,7 +3,6 @@ use crate::{
     components::{SettingsCalloutTone, SettingsControls, settings_mono_font_family},
     dialog::settings_dialog_transition,
     entity::{ManagedKeyDialogSnapshot, SettingsWorkspaceEntity},
-    select_menu::{connection_duration_label, host_tools_sampling_interval_label},
     surface::nav::render_icon,
 };
 use gpui::{
@@ -46,8 +45,6 @@ const CONNECTION_IMPORT_PATH_BASIS: f32 = 420.0; // Give localized path actions 
 const CONNECTION_IMPORT_PREVIEW_ACTIONS_BASIS: f32 = 420.0; // Keep preview controls together until the toolbar wraps.
 const CONNECTION_IMPORT_AUTH_WIDTH: f32 = 120.0; // Match the compact trailing authentication column from Tauri.
 const SSH_KEY_HEADER_TEXT_BASIS: f32 = 320.0; // Let long localized descriptions wrap before key actions.
-const SSH_CONFIG_IMPORT_DIALOG_WIDTH: f32 = 720.0;
-const SSH_CONFIG_IMPORT_DIALOG_HEIGHT: f32 = 560.0;
 
 #[derive(Clone)]
 pub enum ConnectionRequest {
@@ -127,146 +124,12 @@ impl ConnectionPage<'_> {
     ) -> AnyElement {
         use oxideterm_settings_model::SettingsSectionId::*;
         match section {
-            ConnectionsDefaults => self.settings_card(
-                "settings_view.connections.title",
-                "settings_view.connections.description",
-                self.separated_settings_rows(vec![
-                    self.connection_labeled_input(
-                        "settings_view.connections.default_username",
-                        SettingsInput::ConnectionDefaultUsername,
-                        self.settings.connection_defaults.username.clone(),
-                        self.settings.connection_defaults.username.clone(),
-                        cx,
-                    ),
-                    self.connection_labeled_input(
-                        "settings_view.connections.default_port",
-                        SettingsInput::ConnectionDefaultPort,
-                        self.settings.connection_defaults.port.to_string(),
-                        "22".to_string(),
-                        cx,
-                    ),
-                ]),
-            ),
-            ConnectionsGroups => self.settings_card(
-                "settings_view.connections.groups.title",
-                "",
-                vec![self.bool_row(
-                    "settings_view.connections.expand_groups_by_default",
-                    "",
-                    self.settings.sidebar_ui.expand_groups_by_default,
-                    |settings, enabled| settings.sidebar_ui.expand_groups_by_default = enabled,
-                    cx,
-                )],
-            ),
-            ConnectionsDisplay => self.settings_card(
-                "settings_view.connections.display.title",
-                "",
-                vec![self.bool_row(
-                    "settings_view.connections.show_connection_type_badges",
-                    "settings_view.connections.show_connection_type_badges_hint",
-                    self.settings.sidebar_ui.show_connection_type_badges,
-                    |settings, enabled| settings.sidebar_ui.show_connection_type_badges = enabled,
-                    cx,
-                )],
-            ),
-            ConnectionsIdleTimeout => self.settings_card(
-                "settings_view.connections.idle_timeout.title",
-                "settings_view.connections.idle_timeout.description",
-                vec![self.connection_idle_timeout_control(self.settings, cx)],
-            ),
-            ConnectionsRetention => {
-                let seconds = self.settings.sidebar_ui.closed_session_retention_secs;
-                let select_id = SettingsSelect::ClosedSessionRetention;
-                let value = connection_duration_label(select_id, seconds, &self.i18n);
-                let control = self.settings_select_control(
-                    select_id,
-                    value,
-                    false,
-                    Some(self.tokens.metrics.settings_select_width),
-                    cx,
-                );
-                self.settings_card(
-                    "sidebar.active_sessions",
-                    "",
-                    vec![self.setting_row(
-                        "settings_view.connections.retention.label",
-                        "settings_view.connections.retention.hint",
-                        control,
-                        cx,
-                    )],
-                )
-            }
-            ConnectionsHostTools => {
-                let host_tools = &self.settings.host_tools;
-                let width = self.tokens.metrics.settings_select_width;
-                let rows = [
-                    (
-                        "settings_view.connections.host_tools.monitor_interval",
-                        "settings_view.connections.host_tools.monitor_interval_hint",
-                        SettingsSelect::MonitorSamplingInterval,
-                        host_tools.monitor_sampling_interval_secs,
-                    ),
-                    (
-                        "settings_view.connections.host_tools.gpu_interval",
-                        "settings_view.connections.host_tools.gpu_interval_hint",
-                        SettingsSelect::GpuSamplingInterval,
-                        host_tools.gpu_sampling_interval_secs,
-                    ),
-                    (
-                        "settings_view.connections.host_tools.processes_interval",
-                        "settings_view.connections.host_tools.processes_interval_hint",
-                        SettingsSelect::ProcessesSamplingInterval,
-                        host_tools.processes_sampling_interval_secs,
-                    ),
-                    (
-                        "settings_view.connections.host_tools.container_interval",
-                        "settings_view.connections.host_tools.container_interval_hint",
-                        SettingsSelect::ContainerSamplingInterval,
-                        host_tools.container_sampling_interval_secs,
-                    ),
-                    (
-                        "settings_view.connections.host_tools.services_interval",
-                        "settings_view.connections.host_tools.services_interval_hint",
-                        SettingsSelect::ServicesSamplingInterval,
-                        host_tools.services_sampling_interval_secs,
-                    ),
-                    (
-                        "settings_view.connections.host_tools.logs_interval",
-                        "settings_view.connections.host_tools.logs_interval_hint",
-                        SettingsSelect::LogsSamplingInterval,
-                        host_tools.logs_sampling_interval_secs,
-                    ),
-                    (
-                        "settings_view.connections.host_tools.ports_interval",
-                        "settings_view.connections.host_tools.ports_interval_hint",
-                        SettingsSelect::PortsSamplingInterval,
-                        host_tools.ports_sampling_interval_secs,
-                    ),
-                    (
-                        "settings_view.connections.host_tools.filesystems_interval",
-                        "settings_view.connections.host_tools.filesystems_interval_hint",
-                        SettingsSelect::FilesystemsSamplingInterval,
-                        host_tools.filesystems_sampling_interval_secs,
-                    ),
-                ]
-                .into_iter()
-                .map(|(label_key, hint_key, select_id, secs)| {
-                    self.select_setting_row(
-                        label_key,
-                        hint_key,
-                        select_id,
-                        host_tools_sampling_interval_label(secs, &self.i18n),
-                        width,
-                        cx,
-                    )
-                })
-                .collect();
-                self.settings_card(
-                    "settings_view.connections.host_tools.title",
-                    "settings_view.connections.host_tools.description",
-                    self.separated_settings_rows(rows),
-                )
-            }
+            ConnectionsDefaults
+            | ConnectionsGroups
+            | ConnectionsDisplay
+            | ConnectionsIdleTimeout
+            | ConnectionsRetention
+            | ConnectionsHostTools => self.controls.connection_preference_card(section, cx),
             ConnectionsSshKeys => self.settings_ssh_section(0, cx),
             ConnectionsSshConfigImport => self.ssh_config_import_section(cx),
             DiscoverySources => self.discovery_section(cx),
@@ -458,54 +321,6 @@ impl ConnectionPage<'_> {
             .into_any_element()
     }
 
-    fn connection_labeled_input(
-        &self,
-        label_key: &str,
-        input: SettingsInput,
-        value: String,
-        placeholder: String,
-        cx: &App,
-    ) -> AnyElement {
-        let width = if input == SettingsInput::ConnectionDefaultPort {
-            self.tokens.metrics.settings_number_input_width
-        } else {
-            self.tokens.metrics.settings_select_width
-        };
-        self.setting_row(
-            label_key,
-            "",
-            self.settings_text_input_control(input, value, placeholder, width, cx),
-            cx,
-        )
-    }
-
-    pub fn connection_idle_timeout_control(
-        &self,
-        settings: &PersistedSettings,
-        cx: &App,
-    ) -> AnyElement {
-        let select_id = SettingsSelect::ConnectionIdleTimeout;
-        let value = connection_duration_label(
-            select_id,
-            settings.connection_pool.idle_timeout_secs,
-            &self.i18n,
-        );
-        let control = self.settings_select_control(
-            select_id,
-            value,
-            false,
-            Some(self.tokens.metrics.settings_select_width),
-            cx,
-        );
-
-        self.setting_row(
-            "settings_view.connections.idle_timeout.label",
-            "settings_view.connections.idle_timeout.hint",
-            control,
-            cx,
-        )
-    }
-
     pub fn ssh_config_import_section(&self, cx: &App) -> AnyElement {
         let auto_load_hosts = self.settings.ssh_config.auto_load_hosts;
         let auto_sync_hosts = self.settings.ssh_config.auto_sync_hosts;
@@ -626,24 +441,20 @@ impl ConnectionPage<'_> {
             .count();
         let selected_count = dialog.selected_hosts.len();
         let all_selected = importable_count > 0 && selected_count == importable_count;
-        let backdrop = dismissible_dialog_backdrop()
-            .on_mouse_down(MouseButton::Left, self.press(ConnectionRequest::CloseSsh));
-
-        let mut list = div()
+        let view = crate::ssh_import::ImportPreview {
+            ui: self.controls.components,
+            available: importable_count,
+            selected: selected_count,
+            focus: (self.footer_focus == Some(ConfirmDialogAction::Cancel))
+                .then_some(crate::ssh_import::ImportFocus::Close),
+        };
+        let mut list = view
+            .list_frame()
             .id("settings-ssh-config-dialog-scroll")
-            .w_full()
-            .min_w_0()
-            .flex_1()
-            .min_h(px(0.0))
             .overflow_y_scroll()
-            .track_scroll(&(self.scroll)("settings-ssh-config-dialog-scroll"))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(self.settings_panel_background(self.tokens.ui.bg_panel))
-            .p(px(8.0));
+            .track_scroll(&(self.scroll)("settings-ssh-config-dialog-scroll"));
         if ssh_hosts.is_empty() {
-            list = list.child(self.ssh_config_empty_state());
+            list = list.child(view.empty());
         } else {
             for host in ssh_hosts {
                 let selected = dialog.selected_hosts.contains(&host.alias);
@@ -651,76 +462,28 @@ impl ConnectionPage<'_> {
             }
         }
 
-        let body = div()
-            .flex_1()
-            .min_h(px(0.0))
-            .px(px(24.0))
-            .py(px(18.0))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .when(importable_count > 0, |body| {
-                body.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(self.ssh_config_toggle_all_button(
-                            all_selected,
-                            selectable_hosts,
-                            cx,
-                        ))
-                        .when(selected_count > 0, |toolbar| {
-                            toolbar.child(self.ssh_config_batch_import_button(selected_count, cx))
-                        }),
-                )
-            })
-            .when_some(dialog.status, |body, status| {
-                body.child(self.connection_status_row(status))
-            })
-            .child(list);
-
-        let form = dialog_content(&self.tokens)
-            .w(px(SSH_CONFIG_IMPORT_DIALOG_WIDTH))
-            .max_w(relative(0.92))
-            .h(px(SSH_CONFIG_IMPORT_DIALOG_HEIGHT))
-            .max_h(relative(0.88))
-            .flex()
-            .flex_col()
-            .on_mouse_down(MouseButton::Left, |_event, _window, cx| {
-                cx.stop_propagation();
-            })
-            .child(
-                dialog_header(&self.tokens)
-                    .child(dialog_title(
-                        &self.tokens,
-                        self.i18n.t("settings_view.connections.ssh_config.title"),
-                    ))
-                    .child(dialog_description(
-                        &self.tokens,
-                        self.ssh_config_source_description(),
-                    )),
-            )
-            .child(body)
-            .child(
-                dialog_footer(&self.tokens).child(self.standard_footer_action_button(
-                    self.i18n.t("settings_view.connections.ssh_config.close"),
-                    ButtonVariant::Secondary,
-                    ConfirmDialogAction::Cancel,
-                    false,
-                    self.press(ConnectionRequest::CloseSsh),
-                    cx,
-                )),
-            );
-
-        Some(settings_dialog_transition(
-            &self.tokens,
-            "ssh-config-import-dialog-form",
-            backdrop,
-            form,
+        let dispatch = self.dispatch.clone();
+        Some(view.render(
+            self.ssh_config_source_description(),
+            dialog.status,
             dialog.presence.phase(),
+            list,
+            self.select(move |state, cx| {
+                if all_selected {
+                    state.clear_ssh_config_host_selection(cx);
+                } else {
+                    state.set_selected_ssh_config_hosts(selectable_hosts.clone(), cx);
+                }
+            }),
+            self.press(ConnectionRequest::Local(
+                ConnectionAction::ImportSelectedSsh,
+            )),
+            move |footer, _, cx| {
+                if footer {
+                    dispatch(ConnectionRequest::ClearFooterFocus, cx);
+                }
+                dispatch(ConnectionRequest::CloseSsh, cx);
+            },
         ))
     }
 
@@ -741,80 +504,6 @@ impl ConnectionPage<'_> {
         rows: Vec<AnyElement>,
     ) -> AnyElement {
         self.settings_card(title_key, description_key, rows)
-    }
-
-    fn ssh_config_toggle_all_button(
-        &self,
-        all_selected: bool,
-        selectable_hosts: HashSet<String>,
-        _cx: &App,
-    ) -> AnyElement {
-        let disabled = selectable_hosts.is_empty();
-        let label = if all_selected {
-            self.i18n
-                .t("settings_view.connections.ssh_config.deselect_all")
-        } else {
-            self.i18n
-                .t("settings_view.connections.ssh_config.select_all")
-        };
-        div()
-            .text_size(px(self.tokens.metrics.ui_text_xs))
-            .text_color(rgb(self.tokens.ui.accent_secondary))
-            .opacity(if disabled { 0.45 } else { 1.0 })
-            .cursor_pointer()
-            .hover(|style| style.text_color(rgb(self.tokens.ui.accent_hover)))
-            .child(label)
-            .when(!disabled, |button| {
-                button.on_mouse_down(
-                    MouseButton::Left,
-                    self.select(move |state, cx| {
-                        if all_selected {
-                            state.clear_ssh_config_host_selection(cx);
-                        } else {
-                            state.set_selected_ssh_config_hosts(selectable_hosts.clone(), cx);
-                        }
-                    }),
-                )
-            })
-            .into_any_element()
-    }
-
-    fn ssh_config_batch_import_button(&self, selected_count: usize, _cx: &App) -> AnyElement {
-        let label = self
-            .i18n
-            .t("settings_view.connections.ssh_config.import_selected")
-            .replace("{{count}}", &selected_count.to_string());
-        // This is the same compact outline action chrome as other migrated
-        // settings toolbars; keep it on the workspace action wrapper so click
-        // dispatch shares the disabled/loading guard with other Buttons.
-        self.workspace_toolbar_action_button(
-            label,
-            Some(render_icon(
-                "lucide/folder-input.svg",
-                14.0,
-                rgb(self.tokens.ui.text),
-            )),
-            ToolbarButtonOptions {
-                button: ButtonOptions {
-                    variant: ButtonVariant::Outline,
-                    size: ButtonSize::Sm,
-                    radius: ButtonRadius::Md,
-                    disabled: false,
-                },
-                background: Some(self.settings_panel_background(self.tokens.ui.bg_panel)),
-                border: Some(rgb(self.tokens.ui.border)),
-                text_color: Some(rgb(self.tokens.ui.text)),
-                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
-                height: Some(28.0),
-                padding_x: Some(10.0),
-                font_size: Some(self.tokens.metrics.ui_text_xs),
-                ..ToolbarButtonOptions::default()
-            },
-            self.press(ConnectionRequest::Local(
-                ConnectionAction::ImportSelectedSsh,
-            )),
-        )
-        .into_any_element()
     }
 
     fn ssh_config_host_row(&self, host: SshConfigHost, selected: bool, _: &App) -> AnyElement {
@@ -852,26 +541,6 @@ impl ConnectionPage<'_> {
                     .display()
                     .to_string(),
             )
-    }
-
-    fn ssh_config_empty_state(&self) -> AnyElement {
-        div()
-            .w_full()
-            .max_w(px(672.0))
-            .h(px(256.0))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(self.settings_panel_background(self.tokens.ui.bg_panel))
-            .p(px(8.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_align(gpui::TextAlign::Center)
-            .text_size(px(self.tokens.metrics.ui_text_sm))
-            .text_color(rgb(self.tokens.ui.text_muted))
-            .child(self.i18n.t("settings_view.connections.ssh_config.no_hosts"))
-            .into_any_element()
     }
 
     fn ssh_key_row(&self, key: oxideterm_connections::SshKeyInfo) -> AnyElement {

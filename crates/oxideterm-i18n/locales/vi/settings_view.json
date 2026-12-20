@@ -1,5 +1,17 @@
 {
   "settings_view": {
+    "web_limits": {
+      "terminal": "Hiện chỉ có thể dùng tính năng này trên ứng dụng máy tính.",
+      "desktop": "Trình duyệt không thể thay đổi cài đặt của ứng dụng máy tính hoặc hệ điều hành.",
+      "system": "Cần shell cục bộ hoặc tích hợp terminal của ứng dụng máy tính.",
+      "vault": "Trình duyệt không thể truy cập kho thông tin đăng nhập của ứng dụng máy tính hoặc chuỗi khóa hệ thống.",
+      "transport": "Không gian làm việc web này không có dịch vụ kết nối tương ứng.",
+      "browser": "Yêu cầu web sử dụng cài đặt mạng và proxy của trình duyệt.",
+      "agent": "Cần plugin, tác nhân hoặc dịch vụ cục bộ của ứng dụng máy tính.",
+      "catalog": "Phiên trình duyệt hiện tại quản lý các nhóm kết nối.",
+      "unavailable": "Không khả dụng",
+      "file_import": "Chọn một tệp cấu hình OpenSSH để xem trước và nhập. Trình duyệt không tự quét hoặc đồng bộ thư mục cục bộ."
+    },
     "discovery": {
       "passphrase_unavailable": "Không thể đọc cụm mật khẩu đã lưu cho khóa riêng SSH.",
       "install_provider_hint": "Cài đặt hoặc bật phần bổ trợ khám phá để thêm nguồn.",

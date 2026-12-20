@@ -1,5 +1,17 @@
 {
   "settings_view": {
+    "web_limits": {
+      "terminal": "Esta función solo está disponible en el terminal de escritorio.",
+      "desktop": "El navegador no puede cambiar la configuración de la aplicación de escritorio ni del sistema.",
+      "system": "Requiere el shell local o la integración de terminal de la versión de escritorio.",
+      "vault": "El navegador no puede acceder al almacén de credenciales del escritorio ni al llavero del sistema.",
+      "transport": "Este servicio de conexión no está disponible en este espacio de trabajo web.",
+      "browser": "Las solicitudes web usan los ajustes de red y proxy del navegador.",
+      "agent": "Requiere un complemento de escritorio, un agente o un servicio local.",
+      "catalog": "La sesión actual del navegador gestiona los grupos de conexiones.",
+      "unavailable": "No disponible",
+      "file_import": "Selecciona un archivo de configuración de OpenSSH para previsualizarlo e importarlo. El navegador no explora ni sincroniza carpetas locales."
+    },
     "discovery": {
       "passphrase_unavailable": "No se pudo leer la frase de contraseña guardada para la clave privada SSH.",
       "install_provider_hint": "Instala o activa un complemento de descubrimiento para añadir una fuente.",

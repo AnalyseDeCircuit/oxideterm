@@ -20,24 +20,23 @@ use super::*;
 use crate::{
     SettingsInput, SettingsSelect,
     components::{SettingsControls, SettingsWindowRequest},
-    entity::SettingsWorkspaceEntity,
     labels::ide_agent_label,
     options::*,
 };
 
-pub(crate) struct AiContextPage<'a> {
+pub(crate) struct AiContextPage<'a, T: AiContextOwner> {
     pub(crate) controls: SettingsControls<'a>,
-    pub(crate) state: &'a Entity<SettingsWorkspaceEntity>,
+    pub(crate) state: &'a Entity<T>,
 }
 
-impl<'a> Deref for AiContextPage<'a> {
+impl<'a, T: AiContextOwner> Deref for AiContextPage<'a, T> {
     type Target = SettingsControls<'a>;
     fn deref(&self) -> &Self::Target {
         &self.controls
     }
 }
 
-impl AiContextPage<'_> {
+impl<T: AiContextOwner> AiContextPage<'_, T> {
     pub(crate) fn render(&self, section: SettingsSectionId, cx: &App) -> AnyElement {
         let settings = self.controls.settings;
         let card = match section {
@@ -52,7 +51,7 @@ impl AiContextPage<'_> {
     fn press<F: Fn() -> SettingsWindowRequest + 'static>(
         &self,
         request: F,
-    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<F> {
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<F, T> {
         let dispatch = self.controls.dispatch.clone();
         move |_, window, cx| {
             dispatch(request(), window, cx);
@@ -63,7 +62,7 @@ impl AiContextPage<'_> {
     fn edit<F: Fn(&mut PersistedSettings) + Clone + 'static>(
         &self,
         edit: F,
-    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<F> {
+    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<F, T> {
         self.press(move || SettingsWindowRequest::Edit(Box::new(edit.clone())))
     }
 
@@ -179,7 +178,7 @@ impl AiContextPage<'_> {
                 .collect(),
         );
 
-        let tool_use_expanded = self.state.read(cx).ai_tool_policy_expanded;
+        let tool_use_expanded = self.state.read(cx).tool_policy_expanded();
         let collapsed_summary = (!tool_use_expanded).then(|| {
             settings_ai_tool_collapsed_summary(
                 self.tokens,
@@ -271,7 +270,7 @@ impl AiContextPage<'_> {
     }
 
     fn ai_tool_expand_button(&self, cx: &App) -> AnyElement {
-        let expanded = self.state.read(cx).ai_tool_policy_expanded;
+        let expanded = self.state.read(cx).tool_policy_expanded();
         // Tool-policy expand/collapse is an outline small Button in Tauri.
         // Route it through the same shared primitive as other settings
         // command buttons.
@@ -295,7 +294,7 @@ impl AiContextPage<'_> {
                 let state = self.state.downgrade();
                 move |_, _, cx| {
                     let _ = state.update(cx, |state, cx| {
-                        state.ai_tool_policy_expanded = !state.ai_tool_policy_expanded;
+                        state.toggle_tool_policy();
                         cx.notify();
                     });
                     cx.stop_propagation();

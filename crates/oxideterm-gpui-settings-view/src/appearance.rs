@@ -855,6 +855,41 @@ pub fn settings_theme_editor_label(tokens: &ThemeTokens, label: String) -> AnyEl
         .into_any_element()
 }
 
+pub fn next_terminal_theme(settings: &PersistedSettings, forward: bool) -> Option<String> {
+    use crate::{OXIDE_THEME_IDS, built_in_theme_exists, is_oxide_theme};
+    use oxideterm_theme::BUILT_IN_THEMES;
+    let mut theme_ids = settings.custom_themes.keys().cloned().collect::<Vec<_>>();
+    theme_ids.sort();
+    for &theme_id in OXIDE_THEME_IDS {
+        if built_in_theme_exists(theme_id) {
+            theme_ids.push(theme_id.to_string());
+        }
+    }
+    let mut classic = BUILT_IN_THEMES
+        .iter()
+        .filter(|theme| !is_oxide_theme(theme.id))
+        .map(|theme| theme.id.to_string())
+        .collect::<Vec<_>>();
+    classic.sort();
+    theme_ids.extend(classic);
+    if theme_ids.is_empty() {
+        return None;
+    }
+    let current = settings.terminal.theme.clone();
+    let index = theme_ids
+        .iter()
+        .position(|candidate| candidate == &current)
+        .unwrap_or(0);
+    let next_index = if forward {
+        (index + 1) % theme_ids.len()
+    } else if index == 0 {
+        theme_ids.len() - 1
+    } else {
+        index - 1
+    };
+    Some(theme_ids[next_index].clone())
+}
+
 pub fn settings_theme_editor_name_duplicate_row(
     name_label: AnyElement,
     name_input: AnyElement,

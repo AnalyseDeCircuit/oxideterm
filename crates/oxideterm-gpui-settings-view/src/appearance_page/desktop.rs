@@ -1,6 +1,6 @@
 use super::*;
 
-use gpui::{ImageSource, ObjectFit, img};
+use gpui::ImageSource;
 use oxideterm_gpui_platform::vibrancy::{NativeVibrancyMode, VibrancySupport};
 
 use oxideterm_render_policy::EffectiveRenderPolicy;
@@ -82,17 +82,7 @@ impl AppearancePage<'_> {
     ) -> AnyElement {
         use oxideterm_settings_model::SettingsSectionId::*;
         match section {
-            AppearanceTheme => {
-                // Keep the live preview above the theme selectors so palette
-                // edits reflect immediately without scrolling down the card.
-                let mut rows = Vec::new();
-                if let Some(preview) = preview {
-                    rows.push(preview);
-                }
-                let controls = self.appearance_theme_controls_with_hints(settings, false, cx);
-                rows.extend(self.separated_settings_rows(controls));
-                self.appearance_card(self.i18n.t("settings_view.appearance.theme"), None, rows)
-            }
+            AppearanceTheme => self.core().theme_card(settings, preview, cx),
             AppearanceLayout => self.appearance_layout_card(settings, cx),
             AppearanceEffects => self.appearance_effects_card(settings, cx),
             AppearanceAppIcon => self.appearance_app_icon_card(settings, cx),
@@ -115,16 +105,7 @@ impl AppearancePage<'_> {
                     cx,
                 ),
             ),
-            self.appearance_row(
-                "settings_view.appearance.animation",
-                "settings_view.appearance.animation_hint",
-                self.appearance_select_control(
-                    SettingsSelect::AppearanceAnimation,
-                    animation_label(settings.appearance.animation_speed, &self.i18n),
-                    self.tokens.metrics.settings_select_width,
-                    cx,
-                ),
-            ),
+            self.core().animation_row(settings, cx),
             self.appearance_row(
                 "settings_view.appearance.render_profile",
                 "settings_view.appearance.render_profile_hint",
@@ -208,130 +189,18 @@ impl AppearancePage<'_> {
                 ));
             }
         }
-        let mut rows = self.separated_settings_rows(rows);
-        rows.push(self.appearance_vibrancy_status());
-        self.appearance_card(self.i18n.t("settings_view.appearance.effects"), None, rows)
+        self.core()
+            .effects_card(rows, Some(self.appearance_vibrancy_status()))
     }
 
-    pub fn appearance_app_icon_card(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
-        self.appearance_card_with_icon(
-            "lucide/app-window.svg",
-            self.i18n.t("settings_view.appearance.app_icon"),
-            vec![self.appearance_app_icon_row(settings.appearance.app_icon, cx)],
+    pub fn appearance_app_icon_card(&self, settings: &PersistedSettings, _cx: &App) -> AnyElement {
+        self.core().appearance_app_icon_card(
+            settings,
+            self.icon_variants,
+            self.icon_size,
+            self.icon_source,
         )
     }
-
-    pub fn appearance_app_icon_row(&self, selected: AppIconVariant, cx: &App) -> AnyElement {
-        // The icon picker can wrap into multiple rows. Keep its label above the
-        // grid so narrow settings panes do not squeeze localized copy vertically.
-        div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(rgb(self.tokens.ui.text))
-                            .child(self.i18n.t("settings_view.appearance.app_icon_variant")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(
-                                self.i18n
-                                    .t("settings_view.appearance.app_icon_variant_hint"),
-                            ),
-                    ),
-            )
-            .child(self.appearance_app_icon_picker(selected, cx))
-            .into_any_element()
-    }
-
-    pub fn appearance_app_icon_picker(&self, selected: AppIconVariant, cx: &App) -> AnyElement {
-        let mut picker = div()
-            .w_full()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_start()
-            .gap(px(10.0))
-            .min_w(px(0.0))
-            .flex_wrap();
-
-        for variant in self.icon_variants {
-            picker =
-                picker.child(self.appearance_app_icon_option(*variant, *variant == selected, cx));
-        }
-
-        picker.into_any_element()
-    }
-
-    pub fn appearance_app_icon_option(
-        &self,
-        variant: AppIconVariant,
-        selected: bool,
-        _cx: &App,
-    ) -> AnyElement {
-        let border_color = if selected {
-            self.tokens.ui.accent
-        } else {
-            self.tokens.ui.border
-        };
-        let image = img((self.icon_source)(variant))
-            .size(px(self.icon_size))
-            .object_fit(ObjectFit::Contain)
-            .rounded(px(self.tokens.radii.md));
-
-        div()
-            .relative()
-            .size(px(58.0))
-            .flex_none()
-            .rounded(px(self.tokens.radii.lg))
-            .border_1()
-            .border_color(rgb(border_color))
-            .bg(rgb(self.tokens.ui.bg_sunken))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .hover(|button| button.bg(rgb(self.tokens.ui.bg_hover)))
-            .child(image)
-            .when(selected, |button| {
-                button.child(
-                    div()
-                        .absolute()
-                        .right(px(4.0))
-                        .bottom(px(4.0))
-                        .size(px(16.0))
-                        .rounded_full()
-                        .bg(rgb(self.tokens.ui.accent))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(render_icon(
-                            "lucide/check.svg",
-                            11.0,
-                            rgb(self.tokens.ui.bg),
-                        )),
-                )
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                self.press(AppearanceAction::Icon(variant)),
-            )
-            .into_any_element()
-    }
-
     pub fn appearance_vibrancy_status(&self) -> AnyElement {
         let mode = self.vibrancy_mode;
         let mode_label = frosted_glass_label(frosted_glass_mode_from_native(mode), &self.i18n);
@@ -421,12 +290,6 @@ impl AppearancePage<'_> {
             .into_any_element()
     }
 
-    fn press(
-        &self,
-        action: AppearanceAction,
-    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<> {
-        self.core().press(action)
-    }
     pub fn appearance_theme_controls_with_hints(
         &self,
         settings: &PersistedSettings,
@@ -532,7 +395,7 @@ impl AppearancePage<'_> {
         self.core()
             .appearance_slider_labeled_control(slider, anchor_id, min, max, value, label, cx)
     }
-    fn core(&self) -> CoreAppearancePage<'_> {
+    pub(crate) fn core(&self) -> CoreAppearancePage<'_> {
         CoreAppearancePage {
             controls: self.controls.clone(),
             system_dark: self.system_dark,

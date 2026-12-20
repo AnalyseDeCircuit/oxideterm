@@ -1,3 +1,5 @@
+use crate::components::SettingsCalloutTone;
+use crate::{SettingsInput, labels::remote_shell_integration_mode_label, options::*};
 use gpui::{AnyElement, App, div, prelude::*};
 use oxideterm_gpui_ui::switch::{SwitchOptions, switch_with};
 use oxideterm_settings_model::SettingsSectionId;
@@ -12,6 +14,210 @@ mod device;
 pub use desktop::*;
 #[cfg(not(target_family = "wasm"))]
 pub use device::render_data_directory_confirm;
+
+#[derive(Default)]
+pub(crate) struct CommandBarControls {
+    pub browser: bool,
+    pub clear_history: Option<AnyElement>,
+    pub history_failed: bool,
+    pub focus_handoff: Option<AnyElement>,
+    pub command_specs: Option<AnyElement>,
+}
+
+impl SettingsControls<'_> {
+    pub(crate) fn command_bar_section(
+        &self,
+        section: SettingsSectionId,
+        extras: CommandBarControls,
+        cx: &App,
+    ) -> AnyElement {
+        let settings = self.settings;
+        match section {
+            SettingsSectionId::TerminalCommandBarControls => {
+                let mut rows = vec![self.bool_row(
+                    "settings_view.terminal.command_bar",
+                    "settings_view.terminal.command_bar_hint",
+                    settings.terminal.command_bar.enabled,
+                    set_command_bar_enabled,
+                    cx,
+                )];
+                if !extras.browser {
+                    rows.extend([
+                        self.bool_row(
+                            "settings_view.terminal.command_bar_git_status",
+                            "settings_view.terminal.command_bar_git_status_hint",
+                            settings.terminal.command_bar.git_status,
+                            set_command_bar_git_status,
+                            cx,
+                        ),
+                        self.bool_row(
+                            "settings_view.terminal.command_bar_project_tasks",
+                            "settings_view.terminal.command_bar_project_tasks_hint",
+                            settings.terminal.command_bar.project_tasks,
+                            set_command_bar_project_tasks,
+                            cx,
+                        ),
+                        self.bool_row(
+                            "settings_view.terminal.command_bar_ssh_latency",
+                            "settings_view.terminal.command_bar_ssh_latency_hint",
+                            settings.terminal.command_bar.ssh_latency,
+                            set_command_bar_ssh_latency,
+                            cx,
+                        ),
+                        self.select_setting_row(
+                            "settings_view.terminal.ssh_latency_interval",
+                            "settings_view.terminal.ssh_latency_interval_hint",
+                            SettingsSelect::SshLatencyInterval,
+                            settings
+                                .terminal
+                                .command_bar
+                                .ssh_latency_interval_secs
+                                .to_string(),
+                            self.tokens.metrics.settings_select_width,
+                            cx,
+                        ),
+                    ]);
+                }
+                rows.push(self.bool_row(
+                    "settings_view.terminal.command_bar_current_directory_awareness",
+                    "settings_view.terminal.command_bar_current_directory_awareness_hint",
+                    settings.terminal.command_bar.show_current_directory,
+                    set_command_bar_show_current_directory,
+                    cx,
+                ));
+                if !extras.browser {
+                    rows.extend([
+                        self.bool_row(
+                            "settings_view.terminal.autosuggest_local_history",
+                            "settings_view.terminal.autosuggest_local_history_hint",
+                            settings.terminal.autosuggest.local_shell_history,
+                            set_autosuggest_local_history,
+                            cx,
+                        ),
+                        self.bool_row(
+                            "settings_view.terminal.autosuggest_ssh_fallback",
+                            "settings_view.terminal.autosuggest_ssh_fallback_hint",
+                            settings
+                                .terminal
+                                .autosuggest
+                                .ssh_client_side_history_fallback,
+                            set_autosuggest_ssh_fallback,
+                            cx,
+                        ),
+                        self.bool_row(
+                            "terminal.history.save",
+                            "terminal.history.save_hint",
+                            settings.terminal.autosuggest.save_history,
+                            set_save_command_history,
+                            cx,
+                        ),
+                        self.number_row(
+                            "terminal.history.retention",
+                            "terminal.history.retention_hint",
+                            SettingsInput::CommandHistoryRetention,
+                            i64::from(settings.terminal.autosuggest.history_retention_days),
+                            cx,
+                        ),
+                    ]);
+                }
+                rows.extend(extras.clear_history);
+                if extras.history_failed {
+                    rows.push(
+                        self.settings_callout(
+                            SettingsCalloutTone::Error,
+                            Some("lucide/alert-circle.svg"),
+                            div()
+                                .child(self.i18n.t("terminal.history.error"))
+                                .into_any_element(),
+                        ),
+                    );
+                }
+                self.settings_card(
+                    "settings_view.terminal.command_bar",
+                    "",
+                    self.separated_settings_rows(rows),
+                )
+            }
+            SettingsSectionId::TerminalCommandBarFocusHandoff => {
+                let focus_handoff = extras.focus_handoff;
+                self.settings_card(
+                    "settings_view.terminal.command_bar_focus_handoff",
+                    "settings_view.terminal.command_bar_focus_handoff_hint",
+                    focus_handoff.into_iter().collect(),
+                )
+            }
+            SettingsSectionId::TerminalCommandBarQuickCommands => {
+                let mut rows = vec![
+                    self.bool_row(
+                        "settings_view.terminal.quick_commands",
+                        "settings_view.terminal.quick_commands_hint",
+                        settings.terminal.command_bar.quick_commands_enabled,
+                        set_quick_commands_enabled,
+                        cx,
+                    ),
+                    self.bool_row(
+                        "settings_view.terminal.quick_bar",
+                        "settings_view.terminal.quick_bar_hint",
+                        settings.terminal.command_bar.quick_bar_enabled,
+                        set_quick_bar_enabled,
+                        cx,
+                    ),
+                    self.bool_row(
+                        "settings_view.terminal.quick_commands_confirm",
+                        "settings_view.terminal.quick_commands_confirm_hint",
+                        settings
+                            .terminal
+                            .command_bar
+                            .quick_commands_confirm_before_run,
+                        set_quick_commands_confirm,
+                        cx,
+                    ),
+                    self.bool_row(
+                        "settings_view.terminal.quick_commands_toast",
+                        "settings_view.terminal.quick_commands_toast_hint",
+                        settings.terminal.command_bar.quick_commands_show_toast,
+                        set_quick_commands_toast,
+                        cx,
+                    ),
+                ];
+                rows.extend(extras.command_specs);
+                self.settings_card(
+                    "settings_view.terminal.quick_commands",
+                    "",
+                    self.separated_settings_rows(rows),
+                )
+            }
+            SettingsSectionId::TerminalAwarenessControls => {
+                let mut rows = vec![self.bool_row(
+                    "settings_view.terminal.awareness_enabled",
+                    "settings_view.terminal.awareness_enabled_hint",
+                    settings.terminal.command_bar.current_directory_awareness,
+                    set_command_bar_current_directory_awareness,
+                    cx,
+                )];
+                if !extras.browser {
+                    rows.push(self.select_setting_row(
+                        "settings_view.connections.shell_integration.mode_label",
+                        "settings_view.connections.shell_integration.mode_hint",
+                        SettingsSelect::RemoteShellIntegrationMode,
+                        remote_shell_integration_mode_label(
+                            settings.terminal.remote_shell_integration_mode,
+                            &self.i18n,
+                        ),
+                        self.tokens.metrics.settings_select_width,
+                        cx,
+                    ));
+                }
+                self.settings_card(
+                    "settings_view.terminal.awareness_title",
+                    "settings_view.terminal.awareness_description",
+                    self.separated_settings_rows(rows),
+                )
+            }
+            _ => div().into_any_element(),
+        }
+    }
+}
 
 impl SettingsControls<'_> {
     pub(crate) fn general_preference_section(

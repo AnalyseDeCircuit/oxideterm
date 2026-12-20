@@ -65,6 +65,24 @@ pub enum TerminalSettingsSection {
 }
 
 impl SettingsControls<'_> {
+    fn web_unavailable_terminal_row(&self, title: &str, cx: &App) -> AnyElement {
+        self.setting_row(
+            title,
+            "settings_view.web_limits.terminal",
+            oxideterm_gpui_ui::button::button_with(
+                self.tokens,
+                self.i18n.t("settings_view.web_limits.unavailable"),
+                ButtonOptions {
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Sm,
+                    disabled: true,
+                    ..Default::default()
+                },
+            )
+            .into_any_element(),
+            cx,
+        )
+    }
     pub fn terminal_settings_section(
         &self,
         section: TerminalSettingsSection,
@@ -204,13 +222,20 @@ impl SettingsControls<'_> {
                         settings.terminal.padding_vertical.to_string(),
                         cx,
                     ),
-                    self.bool_row(
-                        "settings_view.terminal.smooth_scroll",
-                        "settings_view.terminal.smooth_scroll_hint",
-                        settings.terminal.smooth_scroll,
-                        set_terminal_smooth_scroll,
-                        cx,
-                    ),
+                    if cfg!(target_family = "wasm") {
+                        self.web_unavailable_terminal_row(
+                            "settings_view.terminal.smooth_scroll",
+                            cx,
+                        )
+                    } else {
+                        self.bool_row(
+                            "settings_view.terminal.smooth_scroll",
+                            "settings_view.terminal.smooth_scroll_hint",
+                            settings.terminal.smooth_scroll,
+                            set_terminal_smooth_scroll,
+                            cx,
+                        )
+                    },
                     self.bool_row(
                         "settings_view.terminal.optical_bloom",
                         "settings_view.terminal.optical_bloom_hint",
@@ -225,22 +250,30 @@ impl SettingsControls<'_> {
                         set_terminal_crt_effect,
                         cx,
                     ),
-                    self.select_setting_row(
-                        "settings_view.terminal.bell_style",
-                        "settings_view.terminal.bell_style_hint",
-                        SettingsSelect::TerminalBellStyle,
-                        terminal_bell_style_label(settings.terminal.bell_style, &self.i18n),
-                        self.tokens.metrics.settings_select_width,
-                        cx,
-                    ),
-                    self.select_setting_row(
-                        "settings_view.terminal.encoding",
-                        "settings_view.terminal.encoding_hint",
-                        SettingsSelect::TerminalEncoding,
-                        terminal_encoding_label(settings.terminal.terminal_encoding),
-                        self.tokens.metrics.settings_select_width,
-                        cx,
-                    ),
+                    if cfg!(target_family = "wasm") {
+                        self.web_unavailable_terminal_row("settings_view.terminal.bell_style", cx)
+                    } else {
+                        self.select_setting_row(
+                            "settings_view.terminal.bell_style",
+                            "settings_view.terminal.bell_style_hint",
+                            SettingsSelect::TerminalBellStyle,
+                            terminal_bell_style_label(settings.terminal.bell_style, &self.i18n),
+                            self.tokens.metrics.settings_select_width,
+                            cx,
+                        )
+                    },
+                    if cfg!(target_family = "wasm") {
+                        self.web_unavailable_terminal_row("settings_view.terminal.encoding", cx)
+                    } else {
+                        self.select_setting_row(
+                            "settings_view.terminal.encoding",
+                            "settings_view.terminal.encoding_hint",
+                            SettingsSelect::TerminalEncoding,
+                            terminal_encoding_label(settings.terminal.terminal_encoding),
+                            self.tokens.metrics.settings_select_width,
+                            cx,
+                        )
+                    },
                     self.select_setting_row(
                         "settings_view.terminal.unicode_width",
                         "settings_view.terminal.unicode_width_hint",
@@ -272,15 +305,19 @@ impl SettingsControls<'_> {
                         set_terminal_cursor_blink,
                         cx,
                     ),
-                    self.bool_row(
-                        "settings_view.terminal.cursor_trail",
-                        "settings_view.terminal.cursor_trail_hint",
-                        trail.enabled,
-                        set_terminal_cursor_trail_enabled,
-                        cx,
-                    ),
+                    if cfg!(target_family = "wasm") {
+                        self.web_unavailable_terminal_row("settings_view.terminal.cursor_trail", cx)
+                    } else {
+                        self.bool_row(
+                            "settings_view.terminal.cursor_trail",
+                            "settings_view.terminal.cursor_trail_hint",
+                            trail.enabled,
+                            set_terminal_cursor_trail_enabled,
+                            cx,
+                        )
+                    },
                 ];
-                if trail.enabled {
+                if !cfg!(target_family = "wasm") && trail.enabled {
                     let parsed_color = oxideterm_settings::parse_cursor_trail_color(&trail.color);
                     let color_control = div()
                         .flex()
@@ -704,13 +741,20 @@ impl SettingsControls<'_> {
                     set_osc52_clipboard,
                     cx,
                 ));
-                rows.push(self.bool_row(
-                    "settings_view.terminal.osc52_clipboard_read",
-                    "settings_view.terminal.osc52_clipboard_read_hint",
-                    settings.terminal.osc52_clipboard_read,
-                    set_osc52_clipboard_read,
-                    cx,
-                ));
+                if cfg!(target_family = "wasm") {
+                    rows.push(self.web_unavailable_terminal_row(
+                        "settings_view.terminal.osc52_clipboard_read",
+                        cx,
+                    ));
+                } else {
+                    rows.push(self.bool_row(
+                        "settings_view.terminal.osc52_clipboard_read",
+                        "settings_view.terminal.osc52_clipboard_read_hint",
+                        settings.terminal.osc52_clipboard_read,
+                        set_osc52_clipboard_read,
+                        cx,
+                    ));
+                }
                 if !cfg!(target_os = "macos") {
                     rows.push(self.bool_row(
                         "settings_view.terminal.smart_copy",
@@ -787,20 +831,34 @@ impl SettingsControls<'_> {
                         set_open_links_with_modifier,
                         cx,
                     ),
-                    self.bool_row(
-                        "settings_view.terminal.detect_file_paths_as_links",
-                        "settings_view.terminal.detect_file_paths_as_links_hint",
-                        settings.terminal.detect_file_paths_as_links,
-                        set_detect_file_paths_as_links,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.timestamp_hover",
-                        "settings_view.terminal.timestamp_hover_hint",
-                        settings.terminal.timestamp_hover,
-                        set_timestamp_hover,
-                        cx,
-                    ),
+                    if cfg!(target_family = "wasm") {
+                        self.web_unavailable_terminal_row(
+                            "settings_view.terminal.detect_file_paths_as_links",
+                            cx,
+                        )
+                    } else {
+                        self.bool_row(
+                            "settings_view.terminal.detect_file_paths_as_links",
+                            "settings_view.terminal.detect_file_paths_as_links_hint",
+                            settings.terminal.detect_file_paths_as_links,
+                            set_detect_file_paths_as_links,
+                            cx,
+                        )
+                    },
+                    if cfg!(target_family = "wasm") {
+                        self.web_unavailable_terminal_row(
+                            "settings_view.terminal.timestamp_hover",
+                            cx,
+                        )
+                    } else {
+                        self.bool_row(
+                            "settings_view.terminal.timestamp_hover",
+                            "settings_view.terminal.timestamp_hover_hint",
+                            settings.terminal.timestamp_hover,
+                            set_timestamp_hover,
+                            cx,
+                        )
+                    },
                 ];
                 self.settings_card(
                     "settings_view.terminal.input_mouse_links",
@@ -810,20 +868,34 @@ impl SettingsControls<'_> {
             }
             SettingsSectionId::TerminalInputKeyboard => {
                 let rows = vec![
-                    self.bool_row(
-                        "settings_view.terminal.free_type_mode",
-                        "settings_view.terminal.free_type_mode_hint",
-                        settings.terminal.free_type_mode,
-                        set_free_type_mode,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.autosuggest_enabled",
-                        "settings_view.terminal.autosuggest_enabled_hint",
-                        settings.terminal.autosuggest.enabled,
-                        set_terminal_autosuggest_enabled,
-                        cx,
-                    ),
+                    if cfg!(target_family = "wasm") {
+                        self.web_unavailable_terminal_row(
+                            "settings_view.terminal.free_type_mode",
+                            cx,
+                        )
+                    } else {
+                        self.bool_row(
+                            "settings_view.terminal.free_type_mode",
+                            "settings_view.terminal.free_type_mode_hint",
+                            settings.terminal.free_type_mode,
+                            set_free_type_mode,
+                            cx,
+                        )
+                    },
+                    if cfg!(target_family = "wasm") {
+                        self.web_unavailable_terminal_row(
+                            "settings_view.terminal.autosuggest_enabled",
+                            cx,
+                        )
+                    } else {
+                        self.bool_row(
+                            "settings_view.terminal.autosuggest_enabled",
+                            "settings_view.terminal.autosuggest_enabled_hint",
+                            settings.terminal.autosuggest.enabled,
+                            set_terminal_autosuggest_enabled,
+                            cx,
+                        )
+                    },
                     self.select_setting_row(
                         "settings_view.terminal.backspace_sequence",
                         "settings_view.terminal.backspace_sequence_hint",

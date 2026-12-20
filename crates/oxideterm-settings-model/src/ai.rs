@@ -9,12 +9,13 @@ use std::{
     hash::{Hash, Hasher},
 };
 
+#[cfg(not(target_family = "wasm"))]
+use oxideterm_ai::ProviderModelRefresh;
 use oxideterm_ai::{
     AiProviderView, McpAuthHeaderMode, McpTransport,
     provider_views as ai_provider_views_from_values,
 };
-#[cfg(not(target_family = "wasm"))]
-use oxideterm_ai::{ContextWindowSource, ProviderModelRefresh, model_context_window_info};
+use oxideterm_ai::{ContextWindowSource, model_context_window_info};
 use oxideterm_settings::{
     AI_TOOL_CANCEL_BACKGROUND_TASK, AI_TOOL_CONFIGURE_CLOUD_SYNC, AI_TOOL_CONTROL_HOST_TOOL,
     AI_TOOL_CREATE_BACKGROUND_TASK, AI_TOOL_GET_BACKGROUND_TASK, AI_TOOL_GET_CLOUD_SYNC_STATE,
@@ -156,7 +157,6 @@ pub struct AiProviderModelPanel {
     pub models: Vec<String>,
 }
 
-#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AiModelContextWindowRow {
     pub has_override: bool,
@@ -645,7 +645,6 @@ pub fn ai_tool_policy_groups(settings: &PersistedSettings) -> Vec<AiToolPolicyGr
     ]
 }
 
-#[cfg(not(target_family = "wasm"))]
 pub fn ai_model_context_window_panels(
     settings: &PersistedSettings,
     providers: &[AiProviderView],
@@ -679,7 +678,6 @@ pub fn ai_model_context_window_panels(
         .collect()
 }
 
-#[cfg(not(target_family = "wasm"))]
 pub fn ai_model_context_window_row(
     settings: &PersistedSettings,
     provider_id: &str,

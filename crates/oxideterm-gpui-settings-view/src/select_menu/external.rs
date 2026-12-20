@@ -19,13 +19,7 @@ pub enum ExternalSelect {
     McpAuth(McpAuthHeaderMode),
 }
 
-pub fn plugin_marketplace_sort_label(sort: PluginMarketplaceSort) -> &'static str {
-    match sort {
-        PluginMarketplaceSort::Name => "plugin.marketplace_sort_name",
-        PluginMarketplaceSort::RecentUpdates => "plugin.marketplace_sort_updated",
-        PluginMarketplaceSort::NewestListings => "plugin.marketplace_sort_newest",
-    }
-}
+pub use crate::plugin_manager::plugin_marketplace_sort_label;
 
 impl SettingsSelectMenu<'_> {
     pub(super) fn external_popup(

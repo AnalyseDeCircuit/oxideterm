@@ -16,20 +16,19 @@ use oxideterm_gpui_ui::select::{OverlayAnchor, SelectAnchorId};
 use oxideterm_i18n::{I18n, Locale};
 use oxideterm_settings::{Language, PersistedSettings};
 use oxideterm_settings_model::{
-    AiSettingsPage, ConnectionsSettingsPage, SETTINGS_SECTION_HEADER_ITEM_COUNT,
-    SettingsDynamicSectionCounts, SettingsNavigationLayout, SettingsSectionId, ThemeEditorState,
-    settings_tab_sections,
+    AiSettingsPage, SETTINGS_SECTION_HEADER_ITEM_COUNT, SettingsDynamicSectionCounts,
+    SettingsNavigationLayout, SettingsSectionId, ThemeEditorState, settings_tab_sections,
 };
 use oxideterm_theme::ThemeTokens;
 
 use super::{
     NavigationState, SettingsRouteOwner, SettingsSectionList, SettingsSurfaceFrame,
-    SettingsSurfaceRequest, TERMINAL_PAGE_SWITCHER, nav, page_switcher,
-    search_filter::SettingsSearchFilter, settings_content, settings_layout,
+    SettingsSurfaceRequest, Subpage, nav, search_filter::SettingsSearchFilter, section_switcher,
+    settings_content, settings_layout,
 };
 use crate::{
     SettingsInput, SettingsRouteState, SettingsSearchResult, SettingsSelect,
-    SettingsSelectAnchorExt, SettingsSlider, SettingsTab, TerminalSettingsPage,
+    SettingsSelectAnchorExt, SettingsSlider, SettingsTab,
     components::{SettingsComponents, SettingsControls, SettingsImeSource},
     keybinding_page::KeybindingState,
     keybindings::ActionDefinition,
@@ -37,7 +36,9 @@ use crate::{
 };
 
 mod actions;
+mod availability;
 mod fields;
+mod library;
 mod wallpaper;
 use oxideterm_settings_model::browser_preferences::{BundledWallpaper, WallpaperId};
 mod host;
@@ -67,7 +68,7 @@ mod browser_tests {
     use super::*;
 
     #[gpui::test]
-    fn browser_settings_open_search_hits_but_not_desktop_only_routes(
+    fn browser_settings_show_desktop_routes_and_restrict_unavailable_actions(
         cx: &mut gpui::TestAppContext,
     ) {
         let settings =
@@ -76,11 +77,16 @@ mod browser_tests {
         state.update(cx, |s, cx| {
             s.i18n.set_locale(Locale::En);
             s.search.apply("MCP Servers".into());
-            assert!(
-                !s.search
-                    .results(&s.i18n)
-                    .iter()
-                    .any(|r| r.section == SettingsSectionId::AiToolsMcpServers)
+            let results = s.search.results(&s.i18n);
+            let mcp = results
+                .iter()
+                .find(|r| r.section == SettingsSectionId::AiToolsMcpServers)
+                .expect("MCP remains discoverable");
+            s.navigate(mcp.tab, Some(mcp), cx);
+            assert_eq!(s.route.route_snapshot().ai_page, AiSettingsPage::Mcp);
+            assert_eq!(
+                availability::restriction(mcp.section).unwrap().reason,
+                "settings_view.web_limits.agent"
             );
             s.search.apply("API Key".into());
             let results = s.search.results(&s.i18n);
@@ -89,7 +95,6 @@ mod browser_tests {
                 .find(|r| r.section == SettingsSectionId::AiProvidersSettings)
                 .unwrap();
             s.navigate(hit.tab, Some(hit), cx);
-            s.navigate(SettingsTab::Network, None, cx);
             let (frame, sections) = s.frame(true);
             assert_eq!(s.route.route_snapshot().active_tab, SettingsTab::Ai);
             assert_eq!(
@@ -99,13 +104,32 @@ mod browser_tests {
                     SettingsSectionId::AiProvidersSettings
                 ]
             );
-            assert!(
-                !frame
-                    .groups
-                    .iter()
-                    .flatten()
-                    .any(|tab| matches!(tab, SettingsTab::Network | SettingsTab::Privilege))
+            for tab in [
+                SettingsTab::Network,
+                SettingsTab::Privilege,
+                SettingsTab::Discovery,
+                SettingsTab::Connections,
+            ] {
+                assert!(frame.groups.iter().flatten().any(|t| *t == tab));
+                s.navigate(tab, None, cx);
+                assert_eq!(s.route.route_snapshot().active_tab, tab);
+            }
+            s.navigate(SettingsTab::Network, None, cx);
+            let (_, sections) = s.frame(true);
+            assert_eq!(
+                sections,
+                [
+                    SettingsSectionId::NetworkSharedProxy,
+                    SettingsSectionId::NetworkRouting
+                ]
             );
+            for id in sections {
+                assert_eq!(
+                    availability::restriction(id).unwrap().reason,
+                    "settings_view.web_limits.browser"
+                );
+            }
+            assert!(availability::restriction(hit.section).is_none());
         });
     }
 }
@@ -192,37 +216,10 @@ fn supported(tab: SettingsTab, section: SettingsSectionId) -> bool {
 
 use crate::search::SettingsHost;
 type SectionFilter = fn(SettingsTab, SettingsSectionId) -> bool;
-type ReportDownload = Rc<dyn Fn(&mut Window, &mut App)>;
+type BrowserAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
-fn browser_section(tab: SettingsTab, section: SettingsSectionId) -> bool {
-    use SettingsSectionId::*;
-    supported(tab, section)
-        && !matches!(
-            section,
-            PortableRuntime
-                | PrivilegeCredentials
-                | TerminalLocalShell
-                | TerminalLocalShellProfile
-                | TerminalLocalPrivilegeCredentials
-                | TerminalLoggingSession
-                | TerminalTransferInBand
-                | TerminalTransferXmodem
-                | TerminalTransferKermit
-                | GeneralOfflineMode
-                | GeneralExternalConnectionUris
-                | ConnectionsKnownHosts
-                | NetworkSharedProxy
-                | NetworkRouting
-                | IdeAgent
-                | IdeAgentPrivacy
-                | AiToolsAgents
-                | AiToolsSkills
-                | AiToolsMcpServers
-                | NetworkPublicMcp
-                | AiToolsToolUse
-                | AiToolsWebSearch
-        )
-}
+type DocumentSource =
+    Rc<dyn Fn(&str, usize, usize) -> Result<oxideterm_ai::RagPaginatedDocuments, ()>>;
 
 #[derive(Default, PartialEq, Eq, Hash)]
 pub enum PortableKnowledgeLibrary {
@@ -231,7 +228,7 @@ pub enum PortableKnowledgeLibrary {
     Loading,
     Failed,
     Ready {
-        collections: Vec<String>,
+        collections: Vec<(String, String)>,
         keyword_ready: bool,
     },
 }
@@ -261,7 +258,11 @@ pub struct BrowserWallpaperGallery {
 
 struct PageState {
     host: SettingsHost,
-    browser_report: Option<ReportDownload>,
+    browser_report: Option<BrowserAction>,
+    import_connections: Option<BrowserAction>,
+    documents: Option<DocumentSource>,
+    selected_collection: Option<String>,
+    document_page: usize,
     wallpaper_gallery: Option<BrowserWallpaperGallery>,
     wallpaper_tiles: Vec<WallpaperTile>,
     gallery_busy: bool,
@@ -295,6 +296,8 @@ struct PageState {
     ai_api_key_drafts: HashMap<String, zeroize::Zeroizing<String>>,
     ai_new_model_drafts: HashMap<String, String>,
     ai_tool_policy_expanded: bool,
+    ai_context_windows: crate::ai::context_windows::AiContextWindowState,
+    ai_editor: Option<Entity<crate::ai::text_editor::AiTextEditor>>,
     help_community_expanded: bool,
     ai_confirm: Entity<crate::ai::confirm::AiSettingsConfirm>,
     document: Option<(
@@ -303,12 +306,28 @@ struct PageState {
     )>,
     shortcuts: KeybindingState,
     reset_open: bool,
+    reset_focus: Option<oxideterm_gpui_ui::ConfirmDialogAction>,
     app_icon_picker: Option<(
         &'static [oxideterm_settings::AppIconVariant],
         f32,
         fn(oxideterm_settings::AppIconVariant) -> gpui::ImageSource,
     )>,
     i18n: I18n,
+}
+
+impl crate::ai::AiContextOwner for PageState {
+    fn context_windows(&self) -> &crate::ai::context_windows::AiContextWindowState {
+        &self.ai_context_windows
+    }
+    fn context_windows_mut(&mut self) -> &mut crate::ai::context_windows::AiContextWindowState {
+        &mut self.ai_context_windows
+    }
+    fn tool_policy_expanded(&self) -> bool {
+        self.ai_tool_policy_expanded
+    }
+    fn toggle_tool_policy(&mut self) {
+        self.ai_tool_policy_expanded = !self.ai_tool_policy_expanded;
+    }
 }
 
 impl PortableSettingsSurface {
@@ -346,12 +365,8 @@ impl PortableSettingsSurface {
         cx: &mut Context<Self>,
     ) -> Self {
         let section_filter: SectionFilter = match host {
-            SettingsHost::Browser if wallpaper_gallery.is_some() => |tab, section| {
-                browser_section(tab, section)
-                    || (tab == SettingsTab::Appearance
-                        && section == SettingsSectionId::AppearanceBackground)
-            },
-            SettingsHost::Browser => browser_section,
+            // Keep all desktop routes discoverable. Guard their actions when rendering.
+            SettingsHost::Browser => |_, _| true,
             _ => supported,
         };
         let initial_tokens = pages::tokens(&settings, true);
@@ -369,6 +384,10 @@ impl PortableSettingsSurface {
             gallery_error: None,
             loaded_wallpaper: None,
             browser_report: None,
+            import_connections: None,
+            documents: None,
+            selected_collection: None,
+            document_page: 0,
             section_filter,
             i18n: I18n::new(locale(settings.general.language)),
             tokens_cache: initial_tokens,
@@ -400,11 +419,14 @@ impl PortableSettingsSurface {
             ai_api_key_drafts: Default::default(),
             ai_new_model_drafts: Default::default(),
             ai_tool_policy_expanded: false,
+            ai_context_windows: Default::default(),
+            ai_editor: None,
             help_community_expanded: false,
             ai_confirm: ai_confirm.clone(),
             document: None,
             shortcuts: Default::default(),
             reset_open: false,
+            reset_focus: None,
             app_icon_picker: None,
         });
         cx.subscribe(&ai_confirm, {
@@ -435,7 +457,11 @@ impl PortableSettingsSurface {
 
     pub fn captures_workspace_shortcuts(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
-        state.ai_confirm.read(cx).state().is_some()
+        state
+            .ai_editor
+            .as_ref()
+            .is_some_and(|v| v.read(cx).is_open())
+            || state.ai_confirm.read(cx).state().is_some()
             || state.reset_open
             || state.shortcuts.keybinding_recording_action_id().is_some()
     }
@@ -527,9 +553,42 @@ impl PortableSettingsSurface {
         .render_with_fields(content, fields, cx)
     }
 
+    pub fn on_connection_import(
+        &self,
+        import: impl Fn(&mut Window, &mut App) + 'static,
+        cx: &mut App,
+    ) {
+        self.state.update(cx, |s, cx| {
+            s.import_connections = Some(Rc::new(import));
+            cx.notify();
+        });
+    }
+    pub fn on_knowledge_documents(
+        &self,
+        source: impl Fn(&str, usize, usize) -> Result<oxideterm_ai::RagPaginatedDocuments, ()> + 'static,
+        cx: &mut App,
+    ) {
+        self.state.update(cx, |s, cx| {
+            s.documents = Some(Rc::new(source));
+            cx.notify();
+        });
+    }
+
     pub fn set_knowledge_library(&self, library: PortableKnowledgeLibrary, cx: &mut App) {
         self.state.update(cx, |s, cx| {
             if s.knowledge != library {
+                if let PortableKnowledgeLibrary::Ready { collections, .. } = &library {
+                    if !collections
+                        .iter()
+                        .any(|(id, _)| Some(id) == s.selected_collection.as_ref())
+                    {
+                        s.selected_collection = collections.first().map(|(id, _)| id.clone());
+                        s.document_page = 0;
+                    }
+                } else {
+                    s.selected_collection = None;
+                    s.document_page = 0;
+                }
                 s.knowledge = library;
                 cx.notify();
             }
@@ -630,6 +689,13 @@ impl PageState {
         if let Some(page) = result.and_then(|r| r.ai_page) {
             self.route.set_ai_page(page);
         }
+        if result.is_some_and(|r| r.section == SettingsSectionId::AiContextModelWindows) {
+            self.ai_context_windows.expand_for_search(
+                oxideterm_settings_model::ai_provider_views(&self.settings)
+                    .into_iter()
+                    .map(|p| p.id),
+            );
+        }
         self.target.set(result.map(|r| r.section));
         self.search_open = false;
         self.query.clear();
@@ -690,8 +756,11 @@ impl PageState {
             } else {
                 0
             },
-            knowledge_has_error: false,
-            knowledge_has_selected_collection: false,
+            knowledge_has_error: self.host == SettingsHost::Browser
+                && self.knowledge == PortableKnowledgeLibrary::Failed,
+            knowledge_has_selected_collection: self.host == SettingsHost::Browser
+                && self.selected_collection.is_some()
+                && self.documents.is_some(),
         }
     }
 
@@ -743,8 +812,13 @@ impl PageState {
                 match section {
                     Some(
                         SettingsSectionId::KnowledgeCollections
-                        | SettingsSectionId::KnowledgeEmbeddingConfig,
-                    ) => self.knowledge.hash(&mut h),
+                        | SettingsSectionId::KnowledgeEmbeddingConfig
+                        | SettingsSectionId::KnowledgeDocuments,
+                    ) => {
+                        self.knowledge.hash(&mut h);
+                        self.selected_collection.hash(&mut h);
+                        self.document_page.hash(&mut h);
+                    }
                     Some(SettingsSectionId::ConnectionsKnownHosts) => {
                         self.known_hosts.revision.hash(&mut h);
                         self.known_hosts.query.hash(&mut h);
@@ -835,6 +909,16 @@ impl PageState {
                     Some(SettingsSectionId::AiGeneralSettings) => {
                         self.settings.ai.enabled.hash(&mut h);
                     }
+                    Some(SettingsSectionId::AiContextModelWindows) => {
+                        self.ai_context_windows.hash_layout(&mut h);
+                        self.settings.ai.enabled.hash(&mut h);
+                        self.settings.ai.active_provider_id.hash(&mut h);
+                        for provider in oxideterm_settings_model::ai_provider_views(&self.settings)
+                        {
+                            provider.id.hash(&mut h);
+                            provider.models.hash(&mut h);
+                        }
+                    }
                     Some(SettingsSectionId::AiToolsToolUse) => {
                         self.settings.ai.enabled.hash(&mut h);
                         self.settings.ai.tool_use.enabled.hash(&mut h);
@@ -843,7 +927,6 @@ impl PageState {
                     Some(
                         SettingsSectionId::AiContextSystemPrompt
                         | SettingsSectionId::AiContextMemory
-                        | SettingsSectionId::AiContextModelWindows
                         | SettingsSectionId::AiToolsWebSearch
                         | SettingsSectionId::AiToolsAgents
                         | SettingsSectionId::AiToolsSkills
@@ -952,7 +1035,13 @@ impl Render for PortableSettingsSurface {
             Some(nav::SearchPanel {
                 query: &state.query,
                 input: Some(input),
-                results: cached.iter().collect(),
+                results: cached
+                    .iter()
+                    .filter(|r| {
+                        r.section != SettingsSectionId::KnowledgeDocuments
+                            || frame.counts.knowledge_has_selected_collection
+                    })
+                    .collect(),
             })
         } else {
             None
@@ -992,109 +1081,30 @@ impl Render for PortableSettingsSurface {
                 });
             },
             move |frame, section, cx| {
-                if section == SettingsSectionId::ConnectionsPageSwitcher {
-                    let state = owner.read(cx);
-                    let route = state.route.route_snapshot();
-                    let visible = ConnectionsSettingsPage::all()
-                        .iter()
-                        .copied()
-                        .filter(|&page| {
-                            state
-                                .sections_for(
-                                    SettingsTab::Connections,
-                                    SettingsDynamicSectionCounts {
-                                        connections_page: page,
-                                        ..frame.counts
-                                    },
-                                )
-                                .iter()
-                                .any(|s| *s != SettingsSectionId::ConnectionsPageSwitcher)
-                        })
-                        .collect::<Vec<_>>();
-                    if visible.len() <= 1 {
-                        return div().into_any_element();
-                    }
-                    page_switcher(
-                        frame,
-                        "settings-connections-page-switcher",
-                        &visible,
-                        route.connections_page,
-                        ConnectionsSettingsPage::label_key,
-                        |s: &mut PageState, page, cx| {
-                            s.fields.blur();
-                            s.select = None;
-                            let changed = s.route.set_connections_page(page);
-                            cx.notify();
-                            changed
-                        },
-                        &owner.downgrade(),
-                    )
-                } else if section == SettingsSectionId::TerminalPageSwitcher {
-                    let state = owner.read(cx);
-                    let route = state.route.route_snapshot();
-                    page_switcher(
-                        frame,
-                        TERMINAL_PAGE_SWITCHER,
-                        &TerminalSettingsPage::all()
+                if let Some(switcher) = section_switcher(
+                    frame,
+                    section,
+                    &owner.downgrade(),
+                    |tab, counts| {
+                        owner
+                            .read(cx)
+                            .sections_for(tab, counts)
                             .iter()
-                            .copied()
-                            .filter(|&page| {
-                                state
-                                    .sections_for(
-                                        SettingsTab::Terminal,
-                                        SettingsDynamicSectionCounts {
-                                            terminal_page: page,
-                                            ..frame.counts
-                                        },
-                                    )
-                                    .iter()
-                                    .any(|s| *s != SettingsSectionId::TerminalPageSwitcher)
-                            })
-                            .collect::<Vec<_>>(),
-                        route.terminal_page,
-                        TerminalSettingsPage::label_key,
-                        |s: &mut PageState, page, cx| {
-                            s.fields.blur();
-                            s.select = None;
-                            let changed = s.route.set_terminal_page(page);
-                            cx.notify();
-                            changed
-                        },
-                        &owner.downgrade(),
-                    )
-                } else if section == SettingsSectionId::AiPageSwitcher {
-                    let state = owner.read(cx);
-                    let route = state.route.route_snapshot();
-                    page_switcher(
-                        frame,
-                        "settings-ai-page-switcher",
-                        &AiSettingsPage::all()
-                            .iter()
-                            .copied()
-                            .filter(|&page| {
-                                state
-                                    .sections_for(
-                                        SettingsTab::Ai,
-                                        SettingsDynamicSectionCounts {
-                                            ai_page: page,
-                                            ..frame.counts
-                                        },
-                                    )
-                                    .iter()
-                                    .any(|s| *s != SettingsSectionId::AiPageSwitcher)
-                            })
-                            .collect::<Vec<_>>(),
-                        route.ai_page,
-                        AiSettingsPage::label_key,
-                        |s: &mut PageState, page, cx| {
-                            s.fields.blur();
-                            s.select = None;
-                            let changed = s.route.set_ai_page(page);
-                            cx.notify();
-                            changed
-                        },
-                        &owner.downgrade(),
-                    )
+                            .any(|s| *s != section)
+                    },
+                    |s, page, cx| {
+                        s.fields.blur();
+                        s.select = None;
+                        let changed = match page {
+                            Subpage::Connections(p) => s.route.set_connections_page(p),
+                            Subpage::Terminal(p) => s.route.set_terminal_page(p),
+                            Subpage::Ai(p) => s.route.set_ai_page(p),
+                        };
+                        cx.notify();
+                        changed
+                    },
+                ) {
+                    switcher
                 } else if section == SettingsSectionId::AiProvidersSettings {
                     ai_providers.clone().into_any_element()
                 } else {
@@ -1120,6 +1130,14 @@ impl Render for PortableSettingsSurface {
                 let focus = focus.clone();
                 let owner = self.state.clone();
                 move |event, w, cx| {
+                    if owner
+                        .read(cx)
+                        .ai_editor
+                        .as_ref()
+                        .is_some_and(|v| v.read(cx).is_open())
+                    {
+                        return;
+                    }
                     w.focus(&focus, cx);
                     owner.update(cx, |s, cx| {
                         if s.fields.active.is_some() && !s.fields.hit(event.position) {

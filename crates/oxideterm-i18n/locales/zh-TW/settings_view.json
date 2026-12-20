@@ -1,5 +1,17 @@
 {
   "settings_view": {
+    "web_limits": {
+      "terminal": "此功能目前僅適用於桌面終端機。",
+      "desktop": "瀏覽器無法修改桌面應用程式或作業系統的設定。",
+      "system": "此操作需要桌面版的本機 Shell 或終端機整合。",
+      "vault": "瀏覽器無法存取桌面版的憑證庫和系統鑰匙圈。",
+      "transport": "目前的網頁工作區未提供此連線服務。",
+      "browser": "網頁請求使用瀏覽器的網路和代理伺服器設定。",
+      "agent": "此功能需要桌面版的外掛程式、Agent 或本機服務。",
+      "catalog": "瀏覽器的連線群組由目前的工作階段管理。",
+      "unavailable": "無法使用",
+      "file_import": "選取一個 OpenSSH 設定檔，預覽後匯入。瀏覽器不會自動掃描或同步本機目錄。"
+    },
     "discovery": {
       "passphrase_unavailable": "無法讀取已儲存的 SSH 私鑰密碼。",
       "install_provider_hint": "若要新增來源，請先安裝或啟用動態探索外掛程式。",

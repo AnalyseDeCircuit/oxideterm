@@ -121,24 +121,9 @@ impl HelpPresentation<'_> {
         cx: &App,
     ) -> AnyElement {
         match section {
-            SettingsSectionId::HelpVersion => self.settings_card(
-                "settings_view.help.version_info",
-                "",
-                self.separated_settings_rows(vec![
-                    self.help_key_value_row(
-                        "settings_view.help.app_name",
-                        "OxideTerm Web".into(),
-                        false,
-                        cx,
-                    ),
-                    self.help_key_value_row(
-                        "settings_view.help.version",
-                        oxideterm_environment::app_version().into(),
-                        true,
-                        cx,
-                    ),
-                ]),
-            ),
+            SettingsSectionId::HelpVersion => {
+                self.version_card("OxideTerm Web", Vec::new(), None, cx)
+            }
             SettingsSectionId::HelpDiagnostics => {
                 let Some(download) = export else {
                     return div().into_any_element();
@@ -193,19 +178,7 @@ impl HelpPresentation<'_> {
     ) -> AnyElement {
         let channel_label = update_channel_label(self.settings.general.update_channel, &self.i18n);
         let source_label = update_source_label(self.settings.general.update_source, &self.i18n);
-        let mut rows = self.separated_settings_rows(vec![
-            self.help_key_value_row(
-                "settings_view.help.app_name",
-                "OxideTerm".to_string(),
-                false,
-                cx,
-            ),
-            self.help_key_value_row(
-                "settings_view.help.version",
-                oxideterm_environment::app_version().to_string(),
-                true,
-                cx,
-            ),
+        let updates = vec![
             self.help_portable_or_channel_row(is_portable, channel_label, cx),
             self.help_update_source_row(source_label, cx),
             self.bool_row(
@@ -215,7 +188,28 @@ impl HelpPresentation<'_> {
                 set_auto_check_updates,
                 cx,
             ),
-        ]);
+        ];
+        self.version_card("OxideTerm", updates, update_footer, cx)
+    }
+
+    fn version_card(
+        &self,
+        name: &str,
+        updates: Vec<AnyElement>,
+        update_footer: Option<AnyElement>,
+        cx: &App,
+    ) -> AnyElement {
+        let mut rows = vec![
+            self.help_key_value_row("settings_view.help.app_name", name.to_string(), false, cx),
+            self.help_key_value_row(
+                "settings_view.help.version",
+                oxideterm_environment::app_version().to_string(),
+                true,
+                cx,
+            ),
+        ];
+        rows.extend(updates);
+        let mut rows = self.separated_settings_rows(rows);
         rows.extend(update_footer);
         self.settings_card("settings_view.help.version_info", "", rows)
     }

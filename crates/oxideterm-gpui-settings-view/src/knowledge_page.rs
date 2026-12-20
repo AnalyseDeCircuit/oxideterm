@@ -20,7 +20,6 @@ pub mod dialog;
 mod section;
 pub use section::{KnowledgeSection, selected_collection};
 
-const KNOWLEDGE_ACTION_BUTTON_HEIGHT: f32 = 28.0; // Tauri size="sm" outline action buttons.
 const KNOWLEDGE_DOCUMENT_HEADER_INFO_MIN_WIDTH: f32 = 160.0; // Keep collection identity readable before action chips wrap.
 const KNOWLEDGE_DOCUMENT_ACTION_GROUP_MIN_WIDTH: f32 = 280.0; // Wrap document actions inside the card before they overflow.
 const KNOWLEDGE_ICON_BUTTON_SIZE: f32 = 28.0; // Tauri h-7 w-7 document row buttons.
@@ -179,22 +178,13 @@ impl KnowledgeSettingsPage<'_> {
                 )
                 .into_any_element(),
         ];
-        if collections.is_empty() {
-            rows.push(self.knowledge_empty_row(
-                "lucide/book-open.svg",
-                self.i18n.t("settings_view.knowledge.no_collections"),
-                cx,
-            ));
-        } else {
-            for collection in collections {
-                rows.push(self.knowledge_collection_row(collection, selected_id, cx));
-            }
-        }
-        self.settings_card(
-            "settings_view.knowledge.collections",
-            "settings_view.knowledge.create_description",
-            rows,
-        )
+        rows.extend(
+            collections
+                .iter()
+                .map(|collection| self.knowledge_collection_row(collection, selected_id, cx)),
+        );
+        self.controls
+            .collection_list(rows, !collections.is_empty(), cx)
     }
 
     pub fn knowledge_documents_card(
@@ -340,46 +330,22 @@ impl KnowledgeSettingsPage<'_> {
             }
         }
         if page_count > 1 {
-            let previous_collection = collection.id.clone();
-            let next_collection = collection.id.clone();
-            rows.push(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(self.knowledge_text_icon_button(
-                        "lucide/chevron-left.svg",
-                        self.i18n.t("settings_view.knowledge.previous_page"),
-                        page_index == 0,
-                        self.press(KnowledgeSettingsRequest::ShowPage(
-                            previous_collection,
-                            page_index.saturating_sub(1),
-                        )),
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(
-                                self.i18n
-                                    .t("settings_view.knowledge.page_summary")
-                                    .replace("{{page}}", &(page_index + 1).to_string())
-                                    .replace("{{pages}}", &page_count.to_string())
-                                    .replace("{{total}}", &total.to_string()),
-                            ),
-                    )
-                    .child(self.knowledge_text_icon_button(
-                        "lucide/chevron-right.svg",
-                        self.i18n.t("settings_view.knowledge.next_page"),
-                        page_index + 1 >= page_count,
-                        self.press(KnowledgeSettingsRequest::ShowPage(
-                            next_collection,
-                            page_index + 1,
-                        )),
-                    ))
-                    .into_any_element(),
-            );
+            let id = collection.id.clone();
+            let dispatch = self.dispatch.clone();
+            rows.push(self.knowledge_pagination(
+                page_index,
+                page_count,
+                total,
+                move |index, event, window, cx| {
+                    dispatch(
+                        KnowledgeSettingsRequest::ShowPage(id.clone(), index),
+                        event.position,
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                },
+            ));
         }
         self.settings_card("settings_view.knowledge.navigator_documents", "", rows)
     }
@@ -394,71 +360,23 @@ impl KnowledgeSettingsPage<'_> {
         let collection_id = collection.id.clone();
         let delete_id = collection.id.clone();
         let delete_name = collection.name.clone();
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .rounded(px(self.tokens.radii.md))
-            .border_1()
-            .border_color(if selected {
-                rgba((self.tokens.ui.accent << 8) | 0x4d)
-            } else {
-                rgba(0x00000000)
-            })
-            .bg(if selected {
-                rgba((self.tokens.ui.accent << 8) | 0x1a)
-            } else {
-                rgba(0x00000000)
-            })
-            .px(px(12.0))
-            .py(px(8.0))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(self.tokens.ui.bg_hover)))
-            .on_mouse_down(
-                MouseButton::Left,
-                self.press(KnowledgeSettingsRequest::SelectCollection(collection_id)),
-            )
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(div().flex_none().child(render_icon(
-                        "lucide/book-open.svg",
-                        KNOWLEDGE_ROW_ICON_SIZE,
-                        rgb(self.tokens.ui.text_muted),
-                    )))
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.0))
-                            .child(
-                                div()
-                                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                                    .text_color(rgb(self.tokens.ui.text))
-                                    .truncate()
-                                    .child(collection.name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                                    .text_color(rgb(self.tokens.ui.text_muted))
-                                    .truncate()
-                                    .child(format!(
-                                        "{} · {}",
-                                        self.knowledge_scope_label(&collection.scope),
-                                        self.knowledge_format_date(collection.updated_at)
-                                    )),
-                            ),
-                    ),
-            )
-            .child(div().flex_none().child(self.knowledge_icon_button(
+        self.controls.collection_row(
+            collection.name.clone(),
+            Some(format!(
+                "{} · {}",
+                self.knowledge_scope_label(&collection.scope),
+                self.knowledge_format_date(collection.updated_at)
+            )),
+            selected,
+            |row| {
+                row.cursor_pointer()
+                    .hover(|style| style.bg(rgb(self.tokens.ui.bg_hover)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.press(KnowledgeSettingsRequest::SelectCollection(collection_id)),
+                    )
+            },
+            Some(div().flex_none().child(self.knowledge_icon_button(
                 "lucide/trash-2.svg",
                 rgb(self.tokens.ui.text_muted),
                 Some(rgb(self.tokens.ui.error)),
@@ -467,44 +385,7 @@ impl KnowledgeSettingsPage<'_> {
                     delete_name,
                 )),
                 cx,
-            )))
-            .into_any_element()
-    }
-
-    pub fn knowledge_text_icon_button(
-        &self,
-        icon: &'static str,
-        label: String,
-        disabled: bool,
-        listener: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Div {
-        // Knowledge action chips match Tauri's small outline buttons. Use the
-        // workspace action wrapper so disabled cursor/loading/focus-visible
-        // behavior stays aligned with the rest of settings.
-        self.workspace_toolbar_action_button(
-            label,
-            Some(render_icon(
-                icon,
-                KNOWLEDGE_INLINE_ICON_SIZE,
-                rgb(self.tokens.ui.text),
-            )),
-            ToolbarButtonOptions {
-                button: ButtonOptions {
-                    variant: ButtonVariant::Outline,
-                    size: ButtonSize::Sm,
-                    radius: ButtonRadius::Md,
-                    disabled,
-                },
-                height: Some(KNOWLEDGE_ACTION_BUTTON_HEIGHT),
-                padding_x: Some(10.0),
-                font_size: Some(self.tokens.metrics.ui_text_xs),
-                background: Some(rgb(self.tokens.ui.bg)),
-                border: Some(rgb(self.tokens.ui.border)),
-                text_color: Some(rgb(self.tokens.ui.text)),
-                hover_background: Some(rgb(self.tokens.ui.bg_hover)),
-                ..ToolbarButtonOptions::default()
-            },
-            listener,
+            ))),
         )
     }
 
@@ -602,71 +483,44 @@ impl KnowledgeSettingsPage<'_> {
             )
             .into_any_element(),
         );
-        let row = oxideterm_gpui_ui::entity_list_row(
-            &self.tokens,
-            options,
-            Some(
-                oxideterm_gpui_ui::file_icons::file_icon(&format!("note.{}", document.format))
-                    .render(
-                        if open_in_workspace {
-                            KNOWLEDGE_INLINE_ICON_SIZE
-                        } else {
-                            KNOWLEDGE_ROW_ICON_SIZE
-                        },
-                        &self.tokens,
-                    ),
-            ),
-            div()
-                .min_w(px(0.0))
-                .truncate()
-                .text_size(px(if open_in_workspace {
-                    self.tokens.metrics.ui_text_xs
-                } else {
-                    self.tokens.metrics.ui_text_sm
-                }))
-                .text_color(rgb(self.tokens.ui.text))
-                .child(document.title)
-                .into_any_element(),
-            (!open_in_workspace).then(|| {
-                div()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(metadata)
-                    .into_any_element()
-            }),
-            Vec::new(),
-            trailing,
-        )
-        .id(format!("knowledge-document-row-{}", document.id))
-        .when(open_in_workspace, |row| {
-            row.h(px(self.frame.compact_row_height))
-                .min_h(px(self.frame.compact_row_height))
-                .py_0()
-                .px(px(self.tokens.spacing.two))
-                .rounded_none()
-                .border_0()
-                .bg(if selected {
-                    rgba((self.tokens.ui.accent << 8) | 0x33)
-                } else {
-                    rgba(0x00000000)
-                })
-                .opacity(if (self.document_cut)(&menu_document.id, cx) {
-                    0.5
-                } else {
-                    1.0
-                })
-                .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Right,
-                    self.press(KnowledgeSettingsRequest::NoteMenu(menu_document)),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    self.press(KnowledgeSettingsRequest::OpenInWorkspace(open_id)),
-                )
-        });
+        let row = self
+            .controls
+            .document_row(
+                &document.format,
+                document.title,
+                metadata,
+                open_in_workspace,
+                options,
+                trailing,
+            )
+            .id(format!("knowledge-document-row-{}", document.id))
+            .when(open_in_workspace, |row| {
+                row.h(px(self.frame.compact_row_height))
+                    .min_h(px(self.frame.compact_row_height))
+                    .py_0()
+                    .px(px(self.tokens.spacing.two))
+                    .rounded_none()
+                    .border_0()
+                    .bg(if selected {
+                        rgba((self.tokens.ui.accent << 8) | 0x33)
+                    } else {
+                        rgba(0x00000000)
+                    })
+                    .opacity(if (self.document_cut)(&menu_document.id, cx) {
+                        0.5
+                    } else {
+                        1.0
+                    })
+                    .cursor_pointer()
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        self.press(KnowledgeSettingsRequest::NoteMenu(menu_document)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        self.press(KnowledgeSettingsRequest::OpenInWorkspace(open_id)),
+                    )
+            });
         row.into_any_element()
     }
 
@@ -982,33 +836,6 @@ impl KnowledgeSettingsPage<'_> {
             Locale::ZhCn | Locale::ZhTw => datetime.format("%Y年%-m月%-d日").to_string(),
             _ => datetime.format("%b %-d, %Y").to_string(),
         }
-    }
-
-    pub fn knowledge_empty_row(&self, icon: &'static str, label: String, _cx: &App) -> AnyElement {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0))
-            .px(px(16.0))
-            .py(px(32.0))
-            .text_center()
-            .text_color(rgb(self.tokens.ui.text_muted))
-            .child(render_icon(
-                icon,
-                32.0,
-                rgba((self.tokens.ui.text_muted << 8) | 0x66),
-            ))
-            .child(
-                div()
-                    .w_full()
-                    .text_center()
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .child(label),
-            )
-            .into_any_element()
     }
 
     pub fn knowledge_scope_label(&self, scope: &oxideterm_ai::DocScope) -> String {

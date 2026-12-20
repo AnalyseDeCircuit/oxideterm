@@ -22,6 +22,7 @@ oxideterm-gpui-terminal-view = { path = "../oxideterm-gpui-terminal-view" }
 oxideterm-i18n = { path = "../oxideterm-i18n" }
 oxideterm-render-policy = { path = "../oxideterm-render-policy" }
 oxideterm-settings = { path = "../oxideterm-settings" }
+oxideterm-plugin-manifest = { path = "../oxideterm-plugin-manifest" }
 oxideterm-settings-model = { path = "../oxideterm-settings-model" }
 oxideterm-terminal-semantic = { path = "../oxideterm-terminal-semantic", default-features = false }
 oxideterm-theme = { path = "../oxideterm-theme" }
@@ -39,7 +40,6 @@ oxideterm-background-media = { path = "../oxideterm-background-media" }
 oxideterm-connections = { path = "../oxideterm-connections" }
 oxideterm-gpui-background = { path = "../oxideterm-gpui-background" }
 oxideterm-gpui-terminal = { path = "../oxideterm-gpui-terminal" }
-oxideterm-plugin-manifest = { path = "../oxideterm-plugin-manifest" }
 oxideterm-portable-runtime = { path = "../oxideterm-portable-runtime" }
 oxideterm-secret-store = { path = "../oxideterm-secret-store" }
 oxideterm-public-mcp = { path = "../oxideterm-public-mcp" }

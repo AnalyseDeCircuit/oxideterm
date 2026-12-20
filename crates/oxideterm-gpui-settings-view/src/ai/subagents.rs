@@ -1,7 +1,5 @@
 use gpui::{AnyElement, App, MouseButton, div, prelude::*, px};
-use oxideterm_ai::agent::{
-    AgentModel, AgentOptions, DEFAULT_AGENT_CONCURRENCY, MAX_AGENT_CONCURRENCY,
-};
+use oxideterm_ai::agent::{AgentOptions, DEFAULT_AGENT_CONCURRENCY, MAX_AGENT_CONCURRENCY};
 use oxideterm_gpui_ui::{
     SegmentedControlOptions, segmented_control, segmented_control::sunken_segmented_item,
 };
@@ -48,7 +46,11 @@ fn edit_options(settings: &mut PersistedSettings, edit: impl FnOnce(&mut AgentOp
     );
 }
 
-pub(crate) fn set_default_agent_model(settings: &mut PersistedSettings, model: Option<AgentModel>) {
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn set_default_agent_model(
+    settings: &mut PersistedSettings,
+    model: Option<oxideterm_ai::agent::AgentModel>,
+) {
     edit_options(settings, |options| options.default_model = model);
 }
 
@@ -56,7 +58,7 @@ fn set_subagents_enabled(settings: &mut PersistedSettings, enabled: bool) {
     edit_options(settings, |options| options.enabled = enabled);
 }
 
-pub(crate) fn render(controls: &SettingsControls<'_>, cx: &App) -> AnyElement {
+pub(crate) fn render(controls: &SettingsControls<'_>, model_picker: bool, cx: &App) -> AnyElement {
     let options = global_agent_options(controls.settings);
     let i18n = controls.i18n;
     let tokens = controls.tokens;
@@ -107,29 +109,30 @@ pub(crate) fn render(controls: &SettingsControls<'_>, cx: &App) -> AnyElement {
             ),
         );
     }
-    card_rows.extend(controls.separated_settings_rows(vec![
-        controls.bool_row(
-            "ai.agents.allow",
-            "settings_view.ai.subagents_scope_hint",
-            options.enabled,
-            set_subagents_enabled,
-            cx,
-        ),
-        controls.select_setting_row(
+    let mut rows = vec![controls.bool_row(
+        "ai.agents.allow",
+        "settings_view.ai.subagents_scope_hint",
+        options.enabled,
+        set_subagents_enabled,
+        cx,
+    )];
+    if model_picker {
+        rows.push(controls.select_setting_row(
             "ai.agents.model",
             "ai.agents.model_hint",
             SettingsSelect::AiSubagentModel,
             model_label,
             tokens.metrics.settings_select_width,
             cx,
-        ),
-        controls.setting_row(
-            "ai.agents.concurrency",
-            "settings_view.ai.subagents_global_hint",
-            concurrency_control.into_any_element(),
-            cx,
-        ),
-    ]));
+        ));
+    }
+    rows.push(controls.setting_row(
+        "ai.agents.concurrency",
+        "settings_view.ai.subagents_global_hint",
+        concurrency_control.into_any_element(),
+        cx,
+    ));
+    card_rows.extend(controls.separated_settings_rows(rows));
     super::available(
         controls.settings_card(
             "settings_view.ai.conversation_agents",

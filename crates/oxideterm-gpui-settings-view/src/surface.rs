@@ -1,4 +1,4 @@
-use crate::{SettingsSearchResult, SettingsTab};
+use crate::{ConnectionsSettingsPage, SettingsSearchResult, SettingsTab, TerminalSettingsPage};
 use gpui::{
     AnyElement, App, Context, Pixels, Point, Rgba, ScrollHandle, SharedString, Task, WeakEntity,
     Window, div, prelude::*, px, rgb, rgba,
@@ -7,6 +7,7 @@ use oxideterm_gpui_ui::{
     motion::UserSegmentedControlMotionState, scroll::Scrollbar, virtual_list::tauri_virtual_list,
 };
 use oxideterm_i18n::I18n;
+use oxideterm_settings_model::AiSettingsPage;
 use oxideterm_settings_model::{
     SETTINGS_SECTION_HEADER_ITEM_COUNT, SettingsDynamicSectionCounts, SettingsSectionId,
 };
@@ -15,9 +16,9 @@ use std::{collections::HashMap, rc::Rc};
 
 #[cfg(not(target_family = "wasm"))]
 use {
-    crate::{ConnectionsSettingsPage, TerminalSettingsPage, entity::SettingsWorkspaceEntity},
+    crate::entity::SettingsWorkspaceEntity,
     gpui::{Entity, Render, Subscription},
-    oxideterm_settings_model::{AiSettingsPage, settings_tab_section_at},
+    oxideterm_settings_model::settings_tab_section_at,
 };
 #[cfg(not(target_family = "wasm"))]
 mod host;
@@ -200,10 +201,84 @@ impl SettingsRouteOwner for SettingsSurfaceView {
 
 const TERMINAL_PAGE_SWITCHER: &str = "terminal-settings-page-switcher";
 
+#[derive(Clone, Copy)]
+enum Subpage {
+    Connections(ConnectionsSettingsPage),
+    Terminal(TerminalSettingsPage),
+    Ai(AiSettingsPage),
+}
+
+fn section_switcher<T: SettingsRouteOwner>(
+    frame: &SettingsSurfaceFrame,
+    section: SettingsSectionId,
+    owner: &WeakEntity<T>,
+    visible: impl Fn(SettingsTab, SettingsDynamicSectionCounts) -> bool,
+    select: impl Fn(&mut T, Subpage, &mut Context<T>) -> bool + Copy + 'static,
+) -> Option<AnyElement> {
+    let counts = frame.counts;
+    Some(match section {
+        SettingsSectionId::ConnectionsPageSwitcher => page_switcher(
+            frame,
+            "connections-settings-page-switcher",
+            ConnectionsSettingsPage::all()
+                .iter()
+                .copied()
+                .filter(|page| {
+                    visible(
+                        SettingsTab::Connections,
+                        SettingsDynamicSectionCounts {
+                            connections_page: *page,
+                            ..counts
+                        },
+                    )
+                }),
+            counts.connections_page,
+            ConnectionsSettingsPage::label_key,
+            move |s, p, cx| select(s, Subpage::Connections(p), cx),
+            owner,
+        ),
+        SettingsSectionId::TerminalPageSwitcher => page_switcher(
+            frame,
+            TERMINAL_PAGE_SWITCHER,
+            TerminalSettingsPage::all().iter().copied().filter(|page| {
+                visible(
+                    SettingsTab::Terminal,
+                    SettingsDynamicSectionCounts {
+                        terminal_page: *page,
+                        ..counts
+                    },
+                )
+            }),
+            counts.terminal_page,
+            TerminalSettingsPage::label_key,
+            move |s, p, cx| select(s, Subpage::Terminal(p), cx),
+            owner,
+        ),
+        SettingsSectionId::AiPageSwitcher => page_switcher(
+            frame,
+            "ai-settings-page-switcher",
+            AiSettingsPage::all().iter().copied().filter(|page| {
+                visible(
+                    SettingsTab::Ai,
+                    SettingsDynamicSectionCounts {
+                        ai_page: *page,
+                        ..counts
+                    },
+                )
+            }),
+            counts.ai_page,
+            AiSettingsPage::label_key,
+            move |s, p, cx| select(s, Subpage::Ai(p), cx),
+            owner,
+        ),
+        _ => return None,
+    })
+}
+
 fn page_switcher<T: SettingsRouteOwner, Page: Copy + Eq + 'static>(
     frame: &SettingsSurfaceFrame,
     id: &'static str,
-    pages: &[Page],
+    pages: impl Iterator<Item = Page>,
     current: Page,
     label: impl Fn(Page) -> &'static str,
     set_page: impl Fn(&mut T, Page, &mut Context<T>) -> bool + Copy + 'static,
@@ -213,64 +288,79 @@ fn page_switcher<T: SettingsRouteOwner, Page: Copy + Eq + 'static>(
     let theme = tokens.ui;
     let hover_alpha = if frame.has_background { 0x99 } else { 0xcc };
     let items = pages
-        .iter()
-        .copied()
         .map(|page| {
             let view = view.clone();
             let title = label(page);
             let active = page == current;
-            // Settings sub-pages vary widely in label length; content-hugging
-            // ghost pills avoid the heavy full-width boxed segmented bar.
+            // Anchor sub-page tabs directly on the header baseline rule so
+            // navigation stays unmistakable without a heavy boxed container.
             div()
+                .relative()
                 .flex_none()
-                .px(px(tokens.spacing.three - 2.0))
-                .py(px(tokens.spacing.one + 1.0))
-                .rounded(px(tokens.radii.md))
+                .pb(px(tokens.spacing.two))
                 .cursor_pointer()
-                .whitespace_nowrap()
-                .text_size(px(tokens.metrics.ui_text_sm))
-                .line_height(px(tokens.metrics.ui_text_sm + 4.0))
-                .font_weight(if active {
-                    gpui::FontWeight::MEDIUM
-                } else {
-                    gpui::FontWeight::NORMAL
-                })
-                .bg(if active {
-                    rgba((theme.accent << 8) | 0x24)
-                } else {
-                    rgba(0x00000000)
-                })
-                .text_color(if active {
-                    rgb(theme.accent)
-                } else {
-                    rgb(theme.text_muted)
-                })
-                .hover(move |pill| {
-                    if active {
-                        pill
-                    } else {
-                        pill.bg(rgba((theme.bg_hover << 8) | hover_alpha))
-                            .text_color(rgb(theme.text))
-                    }
-                })
                 .debug_selector(move || title.into())
                 .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                     let _ = view.update(cx, |view, cx| {
                         let _ = set_page(view, page, cx);
                     });
                 })
-                .child(frame.i18n.t(title))
+                .child(
+                    div()
+                        .px(px(tokens.metrics.ui_tabs_trigger_padding_x))
+                        .py(px(tokens.metrics.ui_tabs_trigger_padding_y))
+                        .rounded(px(tokens.radii.md))
+                        .whitespace_nowrap()
+                        .text_size(px(tokens.metrics.ui_text_sm))
+                        .line_height(px(tokens.metrics.ui_text_sm + 6.0))
+                        .font_weight(if active {
+                            gpui::FontWeight::SEMIBOLD
+                        } else {
+                            gpui::FontWeight::MEDIUM
+                        })
+                        .text_color(if active {
+                            rgb(theme.accent)
+                        } else {
+                            rgb(theme.text_secondary)
+                        })
+                        .hover(move |pill| {
+                            if active {
+                                pill
+                            } else {
+                                pill.bg(rgba((theme.bg_hover << 8) | hover_alpha))
+                                    .text_color(rgb(theme.text))
+                            }
+                        })
+                        .child(frame.i18n.t(title)),
+                )
+                .when(active, |tab| {
+                    tab.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(px(-1.0))
+                            .h(px(tokens.metrics.tab_active_accent_height))
+                            .rounded_full()
+                            .bg(rgb(theme.accent)),
+                    )
+                })
                 .into_any_element()
         })
         .collect::<Vec<_>>();
+    if items.len() <= 1 {
+        return div().into_any_element();
+    }
     div()
         .id(id)
         .w_full()
         .min_w(px(0.0))
         .flex()
         .flex_wrap()
-        .items_center()
-        .gap(px(tokens.spacing.one + 2.0))
+        .items_end()
+        .gap(px(tokens.spacing.two))
+        .border_b_1()
+        .border_color(rgba((theme.border << 8) | 0x80))
         .font_family(frame.ui_font.clone())
         .children(items)
         .into_any_element()
@@ -335,64 +425,28 @@ impl Render for SettingsSurfaceView {
             move |index| settings_tab_section_at(tab, index, counts),
             move |s, color, cx| keybinding_note(s, color, cx),
             move |cx| scrolled(cx),
-            move |frame, id, cx| match id {
-                SettingsSectionId::ConnectionsPageSwitcher
-                | SettingsSectionId::TerminalPageSwitcher
-                | SettingsSectionId::AiPageSwitcher => {
-                    let Some(owner) = view.upgrade() else {
-                        return div().into_any_element();
-                    };
-                    let surface = owner.read(cx);
-                    let route = surface.settings.read(cx).route_snapshot();
-                    if id == SettingsSectionId::ConnectionsPageSwitcher {
-                        page_switcher(
-                            frame,
-                            "connections-settings-page-switcher",
-                            ConnectionsSettingsPage::all(),
-                            route.connections_page,
-                            ConnectionsSettingsPage::label_key,
-                            |view, page, cx| {
-                                view.settings.update(cx, |settings, cx| {
-                                    settings.set_connections_page(page, cx)
-                                })
-                            },
-                            &view,
-                        )
-                    } else if id == SettingsSectionId::TerminalPageSwitcher {
-                        page_switcher(
-                            frame,
-                            TERMINAL_PAGE_SWITCHER,
-                            TerminalSettingsPage::all(),
-                            route.terminal_page,
-                            TerminalSettingsPage::label_key,
-                            |view, page, cx| {
-                                view.settings
-                                    .update(cx, |settings, cx| settings.set_terminal_page(page, cx))
-                            },
-                            &view,
-                        )
-                    } else {
-                        page_switcher(
-                            frame,
-                            "ai-settings-page-switcher",
-                            AiSettingsPage::all(),
-                            route.ai_page,
-                            AiSettingsPage::label_key,
-                            |view, page, cx| {
-                                view.settings
-                                    .update(cx, |settings, cx| settings.set_ai_page(page, cx))
-                            },
-                            &view,
-                        )
-                    }
+            move |frame, id, cx| {
+                if let Some(switcher) = section_switcher(
+                    frame,
+                    id,
+                    &view,
+                    |_, _| true,
+                    |view, page, cx| {
+                        view.settings.update(cx, |state, cx| match page {
+                            Subpage::Connections(page) => state.set_connections_page(page, cx),
+                            Subpage::Terminal(page) => state.set_terminal_page(page, cx),
+                            Subpage::Ai(page) => state.set_ai_page(page, cx),
+                        })
+                    },
+                ) {
+                    return switcher;
                 }
-                id => {
-                    let prepared = prepare_page(id, cx);
-                    if let Some(page) = page(id, prepared, cx) {
-                        page.render(&settings_owner, id, cx)
-                    } else {
-                        div().into_any_element()
-                    }
+
+                let prepared = prepare_page(id, cx);
+                if let Some(page) = page(id, prepared, cx) {
+                    page.render(&settings_owner, id, cx)
+                } else {
+                    div().into_any_element()
                 }
             },
         );

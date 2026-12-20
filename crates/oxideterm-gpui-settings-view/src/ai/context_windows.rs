@@ -32,7 +32,6 @@ use crate::{
     components::{
         SettingsControls, SettingsControlsSource, SettingsWindowRequest, settings_mono_font_family,
     },
-    entity::SettingsWorkspaceEntity,
 };
 
 const ROW_HEIGHT: f32 = 44.0;
@@ -100,18 +99,20 @@ impl AiContextWindowState {
 
 pub(crate) fn render(
     controls: &SettingsControls<'_>,
-    owner: &Entity<SettingsWorkspaceEntity>,
+    owner: &Entity<impl AiContextOwner>,
     source: SettingsControlsSource,
+    catalog_available: bool,
     cx: &App,
 ) -> AnyElement {
-    let compaction_card = render_compaction_settings(controls, cx);
-    let model_windows_card = render_model_context_windows(controls, owner, source, cx);
+    let compaction_card = catalog_available.then(|| render_compaction_settings(controls, cx));
+    let model_windows_card =
+        render_model_context_windows(controls, owner, source, catalog_available, cx);
     available(
         div()
             .flex()
             .flex_col()
             .gap(px(controls.tokens.spacing.three))
-            .child(compaction_card)
+            .children(compaction_card)
             .child(model_windows_card)
             .into_any_element(),
         controls.settings.ai.enabled,
@@ -225,30 +226,31 @@ fn render_catalog_sync_row(controls: &SettingsControls<'_>, cx: &App) -> AnyElem
 
 fn render_model_context_windows(
     controls: &SettingsControls<'_>,
-    owner: &Entity<SettingsWorkspaceEntity>,
+    owner: &Entity<impl AiContextOwner>,
     source: SettingsControlsSource,
+    catalog_available: bool,
     cx: &App,
 ) -> AnyElement {
     let settings = controls.settings;
-    let catalog_sync_row = render_catalog_sync_row(controls, cx);
+    let mut card_rows = Vec::new();
+    if catalog_available {
+        card_rows.push(render_catalog_sync_row(controls, cx));
+        card_rows.push(controls.card_separator());
+    }
     let mut panels = ai_model_context_window_panels(settings, &ai_provider_views(settings));
     if panels.is_empty() {
+        card_rows.push(settings_ai_model_empty_text(
+            controls.tokens,
+            controls
+                .i18n
+                .t("settings_view.ai.model_context_windows_empty"),
+        ));
         return controls.settings_card(
             "settings_view.ai.model_context_windows",
             "settings_view.ai.model_context_windows_hint",
-            vec![
-                catalog_sync_row,
-                controls.card_separator(),
-                settings_ai_model_empty_text(
-                    controls.tokens,
-                    controls
-                        .i18n
-                        .t("settings_view.ai.model_context_windows_empty"),
-                ),
-            ],
+            card_rows,
         );
     }
-
     let active_provider_id = settings.ai.active_provider_id.as_deref();
     let active_model = settings.ai.active_model.as_deref();
     // Place the active provider first so the active model is immediately visible.
@@ -256,7 +258,7 @@ fn render_model_context_windows(
 
     let total_overrides: usize = panels.iter().map(|panel| panel.override_count).sum();
     let (query, customized_only) = {
-        let state = &owner.read(cx).ai_context_windows;
+        let state = owner.read(cx).context_windows();
         (
             state.search_query.trim().to_ascii_lowercase(),
             state.customized_only,
@@ -332,9 +334,7 @@ fn render_model_context_windows(
         })
         .collect::<Vec<_>>();
 
-    let mut card_rows = Vec::with_capacity(visible_panels.len() * 2 + 4);
-    card_rows.push(catalog_sync_row);
-    card_rows.push(controls.card_separator());
+    card_rows.reserve(visible_panels.len() * 2 + 2);
     card_rows.push(render_filter_bar(
         controls,
         owner,
@@ -376,7 +376,7 @@ fn render_model_context_windows(
 
 fn render_filter_bar(
     controls: &SettingsControls<'_>,
-    owner: &Entity<SettingsWorkspaceEntity>,
+    owner: &Entity<impl AiContextOwner>,
     customized_only: bool,
     total_overrides: usize,
     cx: &App,
@@ -401,8 +401,8 @@ fn render_filter_bar(
                 let owner = owner.downgrade();
                 move |_, _, cx| {
                     let _ = owner.update(cx, |state, cx| {
-                        if state.ai_context_windows.customized_only {
-                            state.ai_context_windows.customized_only = false;
+                        if state.context_windows().customized_only {
+                            state.context_windows_mut().customized_only = false;
                             cx.notify();
                         }
                     });
@@ -417,8 +417,8 @@ fn render_filter_bar(
                     let owner = owner.downgrade();
                     move |_, _, cx| {
                         let _ = owner.update(cx, |state, cx| {
-                            if !state.ai_context_windows.customized_only {
-                                state.ai_context_windows.customized_only = true;
+                            if !state.context_windows().customized_only {
+                                state.context_windows_mut().customized_only = true;
                                 cx.notify();
                             }
                         });
@@ -465,7 +465,7 @@ fn chevron(
 
 fn provider(
     controls: &SettingsControls<'_>,
-    owner: &Entity<SettingsWorkspaceEntity>,
+    owner: &Entity<impl AiContextOwner>,
     source: SettingsControlsSource,
     data: VisibleProviderPanel,
     panel_count: usize,
@@ -481,7 +481,7 @@ fn provider(
         models,
     } = data;
     let model_count = models.len();
-    let state = &owner.read(cx).ai_context_windows;
+    let state = owner.read(cx).context_windows();
     let expanded =
         state.is_provider_expanded(&provider_id, is_active_provider, panel_count, filter_active);
     let summary = controls
@@ -513,7 +513,7 @@ fn provider(
         header = header.on_mouse_down(MouseButton::Left, move |_, _, cx| {
             let _ = owner.update(cx, |state, cx| {
                 state
-                    .ai_context_windows
+                    .context_windows_mut()
                     .toggle_provider(&provider_id, expanded);
                 cx.notify();
             });

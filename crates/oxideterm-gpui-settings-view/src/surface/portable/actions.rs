@@ -93,6 +93,7 @@ pub(super) fn ai_providers_view(
                         }
                         AiSettingsConfirmIntent::RemoveProvider { provider_id } => {
                             s.fields.blur();
+                            s.ai_context_windows.remove_provider(&provider_id);
                             s.ai_new_model_drafts.remove(&provider_id);
                             s.ai_api_key_drafts.remove(&provider_id);
                             s.ai_api_keys.remove(&provider_id);
@@ -202,6 +203,53 @@ pub(super) fn window_dispatch(
                     s.move_slider(f32::from(event.position.x), system_dark(window), cx)
                 }
                 FinishSlider => s.slider = None,
+                OpenAiTextEditor(kind) => {
+                    s.fields.blur();
+                    s.select = None;
+                    s.slider = None;
+                    let ide = &s.settings.ide;
+                    let terminal = &s.settings.terminal;
+                    let style = crate::ai::text_editor::AiTextEditorStyle {
+                        tokens: s.tokens_cache,
+                        i18n: s.i18n.clone(),
+                        font_family: ide
+                            .font_family
+                            .map(|family| family.terminal_family_name(&ide.custom_font_family))
+                            .unwrap_or_else(|| {
+                                terminal
+                                    .font_family
+                                    .terminal_family_name(&terminal.custom_font_family)
+                            }),
+                        font_weight: ide
+                            .font_weight
+                            .unwrap_or(terminal.font_weight)
+                            .clamp(100, 900) as f32,
+                        font_size: ide.font_size.unwrap_or(terminal.font_size).clamp(8, 32) as f32,
+                        line_height: ide
+                            .line_height
+                            .unwrap_or_else(|| terminal.resolved_ide_line_height())
+                            .clamp(0.8, 3.) as f32,
+                        font_fallback: oxideterm_gpui_ui::css_font_family_head(
+                            ide.cjk_font_family
+                                .as_deref()
+                                .unwrap_or(&terminal.cjk_font_family),
+                        )
+                        .map(|s| s.to_string()),
+                        background_active: s.has_wallpaper(),
+                    };
+                    let dispatch = window_dispatch(owner.clone(), picker.clone());
+                    let editor = s.ai_editor.get_or_insert_with(|| {
+                        cx.new(|_| crate::ai::text_editor::AiTextEditor::default())
+                    });
+                    editor.update(cx, |e, cx| {
+                        e.open(kind, &s.settings, style, dispatch, window, cx)
+                    });
+                    cx.notify();
+                }
+                SetAiAgentConcurrency(limit) => {
+                    crate::ai::subagents::set_agent_concurrency(&mut s.settings, limit);
+                    s.changed(cx);
+                }
                 ConfirmAiEnable => {
                     s.fields.blur();
                     s.focus.focus(window, cx);
@@ -470,7 +518,16 @@ impl PageState {
         cx: &mut Context<Self>,
     ) {
         let key = event.keystroke.key.as_str();
-        if self.ai_confirm.read(cx).state().is_some() {
+        if let Some(editor) = &self.ai_editor
+            && editor.read(cx).is_open()
+        {
+            if key != "escape" {
+                return;
+            }
+            editor.update(cx, |e, cx| e.dismiss(cx));
+            self.focus.focus(window, cx);
+            cx.notify();
+        } else if self.ai_confirm.read(cx).state().is_some() {
             self.ai_confirm
                 .update(cx, |d, cx| d.handle_footer_key(&event.keystroke, cx));
             window.prevent_default();
@@ -495,9 +552,36 @@ impl PageState {
                 }
             }
         } else if self.reset_open {
-            if key == "escape" {
-                self.shortcut(KeybindingRequest::CloseReset { apply: false }, cx);
+            use oxideterm_gpui_ui::confirm::{
+                ConfirmDialogAction::{Cancel, Confirm},
+                ModalFooterKeyAction, modal_footer_key_action,
+            };
+            let mods = event.keystroke.modifiers;
+            if !mods.platform && !mods.control {
+                match modal_footer_key_action(
+                    key,
+                    mods.shift,
+                    &[Cancel, Confirm],
+                    self.reset_focus,
+                    Cancel,
+                ) {
+                    Some(ModalFooterKeyAction::Focus(action)) => {
+                        self.reset_focus = Some(action);
+                        cx.notify();
+                    }
+                    Some(ModalFooterKeyAction::Cancel) => {
+                        self.shortcut(KeybindingRequest::CloseReset { apply: false }, cx)
+                    }
+                    Some(ModalFooterKeyAction::Activate(action)) => self.shortcut(
+                        KeybindingRequest::CloseReset {
+                            apply: action == Confirm,
+                        },
+                        cx,
+                    ),
+                    None => {}
+                }
             }
+            window.prevent_default();
         } else if self.shortcuts.keybinding_recording_action_id().is_some() {
             self.fields.blur();
             if matches!(
@@ -589,13 +673,14 @@ impl KeybindingOwner for PageState {
     }
     fn open_keybinding_reset_confirm(&mut self, cx: &mut Context<Self>) {
         self.fields.blur();
+        self.reset_focus = None;
         self.reset_open = true;
         cx.notify();
     }
     fn keybinding_reset_confirm_snapshot(&self) -> Option<KeybindingResetConfirmSnapshot> {
         self.reset_open.then_some(KeybindingResetConfirmSnapshot {
             phase: ExitPhase::Visible,
-            focused_action: None,
+            focused_action: self.reset_focus,
         })
     }
 }

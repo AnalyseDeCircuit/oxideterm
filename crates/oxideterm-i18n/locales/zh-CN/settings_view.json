@@ -1,5 +1,17 @@
 {
   "settings_view": {
+    "web_limits": {
+      "terminal": "此功能目前仅在桌面终端中可用。",
+      "desktop": "浏览器无法修改桌面应用或操作系统的设置。",
+      "system": "这项操作需要桌面端的本地 Shell 或终端集成。",
+      "vault": "浏览器无法访问桌面端的凭据库和系统钥匙串。",
+      "transport": "当前 Web 工作区没有提供此连接服务。",
+      "browser": "网页请求使用浏览器的网络和代理设置。",
+      "agent": "这项功能需要桌面端的插件、Agent 或本地服务。",
+      "catalog": "浏览器中的连接分组由当前会话管理。",
+      "unavailable": "不可用",
+      "file_import": "选择一个 OpenSSH 配置文件，预览后导入。浏览器不会自动扫描或同步本机目录。"
+    },
     "discovery": {
       "passphrase_unavailable": "无法读取已保存的 SSH 私钥口令。",
       "install_provider_hint": "要添加来源，请先安装或启用动态发现插件。",

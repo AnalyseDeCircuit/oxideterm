@@ -1,5 +1,17 @@
 {
   "settings_view": {
+    "web_limits": {
+      "terminal": "This feature is currently available only in the desktop terminal.",
+      "desktop": "The browser cannot change desktop app or operating system settings.",
+      "system": "This requires the desktop shell or terminal integration.",
+      "vault": "The browser cannot access the desktop credential vault or system keychain.",
+      "transport": "This connection service is not available in this web workspace.",
+      "browser": "Web requests use the browser’s network and proxy settings.",
+      "agent": "This requires a desktop plugin, agent or local service.",
+      "catalog": "The current browser session manages connection groups.",
+      "unavailable": "Unavailable",
+      "file_import": "Choose an OpenSSH configuration file to preview and import. The browser does not scan or sync local folders."
+    },
     "discovery": {
       "passphrase_unavailable": "Could not read the saved SSH key passphrase.",
       "install_provider_hint": "Install or enable a discovery plugin to add a source.",

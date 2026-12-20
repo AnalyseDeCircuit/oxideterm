@@ -144,14 +144,37 @@ struct Terminal {
     #[serde(default)]
     unicode_width_mode: TerminalUnicodeWidthMode,
     #[serde(default)]
+    semantic_coloring: Option<bool>,
+    #[serde(default)]
+    selection_highlighting: Option<bool>,
+    #[serde(default)]
+    optical_bloom: Option<bool>,
+    #[serde(default)]
+    crt_effect: Option<bool>,
+    #[serde(default)]
+    right_click_paste: Option<bool>,
+    #[serde(default)]
+    right_click_paste_respects_mouse_tracking: Option<bool>,
+    #[serde(default)]
+    semantic_scheme: Option<TerminalSemanticScheme>,
+    #[serde(default)]
+    rule_enabled: std::collections::BTreeMap<String, bool>,
+    #[serde(default)]
     command_bar: CommandBar,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 struct CommandBar {
     enabled: bool,
     current_directory_awareness: bool,
     show_current_directory: bool,
+    quick_commands_enabled: bool,
+    quick_bar_enabled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quick_bar_category: Option<String>,
+    quick_commands_confirm_before_run: bool,
+    quick_commands_show_toast: bool,
 }
 
 impl From<&TerminalCommandBarSettings> for CommandBar {
@@ -160,6 +183,11 @@ impl From<&TerminalCommandBarSettings> for CommandBar {
             enabled: s.enabled,
             current_directory_awareness: s.current_directory_awareness,
             show_current_directory: s.show_current_directory,
+            quick_commands_enabled: s.quick_commands_enabled,
+            quick_bar_enabled: s.quick_bar_enabled,
+            quick_bar_category: s.quick_bar_category.clone(),
+            quick_commands_confirm_before_run: s.quick_commands_confirm_before_run,
+            quick_commands_show_toast: s.quick_commands_show_toast,
         }
     }
 }
@@ -177,6 +205,10 @@ struct Rails {
     collapsed: bool,
     ai_sidebar_collapsed: bool,
     zen_mode: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show_connection_type_badges: Option<bool>,
+    #[serde(default)]
+    session_sort_order: SessionSortOrder,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -242,6 +274,21 @@ impl BrowserPreferences {
                 cursor_blink: settings.terminal.cursor_blink,
                 confirm_before_closing_ssh: settings.terminal.confirm_before_closing_ssh,
                 unicode_width_mode: settings.terminal.unicode.width_mode,
+                semantic_coloring: Some(settings.terminal.semantic_coloring),
+                selection_highlighting: Some(settings.terminal.selection_highlighting),
+                optical_bloom: Some(settings.terminal.optical_bloom),
+                crt_effect: Some(settings.terminal.crt_effect),
+                right_click_paste: Some(settings.terminal.right_click_paste),
+                right_click_paste_respects_mouse_tracking: Some(
+                    settings.terminal.right_click_paste_respects_mouse_tracking,
+                ),
+                semantic_scheme: Some(settings.terminal.semantic_scheme),
+                rule_enabled: settings
+                    .terminal
+                    .effective_highlight_rules()
+                    .iter()
+                    .map(|r| (r.id.clone(), r.enabled))
+                    .collect(),
                 command_bar: CommandBar::from(&settings.terminal.command_bar),
             },
             sidebar_ui: Rails {
@@ -250,6 +297,8 @@ impl BrowserPreferences {
                 collapsed: settings.sidebar_ui.collapsed,
                 ai_sidebar_collapsed: settings.sidebar_ui.ai_sidebar_collapsed,
                 zen_mode: settings.sidebar_ui.zen_mode,
+                session_sort_order: settings.sidebar_ui.session_sort_order,
+                show_connection_type_badges: Some(settings.sidebar_ui.show_connection_type_badges),
             },
             custom_themes: display_palettes(&settings.custom_themes),
             sftp: FileBrowser::from(&settings.sftp),
@@ -299,16 +348,51 @@ impl BrowserPreferences {
         settings.terminal.cursor_blink = self.terminal.cursor_blink;
         settings.terminal.confirm_before_closing_ssh = self.terminal.confirm_before_closing_ssh;
         settings.terminal.unicode.width_mode = self.terminal.unicode_width_mode;
-        settings.terminal.command_bar.enabled = self.terminal.command_bar.enabled;
-        settings.terminal.command_bar.current_directory_awareness =
-            self.terminal.command_bar.current_directory_awareness;
-        settings.terminal.command_bar.show_current_directory =
-            self.terminal.command_bar.show_current_directory;
+        if let Some(value) = self.terminal.semantic_coloring {
+            settings.terminal.semantic_coloring = value;
+        }
+        if let Some(value) = self.terminal.selection_highlighting {
+            settings.terminal.selection_highlighting = value;
+        }
+        if let Some(value) = self.terminal.optical_bloom {
+            settings.terminal.optical_bloom = value;
+        }
+        if let Some(value) = self.terminal.crt_effect {
+            settings.terminal.crt_effect = value;
+        }
+        if let Some(value) = self.terminal.right_click_paste {
+            settings.terminal.right_click_paste = value;
+        }
+        if let Some(value) = self.terminal.right_click_paste_respects_mouse_tracking {
+            settings.terminal.right_click_paste_respects_mouse_tracking = value;
+        }
+        if let Some(value) = self.terminal.semantic_scheme {
+            settings.terminal.semantic_scheme = value;
+        }
+        for rule in settings.terminal.effective_highlight_rules_mut() {
+            if let Some(enabled) = self.terminal.rule_enabled.get(&rule.id) {
+                rule.enabled = *enabled;
+            }
+        }
+        let bar = &mut settings.terminal.command_bar;
+        let saved = self.terminal.command_bar;
+        bar.enabled = saved.enabled;
+        bar.current_directory_awareness = saved.current_directory_awareness;
+        bar.show_current_directory = saved.show_current_directory;
+        bar.quick_commands_enabled = saved.quick_commands_enabled;
+        bar.quick_bar_enabled = saved.quick_bar_enabled;
+        bar.quick_bar_category = saved.quick_bar_category;
+        bar.quick_commands_confirm_before_run = saved.quick_commands_confirm_before_run;
+        bar.quick_commands_show_toast = saved.quick_commands_show_toast;
         settings.sidebar_ui.width = self.sidebar_ui.width;
         settings.sidebar_ui.ai_sidebar_width = self.sidebar_ui.ai_sidebar_width;
         settings.sidebar_ui.collapsed = self.sidebar_ui.collapsed;
         settings.sidebar_ui.ai_sidebar_collapsed = self.sidebar_ui.ai_sidebar_collapsed;
         settings.sidebar_ui.zen_mode = self.sidebar_ui.zen_mode;
+        settings.sidebar_ui.session_sort_order = self.sidebar_ui.session_sort_order;
+        if let Some(show) = self.sidebar_ui.show_connection_type_badges {
+            settings.sidebar_ui.show_connection_type_badges = show;
+        }
         settings.custom_themes = display_palettes(&self.custom_themes);
         settings.keybindings.overrides = self.keybindings;
         settings.sftp.presentation = self.sftp.presentation;

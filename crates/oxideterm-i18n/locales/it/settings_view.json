@@ -1,5 +1,17 @@
 {
   "settings_view": {
+    "web_limits": {
+      "terminal": "Questa funzione è disponibile solo nel terminale desktop.",
+      "desktop": "Il browser non può modificare le impostazioni dell’app desktop o del sistema operativo.",
+      "system": "Richiede la shell locale o l’integrazione del terminale della versione desktop.",
+      "vault": "Il browser non può accedere all’archivio delle credenziali desktop o al portachiavi di sistema.",
+      "transport": "Questo servizio di connessione non è disponibile in quest’area di lavoro web.",
+      "browser": "Le richieste web usano le impostazioni di rete e proxy del browser.",
+      "agent": "Richiede un plugin desktop, un agente o un servizio locale.",
+      "catalog": "La sessione corrente del browser gestisce i gruppi di connessioni.",
+      "unavailable": "Non disponibile",
+      "file_import": "Scegli un file di configurazione OpenSSH per visualizzarne l’anteprima e importarlo. Il browser non esamina né sincronizza le cartelle locali."
+    },
     "discovery": {
       "passphrase_unavailable": "Impossibile leggere la passphrase salvata per la chiave privata SSH.",
       "install_provider_hint": "Installa o attiva un plugin di rilevamento per aggiungere una sorgente.",

@@ -21,7 +21,7 @@ pub mod selection;
 pub mod signatures;
 pub mod state_finish;
 pub mod status;
-pub mod view;
+pub use oxideterm_gpui_settings_view::cloud_sync::widgets as view;
 pub mod view_state;
 
 pub use config::*;

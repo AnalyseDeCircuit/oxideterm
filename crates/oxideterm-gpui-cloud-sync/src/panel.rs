@@ -1,7 +1,7 @@
 use gpui::{
-    AnchoredPositionMode, AnyElement, App, Context, Corner, CursorStyle, Div, Entity, FontWeight,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Render, Rgba, SharedString, Subscription, Window,
-    anchored, deferred, div, point, prelude::*, px, rgb, rgba, svg,
+    AnyElement, App, Context, CursorStyle, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Render, Rgba, SharedString, Subscription, Window, div, prelude::*, px, rgb,
+    rgba, svg,
 };
 use oxideterm_cloud_sync::{
     AuthMode, BackendType, CloudSyncSettings, CloudSyncStatus, ConflictStrategy,
@@ -14,15 +14,10 @@ use oxideterm_cloud_sync::{
 };
 use oxideterm_gpui_settings_view::SettingsInput;
 use oxideterm_gpui_ui::{
-    StatusPillOptions, StatusTone, SurfaceKind, SurfaceOptions, SurfacePadding,
+    StatusPillOptions, StatusTone,
     button::ButtonVariant,
-    modal::{overlay_content_boundary, popover_backdrop},
-    select::{
-        BrowserFocusOrigin, OverlayAnchor, SelectAnchorId, browser_focus_visible,
-        select_anchor_probe, select_option_action, select_option_highlighted,
-        select_panel_overlay_popup_with_max_height,
-    },
-    semantic_surface, status_pill, status_pill_element,
+    select::{BrowserFocusOrigin, OverlayAnchor, SelectAnchorId, browser_focus_visible},
+    status_pill, status_pill_element,
     text_input::{TextInputAnchorId, TextInputView, TextInputViewport, text_input_anchor_probe},
     virtual_list::tauri_virtual_list,
 };
@@ -37,32 +32,17 @@ use crate::entity::{
 use crate::*;
 
 use crate::runtime::CloudSyncDiffRenderData;
-use std::{
-    hash::{Hash, Hasher},
-    rc::Rc,
-    sync::Arc,
-};
+use std::{rc::Rc, sync::Arc};
 
-pub const CLOUD_SYNC_SWITCHER_ID: &str = "cloud-sync-tab-bar";
+pub use oxideterm_gpui_settings_view::cloud_sync::{
+    CLOUD_SYNC_SWITCHER_ID, CloudSyncTextRenderer, SelectableTextRole, cloud_sync_tab_index,
+};
+use oxideterm_gpui_settings_view::cloud_sync::{CloudPage, selectable_text_id};
 const CLOUD_SYNC_TW_ALPHA_50: u32 = 0x80;
 const CLOUD_SYNC_SECTION_DIFF_ITEM_MIN_WIDTH: f32 = 320.0;
 
-#[derive(Clone, Copy)]
-pub enum SelectableTextRole {
-    PlainDocument,
-    NonSelectable,
-}
-pub type CloudSyncTextRenderer =
-    Rc<dyn Fn(SelectableTextRole, u64, String, u32, &mut App) -> AnyElement>;
 pub type CloudSyncInputViewport =
     Rc<dyn Fn(SettingsInput) -> (TextInputAnchorId, TextInputViewport)>;
-
-fn selectable_text_id(scope: &str, key: impl Hash) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    scope.hash(&mut hasher);
-    key.hash(&mut hasher);
-    hasher.finish()
-}
 
 mod causal;
 mod config;
@@ -148,14 +128,6 @@ impl std::ops::Deref for CloudSyncPageRenderer {
     }
 }
 
-pub fn cloud_sync_tab_index(tab: CloudSyncTab) -> usize {
-    match tab {
-        CloudSyncTab::Overview => 0,
-        CloudSyncTab::Configure => 1,
-        CloudSyncTab::History => 2,
-    }
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CloudSyncActionTone {
     Accent,
@@ -222,16 +194,4 @@ fn remote_diff_tone(status: CloudSyncRemoteDiffStatus) -> CloudSyncTone {
         }
         CloudSyncRemoteDiffStatus::Unknown => CloudSyncTone::Warning,
     }
-}
-
-fn cloud_sync_root_bg(color: u32, has_background: bool) -> Rgba {
-    if has_background {
-        cloud_sync_theme_alpha(0x000000, 0x00)
-    } else {
-        rgb(color)
-    }
-}
-
-fn cloud_sync_theme_alpha(color: u32, alpha: u32) -> Rgba {
-    rgba((color << 8) | alpha)
 }

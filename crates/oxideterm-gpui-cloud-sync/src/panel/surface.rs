@@ -1,7 +1,6 @@
 use super::*;
 
-const CLOUD_SYNC_TAB_BAR_WIDTH: f32 = 396.0; // Three equal header tabs leave room for translated labels.
-const CLOUD_SYNC_BODY_LINE_HEIGHT: f32 = 20.0; // Compact body copy must not override page-header text metrics.
+use oxideterm_gpui_settings_view::cloud_sync;
 
 impl CloudSyncPageRenderer {
     pub fn render_panel(
@@ -19,28 +18,31 @@ impl CloudSyncPageRenderer {
         let state = self.cloud_sync.read(cx).view.section_list_state.clone();
         let entity = self.cloud_sync.clone();
         let overlay = self.render_cloud_sync_select_overlay(anchor, dismiss_overlays, cx);
-        let theme = self.tokens.ui;
-        div()
-            .relative()
-            .size_full()
-            .child(
-                div()
-                    .id("cloud-sync-scroll")
-                    .size_full()
-                    .on_scroll(move |_, _, cx| {
-                        entity.update(cx, |sync, cx| sync.close_select_for_scroll(cx));
-                    })
-                    .bg(cloud_sync_root_bg(theme.bg, self.has_background))
-                    .text_color(rgb(theme.text))
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .child(tauri_virtual_list(
-                        state,
-                        CloudSyncWorkspaceEntity::section_list_spec(),
-                        move |index, _, cx| self.render_section_item(index, cx),
-                    )),
-            )
-            .children(overlay)
-            .into_any_element()
+        let tokens = self.tokens;
+        cloud_sync::render_panel(
+            &tokens,
+            self.has_background,
+            state,
+            CloudSyncWorkspaceEntity::section_list_spec(),
+            overlay,
+            move |_, _, cx| {
+                entity.update(cx, |sync, cx| sync.close_select_for_scroll(cx));
+            },
+            move |index, cx| {
+                let (section, count) = self.cloud_sync.read(cx).section_at(index)?;
+                Some((section, count, self.render_section(section, cx)))
+            },
+        )
+    }
+
+    pub(super) fn page(&self) -> CloudPage<'_> {
+        CloudPage {
+            tokens: self.tokens,
+            i18n: &self.i18n,
+            has_background: self.has_background,
+            mono_font_family: self.mono_font_family.clone(),
+            selectable_text: &self.selectable_text,
+        }
     }
 
     pub(super) fn intent_listener(
@@ -139,30 +141,6 @@ impl CloudSyncPageRenderer {
             })
     }
 
-    fn render_section_item(&self, index: usize, cx: &mut App) -> AnyElement {
-        let Some((section, section_count)) = self.cloud_sync.read(cx).section_at(index) else {
-            return div().into_any_element();
-        };
-        let padding = self.tokens.metrics.settings_content_padding;
-        let gap = self.tokens.metrics.settings_page_gap;
-        let mut content = div().w_full().min_w(px(0.0)).px(px(padding)).pb(px(gap));
-        if index == 0 {
-            content = content.pt(px(padding));
-        }
-        if index + 1 == section_count {
-            content = content.pb(px(padding));
-        }
-        div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex()
-            .when(section != CloudSyncSection::Header, |item| {
-                item.line_height(px(CLOUD_SYNC_BODY_LINE_HEIGHT))
-            })
-            .child(content.child(self.render_section(section, cx)))
-            .into_any_element()
-    }
-
     fn render_section(&self, section: CloudSyncSection, cx: &mut App) -> AnyElement {
         let (busy, active_tab, backend_type) = {
             let cloud_sync = self.cloud_sync.read(cx);
@@ -237,110 +215,22 @@ impl CloudSyncPageRenderer {
 }
 impl CloudSyncPageRenderer {
     pub(super) fn render_cloud_sync_header(&self, cx: &mut App) -> AnyElement {
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(self.tokens.metrics.settings_page_gap))
-            .child(oxideterm_gpui_ui::page_header(
-                &self.tokens,
-                self.i18n.t("plugin.cloud_sync.panel_title"),
-                Some(self.i18n.t("plugin.cloud_sync.native_description")),
-                Some(self.render_cloud_sync_tab_bar(cx)),
-            ))
-            .child(div().w_full().h(px(1.0)).bg(rgb(self.tokens.ui.border)))
-            .into_any_element()
-    }
-
-    pub(super) fn render_cloud_sync_tab_bar(&self, cx: &mut App) -> AnyElement {
-        let theme = self.tokens.ui;
-        let render_tab = |tab: CloudSyncTab,
-                          icon: &'static str,
-                          label_key: &'static str,
-                          active: bool,
-                          this: &Self|
-         -> AnyElement {
-            let content = div()
-                .w_full()
-                .py(px(2.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(7.0))
-                .child(Self::render_lucide_icon(
-                    icon,
-                    16.0,
-                    rgb(if active {
-                        theme.accent
-                    } else {
-                        theme.text_muted
-                    }),
-                ))
-                .child(this.i18n.t(label_key));
-            oxideterm_gpui_ui::segmented_control_item_content(
-                &this.tokens,
-                active,
-                content.into_any_element(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                this.intent_listener(CloudSyncUiIntent::SelectTab { tab }),
-            )
-            .into_any_element()
-        };
-
-        let items = vec![
-            render_tab(
-                CloudSyncTab::Overview,
-                "lucide/cloud.svg",
-                "plugin.cloud_sync.tabs.overview",
-                self.cloud_sync.read(cx).view.active_tab == CloudSyncTab::Overview,
-                self,
-            ),
-            render_tab(
-                CloudSyncTab::Configure,
-                "lucide/settings.svg",
-                "plugin.cloud_sync.tabs.configure",
-                self.cloud_sync.read(cx).view.active_tab == CloudSyncTab::Configure,
-                self,
-            ),
-            render_tab(
-                CloudSyncTab::History,
-                "lucide/clock.svg",
-                "plugin.cloud_sync.tabs.history",
-                self.cloud_sync.read(cx).view.active_tab == CloudSyncTab::History,
-                self,
-            ),
-        ];
-        let tab_bar_width = oxideterm_gpui_ui::estimate_segmented_control_width(
-            &self.tokens,
-            CLOUD_SYNC_TAB_BAR_WIDTH,
-            540.0,
-            true,
-            [
-                (self.i18n.t("plugin.cloud_sync.tabs.overview"), None),
-                (self.i18n.t("plugin.cloud_sync.tabs.configure"), None),
-                (self.i18n.t("plugin.cloud_sync.tabs.history"), None),
-            ]
-            .iter()
-            .map(|(label, badge)| (label.as_str(), *badge)),
-        );
-        let active_index = cloud_sync_tab_index(self.cloud_sync.read(cx).view.active_tab);
-        oxideterm_gpui_ui::segmented_control(
-            &self.tokens,
-            CLOUD_SYNC_SWITCHER_ID,
-            oxideterm_gpui_ui::SegmentedControlOptions::new(
-                active_index,
-                cloud_sync_tab_index(self.cloud_sync.read(cx).view.previous_tab),
-                3,
-            )
-            .user_transition_active(self.tab_transition_active)
-            .has_background_image(self.cloud_sync_has_background())
-            .compact(tab_bar_width),
-            items,
+        let entity = self.cloud_sync.clone();
+        let view = &self.cloud_sync.read(cx).view;
+        self.page().header(
+            view.active_tab,
+            view.previous_tab,
+            self.tab_transition_active,
+            "plugin.cloud_sync.native_description",
+            move |tab, _, cx| {
+                entity.update(cx, |_, cx| {
+                    cx.emit(CloudSyncWorkspaceEvent::UiIntent(
+                        CloudSyncUiIntent::SelectTab { tab },
+                    ));
+                    cx.stop_propagation();
+                });
+            },
         )
-        .into_any_element()
-        .into_any_element()
     }
 
     pub(super) fn render_cloud_sync_overview_card(&self, busy: bool, cx: &mut App) -> AnyElement {
@@ -425,100 +315,62 @@ impl CloudSyncPageRenderer {
                     )),
             )
         } else {
-            self.cloud_sync_plugin_card(self.has_background).child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_start()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .flex_1()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(10.0))
-                            .child(self.render_cloud_sync_overview_fact(
-                                "lucide/server.svg",
-                                "plugin.cloud_sync.fields.backend",
-                                backend_label,
-                                cx,
-                            ))
-                            .when(!local_file, |facts| {
-                                facts.child(self.render_cloud_sync_overview_fact(
-                                    "lucide/hash.svg",
-                                    "plugin.cloud_sync.fields.namespace",
-                                    settings.namespace.clone(),
-                                    cx,
-                                ))
-                            })
-                            .when(!local_file, |facts| {
-                                facts.child(self.render_cloud_sync_overview_fact(
-                                    "lucide/activity.svg",
-                                    "plugin.cloud_sync.fields.local_dirty",
-                                    local_dirty,
-                                    cx,
-                                ))
-                            })
-                            .when(!local_file, |facts| {
-                                facts.child(self.render_cloud_sync_overview_fact(
-                                    "lucide/clock.svg",
-                                    "plugin.cloud_sync.fields.last_sync",
-                                    last_sync,
-                                    cx,
-                                ))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(260.0))
-                            .flex_1()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(self.render_cloud_sync_toolbar_button(
-                                if local_file {
-                                    "lucide/upload.svg"
-                                } else {
-                                    "lucide/refresh-cw.svg"
-                                },
-                                if local_file {
-                                    "plugin.cloud_sync.actions.export_local"
-                                } else {
-                                    "plugin.cloud_sync.causal.sync"
-                                },
-                                CloudSyncActionTone::Accent,
-                                busy,
-                                self.intent_listener(CloudSyncUiIntent::StartUploadPreview),
-                            ))
-                            .when(!local_file, |toolbar| {
-                                toolbar.child(self.render_cloud_sync_toolbar_button(
-                                    "lucide/download.svg",
-                                    "plugin.cloud_sync.causal.view_remote",
-                                    CloudSyncActionTone::Muted,
-                                    busy,
-                                    self.intent_listener(CloudSyncUiIntent::ViewRemote),
-                                ))
-                            })
-                            .when(local_file, |toolbar| {
-                                toolbar.child(self.render_cloud_sync_toolbar_button(
-                                    "lucide/download.svg",
-                                    "plugin.cloud_sync.actions.import_local",
-                                    CloudSyncActionTone::Muted,
-                                    busy,
-                                    self.intent_listener(CloudSyncUiIntent::PullPreview),
-                                ))
-                            })
-                            .child(self.render_cloud_sync_toolbar_button(
-                                "lucide/rotate-ccw.svg",
-                                "plugin.cloud_sync.actions.restore_backup",
-                                CloudSyncActionTone::Muted,
-                                busy || !has_rollback_backup,
-                                self.intent_listener(CloudSyncUiIntent::RestoreLatestBackup),
-                            )),
-                    ),
+            let toolbar = div()
+                .min_w(px(260.0))
+                .flex_1()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(self.render_cloud_sync_toolbar_button(
+                    if local_file {
+                        "lucide/upload.svg"
+                    } else {
+                        "lucide/refresh-cw.svg"
+                    },
+                    if local_file {
+                        "plugin.cloud_sync.actions.export_local"
+                    } else {
+                        "plugin.cloud_sync.causal.sync"
+                    },
+                    CloudSyncActionTone::Accent,
+                    busy,
+                    self.intent_listener(CloudSyncUiIntent::StartUploadPreview),
+                ))
+                .when(!local_file, |toolbar| {
+                    toolbar.child(self.render_cloud_sync_toolbar_button(
+                        "lucide/download.svg",
+                        "plugin.cloud_sync.causal.view_remote",
+                        CloudSyncActionTone::Muted,
+                        busy,
+                        self.intent_listener(CloudSyncUiIntent::ViewRemote),
+                    ))
+                })
+                .when(local_file, |toolbar| {
+                    toolbar.child(self.render_cloud_sync_toolbar_button(
+                        "lucide/download.svg",
+                        "plugin.cloud_sync.actions.import_local",
+                        CloudSyncActionTone::Muted,
+                        busy,
+                        self.intent_listener(CloudSyncUiIntent::PullPreview),
+                    ))
+                })
+                .child(self.render_cloud_sync_toolbar_button(
+                    "lucide/rotate-ccw.svg",
+                    "plugin.cloud_sync.actions.restore_backup",
+                    CloudSyncActionTone::Muted,
+                    busy || !has_rollback_backup,
+                    self.intent_listener(CloudSyncUiIntent::RestoreLatestBackup),
+                ))
+                .into_any_element();
+            self.page().overview(
+                backend_label,
+                (!local_file).then(|| settings.namespace.clone()),
+                (!local_file).then_some(local_dirty),
+                (!local_file).then_some(last_sync),
+                Some(toolbar),
+                cx,
             )
         };
 
@@ -557,10 +409,8 @@ impl CloudSyncPageRenderer {
                 CloudSyncStatus::Error => CloudSyncTone::Error,
             }
         };
-        cloud_sync_titled_card(
-            &self.tokens,
-            self.render_cloud_sync_section_title("plugin.cloud_sync.tabs.overview", cx),
-            None,
+        self.page().status_card(
+            card,
             Some(
                 oxideterm_gpui_ui::motion::status_crossfade(
                     &self.tokens,
@@ -581,59 +431,8 @@ impl CloudSyncPageRenderer {
                 )
                 .into_any_element(),
             ),
-            card,
+            cx,
         )
-    }
-
-    pub(super) fn render_cloud_sync_overview_fact(
-        &self,
-        icon: &'static str,
-        label_key: &'static str,
-        value: String,
-        cx: &mut App,
-    ) -> AnyElement {
-        let theme = self.tokens.ui;
-        let label = self.i18n.t(label_key);
-        div()
-            .min_w(px(170.0))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .text_size(px(self.tokens.metrics.ui_text_xs))
-            .text_color(rgb(theme.text_muted))
-            .child(Self::render_lucide_icon(icon, 15.0, rgb(theme.accent)))
-            .child(
-                div()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .child(div().text_color(rgb(theme.text_muted)).child(
-                        self.render_display_text_with_role(
-                            SelectableTextRole::NonSelectable,
-                            "cloud-sync-overview-fact-label",
-                            label_key,
-                            label,
-                            theme.text_muted,
-                            cx,
-                        ),
-                    ))
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_sm))
-                            .text_color(rgb(theme.text))
-                            .child(self.render_selectable_text(
-                                selectable_text_id(
-                                    "cloud-sync-overview-fact-value",
-                                    (label_key, &value),
-                                ),
-                                value,
-                                theme.text,
-                                cx,
-                            )),
-                    ),
-            )
-            .into_any_element()
     }
 
     pub(super) fn render_cloud_sync_guide(
@@ -641,182 +440,19 @@ impl CloudSyncPageRenderer {
         backend_type: &BackendType,
         cx: &mut App,
     ) -> AnyElement {
-        let theme = self.tokens.ui;
         let expanded = self.cloud_sync.read(cx).view.guide_expanded;
-        let backend_key = format!("{backend_type:?}");
-        let guide = cloud_sync_guide_spec(backend_type);
-        let header = div()
-            .w_full()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .cursor(CursorStyle::PointingHand)
-            .on_mouse_down(
-                MouseButton::Left,
-                self.intent_listener(CloudSyncUiIntent::ToggleGuide),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(oxideterm_gpui_ui::motion::animated_chevron(
-                        &self.tokens,
-                        "cloud-sync-guide-chevron",
-                        svg()
-                            .path("lucide/chevron-right.svg")
-                            .size(px(14.0))
-                            .text_color(rgb(theme.text_muted)),
-                        expanded,
-                    ))
-                    .child(
-                        div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(theme.text_heading))
-                            .child(self.i18n.t("plugin.cloud_sync.sections.quick_start")),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(theme.text_muted))
-                            .child(self.i18n.t(guide.title_key)),
-                    ),
-            );
-        if !expanded {
-            return self
-                .cloud_sync_plugin_card(self.cloud_sync_has_background())
-                .py(px(10.0))
-                .child(header)
-                .into_any_element();
-        }
-        let examples = guide
-            .examples
-            .into_iter()
-            .map(|example| {
-                let label = self.i18n.t(example.label_key);
-                let value = self.i18n.t(example.value_key);
-                CloudSyncGuideExampleElements {
-                    label: self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "cloud-sync-guide-example-label",
-                        (&label, &value),
-                        format!("{label}:"),
-                        theme.text_muted,
-                        cx,
-                    ),
-                    value: self.render_selectable_text_scoped(
-                        "cloud-sync-guide-example-value",
-                        (&label, &value),
-                        value.clone(),
-                        theme.accent,
-                        cx,
-                    ),
-                }
-            })
-            .collect::<Vec<_>>();
-        let guide_body = cloud_sync_guide_card(
-            &self.tokens,
-            self.cloud_sync_has_background(),
-            div().into_any_element(),
-            self.render_display_text_with_role(
-                SelectableTextRole::NonSelectable,
-                "cloud-sync-guide-title",
-                &backend_key,
-                self.i18n.t(guide.title_key),
-                theme.text_heading,
-                cx,
-            ),
-            self.render_selectable_text_scoped(
-                "cloud-sync-guide-description",
-                &backend_key,
-                self.i18n.t(guide.description_key),
-                theme.text_muted,
-                cx,
-            ),
-            self.render_cloud_sync_guide_steps(cx),
-            Some(self.render_display_text_with_role(
-                SelectableTextRole::NonSelectable,
-                "cloud-sync-guide",
-                "example-title",
-                self.i18n.t("plugin.cloud_sync.guide.example_title"),
-                theme.text_heading,
-                cx,
-            )),
-            examples,
-            guide.warning_key.map(|warning_key| {
-                self.render_selectable_text_scoped(
-                    "cloud-sync-guide-warning",
-                    &backend_key,
-                    self.i18n.t(warning_key),
-                    theme.accent,
-                    cx,
-                )
-            }),
-            self.mono_font_family.clone(),
-        );
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .child(
-                self.cloud_sync_plugin_card(self.cloud_sync_has_background())
-                    .py(px(10.0))
-                    .child(header),
-            )
-            .child(guide_body)
-            .into_any_element()
-    }
-
-    pub(super) fn render_cloud_sync_guide_steps(&self, cx: &mut App) -> AnyElement {
-        let theme = self.tokens.ui;
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .pl(px(20.0))
-            .text_size(px(self.tokens.metrics.ui_text_sm))
-            .line_height(px(20.0))
-            .text_color(rgb(theme.text_muted));
-        for (index, key) in CLOUD_SYNC_GUIDE_STEP_KEYS.iter().copied().enumerate() {
-            list = list.child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(8.0))
-                    .child(self.render_display_text_with_role(
-                        SelectableTextRole::NonSelectable,
-                        "cloud-sync-guide-step-index",
-                        key,
-                        format!("{}.", index + 1),
-                        theme.text_muted,
-                        cx,
-                    ))
-                    .child(self.render_selectable_text_scoped(
-                        "cloud-sync-guide-step",
-                        key,
-                        self.i18n.t(key),
-                        theme.text_muted,
-                        cx,
-                    )),
-            );
-        }
-        list.into_any_element()
+        self.page().guide(
+            cloud_sync_guide_spec(backend_type),
+            format!("{backend_type:?}"),
+            expanded,
+            true,
+            self.intent_listener(CloudSyncUiIntent::ToggleGuide),
+            cx,
+        )
     }
 
     pub(super) fn render_cloud_sync_section_title(&self, key: &str, cx: &mut App) -> AnyElement {
-        cloud_sync_section_title(
-            &self.tokens,
-            self.render_display_text_with_role(
-                SelectableTextRole::NonSelectable,
-                "cloud-sync-section-title",
-                key,
-                self.i18n.t(key),
-                self.tokens.ui.text_heading,
-                cx,
-            ),
-        )
+        self.page().section_title(key, cx)
     }
 
     pub(super) fn render_cloud_sync_action_button(
@@ -836,17 +472,7 @@ impl CloudSyncPageRenderer {
     }
 
     pub(super) fn cloud_sync_plugin_card(&self, has_background: bool) -> Div {
-        semantic_surface(
-            &self.tokens,
-            SurfaceOptions::new(SurfaceKind::Inspector)
-                .padding(SurfacePadding::Spacious)
-                .has_background_image(has_background),
-        )
-        .w_full()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(16.0))
+        self.page().card(has_background)
     }
 
     pub(super) fn render_cloud_sync_toolbar_button(

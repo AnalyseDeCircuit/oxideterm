@@ -18,6 +18,8 @@ use std::rc::Rc;
 mod desktop;
 #[cfg(not(target_family = "wasm"))]
 pub use desktop::*;
+mod background;
+pub(crate) use background::{APPEARANCE_BACKGROUND_SCOPE_SWITCHER_ID, BackgroundControls};
 pub const APPEARANCE_BORDER_RADIUS_MIN: f32 = 0.0;
 pub const APPEARANCE_BORDER_RADIUS_MAX: f32 = 16.0;
 pub const APPEARANCE_UI_FONT_SIZE_MIN: f32 = 11.0;
@@ -543,6 +545,45 @@ impl CoreAppearancePage<'_> {
         settings_appearance_card_shell(&self.tokens, self.has_background, header, rows)
     }
 
+    pub(crate) fn theme_card(
+        &self,
+        settings: &PersistedSettings,
+        preview: Option<AnyElement>,
+        cx: &App,
+    ) -> AnyElement {
+        // Keep the live preview above the theme selectors so palette
+        // edits reflect immediately without scrolling down the card.
+        let mut rows = Vec::new();
+        if let Some(preview) = preview {
+            rows.push(preview);
+        }
+        let controls = self.appearance_theme_controls_with_hints(settings, false, cx);
+        rows.extend(self.separated_settings_rows(controls));
+        self.appearance_card(self.i18n.t("settings_view.appearance.theme"), None, rows)
+    }
+
+    pub(crate) fn animation_row(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
+        self.appearance_row(
+            "settings_view.appearance.animation",
+            "settings_view.appearance.animation_hint",
+            self.appearance_select_control(
+                SettingsSelect::AppearanceAnimation,
+                animation_label(settings.appearance.animation_speed, &self.i18n),
+                self.tokens.metrics.settings_select_width,
+                cx,
+            ),
+        )
+    }
+    pub(crate) fn effects_card(
+        &self,
+        rows: Vec<AnyElement>,
+        status: Option<AnyElement>,
+    ) -> AnyElement {
+        let mut rows = self.separated_settings_rows(rows);
+        rows.extend(status);
+        self.appearance_card(self.i18n.t("settings_view.appearance.effects"), None, rows)
+    }
+
     pub fn appearance_app_icon_card(
         &self,
         settings: &PersistedSettings,
@@ -560,7 +601,7 @@ impl CoreAppearancePage<'_> {
             .gap(px(10.0))
             .min_w(px(0.0))
             .flex_wrap();
-        for (index, &variant) in icon_variants.iter().enumerate() {
+        for &variant in icon_variants {
             let is_selected = variant == selected;
             let border_color = if is_selected {
                 self.tokens.ui.accent
@@ -598,14 +639,10 @@ impl CoreAppearancePage<'_> {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(oxideterm_gpui_ui::motion::animated_checkmark(
-                                    &self.tokens,
-                                    ("appearance-app-icon-check", index),
-                                    gpui::svg()
-                                        .path("lucide/check.svg")
-                                        .size(px(11.0))
-                                        .text_color(rgb(self.tokens.ui.bg)),
-                                    true,
+                                .child(render_icon(
+                                    "lucide/check.svg",
+                                    11.0,
+                                    rgb(self.tokens.ui.bg),
                                 )),
                         )
                     })

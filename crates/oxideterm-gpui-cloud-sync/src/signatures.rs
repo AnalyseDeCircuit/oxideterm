@@ -20,35 +20,13 @@ pub fn cloud_sync_sections(
     has_pending_preview: bool,
     active_tab: CloudSyncTab,
 ) -> Vec<CloudSyncSection> {
-    let mut sections = vec![CloudSyncSection::Header];
-    if has_pending_preview {
-        sections.push(CloudSyncSection::Preview);
-    }
-    match active_tab {
-        CloudSyncTab::Overview => {
-            sections.push(CloudSyncSection::Status);
-            sections.push(CloudSyncSection::RecentHistory);
-            if !state.rollback_backups.is_empty() {
-                sections.push(CloudSyncSection::Rollback);
-            }
-        }
-        CloudSyncTab::Configure => {
-            sections.push(CloudSyncSection::ConfigConnection);
-            sections.push(CloudSyncSection::Guide);
-            sections.push(CloudSyncSection::ConfigScope);
-            if state.local_dirty {
-                sections.push(CloudSyncSection::ConfigPreflight);
-            }
-            sections.push(CloudSyncSection::ConfigHealth);
-        }
-        CloudSyncTab::History => {
-            sections.push(CloudSyncSection::History);
-            if !state.rollback_backups.is_empty() {
-                sections.push(CloudSyncSection::Rollback);
-            }
-        }
-    }
-    sections
+    oxideterm_gpui_settings_view::cloud_sync::sections(
+        active_tab,
+        has_pending_preview,
+        !state.rollback_backups.is_empty(),
+        state.local_dirty,
+        true,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

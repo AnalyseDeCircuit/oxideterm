@@ -7,30 +7,7 @@ use oxideterm_cloud_sync::{
     AuthMode, BackendType, CloudSyncSettings, ConflictStrategy, secrets::backend_uses_auth_mode,
 };
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum CloudSyncTab {
-    Overview,
-    Configure,
-    History,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum CloudSyncSection {
-    Header,
-    Guide,
-    Status,
-    Actions,
-    Preview,
-    Rollback,
-    History,
-    RecentHistory,
-    ConfigConnection,
-    ConfigScope,
-    ConfigCoverage,
-    ConfigPreflight,
-    ConfigHealth,
-    ConfigNotes,
-}
+pub use oxideterm_gpui_settings_view::cloud_sync::{CloudSyncSection, CloudSyncTab};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CloudSyncSelect {

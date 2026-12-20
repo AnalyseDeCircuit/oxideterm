@@ -1,5 +1,17 @@
 {
   "settings_view": {
+    "web_limits": {
+      "terminal": "Este recurso só está disponível no terminal para desktop.",
+      "desktop": "O navegador não pode alterar as configurações do aplicativo de desktop ou do sistema.",
+      "system": "Requer o shell local ou a integração de terminal do aplicativo de desktop.",
+      "vault": "O navegador não tem acesso ao cofre de credenciais do aplicativo de desktop nem às chaves do sistema.",
+      "transport": "Este serviço de conexão não está disponível neste espaço de trabalho web.",
+      "browser": "As solicitações web usam as configurações de rede e proxy do navegador.",
+      "agent": "Requer um plugin de desktop, agente ou serviço local.",
+      "catalog": "A sessão atual do navegador gerencia os grupos de conexões.",
+      "unavailable": "Indisponível",
+      "file_import": "Escolha um arquivo de configuração do OpenSSH para visualizar e importar. O navegador não verifica nem sincroniza pastas locais."
+    },
     "discovery": {
       "passphrase_unavailable": "Não foi possível ler a frase secreta salva para a chave privada SSH.",
       "install_provider_hint": "Instale ou ative um plugin de descoberta para adicionar uma fonte.",

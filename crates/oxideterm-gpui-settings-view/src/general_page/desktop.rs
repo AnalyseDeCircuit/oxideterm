@@ -729,192 +729,35 @@ impl GeneralPage<'_> {
         section: SettingsSectionId,
         cx: &App,
     ) -> AnyElement {
-        let settings = self.settings;
-        match section {
-            SettingsSectionId::TerminalCommandBarControls => {
-                let mut rows = vec![
-                    self.bool_row(
-                        "settings_view.terminal.command_bar",
-                        "settings_view.terminal.command_bar_hint",
-                        settings.terminal.command_bar.enabled,
-                        set_command_bar_enabled,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.command_bar_git_status",
-                        "settings_view.terminal.command_bar_git_status_hint",
-                        settings.terminal.command_bar.git_status,
-                        set_command_bar_git_status,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.command_bar_project_tasks",
-                        "settings_view.terminal.command_bar_project_tasks_hint",
-                        settings.terminal.command_bar.project_tasks,
-                        set_command_bar_project_tasks,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.command_bar_ssh_latency",
-                        "settings_view.terminal.command_bar_ssh_latency_hint",
-                        settings.terminal.command_bar.ssh_latency,
-                        set_command_bar_ssh_latency,
-                        cx,
-                    ),
-                    self.select_setting_row(
-                        "settings_view.terminal.ssh_latency_interval",
-                        "settings_view.terminal.ssh_latency_interval_hint",
-                        SettingsSelect::SshLatencyInterval,
-                        settings
-                            .terminal
-                            .command_bar
-                            .ssh_latency_interval_secs
-                            .to_string(),
-                        self.tokens.metrics.settings_select_width,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.command_bar_current_directory_awareness",
-                        "settings_view.terminal.command_bar_current_directory_awareness_hint",
-                        settings.terminal.command_bar.show_current_directory,
-                        set_command_bar_show_current_directory,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.autosuggest_local_history",
-                        "settings_view.terminal.autosuggest_local_history_hint",
-                        settings.terminal.autosuggest.local_shell_history,
-                        set_autosuggest_local_history,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.autosuggest_ssh_fallback",
-                        "settings_view.terminal.autosuggest_ssh_fallback_hint",
-                        settings
-                            .terminal
-                            .autosuggest
-                            .ssh_client_side_history_fallback,
-                        set_autosuggest_ssh_fallback,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "terminal.history.save",
-                        "terminal.history.save_hint",
-                        settings.terminal.autosuggest.save_history,
-                        set_save_command_history,
-                        cx,
-                    ),
-                    self.number_row(
-                        "terminal.history.retention",
-                        "terminal.history.retention_hint",
-                        SettingsInput::CommandHistoryRetention,
-                        i64::from(settings.terminal.autosuggest.history_retention_days),
-                        cx,
-                    ),
-                    self.workspace_toolbar_action_button(
-                        self.i18n.t("terminal.history.clear_all"),
-                        None,
-                        ToolbarButtonOptions {
-                            button: ButtonOptions {
-                                variant: ButtonVariant::Outline,
-                                size: ButtonSize::Sm,
-                                radius: ButtonRadius::Md,
-                                disabled: false,
-                            },
-                            ..Default::default()
-                        },
-                        self.action(GeneralRequest::ClearCommandHistory),
-                    )
-                    .into_any_element(),
-                ];
-                if self.history_failed {
-                    rows.push(
-                        self.settings_callout(
-                            SettingsCalloutTone::Error,
-                            Some("lucide/alert-circle.svg"),
-                            div()
-                                .child(self.i18n.t("terminal.history.error"))
-                                .into_any_element(),
-                        ),
-                    );
-                }
-                self.settings_card(
-                    "settings_view.terminal.command_bar",
-                    "",
-                    self.separated_settings_rows(rows),
-                )
-            }
-            SettingsSectionId::TerminalCommandBarFocusHandoff => {
-                let focus_handoff = self.focus_handoff.take();
-                self.settings_card(
-                    "settings_view.terminal.command_bar_focus_handoff",
-                    "settings_view.terminal.command_bar_focus_handoff_hint",
-                    focus_handoff.into_iter().collect(),
-                )
-            }
-            SettingsSectionId::TerminalCommandBarQuickCommands => self.settings_card(
-                "settings_view.terminal.quick_commands",
-                "",
-                self.separated_settings_rows(vec![
-                    self.bool_row(
-                        "settings_view.terminal.quick_commands",
-                        "settings_view.terminal.quick_commands_hint",
-                        settings.terminal.command_bar.quick_commands_enabled,
-                        set_quick_commands_enabled,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.quick_bar",
-                        "settings_view.terminal.quick_bar_hint",
-                        settings.terminal.command_bar.quick_bar_enabled,
-                        set_quick_bar_enabled,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.quick_commands_confirm",
-                        "settings_view.terminal.quick_commands_confirm_hint",
-                        settings
-                            .terminal
-                            .command_bar
-                            .quick_commands_confirm_before_run,
-                        set_quick_commands_confirm,
-                        cx,
-                    ),
-                    self.bool_row(
-                        "settings_view.terminal.quick_commands_toast",
-                        "settings_view.terminal.quick_commands_toast_hint",
-                        settings.terminal.command_bar.quick_commands_show_toast,
-                        set_quick_commands_toast,
-                        cx,
-                    ),
-                    self.terminal_command_specs_editor_row(),
-                ]),
-            ),
-            SettingsSectionId::TerminalAwarenessControls => self.settings_card(
-                "settings_view.terminal.awareness_title",
-                "settings_view.terminal.awareness_description",
-                self.separated_settings_rows(vec![
-                    self.bool_row(
-                        "settings_view.terminal.awareness_enabled",
-                        "settings_view.terminal.awareness_enabled_hint",
-                        settings.terminal.command_bar.current_directory_awareness,
-                        set_command_bar_current_directory_awareness,
-                        cx,
-                    ),
-                    self.select_setting_row(
-                        "settings_view.connections.shell_integration.mode_label",
-                        "settings_view.connections.shell_integration.mode_hint",
-                        SettingsSelect::RemoteShellIntegrationMode,
-                        remote_shell_integration_mode_label(
-                            settings.terminal.remote_shell_integration_mode,
-                            &self.i18n,
-                        ),
-                        self.tokens.metrics.settings_select_width,
-                        cx,
-                    ),
-                ]),
-            ),
-            _ => div().into_any_element(),
-        }
+        let clear_history = (section == SettingsSectionId::TerminalCommandBarControls).then(|| {
+            self.workspace_toolbar_action_button(
+                self.i18n.t("terminal.history.clear_all"),
+                None,
+                ToolbarButtonOptions {
+                    button: ButtonOptions {
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Sm,
+                        radius: ButtonRadius::Md,
+                        disabled: false,
+                    },
+                    ..Default::default()
+                },
+                self.action(GeneralRequest::ClearCommandHistory),
+            )
+            .into_any_element()
+        });
+        let command_specs = (section == SettingsSectionId::TerminalCommandBarQuickCommands)
+            .then(|| self.terminal_command_specs_editor_row());
+        self.controls.command_bar_section(
+            section,
+            super::CommandBarControls {
+                clear_history,
+                command_specs,
+                history_failed: self.history_failed,
+                focus_handoff: self.focus_handoff.take(),
+                browser: false,
+            },
+            cx,
+        )
     }
 }

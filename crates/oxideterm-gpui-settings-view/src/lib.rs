@@ -1,7 +1,9 @@
 pub mod ai;
 pub mod appearance;
 pub mod appearance_page;
+pub mod cloud_sync;
 pub mod components;
+mod connection_cards;
 pub mod dialog;
 pub mod general_page;
 pub mod help_page;
@@ -9,10 +11,12 @@ pub mod ide_page;
 pub mod input;
 pub mod keybinding_page;
 pub mod keybindings;
+mod knowledge_cards;
 mod known_hosts_page;
 pub mod labels;
 mod navigation;
 pub mod options;
+pub mod plugin_manager;
 pub mod proxy_page;
 mod search;
 pub mod select_menu;
@@ -47,8 +51,8 @@ pub mod connections_page;
 pub mod credentials_page;
 #[cfg(not(target_family = "wasm"))]
 pub mod entity;
-#[cfg(not(target_family = "wasm"))]
 pub mod highlight;
+mod highlight_cards;
 #[cfg(not(target_family = "wasm"))]
 pub mod highlight_page;
 #[cfg(not(target_family = "wasm"))]

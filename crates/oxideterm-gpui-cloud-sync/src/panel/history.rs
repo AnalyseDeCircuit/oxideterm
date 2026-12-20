@@ -14,43 +14,22 @@ impl CloudSyncPageRenderer {
             .take(3)
             .cloned()
             .collect::<Vec<_>>();
-        let theme = self.tokens.ui;
-        let title =
-            self.render_cloud_sync_section_title("plugin.cloud_sync.overview.recent_history", cx);
         let view_all = self.render.inline_button(
             "plugin.cloud_sync.overview.view_all_history",
             self.intent_listener(CloudSyncUiIntent::SelectTab {
                 tab: CloudSyncTab::History,
             }),
         );
-        let body = if recent.is_empty() {
-            cloud_sync_history_empty(
-                &self.tokens,
-                self.render_display_text_with_role(
-                    SelectableTextRole::NonSelectable,
-                    "cloud-sync-recent-history",
-                    "empty",
-                    self.i18n.t("plugin.cloud_sync.history_empty"),
-                    theme.text_muted,
-                    cx,
-                ),
-            )
-        } else {
+        let body = (!recent.is_empty()).then(|| {
             recent
                 .iter()
                 .fold(div().flex().flex_col().gap(px(8.0)), |list, entry| {
                     list.child(self.render_cloud_sync_history_entry(entry, cx))
                 })
                 .into_any_element()
-        };
-        cloud_sync_titled_card(
-            &self.tokens,
-            title,
-            None,
-            (!recent.is_empty()).then_some(view_all),
-            self.cloud_sync_plugin_card(self.cloud_sync_has_background())
-                .child(body),
-        )
+        });
+        self.page()
+            .history_card(true, body, (!recent.is_empty()).then_some(view_all), cx)
     }
 
     pub(super) fn render_cloud_sync_history_entry(
@@ -501,32 +480,20 @@ impl CloudSyncListRenderProjection {
         (self.selectable_text)(role, id, text, color, cx)
     }
 
-    pub(super) fn section_title(&self, key: &str, cx: &mut App) -> AnyElement {
-        cloud_sync_section_title(
-            &self.tokens,
-            self.selectable_text(
-                SelectableTextRole::NonSelectable,
-                "cloud-sync-section-title",
-                key,
-                self.i18n.t(key),
-                self.tokens.ui.text_heading,
-                cx,
-            ),
-        )
+    pub(super) fn page(&self) -> CloudPage<'_> {
+        CloudPage {
+            tokens: self.tokens,
+            i18n: &self.i18n,
+            has_background: self.has_background,
+            mono_font_family: self.mono_font_family.clone(),
+            selectable_text: &self.selectable_text,
+        }
     }
-
+    pub(super) fn section_title(&self, key: &str, cx: &mut App) -> AnyElement {
+        self.page().section_title(key, cx)
+    }
     pub(super) fn plugin_card(&self) -> Div {
-        semantic_surface(
-            &self.tokens,
-            SurfaceOptions::new(SurfaceKind::Inspector)
-                .padding(SurfacePadding::Spacious)
-                .has_background_image(self.has_background),
-        )
-        .w_full()
-        .min_w(px(0.0))
-        .flex()
-        .flex_col()
-        .gap(px(16.0))
+        self.page().card(self.has_background)
     }
 
     pub(super) fn inline_button(
@@ -813,19 +780,7 @@ pub(in crate::panel) fn render_history_list(
     entity.sync_history_rows();
     let busy = entity.controller.delivery_rx.is_some();
     let row_count = entity.controller.store.state().sync_history.len();
-    let body = if row_count == 0 {
-        cloud_sync_history_empty(
-            &render.tokens,
-            render.selectable_text(
-                SelectableTextRole::NonSelectable,
-                "cloud-sync-history",
-                "empty",
-                render.i18n.t("plugin.cloud_sync.history_empty"),
-                render.tokens.ui.text_muted,
-                cx,
-            ),
-        )
-    } else {
+    let body = (row_count != 0).then(|| {
         let state = entity.view.history_list_state.clone();
         let cloud_sync = cx.entity();
         let list_render = std::rc::Rc::clone(&render);
@@ -844,7 +799,7 @@ pub(in crate::panel) fn render_history_list(
                 },
             ))
             .into_any_element()
-    };
+    });
     let clear_action = (row_count != 0).then(|| {
         render.inline_button(
             "plugin.cloud_sync.actions.clear_history",
@@ -859,11 +814,5 @@ pub(in crate::panel) fn render_history_list(
             }),
         )
     });
-    cloud_sync_titled_card(
-        &render.tokens,
-        render.section_title("plugin.cloud_sync.sections.sync_history", cx),
-        None,
-        clear_action,
-        render.plugin_card().child(body),
-    )
+    render.page().history_card(false, body, clear_action, cx)
 }

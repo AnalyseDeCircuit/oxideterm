@@ -124,32 +124,6 @@ impl CloudSyncPageRenderer {
                 _ => None,
             }
         };
-        let theme = self.tokens.ui;
-        let sub_heading = |key: &str| {
-            div()
-                .text_size(px(self.tokens.metrics.ui_text_xs))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(theme.text_muted))
-                .child(self.i18n.t(key))
-        };
-        let mut card = self
-            .render
-            .plugin_card()
-            .child(cloud_sync_form_grid(storage_rows))
-            .when_some(oauth_button, |card, button| {
-                card.child(div().flex().items_center().child(button))
-            });
-        if !encryption_rows.is_empty() {
-            card = card
-                .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
-                .child(sub_heading("plugin.cloud_sync.sections.encryption"))
-                .child(cloud_sync_form_grid(encryption_rows));
-        }
-        if !behavior_rows.is_empty() {
-            card = card
-                .child(div().w_full().h(px(1.0)).bg(rgb(theme.border)))
-                .child(cloud_sync_form_grid(behavior_rows));
-        }
         let trailing = div()
             .flex()
             .items_center()
@@ -172,13 +146,13 @@ impl CloudSyncPageRenderer {
                 self.intent_listener(CloudSyncUiIntent::SaveConfiguration),
             ))
             .into_any_element();
-        cloud_sync_titled_card(
-            &self.tokens,
-            self.render
-                .section_title("plugin.cloud_sync.sections.connection_settings", cx),
-            None,
+        self.page().configuration(
+            storage_rows,
+            encryption_rows,
+            behavior_rows,
+            oauth_button.map(IntoElement::into_any_element),
             Some(trailing),
-            card,
+            cx,
         )
     }
 
@@ -187,86 +161,56 @@ impl CloudSyncPageRenderer {
             Some(&self.cloud_sync.read(cx).controller.store.state().sync_scope),
             &[],
         );
-        let toggles = vec![
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_connections",
-                scope.sync_connections,
-                |scope, next| scope.sync_connections = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_forwards",
-                scope.sync_forwards,
-                |scope, next| scope.sync_forwards = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_quick_commands",
-                scope.sync_quick_commands,
-                |scope, next| scope.sync_quick_commands = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_serial_profiles",
-                scope.sync_serial_profiles,
-                |scope, next| scope.sync_serial_profiles = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_container_profiles",
-                scope.sync_container_profiles,
-                |scope, next| scope.sync_container_profiles = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_ble_profiles",
-                scope.sync_ble_profiles,
-                |scope, next| scope.sync_ble_profiles = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_telnet_profiles",
-                scope.sync_telnet_profiles,
-                |scope, next| scope.sync_telnet_profiles = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_mosh_profiles",
-                scope.sync_mosh_profiles,
-                |scope, next| scope.sync_mosh_profiles = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_et_profiles",
-                scope.sync_et_profiles,
-                |scope, next| scope.sync_et_profiles = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_remote_desktop_profiles",
-                scope.sync_remote_desktop_profiles,
-                |scope, next| scope.sync_remote_desktop_profiles = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_sensitive_credentials",
-                scope.sync_sensitive_credentials,
-                |scope, next| scope.sync_sensitive_credentials = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_app_settings",
-                scope.sync_app_settings,
-                |scope, next| scope.sync_app_settings = Some(next),
-                cx,
-            ),
-            self.render_scope_bool_toggle(
-                "plugin.cloud_sync.settings.sync_plugin_settings",
-                scope.sync_plugin_settings,
-                |scope, next| scope.sync_plugin_settings = Some(next),
-                cx,
-            ),
-        ];
+        use oxideterm_gpui_settings_view::cloud_sync::{SCOPE_FIELDS, ScopeField};
+        let toggles = SCOPE_FIELDS
+            .iter()
+            .map(|&(field, label)| {
+                let (checked, update): (bool, fn(&mut RawSyncScope, bool)) = match field {
+                    ScopeField::Connections => {
+                        (scope.sync_connections, |s, b| s.sync_connections = Some(b))
+                    }
+                    ScopeField::Forwards => (scope.sync_forwards, |s, b| s.sync_forwards = Some(b)),
+                    ScopeField::QuickCommands => (scope.sync_quick_commands, |s, b| {
+                        s.sync_quick_commands = Some(b)
+                    }),
+                    ScopeField::SerialProfiles => (scope.sync_serial_profiles, |s, b| {
+                        s.sync_serial_profiles = Some(b)
+                    }),
+                    ScopeField::ContainerProfiles => (scope.sync_container_profiles, |s, b| {
+                        s.sync_container_profiles = Some(b)
+                    }),
+                    ScopeField::BleProfiles => (scope.sync_ble_profiles, |s, b| {
+                        s.sync_ble_profiles = Some(b)
+                    }),
+                    ScopeField::TelnetProfiles => (scope.sync_telnet_profiles, |s, b| {
+                        s.sync_telnet_profiles = Some(b)
+                    }),
+                    ScopeField::MoshProfiles => (scope.sync_mosh_profiles, |s, b| {
+                        s.sync_mosh_profiles = Some(b)
+                    }),
+                    ScopeField::EtProfiles => {
+                        (scope.sync_et_profiles, |s, b| s.sync_et_profiles = Some(b))
+                    }
+                    ScopeField::RemoteDesktopProfiles => {
+                        (scope.sync_remote_desktop_profiles, |s, b| {
+                            s.sync_remote_desktop_profiles = Some(b)
+                        })
+                    }
+                    ScopeField::SensitiveCredentials => {
+                        (scope.sync_sensitive_credentials, |s, b| {
+                            s.sync_sensitive_credentials = Some(b)
+                        })
+                    }
+                    ScopeField::AppSettings => (scope.sync_app_settings, |s, b| {
+                        s.sync_app_settings = Some(b)
+                    }),
+                    ScopeField::PluginSettings => (scope.sync_plugin_settings, |s, b| {
+                        s.sync_plugin_settings = Some(b)
+                    }),
+                };
+                self.render_scope_bool_toggle(label, checked, update, cx)
+            })
+            .collect();
 
         let app_settings_subgroup = scope.sync_app_settings.then(|| {
             let mut section_toggles = Vec::with_capacity(OXIDE_APP_SETTINGS_SECTION_IDS.len() + 1);
@@ -330,17 +274,7 @@ impl CloudSyncPageRenderer {
                 .child(cloud_sync_toggle_grid(&self.tokens, section_toggles))
         });
 
-        cloud_sync_titled_card(
-            &self.tokens,
-            self.render
-                .section_title("plugin.cloud_sync.sections.sync_scope", cx),
-            None,
-            None,
-            self.render
-                .plugin_card()
-                .child(cloud_sync_toggle_grid(&self.tokens, toggles))
-                .children(app_settings_subgroup),
-        )
+        self.page().scope(toggles, app_settings_subgroup, cx)
     }
 
     fn render_scope_bool_toggle(
@@ -665,7 +599,7 @@ impl CloudSyncPageRenderer {
         let anchor_id = cloud_sync_select_anchor_id(select);
         let trigger = self.render_select_trigger(select, value, open, focused, focus_visible, cx);
         let anchor_cloud_sync = self.cloud_sync.clone();
-        cloud_sync_select_field(
+        oxideterm_gpui_settings_view::cloud_sync::anchored_config_field(
             &self.tokens,
             self.render.selectable_text(
                 SelectableTextRole::NonSelectable,
@@ -675,25 +609,18 @@ impl CloudSyncPageRenderer {
                 self.tokens.ui.text_muted,
                 cx,
             ),
-            div()
-                .relative()
-                .w_full()
-                .child(select_anchor_probe(
-                    anchor_id,
-                    trigger,
-                    move |anchor, window, cx| {
-                        anchor_cloud_sync.update(cx, |_cloud_sync, cx| {
-                            cx.emit(CloudSyncWorkspaceEvent::UiIntent(
-                                CloudSyncUiIntent::UpdateSelectAnchor {
-                                    anchor,
-                                    source_window: window.window_handle(),
-                                },
-                            ));
-                        });
-                    },
-                ))
-                .into_any_element(),
-            None,
+            anchor_id,
+            trigger,
+            move |anchor, window, cx| {
+                anchor_cloud_sync.update(cx, |_cloud_sync, cx| {
+                    cx.emit(CloudSyncWorkspaceEvent::UiIntent(
+                        CloudSyncUiIntent::UpdateSelectAnchor {
+                            anchor,
+                            source_window: window.window_handle(),
+                        },
+                    ));
+                });
+            },
         )
     }
 
@@ -788,13 +715,6 @@ impl CloudSyncPageRenderer {
         // logical dismissal or depend on the animation profile.
         let select = self.cloud_sync.read(cx).view.open_select?;
         let anchor = anchor?;
-        let width =
-            f32::from(anchor.bounds.size.width).max(self.tokens.metrics.ui_select_min_width);
-        let mut popup = select_panel_overlay_popup_with_max_height(
-            &self.tokens,
-            width,
-            self.tokens.metrics.ui_select_max_height,
-        );
         let highlighted = self
             .cloud_sync
             .read(cx)
@@ -805,74 +725,31 @@ impl CloudSyncPageRenderer {
             .unwrap_or_else(|| self.selected_option_index(select, cx));
         let options = self.cloud_sync.read(cx).select_options(&self.i18n, select);
         let owner = self.cloud_sync.clone();
-        for (index, option) in options.into_iter().enumerate() {
-            let label = option.label;
-            let selected = option.selected;
-            let action = option.action;
-            let option_el = select_option_highlighted(
-                &self.tokens,
-                label.clone(),
-                selected,
-                highlighted == index,
-            )
-            .on_mouse_move({
-                let owner = owner.clone();
-                move |_, _, cx| {
-                    owner.update(cx, |sync, cx| {
-                        if sync.view.select_highlighted != Some((select, index)) {
-                            sync.view.select_highlighted = Some((select, index));
-                            cx.notify();
-                        }
-                    })
-                }
-            });
-            popup = popup.child(select_option_action(option_el, false, false, {
-                let owner = owner.clone();
-                move |_, _, cx| {
-                    owner.update(cx, |sync, cx| {
-                        sync.close_select();
-                        sync.view.select_focus_origin = Some(BrowserFocusOrigin::Pointer);
-                        sync.apply_select_action(action.clone(), cx);
-                    });
-                    cx.stop_propagation();
-                }
-            }));
-        }
-        let popup = oxideterm_gpui_ui::motion::popover_zoom_enter(
+        let select_owner = owner.clone();
+        oxideterm_gpui_settings_view::select_menu::select_popup(
             &self.tokens,
             "cloud-sync-select-popup",
-            div().child(overlay_content_boundary(popup)),
-            -4.0,
-            point(0.5, 0.0),
-        );
-
-        let dismiss = std::rc::Rc::new(dismiss);
-        let dismiss_left = dismiss.clone();
-        Some(
-            popover_backdrop()
-                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                    dismiss_left(window, cx);
-                    cx.stop_propagation();
+            anchor,
+            highlighted,
+            options
+                .into_iter()
+                .map(|option| (option.label, option.selected, option.action)),
+            move |index, cx| {
+                owner.update(cx, |sync, cx| {
+                    if sync.view.select_highlighted != Some((select, index)) {
+                        sync.view.select_highlighted = Some((select, index));
+                        cx.notify();
+                    }
                 })
-                .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-                    dismiss(window, cx);
-                    cx.stop_propagation();
+            },
+            move |action, cx| {
+                select_owner.update(cx, |sync, cx| {
+                    sync.close_select();
+                    sync.view.select_focus_origin = Some(BrowserFocusOrigin::Pointer);
+                    sync.apply_select_action(action, cx);
                 })
-                .child(
-                    deferred(
-                        anchored()
-                            .anchor(Corner::TopLeft)
-                            .position(anchor.bounds.bottom_left())
-                            .offset(point(
-                                px(0.0),
-                                px(self.tokens.metrics.settings_select_popup_gap),
-                            ))
-                            .position_mode(AnchoredPositionMode::Window)
-                            .child(popup),
-                    )
-                    .with_priority(oxideterm_gpui_ui::modal::TAURI_POPOVER_LAYER_PRIORITY),
-                )
-                .into_any_element(),
+            },
+            dismiss,
         )
     }
 }

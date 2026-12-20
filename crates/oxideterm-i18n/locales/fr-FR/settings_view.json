@@ -1,5 +1,17 @@
 {
   "settings_view": {
+    "web_limits": {
+      "terminal": "Cette fonction est actuellement réservée au terminal de bureau.",
+      "desktop": "Le navigateur ne peut pas modifier les réglages de l’application de bureau ni du système.",
+      "system": "Cette opération nécessite le shell local ou l’intégration du terminal de la version de bureau.",
+      "vault": "Le navigateur ne peut accéder ni au coffre d’identifiants du bureau ni au trousseau du système.",
+      "transport": "Ce service de connexion est indisponible dans cet espace de travail Web.",
+      "browser": "Les requêtes Web utilisent les réglages réseau et proxy du navigateur.",
+      "agent": "Cette fonction nécessite une extension de bureau, un agent ou un service local.",
+      "catalog": "La session actuelle du navigateur gère les groupes de connexions.",
+      "unavailable": "Indisponible",
+      "file_import": "Choisissez un fichier de configuration OpenSSH à prévisualiser et importer. Le navigateur ne parcourt ni ne synchronise les dossiers locaux."
+    },
     "discovery": {
       "passphrase_unavailable": "Impossible de lire la phrase secrète enregistrée pour la clé privée SSH.",
       "install_provider_hint": "Installez ou activez un plugin de découverte pour ajouter une source.",

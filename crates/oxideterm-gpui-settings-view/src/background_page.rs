@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, App, Context, Div, Entity, MouseButton, MouseDownEvent, Window, div, prelude::*,
-    px, relative, rgb, rgba,
+    px, rgb, rgba,
 };
 use oxideterm_gpui_ui::{
     button::{
@@ -11,8 +11,7 @@ use oxideterm_gpui_ui::{
     switch::switch,
 };
 use oxideterm_settings::{
-    BackgroundAlignment, BackgroundScope, BackgroundStyle, MAX_TERMINAL_BACKGROUND_OPACITY,
-    MIN_TERMINAL_BACKGROUND_OPACITY, PersistedSettings,
+    BackgroundAlignment, BackgroundScope, BackgroundStyle, PersistedSettings,
 };
 use oxideterm_theme::ThemeTokens;
 use std::{
@@ -22,33 +21,12 @@ use std::{
 };
 
 use crate::{
-    appearance::background_tab_icon,
     appearance_page::AppearancePage,
+    appearance_page::{APPEARANCE_BACKGROUND_SCOPE_SWITCHER_ID, BackgroundControls},
     entity::{BackgroundGalleryFilter, SettingsWorkspaceEntity},
     surface::nav::render_icon,
     *,
 };
-
-const SETTINGS_PERCENT_SCALE: f64 = 100.0;
-const APPEARANCE_BACKGROUND_SCOPE_SWITCHER_ID: &str = "appearance-background-scope-switcher";
-
-const BACKGROUND_SCOPE_OPTIONS: [(BackgroundScope, &str); 2] = [
-    (
-        BackgroundScope::Content,
-        "settings_view.terminal.bg_scope_content",
-    ),
-    (
-        BackgroundScope::Window,
-        "settings_view.terminal.bg_scope_window",
-    ),
-];
-
-fn background_scope_index(scope: BackgroundScope) -> usize {
-    BACKGROUND_SCOPE_OPTIONS
-        .iter()
-        .position(|(option, _)| *option == scope)
-        .unwrap_or(0)
-}
 
 #[derive(Clone)]
 pub enum BackgroundRequest {
@@ -119,67 +97,28 @@ impl BackgroundPage<'_> {
         let has_image = terminal.background_image.is_some();
         let has_background = has_image || terminal.background_effect.is_some();
         let animated_media = self.animated_media;
-        let mut rows = Vec::new();
-        if let Some(preview) = self.preview.take() {
-            rows.push(self.appearance_scheme_control("background-scheme", false, cx));
-            rows.push(preview);
-        }
+        let core = self.appearance.core();
+        let mut primary_rows = Vec::new();
         if has_background {
-            let enabled = terminal.background_enabled;
-            rows.push(
-                self.appearance_row(
-                    "settings_view.terminal.bg_enabled",
-                    "",
-                    switch(&self.tokens, "background-enabled", String::new(), enabled)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            self.edit(move |style| style.enabled = !enabled),
-                        )
-                        .into_any_element(),
-                ),
-            );
-        }
-        rows.push(self.appearance_background_image_slot(settings, cx));
-
-        // High-frequency visual controls stay directly visible beneath the
-        // gallery; low-frequency fit/alignment/decode limits tuck into a
-        // collapsed subsection below.
-        if has_background {
-            let mut primary_rows = Vec::new();
             if has_image {
                 let blur = self
                     .state
                     .read(cx)
                     .background_blur_preview(self.appearance.edit_scheme)
                     .unwrap_or(terminal.background_blur);
-                primary_rows.extend([
-                    self.appearance_row(
-                        "settings_view.terminal.bg_opacity",
-                        "",
-                        self.appearance_slider_value_control(
-                            SettingsSlider::AppearanceBackgroundOpacity,
-                            SelectAnchorId::SettingsAppearanceBackgroundOpacitySlider,
-                            (MIN_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32,
-                            (MAX_TERMINAL_BACKGROUND_OPACITY * SETTINGS_PERCENT_SCALE) as f32,
-                            (terminal.background_opacity * SETTINGS_PERCENT_SCALE).round() as f32,
-                            "%",
-                            cx,
-                        ),
+                primary_rows.push(self.appearance_row(
+                    "settings_view.terminal.bg_blur",
+                    "",
+                    self.appearance_slider_value_control(
+                        SettingsSlider::AppearanceBackgroundBlur,
+                        SelectAnchorId::SettingsAppearanceBackgroundBlurSlider,
+                        0.0,
+                        20.0,
+                        blur as f32,
+                        "px",
+                        cx,
                     ),
-                    self.appearance_row(
-                        "settings_view.terminal.bg_blur",
-                        "",
-                        self.appearance_slider_value_control(
-                            SettingsSlider::AppearanceBackgroundBlur,
-                            SelectAnchorId::SettingsAppearanceBackgroundBlurSlider,
-                            0.0,
-                            20.0,
-                            blur as f32,
-                            "px",
-                            cx,
-                        ),
-                    ),
-                ]);
+                ));
             }
             let surface_opacity = terminal
                 .background_surface_opacity
@@ -211,18 +150,51 @@ impl BackgroundPage<'_> {
                         cx,
                     ),
                 ),
-                self.appearance_row(
-                    "settings_view.terminal.bg_scope",
-                    "",
-                    self.appearance_background_scope_control(terminal.background_scope, cx),
-                ),
             ]);
-            if terminal.background_scope == BackgroundScope::Content {
-                primary_rows.push(self.appearance_background_tabs(settings, cx));
-            }
-            rows.push(self.card_separator());
-            rows.extend(self.separated_settings_rows(primary_rows));
         }
+        let enabled = terminal.background_enabled;
+        let mut rows = core.background_rows(
+            settings,
+            BackgroundControls {
+                preview: self.preview.take(),
+                gallery: self.appearance_background_image_slot(settings, cx),
+                error: None,
+                has_background,
+                has_image,
+                image_controls: primary_rows,
+                scope: has_background.then(|| {
+                    self.appearance_background_scope_control(terminal.background_scope, cx)
+                }),
+                tabs: (has_background && terminal.background_scope == BackgroundScope::Content)
+                    .then(|| {
+                        core.background_tabs(
+                            settings,
+                            |_| true,
+                            |button, key, _| {
+                                let key = key.to_string();
+                                button
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        self.edit(move |style| {
+                                            if let Some(index) = style
+                                                .enabled_tabs
+                                                .iter()
+                                                .position(|tab| tab == &key)
+                                            {
+                                                style.enabled_tabs.remove(index);
+                                            } else {
+                                                style.enabled_tabs.push(key.clone());
+                                            }
+                                        }),
+                                    )
+                                    .into_any_element()
+                            },
+                        )
+                    }),
+            },
+            self.edit(move |style| style.enabled = !enabled),
+            cx,
+        );
 
         if has_image {
             let layout_expanded = self
@@ -397,11 +369,7 @@ impl BackgroundPage<'_> {
             rows.push(self.card_separator());
             rows.extend(self.appearance_background_interaction_rows(settings, animated_media, cx));
         }
-        self.appearance_card_with_icon(
-            "lucide/image.svg",
-            self.i18n.t("settings_view.terminal.bg_title"),
-            rows,
-        )
+        core.background_card(rows)
     }
 
     fn appearance_background_effect_rows(
@@ -593,95 +561,24 @@ impl BackgroundPage<'_> {
         selected: BackgroundScope,
         cx: &App,
     ) -> AnyElement {
-        let active_index = background_scope_index(selected);
-        let control_id = APPEARANCE_BACKGROUND_SCOPE_SWITCHER_ID;
-        let motion = &self.state.read(cx).background_scope_motion;
-        let previous_index = motion
-            .previous_index_for(control_id, active_index)
-            .unwrap_or(active_index);
-        let transitioning = motion.is_active_for(control_id, active_index);
-        let item_width = 1.0 / BACKGROUND_SCOPE_OPTIONS.len() as f32;
-        let active_left = active_index as f32 * item_width;
-        let previous_left = previous_index as f32 * item_width;
-        let indicator = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w(relative(item_width))
-            .rounded(px(self.tokens.radii.sm))
-            .bg(rgba((self.tokens.ui.accent << 8) | 0x24));
-        let indicator = oxideterm_gpui_ui::segmented_control::selection_indicator(
-            &self.tokens,
-            control_id,
-            indicator,
-            previous_left,
-            active_left,
-            transitioning,
-        );
-        let mut options = div()
-            .relative()
-            .grid()
-            .grid_cols(BACKGROUND_SCOPE_OPTIONS.len() as u16)
-            .child(indicator);
-        for (target_index, (scope, label_key)) in
-            BACKGROUND_SCOPE_OPTIONS.iter().copied().enumerate()
-        {
-            let active = scope == selected;
-            options = options.child(
-                div()
-                    .relative()
-                    .h(px(28.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(self.tokens.radii.sm))
-                    .text_size(px(self.tokens.metrics.ui_text_xs))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(rgb(if active {
-                        self.tokens.ui.accent
-                    } else {
-                        self.tokens.ui.text_muted
-                    }))
-                    .cursor_pointer()
-                    .hover({
-                        let hover = self.tokens.ui.bg_hover;
-                        move |segment| segment.bg(rgb(hover))
-                    })
-                    .child(self.i18n.t(label_key))
-                    .on_mouse_down(MouseButton::Left, {
-                        let edit = self.edit(move |style| style.scope = scope);
-                        let state = self.state.downgrade();
-                        let tokens = *self.tokens;
-                        move |event, window, cx| {
-                            if target_index != active_index {
-                                edit(event, window, cx);
-                                let _ = state.update(cx, |state, cx| {
-                                    state.animate_background_scope(
-                                        &tokens,
-                                        active_index,
-                                        target_index,
-                                        cx,
-                                    );
-                                });
-                            }
-                            cx.stop_propagation();
-                        }
-                    }),
-            );
-        }
-        // The grid keeps both localized labels at equal intrinsic widths while
-        // the existing shell remains unchanged around the moving selection.
-        div()
-            .flex()
-            .items_center()
-            .p(px(2.0))
-            .rounded(px(self.tokens.radii.sm))
-            .border_1()
-            .border_color(rgb(self.tokens.ui.border))
-            .bg(rgb(self.tokens.ui.bg_sunken))
-            .child(options)
-            .into_any_element()
+        self.appearance.core().background_scope_control(
+            selected,
+            &self.state.read(cx).background_scope_motion,
+            |scope, active_index, target_index| {
+                let edit = self.edit(move |style| style.scope = scope);
+                let state = self.state.downgrade();
+                let tokens = *self.tokens;
+                move |event, window, cx| {
+                    if target_index != active_index {
+                        edit(event, window, cx);
+                        let _ = state.update(cx, |state, cx| {
+                            state.animate_background_scope(&tokens, active_index, target_index, cx);
+                        });
+                    }
+                    cx.stop_propagation();
+                }
+            },
+        )
     }
 
     fn appearance_background_interaction_rows(
@@ -1153,59 +1050,6 @@ impl BackgroundPage<'_> {
                 self.edit(move |style| style.image = Some(image_path.clone())),
             )
             .into_any_element()
-    }
-
-    fn appearance_background_tabs(&self, settings: &PersistedSettings, _cx: &App) -> AnyElement {
-        let mut pills = Vec::new();
-        for (key, label_key, icon) in background_tab_options() {
-            let enabled = settings
-                .terminal
-                .background_enabled_tabs
-                .iter()
-                .any(|tab| tab == key);
-            let key = (*key).to_string();
-            pills.push(
-                self.background_tab_pill(label_key, background_tab_icon(*icon), enabled)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        self.edit(move |style| {
-                            if let Some(index) =
-                                style.enabled_tabs.iter().position(|tab| tab == &key)
-                            {
-                                style.enabled_tabs.remove(index);
-                            } else {
-                                style.enabled_tabs.push(key.clone());
-                            }
-                        }),
-                    )
-                    .into_any_element(),
-            );
-        }
-
-        settings_background_tabs_section(
-            &self.tokens,
-            self.i18n.t("settings_view.terminal.bg_tabs"),
-            self.i18n.t("settings_view.terminal.bg_tabs_hint"),
-            pills,
-        )
-    }
-
-    fn background_tab_pill(&self, label_key: &str, icon: &'static str, enabled: bool) -> Div {
-        let color = if enabled {
-            self.tokens.ui.accent
-        } else {
-            self.tokens.ui.text_muted
-        };
-        settings_background_tab_pill(
-            &self.tokens,
-            self.i18n.t(label_key),
-            render_icon(
-                icon,
-                self.tokens.metrics.settings_background_tab_icon_size,
-                rgb(color),
-            ),
-            enabled,
-        )
     }
 
     fn appearance_collapsible_subsection_header(

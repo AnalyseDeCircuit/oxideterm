@@ -216,22 +216,6 @@ impl HighlightPage<'_> {
         }
     }
 
-    fn edit<F: Fn(&mut PersistedSettings) + Clone + 'static>(
-        &self,
-        edit: F,
-    ) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + use<F> {
-        use crate::components::SettingsWindowRequest;
-        let dispatch = self.controls.dispatch.clone();
-        move |_, window, cx| {
-            dispatch(
-                SettingsWindowRequest::Edit(Box::new(edit.clone())),
-                window,
-                cx,
-            );
-            cx.stop_propagation();
-        }
-    }
-
     fn workspace_toolbar_action_button(
         &self,
         label: String,
@@ -424,58 +408,14 @@ impl HighlightPage<'_> {
         )
     }
 
-    pub fn highlight_selection_card(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
-        self.settings_card(
-            "terminal.highlight_override.selection_matches",
-            "",
-            vec![self.bool_row(
-                "terminal.highlight_override.selection_matches",
-                "terminal.highlight_override.selection_matches_default_hint",
-                settings.terminal.selection_highlighting,
-                |settings, enabled| settings.terminal.selection_highlighting = enabled,
-                cx,
-            )],
-        )
-    }
-
     pub fn highlight_semantic_card(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
         let active_custom_scheme = settings.terminal.active_custom_semantic_scheme();
-        let semantic_scheme_label = active_custom_scheme.map_or_else(
-            || terminal_semantic_scheme_label(settings.terminal.semantic_scheme, &self.i18n),
-            |scheme| scheme.name.clone(),
-        );
         let semantic_scheme = resolved_terminal_semantic_scheme(
             settings.terminal.semantic_scheme,
             active_custom_scheme,
         );
 
-        let semantic_toggle = div()
-            .flex_none()
-            .child(
-                switch(
-                    &self.tokens,
-                    "semantic-coloring",
-                    String::new(),
-                    settings.terminal.semantic_coloring,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    self.edit(move |settings| {
-                        settings.terminal.semantic_coloring = !settings.terminal.semantic_coloring;
-                    }),
-                ),
-            )
-            .into_any_element();
-
-        let semantic_rows = vec![
-            self.select_setting_row(
-                "settings_view.terminal.highlight_rules.semantic_scheme",
-                "settings_view.terminal.highlight_rules.semantic_scheme_hint",
-                SettingsSelect::TerminalSemanticScheme,
-                semantic_scheme_label,
-                self.tokens.metrics.settings_select_width,
-                cx,
-            ),
+        let extra = vec![
             div()
                 .w_full()
                 .flex()
@@ -530,13 +470,7 @@ impl HighlightPage<'_> {
             self.semantic_scheme_preview(&semantic_scheme),
         ];
 
-        self.settings_card_with_header(
-            "settings_view.terminal.highlight_rules.semantic_coloring",
-            "settings_view.terminal.highlight_rules.semantic_coloring_hint",
-            None,
-            Some(semantic_toggle),
-            semantic_rows,
-        )
+        self.controls.semantic_card(extra, cx)
     }
 
     pub fn highlight_rules_card(&self, settings: &PersistedSettings, cx: &App) -> AnyElement {
@@ -684,49 +618,52 @@ impl HighlightPage<'_> {
                 .into_any_element(),
         );
         rules_rows.push(self.card_separator());
-
-        if rules.is_empty() {
-            rules_rows.push(
-                div()
-                    .w_full()
-                    .px(px(16.0))
-                    .py(px(28.0))
-                    .text_align(gpui::TextAlign::Center)
-                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                    .text_color(rgb(self.tokens.ui.text_muted))
-                    .child(self.i18n.t("settings_view.terminal.highlight_rules.empty"))
-                    .into_any_element(),
-            );
-        } else {
-            let summary_rows = rules
-                .iter()
-                .enumerate()
-                .map(|(index, rule)| self.highlight_rule_summary_row(index, rule, rules.len()))
-                .collect::<Vec<_>>();
-            rules_rows.push(
-                div()
-                    .w_full()
-                    .rounded(px(self.tokens.radii.md))
-                    .border_1()
-                    .border_color(rgb(self.tokens.ui.border))
-                    .bg(self.settings_panel_background(self.tokens.ui.bg_panel))
-                    .px(px(12.0))
-                    .py(px(10.0))
-                    .flex()
-                    .flex_col()
-                    .children(self.separated_settings_rows(summary_rows))
-                    .into_any_element(),
-            );
-        }
-        rules_rows.push(self.card_separator());
-        rules_rows.push(self.highlight_preview(rules));
-
-        self.settings_card_with_header(
-            "settings_view.terminal.highlight_rules.title",
-            "settings_view.terminal.highlight_rules.description",
-            None,
+        self.controls.rules_card(
             Some(rules_header_actions),
             rules_rows,
+            |index| {
+                let dispatch = self.dispatch.clone();
+                let total = rules.len();
+                Some(crate::highlight_cards::RuleActions {
+                    open: Box::new(move |w, cx| dispatch(HighlightRequest::OpenRule(index), w, cx)),
+                    buttons: div()
+                        .flex_none()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(self.highlight_small_button(
+                            "↑".to_string(),
+                            index > 0,
+                            HighlightRequest::Move(index, -1),
+                        ))
+                        .child(self.highlight_small_button(
+                            "↓".to_string(),
+                            index + 1 < total,
+                            HighlightRequest::Move(index, 1),
+                        ))
+                        .child(self.workspace_toolbar_action_button(
+                            self.i18n.t("settings_view.terminal.triggers.edit_rule"),
+                            None,
+                            ToolbarButtonOptions {
+                                button: ButtonOptions {
+                                    variant: ButtonVariant::Outline,
+                                    size: ButtonSize::Sm,
+                                    radius: ButtonRadius::Md,
+                                    disabled: false,
+                                },
+                                ..ToolbarButtonOptions::default()
+                            },
+                            self.request(HighlightRequest::OpenRule(index)),
+                        ))
+                        .child(self.highlight_small_button(
+                            self.i18n.t("settings_view.terminal.highlight_rules.delete"),
+                            true,
+                            HighlightRequest::Remove(index),
+                        )),
+                })
+            },
+            Some(self.highlight_preview(rules)),
         )
     }
 
@@ -1011,170 +948,6 @@ impl HighlightPage<'_> {
                                 HighlightRequest::Priority(index, 1),
                             )),
                     ),
-            )
-            .into_any_element()
-    }
-
-    fn highlight_color_swatch(&self, hex: Option<&str>) -> Option<AnyElement> {
-        let color = hex.and_then(parse_color_hex)?;
-        Some(
-            div()
-                .w(px(10.0))
-                .h(px(10.0))
-                .rounded_full()
-                .border_1()
-                .border_color(rgb(self.tokens.ui.border))
-                .bg(rgb(color))
-                .into_any_element(),
-        )
-    }
-
-    fn highlight_rule_summary_row(
-        &self,
-        index: usize,
-        rule: &HighlightRule,
-        total: usize,
-    ) -> AnyElement {
-        let title = if rule.label.trim().is_empty() {
-            self.i18n
-                .t("settings_view.terminal.highlight_rules.untitled_rule")
-        } else {
-            rule.label.clone()
-        };
-        let mode_label = highlight_render_mode_label(rule.render_mode, &self.i18n);
-        let validation_error = highlight_rule_validation_error(rule);
-        let fg_swatch = self.highlight_color_swatch(rule.foreground.as_deref());
-        let bg_swatch = if rule.render_mode == HighlightRuleRenderMode::Background
-            && !rule.preserve_background
-        {
-            self.highlight_color_swatch(rule.background.as_deref())
-        } else {
-            None
-        };
-
-        div()
-            .w_full()
-            .min_w(px(0.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.0))
-            .child(
-                switch(
-                    &self.tokens,
-                    ("highlight-summary-enabled", index),
-                    String::new(),
-                    rule.enabled,
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    self.edit(move |settings| {
-                        if let Some(rule) = settings
-                            .terminal
-                            .effective_highlight_rules_mut()
-                            .get_mut(index)
-                        {
-                            rule.enabled = !rule.enabled;
-                        }
-                    }),
-                ),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .cursor_pointer()
-                    .rounded(px(self.tokens.radii.sm))
-                    .px(px(6.0))
-                    .py(px(4.0))
-                    .hover(|style| style.bg(rgb(self.tokens.ui.bg_hover)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        self.request(HighlightRequest::OpenRule(index)),
-                    )
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(8.0))
-                            .when_some(fg_swatch, |row, swatch| row.child(swatch))
-                            .when_some(bg_swatch, |row, swatch| row.child(swatch))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(self.tokens.metrics.ui_text_sm))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(rgb(self.tokens.ui.text))
-                                    .child(title),
-                            )
-                            .child(self.text_badge(mode_label, self.tokens.ui.text_muted))
-                            .when(rule.is_regex, |row| {
-                                row.child(self.text_badge(
-                                    self.i18n.t("settings_view.terminal.highlight_rules.regex"),
-                                    self.tokens.ui.text_muted,
-                                ))
-                            })
-                            .when_some(validation_error, |row, _| {
-                                row.child(
-                                    self.text_badge(
-                                        self.i18n.t(
-                                            "settings_view.terminal.highlight_rules.invalid_rule",
-                                        ),
-                                        self.tokens.ui.warning,
-                                    ),
-                                )
-                            }),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .font_family(settings_mono_font_family(self.settings))
-                            .text_size(px(self.tokens.metrics.ui_text_xs))
-                            .text_color(rgb(self.tokens.ui.text_muted))
-                            .child(summarize_highlight_pattern(&rule.pattern)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(self.highlight_small_button(
-                        "↑".to_string(),
-                        index > 0,
-                        HighlightRequest::Move(index, -1),
-                    ))
-                    .child(self.highlight_small_button(
-                        "↓".to_string(),
-                        index + 1 < total,
-                        HighlightRequest::Move(index, 1),
-                    ))
-                    .child(self.workspace_toolbar_action_button(
-                        self.i18n.t("settings_view.terminal.triggers.edit_rule"),
-                        None,
-                        ToolbarButtonOptions {
-                            button: ButtonOptions {
-                                variant: ButtonVariant::Outline,
-                                size: ButtonSize::Sm,
-                                radius: ButtonRadius::Md,
-                                disabled: false,
-                            },
-                            ..ToolbarButtonOptions::default()
-                        },
-                        self.request(HighlightRequest::OpenRule(index)),
-                    ))
-                    .child(self.highlight_small_button(
-                        self.i18n.t("settings_view.terminal.highlight_rules.delete"),
-                        true,
-                        HighlightRequest::Remove(index),
-                    )),
             )
             .into_any_element()
     }
@@ -1582,7 +1355,7 @@ impl HighlightPage<'_> {
             .child(
                 switch(&self.tokens, id, String::new(), checked).on_mouse_down(
                     MouseButton::Left,
-                    self.edit(move |settings| {
+                    self.controls.highlight_toggle(move |settings| {
                         setter(settings, !checked);
                         let rules = settings.terminal.effective_highlight_rules_mut();
                         *rules = reindex_highlight_rules(rules.clone());

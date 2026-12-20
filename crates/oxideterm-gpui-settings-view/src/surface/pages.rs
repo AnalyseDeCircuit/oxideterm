@@ -209,12 +209,12 @@ impl SettingsPageFrame<'_> {
             }
             SettingsPageData::AiProviders(view) => view.into_any_element(),
             SettingsPageData::AiMcp(view) => view.into_any_element(),
-            SettingsPageData::AiSubagents => crate::ai::subagents::render(&controls, cx),
+            SettingsPageData::AiSubagents => crate::ai::subagents::render(&controls, true, cx),
             SettingsPageData::AiContext => {
                 crate::ai::context::AiContextPage { controls, state }.render(section, cx)
             }
             SettingsPageData::AiContextWindows(source) => {
-                crate::ai::context_windows::render(&controls, state, source, cx)
+                crate::ai::context_windows::render(&controls, state, source, true, cx)
             }
             SettingsPageData::AiSkills(data) => {
                 let enabled = controls.settings.ai.enabled;

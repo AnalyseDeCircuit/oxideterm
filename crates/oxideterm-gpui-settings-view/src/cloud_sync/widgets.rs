@@ -3,10 +3,7 @@
 
 //! Presentational builders for the GPUI Cloud Sync panel.
 //!
-//! The app crate still owns event callbacks, text selection identity, IME, and
-//! virtual-list wiring. This module owns the repeatable Cloud Sync chrome so the
-//! app can pass already-localized/selectable children without carrying layout
-//! details for every row.
+//! Hosts provide localized text, focus and actions; both targets use these controls.
 
 use gpui::prelude::*;
 use gpui::{
@@ -1233,7 +1230,21 @@ pub fn cloud_sync_select_trigger(
                 .flex_shrink_0()
                 .text_size(px(tokens.metrics.ui_text_sm))
                 .text_color(rgb(tokens.ui.text_muted))
-                .child("⌄"),
+                .child({
+                    // The bundled browser fonts lack U+2304.
+                    #[cfg(target_family = "wasm")]
+                    {
+                        gpui::svg()
+                            .path("lucide/chevron-down.svg")
+                            .size(px(tokens.metrics.ui_select_check_size))
+                            .text_color(rgb(tokens.ui.text_muted))
+                            .into_any_element()
+                    }
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        "⌄".into_any_element()
+                    }
+                }),
         )
         .into_any_element()
 }

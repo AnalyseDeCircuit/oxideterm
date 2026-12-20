@@ -59,6 +59,9 @@ pub enum SelectMenuRequest {
     SftpPresentation(SftpPresentationPreference),
 }
 
+mod anchored;
+pub use anchored::select_popup;
+
 pub fn settings_select_popover(
     tokens: &ThemeTokens,
     select: SettingsSelect,
@@ -66,40 +69,14 @@ pub fn settings_select_popover(
     content: AnyElement,
     dismiss: impl Fn(&mut Window, &mut App) + Clone + 'static,
 ) -> AnyElement {
-    use gpui::{
-        AnchoredPositionMode, Corner, MouseButton, SharedString, anchored, deferred, div, point, px,
-    };
-    use oxideterm_gpui_ui::modal::{TAURI_POPOVER_LAYER_PRIORITY, popover_backdrop};
-    popover_backdrop()
-        .on_mouse_down(MouseButton::Left, {
-            let dismiss = dismiss.clone();
-            move |_, window, cx| {
-                dismiss(window, cx);
-                cx.stop_propagation();
-            }
-        })
-        .on_mouse_down(MouseButton::Right, move |_, window, cx| {
-            dismiss(window, cx);
-            cx.stop_propagation();
-        })
-        .child(
-            deferred(
-                anchored()
-                    .anchor(Corner::TopLeft)
-                    .position(anchor.bounds.bottom_left())
-                    .offset(point(px(0.0), px(tokens.metrics.settings_select_popup_gap)))
-                    .position_mode(AnchoredPositionMode::Window)
-                    .child(oxideterm_gpui_ui::motion::popover_zoom_enter(
-                        tokens,
-                        SharedString::from(format!("settings-select-popup-{select:?}")),
-                        div().child(content),
-                        -6.0,
-                        point(0.5, 0.0),
-                    )),
-            )
-            .with_priority(TAURI_POPOVER_LAYER_PRIORITY),
-        )
-        .into_any_element()
+    anchored::overlay(
+        tokens,
+        gpui::SharedString::from(format!("settings-select-popup-{select:?}")),
+        anchor,
+        content,
+        -6.,
+        dismiss,
+    )
 }
 
 pub type SelectMenuDispatch = Rc<dyn Fn(SelectMenuRequest, &mut Window, &mut App)>;

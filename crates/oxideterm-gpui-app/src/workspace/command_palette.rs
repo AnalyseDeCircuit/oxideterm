@@ -7,8 +7,8 @@ use entity::DesktopPalette;
 
 pub(in crate::workspace) use entity::CommandPaletteEntity;
 use oxideterm_connections::{resolve_ssh_config_alias, saved_connection_from_ssh_host};
-use oxideterm_gpui_settings_view::{OXIDE_THEME_IDS, built_in_theme_exists, is_oxide_theme};
 use oxideterm_gpui_shell::palette::CommandPaletteView;
+use oxideterm_gpui_shell::palette::catalog as palette_catalog;
 use oxideterm_gpui_shell::tabs::GroupClose;
 use oxideterm_gpui_ui::modal::{
     TauriBackdropRole, dialog_content, overlay_content_boundary, rounded_shell_child_radius,
@@ -17,9 +17,7 @@ use oxideterm_gpui_ui::modal::{
 use oxideterm_gpui_ui::motion::{ExitPhase, MotionDuration};
 use oxideterm_remote_desktop::{RemoteDesktopConnectionProfile, RemoteDesktopProtocol};
 use oxideterm_ssh_launch::{format_user_host_port_target, parse_explicit_user_host_port_target};
-use oxideterm_theme::BUILT_IN_THEMES;
 use oxideterm_workspace::{command_palette_match, parse_command_palette_query};
-use std::borrow::Cow;
 
 const SHORTCUTS_MODAL_LIST_MAX_HEIGHT: f32 = 420.0;
 const SHORTCUTS_MODAL_VIRTUAL_ROW_HEIGHT: f32 = 32.0;
@@ -99,14 +97,7 @@ fn quick_command_category_lucide_icon(icon: quick_commands::QuickCommandIcon) ->
     }
 }
 
-#[derive(Clone)]
-struct CommandSpec {
-    id: &'static str,
-    label_key: Cow<'static, str>,
-    icon: LucideIcon,
-    shortcut_action: Option<&'static str>,
-    action: PaletteAction,
-}
+type CommandSpec = palette_catalog::CommandSpec<PaletteAction>;
 
 #[derive(Clone)]
 enum ShortcutsModalVirtualRow {
@@ -957,38 +948,12 @@ impl WorkspaceApp {
     }
 
     fn step_terminal_theme(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let settings = self.settings_store.settings();
-        let mut theme_ids = settings.custom_themes.keys().cloned().collect::<Vec<_>>();
-        theme_ids.sort();
-        for &theme_id in OXIDE_THEME_IDS {
-            if built_in_theme_exists(theme_id) {
-                theme_ids.push(theme_id.to_string());
-            }
+        if let Some(next_theme) = oxideterm_gpui_settings_view::next_terminal_theme(
+            self.settings_store.settings(),
+            forward,
+        ) {
+            self.edit_settings(|settings| settings.terminal.theme = next_theme, cx);
         }
-        let mut classic = BUILT_IN_THEMES
-            .iter()
-            .filter(|theme| !is_oxide_theme(theme.id))
-            .map(|theme| theme.id.to_string())
-            .collect::<Vec<_>>();
-        classic.sort();
-        theme_ids.extend(classic);
-        if theme_ids.is_empty() {
-            return;
-        }
-        let current = self.settings_store.settings().terminal.theme.clone();
-        let index = theme_ids
-            .iter()
-            .position(|candidate| candidate == &current)
-            .unwrap_or(0);
-        let next_index = if forward {
-            (index + 1) % theme_ids.len()
-        } else if index == 0 {
-            theme_ids.len() - 1
-        } else {
-            index - 1
-        };
-        let next_theme = theme_ids[next_index].clone();
-        self.edit_settings(|settings| settings.terminal.theme = next_theme, cx);
     }
 
     pub(super) fn selected_palette_item_id(&self, cx: &Context<Self>) -> Option<String> {
@@ -1322,7 +1287,7 @@ impl WorkspaceApp {
     }
 
     fn command_palette_spec_item(&self, spec: CommandSpec, section: PaletteSection) -> PaletteItem {
-        let label = self.i18n.t(spec.label_key.as_ref());
+        let label = self.i18n.t(spec.label_key);
         let shortcut = spec.shortcut_action.and_then(|action_id| {
             crate::keybindings::action_definition(action_id).and_then(|definition| {
                 crate::keybindings::effective_combo(
@@ -2381,455 +2346,81 @@ fn tab_kind_icon(kind: &TabKind) -> LucideIcon {
     }
 }
 
-fn keybinding_command(
-    id: &'static str,
-    label_key: &'static str,
-    action_id: &'static str,
-    icon: LucideIcon,
-) -> CommandSpec {
-    CommandSpec {
-        id,
-        label_key: label_key.into(),
-        icon,
-        shortcut_action: Some(action_id),
-        action: PaletteAction::Keybinding(action_id),
-    }
+fn desktop_command(command: palette_catalog::Command) -> Option<PaletteAction> {
+    use palette_catalog::Command as C;
+    Some(match command {
+        C::NewTerminal => PaletteAction::Keybinding("app.newTerminal"),
+        C::DuplicateTerminal => PaletteAction::Keybinding("terminal.duplicate"),
+        C::NewConnection => PaletteAction::Keybinding("app.newConnection"),
+        C::OpenConnectionManager => PaletteAction::OpenSessionManager,
+        C::Settings => PaletteAction::Keybinding("app.settings"),
+        C::ToggleSidebar => PaletteAction::Keybinding("app.toggleSidebar"),
+        C::SplitHorizontal => PaletteAction::Keybinding("split.horizontal"),
+        C::SplitVertical => PaletteAction::Keybinding("split.vertical"),
+        C::ZenMode => PaletteAction::Keybinding("app.zenMode"),
+        C::PrivacyMode => PaletteAction::Keybinding("app.privacyMode"),
+        C::ToggleAiSidebar => PaletteAction::Keybinding("palette.aiSidebar"),
+        C::TogglePanel => PaletteAction::Keybinding("palette.eventLog"),
+        C::OpenTelnetTerminal => PaletteAction::OpenTelnetTerminal,
+        C::OpenSerialTerminal => PaletteAction::OpenSerialTerminal,
+        C::DeployPublicKey => PaletteAction::DeployPublicKey,
+        C::OpenRdpPreview => PaletteAction::OpenRemoteDesktopPreview(RemoteDesktopProtocol::Rdp),
+        C::OpenVncPreview => PaletteAction::OpenRemoteDesktopPreview(RemoteDesktopProtocol::Vnc),
+        C::ManageTerminalTriggers => PaletteAction::ManageTerminalTriggers,
+        C::CloseTab => PaletteAction::CloseTab,
+        C::BroadcastToggle => PaletteAction::Keybinding("palette.broadcast"),
+        C::NextTab => PaletteAction::Keybinding("app.nextTab"),
+        C::PrevTab => PaletteAction::Keybinding("app.prevTab"),
+        C::CloseOtherTabs => PaletteAction::CloseOtherTabs,
+        C::CloseAllTabs => PaletteAction::CloseAllTabs,
+        C::GoBack => PaletteAction::Keybinding("app.navBack"),
+        C::GoForward => PaletteAction::Keybinding("app.navForward"),
+        C::ThemeNext => PaletteAction::ThemeNext(true),
+        C::ThemePrev => PaletteAction::ThemeNext(false),
+        C::FontIncrease => PaletteAction::Keybinding("app.fontIncrease"),
+        C::FontDecrease => PaletteAction::Keybinding("app.fontDecrease"),
+        C::FontReset => PaletteAction::Keybinding("app.fontReset"),
+        C::CursorBlock => PaletteAction::CursorStyle(SettingsCursorStyle::Block),
+        C::CursorBar => PaletteAction::CursorStyle(SettingsCursorStyle::Bar),
+        C::CursorUnderline => PaletteAction::CursorStyle(SettingsCursorStyle::Underline),
+        C::SidebarSessions => PaletteAction::Sidebar(SidebarSection::Sessions),
+        C::SidebarSaved => PaletteAction::OpenSavedConnections,
+        C::SidebarSftp => PaletteAction::OpenSftp,
+        C::OpenSftpConsole => PaletteAction::OpenSftpConsole,
+        C::SidebarForwards => PaletteAction::Sidebar(SidebarSection::Forwards),
+        C::SidebarAi => PaletteAction::Keybinding("palette.aiSidebar"),
+        C::OpenRuntime => PaletteAction::OpenRuntime(ConnectionRuntimeSection::Overview),
+        C::DisconnectAll => PaletteAction::DisconnectAll,
+        C::ReconnectAll => PaletteAction::ReconnectAll,
+        C::CancelReconnect => PaletteAction::CancelReconnect,
+        C::HealthCheck => PaletteAction::HealthCheck,
+        C::ShellLauncher => PaletteAction::Keybinding("app.shellLauncher"),
+        C::DetachTerminal => PaletteAction::DetachTerminal,
+        C::CleanupDead => PaletteAction::CleanupDead,
+        C::ToggleTerminalPerformance => PaletteAction::ToggleTerminalPerformance,
+        C::ToggleLongLineView => PaletteAction::ToggleTerminalLongLineView,
+        C::KermitUpload => PaletteAction::KermitUpload,
+        C::KermitReceive => PaletteAction::KermitReceive,
+        C::ToggleFreeTypeMode => PaletteAction::Keybinding("terminal.toggleFreeTypeMode"),
+        C::ClosePane => PaletteAction::Keybinding("split.closePane"),
+        C::FocusNextPane => PaletteAction::Keybinding("split.navRight"),
+        C::ResetPanes => PaletteAction::ResetPanes,
+        C::OpenPluginManager => PaletteAction::OpenPluginManager,
+        C::OpenCloudSync => PaletteAction::OpenCloudSync,
+        C::OpenTopology => PaletteAction::OpenTopology,
+        C::ResetSettings => PaletteAction::ResetSettings,
+        C::ReloadWindow => PaletteAction::ReloadWindow,
+        C::ShowShortcuts => PaletteAction::Keybinding("app.showShortcuts"),
+        C::ShowWelcome => PaletteAction::ShowWelcome,
+        C::ShowVersionMigration => PaletteAction::ShowVersionMigration,
+        _ => return None,
+    })
 }
-
 fn command_palette_specs() -> Vec<CommandSpec> {
-    vec![
-        keybinding_command(
-            "cmd:new_terminal",
-            "command_palette.cmd_new_terminal",
-            "app.newTerminal",
-            LucideIcon::Terminal,
-        ),
-        keybinding_command(
-            "cmd:duplicate_terminal",
-            "command_palette.cmd_duplicate_terminal",
-            "terminal.duplicate",
-            LucideIcon::Copy,
-        ),
-        keybinding_command(
-            "cmd:new_connection",
-            "command_palette.cmd_new_connection",
-            "app.newConnection",
-            LucideIcon::Plus,
-        ),
-        CommandSpec {
-            id: "cmd:open_connection_manager",
-            label_key: "command_palette.cmd_open_connection_manager".into(),
-            icon: LucideIcon::FolderOpen,
-            shortcut_action: None,
-            action: PaletteAction::OpenSessionManager,
-        },
-        keybinding_command(
-            "cmd:settings",
-            "command_palette.cmd_settings",
-            "app.settings",
-            LucideIcon::Settings,
-        ),
-        keybinding_command(
-            "cmd:toggle_sidebar",
-            "command_palette.cmd_toggle_sidebar",
-            "app.toggleSidebar",
-            LucideIcon::PanelLeft,
-        ),
-        keybinding_command(
-            "cmd:split_horizontal",
-            "command_palette.cmd_split_horizontal",
-            "split.horizontal",
-            LucideIcon::SplitSquareHorizontal,
-        ),
-        keybinding_command(
-            "cmd:split_vertical",
-            "command_palette.cmd_split_vertical",
-            "split.vertical",
-            LucideIcon::SplitSquareVertical,
-        ),
-        keybinding_command(
-            "cmd:zen_mode",
-            "command_palette.cmd_zen_mode",
-            "app.zenMode",
-            LucideIcon::AppWindow,
-        ),
-        keybinding_command(
-            "cmd:privacy_mode",
-            "command_palette.cmd_privacy_mode",
-            "app.privacyMode",
-            LucideIcon::EyeOff,
-        ),
-        keybinding_command(
-            "cmd:toggle_ai_sidebar",
-            "command_palette.cmd_toggle_ai_sidebar",
-            "palette.aiSidebar",
-            LucideIcon::PanelLeft,
-        ),
-        keybinding_command(
-            "cmd:toggle_panel",
-            "command_palette.cmd_toggle_panel",
-            "palette.eventLog",
-            LucideIcon::LayoutList,
-        ),
-        CommandSpec {
-            id: "cmd:open_telnet_terminal",
-            label_key: Cow::Borrowed("command_palette.cmd_open_telnet_terminal"),
-            icon: LucideIcon::Network,
-            shortcut_action: None,
-            action: PaletteAction::OpenTelnetTerminal,
-        },
-        CommandSpec {
-            id: "cmd:open_serial_terminal",
-            label_key: Cow::Borrowed("command_palette.cmd_open_serial_terminal"),
-            icon: LucideIcon::Radio,
-            shortcut_action: None,
-            action: PaletteAction::OpenSerialTerminal,
-        },
-        CommandSpec {
-            id: "cmd:deploy_public_key",
-            label_key: Cow::Borrowed("command_palette.cmd_deploy_public_key"),
-            icon: LucideIcon::KeyRound,
-            shortcut_action: None,
-            action: PaletteAction::DeployPublicKey,
-        },
-        CommandSpec {
-            id: "cmd:open_rdp_preview",
-            label_key: Cow::Borrowed("command_palette.cmd_open_rdp_preview"),
-            icon: LucideIcon::Monitor,
-            shortcut_action: None,
-            action: PaletteAction::OpenRemoteDesktopPreview(RemoteDesktopProtocol::Rdp),
-        },
-        CommandSpec {
-            id: "cmd:open_vnc_preview",
-            label_key: Cow::Borrowed("command_palette.cmd_open_vnc_preview"),
-            icon: LucideIcon::Monitor,
-            shortcut_action: None,
-            action: PaletteAction::OpenRemoteDesktopPreview(RemoteDesktopProtocol::Vnc),
-        },
-        CommandSpec {
-            id: "cmd:manage_terminal_triggers",
-            label_key: Cow::Borrowed("command_palette.cmd_manage_terminal_triggers"),
-            icon: LucideIcon::Zap,
-            shortcut_action: None,
-            action: PaletteAction::ManageTerminalTriggers,
-        },
-        CommandSpec {
-            id: "cmd:close_tab",
-            label_key: "command_palette.cmd_close_tab".into(),
-            icon: LucideIcon::X,
-            shortcut_action: Some("app.closeTab"),
-            action: PaletteAction::CloseTab,
-        },
-        keybinding_command(
-            "cmd:broadcast_toggle",
-            "command_palette.cmd_broadcast_toggle",
-            "palette.broadcast",
-            LucideIcon::Radio,
-        ),
-        keybinding_command(
-            "cmd:next_tab",
-            "command_palette.cmd_next_tab",
-            "app.nextTab",
-            LucideIcon::ChevronRight,
-        ),
-        keybinding_command(
-            "cmd:prev_tab",
-            "command_palette.cmd_prev_tab",
-            "app.prevTab",
-            LucideIcon::ChevronLeft,
-        ),
-        CommandSpec {
-            id: "cmd:close_other_tabs",
-            label_key: "command_palette.cmd_close_other_tabs".into(),
-            icon: LucideIcon::Layers,
-            shortcut_action: Some("app.closeOtherTabs"),
-            action: PaletteAction::CloseOtherTabs,
-        },
-        CommandSpec {
-            id: "cmd:close_all_tabs",
-            label_key: "command_palette.cmd_close_all_tabs".into(),
-            icon: LucideIcon::Layers,
-            shortcut_action: None,
-            action: PaletteAction::CloseAllTabs,
-        },
-        keybinding_command(
-            "cmd:go_back",
-            "command_palette.cmd_go_back",
-            "app.navBack",
-            LucideIcon::ArrowDownRight,
-        ),
-        keybinding_command(
-            "cmd:go_forward",
-            "command_palette.cmd_go_forward",
-            "app.navForward",
-            LucideIcon::ArrowRight,
-        ),
-        CommandSpec {
-            id: "cmd:theme_next",
-            label_key: "command_palette.cmd_theme_next".into(),
-            icon: LucideIcon::Sparkles,
-            shortcut_action: None,
-            action: PaletteAction::ThemeNext(true),
-        },
-        CommandSpec {
-            id: "cmd:theme_prev",
-            label_key: "command_palette.cmd_theme_prev".into(),
-            icon: LucideIcon::Sparkles,
-            shortcut_action: None,
-            action: PaletteAction::ThemeNext(false),
-        },
-        keybinding_command(
-            "cmd:font_increase",
-            "command_palette.cmd_font_increase",
-            "app.fontIncrease",
-            LucideIcon::Plus,
-        ),
-        keybinding_command(
-            "cmd:font_decrease",
-            "command_palette.cmd_font_decrease",
-            "app.fontDecrease",
-            LucideIcon::ArrowDown,
-        ),
-        keybinding_command(
-            "cmd:font_reset",
-            "command_palette.cmd_font_reset",
-            "app.fontReset",
-            LucideIcon::RotateCcw,
-        ),
-        CommandSpec {
-            id: "cmd:cursor_block",
-            label_key: "command_palette.cmd_cursor_block".into(),
-            icon: LucideIcon::Square,
-            shortcut_action: None,
-            action: PaletteAction::CursorStyle(SettingsCursorStyle::Block),
-        },
-        CommandSpec {
-            id: "cmd:cursor_bar",
-            label_key: "command_palette.cmd_cursor_bar".into(),
-            icon: LucideIcon::Terminal,
-            shortcut_action: None,
-            action: PaletteAction::CursorStyle(SettingsCursorStyle::Bar),
-        },
-        CommandSpec {
-            id: "cmd:cursor_underline",
-            label_key: "command_palette.cmd_cursor_underline".into(),
-            icon: LucideIcon::ArrowDown,
-            shortcut_action: None,
-            action: PaletteAction::CursorStyle(SettingsCursorStyle::Underline),
-        },
-        CommandSpec {
-            id: "cmd:sidebar_sessions",
-            label_key: "command_palette.cmd_sidebar_sessions".into(),
-            icon: LucideIcon::ListTree,
-            shortcut_action: None,
-            action: PaletteAction::Sidebar(SidebarSection::Sessions),
-        },
-        CommandSpec {
-            id: "cmd:sidebar_saved",
-            label_key: "command_palette.cmd_sidebar_saved".into(),
-            icon: LucideIcon::Server,
-            shortcut_action: None,
-            action: PaletteAction::OpenSavedConnections,
-        },
-        CommandSpec {
-            id: "cmd:sidebar_sftp",
-            label_key: "command_palette.cmd_sidebar_sftp".into(),
-            icon: LucideIcon::HardDrive,
-            shortcut_action: None,
-            action: PaletteAction::OpenSftp,
-        },
-        CommandSpec {
-            id: "cmd:open_sftp_console",
-            label_key: "command_palette.cmd_open_sftp_console".into(),
-            icon: LucideIcon::FileTerminal,
-            shortcut_action: None,
-            action: PaletteAction::OpenSftpConsole,
-        },
-        CommandSpec {
-            id: "cmd:sidebar_forwards",
-            label_key: "command_palette.cmd_sidebar_forwards".into(),
-            icon: LucideIcon::ArrowLeftRight,
-            shortcut_action: None,
-            action: PaletteAction::Sidebar(SidebarSection::Forwards),
-        },
-        CommandSpec {
-            id: "cmd:sidebar_ai",
-            label_key: "command_palette.cmd_sidebar_ai".into(),
-            icon: LucideIcon::Bot,
-            shortcut_action: None,
-            action: PaletteAction::Keybinding("palette.aiSidebar"),
-        },
-        CommandSpec {
-            id: "cmd:open_runtime",
-            label_key: "command_palette.cmd_open_runtime".into(),
-            icon: LucideIcon::Gauge,
-            shortcut_action: None,
-            action: PaletteAction::OpenRuntime(ConnectionRuntimeSection::Overview),
-        },
-        CommandSpec {
-            id: "cmd:disconnect_all",
-            label_key: "command_palette.cmd_disconnect_all".into(),
-            icon: LucideIcon::Power,
-            shortcut_action: None,
-            action: PaletteAction::DisconnectAll,
-        },
-        CommandSpec {
-            id: "cmd:reconnect_all",
-            label_key: "command_palette.cmd_reconnect_all".into(),
-            icon: LucideIcon::RefreshCw,
-            shortcut_action: None,
-            action: PaletteAction::ReconnectAll,
-        },
-        CommandSpec {
-            id: "cmd:cancel_reconnect",
-            label_key: "command_palette.cmd_cancel_reconnect".into(),
-            icon: LucideIcon::StopCircle,
-            shortcut_action: None,
-            action: PaletteAction::CancelReconnect,
-        },
-        CommandSpec {
-            id: "cmd:health_check",
-            label_key: "command_palette.cmd_health_check".into(),
-            icon: LucideIcon::Activity,
-            shortcut_action: None,
-            action: PaletteAction::HealthCheck,
-        },
-        CommandSpec {
-            id: "cmd:shell_launcher",
-            label_key: "command_palette.cmd_shell_launcher".into(),
-            icon: LucideIcon::Terminal,
-            shortcut_action: Some("app.shellLauncher"),
-            action: PaletteAction::Keybinding("app.shellLauncher"),
-        },
-        CommandSpec {
-            id: "cmd:detach_terminal",
-            label_key: "command_palette.cmd_detach_terminal".into(),
-            icon: LucideIcon::Archive,
-            shortcut_action: None,
-            action: PaletteAction::DetachTerminal,
-        },
-        CommandSpec {
-            id: "cmd:cleanup_dead",
-            label_key: "command_palette.cmd_cleanup_dead".into(),
-            icon: LucideIcon::Trash2,
-            shortcut_action: None,
-            action: PaletteAction::CleanupDead,
-        },
-        CommandSpec {
-            id: "cmd:toggle_terminal_performance",
-            label_key: "command_palette.cmd_toggle_terminal_performance".into(),
-            icon: LucideIcon::Gauge,
-            shortcut_action: None,
-            action: PaletteAction::ToggleTerminalPerformance,
-        },
-        CommandSpec {
-            id: "cmd:toggle_long_line_view",
-            label_key: "command_palette.cmd_toggle_long_line_view".into(),
-            icon: LucideIcon::ArrowLeftRight,
-            shortcut_action: None,
-            action: PaletteAction::ToggleTerminalLongLineView,
-        },
-        CommandSpec {
-            id: "cmd:kermit_upload",
-            label_key: "command_palette.cmd_kermit_upload".into(),
-            icon: LucideIcon::Upload,
-            shortcut_action: None,
-            action: PaletteAction::KermitUpload,
-        },
-        CommandSpec {
-            id: "cmd:kermit_receive",
-            label_key: "command_palette.cmd_kermit_receive".into(),
-            icon: LucideIcon::Download,
-            shortcut_action: None,
-            action: PaletteAction::KermitReceive,
-        },
-        keybinding_command(
-            "cmd:toggle_free_type_mode",
-            "command_palette.cmd_toggle_free_type_mode",
-            "terminal.toggleFreeTypeMode",
-            LucideIcon::Pencil,
-        ),
-        keybinding_command(
-            "cmd:close_pane",
-            "command_palette.cmd_close_pane",
-            "split.closePane",
-            LucideIcon::PanelLeftClose,
-        ),
-        keybinding_command(
-            "cmd:focus_next_pane",
-            "command_palette.cmd_focus_next_pane",
-            "split.navRight",
-            LucideIcon::CornerDownLeft,
-        ),
-        CommandSpec {
-            id: "cmd:reset_panes",
-            label_key: "command_palette.cmd_reset_panes".into(),
-            icon: LucideIcon::Layers,
-            shortcut_action: None,
-            action: PaletteAction::ResetPanes,
-        },
-        CommandSpec {
-            id: "cmd:open_plugin_manager",
-            label_key: "command_palette.cmd_open_plugin_manager".into(),
-            icon: LucideIcon::Puzzle,
-            shortcut_action: None,
-            action: PaletteAction::OpenPluginManager,
-        },
-        CommandSpec {
-            id: "cmd:open_cloud_sync",
-            label_key: "command_palette.cmd_open_cloud_sync".into(),
-            icon: LucideIcon::Cloud,
-            shortcut_action: None,
-            action: PaletteAction::OpenCloudSync,
-        },
-        CommandSpec {
-            id: "cmd:open_topology",
-            label_key: "command_palette.cmd_open_topology".into(),
-            icon: LucideIcon::Network,
-            shortcut_action: None,
-            action: PaletteAction::OpenTopology,
-        },
-        CommandSpec {
-            id: "cmd:reset_settings",
-            label_key: "command_palette.cmd_reset_settings".into(),
-            icon: LucideIcon::AlertTriangle,
-            shortcut_action: None,
-            action: PaletteAction::ResetSettings,
-        },
-        CommandSpec {
-            id: "cmd:reload_window",
-            label_key: "command_palette.cmd_reload_window".into(),
-            icon: LucideIcon::RefreshCw,
-            shortcut_action: None,
-            action: PaletteAction::ReloadWindow,
-        },
-    ]
+    palette_catalog::commands(desktop_command)
 }
-
 fn help_palette_specs() -> Vec<CommandSpec> {
-    vec![
-        CommandSpec {
-            id: "cmd:show_shortcuts",
-            label_key: "command_palette.cmd_show_shortcuts".into(),
-            icon: LucideIcon::Keyboard,
-            shortcut_action: Some("app.showShortcuts"),
-            action: PaletteAction::Keybinding("app.showShortcuts"),
-        },
-        CommandSpec {
-            id: "cmd:show_welcome",
-            label_key: "command_palette.cmd_show_welcome".into(),
-            icon: LucideIcon::Home,
-            shortcut_action: None,
-            action: PaletteAction::ShowWelcome,
-        },
-        CommandSpec {
-            id: "cmd:show_version_migration",
-            label_key: "command_palette.cmd_show_version_migration".into(),
-            icon: LucideIcon::Sparkles,
-            shortcut_action: None,
-            action: PaletteAction::ShowVersionMigration,
-        },
-    ]
+    palette_catalog::help(desktop_command)
 }
 
 fn shortcut_reference_rows() -> Vec<(

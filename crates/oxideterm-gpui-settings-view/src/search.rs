@@ -346,22 +346,26 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             TerminalSettingsPage::Input,
             SettingsSectionId::TerminalCommandBarControls,
             "settings_view.terminal.command_bar",
-            &[
-                "settings_view.terminal.command_bar_git_status",
-                "settings_view.terminal.command_bar_project_tasks",
-                "settings_view.terminal.command_bar_ssh_latency",
-                "settings_view.terminal.command_bar_ssh_latency_hint",
-                "settings_view.terminal.ssh_latency_interval",
-                "settings_view.terminal.ssh_latency_interval_hint",
-                "settings_view.terminal.command_bar_current_directory_awareness",
-                "settings_view.terminal.autosuggest_local_history",
-                "settings_view.terminal.autosuggest_local_history_hint",
-                "settings_view.terminal.autosuggest_ssh_fallback",
-                "settings_view.terminal.autosuggest_ssh_fallback_hint",
-                "terminal.history.save",
-                "terminal.history.save_hint",
-                "terminal.history.retention",
-            ],
+            if host == SettingsHost::Browser {
+                &["settings_view.terminal.command_bar_current_directory_awareness"]
+            } else {
+                &[
+                    "settings_view.terminal.command_bar_git_status",
+                    "settings_view.terminal.command_bar_project_tasks",
+                    "settings_view.terminal.command_bar_ssh_latency",
+                    "settings_view.terminal.command_bar_ssh_latency_hint",
+                    "settings_view.terminal.ssh_latency_interval",
+                    "settings_view.terminal.ssh_latency_interval_hint",
+                    "settings_view.terminal.command_bar_current_directory_awareness",
+                    "settings_view.terminal.autosuggest_local_history",
+                    "settings_view.terminal.autosuggest_local_history_hint",
+                    "settings_view.terminal.autosuggest_ssh_fallback",
+                    "settings_view.terminal.autosuggest_ssh_fallback_hint",
+                    "terminal.history.save",
+                    "terminal.history.save_hint",
+                    "terminal.history.retention",
+                ]
+            },
         ),
         terminal_search_entry(
             TerminalSettingsPage::Input,
@@ -373,21 +377,33 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             TerminalSettingsPage::Input,
             SettingsSectionId::TerminalCommandBarQuickCommands,
             "settings_view.terminal.quick_commands",
-            &[
-                "settings_view.terminal.quick_bar",
-                "settings_view.terminal.quick_commands_confirm",
-                "settings_view.terminal.quick_commands_toast",
-                "settings_view.terminal.command_specs",
-            ],
+            if host == SettingsHost::Browser {
+                &[
+                    "settings_view.terminal.quick_bar",
+                    "settings_view.terminal.quick_commands_confirm",
+                    "settings_view.terminal.quick_commands_toast",
+                ]
+            } else {
+                &[
+                    "settings_view.terminal.quick_bar",
+                    "settings_view.terminal.quick_commands_confirm",
+                    "settings_view.terminal.quick_commands_toast",
+                    "settings_view.terminal.command_specs",
+                ]
+            },
         ),
         terminal_search_entry(
             TerminalSettingsPage::Highlight,
             SettingsSectionId::TerminalAwarenessControls,
             "settings_view.terminal.awareness_title",
-            &[
-                "settings_view.terminal.awareness_enabled",
-                "settings_view.connections.shell_integration.mode_label",
-            ],
+            if host == SettingsHost::Browser {
+                &["settings_view.terminal.awareness_enabled"]
+            } else {
+                &[
+                    "settings_view.terminal.awareness_enabled",
+                    "settings_view.connections.shell_integration.mode_label",
+                ]
+            },
         ),
         terminal_search_entry(
             TerminalSettingsPage::Highlight,
@@ -486,16 +502,20 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             TerminalSettingsPage::Highlight,
             SettingsSectionId::TerminalHighlightRules,
             "settings_view.terminal.highlight_rules.title",
-            &[
-                "settings_view.terminal.highlight_rules.description",
-                "settings_view.terminal.highlight_rules.rule_set",
-                "settings_view.terminal.highlight_rules.rule_set_hint",
-                "settings_view.terminal.highlight_rules.pattern",
-                "settings_view.terminal.highlight_rules.foreground",
-                "settings_view.terminal.highlight_rules.background",
-                "settings_view.terminal.highlight_rules.match_scope",
-                "settings_view.terminal.highlight_rules.preserve_background",
-            ],
+            if host == SettingsHost::Browser {
+                &["settings_view.terminal.highlight_rules.description"]
+            } else {
+                &[
+                    "settings_view.terminal.highlight_rules.description",
+                    "settings_view.terminal.highlight_rules.rule_set",
+                    "settings_view.terminal.highlight_rules.rule_set_hint",
+                    "settings_view.terminal.highlight_rules.pattern",
+                    "settings_view.terminal.highlight_rules.foreground",
+                    "settings_view.terminal.highlight_rules.background",
+                    "settings_view.terminal.highlight_rules.match_scope",
+                    "settings_view.terminal.highlight_rules.preserve_background",
+                ]
+            },
         ),
         settings_search_entry(
             SettingsTab::Appearance,
@@ -535,15 +555,19 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             SettingsTab::Appearance,
             SettingsSectionId::AppearanceEffects,
             "settings_view.appearance.effects",
-            &[
-                "settings_view.appearance.window_opacity",
-                "settings_view.appearance.animation",
-                "settings_view.appearance.render_profile",
-                "settings_view.appearance.frosted_glass",
-                "settings_view.appearance.in_app_frosted_glass",
-                "settings_view.appearance.in_app_frosted_glass_opacity",
-                "settings_view.appearance.in_app_frosted_glass_blur_strength",
-            ],
+            if host == SettingsHost::Browser {
+                &["settings_view.appearance.animation"]
+            } else {
+                &[
+                    "settings_view.appearance.window_opacity",
+                    "settings_view.appearance.animation",
+                    "settings_view.appearance.render_profile",
+                    "settings_view.appearance.frosted_glass",
+                    "settings_view.appearance.in_app_frosted_glass",
+                    "settings_view.appearance.in_app_frosted_glass_opacity",
+                    "settings_view.appearance.in_app_frosted_glass_blur_strength",
+                ]
+            },
         ),
         settings_search_entry(
             SettingsTab::Appearance,
@@ -881,15 +905,19 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             AiSettingsPage::Context,
             SettingsSectionId::AiContextModelWindows,
             "settings_view.ai.model_context_windows",
-            &[
-                "settings_view.ai.model_context_windows_hint",
-                "settings_view.ai.ctx_catalog_sync",
-                "settings_view.ai.ctx_catalog_sync_hint",
-                "settings_view.ai.compaction_title",
-                "settings_view.ai.compaction_auto",
-                "settings_view.ai.compaction_threshold",
-                "settings_view.ai.compaction_prune_tools",
-            ],
+            if host == SettingsHost::Browser {
+                &["settings_view.ai.model_context_windows_hint"]
+            } else {
+                &[
+                    "settings_view.ai.model_context_windows_hint",
+                    "settings_view.ai.ctx_catalog_sync",
+                    "settings_view.ai.ctx_catalog_sync_hint",
+                    "settings_view.ai.compaction_title",
+                    "settings_view.ai.compaction_auto",
+                    "settings_view.ai.compaction_threshold",
+                    "settings_view.ai.compaction_prune_tools",
+                ]
+            },
         ),
         ai_search_entry(
             AiSettingsPage::Tools,
@@ -1075,6 +1103,14 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
         ),
     ];
 
+    if host == SettingsHost::Browser {
+        specs.push(settings_search_entry(
+            SettingsTab::Privilege,
+            SettingsSectionId::PrivilegeTotp,
+            "settings_view.totp.title",
+            &["settings_view.totp.description", "settings_view.totp.add"],
+        ));
+    }
     specs.push(settings_search_entry(
         SettingsTab::General,
         SettingsSectionId::GeneralWindowBehavior,
