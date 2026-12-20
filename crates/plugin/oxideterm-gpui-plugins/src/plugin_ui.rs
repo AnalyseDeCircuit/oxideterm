@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 mod controls;
 mod text_area;
 mod text_workbench;
+pub mod view;
 pub use controls::{ControlStyle, SchemaLayout};
 pub use text_area::{PluginTextArea, TextAreaChanged};
 pub use text_workbench::PluginTextWorkbench;
@@ -179,6 +180,17 @@ impl NativePluginUiState {
         let source_signature = native_plugin_ui_source_signature(control.value.as_ref());
         match self.controls.get_mut(&key) {
             Some(state) => {
+                if state.context.control_kind != context.control_kind {
+                    // IDs can be reused after a schema refresh; never reinterpret a password as another control.
+                    state.draft = native_plugin_ui_control_source_draft(control);
+                    state.source_signature = source_signature;
+                    if self.focused_input == Some(key) {
+                        self.focused_input = None;
+                    }
+                    if self.open_select == Some(key) {
+                        self.open_select = None;
+                    }
+                }
                 state.context = context;
                 state.render_generation = render_generation;
                 state.select_options = control.options.clone().unwrap_or_default();
@@ -291,6 +303,21 @@ impl NativePluginUiState {
             NativePluginUiControlDraft::Text(value) => Some(value),
             NativePluginUiControlDraft::Value(_) => None,
         }
+    }
+
+    // A late slider or select event must not turn a newly mounted text draft
+    // into a value event, bypassing the host's password approval path.
+    pub fn commit_change(
+        &mut self,
+        key: u64,
+        value: &serde_json::Value,
+    ) -> Option<NativePluginUiControlContext> {
+        let state = self.controls.get_mut(&key)?;
+        let NativePluginUiControlDraft::Value(current) = &mut state.draft else {
+            return None;
+        };
+        *current = value.clone();
+        Some(state.context.clone())
     }
 
     pub fn set_value(&mut self, key: u64, value: serde_json::Value) -> bool {

@@ -114,7 +114,10 @@ impl Render for PluginTextArea {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{PluginTextArea, TextAreaChanged};
+    use crate::plugin_host;
+    use gpui::AppContext;
+    use oxideterm_i18n::I18n;
 
     #[gpui::test]
     fn textarea_keeps_multiline_draft_on_refresh_and_emits_edits(cx: &mut gpui::TestAppContext) {

@@ -105,13 +105,13 @@ use self::{
 };
 use anyhow::Result;
 use gpui::{
-    AnchoredPositionMode, Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds,
-    ClipboardItem, Context, Corner, CursorStyle, Entity, FocusHandle, Focusable, FontWeight, Image,
-    IntoElement, KeyDownEvent, KeyUpEvent, ListAlignment, ListState, ModifiersChangedEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement,
-    PathPromptOptions, Pixels, Point, Render, Rgba, ScrollEvent, ScrollHandle, SharedString,
-    Styled, StyledImage, Subscription, Task, TextLayout, Timer, UniformListScrollHandle, Window,
-    anchored, canvas, deferred, div, prelude::*, px, relative, rgb, rgba, svg,
+    Animation, AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, ClipboardItem, Context,
+    CursorStyle, Entity, FocusHandle, Focusable, FontWeight, Image, IntoElement, KeyDownEvent,
+    KeyUpEvent, ListAlignment, ListState, ModifiersChangedEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, PathPromptOptions, Pixels, Point,
+    Render, Rgba, ScrollEvent, ScrollHandle, SharedString, Styled, StyledImage, Subscription, Task,
+    TextLayout, Timer, UniformListScrollHandle, Window, anchored, canvas, deferred, div,
+    prelude::*, px, relative, rgb, rgba, svg,
 };
 use oxideterm_connection_monitor::ConnectionPoolEntryState;
 use oxideterm_connections::{
@@ -145,14 +145,14 @@ use oxideterm_gpui_terminal::{
     TerminalRecordingStatus, TerminalSearchStatus, TerminalSemanticSchemeSource,
     TerminalSerialControlLabels, TerminalSessionLogContext, TerminalSessionLogLabels,
     TerminalSessionLogOptions, TerminalSessionLogState, TerminalSessionLogStatus,
-    TerminalTmuxLabels, TerminalToolbarActionSpec, TerminalTrzszLabels,
-    TerminalUiPreferenceOverrides, TerminalUiPreferences, TerminalUiTheme,
-    TerminalWorkingDirectorySource, detect_custom_privilege_prompt, prune_terminal_session_logs,
+    TerminalTmuxLabels, TerminalTrzszLabels, TerminalUiPreferenceOverrides, TerminalUiPreferences,
+    TerminalUiTheme, TerminalWorkingDirectorySource, detect_custom_privilege_prompt,
+    prune_terminal_session_logs,
 };
 use oxideterm_gpui_ui::scroll::ScrollableElement;
 use oxideterm_gpui_ui::{
     ConfirmDialogAction, ConfirmDialogVariant, ConfirmDialogView, checkbox,
-    modal::{popover_backdrop, set_in_app_frosted_glass_state, set_tauri_backdrop_blur_allowed},
+    modal::{set_in_app_frosted_glass_state, set_tauri_backdrop_blur_allowed},
     text_input::TextInputView,
     toast::ToastVariant,
 };
@@ -480,18 +480,6 @@ pub(crate) struct WorkspaceApp {
     ai: AiWorkspaceViews,
     mosh_plugin_sessions: Arc<oxideterm_mosh::MoshPluginSessions>,
     et_plugin_sessions: Arc<oxideterm_et::EtPluginSessions>,
-    // Panes whose plugin toolbar state currently declares `overlay`; one
-    // member per pane, in-memory only, never persisted. The single physical
-    // card binds to whichever member is the active pane; the binding is
-    // derived from focus, never stored. The host owns the binding
-    // transitions, the render gate, and the card chrome, while the plugin
-    // owns the card content and refresh semantics.
-    plugin_overlay_members: HashMap<PaneId, plugin_toolbar::PluginOverlayAnchor>,
-    // Authoritative per-pane toolbar state for plugin-contributed chips:
-    // (plugin id, action id, pane id) -> state id. A missing entry means the
-    // action's declared default state; the pane's toolbar specs are only a
-    // render mirror pushed from here. Entries exist for open panes only.
-    plugin_toolbar_states: HashMap<(String, String, PaneId), String>,
     needs_active_pane_focus: bool,
     active_surface: ActiveSurface,
     active_sessions: oxideterm_gpui_connections::active_sessions::ActiveSessions,

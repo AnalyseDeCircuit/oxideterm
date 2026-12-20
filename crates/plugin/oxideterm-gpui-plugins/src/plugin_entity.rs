@@ -3,7 +3,7 @@
 
 use super::{delivery, plugin_host, plugin_manager, plugin_runtime, plugin_ui};
 use gpui::AppContext;
-use gpui::{App, Context, Timer};
+use gpui::{Context, Timer};
 use oxideterm_gpui_terminal::SharedTerminalSession;
 use oxideterm_i18n::I18n;
 use std::{
@@ -17,6 +17,7 @@ pub mod discovery;
 mod install;
 #[cfg(test)]
 mod tests;
+pub mod toolbar;
 use gpui::Task;
 #[cfg(test)]
 use std::sync::atomic::AtomicUsize;
@@ -221,6 +222,7 @@ pub struct PluginWorkspaceEntity {
     manager_state: plugin_manager::NativePluginManagerState,
     catalog_history_cancellation: Option<tokio_util::sync::CancellationToken>,
     ui_state: plugin_ui::NativePluginUiState,
+    toolbar: toolbar::Toolbar,
     manager_operation_in_flight: bool,
     remote_desktop_install_pending: HashSet<String>,
     remote_desktop_removals: HashSet<String>,
@@ -307,6 +309,7 @@ impl PluginWorkspaceEntity {
             manager_state: plugin_manager::NativePluginManagerState::new(),
             catalog_history_cancellation: None,
             ui_state: plugin_ui::NativePluginUiState::default(),
+            toolbar: toolbar::Toolbar::default(),
             manager_operation_in_flight: false,
             remote_desktop_install_pending: HashSet::new(),
             remote_desktop_removals: HashSet::new(),
@@ -706,7 +709,7 @@ impl PluginWorkspaceEntity {
     pub fn replace_registry(
         &mut self,
         mut registry: plugin_host::NativePluginRegistry,
-        cx: &mut gpui::App,
+        cx: &mut Context<Self>,
     ) {
         registry.preserve_unchanged_runtimes(&self.registry);
         let old_security_key = self
@@ -744,6 +747,7 @@ impl PluginWorkspaceEntity {
             .cloned()
             .collect::<Vec<_>>();
         self.registry = Arc::new(registry);
+        self.invalidate_toolbar(cx);
         #[cfg(windows)]
         self.sync_x11_runtime();
         self.sync_language_plugins(cx);
@@ -763,7 +767,7 @@ impl PluginWorkspaceEntity {
         &mut self,
         plugin_id: &str,
         enabled: bool,
-        cx: &mut gpui::App,
+        cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let audit = plugin_management_audit(Some(plugin_id), "plugin_enabled_change");
         let result = self.registry_mut().set_plugin_enabled(plugin_id, enabled);
@@ -774,6 +778,7 @@ impl PluginWorkspaceEntity {
             }
         }
         if result.is_ok() {
+            self.invalidate_toolbar(cx);
             self.sync_language_plugins(cx);
             self.sync_remote_agent_plugins();
         }
@@ -837,7 +842,7 @@ impl PluginWorkspaceEntity {
         &mut self,
         plugin_id: &str,
         remove_storage: bool,
-        cx: &mut gpui::App,
+        cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let audit = plugin_management_audit(Some(plugin_id), "plugin_uninstall");
         let result = self
@@ -853,6 +858,7 @@ impl PluginWorkspaceEntity {
         #[cfg(windows)]
         self.sync_x11_runtime();
         if result.is_ok() {
+            self.invalidate_toolbar(cx);
             self.sync_language_plugins(cx);
             self.sync_remote_agent_plugins();
             self.start_runtime_deactivation(plugin_id.to_string(), RuntimeStop::Disabled);

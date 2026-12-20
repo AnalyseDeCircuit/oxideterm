@@ -276,7 +276,7 @@ impl WorkspaceApp {
             &form.profile.plugin_id,
             "connectionForm",
             &form.profile.id,
-            &schema,
+            schema,
             cx,
         );
         let mut footer = oxideterm_gpui_ui::modal::modal_footer(&self.tokens);
@@ -396,7 +396,7 @@ impl WorkspaceApp {
         if let Some(mut schema) = schema.filter(|_| status == "connected") {
             plugin_ui::localize_native_plugin_schema(&mut schema, self.i18n.locale());
             surface = surface.child(div().flex_1().min_h_0().overflow_y_scrollbar().child(
-                self.render_native_plugin_declarative_schema(&plugin, "tab", instance, &schema, cx),
+                self.render_native_plugin_declarative_schema(&plugin, "tab", instance, schema, cx),
             ));
         } else {
             surface = surface.child(self.i18n.t(&format!("plugin.connections.{status}")));

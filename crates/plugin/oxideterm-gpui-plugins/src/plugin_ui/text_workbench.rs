@@ -546,7 +546,13 @@ async fn transform(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::PluginTextWorkbench;
+    use crate::plugin_host;
+    use gpui::AppContext;
+    use oxideterm_i18n::I18n;
+    use std::sync::Arc;
+    use zeroize::Zeroizing;
+
     #[gpui::test]
     fn tool_options_keep_related_parameters_and_reset_unrelated_defaults(
         cx: &mut gpui::TestAppContext,

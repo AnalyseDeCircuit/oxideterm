@@ -25,6 +25,7 @@ oxideterm-editor-syntax.workspace = true
 oxideterm-environment.workspace = true
 oxideterm-gpui-connections.workspace = true
 oxideterm-gpui-editor.workspace = true
+oxideterm-gpui-markdown.workspace = true
 oxideterm-gpui-settings-view.workspace = true
 oxideterm-gpui-terminal.workspace = true
 oxideterm-gpui-ui.workspace = true
@@ -47,6 +48,7 @@ url.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+futures-util.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 tempfile = "3.23"
 sha2.workspace = true

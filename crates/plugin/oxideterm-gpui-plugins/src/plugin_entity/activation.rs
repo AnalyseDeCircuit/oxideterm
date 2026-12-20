@@ -304,6 +304,15 @@ impl PluginWorkspaceEntity {
         self.plugin_deactivation_sink = Some(sink);
     }
 
+    // Registry state may lag deactivation. Use the live set and in-flight loads.
+    pub fn runtime_active_or_loading(&self, plugin_id: &str) -> bool {
+        self.active_runtime_plugin_ids.contains(plugin_id)
+            || self.registry.plugins().iter().any(|plugin| {
+                plugin.manifest.id == plugin_id
+                    && plugin.state == plugin_host::NativePluginState::Loading
+            })
+    }
+
     /// Activates one deferred process plugin on demand. Returns false when the
     /// plugin is not an activatable process runtime (missing, disabled, or
     /// pending permission review).
@@ -315,15 +324,7 @@ impl PluginWorkspaceEntity {
         if self.release_shutdown_started {
             return false;
         }
-        // Live ownership is authoritative: registry state can lag a completed
-        // deactivation, so re-activation keys off the running id set plus the
-        // in-flight Loading state instead of ReadyProcess.
-        let already_running = self.active_runtime_plugin_ids.contains(plugin_id)
-            || self.registry.plugins().iter().any(|plugin| {
-                plugin.manifest.id == plugin_id
-                    && plugin.state == plugin_host::NativePluginState::Loading
-            });
-        if already_running {
+        if self.runtime_active_or_loading(plugin_id) {
             return false;
         }
         let Some(plan) = self.registry.process_activation_plan(plugin_id) else {
@@ -363,12 +364,7 @@ impl PluginWorkspaceEntity {
 
     /// Stops a running plugin unconditionally (mode switch, not an error path).
     pub fn stop_runtime_plugin(&mut self, plugin_id: &str) {
-        let running = self.active_runtime_plugin_ids.contains(plugin_id)
-            || self.registry.plugins().iter().any(|plugin| {
-                plugin.manifest.id == plugin_id
-                    && plugin.state == plugin_host::NativePluginState::Loading
-            });
-        if running {
+        if self.runtime_active_or_loading(plugin_id) {
             self.start_runtime_deactivation(plugin_id.to_string(), RuntimeStop::Disabled);
         }
     }

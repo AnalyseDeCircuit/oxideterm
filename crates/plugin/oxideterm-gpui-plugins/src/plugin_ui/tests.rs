@@ -1,8 +1,12 @@
 // Copyright (C) 2026 AnalyseDeCircuit
 // SPDX-License-Identifier: GPL-3.0-only
 
-use super::native_plugin_password_event_value;
-use super::*;
+use super::{
+    NativePluginDataState, NativePluginUiState, native_plugin_password_event_value,
+    native_plugin_ui_control_context, native_plugin_ui_control_key,
+};
+use gpui::{ListAlignment, ListState, px};
+use std::sync::Arc;
 
 #[gpui::test]
 fn data_refresh_keeps_visible_row_and_selection_identity(cx: &mut gpui::TestAppContext) {
@@ -115,6 +119,23 @@ fn connection_form_drafts_keep_secrets_out_of_saved_config_and_isolate_profiles(
         .into()
     );
     assert_eq!(secrets["root/token"].as_str(), "private-token");
+    // A schema may reuse a password field's ID with an unchanged source value.
+    // Neither a delayed choice event nor the new plain input may expose its draft.
+    let control = serde_json::from_value(serde_json::json!({
+        "kind":"text","id":"token","value":"initial"
+    }))
+    .unwrap();
+    let context =
+        native_plugin_ui_control_context("provider", "connectionForm", "first", "root", &control);
+    let key = native_plugin_ui_control_key(&context);
+    assert!(
+        state
+            .commit_change(key, &serde_json::json!("stale"))
+            .is_none()
+    );
+    assert_eq!(state.text(key), Some("private-token"));
+    state.sync_control(context, &control, 3);
+    assert_eq!(state.text(key), Some("initial"));
     state.remove_surface("provider", "connectionForm", "first");
     assert_eq!(
         state.connection_values("provider", "first"),

@@ -585,7 +585,9 @@ impl WorkspaceApp {
                 let Some((plugin_id, action_id)) = id.split_once(':') else {
                     return;
                 };
-                let Some(definition) = self.plugin_toolbar_definition(plugin_id, action_id, cx)
+                let Some(default_state) = self
+                    .plugin_toolbar_definition(plugin_id, action_id, cx)
+                    .map(|definition| definition.default_state.clone())
                 else {
                     return;
                 };
@@ -621,14 +623,13 @@ impl WorkspaceApp {
                 // stopped) is still delivered, then hand the click over as an
                 // event; the plugin reports the resolved state back through
                 // toolbar.reportActionState.
-                let resolver = self.native_plugin_host_api_resolver(cx);
-                self.plugin_entity.update(cx, |plugins, _cx| {
-                    let _ = plugins.start_runtime_plugin_activation(plugin_id, resolver);
-                });
+                self.activate_toolbar_plugin(plugin_id, cx);
                 let current = self
-                    .plugin_toolbar_state(plugin_id, action_id, pane_id)
+                    .plugin_entity
+                    .read(cx)
+                    .toolbar_state(plugin_id, action_id, pane_id)
                     .cloned()
-                    .unwrap_or_else(|| definition.default_state.clone());
+                    .unwrap_or(default_state);
                 self.dispatch_native_plugin_event(
                     plugin_id.to_string(),
                     plugin_host::NATIVE_PLUGIN_TOOLBAR_ACTION_CLICKED_EVENT,

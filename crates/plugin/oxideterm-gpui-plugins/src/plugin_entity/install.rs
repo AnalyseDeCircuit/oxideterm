@@ -462,7 +462,7 @@ impl PluginWorkspaceEntity {
         &mut self,
         settings_path: &Path,
         installed: bool,
-        cx: &mut gpui::App,
+        cx: &mut Context<Self>,
     ) {
         self.manager_operation_in_flight = false;
         self.manager_state.active_install = None;
@@ -656,7 +656,7 @@ impl PluginWorkspaceEntity {
         &mut self,
         settings_path: &std::path::Path,
         i18n: &I18n,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> (bool, Vec<PathBuf>) {
         let mut bootstrap_runtime = false;
         let mut imported_backgrounds = Vec::new();
@@ -692,7 +692,7 @@ impl PluginWorkspaceEntity {
         delivery: plugin_manager::NativePluginManagerDelivery,
         settings_path: &std::path::Path,
         i18n: &I18n,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> bool {
         match delivery {
             plugin_manager::NativePluginManagerDelivery::CatalogHistories { expected, results } => {

@@ -89,13 +89,15 @@ pub trait ManagerHost {
 
 pub struct PluginViews {
     _subscription: Subscription,
+    _toolbar_subscription: Subscription,
     manager: Option<Entity<ManagerPanel>>,
 }
 
 impl PluginViews {
-    pub fn new(subscription: Subscription) -> Self {
+    pub fn new(subscription: Subscription, toolbar_subscription: Subscription) -> Self {
         Self {
             _subscription: subscription,
+            _toolbar_subscription: toolbar_subscription,
             manager: None,
         }
     }

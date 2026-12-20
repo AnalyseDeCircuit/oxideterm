@@ -854,6 +854,12 @@ impl WorkspaceApp {
             cx,
         )
         .detach();
+        let toolbar_subscription = cx.subscribe(
+            &plugin_entity,
+            |workspace, _, _: &plugin_entity::toolbar::ToolbarChanged, cx| {
+                workspace.sync_plugin_toolbar_state(cx);
+            },
+        );
         let plugin_entity_subscription = cx.subscribe(
             &plugin_entity,
             |workspace, _plugin_entity, event: &plugin_entity::PluginWorkspaceEvent, cx| {
@@ -1080,6 +1086,7 @@ impl WorkspaceApp {
             ble_notification_router,
             plugin_views: oxideterm_gpui_plugins::plugin_manager::view::PluginViews::new(
                 plugin_entity_subscription,
+                toolbar_subscription,
             ),
             split_drag: None,
             disclosure_motions: disclosure_motion::DisclosureMotions::default(),
@@ -1126,8 +1133,6 @@ impl WorkspaceApp {
             },
             mosh_plugin_sessions: Arc::new(oxideterm_mosh::MoshPluginSessions::default()),
             et_plugin_sessions: Arc::new(oxideterm_et::EtPluginSessions::default()),
-            plugin_overlay_members: HashMap::new(),
-            plugin_toolbar_states: HashMap::new(),
             needs_active_pane_focus: false,
             active_surface: ActiveSurface::Terminal,
             active_sessions: oxideterm_gpui_connections::active_sessions::ActiveSessions::new(

@@ -1,44 +1,11 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
 use super::*;
+use plugin_entity::toolbar::{OverlayFocus, PluginOverlayAnchor, ToolbarEffect};
 
-/// `toolbar.overlayClosed` reason: the pane keeps its overlay membership and
-/// the host opens the card again in this same event batch (focus handover),
-/// so the plugin may keep per-pane card state instead of tearing it down.
-const OVERLAY_CLOSED_REASON_REBOUND: &str = "rebound";
-/// `toolbar.overlayClosed` reason: the pane genuinely left the overlay
-/// (released the state, closed the card, or the pane closed), so the plugin
-/// should drop any per-pane card state it kept.
-const OVERLAY_CLOSED_REASON_RELEASED: &str = "released";
-
-/// Overlay membership registered by the pane whose toolbar state declares
-/// `overlay`. Several panes may hold membership at once; the single physical
-/// card binds to whichever member is the active pane. The host owns the
-/// binding transitions, the render gate, the card chrome, and the visibility
-/// events; the plugin owns the card content and every semantic attached to
-/// the state id.
-#[derive(Clone)]
-pub(in crate::workspace) struct PluginOverlayAnchor {
-    pub plugin_id: String,
-    pub action_id: String,
-    pub pane_id: PaneId,
-    pub window: Option<gpui::AnyWindowHandle>,
-    /// Whether `toolbar.overlayOpened` is outstanding for this member, i.e.
-    /// it currently holds the card. Only the bound member can hold the card,
-    /// so at most one member is opened at a time; focus changes rebind the
-    /// card through a closed/opened pair while losing focus to a non-member
-    /// pane only hides the holder.
-    pub opened: bool,
-    /// Last visibility delivered to the plugin, independent of open/close.
-    pub visible: bool,
-}
-
-/// Generic machinery for plugin-contributed terminal toolbar chips. The
-/// manifest (`contributes.terminalToolbar`) is the discovery channel: the host
-/// renders one chip per contributed action on every terminal pane, stores the
-/// per-pane state id, and reports clicks by `plugin_id:action_id`. State ids
-/// are opaque here; a state may declare `overlay`, which registers the pane
-/// as an overlay member: the host keeps one card, binds it to the member that
-/// is the active pane, gates it on focus, and forwards open/close and
-/// visibility events while the plugin renders the content.
+/// The window owns focus, mounting, and dispatch. The plugin entity decides
+/// which pane holds the shared card and which runtimes still have consumers.
 impl WorkspaceApp {
     /// Installed, enabled, and activatable as a process runtime. Mirrors the
     /// connection-plugin predicate; permission review blocks activation.
@@ -56,37 +23,17 @@ impl WorkspaceApp {
 
     /// Resolves a contributed toolbar action definition by plugin and action
     /// id; a missing entry means the plugin no longer declares it.
-    pub(in crate::workspace) fn plugin_toolbar_definition(
+    pub(in crate::workspace) fn plugin_toolbar_definition<'a>(
         &self,
         plugin_id: &str,
         action_id: &str,
-        cx: &App,
-    ) -> Option<plugin_host::NativePluginTerminalToolbarActionDef> {
+        cx: &'a App,
+    ) -> Option<&'a plugin_host::NativePluginTerminalToolbarActionDef> {
         self.plugin_entity
             .read(cx)
-            .registry()
-            .contributions()
-            .terminal_toolbar_actions
-            .iter()
-            .find(|entry| entry.plugin_id == plugin_id && entry.definition.id == action_id)
-            .map(|entry| entry.definition.clone())
+            .toolbar_definition(plugin_id, action_id)
     }
 
-    /// Current state id one pane reports for an action; `None` means the
-    /// action's declared default state.
-    pub(in crate::workspace) fn plugin_toolbar_state(
-        &self,
-        plugin_id: &str,
-        action_id: &str,
-        pane_id: PaneId,
-    ) -> Option<&String> {
-        self.plugin_toolbar_states
-            .get(&(plugin_id.to_string(), action_id.to_string(), pane_id))
-    }
-
-    /// Stores the state one pane reports for a contributed action, runs the
-    /// generic overlay lifecycle for `overlay` states, and re-pushes the pane
-    /// specs. The state map is the authority; specs are a render mirror.
     pub(in crate::workspace) fn apply_plugin_toolbar_state(
         &mut self,
         plugin_id: &str,
@@ -96,18 +43,11 @@ impl WorkspaceApp {
         window_handle: Option<gpui::AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
-        let Some(definition) = self.plugin_toolbar_definition(plugin_id, action_id, cx) else {
+        let Some((changed, overlay)) = self.plugin_entity.update(cx, |plugins, _| {
+            plugins.report_toolbar_state(plugin_id, action_id, pane_id, state_id)
+        }) else {
             return;
         };
-        self.plugin_toolbar_states.insert(
-            (plugin_id.to_string(), action_id.to_string(), pane_id),
-            state_id.to_string(),
-        );
-        let overlay = definition
-            .states
-            .iter()
-            .find(|state| state.id == state_id)
-            .is_some_and(|state| state.overlay);
         self.apply_plugin_overlay_lifecycle(
             plugin_id,
             action_id,
@@ -116,18 +56,10 @@ impl WorkspaceApp {
             window_handle,
             cx,
         );
-        self.sync_plugin_toolbar_state(cx);
+        if changed && let Some(pane) = self.tab_host.read(cx).panes().get(&pane_id).cloned() {
+            self.push_plugin_toolbar_specs_for_pane(pane_id, &pane, cx);
+        }
     }
-
-    /// Registers or releases the pane's overlay membership for the reported
-    /// state. Membership is per pane and never preempts another pane: the
-    /// card binding follows the active pane instead. A claim opens the card
-    /// in place only when the claiming pane is already the bound one;
-    /// otherwise the pane only joins the table and the focus change opens
-    /// the card when focus arrives. The runtime is started before
-    /// `toolbar.overlayOpened` so the plugin process can receive it, and
-    /// stopped only after `toolbar.overlayClosed` so a closing plugin still
-    /// sees the event.
     fn apply_plugin_overlay_lifecycle(
         &mut self,
         plugin_id: &str,
@@ -137,262 +69,86 @@ impl WorkspaceApp {
         window_handle: Option<gpui::AnyWindowHandle>,
         cx: &mut Context<Self>,
     ) {
-        if overlay {
-            // One overlay action per pane: re-reporting the member's own
-            // action keeps its entry; a different action
-            // replaces it.
-            let reclaims = self
-                .plugin_overlay_members
-                .get(&pane_id)
-                .is_some_and(|member| {
-                    member.plugin_id == plugin_id && member.action_id == action_id
-                });
-            let replaced = if reclaims {
-                None
-            } else {
-                self.plugin_overlay_members.remove(&pane_id)
-            };
-            if let Some(previous) = &replaced {
-                // The replaced action loses its membership; demote its chip
-                // to the declared default so the state mirror and the member
-                // table agree. A definition removed by a plugin update has
-                // nothing to demote.
-                if let Some(definition) =
-                    self.plugin_toolbar_definition(&previous.plugin_id, &previous.action_id, cx)
-                {
-                    self.plugin_toolbar_states.insert(
-                        (
-                            previous.plugin_id.clone(),
-                            previous.action_id.clone(),
-                            pane_id,
-                        ),
-                        definition.default_state,
-                    );
-                }
-                // The replaced member may still hold the card (its pane kept
-                // focus, or it stayed opened while hidden): close it before
-                // the new member can take the binding, keeping open/close
-                // paired per pane.
-                if previous.opened {
-                    self.dispatch_native_plugin_event(
-                        previous.plugin_id.clone(),
-                        plugin_host::NATIVE_PLUGIN_TOOLBAR_OVERLAY_CLOSED_EVENT,
-                        serde_json::json!({
-                            "actionId": previous.action_id,
-                            "paneId": pane_id.0,
-                            "reason": OVERLAY_CLOSED_REASON_RELEASED,
-                        }),
-                        cx,
-                    );
-                }
-            }
-            if !reclaims {
-                self.plugin_overlay_members.insert(
-                    pane_id,
-                    PluginOverlayAnchor {
-                        plugin_id: plugin_id.to_string(),
-                        action_id: action_id.to_string(),
-                        pane_id,
-                        window: window_handle,
-                        opened: false,
-                        visible: false,
-                    },
-                );
-            }
-            self.sync_plugin_toolbar_runtime(plugin_id, cx);
-            self.sync_plugin_overlay_visibility(cx);
-            if let Some(previous) = &replaced {
-                // The replaced plugin's runtime may stop only after its
-                // overlay closed (dispatched above); otherwise a runtime still
-                // engaged by another pane keeps polling for a pane that no
-                // longer owns the card.
-                if previous.plugin_id != plugin_id {
-                    self.sync_plugin_toolbar_runtime(&previous.plugin_id, cx);
-                }
-            }
-        } else if self
-            .plugin_overlay_members
-            .get(&pane_id)
-            .is_some_and(|member| member.plugin_id == plugin_id && member.action_id == action_id)
+        let focus = self.plugin_overlay_focus(cx);
+        let effects = self.plugin_entity.update(cx, |plugins, _| {
+            plugins.update_overlay(plugin_id, action_id, overlay, pane_id, window_handle, focus)
+        });
+        self.apply_toolbar_effects(effects, cx);
+    }
+
+    fn plugin_overlay_focus(&self, cx: &App) -> OverlayFocus {
+        let visible_window = if !self.app_lock.locked
+            && self.window_registry.is_main_window_visible()
+            && self.window_registry.main_active
+            && self.settings_store.settings().terminal.command_bar.enabled
         {
-            // Only the member action itself can release its pane's
-            // membership; a different action leaving overlay must not touch
-            // it. A member that never held the card needs no closed event.
-            if let Some(member) = self.plugin_overlay_members.remove(&pane_id) {
-                if member.opened {
-                    self.dispatch_native_plugin_event(
-                        member.plugin_id,
-                        plugin_host::NATIVE_PLUGIN_TOOLBAR_OVERLAY_CLOSED_EVENT,
-                        serde_json::json!({
-                            "actionId": member.action_id,
-                            "paneId": pane_id.0,
-                            "reason": OVERLAY_CLOSED_REASON_RELEASED,
-                        }),
-                        cx,
-                    );
-                }
-            }
-            self.sync_plugin_toolbar_runtime(plugin_id, cx);
+            self.window_registry
+                .handle_for_role(window_registry::WindowRole::Main)
         } else {
-            self.sync_plugin_toolbar_runtime(plugin_id, cx);
+            None
+        };
+        OverlayFocus {
+            pane: self.active_pane_id(cx),
+            visible_window,
         }
     }
 
-    /// Moves the single card to `pane_id`: closes the member that currently
-    /// holds it (if another one does) and opens the new holder. Members that
-    /// never held the card receive no events, so open/close stays strictly
-    /// paired per pane. The closed→opened pair is dispatched in the same
-    /// batch, so a plugin that keeps per-pane state can treat the handover as
-    /// a rebind rather than a teardown.
-    fn bind_plugin_overlay(&mut self, pane_id: PaneId, cx: &mut Context<Self>) {
-        let previous_owner = self
-            .plugin_overlay_members
-            .iter()
-            .find(|(owner_pane, member)| member.opened && **owner_pane != pane_id)
-            .map(|(owner_pane, _)| *owner_pane);
-        if let Some(owner_pane) = previous_owner {
-            self.close_plugin_overlay_member(owner_pane, OVERLAY_CLOSED_REASON_REBOUND, cx);
-        }
-        if let Some(member) = self.plugin_overlay_members.get_mut(&pane_id) {
-            if !member.opened {
-                member.opened = true;
-                let plugin_id = member.plugin_id.clone();
-                let payload =
-                    serde_json::json!({ "actionId": member.action_id, "paneId": pane_id.0 });
-                self.dispatch_native_plugin_event(
+    // Dispatch outside the entity update: the host resolver samples that same entity.
+    fn apply_toolbar_effects(&mut self, effects: Vec<ToolbarEffect>, cx: &mut Context<Self>) {
+        let mut repaint = false;
+        for effect in effects {
+            match effect {
+                ToolbarEffect::Runtime(id) => {
+                    if self.plugin_entity.read(cx).toolbar_engaged(&id) {
+                        self.activate_toolbar_plugin(&id, cx);
+                    } else {
+                        self.plugin_entity
+                            .update(cx, |plugins, _| plugins.stop_runtime_plugin(&id));
+                    }
+                }
+                ToolbarEffect::Event {
                     plugin_id,
-                    plugin_host::NATIVE_PLUGIN_TOOLBAR_OVERLAY_OPENED_EVENT,
+                    name,
                     payload,
-                    cx,
-                );
+                } => {
+                    self.dispatch_native_plugin_event(plugin_id, name, payload, cx);
+                    repaint = true;
+                }
             }
         }
+        if repaint {
+            cx.notify();
+        }
     }
-
-    /// Dispatches `toolbar.overlayClosed` for the card holder and clears its
-    /// open and visibility bookkeeping so a later rebind starts a fresh event
-    /// pair. The member keeps its overlay membership and chip state.
-    /// `reason` tells the plugin whether the card may be rebound in this same
-    /// event batch (`rebound`) or the pane genuinely left the overlay.
-    fn close_plugin_overlay_member(
-        &mut self,
-        pane_id: PaneId,
-        reason: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(member) = self.plugin_overlay_members.get_mut(&pane_id) else {
-            return;
-        };
-        member.opened = false;
-        member.visible = false;
-        let plugin_id = member.plugin_id.clone();
-        let payload = serde_json::json!({
-            "actionId": member.action_id,
-            "paneId": pane_id.0,
-            "reason": reason,
-        });
-        self.dispatch_native_plugin_event(
-            plugin_id,
-            plugin_host::NATIVE_PLUGIN_TOOLBAR_OVERLAY_CLOSED_EVENT,
-            payload,
-            cx,
-        );
-    }
-
-    /// Starts or stops a toolbar plugin's runtime from the authoritative
-    /// state map: engaged means at least one pane reports a state other than
-    /// the action's declared default. Entries whose definition disappeared
-    /// (plugin update) are ignored, matching the chip render fallback.
-    fn sync_plugin_toolbar_runtime(&mut self, plugin_id: &str, cx: &mut Context<Self>) {
-        let engaged =
-            self.plugin_toolbar_states
-                .iter()
-                .any(|((entry_plugin, action_id, _), state)| {
-                    entry_plugin == plugin_id
-                        && self
-                            .plugin_toolbar_definition(entry_plugin, action_id, cx)
-                            .is_some_and(|definition| state != &definition.default_state)
-                });
-        let resolver = self.native_plugin_host_api_resolver(cx);
-        self.plugin_entity.update(cx, |plugins, _cx| {
-            if engaged {
-                let _ = plugins.start_runtime_plugin_activation(plugin_id, resolver);
-            } else {
-                plugins.stop_runtime_plugin(plugin_id);
-            }
-        });
-    }
-
-    /// Only the frontmost main window paints this card. A detached pane can
-    /// retain membership, but its former window must report it as hidden.
-    fn plugin_overlay_member_visible(&self, pane_id: PaneId, cx: &App) -> bool {
-        let Some(member) = self.plugin_overlay_members.get(&pane_id) else {
-            return false;
-        };
-        if self.active_pane_id(cx) != Some(member.pane_id)
-            || self.app_lock.locked
-            || !self.window_registry.is_main_window_visible()
-            || !self.window_registry.main_active
-            || !self.settings_store.settings().terminal.command_bar.enabled
+    pub(super) fn activate_toolbar_plugin(&mut self, plugin_id: &str, cx: &mut Context<Self>) {
+        if self
+            .plugin_entity
+            .read(cx)
+            .runtime_active_or_loading(plugin_id)
         {
-            return false;
+            return;
         }
-        let Some(member_window) = member.window else {
-            return false;
-        };
-        let Some(main) = self
-            .window_registry
-            .handle_for_role(window_registry::WindowRole::Main)
-        else {
-            return false;
-        };
-        member_window.window_id() == main.window_id()
+        let resolver = self.native_plugin_host_api_resolver(cx);
+        self.plugin_entity.update(cx, |plugins, _| {
+            plugins.start_runtime_plugin_activation(plugin_id, resolver)
+        });
     }
 
     pub(in crate::workspace) fn sync_plugin_overlay_visibility(&mut self, cx: &mut Context<Self>) {
-        if self.plugin_overlay_members.is_empty() {
+        if self.plugin_entity.read(cx).overlay_members().is_empty() {
             return;
         }
-        // Focus outside the member table hides the current card without closing it.
-        if let Some(bound) = self.plugin_overlay_bound(cx)
-            && !bound.opened
-        {
-            self.bind_plugin_overlay(bound.pane_id, cx);
-        }
-        let Some(holder) = self
-            .plugin_overlay_members
-            .values()
-            .find(|member| member.opened)
-            .map(|member| member.pane_id)
-        else {
-            return;
-        };
-        let visible = self.plugin_overlay_member_visible(holder, cx);
-        let Some(member) = self.plugin_overlay_members.get_mut(&holder) else {
-            return;
-        };
-        if member.visible == visible {
-            return;
-        }
-        member.visible = visible;
-        let plugin_id = member.plugin_id.clone();
-        let payload = serde_json::json!({
-            "actionId": member.action_id,
-            "paneId": member.pane_id.0,
-            "visible": visible,
-        });
-        self.dispatch_native_plugin_event(
-            plugin_id,
-            plugin_host::NATIVE_PLUGIN_TOOLBAR_OVERLAY_VISIBILITY_CHANGED_EVENT,
-            payload,
-            cx,
-        );
-        cx.notify();
+        let focus = self.plugin_overlay_focus(cx);
+        let effects = self
+            .plugin_entity
+            .update(cx, |plugins, _| plugins.sync_overlay_focus(focus));
+        self.apply_toolbar_effects(effects, cx);
     }
-
-    fn plugin_overlay_bound(&self, cx: &App) -> Option<&PluginOverlayAnchor> {
-        let pane_id = self.active_pane_id(cx)?;
-        self.plugin_overlay_members.get(&pane_id)
+    fn plugin_overlay_bound<'a>(&self, cx: &'a App) -> Option<&'a PluginOverlayAnchor> {
+        self.plugin_entity
+            .read(cx)
+            .overlay_members()
+            .get(&self.active_pane_id(cx)?)
     }
 
     /// Whether the overlay card may render in this window; the call site
@@ -453,7 +209,7 @@ impl WorkspaceApp {
             &bound.plugin_id,
             "tab",
             &view.tab_id,
-            &view.schema,
+            view.schema,
             cx,
         );
         div()
@@ -520,10 +276,11 @@ impl WorkspaceApp {
                                     ) else {
                                         return;
                                     };
+                                    let default = definition.default_state.clone();
                                     this.apply_plugin_toolbar_state(
                                         &bound.plugin_id,
                                         &bound.action_id,
-                                        &definition.default_state,
+                                        &default,
                                         bound.pane_id,
                                         bound.window,
                                         cx,
@@ -555,101 +312,33 @@ impl WorkspaceApp {
         pane_id: &PaneId,
         cx: &mut Context<Self>,
     ) {
-        let mut affected = Vec::new();
-        self.plugin_toolbar_states
-            .retain(|(plugin_id, _, entry_pane), _| {
-                if entry_pane == pane_id {
-                    if !affected.contains(plugin_id) {
-                        affected.push(plugin_id.clone());
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
-        // A closed pane cannot hold the card: only its holder needs the closed
-        // event, and remaining members follow the updated active pane.
-        if let Some(member) = self.plugin_overlay_members.remove(pane_id) {
-            if member.opened {
-                self.dispatch_native_plugin_event(
-                    member.plugin_id,
-                    plugin_host::NATIVE_PLUGIN_TOOLBAR_OVERLAY_CLOSED_EVENT,
-                    serde_json::json!({
-                        "actionId": member.action_id,
-                        "paneId": pane_id.0,
-                        "reason": OVERLAY_CLOSED_REASON_RELEASED,
-                    }),
-                    cx,
-                );
-            }
-        }
-        for plugin_id in affected {
-            self.sync_plugin_toolbar_runtime(&plugin_id, cx);
-        }
-        self.sync_plugin_overlay_visibility(cx);
-        self.sync_plugin_toolbar_state(cx);
-    }
-
-    /// Locale bundles for the plugins contributing toolbar actions, keyed by
-    /// plugin id. Rebuilt on every sync so labels follow locale switches and
-    /// package updates without a cache to invalidate.
-    fn plugin_toolbar_locale_bundles(
-        &self,
-        contributions: &[plugin_host::NativePluginTerminalToolbarActionContribution],
-        cx: &App,
-    ) -> HashMap<String, HashMap<String, String>> {
-        let plugin_entity = self.plugin_entity.read(cx);
-        let tag = plugin_ui::native_plugin_locale_tag(self.i18n.locale());
-        let mut bundles = HashMap::new();
-        for entry in contributions {
-            if bundles.contains_key(&entry.plugin_id) {
-                continue;
-            }
-            let bundle = plugin_entity
-                .registry()
-                .plugins()
-                .iter()
-                .find(|plugin| plugin.manifest.id == entry.plugin_id)
-                .and_then(|plugin| {
-                    let locales_dir = plugin.manifest.locales.as_deref()?;
-                    Some(load_plugin_locale_bundle(
-                        &plugin.install_dir,
-                        locales_dir,
-                        tag,
-                    ))
-                })
-                .unwrap_or_default();
-            bundles.insert(entry.plugin_id.clone(), bundle);
-        }
-        bundles
-    }
-
-    /// Re-pushes every pane's contributed chip specs (state mirror + plugin
-    /// availability). Also re-runs after plugin runtime state changes and
-    /// locale switches so chips follow install/disable/activation failures and
-    /// label changes without persistence.
-    pub(in crate::workspace) fn sync_plugin_toolbar_state(&mut self, cx: &mut Context<Self>) {
-        let contributions = self
+        let focus = self.plugin_overlay_focus(cx);
+        let effects = self
             .plugin_entity
-            .read(cx)
-            .registry()
-            .contributions()
-            .terminal_toolbar_actions
-            .clone();
-        let bundles = self.plugin_toolbar_locale_bundles(&contributions, cx);
+            .update(cx, |plugins, _| plugins.close_toolbar_pane(*pane_id, focus));
+        self.apply_toolbar_effects(effects, cx);
+    }
+
+    pub(in crate::workspace) fn sync_plugin_toolbar_state(&mut self, cx: &mut Context<Self>) {
+        let locale = self.i18n.locale();
+        if !self
+            .plugin_entity
+            .update(cx, |plugins, _| plugins.take_toolbar_refresh(locale))
+        {
+            return;
+        }
         let panes = self
             .tab_host
             .read(cx)
             .panes()
             .iter()
-            .map(|(pane_id, pane)| (*pane_id, pane.clone()))
+            .map(|(id, pane)| (*id, pane.clone()))
             .collect::<Vec<_>>();
-        for (pane_id, pane) in panes {
-            self.push_plugin_toolbar_specs(pane_id, &pane, &contributions, &bundles, cx);
+        for (id, pane) in panes {
+            let specs = self.plugin_entity.read(cx).toolbar_specs(id);
+            pane.update(cx, |pane, cx| pane.set_toolbar_actions(specs, cx));
         }
-        cx.notify();
     }
-
     /// Pushes the chip specs for one pane; used when a pane registers so the
     /// new pane renders the contributed default states immediately.
     pub(in crate::workspace) fn push_plugin_toolbar_specs_for_pane(
@@ -658,142 +347,13 @@ impl WorkspaceApp {
         pane: &gpui::Entity<TerminalPane>,
         cx: &mut Context<Self>,
     ) {
-        let contributions = self
+        let locale = self.i18n.locale();
+        let specs = self
             .plugin_entity
-            .read(cx)
-            .registry()
-            .contributions()
-            .terminal_toolbar_actions
-            .clone();
-        let bundles = self.plugin_toolbar_locale_bundles(&contributions, cx);
-        self.push_plugin_toolbar_specs(pane_id, pane, &contributions, &bundles, cx);
-    }
-
-    fn push_plugin_toolbar_specs(
-        &self,
-        pane_id: PaneId,
-        pane: &gpui::Entity<TerminalPane>,
-        contributions: &[plugin_host::NativePluginTerminalToolbarActionContribution],
-        bundles: &HashMap<String, HashMap<String, String>>,
-        cx: &mut Context<Self>,
-    ) {
-        let specs = contributions
-            .iter()
-            .map(|entry| {
-                let def = &entry.definition;
-                let available = self.native_plugin_available(&entry.plugin_id, cx);
-                let bundle = bundles.get(&entry.plugin_id);
-                // A missing key shows the raw key, mirroring the host i18n
-                // fallback for untranslated labels.
-                let label = |key: &str| {
-                    bundle
-                        .and_then(|bundle| bundle.get(key))
-                        .cloned()
-                        .unwrap_or_else(|| key.to_string())
-                };
-                let state_id = self
-                    .plugin_toolbar_state(&entry.plugin_id, &def.id, pane_id)
-                    .cloned()
-                    .unwrap_or_else(|| def.default_state.clone());
-                // Validation guarantees `default_state` is declared, so the
-                // fallback only covers a stored state a plugin update removed.
-                let state_label_key = def
-                    .states
-                    .iter()
-                    .find(|state| state.id == state_id)
-                    .or_else(|| {
-                        def.states
-                            .iter()
-                            .find(|state| state.id == def.default_state)
-                    })
-                    .map(|state| state.label_key.as_str())
-                    .unwrap_or(def.label_key.as_str());
-                TerminalToolbarActionSpec {
-                    id: format!("{}:{}", entry.plugin_id, def.id).into(),
-                    label: format!("{} {}", label(&def.label_key), label(state_label_key)),
-                    enabled: available,
-                    active: state_id != def.default_state,
-                    disabled_hint: if available {
-                        None
-                    } else {
-                        def.disabled_hint_key.as_ref().map(|key| label(key))
-                    },
-                }
-            })
-            .collect::<Vec<_>>();
+            .update(cx, |plugins, _| plugins.pane_toolbar_specs(pane_id, locale));
         pane.update(cx, |pane, cx| pane.set_toolbar_actions(specs, cx));
     }
 }
-
-/// Reads one plugin's locale bundle for the current app locale. The chip must
-/// render while the plugin runtime is stopped, so the host reads the package
-/// files directly instead of asking the plugin process; a missing tag file
-/// falls back to English and an absent bundle leaves raw keys visible.
-fn load_plugin_locale_bundle(
-    install_dir: &Path,
-    locales_dir: &str,
-    tag: &str,
-) -> HashMap<String, String> {
-    let dir = install_dir.join(locales_dir);
-    for candidate in [tag, "en"] {
-        let Ok(text) = fs::read_to_string(dir.join(format!("{candidate}.json"))) else {
-            continue;
-        };
-        return parse_plugin_locale_bundle(&text);
-    }
-    HashMap::new()
-}
-
-fn parse_plugin_locale_bundle(text: &str) -> HashMap<String, String> {
-    serde_json::from_str::<serde_json::Value>(text)
-        .ok()
-        .and_then(|value| value.as_object().cloned())
-        .map(|object| {
-            object
-                .into_iter()
-                .filter_map(|(key, value)| value.as_str().map(|text| (key, text.to_string())))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn load_plugin_locale_bundle_prefers_current_tag_and_falls_back_to_english() {
-        let dir = tempfile::tempdir().unwrap();
-        let locales = dir.path().join("locales");
-        std::fs::create_dir(&locales).unwrap();
-        std::fs::write(
-            locales.join("zh-CN.json"),
-            r#"{"toolbarButton":"演示模式","toolbarModeOff":"关闭"}"#,
-        )
-        .unwrap();
-        std::fs::write(
-            locales.join("en.json"),
-            r#"{"toolbarButton":"Demo Mode","toolbarModeOff":"Off"}"#,
-        )
-        .unwrap();
-
-        let zh = load_plugin_locale_bundle(dir.path(), "locales", "zh-CN");
-        assert_eq!(
-            zh.get("toolbarButton").map(String::as_str),
-            Some("演示模式")
-        );
-        assert_eq!(zh.get("toolbarModeOff").map(String::as_str), Some("关闭"));
-
-        let missing_tag = load_plugin_locale_bundle(dir.path(), "locales", "fr-FR");
-        assert_eq!(
-            missing_tag.get("toolbarButton").map(String::as_str),
-            Some("Demo Mode")
-        );
-
-        assert!(load_plugin_locale_bundle(dir.path(), "absent", "zh-CN").is_empty());
-    }
-}
-
 #[cfg(test)]
 mod overlay_lifecycle_tests {
     use super::*;
@@ -879,7 +439,9 @@ mod overlay_lifecycle_tests {
             // without preempting or opening the card.
             ws.apply_plugin_overlay_lifecycle("p", "a1", true, first, Some(window), cx);
             let member = ws
-                .plugin_overlay_members
+                .plugin_entity
+                .read(cx)
+                .overlay_members()
                 .get(&first)
                 .expect("first claim registers a member");
             assert_eq!(
@@ -890,33 +452,45 @@ mod overlay_lifecycle_tests {
             assert!(member.visible);
 
             ws.apply_plugin_overlay_lifecycle("p", "a2", true, second, Some(window), cx);
-            assert_eq!(ws.plugin_overlay_members.len(), 2);
+            assert_eq!(ws.plugin_entity.read(cx).overlay_members().len(), 2);
             assert!(
-                ws.plugin_overlay_members[&first].opened,
+                ws.plugin_entity.read(cx).overlay_members()[&first].opened,
                 "the bound member keeps the card"
             );
-            let second_member = &ws.plugin_overlay_members[&second];
+            let second_member = &ws.plugin_entity.read(cx).overlay_members()[&second];
             assert!(
                 !second_member.opened,
                 "an inactive claim must not open the card"
             );
             assert!(!second_member.visible);
-            assert!(ws.plugin_overlay_members[&first].visible);
+            assert!(ws.plugin_entity.read(cx).overlay_members()[&first].visible);
 
             // Releasing one member drops only that member.
             ws.apply_plugin_overlay_lifecycle("p", "a1", false, first, Some(window), cx);
-            assert!(!ws.plugin_overlay_members.contains_key(&first));
-            assert!(ws.plugin_overlay_members.contains_key(&second));
+            assert!(
+                !ws.plugin_entity
+                    .read(cx)
+                    .overlay_members()
+                    .contains_key(&first)
+            );
+            assert!(
+                ws.plugin_entity
+                    .read(cx)
+                    .overlay_members()
+                    .contains_key(&second)
+            );
             ws.apply_plugin_overlay_lifecycle("p", "a2", false, second, Some(window), cx);
-            assert!(ws.plugin_overlay_members.is_empty());
+            assert!(ws.plugin_entity.read(cx).overlay_members().is_empty());
 
             // Re-reporting an action keeps its binding and ignores unrelated releases.
             ws.apply_plugin_overlay_lifecycle("p", "a1", true, first, Some(window), cx);
-            assert!(ws.plugin_overlay_members[&first].opened);
+            assert!(ws.plugin_entity.read(cx).overlay_members()[&first].opened);
 
             ws.apply_plugin_overlay_lifecycle("p", "a2", true, first, Some(window), cx);
             let replaced = ws
-                .plugin_overlay_members
+                .plugin_entity
+                .read(cx)
+                .overlay_members()
                 .get(&first)
                 .expect("replacement member");
             assert_eq!(replaced.action_id, "a2");
@@ -925,39 +499,56 @@ mod overlay_lifecycle_tests {
                 "the bound pane's card moved to the new action"
             );
             assert!(replaced.visible);
-            assert_eq!(ws.plugin_overlay_members.len(), 1);
+            assert_eq!(ws.plugin_entity.read(cx).overlay_members().len(), 1);
 
             ws.apply_plugin_overlay_lifecycle("p", "a2", true, first, Some(window), cx);
-            assert!(ws.plugin_overlay_members[&first].opened);
-            assert!(ws.plugin_overlay_members[&first].visible);
+            assert!(ws.plugin_entity.read(cx).overlay_members()[&first].opened);
+            assert!(ws.plugin_entity.read(cx).overlay_members()[&first].visible);
 
             ws.apply_plugin_overlay_lifecycle("p", "a1", false, first, Some(window), cx);
-            assert_eq!(ws.plugin_overlay_members[&first].action_id, "a2");
+            assert_eq!(
+                ws.plugin_entity.read(cx).overlay_members()[&first].action_id,
+                "a2"
+            );
 
             // A fresh claim on the same pane must be visible without a timer tick.
             ws.apply_plugin_overlay_lifecycle("p", "a2", false, first, Some(window), cx);
-            assert!(ws.plugin_overlay_members.is_empty());
+            assert!(ws.plugin_entity.read(cx).overlay_members().is_empty());
 
             ws.apply_plugin_overlay_lifecycle("p", "a2", true, first, Some(window), cx);
             let reclaimed = ws
-                .plugin_overlay_members
+                .plugin_entity
+                .read(cx)
+                .overlay_members()
                 .get(&first)
                 .expect("reclaim registers");
             assert!(reclaimed.opened && reclaimed.visible);
 
             // Closing a pane removes only that pane's membership and toolbar state entries.
             ws.apply_plugin_overlay_lifecycle("p", "a3", true, second, Some(window), cx);
-            ws.plugin_toolbar_states.insert(
-                ("p".to_string(), "a2".to_string(), first),
-                "overlay".to_string(),
-            );
+            ws.plugin_entity.update(cx, |plugins, _| {
+                plugins.record_toolbar_state("p", "a2", first, "overlay", "default")
+            });
             ws.plugin_toolbar_pane_closed(&first, cx);
-            assert!(!ws.plugin_overlay_members.contains_key(&first));
             assert!(
-                ws.plugin_overlay_members.contains_key(&second),
+                !ws.plugin_entity
+                    .read(cx)
+                    .overlay_members()
+                    .contains_key(&first)
+            );
+            assert!(
+                ws.plugin_entity
+                    .read(cx)
+                    .overlay_members()
+                    .contains_key(&second),
                 "closing one pane must not drop other members"
             );
-            assert!(ws.plugin_toolbar_states.is_empty());
+            assert!(
+                ws.plugin_entity
+                    .read(cx)
+                    .toolbar_state("p", "a2", first)
+                    .is_none()
+            );
         });
     }
 
@@ -974,19 +565,19 @@ mod overlay_lifecycle_tests {
 
         // The active member reports visibility before any timer advances.
         cx.run_until_parked();
-        workspace.read_with(cx, |ws, _cx| {
-            let member = &ws.plugin_overlay_members[&first];
+        workspace.read_with(cx, |ws, cx| {
+            let member = &ws.plugin_entity.read(cx).overlay_members()[&first];
             assert!(member.opened);
             assert!(member.visible, "the focused main-window member is visible");
-            assert!(!ws.plugin_overlay_members[&second].opened);
+            assert!(!ws.plugin_entity.read(cx).overlay_members()[&second].opened);
         });
 
         workspace.update(cx, |ws, cx| {
             ws.handle_window_activation_change(false, true, cx);
-            assert!(!ws.plugin_overlay_members[&first].visible);
-            assert!(ws.plugin_overlay_members[&first].opened);
+            assert!(!ws.plugin_entity.read(cx).overlay_members()[&first].visible);
+            assert!(ws.plugin_entity.read(cx).overlay_members()[&first].opened);
             ws.handle_window_activation_change(true, true, cx);
-            assert!(ws.plugin_overlay_members[&first].visible);
+            assert!(ws.plugin_entity.read(cx).overlay_members()[&first].visible);
         });
         // Moving focus to a non-member pane hides the card without closing it.
         workspace.update(cx, |ws, cx| {
@@ -996,15 +587,17 @@ mod overlay_lifecycle_tests {
             ws.sync_active_tab_surface(cx);
         });
         cx.run_until_parked();
-        workspace.read_with(cx, |ws, _cx| {
-            let member = &ws.plugin_overlay_members[&first];
+        workspace.read_with(cx, |ws, cx| {
+            let member = &ws.plugin_entity.read(cx).overlay_members()[&first];
             assert!(
                 member.opened,
                 "losing focus to a non-member pane must not close the card"
             );
             assert!(!member.visible, "the hidden holder reports invisible");
             assert_eq!(
-                ws.plugin_overlay_members
+                ws.plugin_entity
+                    .read(cx)
+                    .overlay_members()
                     .values()
                     .filter(|member| member.opened)
                     .count(),
@@ -1020,15 +613,18 @@ mod overlay_lifecycle_tests {
             ws.sync_active_tab_surface(cx);
         });
         cx.run_until_parked();
-        workspace.read_with(cx, |ws, _cx| {
-            let old_holder = &ws.plugin_overlay_members[&first];
+        workspace.read_with(cx, |ws, cx| {
+            let old_holder = &ws.plugin_entity.read(cx).overlay_members()[&first];
             assert!(!old_holder.opened, "the old holder receives overlayClosed");
             assert!(!old_holder.visible, "closing resets the visibility mirror");
             assert!(
-                ws.plugin_overlay_members.contains_key(&first),
+                ws.plugin_entity
+                    .read(cx)
+                    .overlay_members()
+                    .contains_key(&first),
                 "the old holder keeps its overlay membership"
             );
-            let new_holder = &ws.plugin_overlay_members[&second];
+            let new_holder = &ws.plugin_entity.read(cx).overlay_members()[&second];
             assert!(
                 new_holder.opened,
                 "the newly bound member receives overlayOpened"

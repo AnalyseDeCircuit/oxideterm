@@ -7,7 +7,7 @@ pub struct ControlStyle {
     pub tokens: ThemeTokens,
 }
 impl ControlStyle {
-    fn render_lucide_icon(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
+    pub(super) fn render_lucide_icon(icon: LucideIcon, size: f32, color: Rgba) -> AnyElement {
         svg()
             .path(icon.path())
             .size(px(size))
