@@ -8569,6 +8569,7 @@ dependencies = [
  "oxideterm-gpui-terminal",
  "oxideterm-gpui-ui",
  "oxideterm-i18n",
+ "oxideterm-session-adapter",
  "oxideterm-settings",
  "oxideterm-ssh",
  "oxideterm-terminal",

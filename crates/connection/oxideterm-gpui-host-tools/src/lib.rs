@@ -1,6 +1,7 @@
 //! Host Tools panels and page-owned operations. The app owns window input and the shared SSH nodes.
 
 mod bridge;
+pub mod notice;
 pub use bridge::*;
 mod canvas;
 pub use canvas::{

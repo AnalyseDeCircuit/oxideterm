@@ -355,7 +355,7 @@ impl FilesystemPanelView<'_> {
                 return (self.render_status)(
                     FilesystemStatusIcon::Warning,
                     MONITOR_RED,
-                    host_filesystem_i18n_replace(
+                    crate::notice::i18n_replace(
                         i18n,
                         "sidebar.host_filesystems.error",
                         &[("error", message)],
@@ -920,28 +920,20 @@ fn host_filesystem_usage_label(i18n: &I18n, entry: &ResourceFilesystemEntry) -> 
         return host_filesystem_percent_dash(&entry.used_percent);
     }
     if entry.kind == "inode_dir" {
-        return host_filesystem_i18n_replace(
+        return crate::notice::i18n_replace(
             i18n,
             "sidebar.host_filesystems.values.inode_count",
             &[("count", host_filesystem_blank_dash(&entry.inode_used))],
         );
     }
     if entry.kind == "count_dir" {
-        return host_filesystem_i18n_replace(
+        return crate::notice::i18n_replace(
             i18n,
             "sidebar.host_filesystems.values.file_count",
             &[("count", host_filesystem_blank_dash(&entry.inode_used))],
         );
     }
     host_filesystem_size_label(&entry.size_bytes)
-}
-
-fn host_filesystem_i18n_replace(i18n: &I18n, key: &str, replacements: &[(&str, String)]) -> String {
-    let mut text = i18n.t(key);
-    for (name, value) in replacements {
-        text = text.replace(&format!("{{{{{name}}}}}"), value);
-    }
-    text
 }
 
 fn host_filesystem_percent_dash(value: &str) -> String {

@@ -114,9 +114,8 @@ use gpui::{
 };
 use oxideterm_connection_monitor::ConnectionPoolEntryState;
 use oxideterm_connections::{
-    ConnectionStore, ConnectionTerminalBellPolicy, ConnectionTerminalOptions,
-    ConnectionTerminalSessionLogPolicy, MoshIpFamily as SavedMoshIpFamily, MoshPredictionMode,
-    MoshUdpPortSelection as SavedMoshUdpPortSelection, PrivilegeResponseMode,
+    ConnectionStore, ConnectionTerminalOptions, MoshIpFamily as SavedMoshIpFamily,
+    MoshPredictionMode, MoshUdpPortSelection as SavedMoshUdpPortSelection, PrivilegeResponseMode,
     SaveConnectionWithSftpPolicy, SavedPrivilegeCredential, SshConfigSyncService,
 };
 use oxideterm_forwarding::{
@@ -133,18 +132,13 @@ use oxideterm_gpui_shell::{
 };
 use oxideterm_gpui_terminal::{
     BackgroundImageRenderCache, PrivilegePromptMatch, SemanticShellDialect,
-    SharedTerminalCommandHistory, SharedTerminalSession, TerminalAutosuggestLabels,
-    TerminalBackgroundPreferences, TerminalBellPolicy, TerminalBellStyle,
-    TerminalBroadcastInputKind, TerminalCommandSelectionLabels, TerminalContextAction,
-    TerminalHighlightRule as UiHighlightRule, TerminalHighlightRuleSetOverride,
-    TerminalHistoryStore, TerminalInputBroadcaster, TerminalInputInterceptor,
-    TerminalKittyFileTransmissionLabels, TerminalModemLabels, TerminalNotice,
-    TerminalNoticeVariant, TerminalOutputProcessor, TerminalPane, TerminalPaneEvent,
-    TerminalPasteLabels, TerminalPerformanceOverlayLabels, TerminalRecordingState,
-    TerminalRecordingStatus, TerminalSearchStatus, TerminalSemanticSchemeSource,
-    TerminalSerialControlLabels, TerminalSessionLogContext, TerminalSessionLogLabels,
-    TerminalSessionLogOptions, TerminalSessionLogState, TerminalSessionLogStatus,
-    TerminalTmuxLabels, TerminalTrzszLabels, TerminalUiPreferenceOverrides, TerminalUiPreferences,
+    SharedTerminalCommandHistory, SharedTerminalSession, TerminalBackgroundPreferences,
+    TerminalBroadcastInputKind, TerminalContextAction, TerminalHighlightRule as UiHighlightRule,
+    TerminalHighlightRuleSetOverride, TerminalHistoryStore, TerminalInputBroadcaster,
+    TerminalInputInterceptor, TerminalNotice, TerminalNoticeVariant, TerminalOutputProcessor,
+    TerminalPane, TerminalPaneEvent, TerminalRecordingState, TerminalRecordingStatus,
+    TerminalSearchStatus, TerminalSessionLogContext, TerminalSessionLogState,
+    TerminalSessionLogStatus, TerminalUiPreferenceOverrides, TerminalUiPreferences,
     TerminalUiTheme, TerminalWorkingDirectorySource, prune_terminal_session_logs,
 };
 use oxideterm_gpui_ui::scroll::ScrollableElement;
@@ -171,16 +165,13 @@ use oxideterm_render_policy::{
 use oxideterm_session_adapter::{
     managed_key_resolver_from_store, reconnect_max_attempts_from_settings,
     reconnect_timing_from_settings, sftp_runtime_settings_from_settings,
-    terminal_backspace_sequence_from_connection, terminal_delete_sequence_from_connection,
-    terminal_encoding_from_connection,
     terminal_encoding_from_settings as session_terminal_encoding,
 };
 use oxideterm_settings::{
     AI_SIDEBAR_ABSOLUTE_MAX_WIDTH, AI_SIDEBAR_ABSOLUTE_MIN_WIDTH, BackgroundScope,
-    CursorStyle as SettingsCursorStyle, FrostedGlassMode, GLOBAL_HIGHLIGHT_RULE_SET_ID,
-    HighlightRule, Language, PersistedSettings, SettingsStore,
-    TerminalBellStyle as SettingsTerminalBellStyle, background_images_directory,
-    default_settings_path, ensure_bundled_background_image, list_background_images,
+    FrostedGlassMode, GLOBAL_HIGHLIGHT_RULE_SET_ID, HighlightRule, Language, PersistedSettings,
+    SettingsStore, background_images_directory, default_settings_path,
+    ensure_bundled_background_image, list_background_images,
 };
 use oxideterm_sftp::{
     BackgroundTransferState, LazyProgressStore, ProgressStore, SftpTransferManager,
@@ -203,7 +194,7 @@ use oxideterm_ssh_launch::{
 use oxideterm_terminal::{
     BleGattHandle, BleSessionConfig, EtTerminalConfig, LocalPtyConfig, MoshTerminalConfig,
     SerialSessionConfig, ShellInfo, SshSessionConfig, TelnetSessionConfig,
-    TerminalCommandMarkDetectionSource, TerminalCursorShape, TerminalLifecycle, scan_shells_fast,
+    TerminalCommandMarkDetectionSource, TerminalLifecycle, scan_shells_fast,
 };
 use oxideterm_theme::{ThemeTokens, UiDensityProfile, UiMotionProfile, UiRadii};
 use oxideterm_workspace::{

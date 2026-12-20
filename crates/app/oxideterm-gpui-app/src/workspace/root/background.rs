@@ -282,13 +282,22 @@ impl WorkspaceApp {
             .iter()
             .map(|(id, pane)| (*id, pane.clone()))
             .collect();
+        let layout = self.terminal_layout(cx);
+        let transparent = self.window_background_preferences().is_some();
+        let mut backgrounds = HashMap::new();
         for (id, pane) in panes {
-            let preferences = self.terminal_preferences_for_pane(id, cx);
+            let key = layout
+                .get(&id)
+                .map_or("local_terminal", |(kind, _)| tab_background_key(kind));
+            let background = backgrounds
+                .entry(key)
+                .or_insert_with(|| self.pane_background(key, cx))
+                .clone();
             pane.update(cx, |pane, cx| {
                 pane.set_appearance(
-                    preferences.theme,
-                    preferences.background,
-                    preferences.transparent_background,
+                    TerminalUiTheme::from_tokens(self.tokens),
+                    background,
+                    transparent,
                     cx,
                 )
             });

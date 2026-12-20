@@ -9,7 +9,7 @@ pub(in crate::workspace) use oxideterm_gpui_host_tools::LOCAL_HOST_CONNECTION_ID
 pub(super) use oxideterm_gpui_host_tools::{
     ConnectionRuntimeSection, HostToolsEntity, HostToolsEvent, HostToolsKeyRoute,
     HostToolsMessages, HostToolsNotice, HostToolsTextInput, HostToolsWindowIntent,
-    HostToolsWindowModalSnapshot, HostToolsWindowRequest, ScheduleActionNoticeKind,
+    HostToolsWindowModalSnapshot, HostToolsWindowRequest,
 };
 
 impl WorkspaceApp {

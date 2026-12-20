@@ -18,6 +18,7 @@ oxideterm-gpui-command-sender.workspace = true
 oxideterm-gpui-terminal.workspace = true
 oxideterm-gpui-ui.workspace = true
 oxideterm-i18n.workspace = true
+oxideterm-session-adapter.workspace = true
 oxideterm-settings.workspace = true
 oxideterm-ssh.workspace = true
 oxideterm-terminal.workspace = true

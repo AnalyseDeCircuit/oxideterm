@@ -5,6 +5,7 @@
 pub mod bar;
 pub mod broadcast;
 pub mod history;
+pub mod launch;
 mod model;
 pub mod options;
 pub mod privilege;

@@ -1,3 +1,4 @@
+mod preferences;
 use gpui::{SharedString, Window, px};
 use oxideterm_render_policy::EffectiveRenderPolicy;
 use oxideterm_settings::{
@@ -10,6 +11,7 @@ use oxideterm_terminal::{
 use oxideterm_terminal_semantic::{
     CompiledSemanticScheme, SemanticSchemeDocument, SemanticShellDialect,
 };
+pub use preferences::TerminalWindowPreferences;
 use std::{
     sync::{Arc, LazyLock},
     time::Duration,

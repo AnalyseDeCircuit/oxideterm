@@ -300,8 +300,12 @@ impl WorkspaceApp {
             .iter()
             .map(|(pane_id, pane)| (*pane_id, pane.clone()))
             .collect::<Vec<_>>();
+        if panes.is_empty() {
+            return;
+        }
+        let mut batch = self.terminal_preference_batch(cx);
         for (pane_id, pane) in panes {
-            let preferences = self.terminal_preferences_for_pane(pane_id, cx);
+            let (preferences, session_id) = batch.for_pane(self, pane_id, cx);
             let retained_overrides = pane.read(cx).preference_overrides_snapshot();
             let session_highlight_rule_set_id = pane
                 .read(cx)
@@ -321,11 +325,7 @@ impl WorkspaceApp {
                     })
                 });
             let local_shell_id = retained_overrides.local_shell_id.clone();
-            let session_id = self.tabs(cx).iter().find_map(|tab| {
-                tab.root_pane
-                    .as_ref()
-                    .and_then(|root| root.session_id_for_pane(pane_id))
-            });
+
             let ssh_node_id = session_id.and_then(|session_id| {
                 self.workspace_runtime
                     .read(cx)
@@ -363,12 +363,14 @@ impl WorkspaceApp {
                     Some(overrides)
                 });
             let _ = pane.update(cx, |pane, cx| {
+                let refresh_highlight = pane.session_highlight_rule_set_id().is_some();
+                let highlight_base = refresh_highlight.then(|| preferences.clone());
                 if let Some(overrides) = refreshed_overrides {
-                    pane.set_preference_overrides(overrides, preferences.clone(), cx);
+                    pane.set_preference_overrides(overrides, preferences, cx);
                 } else {
-                    pane.set_preferences(preferences.clone(), cx);
+                    pane.set_preferences(preferences, cx);
                 }
-                if pane.session_highlight_rule_set_id().is_some() {
+                if let Some(preferences) = highlight_base {
                     pane.set_session_highlight_override(
                         refreshed_session_highlight_override,
                         preferences,

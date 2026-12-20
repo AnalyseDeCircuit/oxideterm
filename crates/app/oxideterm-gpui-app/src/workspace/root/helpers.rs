@@ -197,15 +197,6 @@ pub(in crate::workspace) fn settings_mono_font_family(
     oxideterm_gpui_settings_view::components::settings_mono_font_family(settings)
 }
 
-pub(in crate::workspace) fn terminal_cjk_font_family_preference(family: &str) -> Option<String> {
-    let family = family.trim();
-    if family.is_empty() {
-        None
-    } else {
-        Some(family.to_string())
-    }
-}
-
 pub(in crate::workspace) fn reconnect_phase_label(phase: &ReconnectPhase) -> &'static str {
     match phase {
         ReconnectPhase::Queued => "queued",

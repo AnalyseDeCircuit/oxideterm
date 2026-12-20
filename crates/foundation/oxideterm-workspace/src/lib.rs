@@ -343,27 +343,31 @@ impl PaneNode {
         }
     }
 
-    pub fn collect_pane_ids(&self, panes: &mut Vec<PaneId>) {
+    /// Visit each leaf in display order without a second lookup from pane to session.
+    /// A page is a real focus target, but cannot be used as a terminal.
+    pub fn visit_leaves(&self, visit: &mut impl FnMut(PaneId, Option<TerminalSessionId>)) {
         match self {
-            Self::Leaf { pane_id, .. } | Self::Page { pane_id, .. } => panes.push(*pane_id),
+            Self::Leaf {
+                pane_id,
+                session_id,
+            } => visit(*pane_id, Some(*session_id)),
+            Self::Page { pane_id, .. } => visit(*pane_id, None),
             Self::Group { children, .. } => {
                 for child in children {
-                    child.node.collect_pane_ids(panes);
+                    child.node.visit_leaves(visit);
                 }
             }
         }
     }
-
+    pub fn collect_pane_ids(&self, panes: &mut Vec<PaneId>) {
+        self.visit_leaves(&mut |id, _| panes.push(id));
+    }
     pub fn collect_session_ids(&self, sessions: &mut Vec<TerminalSessionId>) {
-        match self {
-            Self::Leaf { session_id, .. } => sessions.push(*session_id),
-            Self::Page { .. } => {}
-            Self::Group { children, .. } => {
-                for child in children {
-                    child.node.collect_session_ids(sessions);
-                }
+        self.visit_leaves(&mut |_, session| {
+            if let Some(id) = session {
+                sessions.push(id)
             }
-        }
+        });
     }
 
     pub fn split_active(

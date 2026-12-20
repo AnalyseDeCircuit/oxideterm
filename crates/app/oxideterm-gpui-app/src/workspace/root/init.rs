@@ -1,7 +1,72 @@
 use super::super::*;
 use oxideterm_terminal::TerminalSessionKind;
 
+// Keep lookup and style reuse local to a single synchronous refresh. Mixed
+// splits use the pane's actual protocol; a detached tree still owns its IDs.
+pub(super) struct TerminalPreferenceBatch {
+    locations: HashMap<PaneId, (TabKind, Option<TerminalSessionId>)>,
+    bases: HashMap<&'static str, TerminalUiPreferences>,
+}
+impl TerminalPreferenceBatch {
+    pub(super) fn for_pane(
+        &mut self,
+        app: &WorkspaceApp,
+        pane_id: PaneId,
+        cx: &App,
+    ) -> (TerminalUiPreferences, Option<TerminalSessionId>) {
+        let (kind, session_id) = self
+            .locations
+            .remove(&pane_id)
+            .unwrap_or((TabKind::LocalTerminal, None));
+        let key = tab_background_key(&kind);
+        let base = self
+            .bases
+            .entry(key)
+            .or_insert_with(|| app.terminal_preferences_for_background_key(key, cx));
+        (
+            app.with_pane_history(base.clone(), pane_id, session_id, kind, cx),
+            session_id,
+        )
+    }
+}
+
 impl WorkspaceApp {
+    pub(super) fn terminal_layout(
+        &self,
+        cx: &App,
+    ) -> HashMap<PaneId, (TabKind, Option<TerminalSessionId>)> {
+        let mut locations = HashMap::with_capacity(self.tab_host.read(cx).panes().len());
+        for tab in self.tabs(cx) {
+            if let Some(root) = &tab.root_pane {
+                root.visit_leaves(&mut |id, session| {
+                    locations.entry(id).or_insert_with(|| {
+                        let kind = self
+                            .terminal_tab_kind_for_pane(id, cx)
+                            .unwrap_or_else(|| tab.kind.clone());
+                        (kind, session)
+                    });
+                });
+            }
+        }
+        locations
+    }
+    pub(super) fn terminal_preference_batch(&self, cx: &App) -> TerminalPreferenceBatch {
+        TerminalPreferenceBatch {
+            locations: self.terminal_layout(cx),
+            bases: HashMap::new(),
+        }
+    }
+    pub(super) fn pane_background(
+        &self,
+        background_key: &str,
+        cx: &App,
+    ) -> Option<TerminalBackgroundPreferences> {
+        self.terminal_background_preferences(background_key)
+            .map(|mut background| {
+                background.on_failure = Some(self.background_failure_handler(cx));
+                background
+            })
+    }
     const WORKSPACE_ASYNC_RUNTIME_WORKER_THREADS: usize = 2;
 
     pub(crate) fn new(
@@ -1438,26 +1503,32 @@ impl WorkspaceApp {
         pane_id: PaneId,
         cx: &App,
     ) -> TerminalUiPreferences {
-        let (key, session_id, kind) = self
-            .tabs(cx)
-            .iter()
-            .find_map(|tab| {
-                let root = tab.root_pane.as_ref()?;
-                root.contains_pane(pane_id).then(|| {
-                    (
-                        tab_background_key(
-                            &self
-                                .terminal_tab_kind_for_pane(pane_id, cx)
-                                .unwrap_or_else(|| tab.kind.clone()),
-                        ),
-                        root.session_id_for_pane(pane_id),
-                        self.terminal_tab_kind_for_pane(pane_id, cx)
-                            .unwrap_or_else(|| tab.kind.clone()),
-                    )
-                })
+        let location = self.tabs(cx).iter().find_map(|tab| {
+            let root = tab.root_pane.as_ref()?;
+            root.contains_pane(pane_id)
+                .then(|| (tab.kind.clone(), root.session_id_for_pane(pane_id)))
+        });
+        let (kind, session_id) = location
+            .map(|(kind, id)| {
+                (
+                    self.terminal_tab_kind_for_pane(pane_id, cx).unwrap_or(kind),
+                    id,
+                )
             })
-            .unwrap_or(("local_terminal", None, TabKind::LocalTerminal));
-        let mut preferences = self.terminal_preferences_for_background_key(key, cx);
+            .unwrap_or((TabKind::LocalTerminal, None));
+        let preferences =
+            self.terminal_preferences_for_background_key(tab_background_key(&kind), cx);
+        self.with_pane_history(preferences, pane_id, session_id, kind, cx)
+    }
+
+    pub(super) fn with_pane_history(
+        &self,
+        mut preferences: TerminalUiPreferences,
+        pane_id: PaneId,
+        session_id: Option<TerminalSessionId>,
+        kind: TabKind,
+        cx: &App,
+    ) -> TerminalUiPreferences {
         if let Some(history) = self
             .tab_host
             .read(cx)
@@ -1606,8 +1677,12 @@ impl WorkspaceApp {
                 Some((location.pane_id, pane))
             })
             .collect::<Vec<_>>();
+        if panes.is_empty() {
+            return;
+        }
+        let mut batch = self.terminal_preference_batch(cx);
         for (pane_id, pane) in panes {
-            let application_preferences = self.terminal_preferences_for_pane(pane_id, cx);
+            let (application_preferences, _) = batch.for_pane(self, pane_id, cx);
             pane.update(cx, |pane, cx| {
                 pane.set_preference_overrides(
                     preference_overrides.clone(),
@@ -1625,16 +1700,6 @@ impl WorkspaceApp {
     ) -> TerminalUiPreferences {
         let settings = self.settings_store.settings();
         let terminal = &settings.terminal;
-        let in_band_transfer = &terminal.in_band_transfer;
-        let trzsz_policy =
-            (in_band_transfer.enabled && in_band_transfer.provider == "trzsz").then(|| {
-                oxideterm_terminal::TrzszTransferPolicy {
-                    allow_directory: in_band_transfer.allow_directory,
-                    max_chunk_bytes: in_band_transfer.max_chunk_bytes.max(1) as usize,
-                    max_file_count: in_band_transfer.max_file_count.max(1) as usize,
-                    max_total_bytes: in_band_transfer.max_total_bytes.max(1) as u64,
-                }
-            });
         let clear_screen_shortcut = crate::keybindings::action_definition("terminal.clearScreen")
             .and_then(|definition| {
                 crate::keybindings::effective_combo(
@@ -1651,179 +1716,18 @@ impl WorkspaceApp {
             self.settings_store.path(),
             session_log_settings.directory.as_deref(),
         );
-        TerminalUiPreferences {
-            processing_failed_message: self.i18n.t("terminal.processing_failed"),
-            reconnect_label: self.i18n.t("sessions.actions.reconnect"),
-            reconnect_hint: self.i18n.t("terminal.reconnect_hint"),
-            archive_link_hint: self.i18n.t("terminal.archive.open_hint"),
-            archive_link_modifier_hint: self.i18n.t("terminal.archive.open_modifier_hint"),
-            reconnecting_label: self.i18n.t("connections.monitor.reconnecting"),
-            font_family: terminal
-                .font_family
-                .terminal_family_name(&terminal.custom_font_family),
-            cjk_font_family: terminal_cjk_font_family_preference(&terminal.cjk_font_family),
-            font_ligatures: terminal.font_ligatures,
-            font_size: terminal.font_size as f32,
-            font_weight: terminal.font_weight as f32,
-            character_spacing: terminal.character_spacing as f32,
-            line_height: terminal.line_height as f32,
-            padding_horizontal: terminal.padding_horizontal as f32,
-            padding_vertical: terminal.padding_vertical as f32,
-            cursor_shape: match terminal.cursor_style {
-                SettingsCursorStyle::Block => TerminalCursorShape::Block,
-                SettingsCursorStyle::Underline => TerminalCursorShape::Underline,
-                SettingsCursorStyle::Bar => TerminalCursorShape::Bar,
-            },
-            cursor_blink: terminal.cursor_blink,
-            cursor_trail: terminal.cursor_trail.clone(),
-            scrollback_lines: terminal.scrollback.clamp(
-                oxideterm_settings::TERMINAL_SCROLLBACK_MIN,
-                oxideterm_settings::TERMINAL_SCROLLBACK_MAX,
-            ) as usize,
-            smooth_scroll: terminal.smooth_scroll,
-            optical_bloom: terminal.optical_bloom,
-            crt_effect: terminal.crt_effect,
-            bell_style: match terminal.bell_style {
-                SettingsTerminalBellStyle::Off => TerminalBellStyle::Off,
-                SettingsTerminalBellStyle::SoftFlash => TerminalBellStyle::SoftFlash,
-                SettingsTerminalBellStyle::EdgeGlow => TerminalBellStyle::EdgeGlow,
-                SettingsTerminalBellStyle::CursorPulse => TerminalBellStyle::CursorPulse,
-                SettingsTerminalBellStyle::HeaderStrip => TerminalBellStyle::HeaderStrip,
-            },
-            bell_policy: TerminalBellPolicy::Inherit,
-            paste_protection: terminal.paste_protection,
-            smart_copy: terminal.smart_copy,
-            osc52_clipboard: terminal.osc52_clipboard,
-            osc52_clipboard_read: terminal.osc52_clipboard_read,
-            copy_on_select: terminal.copy_on_select,
-            middle_click_paste: terminal.middle_click_paste,
-            right_click_action: terminal.right_click_action(),
-            open_links_with_modifier: terminal.open_links_with_modifier,
-            detect_file_paths_as_links: terminal.detect_file_paths_as_links,
-            timestamp_hover: terminal.timestamp_hover,
-            semantic_coloring: terminal.semantic_coloring,
-            selection_highlighting: terminal.selection_highlighting,
-            semantic_scheme: TerminalSemanticSchemeSource::new(
-                terminal.semantic_scheme,
-                terminal.active_custom_semantic_scheme(),
-            ),
-            semantic_shell: SemanticShellDialect::Auto,
-            application_mouse_first: terminal.application_mouse_first,
-            selection_requires_shift: terminal.selection_requires_shift,
-            free_type_mode: terminal.free_type_mode,
-            autosuggest_enabled: terminal.autosuggest.enabled,
-            ssh_client_side_history_fallback: terminal.autosuggest.ssh_client_side_history_fallback,
-            backspace_sequence: terminal.backspace_sequence,
-            delete_sequence: terminal.delete_sequence,
-            bidi_enabled: terminal.unicode.bidi_enabled,
-            unicode_width_policy: match terminal.unicode.width_mode {
-                oxideterm_settings::TerminalUnicodeWidthMode::Auto => {
-                    oxideterm_terminal::UnicodeWidthPolicy::Auto
-                }
-                oxideterm_settings::TerminalUnicodeWidthMode::Codepoint => {
-                    oxideterm_terminal::UnicodeWidthPolicy::Codepoint
-                }
-                oxideterm_settings::TerminalUnicodeWidthMode::Grapheme => {
-                    oxideterm_terminal::UnicodeWidthPolicy::Grapheme
-                }
-            },
-            current_directory_awareness_enabled: terminal.command_bar.current_directory_awareness,
-            command_marks_enabled: terminal.command_marks.enabled,
-            command_folding_enabled: terminal.command_marks.folding_enabled,
-            command_marks_user_input_observed: terminal.command_marks.user_input_observed,
-            command_marks_heuristic_detection: terminal.command_marks.heuristic_detection,
-            command_marks_show_hover_actions: terminal.command_marks.show_hover_actions,
-            command_history: SharedTerminalCommandHistory::default(),
-            terminal_encoding: session_terminal_encoding(terminal.terminal_encoding),
-            show_performance_overlay: terminal.show_fps_overlay,
-            performance_overlay_labels: TerminalPerformanceOverlayLabels {
-                tier_boost: self.i18n.t("terminal.performance_overlay.tier_boost"),
-                tier_normal: self.i18n.t("terminal.performance_overlay.tier_normal"),
-                tier_idle: self.i18n.t("terminal.performance_overlay.tier_idle"),
-                backend_local: self.i18n.t("terminal.performance_overlay.backend_local"),
-                backend_ssh: self.i18n.t("terminal.performance_overlay.backend_ssh"),
-                backend_telnet: self.i18n.t("terminal.performance_overlay.backend_telnet"),
-                backend_mosh: self.i18n.t("terminal.performance_overlay.backend_mosh"),
-                backend_et: self.i18n.t("terminal.performance_overlay.backend_et"),
-                backend_serial: self.i18n.t("terminal.performance_overlay.backend_serial"),
-                backend_ble: self.i18n.t("terminal.performance_overlay.backend_ble"),
-                backend_container: self
-                    .i18n
-                    .t("terminal.performance_overlay.backend_container"),
-                backend_sftp_console: self
-                    .i18n
-                    .t("terminal.performance_overlay.backend_sftp_console"),
-                expand: self.i18n.t("terminal.performance_overlay.expand"),
-                collapse: self.i18n.t("terminal.performance_overlay.collapse"),
-                copy: self.i18n.t("terminal.performance_overlay.copy"),
-                copied: self.i18n.t("terminal.performance_overlay.copied"),
-                section_render: self.i18n.t("terminal.performance_overlay.section_render"),
-                section_input: self.i18n.t("terminal.performance_overlay.section_input"),
-                section_io: self.i18n.t("terminal.performance_overlay.section_io"),
-                section_activity: self.i18n.t("terminal.performance_overlay.section_activity"),
-                frame: self.i18n.t("terminal.performance_overlay.frame"),
-                snapshot: self.i18n.t("terminal.performance_overlay.snapshot"),
-                layout: self.i18n.t("terminal.performance_overlay.layout"),
-                paint: self.i18n.t("terminal.performance_overlay.paint"),
-                cache_hit: self.i18n.t("terminal.performance_overlay.cache_hit"),
-                scrollback: self.i18n.t("terminal.performance_overlay.scrollback"),
-                memory: self.i18n.t("terminal.performance_overlay.memory"),
-                writes_per_sec: self.i18n.t("terminal.performance_overlay.writes_per_sec"),
-                pending: self.i18n.t("terminal.performance_overlay.pending"),
-                drained: self.i18n.t("terminal.performance_overlay.drained"),
-                max_chunk: self.i18n.t("terminal.performance_overlay.max_chunk"),
-                drain: self.i18n.t("terminal.performance_overlay.drain"),
-                drain_p95: self.i18n.t("terminal.performance_overlay.drain_p95"),
-                processing: self.i18n.t("terminal.performance_overlay.processing"),
-                lock_wait: self.i18n.t("terminal.performance_overlay.lock_wait"),
-                scroll_snapshot: self.i18n.t("terminal.performance_overlay.scroll_snapshot"),
-                search: self.i18n.t("terminal.performance_overlay.search"),
-                image_prepare: self.i18n.t("terminal.performance_overlay.image_prepare"),
-                lines_unit: self.i18n.t("terminal.performance_overlay.lines_unit"),
-            },
-            render_policy: self.render_policy,
-            background: self.terminal_background_preferences(background_key).map(
-                |mut background| {
-                    background.on_failure = Some(self.background_failure_handler(cx));
-                    background
-                },
-            ),
-            transparent_background: self.window_background_preferences().is_some(),
-            paste_labels: TerminalPasteLabels {
-                edit_title: self.i18n.t("terminal.paste.edit_title"),
-                strip_fence: self.i18n.t("terminal.paste.strip_fence"),
-                send_by_line: self.i18n.t("terminal.paste.send_by_line"),
-                stop_sending: self.i18n.t("terminal.paste.stop_sending"),
-                interrupted: self.i18n.t("terminal.paste.interrupted"),
-                undo: self.i18n.t("terminal.paste.undo"),
-                redo: self.i18n.t("terminal.paste.redo"),
-                editor_menu: oxideterm_gpui_editor::EditorContextMenuLabels {
-                    copy: self.i18n.t("menu.copy"),
-                    cut: self.i18n.t("fileManager.cut"),
-                    paste: self.i18n.t("menu.paste"),
-                    select_all: self.i18n.t("fileManager.selectAll"),
-                },
-                cancel: self.i18n.t("terminal.paste.cancel"),
-                paste: self.i18n.t("terminal.paste.paste"),
-            },
-            kitty_file_transmission_labels: TerminalKittyFileTransmissionLabels {
-                title: self.i18n.t("terminal.kitty_file_transmission.title"),
-                description: self.i18n.t("terminal.kitty_file_transmission.description"),
-                cancel: self.i18n.t("terminal.kitty_file_transmission.cancel"),
-                allow: self.i18n.t("terminal.kitty_file_transmission.allow"),
-                allowed_title: self
-                    .i18n
-                    .t("terminal.kitty_file_transmission.allowed_title"),
-                allowed_description: self
-                    .i18n
-                    .t("terminal.kitty_file_transmission.allowed_description"),
-                failed_title: self.i18n.t("terminal.kitty_file_transmission.failed_title"),
-                failed_description: self
-                    .i18n
-                    .t("terminal.kitty_file_transmission.failed_description"),
-            },
-            autosuggest_labels: TerminalAutosuggestLabels {
-                selection_shortcut: Some({
+        TerminalUiPreferences::from_settings(
+            settings,
+            &self.i18n,
+            oxideterm_gpui_terminal::terminal_ui::TerminalWindowPreferences {
+                render_policy: self.render_policy,
+                background: self.pane_background(background_key, cx),
+                transparent_background: self.window_background_preferences().is_some(),
+                theme: TerminalUiTheme::from_tokens(self.tokens),
+                terminal_encoding: session_terminal_encoding(terminal.terminal_encoding),
+                session_log_directory,
+                clear_screen_shortcut,
+                selection_shortcut: {
                     let shortcuts = ["terminal.suggestPrevious", "terminal.suggestNext"]
                         .into_iter()
                         .filter_map(crate::keybindings::action_definition)
@@ -1841,253 +1745,23 @@ impl WorkspaceApp {
                     } else {
                         shortcuts.join(" / ")
                     }
-                }),
-                history_source: self.i18n.t("terminal.command_bar.source_history"),
-                matches: self.i18n.t("terminal.autosuggest.matches"),
-                navigation_hint: self.i18n.t("terminal.autosuggest.navigation_hint"),
-                dismiss_hint: self.i18n.t("terminal.autosuggest.dismiss_hint"),
-            },
-            command_selection_labels: TerminalCommandSelectionLabels {
-                actions: self.i18n.t("terminal.command_selection.actions"),
-                open_link: self.i18n.t("terminal.command_selection.open_link"),
-                copy: self.i18n.t("terminal.command_selection.copy"),
-                select_all: self
-                    .i18n
-                    .t("settings_view.keybindings.actions.terminal.selectAll"),
+                },
                 select_all_shortcut: tabs::effective_shortcut_label(
                     "terminal.selectAll",
                     &settings.keybindings.overrides,
                 ),
-                copy_all: self
-                    .i18n
-                    .t("settings_view.keybindings.actions.terminal.copyAll"),
                 copy_all_shortcut: tabs::effective_shortcut_label(
                     "terminal.copyAll",
                     &settings.keybindings.overrides,
                 ),
-                copy_title: self.i18n.t("terminal.command_selection.copy_title"),
-                copy_command: self.i18n.t("terminal.command_selection.copy_command"),
-                copy_command_and_output: self
-                    .i18n
-                    .t("terminal.command_selection.copy_command_and_output"),
-                copy_options: self.i18n.t("terminal.command_selection.copy_options"),
-                shell_ide: self.i18n.t("terminal.shell_ide.convert"),
-                shell_ide_preparing: self.i18n.t("terminal.shell_ide.preparing"),
-                send_to_ai: self.i18n.t("terminal.command_selection.send_to_ai"),
-                fill_command_bar: self.i18n.t("terminal.command_selection.fill_command_bar"),
-                insert_selection_into_command: self
-                    .i18n
-                    .t("terminal.command_selection.insert_selection_into_command"),
-                replace_command_with_selection: self
-                    .i18n
-                    .t("terminal.command_selection.replace_command_with_selection"),
-                find: self.i18n.t("terminal.command_selection.find"),
-                manage_triggers: self.i18n.t("terminal.command_selection.manage_triggers"),
-                select_command: self.i18n.t("terminal.command_selection.select_command"),
-                collapse_output: self.i18n.t("terminal.command_selection.collapse_output"),
-                expand_output: self.i18n.t("terminal.command_selection.expand_output"),
-                folded_output: self.i18n.t("terminal.command_selection.folded_output"),
-                folded_exit_code: self.i18n.t("terminal.command_selection.folded_exit_code"),
-                previous_command: self.i18n.t("terminal.command_selection.previous_command"),
-                next_command: self.i18n.t("terminal.command_selection.next_command"),
-                clear_screen: self.i18n.t("terminal.command_selection.clear_screen"),
-                clear_screen_shortcut,
-                long_line_view: self.i18n.t("terminal.long_line_view.menu"),
-                copy_edit_submenu: self.i18n.t("terminal.command_selection.copy_edit_submenu"),
-                commands_submenu: self.i18n.t("terminal.command_selection.commands_submenu"),
-                session_view_submenu: self
-                    .i18n
-                    .t("terminal.command_selection.session_view_submenu"),
+                notice_sink: {
+                    let tx = self.overlay.read(cx).notice_sender();
+                    Arc::new(move |notice| {
+                        let _ = tx.send(notice);
+                    })
+                },
             },
-            modem_labels: TerminalModemLabels {
-                binary_transfer: self.i18n.t("terminal.modem.binary_transfer"),
-                xmodem_upload: self.i18n.t("terminal.modem.xmodem_upload"),
-                xmodem_receive: self.i18n.t("terminal.modem.xmodem_receive"),
-                ymodem_upload: self.i18n.t("terminal.modem.ymodem_upload"),
-                ymodem_receive: self.i18n.t("terminal.modem.ymodem_receive"),
-                zmodem_upload: self.i18n.t("terminal.modem.zmodem_upload"),
-                zmodem_receive: self.i18n.t("terminal.modem.zmodem_receive"),
-                kermit_upload: self.i18n.t("terminal.modem.kermit_upload"),
-                kermit_receive: self.i18n.t("terminal.modem.kermit_receive"),
-                timeout: self.i18n.t("terminal.modem.timeout"),
-                protocol_error: self.i18n.t("terminal.modem.protocol_error"),
-                file_error: self.i18n.t("terminal.modem.file_error"),
-                file_too_large: self.i18n.t("terminal.modem.file_too_large"),
-                buffer_overflow: self.i18n.t("terminal.modem.buffer_overflow"),
-                remote_skipped: self.i18n.t("terminal.modem.remote_skipped"),
-                worker_stopped: self.i18n.t("terminal.modem.worker_stopped"),
-            },
-            control_bar_expand_label: self.i18n.t("terminal.control_bar.show_controls"),
-            control_bar_collapse_label: self.i18n.t("terminal.control_bar.hide_controls"),
-            serial_control_labels: TerminalSerialControlLabels {
-                serial: self.i18n.t("terminal.serial_control.serial"),
-                ble: self.i18n.t("modals.new_connection.transport_ble"),
-                connected: self.i18n.t("terminal.serial_control.connected"),
-                connecting: self.i18n.t("common.status_connecting"),
-                disconnected: self.i18n.t("terminal.serial_control.disconnected"),
-                closed: self.i18n.t("terminal.serial_control.closed"),
-                port_available: self.i18n.t("terminal.serial_control.port_available"),
-                port_missing: self.i18n.t("terminal.serial_control.port_missing"),
-                port_unknown: self.i18n.t("terminal.serial_control.port_unknown"),
-                refresh: self.i18n.t("terminal.serial_control.refresh"),
-                send_break: self.i18n.t("terminal.serial_control.send_break"),
-                dtr: self.i18n.t("terminal.serial_control.dtr"),
-                rts: self.i18n.t("terminal.serial_control.rts"),
-                on: self.i18n.t("terminal.serial_control.on"),
-                off: self.i18n.t("terminal.serial_control.off"),
-                flow_none: self.i18n.t("terminal.serial_control.flow_none"),
-                flow_software: self.i18n.t("terminal.serial_control.flow_software"),
-                flow_hardware: self.i18n.t("terminal.serial_control.flow_hardware"),
-                send_mode: self.i18n.t("terminal.serial_control.send_mode"),
-                display_mode: self.i18n.t("terminal.serial_control.display_mode"),
-                line_ending: self.i18n.t("terminal.serial_control.line_ending"),
-                output_line_ending: self.i18n.t("terminal.serial_control.output_line_ending"),
-                local_echo: self.i18n.t("terminal.serial_control.local_echo"),
-                text_mode: self.i18n.t("terminal.serial_control.text_mode"),
-                hex_mode: self.i18n.t("terminal.serial_control.hex_mode"),
-                mixed_mode: self.i18n.t("terminal.serial_control.mixed_mode"),
-                line_ending_lf: self.i18n.t("terminal.serial_control.line_ending_lf"),
-                line_ending_crlf: self.i18n.t("terminal.serial_control.line_ending_crlf"),
-                line_ending_cr: self.i18n.t("terminal.serial_control.line_ending_cr"),
-                line_ending_none: self.i18n.t("terminal.serial_control.line_ending_none"),
-            },
-            tmux_labels: TerminalTmuxLabels {
-                tmux: self.i18n.t("terminal.tmux.tmux"),
-                initializing: self.i18n.t("terminal.tmux.initializing"),
-                previous_window: self.i18n.t("terminal.tmux.previous_window"),
-                next_window: self.i18n.t("terminal.tmux.next_window"),
-                new_session: self.i18n.t("terminal.tmux.new_session"),
-                close_session: self.i18n.t("terminal.tmux.close_session"),
-                new_window: self.i18n.t("terminal.tmux.new_window"),
-                split_horizontal: self.i18n.t("terminal.tmux.split_horizontal"),
-                split_vertical: self.i18n.t("terminal.tmux.split_vertical"),
-                close_pane: self.i18n.t("terminal.tmux.close_pane"),
-                close_window: self.i18n.t("terminal.tmux.close_window"),
-                detach: self.i18n.t("terminal.tmux.detach"),
-                resize_left: self.i18n.t("terminal.tmux.resize_left"),
-                resize_right: self.i18n.t("terminal.tmux.resize_right"),
-                resize_up: self.i18n.t("terminal.tmux.resize_up"),
-                resize_down: self.i18n.t("terminal.tmux.resize_down"),
-                cancel_mode: self.i18n.t("terminal.tmux.cancel_mode"),
-                command_failed: self.i18n.t("terminal.tmux.command_failed"),
-                rename_session: self.i18n.t("terminal.tmux.rename_session"),
-                rename_window: self.i18n.t("terminal.tmux.rename_window"),
-                command: self.i18n.t("terminal.tmux.command"),
-                command_prompt: self.i18n.t("terminal.tmux.command_prompt"),
-                command_placeholder: self.i18n.t("terminal.tmux.command_placeholder"),
-                name_placeholder: self.i18n.t("terminal.tmux.name_placeholder"),
-                confirm: self.i18n.t("terminal.tmux.confirm"),
-                cancel: self.i18n.t("terminal.tmux.cancel"),
-            },
-            session_log_options: Some(TerminalSessionLogOptions {
-                directory: session_log_directory,
-                directory_template: session_log_settings.directory_template.clone(),
-                include_control_sequences: session_log_settings.include_control_sequences,
-                retention_days: session_log_settings.retention_days.max(0) as u64,
-                allow_retention_cleanup: session_log_settings.directory_cleanup_safe,
-                // Zero is the explicit unlimited setting; positive values keep a byte boundary.
-                max_file_bytes: u64::try_from(session_log_settings.max_file_size_mib)
-                    .ok()
-                    .filter(|size_mib| *size_mib > 0)
-                    .map(|size_mib| size_mib.saturating_mul(1024 * 1024)),
-                file_name_template: session_log_settings.file_name_template.clone(),
-                content_template: session_log_settings.content_template.clone(),
-                file_mode: session_log_settings.file_mode,
-                context: TerminalSessionLogContext::default(),
-            }),
-            session_log_automatic: session_log_settings.automatic,
-            session_log_labels: TerminalSessionLogLabels {
-                start_failed: self.i18n.t("terminal.session_log.start_failed"),
-                write_failed: self.i18n.t("terminal.session_log.write_failed"),
-            },
-            trzsz_labels: TerminalTrzszLabels {
-                select_upload_directory_title: self
-                    .i18n
-                    .t("terminal.trzsz.select_upload_directory_title"),
-                select_upload_directory_description: self
-                    .i18n
-                    .t("terminal.trzsz.select_upload_directory_description"),
-                select_upload_files_title: self.i18n.t("terminal.trzsz.select_upload_files_title"),
-                select_upload_files_description: self
-                    .i18n
-                    .t("terminal.trzsz.select_upload_files_description"),
-                select_download_directory_title: self
-                    .i18n
-                    .t("terminal.trzsz.select_download_directory_title"),
-                select_download_directory_description: self
-                    .i18n
-                    .t("terminal.trzsz.select_download_directory_description"),
-                cancelled_title: self.i18n.t("terminal.trzsz.cancelled_title"),
-                cancelled_description: self.i18n.t("terminal.trzsz.cancelled_description"),
-                completed_title: self.i18n.t("terminal.trzsz.completed_title"),
-                completed_description: self.i18n.t("terminal.trzsz.completed_description"),
-                failed_title: self.i18n.t("terminal.trzsz.failed_title"),
-                failed_description: self.i18n.t("terminal.trzsz.failed_description"),
-                connection_lost_title: self.i18n.t("terminal.trzsz.connection_lost_title"),
-                connection_lost_description: self
-                    .i18n
-                    .t("terminal.trzsz.connection_lost_description"),
-                partial_cleanup_title: self.i18n.t("terminal.trzsz.partial_cleanup_title"),
-                partial_cleanup_description: self
-                    .i18n
-                    .t("terminal.trzsz.partial_cleanup_description"),
-                version_mismatch_title: self.i18n.t("terminal.trzsz.version_mismatch_title"),
-                version_mismatch_description: self
-                    .i18n
-                    .t("terminal.trzsz.version_mismatch_description"),
-                path_invalid_title: self.i18n.t("terminal.trzsz.path_invalid_title"),
-                path_invalid_description: self.i18n.t("terminal.trzsz.path_invalid_description"),
-                symlink_not_supported_title: self
-                    .i18n
-                    .t("terminal.trzsz.symlink_not_supported_title"),
-                symlink_not_supported_description: self
-                    .i18n
-                    .t("terminal.trzsz.symlink_not_supported_description"),
-                conflict_detected_title: self.i18n.t("terminal.trzsz.conflict_detected_title"),
-                conflict_detected_description: self
-                    .i18n
-                    .t("terminal.trzsz.conflict_detected_description"),
-                directory_not_allowed_title: self
-                    .i18n
-                    .t("terminal.trzsz.directory_not_allowed_title"),
-                directory_not_allowed_description: self
-                    .i18n
-                    .t("terminal.trzsz.directory_not_allowed_description"),
-                max_file_count_title: self.i18n.t("terminal.trzsz.max_file_count_title"),
-                max_file_count_description: self
-                    .i18n
-                    .t("terminal.trzsz.max_file_count_description"),
-                max_total_bytes_title: self.i18n.t("terminal.trzsz.max_total_bytes_title"),
-                max_total_bytes_description: self
-                    .i18n
-                    .t("terminal.trzsz.max_total_bytes_description"),
-                disabled_title: self.i18n.t("terminal.trzsz.disabled_title"),
-                disabled_description: self.i18n.t("terminal.trzsz.disabled_description"),
-            },
-            notice_sink: Some({
-                let tx = self.overlay.read(cx).notice_sender();
-                Arc::new(move |notice| {
-                    let _ = tx.send(notice);
-                })
-            }),
-            highlight_rules: terminal_highlight_rules(terminal.effective_highlight_rules()),
-            trzsz_policy,
-            xmodem_block_size: terminal.xmodem_block_size,
-            kermit: terminal.kermit.clone(),
-            drop_fallback_labels: oxideterm_gpui_terminal::TerminalDropFallbackLabels {
-                confirm_title: self.i18n.t("terminal.drop_fallback.confirm_title"),
-                confirm_description: self.i18n.t("terminal.drop_fallback.confirm_description"),
-                confirm_action: self.i18n.t("terminal.drop_fallback.confirm_action"),
-                cancel: self.i18n.t("terminal.drop_fallback.cancel"),
-                directory_unsupported: self.i18n.t("terminal.drop_fallback.directory_unsupported"),
-                single_file_only: self.i18n.t("terminal.drop_fallback.single_file_only"),
-                terminal_busy: self.i18n.t("terminal.drop_fallback.terminal_busy"),
-                trzsz_disabled: self.i18n.t("terminal.drop_fallback.trzsz_disabled"),
-                handshake_timeout: self.i18n.t("terminal.drop_fallback.handshake_timeout"),
-                write_failed: self.i18n.t("terminal.drop_fallback.write_failed"),
-            },
-            theme: TerminalUiTheme::from_tokens(self.tokens),
-        }
+        )
     }
 
     pub(in crate::workspace) fn terminal_background_preferences(
@@ -2209,76 +1883,7 @@ impl WorkspaceApp {
     }
 }
 
-pub(in crate::workspace) fn terminal_preference_overrides(
-    options: ConnectionTerminalOptions,
-    terminal_settings: &oxideterm_settings::TerminalSettings,
-) -> TerminalUiPreferenceOverrides {
-    let semantic_scheme_id = options.semantic_scheme.clone();
-    let semantic_scheme = options.semantic_scheme.as_deref().and_then(|id| match id {
-        "balanced" => Some(TerminalSemanticSchemeSource::new(
-            oxideterm_settings::TerminalSemanticScheme::Balanced,
-            None,
-        )),
-        "conservative" => Some(TerminalSemanticSchemeSource::new(
-            oxideterm_settings::TerminalSemanticScheme::Conservative,
-            None,
-        )),
-        custom_id => terminal_settings
-            .custom_semantic_schemes
-            .iter()
-            .find(|scheme| scheme.id == custom_id)
-            .map(|scheme| {
-                TerminalSemanticSchemeSource::new(
-                    oxideterm_settings::TerminalSemanticScheme::Balanced,
-                    Some(scheme),
-                )
-            }),
-    });
-    let highlight_rule_set = options
-        .highlight_rule_set
-        .as_deref()
-        .and_then(|id| terminal_settings.highlight_rule_set(id));
-    let highlight_rule_set_id = highlight_rule_set.map(|rule_set| rule_set.id.clone());
-    let highlight_rules =
-        highlight_rule_set.map(|rule_set| terminal_highlight_rules(&rule_set.rules));
-    TerminalUiPreferenceOverrides {
-        terminal_encoding: options.encoding.map(terminal_encoding_from_connection),
-        backspace_sequence: options
-            .backspace_sequence
-            .map(terminal_backspace_sequence_from_connection),
-        delete_sequence: options
-            .delete_sequence
-            .map(terminal_delete_sequence_from_connection),
-        semantic_scheme,
-        semantic_scheme_id,
-        highlight_rules,
-        highlight_rule_set_id,
-        semantic_shell: None,
-        local_shell_id: None,
-        session_log_available: match options.session_log_policy {
-            ConnectionTerminalSessionLogPolicy::Disabled => Some(false),
-            ConnectionTerminalSessionLogPolicy::Automatic
-            | ConnectionTerminalSessionLogPolicy::Manual => Some(true),
-            ConnectionTerminalSessionLogPolicy::Inherit => None,
-        },
-        session_log_automatic: match options.session_log_policy {
-            ConnectionTerminalSessionLogPolicy::Disabled => Some(false),
-            ConnectionTerminalSessionLogPolicy::Automatic => Some(true),
-            ConnectionTerminalSessionLogPolicy::Manual => Some(false),
-            ConnectionTerminalSessionLogPolicy::Inherit => None,
-        },
-        session_log_context: None,
-        bell_policy: Some(match options.bell_policy {
-            ConnectionTerminalBellPolicy::Inherit => TerminalBellPolicy::Inherit,
-            ConnectionTerminalBellPolicy::Silent => TerminalBellPolicy::Silent,
-            ConnectionTerminalBellPolicy::TabHighlight => TerminalBellPolicy::TabHighlight,
-            ConnectionTerminalBellPolicy::SoftFlash => TerminalBellPolicy::SoftFlash,
-            ConnectionTerminalBellPolicy::EdgeGlow => TerminalBellPolicy::EdgeGlow,
-            ConnectionTerminalBellPolicy::CursorPulse => TerminalBellPolicy::CursorPulse,
-            ConnectionTerminalBellPolicy::HeaderStrip => TerminalBellPolicy::HeaderStrip,
-        }),
-    }
-}
+pub(in crate::workspace) use oxideterm_gpui_terminal_tools::launch::terminal_preference_overrides;
 
 pub(in crate::workspace) fn terminal_highlight_rules(
     rules: &[HighlightRule],
@@ -2304,6 +1909,7 @@ fn semantic_shell_dialect(shell_id: &str) -> SemanticShellDialect {
 #[cfg(test)]
 mod semantic_scheme_tests {
     use super::*;
+    use oxideterm_connections::ConnectionTerminalSessionLogPolicy;
 
     #[test]
     fn connection_highlight_rule_set_resolves_to_terminal_override() {
