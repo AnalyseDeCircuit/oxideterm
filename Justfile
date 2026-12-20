@@ -12,6 +12,10 @@ fmt:
 run *args:
     cargo run {{ args }}
 
+# Prune stale Cargo build-dir-v2 and incremental hash caches while keeping active artifacts.
+sweep *args:
+    {{ python }} scripts/build/sweep_target.py {{ args }}
+
 # Generate the aggregated third-party license notices.
 notices:
     {{ python }} scripts/release/generate_third_party_notices.py
