@@ -1,5 +1,8 @@
 use super::*;
-use crate::workspace::{WorkspaceWindowShell, session_manager::tests::isolated_workspace_fixture};
+use crate::workspace::{
+    WorkspaceWindowShell, session_manager::tests::isolated_workspace_fixture,
+    window_registry::WindowRole, window_shell::observe_window_close,
+};
 use gpui::{AppContext, TestAppContext};
 use oxideterm_public_mcp::{ApprovalStatus, ClientApprovalMode, RegisteredClient, ToolGroup};
 use serde_json::{Value, json};
@@ -354,8 +357,26 @@ fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(cx: &mut TestA
             })
         })
         .unwrap();
-    eprintln!("MCP discovery: opening survivor and closing origin");
-    let _survivor = cx.add_window(|window, cx| WorkspaceWindowShell::new(ws.clone(), window, cx));
+    eprintln!("MCP discovery: opening survivor");
+    // Keep the workspace and its delivery route alive without mounting the
+    // origin's focused TerminalPane in two host windows at once.
+    let survivor = cx.add_window(|_, _| gpui::Empty);
+    let _survivor_close = survivor
+        .update(cx, |_, window, cx| {
+            let session = ws.clone();
+            let registration = session.update(cx, |ws, cx| {
+                let registration = ws.reserve_workspace_window(WindowRole::Main);
+                assert!(ws.commit_workspace_window(registration, window.window_handle(), cx));
+                registration
+            });
+            observe_window_close(window, cx, move |id, cx| {
+                session.update(cx, |ws, cx| {
+                    ws.release_workspace_window(registration, id, cx);
+                });
+            })
+        })
+        .unwrap();
+    eprintln!("MCP discovery: closing origin");
     origin
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
@@ -368,6 +389,10 @@ fn public_mcp_closing_discovery_window_releases_only_its_ssh_form(cx: &mut TestA
     assert_eq!(operation(cx, &pending)["stage"], "cancelled");
     assert_eq!(terminal(cx)["lifecycle"], "running");
     ws.update(cx, |ws, cx| {
+        assert_eq!(
+            ws.window_registry.handle_for_role(WindowRole::Main),
+            Some(survivor.into())
+        );
         assert!(ws.terminal_pane_for_session(undelivered, cx).is_none());
         assert!(ws.connection_form_state(cx).form.is_none());
         ws.connections.flow.update(cx, |flow, cx| {
