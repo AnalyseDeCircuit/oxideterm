@@ -7870,6 +7870,7 @@ dependencies = [
  "oxideterm-gpui-settings-view",
  "oxideterm-gpui-sftp",
  "oxideterm-gpui-shell",
+ "oxideterm-gpui-ssh-runtime",
  "oxideterm-gpui-terminal",
  "oxideterm-gpui-terminal-tools",
  "oxideterm-gpui-ui",
@@ -8459,6 +8460,35 @@ dependencies = [
  "serde",
  "serde_json",
  "web-time",
+]
+
+[[package]]
+name = "oxideterm-gpui-ssh-runtime"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "oxideterm-ai",
+ "oxideterm-connections",
+ "oxideterm-discovery",
+ "oxideterm-forwarding",
+ "oxideterm-gpui-connections",
+ "oxideterm-gpui-platform",
+ "oxideterm-gpui-settings-view",
+ "oxideterm-gpui-terminal",
+ "oxideterm-i18n",
+ "oxideterm-session-adapter",
+ "oxideterm-settings",
+ "oxideterm-sftp",
+ "oxideterm-ssh",
+ "oxideterm-terminal",
+ "oxideterm-workspace",
+ "parking_lot",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

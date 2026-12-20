@@ -298,15 +298,16 @@ impl WorkspaceApp {
             open_sftp_on_connect,
             ..
         } = &mut intent
-            && let Some((node_id, node_config)) = crate::workspace::tabs::prepare_saved_proxy_reuse(
-                &mut self.saved_ssh_nodes,
-                &mut self.ssh_nodes,
-                &self.node_router,
-                &self.connection_store,
-                id,
-                &config,
-                &title,
-            )
+            && let Some((node_id, node_config)) =
+                oxideterm_gpui_ssh_runtime::nodes::prepare_saved_proxy_reuse(
+                    &mut self.saved_ssh_nodes,
+                    &mut self.ssh_nodes,
+                    &self.node_router,
+                    &self.connection_store,
+                    id,
+                    &config,
+                    &title,
+                )
         {
             self.associate_existing_node_with_saved_connection(&node_id, id);
             self.sync_saved_ssh_tools(cx);

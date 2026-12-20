@@ -27,6 +27,7 @@ members = [
   "crates/connection/oxideterm-gpui-connections",
   "crates/connection/oxideterm-gpui-forwards",
   "crates/connection/oxideterm-gpui-host-tools",
+  "crates/connection/oxideterm-gpui-ssh-runtime",
   "crates/connection/oxideterm-local-command",
   "crates/connection/oxideterm-mosh",
   "crates/connection/oxideterm-network-proxy",
@@ -216,6 +217,7 @@ oxideterm-gpui-remote-desktop = { path = "crates/desktop/oxideterm-gpui-remote-d
 oxideterm-gpui-settings-view = { path = "crates/settings/oxideterm-gpui-settings-view" }
 oxideterm-gpui-sftp = { path = "crates/transfer/oxideterm-gpui-sftp" }
 oxideterm-gpui-shell = { path = "crates/ui/oxideterm-gpui-shell" }
+oxideterm-gpui-ssh-runtime = { path = "crates/connection/oxideterm-gpui-ssh-runtime" }
 oxideterm-gpui-terminal = { path = "crates/terminal/oxideterm-gpui-terminal" }
 oxideterm-gpui-terminal-tools = { path = "crates/terminal/oxideterm-gpui-terminal-tools" }
 oxideterm-gpui-terminal-view = { path = "crates/terminal/oxideterm-gpui-terminal-view" }

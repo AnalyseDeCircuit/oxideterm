@@ -1,0 +1,256 @@
+// Copyright (C) 2026 AnalyseDeCircuit
+// SPDX-License-Identifier: GPL-3.0-only
+
+use super::*;
+
+impl WorkspaceRuntimeEntity {
+    pub fn start_reconnect_grace_probe(&mut self, request: ReconnectGraceProbeRequest) {
+        self.cancel_reconnect_grace_probe(&request.node_id);
+        let registry = self.ssh_registry.clone();
+        let reconnect_tx = self.reconnect_worker_tx.clone();
+        let timing = self.reconnect_orchestrator.timing();
+        let task_node_id = request.node_id.clone();
+        let task_job_id = request.job_id.clone();
+        let task = self.task_runtime.spawn(async move {
+            let ReconnectGraceProbeRequest {
+                node_id,
+                connection_id,
+                affected_transfer_nodes,
+                old_connections_by_node,
+                old_connection_count,
+                progress_store,
+                job_id,
+            } = request;
+            let mut transfers_by_node = Vec::new();
+            for (affected_node_id, old_connection_id) in affected_transfer_nodes {
+                if let Ok(transfers) = progress_store.list_incomplete(&old_connection_id).await {
+                    let transfer_ids = transfers
+                        .into_iter()
+                        .filter(StoredTransferProgress::is_incomplete)
+                        .map(|transfer| transfer.transfer_id)
+                        .collect::<Vec<_>>();
+                    if !transfer_ids.is_empty() {
+                        transfers_by_node.push(ReconnectNodeTransferSnapshot {
+                            node_id: affected_node_id.0,
+                            transfer_ids,
+                        });
+                    }
+                }
+            }
+            let transfer_count = transfers_by_node
+                .iter()
+                .map(|entry| entry.transfer_ids.len())
+                .sum::<usize>();
+            let detail =
+                format!("{transfer_count} transfer(s), {old_connection_count} connection(s)");
+            let _ = reconnect_tx.send(ReconnectWorkerResult::SftpTransfersSnapshotted {
+                node_id: node_id.clone(),
+                transfers_by_node,
+                detail,
+                job_id: job_id.clone(),
+            });
+
+            let started_at = tokio::time::Instant::now();
+            loop {
+                match registry
+                    .probe_single_connection(&connection_id, timing.proactive_keepalive_timeout)
+                    .await
+                {
+                    ProbeConnectionStatus::Alive => {
+                        let mut recovered_connections = Vec::new();
+                        for old_connection in &old_connections_by_node {
+                            if old_connection.node_id == node_id.0 {
+                                continue;
+                            }
+                            if matches!(
+                                registry
+                                    .probe_single_connection(
+                                        &old_connection.old_connection_id,
+                                        timing.proactive_keepalive_timeout,
+                                    )
+                                    .await,
+                                ProbeConnectionStatus::Alive
+                            ) {
+                                recovered_connections.push((
+                                    NodeId::new(old_connection.node_id.clone()),
+                                    old_connection.old_connection_id.clone(),
+                                ));
+                            }
+                        }
+                        let _ = reconnect_tx.send(ReconnectWorkerResult::GraceRecovered {
+                            node_id,
+                            connection_id,
+                            recovered_connections,
+                            job_id,
+                        });
+                        return;
+                    }
+                    ProbeConnectionStatus::NotFound => {
+                        let detail =
+                            format!("connection {connection_id} is unavailable for grace probe");
+                        let _ = reconnect_tx.send(ReconnectWorkerResult::GraceExpired {
+                            node_id,
+                            connection_id,
+                            detail,
+                            job_id,
+                        });
+                        return;
+                    }
+                    ProbeConnectionStatus::Dead | ProbeConnectionStatus::NotApplicable => {
+                        if started_at.elapsed() >= timing.grace_period {
+                            let detail = format!(
+                                "connection {connection_id} did not recover within {:?}",
+                                timing.grace_period
+                            );
+                            let _ = reconnect_tx.send(ReconnectWorkerResult::GraceExpired {
+                                node_id,
+                                connection_id,
+                                detail,
+                                job_id,
+                            });
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                    }
+                }
+            }
+        });
+        // A reconnect probe can outlive its initiating UI action, so the
+        // runtime owner retains cancellation until the terminal result arrives.
+        self.reconnect_grace_probe_tasks
+            .insert(task_node_id, (task_job_id, task.abort_handle()));
+    }
+
+    pub fn node_has_in_flight_transport(&self, node_id: &NodeId) -> bool {
+        self.node_transport_attempts.contains_key(node_id)
+    }
+
+    pub fn node_has_in_flight_connection(&self, node_id: &NodeId) -> bool {
+        self.node_transport_attempts.contains_key(node_id)
+            || self.connection_chain_contains(node_id)
+    }
+
+    pub fn cancel_reconnect_grace_probe(&mut self, node_id: &NodeId) {
+        if let Some((_, abort_handle)) = self.reconnect_grace_probe_tasks.remove(node_id) {
+            abort_handle.abort();
+        }
+    }
+
+    pub(super) fn complete_reconnect_grace_probe(&mut self, node_id: &NodeId, job_id: &str) {
+        if self
+            .reconnect_grace_probe_tasks
+            .get(node_id)
+            .is_some_and(|(current_job_id, _)| current_job_id == job_id)
+        {
+            self.reconnect_grace_probe_tasks.remove(node_id);
+        }
+    }
+
+    pub fn apply_grace_recovery(
+        &self,
+        root_node_id: &NodeId,
+        root_connection_id: &str,
+        recovered_connections: Vec<(NodeId, String)>,
+    ) -> Vec<NodeId> {
+        let mut recovered_node_ids = Vec::new();
+        for (node_id, connection_id) in
+            std::iter::once((root_node_id.clone(), root_connection_id.to_string()))
+                .chain(recovered_connections)
+        {
+            let connection_matches_node =
+                self.node_router.connection_id_for_node(&node_id).as_deref()
+                    == Some(connection_id.as_str());
+            let has_physical_transport = self
+                .ssh_registry
+                .get(&connection_id)
+                .is_some_and(|handle| handle.has_physical());
+            if !connection_matches_node
+                || !has_physical_transport
+                || self
+                    .node_router
+                    .runtime_store()
+                    .discovery_origin(&node_id)
+                    .is_some_and(|origin| origin.invalidation().is_cancelled())
+            {
+                continue;
+            }
+            let Some(connection) = self
+                .ssh_registry
+                .mark_state_without_event(&connection_id, ConnectionState::Active)
+            else {
+                continue;
+            };
+            let _ =
+                self.node_router
+                    .sync_connection_state(&node_id, &connection, "grace recovered");
+            if self
+                .node_router
+                .node_state(&node_id)
+                .is_ok_and(|snapshot| snapshot.state.readiness == NodeReadiness::Ready)
+            {
+                recovered_node_ids.push(node_id);
+            }
+        }
+        recovered_node_ids
+    }
+
+    pub(super) fn apply_grace_expiration(&self, connection_id: &str) {
+        if let Some(connection) = self
+            .ssh_registry
+            .mark_state_without_event(connection_id, ConnectionState::LinkDown)
+            && let Some(event) = self
+                .node_router
+                .sync_connection_state_by_connection_id(&connection, "grace expired")
+        {
+            self.node_router.emitter().emit(event);
+        }
+    }
+
+    pub fn cascade_connection_status_to_children(
+        &self,
+        root_node_id: &NodeId,
+        affected_connection_ids: Option<&[String]>,
+        state: NodeReadiness,
+        reason: String,
+    ) -> Vec<NodeId> {
+        let connection_state = match state {
+            NodeReadiness::Error => ConnectionState::LinkDown,
+            NodeReadiness::Disconnected => ConnectionState::Disconnected,
+            NodeReadiness::Ready | NodeReadiness::Connecting => return Vec::new(),
+        };
+        let affected_node_ids = self
+            .node_router
+            .connection_id_for_node(root_node_id)
+            .map(|root_connection_id| {
+                affected_connection_ids
+                    .map(|connection_ids| connection_ids.to_vec())
+                    .unwrap_or_else(|| {
+                        self.ssh_registry
+                            .descendant_connection_infos(&root_connection_id)
+                            .into_iter()
+                            .map(|info| info.connection_id)
+                            .collect()
+                    })
+                    .into_iter()
+                    .filter_map(|connection_id| {
+                        self.node_router.node_id_for_connection(&connection_id)
+                    })
+                    .filter(|node_id| node_id != root_node_id)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        for affected_node_id in &affected_node_ids {
+            let _ = self.node_router.sync_node_readiness_event(
+                affected_node_id,
+                state.clone(),
+                reason.clone(),
+            );
+            if let Some(connection_id) = self.node_router.connection_id_for_node(affected_node_id) {
+                let _ = self
+                    .ssh_registry
+                    .mark_state_without_event(&connection_id, connection_state.clone());
+            }
+        }
+        affected_node_ids
+    }
+}

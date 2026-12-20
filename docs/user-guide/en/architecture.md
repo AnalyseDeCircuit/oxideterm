@@ -927,7 +927,7 @@ flowchart TB
 
 The release path is based on registered consumers and connection identity, not foreground-tab visibility. A jump child retains its parent route while it needs that transport. Native OxideSens and plugin hooks are not separate `ConnectionConsumer` variants; an external Public MCP node lease is.
 
-Implementation: [connection_registry](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs), [runtime_entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs).
+Implementation: [connection_registry](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs), [WorkspaceRuntimeEntity](../../../crates/connection/oxideterm-gpui-ssh-runtime/src/runtime.rs).
 
 The SSH connection pool keeps remote runtime state separate from UI tabs.
 
@@ -1594,7 +1594,7 @@ flowchart TB
 
 The runtime coordinates recovery and rejects late results after cancellation or job replacement. A discovered SSH node uses an explicit provider re-resolution path rather than the saved-connection grace retry. AI and plugin callers reacquire resources through their own runtime boundaries.
 
-Implementation: [reconnect owner](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [SSH recovery stages](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/nodes.rs), [discovered SSH reconnect](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs).
+Implementation: [reconnect owner](../../../crates/connection/oxideterm-gpui-ssh-runtime/src/runtime.rs), [SSH recovery stages](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/nodes.rs), [discovered SSH reconnect](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery/open.rs).
 
 Reconnect is a workflow across several subsystems, not a terminal-only event.
 
@@ -2421,13 +2421,13 @@ flowchart TB
 
 This map locates implementation responsibilities. The tables below identify the concrete files; the subsystem diagrams explain channel acquisition, mutation and cleanup. A line to a domain family is not permission for every UI module to open a transport directly.
 
-Implementation: [workspace](../../../crates/app/oxideterm-gpui-app/src/workspace.rs), [runtime_entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [entity](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs).
+Implementation: [workspace](../../../crates/app/oxideterm-gpui-app/src/workspace.rs), [WorkspaceRuntimeEntity](../../../crates/connection/oxideterm-gpui-ssh-runtime/src/runtime.rs), [entity](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/entity.rs).
 
 ### GPUI Workspace Modules
 
 | Module | Responsibility | User-Visible Result |
 |---|---|---|
-| `workspace.rs` and `workspace/root/*` | Compose the top-level workspace and construct app services; long-lived node/reconnect ownership lives in `workspace/runtime_entity.rs` and domain crates | The app opens into one coherent desktop workspace without making the root view the owner of every transport |
+| `workspace.rs` and `workspace/root/*` | Compose the top-level workspace and construct app services; long-lived node/reconnect ownership lives in `oxideterm-gpui-ssh-runtime` and domain crates | The app opens into one coherent desktop workspace without making the root view the owner of every transport |
 | `workspace/tabs/*` | Create, select, render, and reconnect tab-bound views | Terminal, SFTP, IDE, and utility pages can be opened, closed, and restored independently |
 | `workspace/pane_tree.rs` | Hold split-pane layout state | Users can arrange work without changing the underlying node or session ownership |
 | `workspace/sidebar/*` | Render activity navigation and mount the session and AI sidebars | Navigation stays stable while the active work surface changes |
@@ -2438,7 +2438,7 @@ Implementation: [workspace](../../../crates/app/oxideterm-gpui-app/src/workspace
 | `oxideterm-gpui-file-manager/src` · `workspace/file_manager/*` | Owns local browsing and file views; the workspace connects them to windows and tabs | Local file workflows use the same desktop patterns as remote files |
 | `workspace/graphics.rs` and `workspace/graphics_vnc.rs` | Render graphics sessions, connect the VNC viewer, and route pointer/keyboard input | Visual remote workflows are separate app surfaces, not terminal scrollback |
 | `workspace/remote_desktop/*` | Resolve remote desktop targets, open viewer tabs, and bridge provider/helper lifecycle into the workspace | RDP/VNC/SPICE sessions use the same tab shell while keeping protocol work outside the app crate |
-| `workspace/runtime_entity.rs` | Own long-lived node subscriptions, reconnect workers, runtime shutdown, and terminal-consumer bookkeeping | Closing a terminal consumer does not accidentally close a shared node or transport |
+| `oxideterm-gpui-ssh-runtime` | Own long-lived node subscriptions, reconnect workers, runtime shutdown, and terminal-consumer bookkeeping | Closing a terminal consumer does not accidentally close a shared node or transport |
 | `workspace/ide.rs` and IDE crates | Open folders, route file operations, and manage editor state | Remote editing is presented as a workspace, not as raw SFTP operations |
 | `oxideterm-gpui-forwards/src` · `workspace/forwards/*` | Owns rule views and editing; the forwarding service manages listeners | Port forwarding is visible and recoverable from the desktop app |
 | `oxideterm-gpui-settings-view/src` · `workspace/settings/*` | Renders settings pages and holds page-local interaction state; the workspace applies settings to active services | Configuration is app-first and persists through the shared settings model |
@@ -2991,7 +2991,7 @@ flowchart TB
 
 Idle is a transport-pool state: a node binding can keep the transport addressable, but a jump child or other active consumer prevents idle retirement. A grace probe can recover the existing transport; a rebuild restores consumers against the replacement. Discovery-backed reconnects can refresh their resolved target rather than enter the ordinary grace-probe path.
 
-Implementation: [connection registry](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs), [runtime entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [reconnect policy](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/nodes.rs).
+Implementation: [connection registry](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs), [runtime entity](../../../crates/connection/oxideterm-gpui-ssh-runtime/src/runtime.rs), [reconnect policy](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/nodes.rs).
 
 | State | Meaning | User Impact |
 |---|---|---|
@@ -3258,7 +3258,7 @@ flowchart TB
 
 Each lane has its own delivery and cleanup. Notifications come from the consumer that handles the event, such as the workspace bridge handling a pending Public MCP approval.
 
-Implementation: [node runtime entity](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs), [Host Tools delivery](../../../crates/connection/oxideterm-gpui-host-tools/src/delivery.rs), [discovery workspace bridge](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs), and [Public MCP workspace bridge](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp.rs).
+Implementation: [node runtime entity](../../../crates/connection/oxideterm-gpui-ssh-runtime/src/runtime.rs), [Host Tools delivery](../../../crates/connection/oxideterm-gpui-host-tools/src/delivery.rs), [discovery workspace bridge](../../../crates/app/oxideterm-gpui-app/src/workspace/discovery.rs), and [Public MCP workspace bridge](../../../crates/app/oxideterm-gpui-app/src/workspace/public_mcp.rs).
 
 ### Event Sources
 
@@ -3494,7 +3494,7 @@ flowchart TB
 | Terminal parsing, grid and history | Workspace forks of `vte` and `alacritty_terminal`; `oxideterm-terminal-emulator` builds snapshots from `oxideterm-terminal-model` rows and cells |
 | BLE terminal transport | `oxideterm-ble`, `oxideterm-terminal/src/session/ble.rs` |
 | Terminal modem transfers | `oxideterm-modem-transfer`, terminal modem worker integration |
-| SSH, node routing, reconnect | `oxideterm-ssh`, `oxideterm-topology`, `oxideterm-session-adapter` |
+| SSH, node routing, reconnect | `oxideterm-ssh`, `oxideterm-topology`, `oxideterm-session-adapter`, `oxideterm-gpui-ssh-runtime` |
 | Host Tools and connection monitoring | `oxideterm-gpui-host-tools` owns the panels and results; `oxideterm-connection-monitor` probes and models Docker, Podman, WSL, nerdctl and Redis resources |
 | File views and transfers | `oxideterm-gpui-file-manager`, `oxideterm-gpui-sftp`, `oxideterm-local-files`, `oxideterm-sftp`, `oxideterm-ftp` |
 | Saved connections | `oxideterm-connections`, `oxideterm-gpui-connections` |

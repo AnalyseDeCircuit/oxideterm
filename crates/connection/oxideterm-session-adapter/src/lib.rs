@@ -10,6 +10,8 @@
 mod auth;
 mod mosh;
 mod proxy;
+pub mod restore;
+pub mod routes;
 mod runtime_settings;
 mod ssh;
 

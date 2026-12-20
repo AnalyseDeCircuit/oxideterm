@@ -63,6 +63,7 @@ oxideterm-terminal-tools.workspace = true
 oxideterm-gpui-palette.workspace = true
 oxideterm-gpui-plugins.workspace = true
 oxideterm-gpui-shell.workspace = true
+oxideterm-gpui-ssh-runtime.workspace = true
 oxideterm-gpui-ui.workspace = true
 oxideterm-editor-syntax.workspace = true
 oxideterm-environment.workspace = true

@@ -37,10 +37,6 @@ pub(super) fn node_readiness_became_unavailable(
     ) && matches!(current, NodeReadiness::Error | NodeReadiness::Disconnected)
 }
 
-pub(super) fn reconnect_cascade_child_should_start(readiness: &NodeReadiness) -> bool {
-    matches!(readiness, NodeReadiness::Error | NodeReadiness::Connecting)
-}
-
 #[cfg(test)]
 mod node_reconnect_helper_tests {
     use super::*;

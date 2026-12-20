@@ -66,7 +66,5 @@ pub(in crate::workspace) use cli_companion::{
 };
 pub(in crate::workspace) use oxideterm_gpui_settings_view::remote_shell::{
     RemoteShellIntegrationAction, RemoteShellIntegrationCardSnapshot,
-    RemoteShellIntegrationConfirmSnapshot, RemoteShellIntegrationConfirmSource,
-    RemoteShellIntegrationFailure, RemoteShellIntegrationGateOutcome, RemoteShellIntegrationNotice,
-    RemoteShellIntegrationRuntimeState,
+    RemoteShellIntegrationConfirmSource, RemoteShellIntegrationNotice,
 };

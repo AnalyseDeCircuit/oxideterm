@@ -1,7 +1,6 @@
 use super::nodes_reconnect_helpers::{
     event_log_severity_for_connection_status, event_log_title_for_node_readiness,
     node_readiness_became_ready, node_readiness_became_unavailable,
-    reconnect_cascade_child_should_start,
 };
 use super::*;
 use crate::workspace::forwards::reconnect_forward_rule_from_rule;
@@ -1216,71 +1215,35 @@ impl WorkspaceApp {
     }
 
     fn schedule_grace_period_reconnect(&mut self, node_id: &NodeId, cx: &mut Context<Self>) {
-        if !self.settings_store.settings().reconnect.enabled
-            || self
-                .node_router
-                .runtime_store()
-                .discovery_origin(node_id)
-                .is_some()
-        {
-            return;
+        if self.settings_store.settings().reconnect.enabled {
+            self.workspace_runtime.update(cx, |runtime, cx| {
+                runtime.schedule_grace_reconnect(node_id, cx)
+            });
         }
-        if self
-            .workspace_runtime
-            .read(cx)
-            .has_active_reconnect_job(node_id)
-        {
-            return;
-        }
-        self.workspace_runtime.update(cx, |runtime, cx| {
-            runtime.queue_reconnect_root(node_id.clone(), cx);
-        });
     }
 
     fn start_grace_period_reconnect(&mut self, node_id: &NodeId, cx: &mut Context<Self>) {
-        if self
-            .node_router
-            .runtime_store()
-            .discovery_origin(node_id)
-            .is_some()
-        {
-            return;
-        }
         let Some(node) = self.ssh_nodes.get(node_id) else {
             return;
         };
-        let node_title = node.title.clone();
-        let Some(connection_id) = self.node_router.connection_id_for_node(node_id) else {
-            return;
-        };
-        if self
+        let claim = self
             .workspace_runtime
-            .read(cx)
-            .has_active_reconnect_job(node_id)
-        {
-            return;
-        }
-        if self.has_active_reconnect_job_for_ancestor(node_id, cx) {
-            return;
-        }
-        let expected_connection_id = self.node_router.connection_id_for_node(node_id);
-        let pipeline_claim = self.workspace_runtime.update(cx, |runtime, cx| {
-            runtime.claim_reconnect_pipeline(node_id, expected_connection_id, cx)
-        });
-        match pipeline_claim {
-            runtime_entity::ReconnectPipelineClaim::Acquired => {}
-            runtime_entity::ReconnectPipelineClaim::Requeued => return,
-            runtime_entity::ReconnectPipelineClaim::Exhausted => {
+            .update(cx, |runtime, cx| runtime.claim_grace_reconnect(node_id, cx));
+        let (connection_id, affected_nodes) = match claim {
+            runtime_entity::GraceClaim::Start {
+                connection_id,
+                affected_nodes,
+            } => (connection_id, affected_nodes),
+            runtime_entity::GraceClaim::Skip => return,
+            runtime_entity::GraceClaim::Exhausted => {
                 self.finish_reconnect_job(node_id, Err("Pipeline queue exhausted".to_string()), cx);
                 return;
             }
-        }
-
-        let mut affected_nodes = self.node_router.subtree_postorder(node_id);
-        affected_nodes.reverse();
+        };
+        let node_title = node.title.clone();
         let snapshot = self.node_reconnect_snapshot(node_id, &affected_nodes, cx);
         let old_connections_by_node = snapshot.old_connections_by_node.clone();
-        let old_connection_ids = snapshot.old_connection_ids.clone();
+        let old_connection_count = snapshot.old_connection_ids.len();
         let reconnect_job = self
             .workspace_runtime
             .read(cx)
@@ -1315,7 +1278,7 @@ impl WorkspaceApp {
             connection_id,
             affected_transfer_nodes,
             old_connections_by_node,
-            old_connection_count: old_connection_ids.len(),
+            old_connection_count,
             progress_store: self.sftp_progress_store.clone(),
             job_id: reconnect_job.job_id,
         };
@@ -1330,69 +1293,18 @@ impl WorkspaceApp {
         affected_nodes: &[NodeId],
         cx: &mut Context<Self>,
     ) -> ReconnectSnapshot {
-        let terminal_sessions_by_node = affected_nodes
-            .iter()
-            .filter_map(|affected_node_id| {
-                let terminal_ids = self
-                    .workspace_runtime
-                    .read(cx)
-                    .ssh_terminal_session_ids_for_node(affected_node_id)
-                    .into_iter()
-                    .map(|session_id| session_id.0.to_string())
-                    .collect::<Vec<_>>();
-                (!terminal_ids.is_empty()).then_some(ReconnectNodeTerminalSnapshot {
-                    node_id: affected_node_id.0.clone(),
-                    old_terminal_session_ids: terminal_ids,
-                })
-            })
-            .collect::<Vec<_>>();
-        let old_terminal_session_ids = terminal_sessions_by_node
-            .iter()
-            .flat_map(|entry| entry.old_terminal_session_ids.iter().cloned())
-            .collect::<Vec<_>>();
-        let old_connections_by_node = affected_nodes
-            .iter()
-            .filter_map(|affected_node_id| {
-                self.node_router
-                    .connection_id_for_node(affected_node_id)
-                    .map(|old_connection_id| ReconnectNodeConnectionSnapshot {
-                        node_id: affected_node_id.0.clone(),
-                        old_connection_id,
-                    })
-            })
-            .collect::<Vec<_>>();
-        let old_connection_ids = old_connections_by_node
-            .iter()
-            .map(|entry| entry.old_connection_id.clone())
-            .collect::<Vec<_>>();
-        let snapshot_reader = self.forwarding_service.track_forward_restore();
-        let forward_rules = self.forward_rules_snapshot_for_nodes(affected_nodes);
+        let mut snapshot = self
+            .workspace_runtime
+            .read(cx)
+            .snapshot_sessions(node_id, affected_nodes);
+        let reader = self.forwarding_service.track_forward_restore();
+        let rules = self.forward_rules_snapshot_for_nodes(affected_nodes);
         self.workspace_runtime.update(cx, |runtime, _| {
-            if forward_rules.is_empty() {
-                runtime.reconnect_forward_snapshot_readers.remove(node_id);
-            } else {
-                runtime
-                    .reconnect_forward_snapshot_readers
-                    .insert(node_id.clone(), snapshot_reader);
-            }
+            runtime.record_forward_snapshot(node_id, &mut snapshot, rules, reader);
         });
-        let active_port_forward_ids = forward_rules
-            .iter()
-            .flat_map(|entry| entry.rules.iter().map(|rule| rule.id.clone()))
-            .collect::<Vec<_>>();
-        let ide_snapshot = self.ide_snapshot_for_nodes(affected_nodes, cx);
-        ReconnectSnapshot {
-            node_id: node_id.0.clone(),
-            old_terminal_session_ids,
-            terminal_sessions_by_node,
-            forward_rules,
-            active_port_forward_ids,
-            old_connections_by_node,
-            old_connection_ids,
-            ide_snapshot,
-            snapshot_at: Some(SystemTime::now()),
-            ..ReconnectSnapshot::default()
-        }
+        snapshot.ide_snapshot = self.ide_snapshot_for_nodes(affected_nodes, cx);
+        snapshot.snapshot_at = Some(SystemTime::now());
+        snapshot
     }
 
     fn start_reconnect_cascade_after_grace_expired(
@@ -1400,29 +1312,11 @@ impl WorkspaceApp {
         root_node_id: &NodeId,
         cx: &mut Context<Self>,
     ) {
-        if self.workspace_runtime.update(cx, |runtime, _| {
-            runtime.defer_reconnect_until_chain_release(root_node_id)
-        }) {
+        let Some(cascade_node_ids) = self.workspace_runtime.update(cx, |runtime, _| {
+            runtime.plan_reconnect_cascade(root_node_id)
+        }) else {
             return;
-        }
-        let mut affected_nodes = self.node_router.subtree_postorder(root_node_id);
-        affected_nodes.reverse();
-        if affected_nodes.is_empty() {
-            affected_nodes.push(root_node_id.clone());
-        }
-
-        let cascade_node_ids = affected_nodes
-            .iter()
-            .filter(|affected_node_id| *affected_node_id != root_node_id)
-            .filter(|affected_node_id| {
-                self.node_router
-                    .node_state(affected_node_id)
-                    .is_ok_and(|snapshot| {
-                        reconnect_cascade_child_should_start(&snapshot.state.readiness)
-                    })
-            })
-            .cloned()
-            .collect::<Vec<_>>();
+        };
         if self.connection_trace_node_is_ready(root_node_id) {
             // The preceding chain may already have restored this node.
             self.workspace_runtime.update(cx, |runtime, _| {
@@ -1452,29 +1346,10 @@ impl WorkspaceApp {
         generation: u64,
         cx: &mut Context<Self>,
     ) -> bool {
-        while let Some((node_id, _parent_handoff)) =
-            self.workspace_runtime.update(cx, |runtime, _cx| {
-                runtime.take_next_reconnect_cascade_node(generation)
-            })
+        while let Some((node_id, _parent_handoff)) = self
+            .workspace_runtime
+            .update(cx, |runtime, _cx| runtime.next_eligible_child(generation))
         {
-            // An independently recovered child will not deliver a second connection completion.
-            if self.node_is_ready_for_terminal(&node_id)
-                || self
-                    .node_router
-                    .runtime_store()
-                    .discovery_origin(&node_id)
-                    .is_some()
-            {
-                continue;
-            }
-            let parent_ready = self
-                .node_router
-                .node_metadata(&node_id)
-                .and_then(|snapshot| snapshot.parent_id)
-                .is_some_and(|parent_id| self.node_is_ready_for_terminal(&parent_id));
-            if !parent_ready {
-                continue;
-            }
             if self.ensure_node_connection_started_without_ancestors_with_mode(
                 &node_id,
                 ConnectionTraceMode::Reconnect,
@@ -1628,27 +1503,6 @@ impl WorkspaceApp {
         true
     }
 
-    fn has_active_reconnect_job_for_ancestor(&self, node_id: &NodeId, cx: &App) -> bool {
-        let mut cursor = self
-            .node_router
-            .node_metadata(node_id)
-            .and_then(|snapshot| snapshot.parent_id);
-        while let Some(parent_id) = cursor {
-            if self
-                .workspace_runtime
-                .read(cx)
-                .has_active_reconnect_job(&parent_id)
-            {
-                return true;
-            }
-            cursor = self
-                .node_router
-                .node_metadata(&parent_id)
-                .and_then(|snapshot| snapshot.parent_id);
-        }
-        false
-    }
-
     pub(in crate::workspace) fn ensure_node_connection_started(
         &mut self,
         node_id: &NodeId,
@@ -1764,75 +1618,25 @@ impl WorkspaceApp {
         preflight: Option<&str>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Ok(path_node_ids) = self.node_router.path_to_node(node_id) else {
-            return false;
-        };
-        if path_node_ids.is_empty() {
-            return false;
-        }
-
-        let start_index = path_node_ids
-            .iter()
-            .position(|candidate| !self.connection_trace_node_is_ready(candidate));
-        let Some(start_index) = start_index else {
-            if let Some(tx) = progress {
-                tx.send_modify(|p| {
-                    p.hop = path_node_ids.len();
-                    p.stage = ConnectionTraceStage::Ready;
-                    p.status = ConnectionTraceStatus::Ready;
-                });
-            }
-            return true;
-        };
-        let nodes_to_connect = path_node_ids[start_index..].to_vec();
-        tracing::debug!(
-            target_node_id = %node_id.0,
-            hops_to_connect = nodes_to_connect.len(),
-            total_hops = path_node_ids.len(),
-            trace_mode = ?trace_mode,
-            "starting SSH node connection"
-        );
-        // A single node with no disconnected jump ancestors (e.g. independent split-pane
-        // servers reconnecting after a network outage) owns its own per-node lock and must
-        // not be blocked behind another server's global multi-hop connection chain.
-        if nodes_to_connect.len() == 1 && progress.is_none() {
-            return self.ensure_node_connection_started_without_ancestors_with_mode(
-                &nodes_to_connect[0],
-                trace_mode,
-                preflight,
-                cx,
-            );
-        }
-        if self
-            .workspace_runtime
-            .read(cx)
-            .has_active_connection_chain()
-        {
-            return false;
-        }
-        if let Some(tx) = &progress {
-            tx.send_replace(oxideterm_ssh::ConnectionChainProgress::queued(
-                start_index + 1,
-            ));
-        }
-        let trace_plan = self.workspace_runtime.update(cx, |runtime, _cx| {
-            runtime.new_connection_trace_plan(trace_mode, nodes_to_connect.clone())
-        });
-        if !self.workspace_runtime.update(cx, |runtime, _cx| {
-            runtime.try_begin_connection_chain(trace_plan, progress)
+        use runtime_entity::ChainStart;
+        match self.workspace_runtime.update(cx, |runtime, _| {
+            runtime.prepare_chain(node_id, trace_mode, progress)
         }) {
-            return false;
-        }
-        for node_id in &nodes_to_connect {
-            self.workspace_runtime.update(cx, |runtime, _cx| {
-                runtime.cancel_reconnect_grace_probe(node_id);
-                runtime.reset_node_connection(node_id);
-            });
-            if let Some(node) = self.ssh_nodes.get_mut(node_id) {
-                node.readiness = NodeReadiness::Disconnected;
+            ChainStart::Ready => true,
+            ChainStart::Unavailable => false,
+            ChainStart::Single(id) => self
+                .ensure_node_connection_started_without_ancestors_with_mode(
+                    &id, trace_mode, preflight, cx,
+                ),
+            ChainStart::Queued(nodes) => {
+                for id in nodes {
+                    if let Some(node) = self.ssh_nodes.get_mut(&id) {
+                        node.readiness = NodeReadiness::Disconnected;
+                    }
+                }
+                self.start_next_connection_chain_node(cx)
             }
         }
-        self.start_next_connection_chain_node(cx)
     }
 
     fn start_next_connection_chain_node(&mut self, cx: &mut Context<Self>) -> bool {
@@ -2043,9 +1847,7 @@ impl WorkspaceApp {
         let Some(snapshot_reader) = self
             .workspace_runtime
             .read(cx)
-            .reconnect_forward_snapshot_readers
-            .get(node_id)
-            .cloned()
+            .forward_snapshot_reader(node_id)
         else {
             return;
         };

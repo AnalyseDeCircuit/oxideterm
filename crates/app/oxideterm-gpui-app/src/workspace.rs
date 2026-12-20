@@ -45,7 +45,7 @@ mod plugin_ui;
 mod public_mcp;
 mod quick_commands;
 mod remote_desktop;
-mod runtime_entity;
+use oxideterm_gpui_ssh_runtime::runtime as runtime_entity;
 mod root {
     pub(super) mod background;
     pub(super) mod helpers;
@@ -54,7 +54,6 @@ mod root {
     pub(super) mod modal_owner;
     pub(super) mod render;
     pub(super) mod runtime_settings;
-    pub(super) mod state;
     #[cfg(test)]
     pub(super) mod tests;
     pub(super) mod window_state;
@@ -97,10 +96,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
 
@@ -192,22 +188,17 @@ use oxideterm_settings::{
 };
 use oxideterm_sftp::{
     BackgroundTransferState, LazyProgressStore, ProgressStore, SftpTransferManager,
-    StoredTransferProgress,
 };
 #[cfg(test)]
 use oxideterm_ssh::DedicatedConnectionLease;
 use oxideterm_ssh::{
-    AuthMethod, ConnectionConsumer, ConnectionConsumerLease, ConnectionPoolConfig,
-    ConnectionProgressReporter, ConnectionState, ConnectionTraceEvent, ConnectionTraceMode,
-    ConnectionTracePlan, ConnectionTraceStage, ConnectionTraceState, ConnectionTraceStatus,
-    MAX_RETAINED_RECONNECT_JOBS, ManagedKeyResolver, NodeEventReceiver, NodeEventSubscription,
-    NodeId, NodeOrigin, NodeReadiness, NodeRouter, NodeRuntimeStore, NodeState, NodeStateEvent,
-    NodeTreeExpansion, NodeTreePersistenceSnapshot, NodeTreeSnapshot, NodeTreeSnapshotNode,
-    PhaseResult, ProbeConnectionStatus, ProxyHopConfig, ReconnectForwardRuleSnapshot,
-    ReconnectNodeConnectionSnapshot, ReconnectNodeTerminalSnapshot, ReconnectNodeTransferSnapshot,
-    ReconnectOrchestratorStore, ReconnectPhase, ReconnectProgress, ReconnectSnapshot,
+    AuthMethod, ConnectionConsumer, ConnectionConsumerLease, ConnectionPoolConfig, ConnectionState,
+    ConnectionTraceEvent, ConnectionTraceMode, ConnectionTracePlan, ConnectionTraceStage,
+    ConnectionTraceStatus, ManagedKeyResolver, NodeId, NodeOrigin, NodeReadiness, NodeRouter,
+    NodeRuntimeStore, NodeStateEvent, NodeTreeExpansion, NodeTreePersistenceSnapshot, PhaseResult,
+    ReconnectForwardRuleSnapshot, ReconnectPhase, ReconnectProgress, ReconnectSnapshot,
     SshAlgorithmDiagnosticKind, SshConfig, SshConnectionRegistry, SshPromptHandler,
-    SshTransportClient, TerminalEndpoint,
+    TerminalEndpoint,
 };
 use oxideterm_ssh_launch::{
     NativeConnectionLaunch, TemporaryEtLaunch, TemporaryMoshLaunch, TemporarySshLaunch,
@@ -215,9 +206,8 @@ use oxideterm_ssh_launch::{
 };
 use oxideterm_terminal::{
     BleGattHandle, BleSessionConfig, EtTerminalConfig, LocalPtyConfig, MoshTerminalConfig,
-    RemoteShellIntegrationStatus, SerialSessionConfig, ShellInfo, SshSessionConfig,
-    TelnetSessionConfig, TerminalCommandMarkDetectionSource, TerminalCursorShape,
-    TerminalLifecycle, scan_shells_fast,
+    SerialSessionConfig, ShellInfo, SshSessionConfig, TelnetSessionConfig,
+    TerminalCommandMarkDetectionSource, TerminalCursorShape, TerminalLifecycle, scan_shells_fast,
 };
 use oxideterm_theme::{ThemeTokens, UiDensityProfile, UiMotionProfile, UiRadii};
 use oxideterm_workspace::{
@@ -237,8 +227,8 @@ use self::ime::{
 };
 use self::knowledge::KNOWLEDGE_WORKSPACE_SECTION_ESTIMATED_HEIGHT;
 use self::new_connection::{
-    ConnectionFlowEvent, NativeSshPromptHandler, NewConnectionField, NewConnectionForm,
-    SavedConnectionPromptAction, SshConnectionIntent,
+    ConnectionFlowEvent, NewConnectionField, NewConnectionForm, SavedConnectionPromptAction,
+    SshConnectionIntent,
 };
 use self::onboarding::OnboardingState;
 use self::overlay::{
@@ -249,7 +239,6 @@ use self::pane_tree::SplitDrag;
 pub(crate) use self::root::helpers::{
     render_profile_from_env, tokens_from_settings as portable_bootstrap_tokens_from_settings,
 };
-use self::root::state::{ReconnectWorkerResult, WorkspaceSshNode, WorkspaceSshNodeEndpoint};
 use self::root::{background::*, helpers::*};
 use self::session_manager::{SessionManagerInput, SessionManagerWorkspaceEvent};
 use self::sidebar::SidebarSection;
@@ -276,6 +265,9 @@ use oxideterm_gpui_file_manager::FileManagerViews;
 use oxideterm_gpui_markdown::{
     MarkdownCodeBlockActions, MarkdownMermaidZoomHandler, MarkdownOptions,
     MarkdownVirtualListScrollHandle,
+};
+use oxideterm_gpui_ssh_runtime::nodes::{
+    WorkspaceSshNode, WorkspaceSshNodeEndpoint, saved_tree_node_title,
 };
 use oxideterm_gpui_terminal_tools::{TerminalTools, ToolEvent as WorkspaceTerminalEvent};
 

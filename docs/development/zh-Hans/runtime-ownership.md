@@ -9,7 +9,7 @@
 | 资源 | 所有者与入口 | 释放或替换 |
 | --- | --- | --- |
 | 已认证的传输与已注册的消费者 | [`SshConnectionRegistry`](../../../crates/connection/oxideterm-ssh/src/connection_registry.rs)保存实际连接及消费者租约。[`NodeRouter`](../../../crates/connection/oxideterm-ssh/src/router/node_router.rs)将逻辑路由解析到当前传输；[路由事件](../../../crates/connection/oxideterm-ssh/src/router/events.rs)发布节点状态。 | 释放对应的消费者。显式断开会终止路由；保活与空闲清理由注册表策略决定。 |
-| 节点初始化、探测与重连 | 共享注册表和路由器在 [`workspace.rs`](../../../crates/app/oxideterm-gpui-app/src/workspace.rs) 中组装。[`WorkspaceRuntimeEntity`](../../../crates/app/oxideterm-gpui-app/src/workspace/runtime_entity.rs)负责运行中的探测、重试、宽限期任务和重连恢复。 | 取消受影响节点或子树上的任务。应用任务结果前核对任务标识；过期任务不得绑定替换后的对象。 |
+| 节点初始化、探测与重连 | 共享注册表和路由器在 [`root/init.rs`](../../../crates/app/oxideterm-gpui-app/src/workspace/root/init.rs) 中组装。[`WorkspaceRuntimeEntity`](../../../crates/connection/oxideterm-gpui-ssh-runtime/src/runtime.rs)负责运行中的探测、重试、宽限期任务和重连恢复。 | 取消受影响节点或子树上的任务。应用任务结果前核对任务标识；过期任务不得绑定替换后的对象。 |
 | 终端通道 | [标签页创建逻辑](../../../crates/app/oxideterm-gpui-app/src/workspace/tabs/create.rs)使用已映射的节点；[SSH PTY 后台任务](ssh-terminal-parsing.md)持有自己的通道和租约。 | 关闭窗格会结束对应的终端会话并释放租约。有隔离要求时，可以使用专用连接而不使用共享路由。 |
 | SFTP 浏览与传输 | [工作区 SFTP 桥接](../../../crates/app/oxideterm-gpui-app/src/workspace/sftp.rs)和 [SFTP 浏览器](../../../crates/transfer/oxideterm-gpui-sftp/src/browser.rs)使用基于节点的 SFTP。`NodeRouter::acquire_sftp` 返回带独立租约的路由会话；传输会话通过另一条路径获取。 | 共享通道的就绪状态有自己的世代标识和事件。显式断开节点时，先撤销 SFTP，再发布断开状态；链路丢失时可以保留逻辑状态，用于重连。 |
 | 端口转发与独立 SSH 隧道 | [转发运行时服务](../../../crates/connection/oxideterm-forwarding/src/service.rs)和[转发管理器](../../../crates/connection/oxideterm-forwarding/src/manager.rs)负责监听器与通道桥接。[独立隧道入口](../../../crates/app/oxideterm-gpui-app/src/workspace/ssh_tunnels.rs)获取不依赖终端的隧道消费者。 | 停止相应规则或隧道，或关闭所属节点或应用。主窗口的标签页状态不决定转发的生命周期。 |

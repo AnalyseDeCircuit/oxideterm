@@ -14,8 +14,7 @@ mod actions;
 mod mount;
 mod pages;
 pub(in crate::workspace) use oxideterm_forwarding::service::{
-    ForwardRestoreReader, ForwardStopRequest, ForwardingRuntimeService,
-    ReconnectForwardRestoreRequest,
+    ForwardStopRequest, ForwardingRuntimeService, ReconnectForwardRestoreRequest,
     reconnect::{cleanup_reconnect_created_forwards, reconnect_forward_rule_from_rule},
 };
 pub(in crate::workspace) use oxideterm_gpui_forwards::entity::{

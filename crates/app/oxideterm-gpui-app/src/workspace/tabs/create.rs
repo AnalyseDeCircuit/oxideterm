@@ -3,7 +3,7 @@ use crate::workspace::new_connection::{
     EtConnectionOptions, MoshConnectionOptions, SshTerminalConnectionOptions,
 };
 use crate::workspace::root::init::terminal_preference_overrides;
-use oxideterm_connections::{SavedUpstreamProxyPolicy, SshChannelStrategy};
+use oxideterm_connections::SavedUpstreamProxyPolicy;
 use oxideterm_gpui_connections::EtJumphostConnectionOptions;
 use oxideterm_remote_desktop::{
     RemoteDesktopConnectionProfile, RemoteDesktopEndpoint, RemoteDesktopProtocol,
@@ -13,50 +13,14 @@ use oxideterm_session_adapter::managed_key_resolver_from_store;
 use oxideterm_session_adapter::upstream_proxy_config_from_saved_policy;
 use oxideterm_ssh_launch::{RemoteDesktopLaunchProtocol, TemporaryRemoteDesktopLaunch};
 
-const SSH_ROOT_NODE_ID_PREFIX: &str = "ssh";
-
-fn next_available_ssh_root_node_id(
-    next_sequence: &mut u64,
-    mut node_exists: impl FnMut(&NodeId) -> bool,
-) -> NodeId {
-    loop {
-        let sequence = *next_sequence;
-        // Restored session trees can already own numeric ids while the workspace counter
-        // starts from one, so allocation must skip every live logical node owner.
-        *next_sequence = sequence.wrapping_add(1).max(1);
-        let node_id = NodeId::new(format!("{SSH_ROOT_NODE_ID_PREFIX}-{sequence}"));
-        if !node_exists(&node_id) {
-            return node_id;
-        }
-    }
-}
-
-fn attach_saved_owner_to_reused_ssh_node(
-    node: &mut WorkspaceSshNode,
-    saved_connection_id: &str,
-) -> bool {
-    // Saved SSH credentials are node-owned. Attach an owner only when the user
-    // reached this node through an explicit saved-connection action.
-    let saved_connection_id = saved_connection_id.trim();
-    if saved_connection_id.is_empty() || node.saved_connection_id.is_some() {
-        return false;
-    }
-    node.saved_connection_id = Some(saved_connection_id.to_string());
-    true
-}
-
-fn should_use_dedicated_terminal_connection(
-    allow_dedicated_connection: bool,
-    saved_policy: Option<bool>,
-    manual_node_policy: bool,
-    channel_strategy: SshChannelStrategy,
-) -> bool {
-    // Initial tabs and reconnect remounts must consume the node connection that
-    // was just authenticated. Only explicit additional terminals may isolate.
-    allow_dedicated_connection
-        && (channel_strategy.requires_dedicated_consumers()
-            || saved_policy.unwrap_or(manual_node_policy))
-}
+use oxideterm_gpui_ssh_runtime::nodes::{
+    SavedNodeIndex, indexed_saved_node_matches_saved_connection,
+    reusable_indexed_saved_node_for_config,
+};
+use oxideterm_session_adapter::routes::{
+    reusable_direct_root_node_for_saved_config, should_use_dedicated_terminal_connection,
+    ssh_config_from_proxy_hop, updated_saved_node_config_for_connect,
+};
 
 enum DuplicateTerminalTarget {
     Local {
@@ -98,376 +62,6 @@ fn resolve_duplicated_local_cwd(
         return Some(path);
     }
     fallback_cwd.filter(|path| !path.as_os_str().is_empty() && is_existing_dir(path))
-}
-
-type SshRouteEndpoint<'a> = (&'a str, u16, &'a str);
-
-fn saved_node_route_matches_endpoints(
-    node_router: &NodeRouter,
-    node_id: &NodeId,
-    proxy_hops: &[SshRouteEndpoint<'_>],
-    target: SshRouteEndpoint<'_>,
-) -> bool {
-    let Ok(path) = node_router.path_to_node(node_id) else {
-        return false;
-    };
-    if path.len() != proxy_hops.len() + 1 {
-        return false;
-    }
-
-    // A saved-connection index is reusable only while every routed endpoint
-    // still matches the current saved profile. Authentication and host-key
-    // overrides may change without changing which remote node the path owns.
-    path.iter()
-        .zip(proxy_hops.iter().copied().chain(std::iter::once(target)))
-        .all(
-            |(node_id, (expected_host, expected_port, expected_username))| {
-                let Some(actual) = node_router.node_metadata(node_id) else {
-                    return false;
-                };
-                actual.host == expected_host
-                    && actual.port == expected_port
-                    && actual.username == expected_username
-            },
-        )
-}
-
-fn saved_node_can_refresh_credentials(node_router: &NodeRouter, node_id: &NodeId) -> bool {
-    node_router.node_state(node_id).is_ok_and(|node| {
-        matches!(
-            node.state.readiness,
-            NodeReadiness::Disconnected | NodeReadiness::Error
-        )
-    })
-}
-
-fn copy_host_key_policy(config: &mut SshConfig, requested: &SshConfig) {
-    config.strict_host_key_checking = requested.strict_host_key_checking;
-    config.trust_host_key = requested.trust_host_key;
-    config
-        .expected_host_key_fingerprint
-        .clone_from(&requested.expected_host_key_fingerprint);
-    config
-        .host_key_replacement
-        .clone_from(&requested.host_key_replacement);
-}
-
-fn saved_node_matches_transport_policy(
-    node_router: &NodeRouter,
-    node_id: &NodeId,
-    requested: &SshConfig,
-) -> bool {
-    let Some(mut node) = node_router.node_runtime_snapshot(node_id) else {
-        return false;
-    };
-    if saved_node_can_refresh_credentials(node_router, node_id) {
-        // This logical node will run a fresh handshake under the user's current trust policy.
-        copy_host_key_policy(&mut node.config, requested);
-    }
-    // ProxyExpansion applies the upstream proxy only to the root transport.
-    // Restored routes may also carry it on descendants.
-    if node.parent_id.is_some()
-        && node.config.upstream_proxy.is_none()
-        && requested.upstream_proxy.is_some()
-    {
-        let mut child = requested.clone();
-        child.upstream_proxy = None;
-        return node.config.connection_key() == child.connection_key();
-    }
-    node.config.connection_key() == requested.connection_key()
-}
-
-fn saved_node_route_matches_config(
-    node_router: &NodeRouter,
-    node_id: &NodeId,
-    requested_config: &SshConfig,
-) -> bool {
-    let mut requested_target = requested_config.clone();
-    let hops = requested_target.proxy_chain.take().unwrap_or_default();
-    if !saved_node_matches_transport_policy(node_router, node_id, &requested_target) {
-        return false;
-    }
-    let Ok(path) = node_router.path_to_node(node_id) else {
-        return false;
-    };
-    // Materialized nodes carry one hop each, not the original embedded chain.
-    // Compare each hop's policy as well as the route's endpoint identities.
-    if path.len() != hops.len() + 1
-        || !path.iter().zip(hops).all(|(id, hop)| {
-            saved_node_matches_transport_policy(
-                node_router,
-                id,
-                &ssh_config_from_proxy_hop(hop, requested_config),
-            )
-        })
-    {
-        return false;
-    }
-    let proxy_hops = requested_config
-        .proxy_chain
-        .as_deref()
-        .unwrap_or_default()
-        .iter()
-        .map(|hop| (hop.host.as_str(), hop.port, hop.username.as_str()))
-        .collect::<Vec<_>>();
-    saved_node_route_matches_endpoints(
-        node_router,
-        node_id,
-        &proxy_hops,
-        (
-            requested_config.host.as_str(),
-            requested_config.port,
-            requested_config.username.as_str(),
-        ),
-    )
-}
-
-pub(in crate::workspace) fn saved_connection_proxy_route<'a>(
-    store: &'a oxideterm_connections::ConnectionStore,
-    connection: &'a oxideterm_connections::SavedConnection,
-) -> Option<Vec<(SshRouteEndpoint<'a>, &'a oxideterm_connections::SavedAuth)>> {
-    if !connection.proxy_chain.is_empty() {
-        return Some(
-            connection
-                .proxy_chain
-                .iter()
-                .map(|hop| {
-                    (
-                        (hop.host.as_str(), hop.port, hop.username.as_str()),
-                        &hop.auth,
-                    )
-                })
-                .collect(),
-        );
-    }
-    let Some(jump_id) = connection.options.jump_host.as_deref() else {
-        return Some(Vec::new());
-    };
-    if jump_id == connection.id {
-        return None;
-    }
-    let jump = store.get(jump_id)?;
-    Some(vec![(
-        (jump.host.as_str(), jump.port, jump.username.as_str()),
-        &jump.auth,
-    )])
-}
-
-fn saved_node_owner_matches_connection(
-    node_router: &NodeRouter,
-    node_id: &NodeId,
-    saved_connection_id: &str,
-) -> bool {
-    node_router
-        .node_metadata(node_id)
-        .is_some_and(|snapshot| snapshot.origin.saved_connection_id() == Some(saved_connection_id))
-}
-
-fn indexed_saved_node_matches_connection(
-    node_router: &NodeRouter,
-    node_id: &NodeId,
-    node: &WorkspaceSshNode,
-    requested_config: &SshConfig,
-    saved_connection_id: &str,
-) -> bool {
-    saved_node_route_matches_config(node_router, node_id, requested_config)
-        && saved_node_owner_matches_connection(node_router, node_id, saved_connection_id)
-        && node.saved_connection_id.as_deref() == Some(saved_connection_id)
-        && node.endpoint.host == requested_config.host
-        && node.endpoint.port == requested_config.port
-        && node.endpoint.username == requested_config.username
-}
-
-fn reusable_indexed_saved_node_for_config(
-    saved_ssh_nodes: &HashMap<String, NodeId>,
-    ssh_nodes: &HashMap<NodeId, WorkspaceSshNode>,
-    node_router: &NodeRouter,
-    saved_connection_id: &str,
-    requested_config: &SshConfig,
-) -> Option<NodeId> {
-    let node_id = saved_ssh_nodes.get(saved_connection_id)?;
-    let node = ssh_nodes.get(node_id)?;
-    indexed_saved_node_matches_connection(
-        node_router,
-        node_id,
-        node,
-        requested_config,
-        saved_connection_id,
-    )
-    .then(|| node_id.clone())
-}
-
-pub(in crate::workspace) fn prepare_saved_proxy_reuse(
-    index: &mut HashMap<String, NodeId>,
-    nodes: &mut HashMap<NodeId, WorkspaceSshNode>,
-    router: &NodeRouter,
-    store: &ConnectionStore,
-    id: &str,
-    config: &SshConfig,
-    title: &str,
-) -> Option<(NodeId, SshConfig)> {
-    let Some(target) = reusable_indexed_saved_node_for_config(index, nodes, router, id, config)
-    else {
-        // Invalidate only the lookup. Historical transports and their consumers keep their owners.
-        index.remove(id);
-        return None;
-    };
-    let target_config = updated_saved_node_config_for_connect(router, &target, config)?;
-    for node_id in router.path_to_node(&target).ok()? {
-        let Some(node) = nodes.get_mut(&node_id) else {
-            continue;
-        };
-        let Some(metadata) = router.node_metadata(&node_id) else {
-            continue;
-        };
-        node.title = if node_id == target {
-            new_connection::ssh_connection_display_title(title)
-        } else {
-            saved_tree_node_title(store, &metadata.origin, &metadata.username, &metadata.host)
-        };
-        if let Some(profile) = saved_tree_node_profile(store, &metadata.origin) {
-            node.terminal_options = profile.options.terminal.clone();
-            node.dedicated_new_terminal_connection =
-                profile.options.dedicated_new_terminal_connection;
-            node.ssh_channel_strategy = profile.options.ssh_channel_strategy;
-        } else {
-            node.terminal_options = ConnectionTerminalOptions::default();
-            node.dedicated_new_terminal_connection = false;
-            node.ssh_channel_strategy = SshChannelStrategy::default();
-        }
-    }
-    Some((target, target_config))
-}
-
-fn updated_saved_node_config_for_connect(
-    node_router: &NodeRouter,
-    node_id: &NodeId,
-    accepted_config: &SshConfig,
-) -> Option<SshConfig> {
-    if let Some(hops) = accepted_config
-        .proxy_chain
-        .as_ref()
-        .filter(|hops| !hops.is_empty())
-    {
-        let path = node_router.path_to_node(node_id).ok()?;
-        if path.len() != hops.len() + 1 {
-            return None;
-        }
-        for (id, hop) in path.iter().zip(hops) {
-            refresh_saved_node_credentials(
-                node_router,
-                id,
-                &ssh_config_from_proxy_hop(hop.clone(), accepted_config),
-            )?;
-        }
-    }
-    refresh_saved_node_credentials(node_router, node_id, accepted_config)
-}
-
-fn refresh_saved_node_credentials(
-    node_router: &NodeRouter,
-    node_id: &NodeId,
-    requested: &SshConfig,
-) -> Option<SshConfig> {
-    let runtime_snapshot = node_router.node_runtime_snapshot(node_id)?;
-    let mut config = runtime_snapshot.config;
-    if !saved_node_can_refresh_credentials(node_router, node_id) {
-        return Some(config);
-    }
-    // An offline hop owns its own credentials; refresh them before the worker clones its config.
-    config.auth = requested.auth.clone();
-    config.totp = requested.totp.clone();
-    config
-        .post_connect_command
-        .clone_from(&requested.post_connect_command);
-    config
-        .pre_connect_command
-        .clone_from(&requested.pre_connect_command);
-    config.pre_connect_completed = requested.pre_connect_completed;
-    copy_host_key_policy(&mut config, requested);
-    let action_config = config.clone();
-    node_router.upsert_node_with_origin(node_id.clone(), config, runtime_snapshot.origin);
-    Some(action_config)
-}
-
-fn indexed_saved_node_matches_saved_connection(
-    node_router: &NodeRouter,
-    store: &oxideterm_connections::ConnectionStore,
-    node_id: &NodeId,
-    node: &WorkspaceSshNode,
-    connection: &oxideterm_connections::SavedConnection,
-    saved_connection_id: &str,
-) -> bool {
-    if connection.id != saved_connection_id {
-        return false;
-    }
-    let Some(proxy_hops) = saved_connection_proxy_route(store, connection) else {
-        return false;
-    };
-    let Ok(path) = node_router.path_to_node(node_id) else {
-        return false;
-    };
-    let runtime = node_router.runtime_store();
-    if !path
-        .iter()
-        .zip(
-            proxy_hops
-                .iter()
-                .map(|(_, auth)| *auth)
-                .chain(std::iter::once(&connection.auth)),
-        )
-        .all(
-            |(node, expected)| match runtime.shared_login_credential(node) {
-                Some(binding) => binding.matches_saved_auth(store, expected),
-                None => expected.shared_credential_id().is_none(),
-            },
-        )
-    {
-        return false;
-    }
-    let endpoints = proxy_hops
-        .into_iter()
-        .map(|(endpoint, _)| endpoint)
-        .collect::<Vec<_>>();
-    saved_node_route_matches_endpoints(
-        node_router,
-        node_id,
-        &endpoints,
-        (
-            connection.host.as_str(),
-            connection.port,
-            connection.username.as_str(),
-        ),
-    ) && saved_node_owner_matches_connection(node_router, node_id, saved_connection_id)
-        && node.saved_connection_id.as_deref() == Some(saved_connection_id)
-        && node.endpoint.host == connection.host
-        && node.endpoint.port == connection.port
-        && node.endpoint.username == connection.username
-}
-
-fn reusable_direct_root_node_for_saved_config(
-    node_router: &NodeRouter,
-    config: &SshConfig,
-    saved_connection_id: &str,
-) -> Option<NodeId> {
-    // Physical pooling stays registry-owned; one saved profile must not borrow another profile's
-    // logical node and terminal consumers merely because their transport endpoints are equal.
-    node_router.flatten_tree().into_iter().find_map(|node| {
-        let node_id = NodeId::new(node.id);
-        let endpoint_matches = node.depth == 0
-            && node.host == config.host
-            && node.port == config.port
-            && node.username == config.username;
-        let owner_matches = node_router.node_metadata(&node_id).is_some_and(|snapshot| {
-            snapshot
-                .origin
-                .saved_connection_id()
-                .is_none_or(|owner| owner == saved_connection_id)
-        });
-        let physical_policy_matches =
-            saved_node_matches_transport_policy(node_router, &node_id, config);
-        (endpoint_matches && owner_matches && physical_policy_matches).then_some(node_id)
-    })
 }
 
 impl WorkspaceApp {
@@ -1813,45 +1407,13 @@ impl WorkspaceApp {
         node_id: &NodeId,
         saved_connection_id: &str,
     ) {
-        let saved_connection_id = saved_connection_id.trim();
-        if saved_connection_id.is_empty() {
-            return;
+        let changed = SavedNodeIndex {
+            ssh_nodes: &mut self.ssh_nodes,
+            saved_ssh_nodes: &mut self.saved_ssh_nodes,
+            node_router: &self.node_router,
         }
-        let attached = self
-            .ssh_nodes
-            .get_mut(node_id)
-            .is_some_and(|node| attach_saved_owner_to_reused_ssh_node(node, saved_connection_id));
-        let owned_by_saved_connection = self
-            .ssh_nodes
-            .get(node_id)
-            .is_some_and(|node| node.saved_connection_id.as_deref() == Some(saved_connection_id));
-        if !attached && !owned_by_saved_connection {
-            return;
-        }
-
-        let saved_connection_id = saved_connection_id.trim().to_string();
-        self.saved_ssh_nodes
-            .insert(saved_connection_id.clone(), node_id.clone());
-        let runtime_origin_needs_owner =
-            self.node_router
-                .node_metadata(node_id)
-                .is_some_and(|snapshot| {
-                    snapshot.origin.saved_connection_id() != Some(saved_connection_id.as_str())
-                        && snapshot.origin.ssh_tools_profile_id()
-                            != Some(saved_connection_id.as_str())
-                });
-        if attached || runtime_origin_needs_owner {
-            // This is an explicit saved-connection open that reaches an
-            // existing node. Promote runtime origin so persisted node ownership
-            // and SSH privilege scope agree after restart.
-            let _ = self.node_router.update_node_origin(
-                node_id,
-                NodeOrigin::Restored {
-                    saved_connection_id,
-                },
-            );
-        }
-        if attached || runtime_origin_needs_owner {
+        .associate(node_id, saved_connection_id);
+        if changed {
             self.persist_session_tree_snapshot();
         }
     }
@@ -1959,57 +1521,20 @@ impl WorkspaceApp {
         title: String,
         saved_connection_id: Option<String>,
     ) -> NodeId {
-        let indexed_node_id = saved_connection_id
-            .as_ref()
-            .and_then(|saved_connection_id| self.saved_ssh_nodes.get(saved_connection_id))
-            .cloned();
-        if let Some(saved_connection_id) = saved_connection_id.as_ref()
-            && let Some(node_id) = reusable_indexed_saved_node_for_config(
-                &self.saved_ssh_nodes,
-                &self.ssh_nodes,
-                &self.node_router,
-                saved_connection_id,
-                &config,
-            )
-            && self
-                .config_for_reused_saved_node(&node_id, &config)
-                .is_some()
-        {
-            self.associate_existing_node_with_saved_connection(&node_id, saved_connection_id);
-            return node_id;
+        let (node_id, changed) = SavedNodeIndex {
+            ssh_nodes: &mut self.ssh_nodes,
+            saved_ssh_nodes: &mut self.saved_ssh_nodes,
+            node_router: &self.node_router,
         }
-        if indexed_node_id.is_some()
-            && let Some(saved_connection_id) = saved_connection_id.as_ref()
-        {
-            // Every direct caller, including gateway and public API paths, must
-            // invalidate stale routing before materializing a replacement node.
-            self.saved_ssh_nodes.remove(saved_connection_id);
-        }
-
-        let node_id = next_available_ssh_root_node_id(&mut self.next_ssh_node_id, |node_id| {
-            self.node_router.contains_node(node_id) || self.ssh_nodes.contains_key(node_id)
-        });
-        let origin = saved_connection_id
-            .as_ref()
-            .map(|id| NodeOrigin::Restored {
-                saved_connection_id: id.clone(),
-            })
-            .unwrap_or(NodeOrigin::Direct);
-        let ui_node = WorkspaceSshNode::new(
-            saved_connection_id.clone(),
-            &config,
+        .materialize_root(
+            &mut self.next_ssh_node_id,
+            config,
             title,
-            Vec::new(),
-            NodeReadiness::Disconnected,
+            saved_connection_id,
         );
-        self.node_router
-            .upsert_node_with_origin(node_id.clone(), config, origin);
-        self.ssh_nodes.insert(node_id.clone(), ui_node);
-        if let Some(saved_connection_id) = saved_connection_id {
-            self.saved_ssh_nodes
-                .insert(saved_connection_id, node_id.clone());
+        if changed {
+            self.persist_session_tree_snapshot();
         }
-        self.persist_session_tree_snapshot();
         node_id
     }
 
@@ -2260,45 +1785,17 @@ impl WorkspaceApp {
         expansion: &NodeTreeExpansion,
         target_title: String,
     ) {
-        for node_id in &expansion.path_node_ids {
-            let Some(snapshot) = self.node_router.node_metadata(node_id) else {
-                continue;
-            };
-            let title = if node_id == &expansion.target_node_id {
-                new_connection::ssh_connection_display_title(&target_title)
-            } else {
-                saved_tree_node_title(
-                    &self.connection_store,
-                    &snapshot.origin,
-                    &snapshot.username,
-                    &snapshot.host,
-                )
-            };
-            self.ssh_nodes.insert(
-                node_id.clone(),
-                WorkspaceSshNode {
-                    saved_connection_id: snapshot.origin.saved_connection_id().map(str::to_string),
-                    endpoint: WorkspaceSshNodeEndpoint {
-                        host: snapshot.host,
-                        port: snapshot.port,
-                        username: snapshot.username,
-                    },
-                    title,
-                    terminal_options: ConnectionTerminalOptions::default(),
-                    dedicated_new_terminal_connection: false,
-                    ssh_channel_strategy: SshChannelStrategy::default(),
-                    terminal_ids: Vec::new(),
-                    readiness: NodeReadiness::Disconnected,
-                    pending_auth_save_target: None,
-                },
-            );
+        SavedNodeIndex {
+            ssh_nodes: &mut self.ssh_nodes,
+            saved_ssh_nodes: &mut self.saved_ssh_nodes,
+            node_router: &self.node_router,
         }
-        if let Some(saved_connection_id) = index_saved_target {
-            self.saved_ssh_nodes.insert(
-                saved_connection_id.to_string(),
-                expansion.target_node_id.clone(),
-            );
-        }
+        .register_expansion(
+            &self.connection_store,
+            index_saved_target,
+            expansion,
+            target_title,
+        );
     }
 
     pub(in crate::workspace) fn allow_discovery_channel_request(
@@ -3137,64 +2634,12 @@ impl WorkspaceApp {
     }
 }
 
-fn ssh_config_from_proxy_hop(hop: ProxyHopConfig, target: &SshConfig) -> SshConfig {
-    let ProxyHopConfig {
-        totp,
-        host,
-        port,
-        username,
-        auth,
-        agent_forwarding,
-        identity_agent,
-        agent_forwarding_socket,
-        legacy_ssh_compatibility,
-        ssh_algorithms,
-        strict_host_key_checking,
-        trust_host_key,
-        expected_host_key_fingerprint,
-    } = hop;
-    SshConfig {
-        totp,
-        host,
-        port,
-        username,
-        auth,
-        timeout_secs: target.timeout_secs,
-        upstream_proxy: target.upstream_proxy.clone(),
-        proxy_chain: None,
-        agent_forwarding,
-        identity_agent,
-        agent_forwarding_socket,
-        legacy_ssh_compatibility,
-        ssh_algorithms,
-        strict_host_key_checking,
-        trust_host_key,
-        expected_host_key_fingerprint,
-        ..SshConfig::default()
-    }
-}
-
 #[cfg(test)]
 mod create_tests {
     use super::*;
 
-    #[test]
-    fn ssh_root_node_allocator_skips_restored_node_ids() {
-        let occupied_node_ids = HashSet::from([
-            NodeId::new("ssh-1"),
-            NodeId::new("ssh-2"),
-            NodeId::new("direct-restored"),
-        ]);
-        let mut next_sequence = 1;
-
-        let node_id = next_available_ssh_root_node_id(&mut next_sequence, |node_id| {
-            occupied_node_ids.contains(node_id)
-        });
-
-        assert_eq!(node_id, NodeId::new("ssh-3"));
-        assert_eq!(next_sequence, 4);
-    }
-
+    use oxideterm_gpui_ssh_runtime::nodes::prepare_saved_proxy_reuse;
+    use oxideterm_session_adapter::restore::{deduplicate_restored_routes, saved_origin_config};
     fn saved_connection_metadata(id: &str) -> oxideterm_connections::SavedConnection {
         // This fixture deliberately has no runtime credential so reuse can be
         // verified against persisted route identity alone.
@@ -3208,196 +2653,6 @@ mod create_tests {
             "created_at": "2026-01-01T00:00:00Z"
         }))
         .expect("valid saved connection fixture")
-    }
-
-    #[test]
-    fn proxy_hop_conversion_moves_auth_and_preserves_transport_options() {
-        let connect_timeout_seconds = 180;
-        let config = ssh_config_from_proxy_hop(
-            ProxyHopConfig {
-                totp: None,
-                host: "jump.example.com".to_string(),
-                port: 2202,
-                username: "operator".to_string(),
-                auth: AuthMethod::password("runtime-secret"),
-                agent_forwarding: true,
-                identity_agent: Some("/tmp/identity-agent.sock".to_string()),
-                agent_forwarding_socket: Some("/tmp/forward-agent.sock".to_string()),
-                legacy_ssh_compatibility: true,
-                ssh_algorithms: oxideterm_connections::SshAlgorithmPreferences::default(),
-                strict_host_key_checking: true,
-                trust_host_key: Some(false),
-                expected_host_key_fingerprint: Some("SHA256:test".to_string()),
-            },
-            &SshConfig {
-                timeout_secs: connect_timeout_seconds,
-                ..SshConfig::default()
-            },
-        );
-
-        assert_eq!(config.host, "jump.example.com");
-        assert_eq!(config.port, 2202);
-        assert_eq!(config.username, "operator");
-        assert_eq!(config.timeout_secs, connect_timeout_seconds);
-        assert!(config.agent_forwarding);
-        assert_eq!(
-            config.identity_agent.as_deref(),
-            Some("/tmp/identity-agent.sock")
-        );
-        assert_eq!(
-            config.agent_forwarding_socket.as_deref(),
-            Some("/tmp/forward-agent.sock")
-        );
-        assert!(config.legacy_ssh_compatibility);
-        assert!(config.strict_host_key_checking);
-        assert_eq!(config.trust_host_key, Some(false));
-        assert_eq!(
-            config.expected_host_key_fingerprint.as_deref(),
-            Some("SHA256:test")
-        );
-        match config.auth {
-            AuthMethod::Password { password, .. } => {
-                assert_eq!(password.as_str(), "runtime-secret");
-            }
-            _ => panic!("proxy hop password authentication was not preserved"),
-        }
-    }
-
-    #[test]
-    fn dedicated_policy_applies_only_to_explicit_additional_terminals() {
-        assert!(!should_use_dedicated_terminal_connection(
-            false,
-            Some(true),
-            true,
-            SshChannelStrategy::DedicatedPerConsumer,
-        ));
-        assert!(should_use_dedicated_terminal_connection(
-            true,
-            Some(true),
-            false,
-            SshChannelStrategy::Multiplexed,
-        ));
-        assert!(should_use_dedicated_terminal_connection(
-            true,
-            None,
-            true,
-            SshChannelStrategy::Multiplexed,
-        ));
-        assert!(!should_use_dedicated_terminal_connection(
-            true,
-            Some(false),
-            true,
-            SshChannelStrategy::Multiplexed,
-        ));
-        assert!(should_use_dedicated_terminal_connection(
-            true,
-            Some(false),
-            false,
-            SshChannelStrategy::DedicatedPerConsumer,
-        ));
-    }
-
-    #[test]
-    fn reused_ssh_node_accepts_a_saved_owner_without_replacing_it() {
-        let mut node = WorkspaceSshNode::new(
-            None,
-            &SshConfig::default(),
-            "lipsc@100.118.61.75".to_string(),
-            vec![TerminalSessionId(1)],
-            NodeReadiness::Ready,
-        );
-
-        assert!(attach_saved_owner_to_reused_ssh_node(&mut node, "home-100"));
-        assert_eq!(node.saved_connection_id.as_deref(), Some("home-100"));
-        assert!(!attach_saved_owner_to_reused_ssh_node(
-            &mut node,
-            "other-owner"
-        ));
-        assert_eq!(node.saved_connection_id.as_deref(), Some("home-100"));
-    }
-
-    #[test]
-    fn saved_node_reconnect_uses_credentials_entered_after_restore() {
-        for accept_new_host_key in [false, true] {
-            let router =
-                NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
-            let node_id = NodeId::new("restored-node");
-            let restored = SshConfig {
-                auth: AuthMethod::password_prompt(),
-                ..SshConfig::password("target.example.com", 22, "ops", "")
-            };
-            router.upsert_node_with_origin(
-                node_id.clone(),
-                restored,
-                NodeOrigin::Restored {
-                    saved_connection_id: "saved-a".to_string(),
-                },
-            );
-            let mut entered =
-                SshConfig::password("target.example.com", 22, "ops", "entered-test-secret");
-            if accept_new_host_key {
-                entered.strict_host_key_checking = true;
-                entered.trust_host_key = Some(true);
-                entered.expected_host_key_fingerprint =
-                    Some("SHA256:accepted-test-key".to_string());
-            }
-            assert!(saved_node_route_matches_config(&router, &node_id, &entered));
-            let launched =
-                updated_saved_node_config_for_connect(&router, &node_id, &entered).unwrap();
-            assert_eq!(
-                launched.expected_host_key_fingerprint.as_deref(),
-                accept_new_host_key.then_some("SHA256:accepted-test-key")
-            );
-            assert_eq!(
-                launched.auth,
-                AuthMethod::password("entered-test-secret"),
-                "the first transport must receive the entered password: accept_new_host_key={accept_new_host_key}",
-            );
-            let owner = router.node_runtime_snapshot(&node_id).unwrap();
-            assert_eq!(
-                owner.config.auth,
-                AuthMethod::password("entered-test-secret")
-            );
-            assert_eq!(owner.origin.saved_connection_id(), Some("saved-a"));
-        }
-    }
-
-    #[test]
-    fn saved_node_in_use_retains_its_current_authentication_owner() {
-        for state in [ConnectionState::Active, ConnectionState::Connecting] {
-            let registry = SshConnectionRegistry::new(ConnectionPoolConfig::default());
-            let router = NodeRouter::new(registry.clone());
-            let node_id = NodeId::new("shared-node");
-            let current =
-                SshConfig::password("target.example.com", 22, "ops", "active-test-secret");
-            let handle = registry.acquire(
-                current.clone(),
-                ConnectionConsumer::NodeRouter(node_id.0.clone()),
-            );
-            let physical = Arc::new(());
-            handle.set_physical(physical.clone());
-            registry.mark_state(handle.connection_id(), state).unwrap();
-            router.upsert_node_with_origin(
-                node_id.clone(),
-                current,
-                NodeOrigin::Restored {
-                    saved_connection_id: "saved-a".to_string(),
-                },
-            );
-            router
-                .bind_connection(&node_id, handle.connection_id().to_string())
-                .unwrap();
-            let entered =
-                SshConfig::password("target.example.com", 22, "ops", "entered-test-secret");
-            let config =
-                updated_saved_node_config_for_connect(&router, &node_id, &entered).unwrap();
-            assert_eq!(config.auth, AuthMethod::password("active-test-secret"));
-            assert_eq!(
-                router.node_runtime_snapshot(&node_id).unwrap().config.auth,
-                AuthMethod::password("active-test-secret")
-            );
-            assert!(Arc::ptr_eq(&handle.physical::<()>().unwrap(), &physical));
-        }
     }
 
     #[test]
@@ -3884,200 +3139,6 @@ mod create_tests {
     }
 
     #[test]
-    fn saved_node_route_rejects_a_different_proxy_chain() {
-        let registry = SshConnectionRegistry::default();
-        let router = NodeRouter::new(registry.clone());
-        let jump_config = SshConfig {
-            strict_host_key_checking: true,
-            ..SshConfig::password("old-jump.example.com", 22, "ops", "pw")
-        };
-        let expansion = router
-            .expand_manual_preset(
-                "saved-a",
-                vec![jump_config],
-                SshConfig::password("target.example.com", 22, "ops", "pw"),
-            )
-            .unwrap();
-        let mut requested = SshConfig {
-            proxy_chain: Some(vec![ProxyHopConfig {
-                totp: None,
-                host: "old-jump.example.com".to_string(),
-                port: 22,
-                username: "ops".to_string(),
-                auth: AuthMethod::password("pw"),
-                agent_forwarding: false,
-                identity_agent: None,
-                agent_forwarding_socket: None,
-                legacy_ssh_compatibility: false,
-                ssh_algorithms: oxideterm_connections::SshAlgorithmPreferences::default(),
-                strict_host_key_checking: true,
-                trust_host_key: None,
-                expected_host_key_fingerprint: None,
-            }]),
-            ..SshConfig::password("target.example.com", 22, "ops", "pw")
-        };
-
-        assert!(saved_node_route_matches_config(
-            &router,
-            &expansion.target_node_id,
-            &requested,
-        ));
-        let hop_id = &expansion.path_node_ids[0];
-        let hop = &mut requested.proxy_chain.as_mut().unwrap()[0];
-        hop.trust_host_key = Some(false);
-        hop.expected_host_key_fingerprint = Some("SHA256:accepted-jump".into());
-        assert!(saved_node_route_matches_config(
-            &router,
-            &expansion.target_node_id,
-            &requested
-        ));
-        updated_saved_node_config_for_connect(&router, &expansion.target_node_id, &requested)
-            .unwrap();
-        let approved = router.node_runtime_snapshot(hop_id).unwrap().config;
-        assert_eq!(
-            approved.expected_host_key_fingerprint.as_deref(),
-            Some("SHA256:accepted-jump")
-        );
-        let active = registry.acquire(approved, ConnectionConsumer::NodeRouter(hop_id.0.clone()));
-        active.set_physical(Arc::new(()));
-        registry.mark_state(active.connection_id(), ConnectionState::Active);
-        router
-            .bind_connection(hop_id, active.connection_id())
-            .unwrap();
-        requested.proxy_chain.as_mut().unwrap()[0].expected_host_key_fingerprint =
-            Some("SHA256:different-jump".into());
-        assert!(!saved_node_route_matches_config(
-            &router,
-            &expansion.target_node_id,
-            &requested
-        ));
-        requested.proxy_chain.as_mut().unwrap()[0].expected_host_key_fingerprint =
-            Some("SHA256:accepted-jump".into());
-        requested.proxy_chain.as_mut().unwrap()[0].legacy_ssh_compatibility = true;
-        assert!(!saved_node_route_matches_config(
-            &router,
-            &expansion.target_node_id,
-            &requested
-        ));
-        requested.proxy_chain.as_mut().unwrap()[0].legacy_ssh_compatibility = false;
-        requested.proxy_chain.as_mut().unwrap()[0].host = "new-jump.example.com".into();
-        assert!(!saved_node_route_matches_config(
-            &router,
-            &expansion.target_node_id,
-            &requested,
-        ));
-    }
-
-    #[test]
-    fn indexed_saved_lookup_requires_current_owner_route_and_negotiation_policy() {
-        let router = NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
-        let node_id = NodeId::new("saved-node");
-        let requested = SshConfig::password("shared.example.com", 22, "ops", "new-secret");
-        router.upsert_node_with_origin(
-            node_id.clone(),
-            SshConfig::password("shared.example.com", 22, "ops", "runtime-secret"),
-            NodeOrigin::Restored {
-                saved_connection_id: "saved-a".to_string(),
-            },
-        );
-        let node = WorkspaceSshNode::new(
-            Some("saved-a".to_string()),
-            &requested,
-            "Saved A".to_string(),
-            Vec::new(),
-            NodeReadiness::Ready,
-        );
-        let mut ssh_nodes = HashMap::from([(node_id.clone(), node)]);
-        let saved_ssh_nodes = HashMap::from([
-            ("saved-a".to_string(), node_id.clone()),
-            ("saved-b".to_string(), node_id.clone()),
-        ]);
-
-        assert_eq!(
-            reusable_indexed_saved_node_for_config(
-                &saved_ssh_nodes,
-                &ssh_nodes,
-                &router,
-                "saved-a",
-                &requested,
-            ),
-            Some(node_id.clone())
-        );
-        assert_eq!(
-            reusable_indexed_saved_node_for_config(
-                &saved_ssh_nodes,
-                &ssh_nodes,
-                &router,
-                "saved-b",
-                &requested,
-            ),
-            None
-        );
-
-        let mut changed_legacy_policy = requested.clone();
-        changed_legacy_policy.legacy_ssh_compatibility = true;
-        let mut changed_algorithms = requested.clone();
-        changed_algorithms.ssh_algorithms.mac = vec!["hmac-sha1".to_string()];
-        for config in [changed_legacy_policy, changed_algorithms] {
-            assert_eq!(
-                reusable_indexed_saved_node_for_config(
-                    &saved_ssh_nodes,
-                    &ssh_nodes,
-                    &router,
-                    "saved-a",
-                    &config,
-                ),
-                None,
-            );
-        }
-
-        router
-            .update_node_origin(
-                &node_id,
-                NodeOrigin::Restored {
-                    saved_connection_id: "saved-b".to_string(),
-                },
-            )
-            .unwrap();
-        for owner in ["saved-a", "saved-b"] {
-            assert_eq!(
-                reusable_indexed_saved_node_for_config(
-                    &saved_ssh_nodes,
-                    &ssh_nodes,
-                    &router,
-                    owner,
-                    &requested,
-                ),
-                None,
-                "mismatched runtime and workspace owners: {owner}",
-            );
-        }
-        ssh_nodes.get_mut(&node_id).unwrap().saved_connection_id = Some("saved-b".to_string());
-        assert_eq!(
-            reusable_indexed_saved_node_for_config(
-                &saved_ssh_nodes,
-                &ssh_nodes,
-                &router,
-                "saved-b",
-                &requested,
-            ),
-            Some(node_id),
-        );
-
-        let stale_config = SshConfig::password("changed.example.com", 22, "ops", "new-secret");
-        assert_eq!(
-            reusable_indexed_saved_node_for_config(
-                &saved_ssh_nodes,
-                &ssh_nodes,
-                &router,
-                "saved-b",
-                &stale_config,
-            ),
-            None
-        );
-    }
-
-    #[test]
     fn metadata_only_saved_reuse_requires_owner_and_current_route() {
         let router = NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
         let node_id = NodeId::new("saved-node");
@@ -4144,34 +3205,6 @@ mod create_tests {
             &connection,
             "saved-a",
         ));
-    }
-
-    #[test]
-    fn direct_root_reuse_accepts_unowned_nodes_and_rejects_foreign_saved_owners() {
-        for (origin, foreign_owner_allowed) in [
-            (
-                NodeOrigin::Restored {
-                    saved_connection_id: "saved-a".to_string(),
-                },
-                false,
-            ),
-            (NodeOrigin::Direct, true),
-        ] {
-            let router =
-                NodeRouter::new(SshConnectionRegistry::new(ConnectionPoolConfig::default()));
-            let node_id = NodeId::new("saved-node");
-            let requested = SshConfig::password("shared.example.com", 22, "ops", "pw");
-            router.upsert_node_with_origin(node_id.clone(), requested.clone(), origin);
-
-            assert_eq!(
-                reusable_direct_root_node_for_saved_config(&router, &requested, "saved-a"),
-                Some(node_id.clone()),
-            );
-            assert_eq!(
-                reusable_direct_root_node_for_saved_config(&router, &requested, "saved-b"),
-                foreign_owner_allowed.then_some(node_id),
-            );
-        }
     }
 
     #[test]

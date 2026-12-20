@@ -24,8 +24,8 @@ use oxideterm_gpui_connections::conversion::{prepare_tree_connect_config, x11_fo
 
 pub(in crate::workspace) use oxideterm_gpui_connections::{
     launch::{
-        EtConnectionOptions, MoshConnectionOptions, NativeSshPromptHandler, SshConnectionIntent,
-        SshConnectionWorkerResult, SshTerminalConnectionOptions,
+        EtConnectionOptions, MoshConnectionOptions, SshConnectionIntent, SshConnectionWorkerResult,
+        SshTerminalConnectionOptions,
     },
     profiles::mosh_options_from_profile,
 };
