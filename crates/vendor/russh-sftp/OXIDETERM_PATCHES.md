@@ -62,6 +62,9 @@ measurements.
 `Bytes` chunks in contiguous file-offset order. The application supplies
 64-request / 16 MiB caps and an optional known end offset, including resume
 ranges. Effective read lengths also respect the negotiated packet/read limits.
+Out-of-order DATA remains charged to the byte window until delivery. Buffered
+chunks also occupy request slots, but an earliest-gap repair may use one extra
+slot within the same byte cap. Oversized DATA is a protocol error.
 
 Short reads enqueue only the missing tail. Completed out-of-order chunks and
 unrelated outstanding reads are retained. Ordinary short reads do not shrink
@@ -78,7 +81,11 @@ claiming that outstanding writes completed.
 The per-file `SftpWindowTuner` uses completion latency and success/error feedback
 to adjust request count, in-flight bytes, and chunk size. Caller caps and server
 limits remain hard ceilings. Conservative startup and faster clean startup
-growth are retained.
+growth are retained. The caller may supply a direction-specific window history
+scoped to one physical SSH transport. Reuse expires after 60 seconds and starts
+at most halfway up the proven request and byte windows (subject to the cold
+start floor and current limits). Only fully exercised clean intervals qualify.
+Payload getters avoid sorting diagnostic samples to size buffers and reads.
 
 ## Session-owned transport
 
@@ -95,6 +102,10 @@ reader/writer tasks, and cancellation token for one SFTP session.
   abandoned-after-send, and disconnected-before/after-send states.
 - The awaited raw request path closes the SFTP session on timeout, because the
   remote outcome is unknown and its permit must not remain stranded.
+- Bulk admission, DATA and WRITE acknowledgements (including final drain)
+  use the session timeout per active wait, not per file. Idle expiry retires
+  this SFTP subsystem; dropping a transfer wait does not close it or its SSH
+  connection. Pauses and rate limiting outside the pipeline do not run timers.
 - Either transport half terminating clears outstanding requests, releases
   capacity, and wakes waiters.
 - Best-effort CLOSE detaches only after admission. If capacity is full, a retry

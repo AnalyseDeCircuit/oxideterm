@@ -89,6 +89,13 @@ impl SshConnectionHandle {
 }
 
 impl SftpChannelOpener for SshSftpChannelOpener {
+    fn transfer_windows(&self) -> oxideterm_sftp::SftpTransferWindows {
+        self.transport
+            .sftp_windows
+            .get_or_init(Default::default)
+            .clone()
+    }
+
     fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
         self.transport.audit.clone()
     }

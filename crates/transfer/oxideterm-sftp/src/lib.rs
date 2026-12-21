@@ -122,8 +122,9 @@ pub use scp::{
 #[cfg(not(target_family = "wasm"))]
 pub use session::{
     BoundedDirEntry, BoundedDirListing, CLIPBOARD_IMAGE_DIR_SEGMENTS, CLIPBOARD_IMAGE_MAX_BYTES,
-    PureSftpTransfer, SftpChannelOpener, SftpSession, WriteContentResult, content_version,
-    format_clipboard_image_filename, format_posix_shell_path, sanitize_clipboard_image_extension,
+    PureSftpTransfer, SftpChannelOpener, SftpSession, SftpTransferWindows, WriteContentResult,
+    content_version, format_clipboard_image_filename, format_posix_shell_path,
+    sanitize_clipboard_image_extension,
 };
 #[cfg(not(target_family = "wasm"))]
 pub use ssh_transfer::{

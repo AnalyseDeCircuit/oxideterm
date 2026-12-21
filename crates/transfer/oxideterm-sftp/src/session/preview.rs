@@ -309,6 +309,7 @@ mod preview_tests {
         let session = SftpSession {
             audit: None,
             sftp: Arc::new(RusshSftpSession::new(client).await.unwrap()),
+            transfer_windows: Default::default(),
             channel_factory: Arc::new(|| {
                 Box::pin(async { panic!("Preview should reuse its SFTP session") })
             }),

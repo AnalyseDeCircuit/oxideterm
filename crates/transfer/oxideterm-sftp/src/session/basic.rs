@@ -12,6 +12,7 @@ impl SftpSession {
     where
         O: SftpChannelOpener,
     {
+        let transfer_windows = connection.transfer_windows();
         let audit = connection.audit_context().map(|context| context.consumer());
         info!("Opening SFTP subsystem for session {session_id}");
         // Store an erased channel factory so directory transfers can open
@@ -34,6 +35,7 @@ impl SftpSession {
             audit,
             sftp: Arc::new(sftp),
             channel_factory,
+            transfer_windows,
             _connection_owner: None,
             single_channel_transport: false,
             session_id,
@@ -62,6 +64,7 @@ impl SftpSession {
         Self {
             audit,
             sftp: Arc::new(sftp),
+            transfer_windows: Default::default(),
             channel_factory: Arc::new(|| {
                 Box::pin(async {
                     Err(SftpError::ChannelError(
@@ -107,6 +110,7 @@ impl SftpSession {
         Self {
             audit: self.audit.clone(),
             sftp: self.sftp.clone(),
+            transfer_windows: self.transfer_windows.clone(),
             channel_factory: self.channel_factory.clone(),
             _connection_owner: self._connection_owner.clone(),
             single_channel_transport: self.single_channel_transport,

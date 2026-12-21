@@ -61,25 +61,26 @@ fn sort_entries(entries: &mut [FileInfo], order: SortOrder) {
 }
 
 async fn throttle_transfer(
+    io: &mut TransferIo<'_>,
     transferred: u64,
     started: Instant,
     transfer_manager: &Option<Arc<SftpTransferManager>>,
-) -> std::time::Duration {
+) -> Result<std::time::Duration, SftpError> {
     let Some(manager) = transfer_manager else {
-        return std::time::Duration::ZERO;
+        return Ok(std::time::Duration::ZERO);
     };
     let limit = manager.speed_limit_bps();
     if limit == 0 {
-        return std::time::Duration::ZERO;
+        return Ok(std::time::Duration::ZERO);
     }
     let elapsed = started.elapsed().as_secs_f64();
     let expected = transferred as f64 / limit as f64;
     if expected > elapsed {
         let sleep = std::time::Duration::from_secs_f64(expected - elapsed);
-        tokio::time::sleep(sleep).await;
-        return sleep;
+        io.wait(tokio::time::sleep(sleep)).await?;
+        return Ok(sleep);
     }
-    std::time::Duration::ZERO
+    Ok(std::time::Duration::ZERO)
 }
 
 async fn check_transfer_control(
@@ -277,7 +278,7 @@ fn format_download_diagnostics(
             "target_chunk_len={} cap_requests={} cap_inflight_bytes={} cap_chunk_len={} ",
             "window_bps={} rtt_avg_ms={} rtt_min_ms={} rtt_max_ms={} rtt_p50_ms={} rtt_p95_ms={} ",
             "growths={} shrinks={} shrink_reason={} short_reads={} status_errors={} ",
-            "protocol_errors={} channel_closed={} zero_reads={} ready_chunks={} out_of_order={} ",
+            "protocol_errors={} channel_closed={} zero_reads={} ready_chunks={} ready_bytes={} out_of_order={} ",
             "largest_reorder_gap={} discarded_speculative={} discarded_ready={} restarts={} ",
             "local_write_count={} local_write_bytes={} local_write_avg_ms={} ",
             "local_seek_count={} local_seek_avg_ms={} throttle_sleep_ms={}"
@@ -307,6 +308,7 @@ fn format_download_diagnostics(
         window.window.channel_closed_count,
         window.window.zero_read_count,
         window.ready_chunks,
+        window.ready_bytes,
         window.out_of_order_completed,
         window.largest_reorder_gap,
         window.discarded_speculative_requests,

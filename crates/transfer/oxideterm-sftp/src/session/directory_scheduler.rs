@@ -58,18 +58,19 @@ impl DirectoryRateLimiter {
 
     async fn throttle(
         &self,
+        io: &mut TransferIo<'_>,
         bytes: usize,
         transfer_manager: &Option<Arc<SftpTransferManager>>,
-    ) -> std::time::Duration {
+    ) -> Result<std::time::Duration, SftpError> {
         let limit_bps = transfer_manager
             .as_ref()
             .map(|manager| manager.speed_limit_bps())
             .unwrap_or(0);
         let delay = self.reserve_delay_at(bytes, limit_bps, Instant::now());
         if !delay.is_zero() {
-            tokio::time::sleep(delay).await;
+            io.wait(tokio::time::sleep(delay)).await?;
         }
-        delay
+        Ok(delay)
     }
 
     fn reserve_delay_at(

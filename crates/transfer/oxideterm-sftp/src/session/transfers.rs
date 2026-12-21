@@ -1182,39 +1182,42 @@ impl SftpSession {
         // Recursive and direct downloads must never overwrite an existing local entry.
         let mut local_file =
             open_local_download_file(&job.local_path, LocalDownloadDisposition::CreateNew).await?;
-        let mut remote_reader = remote_file.into_pipelined_downloader_for_range(
-            0,
-            Some(job.total_bytes),
-            AdaptiveChunkSizer::MAX_CHUNK,
-            SFTP_DOWNLOAD_MAX_REQUESTS,
-            SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES,
-        );
+        let mut remote_reader = remote_file
+            .into_pipelined_downloader_for_range(
+                0,
+                Some(job.total_bytes),
+                AdaptiveChunkSizer::MAX_CHUNK,
+                SFTP_DOWNLOAD_MAX_REQUESTS,
+                SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES,
+            )
+            .with_window_history(&self.transfer_windows.download);
         let started = Instant::now();
         let mut transferred = 0u64;
         let mut last_progress = Instant::now();
         let mut diagnostics = LocalSftpDiagnostics::new();
+        let mut io = TransferIo::new(transfer_manager.as_deref(), transfer_id);
         loop {
-            check_transfer_control(transfer_manager, transfer_id).await?;
+            io.checkpoint().await?;
             let shared_throttle_sleep = if let Some(rate_limiter) = directory_rate_limiter {
                 let remaining = job.total_bytes.saturating_sub(transferred);
                 let reserved_bytes = usize::try_from(remaining)
                     .unwrap_or(usize::MAX)
-                    .min(remote_reader.diagnostic_snapshot().window.target_chunk_len);
+                    .min(remote_reader.target_chunk_len());
                 if reserved_bytes == 0 {
                     std::time::Duration::ZERO
                 } else {
                     // Reserve the batch budget before issuing more reads so each
                     // pipelined file cannot create its own full-speed burst.
                     rate_limiter
-                        .throttle(reserved_bytes, transfer_manager)
-                        .await
+                        .throttle(&mut io, reserved_bytes, transfer_manager)
+                        .await?
                 }
             } else {
                 std::time::Duration::ZERO
             };
-            let Some(chunk) = remote_reader
-                .next_chunk()
-                .await
+            let Some(chunk) = io
+                .wait(remote_reader.next_chunk())
+                .await?
                 .map_err(|error| self.map_sftp_error(error, &job.remote_path))?
             else {
                 break;
@@ -1240,7 +1243,7 @@ impl SftpSession {
             let throttle_sleep = if directory_rate_limiter.is_some() {
                 shared_throttle_sleep
             } else {
-                throttle_transfer(transferred, started, transfer_manager).await
+                throttle_transfer(&mut io, transferred, started, transfer_manager).await?
             };
             diagnostics.record_throttle_sleep(throttle_sleep);
             if diagnostics.should_log() {
@@ -1268,9 +1271,8 @@ impl SftpSession {
                 last_progress = Instant::now();
             }
         }
-        remote_reader
-            .shutdown()
-            .await
+        io.wait(remote_reader.shutdown())
+            .await?
             .map_err(|error| self.map_sftp_error(error, &job.remote_path))?;
         local_file.flush().await.map_err(SftpError::IoError)?;
         send_transfer_progress(
@@ -1349,19 +1351,23 @@ impl SftpSession {
         transfer_manager: &Option<Arc<SftpTransferManager>>,
         directory_rate_limiter: Option<&DirectoryRateLimiter>,
     ) -> Result<u64, SftpError> {
-        let mut remote_writer = remote_file.into_pipelined_uploader(
-            0,
-            AdaptiveChunkSizer::MAX_CHUNK,
-            SFTP_UPLOAD_MAX_REQUESTS,
-            SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES,
-        );
-        let mut buffer = vec![0u8; upload_buffer_len(job.total_bytes, 0)];
+        let mut remote_writer = remote_file
+            .into_pipelined_uploader(
+                0,
+                AdaptiveChunkSizer::MAX_CHUNK,
+                SFTP_UPLOAD_MAX_REQUESTS,
+                SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES,
+            )
+            .with_window_history(&self.transfer_windows.upload);
+        let mut buffer =
+            vec![0u8; upload_buffer_len(job.total_bytes, 0, remote_writer.max_write_len())];
         let started = Instant::now();
         let mut transferred = 0u64;
         let mut last_progress = Instant::now();
         let mut diagnostics = LocalSftpDiagnostics::new();
+        let mut io = TransferIo::new(transfer_manager.as_deref(), transfer_id);
         loop {
-            check_transfer_control(transfer_manager, transfer_id).await?;
+            io.checkpoint().await?;
             let chunk_size = remote_writer.target_chunk_len().min(buffer.len());
             let read_started = Instant::now();
             let read = local_file
@@ -1375,19 +1381,21 @@ impl SftpSession {
             let shared_throttle_sleep = if let Some(rate_limiter) = directory_rate_limiter {
                 // Upload workers reserve the shared batch budget before queuing
                 // bytes so parallel files cannot each consume the full limit.
-                rate_limiter.throttle(read, transfer_manager).await
+                rate_limiter
+                    .throttle(&mut io, read, transfer_manager)
+                    .await?
             } else {
                 std::time::Duration::ZERO
             };
-            let scheduled = remote_writer
-                .write_all_chunk(&buffer[..read])
-                .await
+            let scheduled = io
+                .wait(remote_writer.write_all_chunk(&buffer[..read]))
+                .await?
                 .map_err(|error| self.map_sftp_error(error, &job.remote_path))?;
             transferred = transferred.saturating_add(scheduled as u64);
             let throttle_sleep = if directory_rate_limiter.is_some() {
                 shared_throttle_sleep
             } else {
-                throttle_transfer(transferred, started, transfer_manager).await
+                throttle_transfer(&mut io, transferred, started, transfer_manager).await?
             };
             diagnostics.record_throttle_sleep(throttle_sleep);
             if diagnostics.should_log() {
@@ -1415,9 +1423,8 @@ impl SftpSession {
                 last_progress = Instant::now();
             }
         }
-        remote_writer
-            .shutdown()
-            .await
+        io.wait(remote_writer.shutdown())
+            .await?
             .map_err(|error| self.map_sftp_error(error, &job.remote_path))?;
         send_transfer_progress(
             progress_tx,
@@ -1466,23 +1473,26 @@ impl SftpSession {
         // Persist only after the destination was safely opened. A create-new collision
         // must not leave a resumable record pointing at somebody else's file.
         progress_store.save(&stored_progress).await?;
-        let mut remote_reader = remote_file.into_pipelined_downloader_for_range(
-            offset,
-            Some(job.total_bytes),
-            AdaptiveChunkSizer::MAX_CHUNK,
-            SFTP_DOWNLOAD_MAX_REQUESTS,
-            SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES,
-        );
+        let mut remote_reader = remote_file
+            .into_pipelined_downloader_for_range(
+                offset,
+                Some(job.total_bytes),
+                AdaptiveChunkSizer::MAX_CHUNK,
+                SFTP_DOWNLOAD_MAX_REQUESTS,
+                SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES,
+            )
+            .with_window_history(&self.transfer_windows.download);
         let started = Instant::now();
         let mut transferred = offset;
         let mut last_progress = Instant::now();
         let mut last_persist = Instant::now();
         let mut diagnostics = LocalSftpDiagnostics::new();
+        let mut io = TransferIo::new(transfer_manager.as_deref(), transfer_id);
         loop {
-            check_transfer_control(transfer_manager, transfer_id).await?;
-            let Some(chunk) = remote_reader
-                .next_chunk()
-                .await
+            io.checkpoint().await?;
+            let Some(chunk) = io
+                .wait(remote_reader.next_chunk())
+                .await?
                 .map_err(|error| self.map_sftp_error(error, &job.remote_path))?
             else {
                 break;
@@ -1506,11 +1516,12 @@ impl SftpSession {
             diagnostics.record_local_write(read, write_started.elapsed());
             transferred = chunk.offset.saturating_add(read as u64);
             let throttle_sleep = throttle_transfer(
+                &mut io,
                 transferred.saturating_sub(offset),
                 started,
                 transfer_manager,
             )
-            .await;
+            .await?;
             diagnostics.record_throttle_sleep(throttle_sleep);
             if diagnostics.should_log() {
                 emit_local_sftp_diagnostics(format_download_diagnostics(
@@ -1544,9 +1555,8 @@ impl SftpSession {
                 last_progress = Instant::now();
             }
         }
-        remote_reader
-            .shutdown()
-            .await
+        io.wait(remote_reader.shutdown())
+            .await?
             .map_err(|error| self.map_sftp_error(error, &job.remote_path))?;
         local_file.flush().await.map_err(SftpError::IoError)?;
         stored_progress.mark_completed();
@@ -1600,20 +1610,24 @@ impl SftpSession {
                 .await
                 .map_err(|error| self.map_sftp_error(error, &job.remote_path))?
         };
-        let mut remote_writer = remote_file.into_pipelined_uploader(
-            offset,
-            AdaptiveChunkSizer::MAX_CHUNK,
-            SFTP_UPLOAD_MAX_REQUESTS,
-            SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES,
-        );
-        let mut buffer = vec![0u8; upload_buffer_len(job.total_bytes, offset)];
+        let mut remote_writer = remote_file
+            .into_pipelined_uploader(
+                offset,
+                AdaptiveChunkSizer::MAX_CHUNK,
+                SFTP_UPLOAD_MAX_REQUESTS,
+                SFTP_SINGLE_FILE_MAX_INFLIGHT_BYTES,
+            )
+            .with_window_history(&self.transfer_windows.upload);
+        let mut buffer =
+            vec![0u8; upload_buffer_len(job.total_bytes, offset, remote_writer.max_write_len())];
         let started = Instant::now();
         let mut transferred = offset;
         let mut last_progress = Instant::now();
         let mut last_persist = Instant::now();
         let mut diagnostics = LocalSftpDiagnostics::new();
+        let mut io = TransferIo::new(transfer_manager.as_deref(), transfer_id);
         loop {
-            check_transfer_control(transfer_manager, transfer_id).await?;
+            io.checkpoint().await?;
             let chunk_size = remote_writer.target_chunk_len().min(buffer.len());
             let read_started = Instant::now();
             let read = local_file
@@ -1624,17 +1638,18 @@ impl SftpSession {
             if read == 0 {
                 break;
             }
-            let scheduled = remote_writer
-                .write_all_chunk(&buffer[..read])
-                .await
+            let scheduled = io
+                .wait(remote_writer.write_all_chunk(&buffer[..read]))
+                .await?
                 .map_err(|error| self.map_sftp_error(error, &job.remote_path))?;
             transferred = transferred.saturating_add(scheduled as u64);
             let throttle_sleep = throttle_transfer(
+                &mut io,
                 transferred.saturating_sub(offset),
                 started,
                 transfer_manager,
             )
-            .await;
+            .await?;
             diagnostics.record_throttle_sleep(throttle_sleep);
             if diagnostics.should_log() {
                 emit_local_sftp_diagnostics(format_upload_diagnostics(
@@ -1668,9 +1683,8 @@ impl SftpSession {
                 last_progress = Instant::now();
             }
         }
-        remote_writer
-            .shutdown()
-            .await
+        io.wait(remote_writer.shutdown())
+            .await?
             .map_err(|error| self.map_sftp_error(error, &job.remote_path))?;
         stored_progress.mark_completed();
         progress_store.save(&stored_progress).await?;
@@ -1730,11 +1744,10 @@ fn directory_auxiliary_channel_count(
     }
 }
 
-fn upload_buffer_len(total_bytes: u64, offset: u64) -> usize {
-    // Tiny uploads should not allocate and zero the full large-file work buffer.
-    total_bytes
-        .saturating_sub(offset)
-        .clamp(1, AdaptiveChunkSizer::MAX_CHUNK as u64) as usize
+fn upload_buffer_len(total_bytes: u64, offset: u64, max_write_len: usize) -> usize {
+    // Size for the negotiated ceiling, not the smaller initial adaptive target.
+    let cap = max_write_len.clamp(1, AdaptiveChunkSizer::MAX_CHUNK);
+    total_bytes.saturating_sub(offset).clamp(1, cap as u64) as usize
 }
 
 #[cfg(test)]
@@ -1858,6 +1871,7 @@ mod transfer_safety_tests {
 
     #[test]
     fn upload_buffer_respects_remaining_bytes_and_allocation_bounds() {
+        assert_eq!(upload_buffer_len(4_000_000, 128, 32_768), 32_768);
         for (total, completed, expected) in [
             (4 * 1024, 0, 4 * 1024),
             (8 * 1024, 6 * 1024, 2 * 1024),
@@ -1871,7 +1885,7 @@ mod transfer_safety_tests {
             ),
         ] {
             assert_eq!(
-                upload_buffer_len(total, completed),
+                upload_buffer_len(total, completed, usize::MAX),
                 expected,
                 "{total}/{completed}"
             );

@@ -310,6 +310,19 @@ impl RawSftpSession {
         self.limits = limits;
     }
 
+    // Only time an active wait, never time spent in the caller (pause, disk
+    // I/O, throttling). Dropping the wait on cancellation must not close the
+    // channel. A real timeout, like request(), retires this subsystem only.
+    pub(crate) async fn wait_for_progress<F: std::future::Future>(
+        &self,
+        operation: F,
+    ) -> SftpResult<F::Output> {
+        let timeout = Duration::from_secs(self.timeout.load(Ordering::Relaxed));
+        runtime::timeout(timeout, operation)
+            .await
+            .inspect_err(|_| self.transport.close())
+    }
+
     async fn send(&self, id: Option<u32>, packet: Packet) -> SftpResult<PendingRequest> {
         let bytes = Bytes::try_from(packet)?;
         self.send_encoded(id, bytes).await
@@ -321,7 +334,8 @@ impl RawSftpSession {
                 return Err(Error::Limited("packet exceeds server limit".to_owned()));
             }
         }
-        self.transport.queue(id, bytes).await
+        self.wait_for_progress(self.transport.queue(id, bytes))
+            .await?
     }
 
     async fn request(&self, id: Option<u32>, packet: Packet) -> SftpResult<Packet> {
@@ -571,12 +585,15 @@ impl RawSftpSession {
         // Reserve the live-session byte budget before copying upload data into
         // its final SFTP frame, so capacity waiters cannot accumulate frames
         // outside the bounded queue.
-        let reservation = self.transport.reserve(layout.frame_len).await?;
-        let id = self.use_next_id();
-        let bytes = encode_write_packet(id, handle, offset, data)?;
-        self.transport
-            .queue_reserved(Some(id), bytes, reservation)
-            .await
+        self.wait_for_progress(async {
+            let reservation = self.transport.reserve(layout.frame_len).await?;
+            let id = self.use_next_id();
+            let bytes = encode_write_packet(id, handle, offset, data)?;
+            self.transport
+                .queue_reserved(Some(id), bytes, reservation)
+                .await
+        })
+        .await?
     }
 
     pub(crate) fn try_write_nowait_raw(

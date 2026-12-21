@@ -113,6 +113,59 @@ impl Default for SftpTransferControl {
     }
 }
 
+/// One subscription per file, shared by all its pipeline and throttle waits.
+/// Installation, cleanup and audit remain outside the cancellable region.
+pub(crate) struct TransferIo<'a> {
+    stop: Option<futures_util::future::BoxFuture<'a, SftpError>>,
+    pause: Option<watch::Receiver<bool>>,
+}
+
+impl<'a> TransferIo<'a> {
+    pub(crate) fn new(manager: Option<&'a SftpTransferManager>, id: &str) -> Self {
+        if let Some(manager) = manager
+            && let Some(control) = manager.get_control(id)
+        {
+            Self {
+                pause: Some(control.subscribe_pause()),
+                stop: Some(Box::pin(
+                    async move { manager.wait_for_stop(&control).await },
+                )),
+            }
+        } else {
+            Self {
+                stop: None,
+                pause: None,
+            }
+        }
+    }
+
+    pub(crate) async fn wait<F: Future>(&mut self, operation: F) -> Result<F::Output, SftpError> {
+        let Some(stop) = &mut self.stop else {
+            return Ok(operation.await);
+        };
+        tokio::select! {
+            biased;
+            error = stop => Err(error),
+            value = operation => Ok(value),
+        }
+    }
+
+    pub(crate) async fn checkpoint(&mut self) -> Result<(), SftpError> {
+        // Pause only between blocks; never drop a partially scheduled write.
+        let (Some(stop), Some(pause)) = (&mut self.stop, &mut self.pause) else {
+            return Ok(());
+        };
+        if *pause.borrow() {
+            tokio::select! {
+                biased;
+                error = stop => return Err(error),
+                _ = pause.wait_for(|paused| !*paused) => {}
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct SftpTransferGuard {
     manager: Option<Arc<SftpTransferManager>>,
     transfer_id: String,
@@ -901,31 +954,45 @@ impl SftpTransferManager {
         status
     }
 
+    fn cancellation_error(&self) -> SftpError {
+        // Only explicit cancellation may discard resumable progress.
+        if self.shutdown_state.load(Ordering::Acquire) != TRANSFER_MANAGER_RUNNING {
+            SftpError::TransferShutdown
+        } else {
+            SftpError::TransferCancelled
+        }
+    }
+
+    async fn wait_for_stop(&self, control: &SftpTransferControl) -> SftpError {
+        let mut cancel = control.cancel_rx.clone();
+        let mut interrupt = control.interrupt_rx.clone();
+        tokio::select! {
+            biased;
+            _ = cancel.wait_for(|cancelled| *cancelled) => self.cancellation_error(),
+            reason = interrupt.wait_for(Option::is_some) => {
+                // The control owns both senders for the lifetime of this wait.
+                let message = reason.expect("live control").clone().expect("interrupt reason");
+                SftpError::TransferInterrupted(message)
+            }
+        }
+    }
+
     pub async fn check_control(&self, transfer_id: &str) -> Result<(), SftpError> {
         let Some(control) = self.get_control(transfer_id) else {
             return Ok(());
         };
         if control.is_cancelled() {
-            if self.shutdown_state.load(Ordering::Acquire) != TRANSFER_MANAGER_RUNNING {
-                // Application shutdown stops live I/O but keeps resumable progress;
-                // an explicit user cancellation still removes partial targets.
-                return Err(SftpError::TransferShutdown);
-            }
-            return Err(SftpError::TransferCancelled);
+            return Err(self.cancellation_error());
         }
         if let Some(reason) = control.interrupt_reason() {
             return Err(SftpError::TransferInterrupted(reason));
         }
-        while control.is_paused() {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            if control.is_cancelled() {
-                if self.shutdown_state.load(Ordering::Acquire) != TRANSFER_MANAGER_RUNNING {
-                    return Err(SftpError::TransferShutdown);
-                }
-                return Err(SftpError::TransferCancelled);
-            }
-            if let Some(reason) = control.interrupt_reason() {
-                return Err(SftpError::TransferInterrupted(reason));
+        if control.is_paused() {
+            let mut pause = control.subscribe_pause();
+            tokio::select! {
+                biased;
+                error = self.wait_for_stop(&control) => return Err(error),
+                _ = pause.wait_for(|paused| !*paused) => {}
             }
         }
         Ok(())
@@ -997,6 +1064,12 @@ mod tests {
             Err(SftpError::TransferCancelled)
         ));
 
+        let mut io = TransferIo::new(Some(&manager), "tx-1");
+        assert!(matches!(
+            io.wait(async { 42 }).await,
+            Err(SftpError::TransferCancelled)
+        ));
+
         manager.unregister("tx-1");
         assert!(manager.get_control("tx-1").is_some());
         manager.unregister("tx-1");
@@ -1010,10 +1083,17 @@ mod tests {
         manager.register_for_node("tx-a-2", "node-a");
         manager.register_for_node("tx-b-1", "node-b");
 
+        let mut io = TransferIo::new(Some(&manager), "tx-a-1");
+        let mut stalled = std::pin::pin!(io.wait(std::future::pending::<()>()));
+        assert!(futures_util::poll!(&mut stalled).is_pending());
         assert_eq!(
             manager.interrupt_node("node-a", "Jump host disconnected"),
             vec!["tx-a-1".to_string(), "tx-a-2".to_string()]
         );
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(1), stalled).await,
+            Ok(Err(SftpError::TransferInterrupted(ref message))) if message == "Jump host disconnected"
+        ));
         for transfer_id in ["tx-a-1", "tx-a-2"] {
             assert!(matches!(
                 manager.check_control(transfer_id).await,

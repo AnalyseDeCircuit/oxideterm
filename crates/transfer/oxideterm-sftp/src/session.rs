@@ -38,6 +38,7 @@ use super::{
         is_likely_text_content, is_office_extension, is_text_extension,
     },
 };
+use crate::transfer_manager::TransferIo;
 use crate::{
     ProgressStore, RemoteRelayProgressContext, SftpTransferGuard, SftpTransferManager,
     StoredRemoteRelayProgress, StoredTransferProgress, TarDirectoryProfile, TransferProtocol,
@@ -57,7 +58,18 @@ const SFTP_REQUEST_TIMEOUT_SECS: u64 = 15;
 pub(crate) const SFTP_REQUEST_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(SFTP_REQUEST_TIMEOUT_SECS);
 
+/// Owned by the physical connection, never keyed by host or logical session ID.
+#[derive(Clone, Default)]
+pub struct SftpTransferWindows {
+    download: Arc<russh_sftp::client::fs::SftpWindowHistory>,
+    upload: Arc<russh_sftp::client::fs::SftpWindowHistory>,
+}
+
 pub trait SftpChannelOpener: Clone + Send + Sync + 'static {
+    fn transfer_windows(&self) -> SftpTransferWindows {
+        SftpTransferWindows::default()
+    }
+
     fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
         None
     }
@@ -85,6 +97,7 @@ pub struct SftpSession {
     audit: Option<oxideterm_audit::AuditContext>,
     sftp: Arc<RusshSftpSession>,
     channel_factory: SftpChannelFactory,
+    transfer_windows: SftpTransferWindows,
     _connection_owner: Option<Arc<dyn Send + Sync>>,
     single_channel_transport: bool,
     session_id: String,

@@ -911,27 +911,32 @@ impl SftpSession {
         progress_store: Option<&Arc<dyn ProgressStore>>,
         mut stored_progress: Option<&mut StoredTransferProgress>,
     ) -> Result<u64, SftpError> {
-        let mut source_reader = source_file.into_pipelined_downloader_for_range(
-            offset,
-            Some(job.total_bytes),
-            AdaptiveChunkSizer::MAX_CHUNK,
-            SFTP_DOWNLOAD_MAX_REQUESTS,
-            SFTP_RELAY_SIDE_MAX_INFLIGHT_BYTES,
-        );
-        let mut destination_writer = destination_file.into_pipelined_uploader(
-            offset,
-            AdaptiveChunkSizer::MAX_CHUNK,
-            SFTP_UPLOAD_MAX_REQUESTS,
-            SFTP_RELAY_SIDE_MAX_INFLIGHT_BYTES,
-        );
+        let mut source_reader = source_file
+            .into_pipelined_downloader_for_range(
+                offset,
+                Some(job.total_bytes),
+                AdaptiveChunkSizer::MAX_CHUNK,
+                SFTP_DOWNLOAD_MAX_REQUESTS,
+                SFTP_RELAY_SIDE_MAX_INFLIGHT_BYTES,
+            )
+            .with_window_history(&self.transfer_windows.download);
+        let mut destination_writer = destination_file
+            .into_pipelined_uploader(
+                offset,
+                AdaptiveChunkSizer::MAX_CHUNK,
+                SFTP_UPLOAD_MAX_REQUESTS,
+                SFTP_RELAY_SIDE_MAX_INFLIGHT_BYTES,
+            )
+            .with_window_history(&destination.transfer_windows.upload);
         let mut transferred = offset;
         let mut last_progress = Instant::now();
         let mut last_persist = Instant::now();
+        let mut io = TransferIo::new(transfer_manager.as_deref(), transfer_id);
         loop {
-            check_transfer_control(transfer_manager, transfer_id).await?;
-            let Some(chunk) = source_reader
-                .next_chunk()
-                .await
+            io.checkpoint().await?;
+            let Some(chunk) = io
+                .wait(source_reader.next_chunk())
+                .await?
                 .map_err(|error| self.map_sftp_error(error, &job.source_path))?
             else {
                 break;
@@ -943,16 +948,16 @@ impl SftpSession {
             }
             if let Some(rate_limiter) = directory_rate_limiter {
                 rate_limiter
-                    .throttle(chunk.data.len(), transfer_manager)
-                    .await;
+                    .throttle(&mut io, chunk.data.len(), transfer_manager)
+                    .await?;
             }
-            let scheduled = destination_writer
-                .write_all_chunk(&chunk.data)
-                .await
+            let scheduled = io
+                .wait(destination_writer.write_all_chunk(&chunk.data))
+                .await?
                 .map_err(|error| destination.map_sftp_error(error, &job.destination_path))?;
             transferred = chunk.offset.saturating_add(scheduled as u64);
             if directory_rate_limiter.is_none() {
-                let _ = throttle_transfer(transferred, started, transfer_manager).await;
+                throttle_transfer(&mut io, transferred, started, transfer_manager).await?;
             }
             if last_progress.elapsed().as_millis() >= 200 {
                 if let Some(progress) = stored_progress.as_deref_mut() {
@@ -982,8 +987,8 @@ impl SftpSession {
             }
         }
 
-        let source_result = source_reader.shutdown().await;
-        let destination_result = destination_writer.shutdown().await;
+        let source_result = io.wait(source_reader.shutdown()).await?;
+        let destination_result = io.wait(destination_writer.shutdown()).await?;
         source_result.map_err(|error| self.map_sftp_error(error, &job.source_path))?;
         destination_result
             .map_err(|error| destination.map_sftp_error(error, &job.destination_path))?;

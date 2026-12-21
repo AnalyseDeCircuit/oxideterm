@@ -5,7 +5,7 @@ use std::{
     io::{self, SeekFrom},
     mem,
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{ready, Context, Poll},
     time::{Duration, Instant},
 };
@@ -120,6 +120,7 @@ pub struct PipelinedDownloaderSnapshot {
     pub pending_requests: usize,
     pub inflight_bytes: usize,
     pub ready_chunks: usize,
+    pub ready_bytes: usize,
     pub discarded_speculative_requests: u64,
     pub discarded_ready_chunks: u64,
     pub out_of_order_completed: u64,
@@ -139,7 +140,22 @@ pub struct PipelinedUploaderSnapshot {
     pub write_status_error_count: u64,
 }
 
+/// Keep one history per direction on a single live SSH connection.
+#[derive(Default)]
+pub struct SftpWindowHistory(Mutex<Option<ProvenWindow>>);
+
+#[derive(Clone, Copy)]
+struct ProvenWindow {
+    measured: Instant,
+    requests: usize,
+    bytes: usize,
+    chunk: usize,
+}
+
+const WINDOW_HISTORY_TTL: Duration = Duration::from_secs(60);
+
 struct SftpWindowTuner {
+    history: Option<Arc<SftpWindowHistory>>,
     max_requests: usize,
     max_inflight_bytes: usize,
     max_chunk_len: usize,
@@ -194,6 +210,7 @@ impl SftpWindowTuner {
             .max(min_inflight_bytes);
 
         Self {
+            history: None,
             max_requests,
             max_inflight_bytes,
             max_chunk_len,
@@ -225,6 +242,19 @@ impl SftpWindowTuner {
             zero_read_count: 0,
             last_shrink_reason: None,
             clean_growth_intervals: 0,
+        }
+    }
+
+    fn use_history(&mut self, history: &Arc<SftpWindowHistory>) {
+        self.history = Some(history.clone());
+        let recent = *history.0.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(window) = recent.filter(|w| w.measured.elapsed() < WINDOW_HISTORY_TTL) {
+            // Reuse only half the proven concurrency. Sibling channels may now
+            // be competing for the same transport, or have lower server caps.
+            self.target_requests = self.target_requests.max(window.requests / 2);
+            self.target_chunk_len = self.target_chunk_len.max(window.chunk);
+            self.target_inflight_bytes = self.target_inflight_bytes.max(window.bytes / 2);
+            self.clamp_targets();
         }
     }
 
@@ -268,6 +298,9 @@ impl SftpWindowTuner {
     }
 
     fn record_congestion(&mut self, reason: SftpWindowShrinkReason) {
+        if let Some(history) = &self.history {
+            *history.0.lock().unwrap_or_else(|err| err.into_inner()) = None;
+        }
         self.record_shrink_reason(reason);
         self.congestion_events = self.congestion_events.saturating_add(1);
         self.target_requests = (self.target_requests / 2).max(self.min_requests);
@@ -317,6 +350,22 @@ impl SftpWindowTuner {
         }
 
         if self.congestion_events == 0 {
+            // Publish the window just exercised, never the speculative next
+            // step. A partial interval or a short reply cannot qualify it.
+            if self.completed_requests >= self.target_requests
+                && self.completed_bytes >= self.target_inflight_bytes
+                && self.short_read_count == 0
+                && self.window_shrink_count == 0
+            {
+                if let Some(history) = &self.history {
+                    *history.0.lock().unwrap_or_else(|err| err.into_inner()) = Some(ProvenWindow {
+                        measured: Instant::now(),
+                        requests: self.target_requests,
+                        bytes: self.target_inflight_bytes,
+                        chunk: self.target_chunk_len,
+                    });
+                }
+            }
             let avg_rtt = self.rtt_total / self.completed_requests as u32;
             let bytes_per_sec =
                 (self.completed_bytes as f64 / elapsed.as_secs_f64().max(0.001)) as usize;
@@ -491,6 +540,7 @@ pub struct PipelinedFileDownloader {
     pending: VecDeque<PendingRead>,
     repair_reads: BTreeMap<u64, usize>,
     ready_chunks: BTreeMap<u64, Bytes>,
+    ready_bytes: usize,
     next_request_offset: u64,
     next_write_offset: u64,
     end_offset: Option<u64>,
@@ -789,6 +839,7 @@ impl PipelinedFileDownloader {
             pending: VecDeque::with_capacity(max_requests),
             repair_reads: BTreeMap::new(),
             ready_chunks: BTreeMap::new(),
+            ready_bytes: 0,
             next_request_offset: offset,
             next_write_offset: offset,
             end_offset,
@@ -811,13 +862,26 @@ impl PipelinedFileDownloader {
             return;
         }
 
-        while self.pending.len() < self.tuner.target_requests()
-            && self.inflight_bytes < self.tuner.target_inflight_bytes()
-        {
+        while self.pending.len() < self.tuner.target_requests() {
+            // A reply behind a gap still occupies its share of the window. A
+            // split reply may need one extra slot to repair the leading gap.
             let remaining_inflight = self
                 .tuner
                 .target_inflight_bytes()
-                .saturating_sub(self.inflight_bytes);
+                .saturating_sub(self.inflight_bytes + self.ready_bytes);
+            if remaining_inflight == 0 {
+                break;
+            }
+            if self.pending.len() + self.ready_chunks.len() >= self.tuner.target_requests() {
+                let gap = self.next_write_offset.saturating_add(
+                    self.ready_chunks
+                        .get(&self.next_write_offset)
+                        .map_or(0, |data| data.len() as u64),
+                );
+                if !self.repair_reads.contains_key(&gap) {
+                    break;
+                }
+            }
             let Some((offset, requested_len)) = self.next_read_range(remaining_inflight) else {
                 break;
             };
@@ -971,6 +1035,15 @@ impl PipelinedFileDownloader {
         match completed.result {
             Ok(Packet::Data(data)) => {
                 let read_len = data.data.len();
+                if read_len > completed.requested_len {
+                    self.finished = true;
+                    self.discard_pending_after_fault();
+                    self.tuner
+                        .record_error(SftpWindowShrinkReason::ProtocolError);
+                    return Err(Error::UnexpectedBehavior(
+                        "DATA exceeds requested length".into(),
+                    ));
+                }
                 if completed.offset != self.next_write_offset {
                     self.out_of_order_completed = self.out_of_order_completed.saturating_add(1);
                     let gap = completed.offset.abs_diff(self.next_write_offset);
@@ -1001,6 +1074,7 @@ impl PipelinedFileDownloader {
                     self.tuner.record_success(read_len, rtt);
                 }
 
+                self.ready_bytes += read_len;
                 self.ready_chunks.insert(completed.offset, data.data);
                 Ok(())
             }
@@ -1042,8 +1116,8 @@ impl PipelinedFileDownloader {
     pub async fn next_chunk(&mut self) -> SftpResult<Option<PipelinedReadChunk>> {
         loop {
             self.fill_pending().await;
-
             if let Some(data) = self.ready_chunks.remove(&self.next_write_offset) {
+                self.ready_bytes -= data.len();
                 let offset = self.next_write_offset;
                 self.next_write_offset = self.next_write_offset.saturating_add(data.len() as u64);
                 return Ok(Some(PipelinedReadChunk { offset, data }));
@@ -1064,7 +1138,10 @@ impl PipelinedFileDownloader {
                 return Ok(None);
             }
 
-            let completed = future::poll_fn(|cx| self.poll_completed_read(cx)).await;
+            let session = self.session.clone();
+            let completed = session
+                .wait_for_progress(future::poll_fn(|cx| self.poll_completed_read(cx)))
+                .await?;
             let Some(completed) = completed else {
                 return Ok(None);
             };
@@ -1120,12 +1197,24 @@ impl PipelinedFileDownloader {
         self.next_request_offset
     }
 
+    /// Current read target without collecting latency percentiles.
+    pub fn target_chunk_len(&self) -> usize {
+        self.tuner.target_chunk_len()
+    }
+
+    /// Apply a connection-local hint before scheduling the first request.
+    pub fn with_window_history(mut self, history: &Arc<SftpWindowHistory>) -> Self {
+        self.tuner.use_history(history);
+        self
+    }
+
     pub fn diagnostic_snapshot(&self) -> PipelinedDownloaderSnapshot {
         PipelinedDownloaderSnapshot {
             window: self.tuner.snapshot(),
             pending_requests: self.pending.len(),
             inflight_bytes: self.inflight_bytes,
             ready_chunks: self.ready_chunks.len(),
+            ready_bytes: self.ready_bytes,
             discarded_speculative_requests: self.discarded_speculative_requests,
             discarded_ready_chunks: self.discarded_ready_chunks,
             out_of_order_completed: self.out_of_order_completed,
@@ -1247,7 +1336,10 @@ impl PipelinedFileUploader {
     async fn wait_for_capacity(&mut self) -> SftpResult<()> {
         let started = (!self.has_write_capacity()).then(Instant::now);
         while !self.has_write_capacity() {
-            let _completed = future::poll_fn(|cx| self.poll_write_progress(cx, true)).await?;
+            let session = self.session.clone();
+            session
+                .wait_for_progress(future::poll_fn(|cx| self.poll_write_progress(cx, true)))
+                .await??;
         }
         if let Some(started) = started {
             self.capacity_wait_count = self.capacity_wait_count.saturating_add(1);
@@ -1258,7 +1350,10 @@ impl PipelinedFileUploader {
 
     async fn drain_pending(&mut self) -> SftpResult<()> {
         while !self.pending.is_empty() {
-            let _completed = future::poll_fn(|cx| self.poll_write_progress(cx, false)).await?;
+            let session = self.session.clone();
+            session
+                .wait_for_progress(future::poll_fn(|cx| self.poll_write_progress(cx, false)))
+                .await??;
         }
         Ok(())
     }
@@ -1334,6 +1429,17 @@ impl PipelinedFileUploader {
 
     pub fn target_chunk_len(&self) -> usize {
         self.tuner.target_chunk_len()
+    }
+
+    /// Payload ceiling after applying frame, handle and server limits.
+    pub fn max_write_len(&self) -> usize {
+        self.max_write_len
+    }
+
+    /// Apply a connection-local hint before scheduling the first request.
+    pub fn with_window_history(mut self, history: &Arc<SftpWindowHistory>) -> Self {
+        self.tuner.use_history(history);
+        self
     }
 
     pub fn diagnostic_snapshot(&self) -> PipelinedUploaderSnapshot {
@@ -1731,11 +1837,32 @@ mod tests {
             tuner.target_inflight_bytes() > WINDOW_TUNER_START_REQUESTS * WINDOW_TUNER_START_CHUNK
         );
 
+        let history = Arc::new(SftpWindowHistory::default());
+        tuner.use_history(&history);
+        // Exercise a full interval at the grown target, then open a fresh file.
+        for _ in 0..24 {
+            tuner.record_success(256 * 1024, Duration::from_millis(250));
+        }
+        tuner.adjust_after_interval(Duration::from_secs(1));
+        let mut next = SftpWindowTuner::new(64, 16 * 1024 * 1024, 2 * 1024 * 1024);
+        next.use_history(&history);
+        assert_eq!(next.target_requests(), 12);
+        assert_eq!(next.target_inflight_bytes(), 5 * 1024 * 1024 / 2);
+        assert_eq!(next.target_chunk_len(), 256 * 1024);
+        let mut limited = SftpWindowTuner::new(6, 512 * 1024, 65536);
+        limited.use_history(&history);
+        assert_eq!(limited.target_requests(), 6);
+        assert_eq!(limited.target_chunk_len(), 65536);
+        assert!(limited.target_inflight_bytes() <= 512 * 1024);
+
         let grown_requests = tuner.target_requests();
         tuner.record_error(SftpWindowShrinkReason::StatusError);
 
         assert!(tuner.target_requests() < grown_requests);
         assert_eq!(tuner.clean_growth_intervals, 0);
+        let mut after_error = SftpWindowTuner::new(64, 16 * 1024 * 1024, 2 * 1024 * 1024);
+        after_error.use_history(&history);
+        assert_eq!(after_error.target_requests(), WINDOW_TUNER_START_REQUESTS);
     }
 
     #[test]
@@ -1791,47 +1918,48 @@ mod tests {
         )
     }
 
-    fn completed_data(offset: u64, requested_len: usize, data: Bytes) -> CompletedRead {
-        CompletedRead {
-            offset,
-            requested_len,
-            sent_at: Instant::now(),
-            result: Ok(Packet::Data(crate::protocol::Data { id: 1, data })),
-        }
-    }
-
     #[tokio::test]
     async fn short_read_repairs_only_missing_tail_and_keeps_out_of_order_work() {
         const CHUNK_LEN: usize = 128;
         const SHORT_READ_LEN: usize = 32;
         const END_OFFSET: u64 = 512;
 
-        let (mut downloader, _server_stream) = test_downloader(0, Some(END_OFFSET), CHUNK_LEN, 4);
+        let (mut downloader, _server_stream) =
+            test_downloader(0, Some(END_OFFSET * 2), CHUNK_LEN, 4);
         let initial_requests = downloader.tuner.target_requests();
         let initial_inflight = downloader.tuner.target_inflight_bytes();
         let initial_chunk = downloader.tuner.target_chunk_len();
 
-        // A later response is already buffered while unrelated requests remain in flight.
-        downloader
-            .process_completed_read(completed_data(
-                256,
-                CHUNK_LEN,
-                Bytes::from(vec![3; CHUNK_LEN]),
-            ))
-            .expect("out-of-order read should be buffered");
-        let (pending_before_gap, _pending_before_gap_tx) = pending_read(128, CHUNK_LEN);
-        let (pending_after_gap, _pending_after_gap_tx) = pending_read(384, CHUNK_LEN);
-        downloader.pending.push_back(pending_before_gap);
-        downloader.pending.push_back(pending_after_gap);
-        downloader.inflight_bytes = CHUNK_LEN * 2;
+        let [first, _second, third, _fourth] = [0, 128, 256, 384].map(|offset| {
+            let (pending, tx) = pending_read(offset, CHUNK_LEN);
+            downloader.pending.push_back(pending);
+            tx
+        });
+        downloader.inflight_bytes = CHUNK_LEN * 4;
         downloader.next_request_offset = END_OFFSET;
 
+        // Complete the third request before the first while both other
+        // receivers remain live and pending. Neither may be rescheduled.
+        let reply = |tx: oneshot::Sender<SftpResult<Packet>>, id, data| {
+            tx.send(Ok(Packet::Data(crate::protocol::Data { id, data })))
+                .unwrap();
+        };
+        reply(third, 3, Bytes::from(vec![3; CHUNK_LEN]));
+        let later = future::poll_fn(|cx| downloader.poll_completed_read(cx))
+            .await
+            .unwrap();
         downloader
-            .process_completed_read(completed_data(
-                0,
-                CHUNK_LEN,
-                Bytes::from(vec![1; SHORT_READ_LEN]),
-            ))
+            .process_completed_read(later)
+            .expect("out-of-order read should be buffered");
+        downloader.fill_pending().await;
+        assert_eq!(downloader.next_request_offset(), END_OFFSET);
+
+        reply(first, 1, Bytes::from(vec![1; SHORT_READ_LEN]));
+        let short = future::poll_fn(|cx| downloader.poll_completed_read(cx))
+            .await
+            .unwrap();
+        downloader
+            .process_completed_read(short)
             .expect("legal short read should be accepted");
 
         assert_eq!(downloader.pending.len(), 2);
@@ -1854,7 +1982,11 @@ mod tests {
         assert_eq!(snapshot.window.target_inflight_bytes, initial_inflight);
         assert_eq!(snapshot.window.target_chunk_len, initial_chunk);
 
+        // More file data exists beyond the delayed first window. The repair
+        // fits its missing tail, but another speculative request would not.
         downloader.fill_pending().await;
+        assert_eq!(downloader.next_request_offset(), END_OFFSET);
+        assert_eq!(downloader.inflight_bytes() + downloader.ready_bytes, 512);
 
         assert!(downloader.repair_reads.is_empty());
         assert!(downloader.pending.iter().any(|pending| {
@@ -1869,6 +2001,35 @@ mod tests {
             .pending
             .iter()
             .any(|pending| pending.offset == 384 && pending.requested_len == CHUNK_LEN));
+    }
+
+    #[tokio::test]
+    async fn stalled_bulk_data_and_final_ack_expire_without_a_peer_disconnect() {
+        let (mut reader, _peer) = test_downloader(0, Some(64), 64, 1);
+        reader.session.set_timeout(0);
+        let read = tokio::time::timeout(Duration::from_secs(1), reader.next_chunk()).await;
+        assert!(matches!(read, Ok(Err(Error::Timeout))));
+        assert!(reader.session.is_closed());
+
+        let (stream, _peer) = tokio::io::duplex(4096);
+        let session = Arc::new(RawSftpSession::new(stream));
+        let mut writer = PipelinedFileUploader::new(
+            FileUploadParts {
+                session: session.clone(),
+                handle: "test".into(),
+                max_write_len: 64,
+                fsync: false,
+                closed: false,
+            },
+            0,
+            1,
+            64,
+        );
+        assert_eq!(writer.write_all_chunk(b"payload").await.unwrap(), 7);
+        session.set_timeout(0);
+        let close = tokio::time::timeout(Duration::from_secs(1), writer.shutdown()).await;
+        assert!(matches!(close, Ok(Err(Error::Timeout))));
+        assert!(session.is_closed());
     }
 
     #[tokio::test]

@@ -336,6 +336,7 @@ async fn session_with_timeout(
     let session = SftpSession {
         audit: None,
         sftp: Arc::new(RusshSftpSession::new(client).await.unwrap()),
+        transfer_windows: Default::default(),
         channel_factory: Arc::new(|| {
             Box::pin(async { panic!("test must use its owned SFTP channel") })
         }),
@@ -620,6 +621,7 @@ async fn openssh_preserves_raw_names_and_atomically_replaces_the_selected_file()
     let session = SftpSession {
         audit: None,
         sftp: Arc::new(RusshSftpSession::new(client).await.unwrap()),
+        transfer_windows: Default::default(),
         channel_factory: Arc::new(|| {
             Box::pin(async { panic!("interoperability test uses its process transport") })
         }),
