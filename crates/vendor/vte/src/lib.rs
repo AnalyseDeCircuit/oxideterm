@@ -250,6 +250,23 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         }
     }
 
+    /// Advance a validated span, returning the exact number of bytes consumed.
+    /// Only consumers that cannot stop inside Ground may batch printable text.
+    /// Derive bytes and scalar boundaries from the same slice.
+    #[inline]
+    #[must_use = "Process the remaining input after the terminating control"]
+    pub fn advance_utf8_until_terminated<P: Perform>(
+        &mut self,
+        performer: &mut P,
+        text: &str,
+    ) -> usize {
+        if performer.can_terminate_in_ground() {
+            self.advance_until_stop::<P, true>(performer, text.as_bytes(), None)
+        } else {
+            self.advance_until_stop::<P, false>(performer, text.as_bytes(), Some(text))
+        }
+    }
+
     #[inline]
     fn advance_until_stop<P: Perform, const STOP_IN_GROUND: bool>(
         &mut self,
@@ -1527,6 +1544,11 @@ mod tests {
         let mut stop = StopAtCr::default();
         let prefix = "中文".repeat(24);
         let input = format!("{prefix}\r\nsecond\r\nprompt");
+        let mut validated = StopAtCr::default();
+        let used = Parser::new().advance_utf8_until_terminated(&mut validated, &input);
+        assert_eq!(used, prefix.len() + 1);
+        assert_eq!(validated.0, b"\r");
+
         let consumed = parser.advance_until_terminated(&mut stop, input.as_bytes());
         assert_eq!(consumed, prefix.len() + 1);
         assert_eq!(stop.0, b"\r");
