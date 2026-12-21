@@ -34,6 +34,12 @@ package re-exports the adapter; production sessions depend on it directly.
 
 ## Local Patch Inventory
 
+- The reference event loop (`src/event_loop.rs`), `tests/ref.rs` and
+  `benches/history.rs` use the [engine ANSI processor](../../terminal/oxideterm-terminal-engine/core/src/ansi/processor.rs)
+  and the same Handler as production. This package no longer depends on or
+  re-exports VTE. The [parser patch inventory](../vte/OXIDETERM_PATCHES.md)
+  records the interpreter split and attribution.
+
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll
   writer for ASCII and Unicode. `src/unicode/mod.rs` keeps two wide ranges
@@ -53,10 +59,11 @@ package re-exports the adapter; production sessions depend on it directly.
 - Batched cells clone the current cursor template, preserve hyperlink and style
   state, and keep cursor wrapping, scrolling, and damage behavior equivalent to
   scalar input.
-- `src/screen/handler.rs` isolates wrapping records and complex Unicode lines. The
-  UTF-8 queue holds at most three scroll batches, including lookahead and rows
-  to pack directly into history. Both paths use normal scroll bookkeeping for
-  selections, scrollback offsets, graphics and damage.
+- `src/screen/handler.rs` isolates wrapping records and complex Unicode lines.
+  The screen borrows up to 256 CRLF end offsets per callback. A bounded array
+  of measurements replaces the separate UTF-8 line queue. Screen and direct
+  history writes retain scroll bookkeeping for selections, scrollback offsets,
+  graphics and damage.
 - `src/unicode/wide.rs` measures independent CJK prefixes and transcodes eight
   UTF-8 triples at a time on AArch64 NEON and x86-64 SSE2. Generic x86-64
   binaries select SSSE3 shuffles at runtime when available. Mixed rows use

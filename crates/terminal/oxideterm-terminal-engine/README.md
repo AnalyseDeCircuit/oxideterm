@@ -67,6 +67,24 @@ oxideterm-terminal (会话)       oxideterm-terminal-emulator (快照 / Web)
 
 [原生 PTY](../oxideterm-pty/src/lib.rs)保留 Unix、ConPTY、子进程退出和轮询令牌。桌面会话负责调度它，Web 不依赖它。vendor 的 `alacritty_terminal` 只供上游参考用例和历史基准，不再是应用依赖。VTE 仍是引擎内部使用的解析器，变更见[清单](../../vendor/vte/OXIDETERM_PATCHES.md)。
 
+## ANSI 控制语义（E6–E10）
+
+`TerminalParser` 持有 [ANSI Processor](core/src/ansi/processor.rs)。VTE 负责字节状态机、跨片 UTF-8、参数和批量扫描；Processor 将回调解释为 [Handler](core/src/ansi/handler.rs) 操作，由[屏幕](core/src/screen/handler.rs)执行。原生事件循环、参考用例和历史基准也使用这套接口。修改控制语义时从 [ansi](core/src/ansi/mod.rs) 入手，不需要修改 VTE。
+
+| 控制序列 | 处理范围 |
+| --- | --- |
+| [C0](core/src/ansi/control.rs)、[ESC](core/src/ansi/esc.rs) | 退格、制表、换行、回车、响铃、字符集、索引、光标保存与恢复、键盘模式和重置 |
+| [CSI](core/src/ansi/csi.rs)、[SGR](core/src/ansi/sgr.rs) | 定位、滚动、编辑、清除、设备报告、REP、字符属性、索引色和真彩色（含子参数） |
+| [模式](core/src/ansi/modes.rs) | 插入、换行、鼠标、焦点、备用屏幕、括号粘贴、DEC 2026/2027/2031/9001、Kitty 键盘模式和模式栈 |
+| [OSC](core/src/ansi/osc.rs) | 标题 0/2、调色板 4/104、超链接 8、动态颜色 10–12/110–112、光标形状 50、受原有权限限制的剪贴板 52 |
+| 专用协议 | 图形入口按顺序处理受支持的 DCS、APC 和图像 OSC；Shell 路径在通用 OSC 解释前截取私有 7719 帧。 |
+
+以下五个回调沿用空实现：`CSI > 4 ; Ps m` 和 `CSI ? 4 m`（设置和查询 modifyOtherKeys）、`OSC 22`（鼠标指针）、`CSI Ps ; Ps SP k`（字符显示方向）、`CSI ? 5 W`（重设制表位）。识别这些序列不会启用对应功能。
+
+- 已验证的输入通过 `advance_utf8_until_terminated` 直接消费原切片。遇到同步开始序列时按精确字节数停下；跨字符边界或重放自有缓冲时用字节路径。短 SGR 仍走同一 CSI 解释器。
+- 行尾偏移从 VTE 借给 Handler，屏幕按偏移取行；REP 从同一组偏移反向跳过空行，保留最后一个可打印字符。只有未提供行索引的直接调用需要重新定位行尾。
+- [ANSI 同步](core/src/ansi/synchronized.rs)和[图文同步](../oxideterm-terminal-graphics/src/graphics/ingress.rs)共用 DEC 2026 起止标记、150 ms 超时和 2 MiB 上限，各自拥有缓冲和截止时间。引擎按较早的截止时间唤醒；ANSI 结束同步后最多保留 64 KiB 缓冲容量。
+
 ## 批次内复用（R0–R6）
 
 - **清除历史**：命令标记只跟随屏幕实际执行的 `ClearMode::Saved`，包括空历史和超时提交。不能从原始字节猜测 CSI；例如 `牛3J` 的 UTF-8 字节恰好以 `9B 33 4A` 结束。

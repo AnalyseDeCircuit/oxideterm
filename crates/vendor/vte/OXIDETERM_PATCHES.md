@@ -1,6 +1,6 @@
 # OxideTerm VTE Vendor Patches
 
-This directory is a minimally modified copy of the crates.io `vte` 0.15.0
+This directory is a parser-only fork of the crates.io `vte` 0.15.0
 package. Keep upstream formatting intact so future upgrades can distinguish
 OxideTerm's behavioral changes from the imported source.
 
@@ -17,10 +17,16 @@ The original licenses, Cargo.toml.orig and upstream metadata remain here.
 
 ## Local Patch Inventory
 
-- `src/ansi.rs` imports the color, charset and cursor definitions moved to
-  [terminal attributes](../../terminal/oxideterm-terminal-engine/attributes/).
-  The manifest forwards std and serde independently; parser-only consumers
-  do not require the ANSI data package. Both upstream licenses accompany it.
+- E6–E10 moved the interpreter, Handler contract, modes, REP state, sync
+  buffering and all 25 ANSI tests from `src/ansi.rs` to the engine core's
+  [ANSI modules](../../terminal/oxideterm-terminal-engine/core/src/ansi/).
+  Each derived file retains the original Apache-2.0 header; see the core
+  [NOTICE](../../terminal/oxideterm-terminal-engine/core/NOTICE). The core
+  uses [terminal attributes](../../terminal/oxideterm-terminal-engine/attributes/)
+  directly. Do not restore a second interpreter when refreshing this fork.
+- The active manifest no longer offers the ANSI and serde features or pulls in
+  display types, mode flags, logging, cursor icons or clocks. Only arrayvec and
+  memchr remain as normal dependencies.
 - `Parser::at_boundary` checks Ground and the partial UTF-8 length without
   advancing the input. The engine uses it for Mosh screen diff boundaries.
 
@@ -35,14 +41,15 @@ The original licenses, Cargo.toml.orig and upstream metadata remain here.
   offsets, with the original line callbacks as defaults. Interrupted groups
   resume after the exceptional record. Invalid input reuses the known escape
   boundary.
-- `Processor::advance_utf8` shares a validated slice with the ground parser.
-  It finds ESC during printable classification, but resumes byte parsing when
-  control processing ends off a scalar boundary. Sync buffers own their bytes
-  and never borrow validation across dispatches.
-- `src/ansi.rs` forwards spans and both line types, retaining the last printable
-  character for REP. `print_ascii` and `input_ascii` default to the text callbacks.
-  Stopping consumers retain scalar stop points unless they explicitly rule out
-  termination in Ground, as the ANSI synchronized-update handler does.
+- `Parser::advance_utf8_until_terminated` accepts a single validated slice.
+  The parser finds ESC during printable classification and returns the exact
+  consumed byte count. It resumes byte parsing if a control ends off a scalar
+  boundary. A consumer that can stop in Ground retains scalar stop points.
+  The engine's ANSI performer only stops at CSI boundaries, so it keeps the
+  batched path. Replayed sync buffers never inherit another slice's validation.
+- The engine forwards indexed lines to the screen without rescanning for CRLF.
+  REP uses the same offsets to skip empty records. Only unindexed callers
+  need to discover boundaries. Unhandled controls do not log payloads.
 - Complete SGR sequences with zero to three digits can bypass parameter
   assembly, but still use the existing CSI dispatcher. Split and compound
   sequences retain the normal state machine.
