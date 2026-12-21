@@ -36,7 +36,9 @@ pub struct StreamBoundary(vte::Parser);
 impl StreamBoundary {
     pub fn advance(&mut self, bytes: &[u8]) {
         struct Ignore;
-        impl vte::Perform for Ignore {}
+        impl vte::Perform for Ignore {
+            fn print_indexed_lines(&mut self, _: &str, _: &[usize], _: Option<usize>) {}
+        }
         self.0.advance(&mut Ignore, bytes);
     }
 
@@ -71,6 +73,11 @@ impl vte::Perform for PrintableTextCollector<'_> {
     }
 
     fn print_text(&mut self, text: &str) {
+        self.output.push_str(text);
+    }
+
+    fn print_indexed_lines(&mut self, text: &str, _: &[usize], _: Option<usize>) {
+        // Every byte in this batch, including both CR and LF, survives filtering.
         self.output.push_str(text);
     }
 
