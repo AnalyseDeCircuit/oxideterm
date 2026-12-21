@@ -830,6 +830,8 @@
       "autosuggest_ssh_fallback_hint": "Ưu tiên dùng tích hợp shell nếu có. Nếu không, máy khách ghi lại lệnh gõ trên màn hình thường và cố gắng bỏ qua mật khẩu cũng như nội dung nhập không hiển thị. Nội dung nhập trong trình thông dịch tương tác vẫn có thể được ghi lại. Ở chế độ này, chọn gợi ý chỉ chèn lệnh chứ không chạy.",
       "command_bar": "Command Bar",
       "command_bar_hint": "Show a bottom command bar for OxideTerm suggestions, AI Ask mode, broadcast, recording, cast playback, and split actions.",
+      "command_bar_show_command_sender": "Hiển thị bộ gửi lệnh",
+      "command_bar_show_command_sender_hint": "Hiển thị dòng nhập của bộ gửi lệnh ở thanh lệnh phía dưới. Nhấn nút ẩn/hiện trên thanh công cụ cũng sẽ cập nhật tùy chọn này.",
       "command_bar_ssh_latency": "Hiển thị độ trễ SSH",
       "command_bar_ssh_latency_hint": "Hiển thị độ trễ trên thanh công cụ. Tắt tùy chọn sẽ dừng các phép đo mới, không ảnh hưởng đến việc duy trì kết nối SSH.",
       "ssh_latency_interval": "Khoảng cách giữa các lần đo độ trễ SSH (giây)",

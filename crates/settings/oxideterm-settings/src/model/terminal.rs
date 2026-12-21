@@ -153,6 +153,8 @@ impl Default for TerminalTriggerSettings {
 #[serde(rename_all = "camelCase")]
 pub struct TerminalCommandBarSettings {
     pub enabled: bool,
+    #[serde(default = "default_command_bar_show_command_sender")]
+    pub show_command_sender: bool,
     pub git_status: bool,
     #[serde(default = "default_command_bar_project_tasks")]
     pub project_tasks: bool,
@@ -209,6 +211,7 @@ impl Default for TerminalCommandBarSettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            show_command_sender: true,
             git_status: true,
             project_tasks: true,
             current_directory_awareness: true,
@@ -247,6 +250,10 @@ fn default_command_bar_ssh_latency() -> bool {
 }
 
 fn default_command_bar_show_current_directory() -> bool {
+    true
+}
+
+fn default_command_bar_show_command_sender() -> bool {
     true
 }
 
@@ -1086,15 +1093,18 @@ mod tests {
             settings.unicode.width_mode,
             TerminalUnicodeWidthMode::Codepoint
         );
+        assert!(settings.command_bar.show_command_sender);
         assert!(settings.command_bar.current_directory_awareness);
         assert!(settings.command_bar.project_tasks);
         assert!(settings.command_bar.ssh_latency);
         assert_eq!(settings.command_bar.ssh_latency_interval_secs, 10);
         let mut saved_command_bar = serde_json::to_value(&settings.command_bar).unwrap();
         saved_command_bar["sshLatency"] = serde_json::json!(false);
+        saved_command_bar["showCommandSender"] = serde_json::json!(false);
         let disabled_latency: TerminalCommandBarSettings =
             serde_json::from_value(saved_command_bar).unwrap();
         assert!(!disabled_latency.ssh_latency);
+        assert!(!disabled_latency.show_command_sender);
         assert!(!settings.command_bar.quick_bar_enabled);
         assert_eq!(settings.command_bar.quick_bar_category, None);
         assert!(settings.autosuggest.enabled);

@@ -987,14 +987,21 @@ impl WorkspaceApp {
         };
         let compact_sender_placeholder = i18n.t("terminal.command_bar.command_placeholder");
         let expanded_sender_placeholder = i18n.t("terminal.sender.placeholder");
+        let show_command_sender = settings_store
+            .settings()
+            .terminal
+            .command_bar
+            .show_command_sender;
         let terminal_command_sender = cx.new(|cx| {
-            terminal_command_sender::TerminalCommandSenderEntity::new(
+            let mut sender = terminal_command_sender::TerminalCommandSenderEntity::new(
                 tokens,
                 compact_sender_placeholder,
                 expanded_sender_placeholder,
                 sender_context_menu_labels,
                 cx,
-            )
+            );
+            sender.set_visible(show_command_sender, cx);
+            sender
         });
         let sender_views =
             terminal_command_sender::compact::SenderViews::new(&terminal_command_sender, cx);

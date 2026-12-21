@@ -167,6 +167,7 @@ struct Terminal {
 #[serde(default)]
 struct CommandBar {
     enabled: bool,
+    show_command_sender: bool,
     current_directory_awareness: bool,
     show_current_directory: bool,
     quick_commands_enabled: bool,
@@ -181,6 +182,7 @@ impl From<&TerminalCommandBarSettings> for CommandBar {
     fn from(s: &TerminalCommandBarSettings) -> Self {
         Self {
             enabled: s.enabled,
+            show_command_sender: s.show_command_sender,
             current_directory_awareness: s.current_directory_awareness,
             show_current_directory: s.show_current_directory,
             quick_commands_enabled: s.quick_commands_enabled,
@@ -377,6 +379,7 @@ impl BrowserPreferences {
         let bar = &mut settings.terminal.command_bar;
         let saved = self.terminal.command_bar;
         bar.enabled = saved.enabled;
+        bar.show_command_sender = saved.show_command_sender;
         bar.current_directory_awareness = saved.current_directory_awareness;
         bar.show_current_directory = saved.show_current_directory;
         bar.quick_commands_enabled = saved.quick_commands_enabled;
@@ -478,6 +481,7 @@ mod tests {
         settings.terminal.background_image = Some("oxide-verdant-v1.webp".into());
         settings.terminal.background_enabled = false;
         settings.terminal.background_opacity = 0.41;
+        settings.terminal.command_bar.show_command_sender = false;
         settings.terminal.background_scope = BackgroundScope::Content;
         settings.terminal.background_enabled_tabs = vec!["settings".into(), secret.into()];
         settings
@@ -516,6 +520,7 @@ mod tests {
             Some("oxide-verdant-v1.webp")
         );
         assert!(!restored.terminal.background_enabled);
+        assert!(!restored.terminal.command_bar.show_command_sender);
         assert_eq!(restored.terminal.background_opacity, 0.41);
         assert_eq!(restored.terminal.background_scope, BackgroundScope::Content);
         assert_eq!(restored.terminal.background_enabled_tabs, ["settings"]);

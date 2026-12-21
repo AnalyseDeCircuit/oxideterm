@@ -830,6 +830,8 @@
       "autosuggest_ssh_fallback_hint": "Uses Shell Integration when available. Otherwise, the client records commands typed on the normal screen and tries to skip passwords and input that isn’t echoed. Interactive REPL input may be recorded. Selecting a fallback suggestion inserts it without running it.",
       "command_bar": "Command Bar",
       "command_bar_hint": "Show a bottom command bar for OxideTerm suggestions, AI Ask mode, broadcast, recording, cast playback, and split actions.",
+      "command_bar_show_command_sender": "Show Command Sender",
+      "command_bar_show_command_sender_hint": "Show the command sender input row in the bottom Command Bar. Toggling the toolbar hide button also updates this setting.",
       "command_bar_ssh_latency": "Show SSH latency",
       "command_bar_ssh_latency_hint": "Show connection latency in the toolbar. Turning this off stops new latency probes; SSH keepalive is unchanged.",
       "ssh_latency_interval": "SSH latency probe interval (seconds)",

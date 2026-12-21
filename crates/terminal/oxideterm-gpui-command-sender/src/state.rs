@@ -341,6 +341,13 @@ impl TerminalCommandSenderEntity {
         self.layout != TerminalCommandSenderLayout::Hidden
     }
 
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) -> bool {
+        if self.is_visible() == visible {
+            return visible;
+        }
+        self.toggle_visible(cx)
+    }
+
     pub fn toggle_visible(&mut self, cx: &mut Context<Self>) -> bool {
         let next_layout = self.layout.toggled_visibility();
         self.sync_text_for_layout_change(next_layout, cx);

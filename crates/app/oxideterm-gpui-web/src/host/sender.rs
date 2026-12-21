@@ -29,6 +29,7 @@ pub(super) struct WebSender {
     directory_left: f32,
     _changes: Subscription,
     placement: Placement,
+    last_show_command_sender: bool,
 }
 
 enum Placement {
@@ -90,6 +91,7 @@ impl WebSender {
             directory_left: oxideterm_gpui_command_sender::directory::TERMINAL_CWD_MENU_MARGIN,
             _changes: changes,
             placement: Placement::FollowSettings,
+            last_show_command_sender: true,
         }
     }
 
@@ -179,7 +181,7 @@ impl WebSender {
     }
 
     pub(super) fn apply_appearance(
-        &self,
+        &mut self,
         tokens: ThemeTokens,
         i: &I18n,
         terminal: &TerminalSettings,
@@ -191,7 +193,13 @@ impl WebSender {
         let family = terminal
             .font_family
             .terminal_family_name(&terminal.custom_font_family);
+        let show_command_sender = terminal.command_bar.show_command_sender;
+        let sync_visibility = self.last_show_command_sender != show_command_sender;
+        self.last_show_command_sender = show_command_sender;
         self.model.update(cx, |m, cx| {
+            if sync_visibility {
+                m.set_visible(show_command_sender, cx);
+            }
             m.sync_editor_appearance(
                 tokens,
                 family,
@@ -229,7 +237,16 @@ impl WebSender {
         self.picker = None;
         match action {
             ToolbarAction::Visibility => {
-                if self.model.update(cx, |m, cx| m.toggle_visible(cx)) {
+                let visible = self.model.update(cx, |m, cx| m.toggle_visible(cx));
+                self.last_show_command_sender = visible;
+                let _ = self.host.update(cx, |h, cx| {
+                    h.settings.update(cx, |s, cx| {
+                        s.edit_preferences(cx, |p| {
+                            p.terminal.command_bar.show_command_sender = visible
+                        })
+                    });
+                });
+                if visible {
                     self.focus_draft(w, cx);
                 } else {
                     self.focus_terminal(w, cx);

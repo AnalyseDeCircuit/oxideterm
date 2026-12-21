@@ -230,6 +230,10 @@ impl WorkspaceApp {
                 let visible = self
                     .terminal_command_sender
                     .update(cx, |sender, cx| sender.toggle_visible(cx));
+                self.edit_settings(
+                    |settings| settings.terminal.command_bar.show_command_sender = visible,
+                    cx,
+                );
                 if visible {
                     self.clear_ime_selection();
                     self.focus_compact_terminal_command_sender(window, cx);

@@ -830,6 +830,8 @@
       "autosuggest_ssh_fallback_hint": "优先使用 Shell 集成。没有集成时，客户端记录在普通终端屏幕上键入的命令，并尽量跳过密码和无回显输入。交互式解释器中的输入也可能被记录。此时选中建议只会填入命令，不会执行。",
       "command_bar": "底部命令栏",
       "command_bar_hint": "在终端底部显示 OxideTerm 命令栏，用于命令建议、AI 询问、广播、录制、播放和分栏操作。",
+      "command_bar_show_command_sender": "显示命令发送器",
+      "command_bar_show_command_sender_hint": "在底部命令栏显示命令发送器输入行。点击工具栏中的显示/隐藏按钮也会同步更新此设置。",
       "command_bar_ssh_latency": "显示 SSH 延迟",
       "command_bar_ssh_latency_hint": "在工具栏显示连接延迟。关闭后停止新增延迟探测，不影响 SSH 保活。",
       "ssh_latency_interval": "SSH 延迟探测间隔（秒）",

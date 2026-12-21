@@ -347,9 +347,15 @@ fn settings_search_specs(host: SettingsHost) -> Vec<SettingsSearchEntrySpec> {
             SettingsSectionId::TerminalCommandBarControls,
             "settings_view.terminal.command_bar",
             if host == SettingsHost::Browser {
-                &["settings_view.terminal.command_bar_current_directory_awareness"]
+                &[
+                    "settings_view.terminal.command_bar_show_command_sender",
+                    "settings_view.terminal.command_bar_show_command_sender_hint",
+                    "settings_view.terminal.command_bar_current_directory_awareness",
+                ]
             } else {
                 &[
+                    "settings_view.terminal.command_bar_show_command_sender",
+                    "settings_view.terminal.command_bar_show_command_sender_hint",
                     "settings_view.terminal.command_bar_git_status",
                     "settings_view.terminal.command_bar_project_tasks",
                     "settings_view.terminal.command_bar_ssh_latency",

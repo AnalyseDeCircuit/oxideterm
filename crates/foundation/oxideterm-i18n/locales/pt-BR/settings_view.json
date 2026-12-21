@@ -830,6 +830,8 @@
       "autosuggest_ssh_fallback_hint": "A integração com o shell tem prioridade. Na ausência dela, o cliente registra comandos digitados na tela normal e tenta ignorar senhas e entradas sem eco. Entradas em interpretadores interativos também podem ser registradas. Nesse modo, selecionar uma sugestão a insere sem executá-la.",
       "command_bar": "Command Bar",
       "command_bar_hint": "Show a bottom command bar for OxideTerm suggestions, AI Ask mode, broadcast, recording, cast playback, and split actions.",
+      "command_bar_show_command_sender": "Mostrar enviador de comandos",
+      "command_bar_show_command_sender_hint": "Mostra a linha de entrada do enviador de comandos na barra inferior. Alternar o botão de ocultar na barra de ferramentas também atualiza esta configuração.",
       "command_bar_ssh_latency": "Mostrar latência SSH",
       "command_bar_ssh_latency_hint": "Mostra a latência na barra de ferramentas. Desativar interrompe novas medições, sem alterar o keepalive SSH.",
       "ssh_latency_interval": "Intervalo de medição da latência SSH (segundos)",

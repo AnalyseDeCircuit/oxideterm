@@ -830,6 +830,8 @@
       "autosuggest_ssh_fallback_hint": "셸 통합을 사용할 수 있으면 우선 사용합니다. 그렇지 않으면 클라이언트가 일반 화면에 입력한 명령을 기록하며, 비밀번호와 화면에 표시되지 않는 입력은 가능한 한 제외합니다. 대화형 인터프리터의 입력도 기록될 수 있습니다. 이 모드에서 제안을 선택하면 명령을 삽입만 하고 실행하지 않습니다.",
       "command_bar": "Command Bar",
       "command_bar_hint": "Show a bottom command bar for OxideTerm suggestions, AI Ask mode, broadcast, recording, cast playback, and split actions.",
+      "command_bar_show_command_sender": "명령 전송기 표시",
+      "command_bar_show_command_sender_hint": "하단 명령 표시줄에 명령 전송 입력 행을 표시합니다. 도구 모음의 표시/숨기기 버튼을 전환해도 이 설정이 함께 업데이트됩니다.",
       "command_bar_ssh_latency": "SSH 지연 시간 표시",
       "command_bar_ssh_latency_hint": "도구 모음에 연결 지연 시간을 표시합니다. 끄면 새 지연 측정을 중지하며 SSH 연결 유지에는 영향을 주지 않습니다.",
       "ssh_latency_interval": "SSH 지연 시간 측정 간격(초)",

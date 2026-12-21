@@ -34,13 +34,22 @@ impl SettingsControls<'_> {
         let settings = self.settings;
         match section {
             SettingsSectionId::TerminalCommandBarControls => {
-                let mut rows = vec![self.bool_row(
-                    "settings_view.terminal.command_bar",
-                    "settings_view.terminal.command_bar_hint",
-                    settings.terminal.command_bar.enabled,
-                    set_command_bar_enabled,
-                    cx,
-                )];
+                let mut rows = vec![
+                    self.bool_row(
+                        "settings_view.terminal.command_bar",
+                        "settings_view.terminal.command_bar_hint",
+                        settings.terminal.command_bar.enabled,
+                        set_command_bar_enabled,
+                        cx,
+                    ),
+                    self.bool_row(
+                        "settings_view.terminal.command_bar_show_command_sender",
+                        "settings_view.terminal.command_bar_show_command_sender_hint",
+                        settings.terminal.command_bar.show_command_sender,
+                        set_command_bar_show_command_sender,
+                        cx,
+                    ),
+                ];
                 if !extras.browser {
                     rows.extend([
                         self.bool_row(

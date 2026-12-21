@@ -161,6 +161,14 @@ impl WorkspaceApp {
         {
             self.maybe_auto_follow_sftp_terminal_directory(None, cx);
         }
+        if previous_settings.terminal.command_bar.show_command_sender
+            != settings.terminal.command_bar.show_command_sender
+        {
+            let show_command_sender = settings.terminal.command_bar.show_command_sender;
+            self.terminal_command_sender.update(cx, |sender, cx| {
+                sender.set_visible(show_command_sender, cx);
+            });
+        }
         if !settings.terminal.command_bar.enabled || !settings.terminal.command_bar.project_tasks {
             // Close stale project task UI when the owning awareness feature is disabled.
             self.close_terminal_project_panel(cx);

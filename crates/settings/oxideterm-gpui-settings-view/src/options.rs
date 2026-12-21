@@ -458,6 +458,10 @@ pub fn set_command_bar_enabled(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.command_bar.enabled = value;
 }
 
+pub fn set_command_bar_show_command_sender(settings: &mut PersistedSettings, value: bool) {
+    settings.terminal.command_bar.show_command_sender = value;
+}
+
 pub fn set_command_bar_git_status(settings: &mut PersistedSettings, value: bool) {
     settings.terminal.command_bar.git_status = value;
 }

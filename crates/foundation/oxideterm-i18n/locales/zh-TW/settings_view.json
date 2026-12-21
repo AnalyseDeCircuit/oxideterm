@@ -830,6 +830,8 @@
       "autosuggest_ssh_fallback_hint": "優先使用 Shell 整合。若無整合，用戶端會記錄在一般終端畫面輸入的指令，並盡量略過密碼及未回顯的輸入。互動式直譯器中的輸入也可能被記錄。此時選取建議只會填入指令，不會執行。",
       "command_bar": "底部命令列",
       "command_bar_hint": "在終端底部顯示 OxideTerm 命令列，用於命令建議、AI 詢問、廣播、錄製、播放和分割操作。",
+      "command_bar_show_command_sender": "顯示命令發送器",
+      "command_bar_show_command_sender_hint": "在底部命令列顯示命令發送器輸入列。點擊工具列中的顯示/隱藏按鈕也會同步更新此設定。",
       "command_bar_ssh_latency": "顯示 SSH 延遲",
       "command_bar_ssh_latency_hint": "在工具列顯示連線延遲。關閉後停止新增延遲探測，不影響 SSH 保活。",
       "ssh_latency_interval": "SSH 延遲探測間隔（秒）",

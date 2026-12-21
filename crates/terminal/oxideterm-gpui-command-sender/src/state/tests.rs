@@ -249,3 +249,34 @@ fn compact_suggestion_selection_starts_at_the_directional_edge(cx: &mut TestAppC
         );
     });
 }
+
+#[gpui::test]
+fn set_visible_toggles_visibility_without_collapsing_expanded_sender(cx: &mut TestAppContext) {
+    let sender = cx.new(|cx| {
+        TerminalCommandSenderEntity::new(
+            default_tokens(),
+            "Command".to_string(),
+            "Commands".to_string(),
+            test_context_menu_labels(),
+            cx,
+        )
+    });
+
+    sender.update(cx, |sender, cx| {
+        assert!(sender.is_visible());
+        assert!(!sender.set_visible(false, cx));
+        assert!(!sender.is_visible());
+        assert!(!sender.set_visible(false, cx));
+        assert!(sender.set_visible(true, cx));
+        assert!(sender.is_visible());
+        assert!(!sender.is_expanded());
+
+        sender.set_expanded(true, cx);
+        assert!(sender.is_expanded());
+        // Calling set_visible(true) when already expanded must keep expanded layout.
+        assert!(sender.set_visible(true, cx));
+        assert!(sender.is_expanded());
+        assert!(!sender.set_visible(false, cx));
+        assert!(!sender.is_visible());
+    });
+}
