@@ -47,7 +47,7 @@ impl WorkspaceApp {
     pub(in crate::workspace) fn rebind_sftp_surfaces_for_node(
         &mut self,
         node_id: &NodeId,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) {
         if !self.node_allows_sftp(node_id) {
             return;
@@ -64,6 +64,35 @@ impl WorkspaceApp {
         let sidebar = self.sftp_view.read(cx);
         if sidebar.bound_to_sidebar(node_id) {
             self.bind_sftp_surface_lease(SftpSurfaceId::Sidebar, node_id);
+        }
+        // Reconnecting creates a fresh SSH transport; drop stale elevated sudo SFTP handles
+        // without silently re-elevating.
+        let remote_id = SftpRemoteId::Node(node_id.clone());
+        let active_connection_id = self.node_router.connection_id_for_node(node_id);
+        let surfaces = std::iter::once(SftpSurfaceId::Sidebar)
+            .chain(self.sftp_pages.keys().copied().map(SftpSurfaceId::Tab))
+            .collect::<Vec<_>>();
+        let mut dropped_users = Vec::new();
+        for surface in surfaces {
+            let _scope = self.enter_sftp_surface(surface);
+            let users = self.sftp_view().update(cx, |sftp, cx| {
+                sftp.invalidate_elevation_for_remote(
+                    &remote_id,
+                    active_connection_id.as_deref(),
+                    cx,
+                )
+            });
+            dropped_users.extend(users);
+        }
+        if let Some(user) = dropped_users.into_iter().next() {
+            self.push_sftp_toast(
+                self.i18n
+                    .t("sftp.elevation.toast_disconnected")
+                    .replace("{{user}}", &user),
+                None,
+                TerminalNoticeVariant::Warning,
+                cx,
+            );
         }
     }
 
@@ -131,7 +160,7 @@ impl WorkspaceApp {
     }
 
     pub(in crate::workspace) fn request_sftp_pair_primary_load(&mut self, cx: &mut Context<Self>) {
-        self.sftp_workers().load_primary(self.sftp_view(), cx);
+        self.sftp_workers(cx).load_primary(self.sftp_view(), cx);
     }
     /// Resolve the terminal pane that a terminal-directory action should target.
     ///
@@ -715,7 +744,7 @@ impl WorkspaceApp {
         &mut self,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.sftp_workers().start_pending(
+        self.sftp_workers(cx).start_pending(
             self.sftp_view(),
             |surface, id, cx| self.sftp_surface_is_visible(surface, id, cx),
             cx,
@@ -729,7 +758,7 @@ impl WorkspaceApp {
         let delivery = effect_batch.delivery();
         for effect in effect_batch.take() {
             let action = self
-                .sftp_workers()
+                .sftp_workers(cx)
                 .dispatch_browser(effect, delivery, |surface, id| {
                     self.sftp_surface_is_visible(surface, id, cx)
                 });

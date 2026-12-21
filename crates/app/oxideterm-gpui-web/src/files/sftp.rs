@@ -1046,6 +1046,9 @@ impl Browser {
             ime: self.input_frame(SftpInput::DialogValue),
             bookmark_local_ime: self.input_frame(SftpInput::BookmarkLocalPath),
             bookmark_remote_ime: self.input_frame(SftpInput::BookmarkRemotePath),
+            elevate_user_ime: self.input_frame(SftpInput::ElevateUser),
+            elevate_password_ime: self.input_frame(SftpInput::ElevatePassword),
+            elevate_server_path_ime: self.input_frame(SftpInput::ElevateServerPath),
             has_background: false,
             selectable: Rc::new(|_, s, c| div().child(s).text_color(rgb(c)).into_any_element()),
             dispatch: Rc::new(move |r, _, cx| {

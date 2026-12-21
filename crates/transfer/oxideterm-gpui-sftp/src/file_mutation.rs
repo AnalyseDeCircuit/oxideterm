@@ -20,6 +20,13 @@ pub enum SftpDialogSubmission {
     },
     LocalNotice(TerminalNotice),
     Remote(SftpRemoteMutation),
+    Elevate {
+        pane: SftpPane,
+        remote_id: SftpRemoteId,
+        config: oxideterm_sftp::SftpElevationConfig,
+        password: Option<zeroize::Zeroizing<String>>,
+        saved_credential: Option<(String, String)>,
+    },
 }
 
 pub struct SftpRemoteMutation {
@@ -129,6 +136,77 @@ impl SftpWorkspaceEntity {
         let Some(dialog) = self.dialog.clone() else {
             return Wait;
         };
+        // Handle sudo elevation before touching `dialog_value` as a plain String so
+        // typed passwords move directly into a zeroizing buffer without extra copies.
+        if let SftpDialog::Elevate {
+            pane,
+            remote_id,
+            saved_credentials,
+            selected_credential,
+            submitting,
+            ..
+        } = dialog
+        {
+            if submitting {
+                return Wait;
+            }
+            let target_user = self.dialog_elevate_user.trim().to_owned();
+            let target_user = if target_user.is_empty() {
+                oxideterm_sftp::DEFAULT_SUDO_USER.to_owned()
+            } else {
+                target_user
+            };
+            if let Err(err) = oxideterm_sftp::validate_sudo_user(&target_user) {
+                if let Some(SftpDialog::Elevate { error, .. }) = self.dialog.as_mut() {
+                    *error = Some(err);
+                }
+                cx.notify();
+                return Wait;
+            }
+            let custom_server_path = self.dialog_elevate_server_path.trim().to_owned();
+            let custom_server_path = (!custom_server_path.is_empty()).then_some(custom_server_path);
+            if let Some(path) = custom_server_path.as_deref()
+                && let Err(err) = oxideterm_sftp::validate_sftp_server_path(path)
+            {
+                if let Some(SftpDialog::Elevate { error, .. }) = self.dialog.as_mut() {
+                    *error = Some(err);
+                }
+                cx.notify();
+                return Wait;
+            }
+            let saved = selected_credential
+                .and_then(|idx| saved_credentials.get(idx))
+                .map(|choice| (choice.scope_id.clone(), choice.credential_id.clone()));
+            let mut raw_password = std::mem::replace(
+                &mut self.dialog_elevate_password,
+                zeroize::Zeroizing::new(String::new()),
+            );
+            let password = if saved.is_some() || raw_password.is_empty() {
+                zeroize::Zeroize::zeroize(&mut *raw_password);
+                None
+            } else {
+                Some(raw_password)
+            };
+            if let Some(SftpDialog::Elevate {
+                submitting, error, ..
+            }) = self.dialog.as_mut()
+            {
+                *submitting = true;
+                *error = None;
+            }
+            self.set_input_focus(None, cx);
+            cx.notify();
+            return Elevate {
+                pane,
+                remote_id,
+                config: oxideterm_sftp::SftpElevationConfig {
+                    target_user,
+                    custom_server_path,
+                },
+                password,
+                saved_credential: saved,
+            };
+        }
         let name = self.input_value(SftpInput::DialogValue).trim().to_owned();
         let (pane, operation, notice, clear_selection) = match dialog {
             SftpDialog::Rename {

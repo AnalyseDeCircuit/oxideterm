@@ -179,8 +179,26 @@ impl SftpWorkspaceEntity {
         cx.notify();
     }
 
-    /// Keep permissions checkboxes synchronized whenever the octal text field is edited.
+    /// Keep permissions checkboxes or sudo elevation dialog state synchronized with text edits.
     pub fn sync_dialog_input_changed(&mut self, input: SftpInput) {
+        if let Some(SftpDialog::Elevate {
+            selected_credential,
+            error,
+            ..
+        }) = self.dialog.as_mut()
+        {
+            if matches!(
+                input,
+                SftpInput::ElevatePassword | SftpInput::ElevateUser | SftpInput::ElevateServerPath
+            ) {
+                *error = None;
+            }
+            if input == SftpInput::ElevatePassword && !self.dialog_elevate_password.is_empty() {
+                // Typing a one-shot password switches away from any saved credential chip.
+                *selected_credential = None;
+            }
+            return;
+        }
         if input != SftpInput::DialogValue {
             return;
         }
@@ -233,6 +251,195 @@ impl SftpWorkspaceEntity {
         }
         let has_unknown = targets.iter().any(|target| target.current_mode.is_none());
         draft.can_apply(has_unknown)
+    }
+
+    pub fn open_elevate_dialog(
+        &mut self,
+        pane: SftpPane,
+        remote_id: SftpRemoteId,
+        host_title: String,
+        saved_credentials: Vec<SftpElevationCredentialChoice>,
+        cx: &mut Context<Self>,
+    ) {
+        zeroize::Zeroize::zeroize(&mut *self.dialog_elevate_password);
+        self.dialog_elevate_user = oxideterm_sftp::DEFAULT_SUDO_USER.to_owned();
+        self.dialog_elevate_server_path.clear();
+        let selected_credential = (!saved_credentials.is_empty()).then_some(0);
+        if let Some(choice) = selected_credential.and_then(|idx| saved_credentials.get(idx))
+            && let Some(user) = choice.username_hint.as_deref().map(str::trim)
+            && !user.is_empty()
+        {
+            self.dialog_elevate_user = user.to_owned();
+        }
+        let initial_focus = if selected_credential.is_some() {
+            None
+        } else {
+            Some(SftpInput::ElevatePassword)
+        };
+        self.set_dialog(SftpDialog::Elevate {
+            pane,
+            remote_id,
+            host_title,
+            saved_credentials,
+            selected_credential,
+            advanced_expanded: false,
+            submitting: false,
+            error: None,
+        });
+        self.clear_context_menu_immediately();
+        self.set_input_focus(initial_focus, cx);
+        cx.notify();
+    }
+
+    pub fn select_elevate_credential(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        let Some(SftpDialog::Elevate {
+            saved_credentials,
+            selected_credential,
+            submitting,
+            error,
+            ..
+        }) = self.dialog.as_mut()
+        else {
+            return;
+        };
+        if *submitting {
+            return;
+        }
+        let next = index.filter(|&idx| idx < saved_credentials.len());
+        if *selected_credential == next {
+            // Clicking the active saved credential chip deselects it so the user can enter a temporary password.
+            *selected_credential = None;
+            *error = None;
+            self.set_input_focus(Some(SftpInput::ElevatePassword), cx);
+            cx.notify();
+            return;
+        }
+        *selected_credential = next;
+        *error = None;
+        if let Some(choice) = next.and_then(|idx| saved_credentials.get(idx)) {
+            zeroize::Zeroize::zeroize(&mut *self.dialog_elevate_password);
+            if let Some(user) = choice.username_hint.as_deref().map(str::trim)
+                && !user.is_empty()
+            {
+                self.dialog_elevate_user = user.to_owned();
+            }
+            if self.focused_input == Some(SftpInput::ElevatePassword) {
+                self.set_input_focus(None, cx);
+            }
+        } else {
+            self.set_input_focus(Some(SftpInput::ElevatePassword), cx);
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_elevate_advanced(&mut self, cx: &mut Context<Self>) {
+        let Some(SftpDialog::Elevate {
+            advanced_expanded, ..
+        }) = self.dialog.as_mut()
+        else {
+            return;
+        };
+        *advanced_expanded = !*advanced_expanded;
+        cx.notify();
+    }
+
+    pub fn can_submit_elevation(&self) -> bool {
+        let Some(SftpDialog::Elevate { submitting, .. }) = self.dialog.as_ref() else {
+            return false;
+        };
+        !*submitting
+    }
+
+    pub fn pane_elevation(&self, pane: SftpPane) -> Option<&oxideterm_sftp::SftpElevationInfo> {
+        match pane {
+            SftpPane::Local => self.pair_primary_elevation.as_ref(),
+            SftpPane::Remote => self.remote_elevation.as_ref(),
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn pane_elevated_handle(
+        &self,
+        pane: SftpPane,
+    ) -> Option<Arc<crate::native::SftpElevatedHandle>> {
+        match pane {
+            SftpPane::Local => self.pair_primary_elevated_handle.clone(),
+            SftpPane::Remote => self.remote_elevated_handle.clone(),
+        }
+    }
+
+    pub fn clear_elevation(
+        &mut self,
+        pane: SftpPane,
+        cx: &mut Context<Self>,
+    ) -> Option<oxideterm_sftp::SftpElevationInfo> {
+        let removed = match pane {
+            SftpPane::Local => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    self.pair_primary_elevated_handle = None;
+                }
+                self.pair_primary_elevation.take()
+            }
+            SftpPane::Remote => {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    self.remote_elevated_handle = None;
+                }
+                self.remote_elevation.take()
+            }
+        };
+        if removed.is_some() {
+            cx.notify();
+        }
+        removed
+    }
+
+    pub(crate) fn clear_all_elevations(&mut self) {
+        self.remote_elevation = None;
+        self.pair_primary_elevation = None;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.remote_elevated_handle = None;
+            self.pair_primary_elevated_handle = None;
+        }
+    }
+
+    /// Drop any elevated SFTP session bound to `remote_id` when its underlying SSH transport disconnects or reconnects.
+    pub fn invalidate_elevation_for_remote(
+        &mut self,
+        remote_id: &SftpRemoteId,
+        active_connection_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Vec<String> {
+        let mut dropped_users = Vec::new();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if let Some(handle) = self.remote_elevated_handle.as_ref()
+                && &handle.remote_id == remote_id
+                && !handle.is_alive_for(remote_id, active_connection_id)
+            {
+                if let Some(info) = self.remote_elevation.take() {
+                    dropped_users.push(info.target_user);
+                }
+                self.remote_elevated_handle = None;
+            }
+            if let Some(handle) = self.pair_primary_elevated_handle.as_ref()
+                && &handle.remote_id == remote_id
+                && !handle.is_alive_for(remote_id, active_connection_id)
+            {
+                if let Some(info) = self.pair_primary_elevation.take() {
+                    dropped_users.push(info.target_user);
+                }
+                self.pair_primary_elevated_handle = None;
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = (remote_id, active_connection_id);
+        if !dropped_users.is_empty() {
+            cx.notify();
+        }
+        dropped_users
     }
 
     pub fn selected_transfer_names(&self, pane: SftpPane) -> Vec<String> {

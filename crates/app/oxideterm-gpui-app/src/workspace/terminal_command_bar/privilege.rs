@@ -96,7 +96,10 @@ impl WorkspaceApp {
         }
     }
 
-    pub(super) fn ssh_privilege_scope_id_for_node(&self, node_id: &NodeId) -> Option<String> {
+    pub(in crate::workspace) fn ssh_privilege_scope_id_for_node(
+        &self,
+        node_id: &NodeId,
+    ) -> Option<String> {
         let node_saved_connection_id = self
             .ssh_nodes
             .get(node_id)

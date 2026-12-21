@@ -17,6 +17,9 @@ impl InputFields {
             SftpInput::DialogValue,
             SftpInput::BookmarkLocalPath,
             SftpInput::BookmarkRemotePath,
+            SftpInput::ElevateUser,
+            SftpInput::ElevatePassword,
+            SftpInput::ElevateServerPath,
         ];
         let views = inputs
             .into_iter()

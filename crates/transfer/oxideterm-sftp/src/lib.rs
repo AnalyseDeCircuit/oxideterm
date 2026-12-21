@@ -21,6 +21,7 @@ mod conflict;
 #[cfg(not(target_family = "wasm"))]
 mod container_runtime;
 mod directory_progress;
+mod elevation;
 mod error;
 #[cfg(not(target_family = "wasm"))]
 mod ftp_runtime;
@@ -85,6 +86,7 @@ pub use conflict::{
 #[cfg(not(target_family = "wasm"))]
 pub use container_runtime::{ContainerRuntime, ContainerTransferRequest, run_container_transfer};
 pub use directory_progress::DirectoryProgressAccumulator;
+pub use elevation::*;
 pub use error::SftpError;
 #[cfg(not(target_family = "wasm"))]
 pub use ftp_runtime::{FtpRuntime, FtpTransferRequest, MutationSession, run_ftp_transfer};

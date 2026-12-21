@@ -170,6 +170,28 @@ impl SftpBrowserView {
                 false,
                 cx,
             ))
+            .when_some(snapshot.remote.elevation.as_ref(), |root, elevation| {
+                root.child(self.render_sftp_elevation_banner(
+                    SftpPane::Remote,
+                    elevation,
+                    true,
+                    false,
+                    cx,
+                ))
+            })
+            .when_some(snapshot.init_error.as_ref(), |root, error| {
+                let message = match error {
+                    SftpViewError::Operation(msg) | SftpViewError::Directory(msg) => msg,
+                };
+                if !cfg!(target_family = "wasm")
+                    && snapshot.remote.elevation.is_none()
+                    && oxideterm_sftp::error_is_permission_denied(message)
+                {
+                    root.child(self.render_sftp_sidebar_permission_recovery(cx))
+                } else {
+                    root
+                }
+            })
             .child(self.render_sftp_file_list(SftpPane::Remote, false, cx))
             .child(self.render_sftp_pane_footer(
                 snapshot.remote.total_count,
@@ -574,6 +596,7 @@ impl SftpBrowserView {
             loading,
             path_editing,
             path_input,
+            elevation,
         } = snapshot;
         let drag_bg = rgba((theme.accent << 8) | SFTP_DRAG_BG_ALPHA);
         let drag_border = rgba((theme.accent << 8) | SFTP_DRAG_RING_ALPHA);
@@ -641,6 +664,15 @@ impl SftpBrowserView {
                 cx,
             ))
             .child(self.render_sftp_filter(pane, &filter, focused_input, has_background, cx))
+            .when_some(elevation.as_ref(), |pane_el, info| {
+                pane_el.child(self.render_sftp_elevation_banner(
+                    pane,
+                    info,
+                    false,
+                    has_background,
+                    cx,
+                ))
+            })
             .child(self.render_sftp_file_list(pane, has_background, cx))
             .child(self.render_sftp_pane_footer(
                 total_count,

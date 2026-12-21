@@ -114,6 +114,11 @@ impl SftpChannelOpener for SshSftpChannelOpener {
 }
 
 impl SftpExecChannelOpener for SshConnectionHandle {
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        self.physical::<PooledSshConnection>()
+            .and_then(|transport| transport.audit.clone())
+    }
+
     fn open_exec_channel(
         &self,
     ) -> impl Future<Output = Result<russh::Channel<client::Msg>, SftpError>> + Send {

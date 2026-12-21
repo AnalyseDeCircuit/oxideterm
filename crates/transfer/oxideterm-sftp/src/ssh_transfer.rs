@@ -39,6 +39,7 @@ pub struct SshTransferRequest {
     pub resume_progress: Option<StoredTransferProgress>,
     pub download_disposition: LocalDownloadDisposition,
     pub protocol_override: Option<TransferProtocol>,
+    pub elevated_sftp_only: bool,
     pub preference: SshTransferPreference,
     pub audit_context: Option<oxideterm_audit::AuditContext>,
 }
@@ -79,6 +80,7 @@ where
         resume_progress,
         download_disposition,
         protocol_override,
+        elevated_sftp_only,
         preference: protocol_preference,
         audit_context: transfer_audit,
     } = request;
@@ -88,6 +90,7 @@ where
         .map(|progress| progress.protocol)
         .or(protocol_override)
     {
+        _ if elevated_sftp_only => TransferProtocol::Sftp,
         Some(protocol) => protocol,
         None => match protocol_preference {
             SshTransferPreference::Sftp => TransferProtocol::Sftp,
@@ -121,13 +124,22 @@ where
         },
     };
     emit(BrowserTransferEvent::ProtocolResolved(protocol));
-    let resume_directory_strategy = resume_progress
-        .as_ref()
-        .filter(|_| is_directory)
-        .map(|progress| progress.strategy.clone());
+    // Neither automatic tar selection nor a saved tar strategy uses the sudo channel.
+    let resume_directory_strategy = if elevated_sftp_only && is_directory {
+        Some(TransferStrategy::DirectoryRecursive)
+    } else {
+        resume_progress
+            .as_ref()
+            .filter(|_| is_directory)
+            .map(|progress| progress.strategy.clone())
+    };
     let mut directory_progress = (is_directory || protocol == TransferProtocol::Scp).then(|| {
         if let Some(mut progress) = resume_progress.clone() {
             progress.mark_active();
+            if elevated_sftp_only {
+                progress.protocol = protocol;
+                progress.strategy = TransferStrategy::DirectoryRecursive;
+            }
             if protocol == TransferProtocol::Scp {
                 // Legacy SCP retries from byte zero after a channel or app restart.
                 progress.transferred_bytes = 0;

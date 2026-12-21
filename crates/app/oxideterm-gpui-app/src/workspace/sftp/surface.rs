@@ -253,6 +253,12 @@ impl WorkspaceApp {
                     self.open_sftp_console_for_active_sftp_surface(remote_path, window, cx);
                 }
             }
+            SftpBrowserRequest::OpenElevate(pane) => {
+                self.open_sftp_elevate_dialog(pane, cx);
+            }
+            SftpBrowserRequest::ExitElevate(pane) => {
+                self.exit_sftp_elevation(pane, cx);
+            }
             SftpBrowserRequest::ToggleTreeMode => self.edit_settings(
                 |settings| {
                     use oxideterm_settings::SftpSidebarViewMode::{Flat, Tree};
@@ -361,6 +367,124 @@ impl WorkspaceApp {
             Err(error) => {
                 self.sftp_bookmark_write_result(Err(error), cx);
             }
+        }
+    }
+
+    fn open_sftp_elevate_dialog(&mut self, pane: SftpPane, cx: &mut Context<Self>) {
+        let remote_id = {
+            let sftp = self.sftp_view().read(cx);
+            match pane {
+                SftpPane::Local => sftp.pair_primary_remote_id.clone(),
+                SftpPane::Remote => sftp.current_remote_id.clone(),
+            }
+        };
+        let Some(remote_id) = remote_id else {
+            return;
+        };
+        if !matches!(
+            remote_id,
+            SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_)
+        ) {
+            return;
+        }
+        let host_title = self
+            .browser_routes()
+            .browser_titles(
+                &remote_id,
+                None,
+                &self.connection_store,
+                self.privacy_mode,
+                |id| self.ssh_nodes.get(id).map(|node| node.title.clone()),
+            )
+            .0;
+        let saved_credentials = self.saved_sudo_credentials_for_remote(&remote_id);
+        self.sftp_view().update(cx, |sftp, cx| {
+            sftp.open_elevate_dialog(pane, remote_id, host_title, saved_credentials, cx);
+        });
+    }
+
+    fn saved_sudo_credentials_for_remote(
+        &self,
+        remote_id: &SftpRemoteId,
+    ) -> Vec<SftpElevationCredentialChoice> {
+        let SftpRemoteId::Node(node_id) = remote_id else {
+            return Vec::new();
+        };
+        // Match terminal privilege helper boundary: never auto-offer saved secrets for discovery nodes.
+        if self
+            .node_router
+            .runtime_store()
+            .discovery_origin(node_id)
+            .is_some()
+        {
+            return Vec::new();
+        }
+        let host = self
+            .node_router
+            .node_metadata(node_id)
+            .map(|snapshot| snapshot.host)
+            .unwrap_or_default();
+        let is_sudo_password = |cred: &oxideterm_connections::SavedPrivilegeCredential| {
+            cred.enabled
+                && cred.prompt_type == oxideterm_connections::PrivilegePromptType::Sudo
+                && cred.response_mode == oxideterm_connections::PrivilegeResponseMode::PasswordOnly
+                && cred.keychain_id.is_some()
+        };
+        let mut choices = Vec::new();
+        if let Some(scope_id) = self
+            .ssh_privilege_scope_id_for_node(node_id)
+            .filter(|id| self.connection_store.get(id).is_some())
+            && let Ok(credentials) = self.connection_store.list_privilege_credentials(&scope_id)
+        {
+            for cred in credentials.into_iter().filter(is_sudo_password) {
+                choices.push(SftpElevationCredentialChoice {
+                    scope_id: scope_id.clone(),
+                    credential_id: cred.id,
+                    label: cred.label,
+                    username_hint: cred.username_hint,
+                });
+            }
+        }
+        if let Ok(common) = self
+            .connection_store
+            .list_privilege_credentials(oxideterm_connections::SSH_COMMON_PRIVILEGE_SCOPE_ID)
+        {
+            for cred in common.into_iter().filter(is_sudo_password) {
+                let host_matches = cred.host_patterns.is_empty()
+                    || (!host.is_empty()
+                        && cred.host_patterns.iter().any(|pattern| {
+                            oxideterm_connections::privilege_host_pattern_matches(&host, pattern)
+                        }));
+                if host_matches {
+                    choices.push(SftpElevationCredentialChoice {
+                        scope_id: oxideterm_connections::SSH_COMMON_PRIVILEGE_SCOPE_ID.to_owned(),
+                        credential_id: cred.id,
+                        label: cred.label,
+                        username_hint: cred.username_hint,
+                    });
+                }
+            }
+        }
+        choices
+    }
+
+    fn exit_sftp_elevation(&mut self, pane: SftpPane, cx: &mut Context<Self>) {
+        let removed = self
+            .sftp_view()
+            .update(cx, |sftp, cx| sftp.clear_elevation(pane, cx));
+        if let Some(info) = removed {
+            match pane {
+                SftpPane::Local => self.request_sftp_pair_primary_load(cx),
+                SftpPane::Remote => self.request_sftp_remote_load(cx),
+            }
+            self.push_sftp_toast(
+                self.i18n
+                    .t("sftp.elevation.toast_disabled")
+                    .replace("{{user}}", &info.target_user),
+                None,
+                TerminalNoticeVariant::Default,
+                cx,
+            );
         }
     }
 }

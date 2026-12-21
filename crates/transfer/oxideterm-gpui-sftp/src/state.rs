@@ -17,6 +17,9 @@ pub enum SftpInput {
     DialogValue,
     BookmarkLocalPath,
     BookmarkRemotePath,
+    ElevateUser,
+    ElevatePassword,
+    ElevateServerPath,
 }
 
 impl SftpInput {
@@ -29,15 +32,36 @@ impl SftpInput {
             Self::DialogValue => 5,
             Self::BookmarkLocalPath => 6,
             Self::BookmarkRemotePath => 7,
+            Self::ElevateUser => 8,
+            Self::ElevatePassword => 9,
+            Self::ElevateServerPath => 10,
         }
     }
 
     pub fn is_dialog(self) -> bool {
         matches!(
             self,
-            Self::DialogValue | Self::BookmarkLocalPath | Self::BookmarkRemotePath
+            Self::DialogValue
+                | Self::BookmarkLocalPath
+                | Self::BookmarkRemotePath
+                | Self::ElevateUser
+                | Self::ElevatePassword
+                | Self::ElevateServerPath
         )
     }
+
+    pub fn is_secret(self) -> bool {
+        matches!(self, Self::ElevatePassword)
+    }
+}
+
+/// Non-secret metadata for a saved privilege credential offered in the sudo elevation dialog.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SftpElevationCredentialChoice {
+    pub scope_id: String,
+    pub credential_id: String,
+    pub label: String,
+    pub username_hint: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -176,6 +200,16 @@ pub enum SftpWorkerResult {
         network_error_message: String,
         result: Result<SftpPreviewSaveResult, String>,
     },
+    ElevationComplete {
+        surface_id: SftpSurfaceId,
+        pane: SftpPane,
+        remote_id: SftpRemoteId,
+        view_generation: u64,
+        #[cfg(not(target_family = "wasm"))]
+        result: Result<Arc<crate::native::SftpElevatedHandle>, oxideterm_sftp::SftpElevationError>,
+        #[cfg(target_family = "wasm")]
+        result: Result<oxideterm_sftp::SftpElevationInfo, oxideterm_sftp::SftpElevationError>,
+    },
 }
 
 impl SftpWorkerResult {
@@ -250,6 +284,13 @@ pub enum SftpWorkspaceEffect {
         title: String,
         description: Option<String>,
         variant: TerminalNoticeVariant,
+    },
+    ElevationEnabled {
+        target_user: String,
+        server_path: String,
+    },
+    ElevationLost {
+        target_user: String,
     },
     ReloadPairPrimaryDirectory,
 }
@@ -444,6 +485,16 @@ pub enum SftpDialog {
         special_expanded: bool,
         octal_invalid: bool,
     },
+    Elevate {
+        pane: SftpPane,
+        remote_id: SftpRemoteId,
+        host_title: String,
+        saved_credentials: Vec<SftpElevationCredentialChoice>,
+        selected_credential: Option<usize>,
+        advanced_expanded: bool,
+        submitting: bool,
+        error: Option<oxideterm_sftp::SftpElevationError>,
+    },
     Conflict,
     Diff {
         view: Entity<SftpDiffView>,
@@ -574,6 +625,19 @@ pub struct SftpWorkspaceEntity {
     pub dialog_bookmark_local_path: String,
     pub dialog_bookmark_remote_path: String,
     pub dialog_bookmark_sync_browsing: bool,
+    pub dialog_elevate_user: String,
+    pub dialog_elevate_password: zeroize::Zeroizing<String>,
+    pub dialog_elevate_server_path: String,
+    /// Active pane-scoped sudo SFTP elevation metadata for the remote (right/sidebar) pane.
+    pub remote_elevation: Option<oxideterm_sftp::SftpElevationInfo>,
+    /// Active pane-scoped sudo SFTP elevation metadata for the primary remote pane in remote-to-remote mode.
+    pub pair_primary_elevation: Option<oxideterm_sftp::SftpElevationInfo>,
+    /// Isolated elevated SFTP session handle bound strictly to the remote pane.
+    #[cfg(not(target_family = "wasm"))]
+    pub remote_elevated_handle: Option<Arc<crate::native::SftpElevatedHandle>>,
+    /// Isolated elevated SFTP session handle bound strictly to the primary remote pane.
+    #[cfg(not(target_family = "wasm"))]
+    pub pair_primary_elevated_handle: Option<Arc<crate::native::SftpElevatedHandle>>,
     pub preview_pane: Option<SftpPane>,
     pub preview_path: Option<String>,
     // Preview payloads can contain large text or media buffers. Renderers share
@@ -730,6 +794,15 @@ impl SftpWorkspaceEntity {
             dialog_bookmark_local_path: String::new(),
             dialog_bookmark_remote_path: String::new(),
             dialog_bookmark_sync_browsing: false,
+            dialog_elevate_user: String::new(),
+            dialog_elevate_password: zeroize::Zeroizing::new(String::new()),
+            dialog_elevate_server_path: String::new(),
+            remote_elevation: None,
+            pair_primary_elevation: None,
+            #[cfg(not(target_family = "wasm"))]
+            remote_elevated_handle: None,
+            #[cfg(not(target_family = "wasm"))]
+            pair_primary_elevated_handle: None,
             preview_pane: None,
             preview_path: None,
             preview_content: None,
@@ -896,6 +969,9 @@ impl SftpWorkspaceEntity {
             SftpInput::DialogValue => &self.dialog_value,
             SftpInput::BookmarkLocalPath => &self.dialog_bookmark_local_path,
             SftpInput::BookmarkRemotePath => &self.dialog_bookmark_remote_path,
+            SftpInput::ElevateUser => &self.dialog_elevate_user,
+            SftpInput::ElevatePassword => &self.dialog_elevate_password,
+            SftpInput::ElevateServerPath => &self.dialog_elevate_server_path,
         }
     }
 
@@ -908,6 +984,9 @@ impl SftpWorkspaceEntity {
             SftpInput::DialogValue => &mut self.dialog_value,
             SftpInput::BookmarkLocalPath => &mut self.dialog_bookmark_local_path,
             SftpInput::BookmarkRemotePath => &mut self.dialog_bookmark_remote_path,
+            SftpInput::ElevateUser => &mut self.dialog_elevate_user,
+            SftpInput::ElevatePassword => &mut self.dialog_elevate_password,
+            SftpInput::ElevateServerPath => &mut self.dialog_elevate_server_path,
         }
     }
 
@@ -1029,6 +1108,10 @@ impl SftpWorkspaceEntity {
         if self.dialog.is_none() {
             return false;
         }
+        if matches!(self.dialog, Some(SftpDialog::Elevate { .. })) {
+            // Scrub any typed sudo password immediately instead of waiting for dialog fade-out.
+            zeroize::Zeroize::zeroize(&mut *self.dialog_elevate_password);
+        }
         self.drives_task = None;
         self.stop_preview_media();
         self.preview_generation = self.preview_generation.wrapping_add(1);
@@ -1063,6 +1146,9 @@ impl SftpWorkspaceEntity {
         self.dialog_bookmark_local_path.clear();
         self.dialog_bookmark_remote_path.clear();
         self.dialog_bookmark_sync_browsing = false;
+        self.dialog_elevate_user.clear();
+        zeroize::Zeroize::zeroize(&mut *self.dialog_elevate_password);
+        self.dialog_elevate_server_path.clear();
         self.preview_asset_owner = None;
         self.preview_plugin = None;
         self.preview_content = None;

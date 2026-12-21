@@ -79,6 +79,8 @@ pub enum SftpBrowserRequest {
     ToggleFollowTerminalDirectory,
     SyncTerminalDirectory(String),
     OpenSftpConsole(String),
+    OpenElevate(SftpPane),
+    ExitElevate(SftpPane),
     ToggleTreeMode,
     EnsureConnection(NodeId),
     QuickDownload,

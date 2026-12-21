@@ -25,6 +25,7 @@ oxideterm-preview.workspace = true
 oxideterm-sftp.workspace = true
 oxideterm-theme.workspace = true
 tracing.workspace = true
+zeroize.workspace = true
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 uuid.workspace = true
@@ -63,4 +64,3 @@ raw-window-handle.workspace = true
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 tempfile = "3.23"
-zeroize.workspace = true

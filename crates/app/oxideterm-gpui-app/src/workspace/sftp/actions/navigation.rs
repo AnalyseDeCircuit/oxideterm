@@ -98,7 +98,7 @@ impl WorkspaceApp {
         input: SftpInput,
         cx: &mut Context<Self>,
     ) {
-        self.sftp_workers()
+        self.sftp_workers(cx)
             .complete_path(self.sftp_view(), input, cx);
     }
 

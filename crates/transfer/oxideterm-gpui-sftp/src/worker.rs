@@ -85,15 +85,32 @@ impl SftpWorkspaceEntity {
         }
         self.pair_primary_remote_id = None;
         self.pair_primary_loading = false;
+        self.pair_primary_elevation = None;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.pair_primary_elevated_handle = None;
+        }
         self.current_surface_id = Some(surface_id);
         if self.current_remote_id.as_ref() == Some(&remote_id) {
             if surface_changed {
+                // Elevation is scoped to a single SFTP surface; switching between sidebar and tab resets it.
+                self.remote_elevation = None;
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    self.remote_elevated_handle = None;
+                }
                 self.request_local_listing(surface_id);
             }
             // Returning to a hidden view consumes any pending load directly;
             // no workspace heartbeat is involved.
             self.request_remote_load();
             return;
+        }
+
+        self.remote_elevation = None;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.remote_elevated_handle = None;
         }
 
         if let Some(previous_remote_id) = self.current_remote_id.take() {
@@ -162,6 +179,11 @@ impl SftpWorkspaceEntity {
         self.completion_selection.remove(&SftpPane::Local);
         self.local_path_completion.dismiss();
         self.pair_primary_remote_id = Some(primary_remote_id.clone());
+        self.pair_primary_elevation = None;
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.pair_primary_elevated_handle = None;
+        }
         self.sync_browsing = false;
         self.bookmark_menu = None;
         self.action_menu = None;
@@ -205,6 +227,7 @@ impl SftpWorkspaceEntity {
         self.current_remote_id = None;
         self.pair_primary_remote_id = None;
         self.pair_primary_loading = false;
+        self.clear_all_elevations();
         self.view_generation = self.view_generation.wrapping_add(1);
         self.remote_load_pending = false;
         self.remote_load_retry_count = 0;
@@ -422,6 +445,7 @@ impl SftpWorkspaceEntity {
                             .push_back(SftpWorkspaceEffect::LoadIncompleteTransfers { remote_id });
                     }
                 }
+                self.reap_closed_elevations(effects);
                 self.push_remote_load_pending_effect(effects);
                 outcome.changed
             }
@@ -454,6 +478,7 @@ impl SftpWorkspaceEntity {
                             .push_back(SftpWorkspaceEffect::TreeChildrenLoadFailed { path, error });
                     }
                 }
+                self.reap_closed_elevations(effects);
                 // Failed loads must advance the queue just like successful ones.
                 if let Some(next) = self.tree_pending.pop_front() {
                     self.tree_loading.insert(next.clone());
@@ -503,6 +528,7 @@ impl SftpWorkspaceEntity {
                             Some(SftpViewError::Directory(format!("{path}: {error}")));
                     }
                 }
+                self.reap_closed_elevations(effects);
                 true
             }
             SftpWorkerResult::RemotePathCompletion {
@@ -608,6 +634,7 @@ impl SftpWorkspaceEntity {
                             .push_back(SftpWorkspaceEffect::LoadIncompleteTransfers { remote_id });
                     }
                 }
+                self.reap_closed_elevations(effects);
                 true
             }
             SftpWorkerResult::ResumeIncompleteTransferLoaded {
@@ -682,6 +709,7 @@ impl SftpWorkspaceEntity {
                         self.reload_local_directory(None, cx);
                     }
                 }
+                self.reap_closed_elevations(effects);
                 true
             }
             SftpWorkerResult::IncompleteTransfersLoaded { remote_id, result } => {
@@ -772,9 +800,133 @@ impl SftpWorkspaceEntity {
                     self.request_remote_load();
                     self.push_remote_load_pending_effect(effects);
                 }
+                self.reap_closed_elevations(effects);
                 changed
             }
+            SftpWorkerResult::ElevationComplete {
+                surface_id,
+                pane,
+                remote_id,
+                view_generation,
+                result,
+            } => {
+                let pane_matches = self.current_surface_id == Some(surface_id)
+                    && self.view_generation == view_generation
+                    && match pane {
+                        SftpPane::Local => self.pair_primary_remote_id.as_ref() == Some(&remote_id),
+                        SftpPane::Remote => self.current_remote_id.as_ref() == Some(&remote_id),
+                    };
+                let dialog_still_waiting = matches!(
+                    self.dialog.as_ref(),
+                    Some(SftpDialog::Elevate {
+                        pane: dialog_pane,
+                        remote_id: dialog_remote,
+                        submitting: true,
+                        ..
+                    }) if *dialog_pane == pane && *dialog_remote == remote_id
+                );
+                if !pane_matches || !dialog_still_waiting {
+                    // Dropping `result` closes any orphaned elevated sftp-server channel cleanly.
+                    return false;
+                }
+                match result {
+                    Ok(elevated) => {
+                        #[cfg(not(target_family = "wasm"))]
+                        let info = elevated.info.clone();
+                        #[cfg(target_family = "wasm")]
+                        let info = elevated;
+                        match pane {
+                            SftpPane::Local => {
+                                self.pair_primary_elevation = Some(info.clone());
+                                #[cfg(not(target_family = "wasm"))]
+                                {
+                                    self.pair_primary_elevated_handle = Some(elevated);
+                                }
+                            }
+                            SftpPane::Remote => {
+                                self.remote_elevation = Some(info.clone());
+                                #[cfg(not(target_family = "wasm"))]
+                                {
+                                    self.remote_elevated_handle = Some(elevated);
+                                }
+                            }
+                        }
+                        self.init_error = None;
+                        self.begin_dialog_exit(Duration::ZERO, cx);
+                        match pane {
+                            SftpPane::Local => {
+                                effects.push_back(SftpWorkspaceEffect::ReloadPairPrimaryDirectory);
+                            }
+                            SftpPane::Remote => {
+                                self.request_remote_load();
+                                self.push_remote_load_pending_effect(effects);
+                            }
+                        }
+                        effects.push_back(SftpWorkspaceEffect::ElevationEnabled {
+                            target_user: info.target_user,
+                            server_path: info.server_path,
+                        });
+                        true
+                    }
+                    Err(err) => {
+                        let prompt_password = matches!(
+                            err,
+                            oxideterm_sftp::SftpElevationError::PasswordRequired
+                                | oxideterm_sftp::SftpElevationError::AuthFailed
+                        );
+                        if let Some(SftpDialog::Elevate {
+                            selected_credential,
+                            submitting,
+                            error,
+                            ..
+                        }) = self.dialog.as_mut()
+                        {
+                            *submitting = false;
+                            *error = Some(err);
+                            if prompt_password {
+                                *selected_credential = None;
+                            }
+                        }
+                        if prompt_password {
+                            self.set_input_focus(Some(SftpInput::ElevatePassword), cx);
+                        }
+                        true
+                    }
+                }
+            }
         }
+    }
+
+    fn reap_closed_elevations(&mut self, effects: &mut VecDeque<SftpWorkspaceEffect>) {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            if self
+                .remote_elevated_handle
+                .as_ref()
+                .is_some_and(|handle| handle.session.is_closed())
+            {
+                self.remote_elevated_handle = None;
+                if let Some(info) = self.remote_elevation.take() {
+                    effects.push_back(SftpWorkspaceEffect::ElevationLost {
+                        target_user: info.target_user,
+                    });
+                }
+            }
+            if self
+                .pair_primary_elevated_handle
+                .as_ref()
+                .is_some_and(|handle| handle.session.is_closed())
+            {
+                self.pair_primary_elevated_handle = None;
+                if let Some(info) = self.pair_primary_elevation.take() {
+                    effects.push_back(SftpWorkspaceEffect::ElevationLost {
+                        target_user: info.target_user,
+                    });
+                }
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = effects;
     }
 
     pub(crate) fn push_remote_load_pending_effect(

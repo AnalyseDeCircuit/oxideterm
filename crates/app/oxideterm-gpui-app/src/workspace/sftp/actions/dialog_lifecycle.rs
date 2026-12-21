@@ -66,7 +66,7 @@ impl WorkspaceApp {
                 };
                 if let Some(backend) = remote
                     .as_ref()
-                    .and_then(|remote| self.sftp_remote_backend(remote))
+                    .and_then(|remote| self.sftp_pane_backend(mutation.pane, remote, cx))
                 {
                     let sender = self.sftp_view().read(cx).worker_sender();
                     if mutation.clear_selection {
@@ -77,6 +77,62 @@ impl WorkspaceApp {
                         let _ = sender.send(mutation.execute(session).await);
                     });
                 }
+            }
+            SftpDialogSubmission::Elevate {
+                pane,
+                remote_id,
+                config,
+                password,
+                saved_credential,
+            } => {
+                let resolved_password = if let Some((scope_id, credential_id)) = saved_credential {
+                    match self
+                        .connection_store
+                        .get_privilege_credential_secret(&scope_id, &credential_id)
+                    {
+                        Ok(secret) => {
+                            let password =
+                                zeroize::Zeroizing::new(secret.expose_secret().to_owned());
+                            drop(secret);
+                            Some(password)
+                        }
+                        Err(err) => {
+                            self.sftp_view().update(cx, |sftp, cx| {
+                                if let Some(SftpDialog::Elevate {
+                                    submitting, error, ..
+                                }) = sftp.dialog.as_mut()
+                                {
+                                    *submitting = false;
+                                    *error = Some(oxideterm_sftp::SftpElevationError::Transport(
+                                        err.to_string(),
+                                    ));
+                                }
+                                cx.notify();
+                            });
+                            return;
+                        }
+                    }
+                } else {
+                    password
+                };
+                let (surface_id, view_generation, tx) = {
+                    let sftp = self.sftp_view().read(cx);
+                    let Some(surface_id) = sftp.current_surface_id else {
+                        return;
+                    };
+                    (surface_id, sftp.view_generation, sftp.worker_sender())
+                };
+                self.sftp_workers(cx).spawn_sftp_elevation(
+                    surface_id,
+                    pane,
+                    remote_id,
+                    view_generation,
+                    config,
+                    resolved_password,
+                    tx,
+                );
+                // Keep the dialog open in submitting state until `ElevationComplete` resolves.
+                return;
             }
         }
         self.close_sftp_dialog(cx);

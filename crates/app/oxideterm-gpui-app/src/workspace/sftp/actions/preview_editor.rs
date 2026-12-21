@@ -125,14 +125,23 @@ impl WorkspaceApp {
     }
 
     fn spawn_remote_sftp_preview(&self, path: String, generation: u64, cx: &mut Context<Self>) {
-        let Some(remote_id) = self.visible_sftp_remote_id(cx) else {
+        let pane = self
+            .sftp_view()
+            .read(cx)
+            .preview_pane
+            .unwrap_or(SftpPane::Remote);
+        let remote_id = match pane {
+            SftpPane::Local => self.sftp_pair_primary_remote_id(cx),
+            SftpPane::Remote => self.visible_sftp_remote_id(cx),
+        };
+        let Some(remote_id) = remote_id else {
             return;
         };
-        let Some(backend) = self.sftp_remote_backend(&remote_id) else {
+        let Some(backend) = self.sftp_pane_backend(pane, &remote_id, cx) else {
             return;
         };
         let tx = self.sftp_view().read(cx).worker_sender();
-        let task = self.sftp_workers().preview(backend, path, generation, tx);
+        let task = self.sftp_workers(cx).preview(backend, path, generation, tx);
         self.sftp_view()
             .update(cx, |sftp, _| sftp.preview_load_task = Some(task));
     }
@@ -144,14 +153,23 @@ impl WorkspaceApp {
         generation: u64,
         cx: &App,
     ) {
-        let Some(remote_id) = self.visible_sftp_remote_id(cx) else {
+        let pane = self
+            .sftp_view()
+            .read(cx)
+            .preview_pane
+            .unwrap_or(SftpPane::Remote);
+        let remote_id = match pane {
+            SftpPane::Local => self.sftp_pair_primary_remote_id(cx),
+            SftpPane::Remote => self.visible_sftp_remote_id(cx),
+        };
+        let Some(remote_id) = remote_id else {
             return;
         };
-        let Some(backend) = self.sftp_remote_backend(&remote_id) else {
+        let Some(backend) = self.sftp_pane_backend(pane, &remote_id, cx) else {
             return;
         };
         let tx = self.sftp_view().read(cx).worker_sender();
-        self.sftp_workers()
+        self.sftp_workers(cx)
             .preview_hex(backend, path, offset, generation, tx);
     }
     pub(in crate::workspace) fn spawn_remote_sftp_preview_save(
@@ -165,13 +183,22 @@ impl WorkspaceApp {
         tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
         cx: &App,
     ) -> bool {
-        let Some(remote_id) = self.visible_sftp_remote_id(cx) else {
+        let pane = self
+            .sftp_view()
+            .read(cx)
+            .preview_pane
+            .unwrap_or(SftpPane::Remote);
+        let remote_id = match pane {
+            SftpPane::Local => self.sftp_pair_primary_remote_id(cx),
+            SftpPane::Remote => self.visible_sftp_remote_id(cx),
+        };
+        let Some(remote_id) = remote_id else {
             return false;
         };
-        let Some(backend) = self.sftp_remote_backend(&remote_id) else {
+        let Some(backend) = self.sftp_pane_backend(pane, &remote_id, cx) else {
             return false;
         };
-        self.sftp_workers().preview_save(
+        self.sftp_workers(cx).preview_save(
             backend,
             expected_version,
             path,

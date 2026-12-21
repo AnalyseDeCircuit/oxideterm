@@ -43,6 +43,41 @@ impl SftpSession {
         })
     }
 
+    pub(crate) fn from_elevated(
+        connection: impl crate::SftpExecChannelOpener,
+        session_id: String,
+        sftp: RusshSftpSession,
+        cwd: String,
+        target_user: &str,
+    ) -> Self {
+        let audit = connection.audit_context().map(|context| {
+            let mut audit = context.consumer();
+            audit.protocol = Some("sftp-sudo".into());
+            audit.remote_account = Some(Zeroizing::new(match audit.remote_account.as_ref() {
+                Some(account) => format!("{} (sudo:{target_user})", account.as_str()),
+                None => format!("sudo:{target_user}"),
+            }));
+            audit
+        });
+        Self {
+            audit,
+            sftp: Arc::new(sftp),
+            channel_factory: Arc::new(|| {
+                Box::pin(async {
+                    Err(SftpError::ChannelError(
+                        "Elevated SFTP sessions do not open sibling channels".into(),
+                    ))
+                })
+            }),
+            _connection_owner: Some(Arc::new(connection)),
+            single_channel_transport: true,
+            session_id,
+            home: cwd.clone(),
+            cwd,
+            request_timeout: SFTP_REQUEST_TIMEOUT,
+        }
+    }
+
     pub fn with_resolved_node_audit(
         mut self,
         resolved: Option<&oxideterm_audit::AuditContext>,

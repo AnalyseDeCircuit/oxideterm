@@ -49,7 +49,7 @@ impl WorkspaceApp {
         transfer_id: String,
         cx: &mut Context<Self>,
     ) {
-        self.sftp_workers()
+        self.sftp_workers_normal()
             .discard_incomplete(self.sftp_view(), transfer_id, cx);
     }
 
@@ -59,12 +59,14 @@ impl WorkspaceApp {
         transfer_id: String,
         cx: &App,
     ) {
-        self.sftp_workers().request_sftp_transfer_resume_for_node(
-            node_id,
-            transfer_id,
-            self.node_router.clone(),
-            self.sftp_view().read(cx).worker_sender(),
-        );
+        // Reconnect auto-resume must never silently inherit an elevated sudo session.
+        self.sftp_workers_normal()
+            .request_sftp_transfer_resume_for_node(
+                node_id,
+                transfer_id,
+                self.node_router.clone(),
+                self.sftp_view().read(cx).worker_sender(),
+            );
     }
     pub(in crate::workspace::sftp) fn spawn_sftp_transfer_launch(
         &self,
@@ -72,7 +74,7 @@ impl WorkspaceApp {
         cx: &App,
     ) {
         let tx = self.sftp_view().read(cx).worker_sender();
-        self.sftp_workers()
+        self.sftp_workers(cx)
             .spawn_sftp_transfer_launch_with_sender(launch, tx);
     }
 
@@ -82,7 +84,7 @@ impl WorkspaceApp {
         cx: &App,
     ) {
         let tx = self.sftp_view().read(cx).worker_sender();
-        self.sftp_workers().spawn_sftp_relay_launch(launch, tx);
+        self.sftp_workers(cx).spawn_sftp_relay_launch(launch, tx);
     }
     pub(in crate::workspace) fn set_sftp_transfer_state(
         &mut self,
@@ -96,7 +98,7 @@ impl WorkspaceApp {
         else {
             return;
         };
-        self.sftp_workers().control_transfer(control);
+        self.sftp_workers_normal().control_transfer(control);
     }
 
     pub(in crate::workspace) fn cancel_or_remove_sftp_transfer(
@@ -118,7 +120,7 @@ impl WorkspaceApp {
         error: String,
         cx: &mut Context<Self>,
     ) -> bool {
-        self.sftp_workers()
+        self.sftp_workers_normal()
             .interrupt_node(self.sftp_view(), node_id, error, cx)
     }
 }

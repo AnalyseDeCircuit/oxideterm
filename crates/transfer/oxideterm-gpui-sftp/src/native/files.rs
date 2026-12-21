@@ -121,7 +121,7 @@ impl SftpWorkers<'_> {
         } = request;
         let session_id = format!("{}:sftp", remote_id.storage_key());
         let runtime = self.runtime.clone();
-        let Some(backend) = self.routes.backend(&remote_id) else {
+        let Some(backend) = self.pane_backend(SftpPane::Remote, &remote_id) else {
             if let Some(context) = audit_request {
                 context
                     .operation(
@@ -148,7 +148,9 @@ impl SftpWorkers<'_> {
         };
         if !matches!(
             &backend,
-            SftpRemoteBackend::Ftp { .. } | SftpRemoteBackend::Container { .. }
+            SftpRemoteBackend::Ftp { .. }
+                | SftpRemoteBackend::Container { .. }
+                | SftpRemoteBackend::Elevated { .. }
         ) {
             let owner_backend = backend.clone();
             runtime.spawn(async move {
@@ -168,6 +170,16 @@ impl SftpWorkers<'_> {
                     }
                     SftpRemoteBackend::Container { runtime } => {
                         Some(runtime.endpoint_audit_context(request.clone()))
+                    }
+                    SftpRemoteBackend::Elevated { handle } => {
+                        handle.connection.audit_context().map(|mut context| {
+                            context.protocol = Some("sftp-sudo".into());
+                            context.remote_account = Some(zeroize::Zeroizing::new(format!(
+                                "sudo:{}",
+                                handle.info.target_user
+                            )));
+                            context
+                        })
                     }
                 };
                 owner.map_or(request.clone(), |owner| owner.with_request(&request))
@@ -199,7 +211,7 @@ impl SftpWorkers<'_> {
         tx: delivery::ActiveDeliverySender<SftpWorkerResult>,
     ) {
         let runtime = self.runtime.clone();
-        let Some(backend) = self.routes.backend(&remote_id) else {
+        let Some(backend) = self.pane_backend(SftpPane::Remote, &remote_id) else {
             let _ = tx.send(SftpWorkerResult::TreeChildren {
                 surface_id,
                 remote_id,

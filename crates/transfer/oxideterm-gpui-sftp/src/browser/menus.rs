@@ -610,6 +610,8 @@ impl SftpBrowserView {
                 self.i18n.t("sftp.toolbar.upload_files"),
                 self.i18n.t("sftp.context.new_folder"),
                 self.i18n.t("sftp.bookmarks.title"),
+                self.i18n.t("sftp.elevation.menu_enable"),
+                self.i18n.t("sftp.elevation.menu_exit"),
                 self.i18n.t("sftp.toolbar.open_sftp_console"),
                 self.i18n.t("sftp.toolbar.follow_terminal_directory"),
                 self.i18n.t("sftp.toolbar.reveal_terminal_directory"),
@@ -622,11 +624,15 @@ impl SftpBrowserView {
                 self.i18n.t("sftp.toolbar.show_drives"),
                 self.i18n.t("sftp.toolbar.browse_folder"),
                 self.i18n.t("sftp.context.new_folder"),
+                self.i18n.t("sftp.elevation.menu_enable"),
+                self.i18n.t("sftp.elevation.menu_exit"),
             ],
             (SftpActionMenuKind::Remote, SftpActionMenuPage::Main) => vec![
                 self.i18n.t("sftp.toolbar.home"),
                 self.i18n.t("sftp.context.new_folder"),
                 self.i18n.t("sftp.bookmarks.sync_browsing_toggle"),
+                self.i18n.t("sftp.elevation.menu_enable"),
+                self.i18n.t("sftp.elevation.menu_exit"),
                 self.i18n.t("sftp.toolbar.reveal_terminal_directory"),
                 self.i18n.t("sftp.toolbar.sync_directory_to_terminal"),
                 self.i18n.t("sftp.toolbar.open_sftp_console"),
@@ -695,9 +701,19 @@ impl SftpBrowserView {
             }
             (SftpActionMenuKind::Sidebar, SftpActionMenuPage::Main) => {
                 let pair_mode = self.sftp_pair_primary_remote_id(cx).is_some();
-                let (has_remote, remote_path) = {
+                let (has_remote, can_elevate, is_elevated, remote_path) = {
                     let sftp = self.sftp_view().read(cx);
-                    (sftp.current_remote_id.is_some(), sftp.remote_path.clone())
+                    let supports_sudo = !cfg!(target_family = "wasm")
+                        && matches!(
+                            sftp.current_remote_id,
+                            Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
+                        );
+                    (
+                        sftp.current_remote_id.is_some(),
+                        supports_sudo,
+                        sftp.remote_elevation.is_some(),
+                        sftp.remote_path.clone(),
+                    )
                 };
                 let sync_target = self.sftp_terminal_sync_target_path(cx);
                 let can_sync = self.can_sync_terminal && !sync_target.is_empty();
@@ -753,6 +769,34 @@ impl SftpBrowserView {
                         },
                         cx,
                     ))
+                    .when(can_elevate, |menu_el| {
+                        menu_el.child(self.render_sftp_action_menu_row(
+                            if is_elevated {
+                                LucideIcon::ShieldOff
+                            } else {
+                                LucideIcon::ShieldAlert
+                            },
+                            if is_elevated {
+                                self.i18n.t("sftp.elevation.menu_exit")
+                            } else {
+                                self.i18n.t("sftp.elevation.menu_enable")
+                            },
+                            None,
+                            false,
+                            is_elevated,
+                            true,
+                            has_background,
+                            move |this, _event, window, cx| {
+                                let request = if is_elevated {
+                                    SftpBrowserRequest::ExitElevate(SftpPane::Remote)
+                                } else {
+                                    SftpBrowserRequest::OpenElevate(SftpPane::Remote)
+                                };
+                                this.send(request, Some(window), cx);
+                            },
+                            cx,
+                        ))
+                    })
                     .when(self.sftp_console_enabled, |menu_el| {
                         menu_el.child(self.render_sftp_action_menu_row(
                             LucideIcon::Terminal,
@@ -864,6 +908,15 @@ impl SftpBrowserView {
                     ));
             }
             (SftpActionMenuKind::Local, SftpActionMenuPage::Main) => {
+                let (can_elevate_local, is_local_elevated) = {
+                    let sftp = self.sftp_view().read(cx);
+                    let supports_sudo = !cfg!(target_family = "wasm")
+                        && matches!(
+                            sftp.pair_primary_remote_id,
+                            Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
+                        );
+                    (supports_sudo, sftp.pair_primary_elevation.is_some())
+                };
                 let show_drives =
                     !cfg!(target_family = "wasm") && self.sftp_pair_primary_remote_id(cx).is_none();
                 #[cfg(target_family = "wasm")]
@@ -933,21 +986,60 @@ impl SftpBrowserView {
                             });
                         },
                         cx,
-                    ));
+                    ))
+                    .when(can_elevate_local, |menu_el| {
+                        menu_el.child(context_menu_separator(&self.tokens)).child(
+                            self.render_sftp_action_menu_row(
+                                if is_local_elevated {
+                                    LucideIcon::ShieldOff
+                                } else {
+                                    LucideIcon::ShieldAlert
+                                },
+                                if is_local_elevated {
+                                    self.i18n.t("sftp.elevation.menu_exit")
+                                } else {
+                                    self.i18n.t("sftp.elevation.menu_enable")
+                                },
+                                None,
+                                false,
+                                is_local_elevated,
+                                true,
+                                has_background,
+                                move |this, _event, window, cx| {
+                                    let request = if is_local_elevated {
+                                        SftpBrowserRequest::ExitElevate(SftpPane::Local)
+                                    } else {
+                                        SftpBrowserRequest::OpenElevate(SftpPane::Local)
+                                    };
+                                    this.send(request, Some(window), cx);
+                                },
+                                cx,
+                            ),
+                        )
+                    });
             }
             (SftpActionMenuKind::Remote, SftpActionMenuPage::Main) => {
                 let pair_mode = self.sftp_pair_primary_remote_id(cx).is_some();
-                let (is_ssh_node, can_open_console, sync_browsing, remote_path) = {
+                let (
+                    is_ssh_node,
+                    can_open_console,
+                    can_elevate,
+                    is_elevated,
+                    sync_browsing,
+                    remote_path,
+                ) = {
                     let sftp = self.sftp_view().read(cx);
                     let is_node = matches!(sftp.current_remote_id, Some(SftpRemoteId::Node(_)));
-                    let can_console = self.sftp_console_enabled
-                        && matches!(
-                            sftp.current_remote_id,
-                            Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
-                        );
+                    let supports_ssh_sftp = matches!(
+                        sftp.current_remote_id,
+                        Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
+                    );
+                    let can_console = self.sftp_console_enabled && supports_ssh_sftp;
                     (
                         is_node,
                         can_console,
+                        !cfg!(target_family = "wasm") && supports_ssh_sftp,
+                        sftp.remote_elevation.is_some(),
                         sftp.sync_browsing,
                         sftp.remote_path.clone(),
                     )
@@ -1006,9 +1098,37 @@ impl SftpBrowserView {
                             ),
                         )
                     })
-                    .when(is_ssh_node || can_open_console, |menu_el| {
+                    .when(is_ssh_node || can_open_console || can_elevate, |menu_el| {
                         menu_el
                             .child(context_menu_separator(&self.tokens))
+                            .when(can_elevate, |inner| {
+                                inner.child(self.render_sftp_action_menu_row(
+                                    if is_elevated {
+                                        LucideIcon::ShieldOff
+                                    } else {
+                                        LucideIcon::ShieldAlert
+                                    },
+                                    if is_elevated {
+                                        self.i18n.t("sftp.elevation.menu_exit")
+                                    } else {
+                                        self.i18n.t("sftp.elevation.menu_enable")
+                                    },
+                                    None,
+                                    false,
+                                    is_elevated,
+                                    true,
+                                    has_background,
+                                    move |this, _event, window, cx| {
+                                        let request = if is_elevated {
+                                            SftpBrowserRequest::ExitElevate(SftpPane::Remote)
+                                        } else {
+                                            SftpBrowserRequest::OpenElevate(SftpPane::Remote)
+                                        };
+                                        this.send(request, Some(window), cx);
+                                    },
+                                    cx,
+                                ))
+                            })
                             .when(is_ssh_node, |inner| {
                                 inner
                                     .child(self.render_sftp_action_menu_row(

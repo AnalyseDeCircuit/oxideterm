@@ -38,6 +38,7 @@ mod confirm;
 mod conflict;
 mod content;
 mod editor;
+mod elevate;
 mod markdown_font;
 mod media;
 mod permissions;
@@ -63,6 +64,7 @@ const SFTP_READONLY_BADGE_BG_ALPHA: u32 = 0x26; // Tauri warning badge transluce
 const SFTP_DIALOG_WIDTH_XS: f32 = 320.0; // Tauri max-w-xs
 const SFTP_DIALOG_WIDTH_SM: f32 = 384.0; // Tauri max-w-sm
 const SFTP_DIALOG_WIDTH_PERMISSIONS: f32 = 408.0;
+const SFTP_DIALOG_WIDTH_ELEVATE: f32 = 420.0;
 const SFTP_DIALOG_WIDTH_LG: f32 = 512.0; // Tauri max-w-lg
 const SFTP_DIALOG_WIDTH_4XL: f32 = 896.0; // Tauri max-w-4xl
 const SFTP_DIALOG_WIDTH_5XL: f32 = 1024.0; // Tauri max-w-5xl
@@ -166,6 +168,9 @@ pub struct SftpDialogFrame {
     pub ime: SftpDialogIme,
     pub bookmark_local_ime: SftpDialogIme,
     pub bookmark_remote_ime: SftpDialogIme,
+    pub elevate_user_ime: SftpDialogIme,
+    pub elevate_password_ime: SftpDialogIme,
+    pub elevate_server_path_ime: SftpDialogIme,
     pub has_background: bool,
     pub selectable: Selectable,
     pub dispatch: Dispatch,
@@ -307,6 +312,9 @@ impl SftpDialogView {
         match input {
             SftpInput::BookmarkLocalPath => &self.bookmark_local_ime,
             SftpInput::BookmarkRemotePath => &self.bookmark_remote_ime,
+            SftpInput::ElevateUser => &self.elevate_user_ime,
+            SftpInput::ElevatePassword => &self.elevate_password_ime,
+            SftpInput::ElevateServerPath => &self.elevate_server_path_ime,
             _ => &self.ime,
         }
     }
@@ -314,23 +322,51 @@ impl SftpDialogView {
     fn render_sftp_inline_text(
         &self,
         input: SftpInput,
-        _pane: Option<SftpPane>,
+        pane: Option<SftpPane>,
         value: &str,
         placeholder_key: &'static str,
         focused: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.render_sftp_inline_text_inner(input, pane, value, placeholder_key, focused, false, cx)
+    }
+
+    fn render_sftp_inline_text_secret(
+        &self,
+        input: SftpInput,
+        pane: Option<SftpPane>,
+        value: &str,
+        placeholder_key: &'static str,
+        focused: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.render_sftp_inline_text_inner(input, pane, value, placeholder_key, focused, true, cx)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_sftp_inline_text_inner(
+        &self,
+        input: SftpInput,
+        _pane: Option<SftpPane>,
+        value: &str,
+        placeholder_key: &'static str,
+        focused: bool,
+        secret: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let source = self.sftp_view();
         let frame_ime = self.dialog_ime_for(input);
-        if let Some(field) = frame_ime.mount_field(
-            &source,
-            input,
-            None,
-            value,
-            self.i18n.t(placeholder_key),
-            self.tokens,
-            cx,
-        ) {
+        if !secret
+            && let Some(field) = frame_ime.mount_field(
+                &source,
+                input,
+                None,
+                value,
+                self.i18n.t(placeholder_key),
+                self.tokens,
+                cx,
+            )
+        {
             return field;
         }
         let (control, anchor_id, update) = {
@@ -343,7 +379,7 @@ impl SftpDialogView {
                     placeholder: self.i18n.t(placeholder_key),
                     focused,
                     caret_visible: ime.caret_visible,
-                    secret: false,
+                    secret,
                     selected_all: false,
                     selected_range: ime.selected_range.clone(),
                     marked_text: ime.marked_text.as_deref(),

@@ -154,6 +154,7 @@ impl SftpWorkers<'_> {
                             .connection_id
                     }
                     SftpRemoteBackend::Standalone { handle } => handle.connection_id().to_string(),
+                    SftpRemoteBackend::Elevated { handle } => handle.connection_id.clone(),
                 };
                 list_incomplete_browser_transfers(
                     progress_store.as_ref(),
@@ -234,9 +235,15 @@ impl SftpWorkers<'_> {
         let transfer_id = launch.request.transfer_id.clone();
         let id = launch.id;
         let secondary_remote_id = launch.remote_id.clone();
-        let Some((source_backend, source_lease)) =
-            self.routes.transfer_backend(&launch.source, &transfer_id)
-        else {
+        let Some((source_backend, source_lease)) = self.pane_transfer_backend(
+            if launch.source == secondary_remote_id {
+                SftpPane::Remote
+            } else {
+                SftpPane::Local
+            },
+            &launch.source,
+            &transfer_id,
+        ) else {
             let _ = tx.send(SftpWorkerResult::TransferComplete {
                 remote_id: secondary_remote_id,
                 transfer_id,
@@ -247,10 +254,15 @@ impl SftpWorkers<'_> {
             });
             return;
         };
-        let Some((destination_backend, destination_lease)) = self
-            .routes
-            .transfer_backend(&launch.destination, &transfer_id)
-        else {
+        let Some((destination_backend, destination_lease)) = self.pane_transfer_backend(
+            if launch.destination == secondary_remote_id {
+                SftpPane::Remote
+            } else {
+                SftpPane::Local
+            },
+            &launch.destination,
+            &transfer_id,
+        ) else {
             let _ = tx.send(SftpWorkerResult::TransferComplete {
                 remote_id: secondary_remote_id,
                 transfer_id,
@@ -361,7 +373,7 @@ impl SftpWorkers<'_> {
         let transfer_protocol_unavailable_error =
             self.i18n.t("sftp.errors.transfer_protocol_unavailable");
         let Some((backend, standalone_lease)) =
-            self.routes.transfer_backend(&remote_id, &transfer_id)
+            self.pane_transfer_backend(SftpPane::Remote, &remote_id, &transfer_id)
         else {
             let _ = tx.send(SftpWorkerResult::TransferComplete {
                 remote_id,
@@ -488,6 +500,15 @@ impl SftpWorkers<'_> {
                             .as_ref()
                             .map_or(node.clone(), |request| node.with_request(request))
                     }),
+                    SftpRemoteBackend::Elevated { handle } => {
+                        let mut elevated = request_audit.clone().unwrap_or_else(|| context.clone());
+                        elevated.protocol = Some("sftp-sudo".into());
+                        elevated.remote_account = Some(zeroize::Zeroizing::new(format!(
+                            "sudo:{}",
+                            handle.info.target_user
+                        )));
+                        Some(elevated)
+                    }
                     _ => request_audit.clone(),
                 };
                 request
@@ -495,6 +516,12 @@ impl SftpWorkers<'_> {
                     .map_or(context.clone(), |request| context.with_request(request))
             });
             let progress_delivery = tx.clone();
+            let elevated_sftp_only = backend.is_elevated();
+            let transfer_preference = if elevated_sftp_only {
+                SshTransferPreference::Sftp
+            } else {
+                preference
+            };
             let transfer = run_ssh_transfer(
                 manager.clone(),
                 progress_store,
@@ -510,8 +537,13 @@ impl SftpWorkers<'_> {
                     remote_path,
                     resume_progress,
                     download_disposition,
-                    protocol_override,
-                    preference,
+                    protocol_override: if elevated_sftp_only {
+                        None
+                    } else {
+                        protocol_override
+                    },
+                    elevated_sftp_only,
+                    preference: transfer_preference,
                     audit_context: transfer_audit,
                 },
                 move |event| {

@@ -7,8 +7,10 @@ use oxideterm_connections::{ConnectionStore, SshChannelStrategy};
 use oxideterm_environment::CurrentDirectoryScope;
 use oxideterm_i18n::I18n;
 use oxideterm_sftp::{
-    MutationSession, ProgressStore, SftpError, SftpSession, SftpTransferGuard, SftpTransferManager,
+    MutationSession, ProgressStore, SftpElevationConfig, SftpElevationError, SftpElevationInfo,
+    SftpError, SftpSession, SftpTransferGuard, SftpTransferManager, open_elevated_sftp_session,
 };
+use zeroize::Zeroizing;
 use oxideterm_ssh::{
     ConnectionConsumer, ConnectionConsumerLease, ConnectionState, DedicatedConnectionLease,
     ManagedKeyResolver, NodeRouter, SshConnectionHandle, SshPromptHandler,
@@ -69,6 +71,36 @@ pub struct SftpSurfaceLease {
     pub _dedicated_slot: Arc<DedicatedSftpConnectionSlot>,
 }
 
+pub struct SftpElevatedHandle {
+    pub remote_id: SftpRemoteId,
+    pub session: SftpSession,
+    pub connection: SshConnectionHandle,
+    pub connection_id: String,
+    pub info: SftpElevationInfo,
+    // Keeps an independent SFTP consumer lease for the elevated channel lifetime.
+    _route_lease: Option<Arc<ConnectionConsumerLease>>,
+}
+
+impl std::fmt::Debug for SftpElevatedHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SftpElevatedHandle")
+            .field("remote_id", &self.remote_id)
+            .field("connection_id", &self.connection_id)
+            .field("info", &self.info)
+            .field("closed", &self.session.is_closed())
+            .finish()
+    }
+}
+
+impl SftpElevatedHandle {
+    pub fn is_alive_for(&self, remote_id: &SftpRemoteId, current_connection_id: Option<&str>) -> bool {
+        &self.remote_id == remote_id
+            && !self.session.is_closed()
+            && self.connection.has_physical()
+            && current_connection_id.is_none_or(|id| id == self.connection_id)
+    }
+}
+
 #[derive(Clone)]
 pub enum SftpRemoteBackend {
     Ftp {
@@ -88,6 +120,9 @@ pub enum SftpRemoteBackend {
     },
     Standalone {
         handle: SshConnectionHandle,
+    },
+    Elevated {
+        handle: Arc<SftpElevatedHandle>,
     },
 }
 
@@ -142,10 +177,47 @@ impl SftpRemoteBackend {
         Ok(handle)
     }
 
+    pub fn is_elevated(&self) -> bool {
+        matches!(self, Self::Elevated { .. })
+    }
+
+    pub async fn open_elevated(
+        &self,
+        remote_id: SftpRemoteId,
+        config: SftpElevationConfig,
+        password: Option<Zeroizing<String>>,
+        route_lease: Option<Arc<ConnectionConsumerLease>>,
+    ) -> Result<Arc<SftpElevatedHandle>, SftpElevationError> {
+        let connection = self
+            .resolve_connection()
+            .await
+            .map_err(SftpElevationError::Transport)?;
+        let connection_id = connection.connection_id().to_string();
+        let session_id = format!("{}:sudo:{}", remote_id.storage_key(), uuid::Uuid::new_v4());
+        let launched = open_elevated_sftp_session(connection.clone(), session_id, config, password)
+            .await?;
+        let mut session = launched.session;
+        if let Self::Node {
+            router, node_id, ..
+        } = self
+        {
+            session = session.with_resolved_node_audit(router.audit_context(node_id).as_ref());
+        }
+        Ok(Arc::new(SftpElevatedHandle {
+            remote_id,
+            session,
+            connection,
+            connection_id,
+            info: launched.info,
+            _route_lease: route_lease,
+        }))
+    }
+
     pub async fn resolve_connection(&self) -> Result<SshConnectionHandle, String> {
         match self {
             Self::Node { .. } => self.node_connection().await,
             Self::Standalone { handle } => Ok(handle.clone()),
+            Self::Elevated { handle } => Ok(handle.connection.clone()),
             Self::Ftp { .. } => Err("FTP does not provide an SSH connection".into()),
             Self::Container { .. } => {
                 Err("Container files do not provide an SSH connection".into())
@@ -158,6 +230,9 @@ impl SftpRemoteBackend {
             Self::Ftp { .. } => Err("FTP does not provide an SFTP subsystem".into()),
             Self::Container { .. } => {
                 Err("Container files do not provide an SFTP subsystem".into())
+            }
+            Self::Elevated { .. } => {
+                Err("Elevated SFTP sessions do not expose the shared normal SFTP channel".into())
             }
             Self::Node { .. } => self
                 .node_connection()
@@ -177,6 +252,13 @@ impl SftpRemoteBackend {
             Self::Ftp { .. } => Err("FTP does not provide an SFTP subsystem".into()),
             Self::Container { .. } => {
                 Err("Container files do not provide an SFTP subsystem".into())
+            }
+            Self::Elevated { handle } => {
+                if handle.session.is_closed() || !handle.connection.has_physical() {
+                    Err("Elevated SFTP session closed; re-elevate to continue.".into())
+                } else {
+                    Ok(handle.session.share())
+                }
             }
             Self::Node {
                 router,
@@ -267,6 +349,12 @@ pub trait SftpRoutes {
         id: &SftpRemoteId,
         transfer_id: &str,
     ) -> Option<(SftpRemoteBackend, Option<ConnectionConsumerLease>)>;
+    fn active_connection_id(&self, _id: &SftpRemoteId) -> Option<String> {
+        None
+    }
+    fn lease_elevation_consumer(&self, _id: &SftpRemoteId) -> Option<Arc<ConnectionConsumerLease>> {
+        None
+    }
 }
 pub struct SftpWorkers<'a> {
     pub routes: &'a dyn SftpRoutes,
@@ -276,4 +364,48 @@ pub struct SftpWorkers<'a> {
     pub connection_store: &'a ConnectionStore,
     pub preference: oxideterm_settings::FileTransferProtocolPreference,
     pub i18n: &'a I18n,
+    pub remote_elevated: Option<Arc<SftpElevatedHandle>>,
+    pub pair_primary_elevated: Option<Arc<SftpElevatedHandle>>,
+}
+
+impl SftpWorkers<'_> {
+    pub fn pane_backend(&self, pane: SftpPane, id: &SftpRemoteId) -> Option<SftpRemoteBackend> {
+        let candidate = match pane {
+            SftpPane::Local => self.pair_primary_elevated.as_ref(),
+            SftpPane::Remote => self.remote_elevated.as_ref(),
+        };
+        if let Some(handle) = candidate {
+            let live_conn = self.routes.active_connection_id(id);
+            if handle.is_alive_for(id, live_conn.as_deref()) {
+                return Some(SftpRemoteBackend::Elevated {
+                    handle: Arc::clone(handle),
+                });
+            }
+        }
+        self.routes.backend(id)
+    }
+
+    pub fn pane_transfer_backend(
+        &self,
+        pane: SftpPane,
+        id: &SftpRemoteId,
+        transfer_id: &str,
+    ) -> Option<(SftpRemoteBackend, Option<ConnectionConsumerLease>)> {
+        let candidate = match pane {
+            SftpPane::Local => self.pair_primary_elevated.as_ref(),
+            SftpPane::Remote => self.remote_elevated.as_ref(),
+        };
+        if let Some(handle) = candidate {
+            let live_conn = self.routes.active_connection_id(id);
+            if handle.is_alive_for(id, live_conn.as_deref()) {
+                return Some((
+                    SftpRemoteBackend::Elevated {
+                        handle: Arc::clone(handle),
+                    },
+                    None,
+                ));
+            }
+        }
+        self.routes.transfer_backend(id, transfer_id)
+    }
 }

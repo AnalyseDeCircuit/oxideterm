@@ -123,6 +123,10 @@ pub struct TarTransferOptions {
 }
 
 pub trait SftpExecChannelOpener: Clone + Send + Sync + 'static {
+    fn audit_context(&self) -> Option<oxideterm_audit::AuditContext> {
+        None
+    }
+
     fn open_exec_channel(
         &self,
     ) -> impl Future<Output = Result<russh::Channel<russh::client::Msg>, SftpError>> + Send;

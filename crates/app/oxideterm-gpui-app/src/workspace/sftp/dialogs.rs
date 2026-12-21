@@ -38,6 +38,9 @@ impl WorkspaceApp {
             ime: self.sftp_input_ime(surface, SftpInput::DialogValue, cx),
             bookmark_local_ime: self.sftp_input_ime(surface, SftpInput::BookmarkLocalPath, cx),
             bookmark_remote_ime: self.sftp_input_ime(surface, SftpInput::BookmarkRemotePath, cx),
+            elevate_user_ime: self.sftp_input_ime(surface, SftpInput::ElevateUser, cx),
+            elevate_password_ime: self.sftp_input_ime(surface, SftpInput::ElevatePassword, cx),
+            elevate_server_path_ime: self.sftp_input_ime(surface, SftpInput::ElevateServerPath, cx),
             has_background,
             selectable: Rc::new(move |id, value, color| {
                 text.render_display_text_with_id_in_group(

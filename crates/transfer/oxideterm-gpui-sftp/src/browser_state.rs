@@ -526,6 +526,7 @@ pub struct SftpPaneRenderSnapshot {
     pub loading: bool,
     pub path_editing: bool,
     pub path_input: String,
+    pub elevation: Option<oxideterm_sftp::SftpElevationInfo>,
 }
 
 fn pane_counts_and_selected_size(
@@ -615,6 +616,7 @@ impl SftpWorkspaceEntity {
                 loading: self.pair_primary_loading,
                 path_editing: self.editing_local_path,
                 path_input: self.local_path_input.clone(),
+                elevation: self.pair_primary_elevation.clone(),
             },
             remote: SftpPaneRenderSnapshot {
                 path: self.remote_path.clone(),
@@ -628,6 +630,7 @@ impl SftpWorkspaceEntity {
                 loading: self.remote_loading,
                 path_editing: self.editing_remote_path,
                 path_input: self.remote_path_input.clone(),
+                elevation: self.remote_elevation.clone(),
             },
         }
     }

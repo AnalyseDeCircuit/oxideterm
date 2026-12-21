@@ -12,6 +12,42 @@ impl SftpBrowserView {
             SftpViewError::Operation(message) => ("sftp.errors.connection_sync", message),
             SftpViewError::Directory(message) => ("sftp.errors.directory_load_failed", message),
         };
+        let elevate_pane = if !cfg!(target_family = "wasm")
+            && oxideterm_sftp::error_is_permission_denied(message)
+        {
+            let sftp = self.sftp_view().read(cx);
+            let active_pane = sftp.active_pane;
+            let active_supports = match active_pane {
+                SftpPane::Local => {
+                    sftp.pair_primary_elevation.is_none()
+                        && matches!(
+                            sftp.pair_primary_remote_id,
+                            Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
+                        )
+                }
+                SftpPane::Remote => {
+                    sftp.remote_elevation.is_none()
+                        && matches!(
+                            sftp.current_remote_id,
+                            Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
+                        )
+                }
+            };
+            if active_supports {
+                Some(active_pane)
+            } else if sftp.remote_elevation.is_none()
+                && matches!(
+                    sftp.current_remote_id,
+                    Some(SftpRemoteId::Node(_) | SftpRemoteId::Standalone(_))
+                )
+            {
+                Some(SftpPane::Remote)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         div()
             .flex()
             .items_center()
@@ -36,6 +72,22 @@ impl SftpBrowserView {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
+                    .when_some(elevate_pane, |actions, pane| {
+                        actions.child(self.render_sftp_text_button(
+                            self.i18n.t("sftp.elevation.action_elevate"),
+                            true,
+                            cx.listener(move |this, _event, window, cx| {
+                                window.focus(&this.focus_handle, cx);
+                                this.send(
+                                    SftpBrowserRequest::OpenElevate(pane),
+                                    Some(window),
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                                cx.notify();
+                            }),
+                        ))
+                    })
                     .child(self.render_sftp_text_button(
                         self.i18n.t("sftp.scp.download_path"),
                         false,
@@ -71,6 +123,151 @@ impl SftpBrowserView {
                             cx.notify();
                         }),
                     )),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_sftp_elevation_banner(
+        &self,
+        pane: SftpPane,
+        info: &oxideterm_sftp::SftpElevationInfo,
+        compact: bool,
+        _has_background: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        let label = self
+            .i18n
+            .t("sftp.elevation.banner")
+            .replace("{{user}}", &info.target_user);
+        let server_path = info.server_path.clone();
+        div()
+            .h(px(ui.size(24.0)))
+            .flex_none()
+            .px(px(8.0))
+            .bg(rgba((SFTP_YELLOW << 8) | 0x1a))
+            .border_b_1()
+            .border_color(rgba((SFTP_YELLOW << 8) | 0x4d))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(render_lucide_icon(
+                        LucideIcon::ShieldAlert,
+                        ui.size(SFTP_ICON_SM),
+                        rgb(SFTP_YELLOW),
+                    ))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(ui.text_xs))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(SFTP_YELLOW))
+                            .child(label),
+                    )
+                    .when(!compact && !server_path.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .truncate()
+                                .font_family(self.mono_font.clone())
+                                .text_size(px(ui.text_xs))
+                                .text_color(rgb(theme.text_muted))
+                                .child(server_path),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .id(("sftp-elevate-exit", pane as usize))
+                    .flex_none()
+                    .h(px(ui.size(18.0)))
+                    .px(px(6.0))
+                    .rounded(px(self.tokens.radii.sm))
+                    .border_1()
+                    .border_color(rgba((SFTP_YELLOW << 8) | 0x59))
+                    .bg(rgba((SFTP_YELLOW << 8) | 0x14))
+                    .hover(|btn| btn.bg(rgba((SFTP_YELLOW << 8) | 0x2e)))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .text_size(px(ui.text_xs))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme.text))
+                    .child(self.i18n.t("sftp.elevation.exit"))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _event, window, cx| {
+                            this.send(SftpBrowserRequest::ExitElevate(pane), Some(window), cx);
+                            cx.stop_propagation();
+                        }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_sftp_sidebar_permission_recovery(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ui = self.sftp_ui_metrics();
+        let theme = self.tokens.ui;
+        div()
+            .flex_none()
+            .px(px(8.0))
+            .py(px(6.0))
+            .bg(rgba((SFTP_YELLOW << 8) | 0x1a))
+            .border_b_1()
+            .border_color(rgba((SFTP_YELLOW << 8) | 0x4d))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_size(px(ui.text_xs))
+                    .text_color(rgb(theme.text))
+                    .child(self.i18n.t("sftp.elevation.permission_denied_hint")),
+            )
+            .child(
+                div()
+                    .id("sftp-sidebar-elevate-recovery")
+                    .flex_none()
+                    .h(px(ui.size(20.0)))
+                    .px(px(8.0))
+                    .rounded(px(self.tokens.radii.sm))
+                    .bg(rgb(theme.accent))
+                    .hover(|btn| btn.opacity(0.9))
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .text_size(px(ui.text_xs))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(theme.bg))
+                    .child(self.i18n.t("sftp.elevation.action_elevate"))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _event, window, cx| {
+                            this.send(
+                                SftpBrowserRequest::OpenElevate(SftpPane::Remote),
+                                Some(window),
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    ),
             )
             .into_any_element()
     }
