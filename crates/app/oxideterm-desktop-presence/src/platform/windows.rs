@@ -27,11 +27,11 @@ use windows::{
                 GetMessageW, GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, IsIconic,
                 LR_DEFAULTSIZE, LR_LOADFROMFILE, LR_SHARED, LoadImageW, MF_SEPARATOR, MF_STRING,
                 MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-                SM_CXICON, SM_CXSMICON, SM_CYICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW,
-                SendMessageW, SetForegroundWindow, ShowWindowAsync, TPM_NONOTIFY, TPM_RETURNCMD,
-                TPM_RIGHTBUTTON, TRACK_POPUP_MENU_FLAGS, TranslateMessage, WINDOW_EX_STYLE,
-                WINDOW_STYLE, WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
-                WM_NULL, WM_RBUTTONUP, WM_SETICON, WNDCLASSW, WS_OVERLAPPED,
+                SM_CXSMICON, SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, SendMessageW,
+                SetForegroundWindow, ShowWindowAsync, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                TRACK_POPUP_MENU_FLAGS, TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
+                WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+                WM_SETICON, WNDCLASSW, WS_OVERLAPPED,
             },
         },
     },
@@ -61,8 +61,8 @@ static EVENT_TX: OnceLock<Mutex<Option<DesktopPresenceDeliverySender>>> = OnceLo
 static MENU: OnceLock<Mutex<DesktopPresenceMenu>> = OnceLock::new();
 #[derive(Clone, Copy)]
 struct AppIconHandles {
-    big: isize,
-    small: isize,
+    window: isize,
+    tray: isize,
 }
 
 static APP_ICON_HANDLES: OnceLock<Mutex<Vec<AppIconHandles>>> = OnceLock::new();
@@ -176,20 +176,16 @@ pub(crate) fn set_application_icon(icon_path: &Path) -> anyhow::Result<()> {
         .encode_wide()
         .chain(std::iter::once(0))
         .collect::<Vec<_>>();
-    let (big_w, big_h, small_w, small_h) = unsafe {
-        (
-            GetSystemMetrics(SM_CXICON),
-            GetSystemMetrics(SM_CYICON),
-            GetSystemMetrics(SM_CXSMICON),
-            GetSystemMetrics(SM_CYSMICON),
-        )
-    };
-    let big = load_file_icon_sized(&wide_path, big_w, big_h)
+    // Let Windows select the default icon for both window slots. Only the
+    // notification area needs a separate small image.
+    let window = load_file_icon_sized(&wide_path, 0, 0)
         .with_context(|| format!("unable to load icon {}", icon_path.display()))?;
-    let small = load_file_icon_sized(&wide_path, small_w, small_h).unwrap_or(big);
+    let (small_w, small_h) =
+        unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON)) };
+    let tray = load_file_icon_sized(&wide_path, small_w, small_h).unwrap_or(window);
     let handles = AppIconHandles {
-        big: big.0 as isize,
-        small: small.0 as isize,
+        window: window.0 as isize,
+        tray: tray.0 as isize,
     };
 
     // Win32 windows and the notification area retain the HICON by handle, so
@@ -202,14 +198,14 @@ pub(crate) fn set_application_icon(icon_path: &Path) -> anyhow::Result<()> {
 
     let main_hwnd = HWND(MAIN_HWND.load(Ordering::SeqCst) as _);
     if !main_hwnd.is_invalid() {
-        apply_app_icon_to_window(main_hwnd, handles);
+        apply_app_icon_to_window(main_hwnd, handles.window);
     }
 
     let tray_hwnd = HWND(TRAY_HWND.load(Ordering::SeqCst) as _);
     if !tray_hwnd.is_invalid() {
         let mut data = base_notify_icon_data(tray_hwnd);
         data.uFlags = NIF_ICON;
-        data.hIcon = small;
+        data.hIcon = tray;
         unsafe {
             Shell_NotifyIconW(NIM_MODIFY, &data)
                 .as_bool()
@@ -232,23 +228,23 @@ fn current_app_icon() -> Option<AppIconHandles> {
 
 fn apply_current_app_icon_to_window(hwnd: HWND) {
     if let Some(icons) = current_app_icon() {
-        apply_app_icon_to_window(hwnd, icons);
+        apply_app_icon_to_window(hwnd, icons.window);
     }
 }
 
-fn apply_app_icon_to_window(hwnd: HWND, icons: AppIconHandles) {
+fn apply_app_icon_to_window(hwnd: HWND, icon: isize) {
     unsafe {
         let _ = SendMessageW(
             hwnd,
             WM_SETICON,
             Some(WPARAM(ICON_BIG as usize)),
-            Some(LPARAM(icons.big)),
+            Some(LPARAM(icon)),
         );
         let _ = SendMessageW(
             hwnd,
             WM_SETICON,
             Some(WPARAM(ICON_SMALL as usize)),
-            Some(LPARAM(icons.small)),
+            Some(LPARAM(icon)),
         );
     }
 }
@@ -436,7 +432,7 @@ fn add_tray_icon(hwnd: HWND) -> anyhow::Result<()> {
     data.hIcon = current_app_icon()
         .map(|icons| {
             Ok(windows::Win32::UI::WindowsAndMessaging::HICON(
-                icons.small as _,
+                icons.tray as _,
             ))
         })
         .unwrap_or_else(|| load_app_icon().context("failed to load tray icon resource"))?;
