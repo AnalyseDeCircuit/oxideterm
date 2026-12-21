@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use std::{
-    cell::Cell,
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex, RwLock},
 };
@@ -12,10 +11,11 @@ use alacritty_terminal::{
     grid::Dimensions,
     sync::FairMutex,
     term::{Term, TermMode},
-    vte::ansi::{NamedColor, Processor},
+    vte::ansi::NamedColor,
 };
 use oxideterm_terminal_encoding::{TerminalEncoding, TerminalOutputDecoder};
-use oxideterm_terminal_graphics::{GraphicsIngress, GraphicsOptions, TerminalGraphicsSegment};
+use oxideterm_terminal_engine::{Dispatch, Input, TerminalEngine, TerminalParser};
+use oxideterm_terminal_graphics::GraphicsOptions;
 use oxideterm_tmux::{
     CommandGuard, ControlEvent, ControlStream, ControlStreamError, Layout, LayoutKind,
     Notification, PaneId, SessionId, SplitDirection, StreamEvent, WindowId,
@@ -24,8 +24,8 @@ use oxideterm_tmux::{
 use crate::{
     AlacEvent, LocalEventListener, LocalEventReceiver, TerminalEvent, TerminalGraphicsState,
     TerminalImageId, TerminalPalette, TerminalSize, TerminalSnapshot, blank_snapshot_row,
-    default_terminal_cell, graphics_cursor_from_term, incremental_snapshot_from_term,
-    interactive_terminal_config, shell_integration::TerminalShellIntegration, snapshot_from_term,
+    default_terminal_cell, incremental_snapshot_from_term, interactive_terminal_config,
+    shell_integration::TerminalShellIntegration, snapshot_from_term,
 };
 
 const INPUT_BYTES_PER_COMMAND: usize = 512;
@@ -918,12 +918,11 @@ struct TmuxPane {
     term: SharedTmuxTerm,
     listener: LocalEventListener,
     events: LocalEventReceiver,
-    parser: Processor,
     decoder: TerminalOutputDecoder,
     window: Option<WindowId>,
     cursor: (usize, usize),
     shell_integration: TerminalShellIntegration,
-    graphics_ingress: GraphicsIngress,
+    engine: TerminalEngine,
     graphics: Arc<Mutex<TerminalGraphicsState>>,
 }
 
@@ -1507,57 +1506,56 @@ impl TmuxController {
                 }
             };
             let mut term = pane_state.term.lock();
-            pane_state
-                .graphics_ingress
-                .attach_grid(term.graphics_events());
-            let cursor = Cell::new(graphics_cursor_from_term(&term, pane_size));
             let mut graphics = pane_state
                 .graphics
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let parser = &mut pane_state.parser;
             let decoder = &mut pane_state.decoder;
             let shell_integration = &mut pane_state.shell_integration;
             let mut graphics_commands = Vec::new();
-            pane_state.graphics_ingress.advance_ordered(
-                bytes,
-                |segment| match segment {
-                    TerminalGraphicsSegment::Terminal(terminal_bytes) => {
-                        let decoded = decoder.decode_to_utf8_bytes(&terminal_bytes);
-                        if active && record_output {
-                            let (_, recordable) = shell_integration.advance_with_recording(
-                                parser,
-                                &mut *term,
-                                decoded.as_ref(),
-                                &mut *emit,
-                            );
-                            if !recordable.is_empty() {
-                                emit(TerminalEvent::Output(recordable));
+            pane_state
+                .engine
+                .dispatch(
+                    &mut term,
+                    pane_size,
+                    Input::Bytes(bytes),
+                    |segment| match segment {
+                        Dispatch::Text {
+                            parser,
+                            term,
+                            bytes: terminal_bytes,
+                        } => {
+                            let decoded = decoder.decode_to_utf8_bytes(terminal_bytes);
+                            if active && record_output {
+                                let (_, recordable) = shell_integration.advance_with_recording(
+                                    parser,
+                                    term,
+                                    decoded.as_ref(),
+                                    &mut *emit,
+                                );
+                                if !recordable.is_empty() {
+                                    emit(TerminalEvent::Output(recordable));
+                                }
+                            } else {
+                                shell_integration.advance(
+                                    parser,
+                                    term,
+                                    decoded.as_ref(),
+                                    |event| {
+                                        if active {
+                                            emit(event);
+                                        }
+                                    },
+                                );
                             }
-                        } else {
-                            shell_integration.advance(
-                                parser,
-                                &mut *term,
-                                decoded.as_ref(),
-                                |event| {
-                                    if active {
-                                        emit(event);
-                                    }
-                                },
-                            );
                         }
-                        cursor.set(graphics_cursor_from_term(&term, pane_size));
-                    }
-                    TerminalGraphicsSegment::Event(event) => {
-                        crate::apply_graphics_terminal_event(&mut term, &event);
-                        cursor.set(graphics_cursor_from_term(&term, pane_size));
-                        if let Some(response) = graphics.handle_event(event) {
-                            graphics_commands.extend(pane_reply_commands(pane, &response));
+                        Dispatch::Graphics(event) => {
+                            if let Some(response) = graphics.handle_event(event) {
+                                graphics_commands.extend(pane_reply_commands(pane, &response));
+                            }
                         }
-                    }
-                },
-                || cursor.get(),
-            );
+                    },
+                );
             graphics_commands
         };
         self.pending_queries
@@ -1684,12 +1682,11 @@ impl TmuxController {
                 ))),
                 listener: pane_listener,
                 events: pane_events,
-                parser: Processor::new(),
                 decoder: TerminalOutputDecoder::new(encoding),
                 window: None,
                 cursor: (0, 0),
                 shell_integration: TerminalShellIntegration::default(),
-                graphics_ingress: GraphicsIngress::new(graphics_options),
+                engine: TerminalEngine::new(graphics_options),
                 graphics: Arc::new(Mutex::new(crate::desktop_graphics_state())),
             }
         });
@@ -1703,7 +1700,7 @@ impl TmuxController {
         if term.columns() != size.cols || term.screen_lines() != size.rows {
             term.resize(size);
         }
-        for event in pane_state.graphics_ingress.synchronize_grid() {
+        for event in pane_state.engine.synchronize_grid() {
             pane_state
                 .graphics
                 .lock()
@@ -1844,7 +1841,8 @@ impl TmuxController {
             cursor_x.saturating_add(1)
         );
         pane_state
-            .parser
+            .engine
+            .parser_mut()
             .advance(&mut *pane_state.term.lock(), cursor.as_bytes());
     }
 
@@ -1872,19 +1870,22 @@ impl TmuxController {
             &size,
             pane_state.listener.clone(),
         )));
-        pane_state.parser = Processor::new();
+        *pane_state.engine.parser_mut() = TerminalParser::new();
         pane_state.decoder.reset();
         pane_state.shell_integration = TerminalShellIntegration::default();
 
         let mut term = pane_state.term.lock();
         if policy == crate::UnicodeWidthPolicy::Auto && was_grapheme_active {
             // Preserve the pane's negotiated Mode 2027 state across `capture-pane` rebuilds.
-            pane_state.parser.advance(&mut *term, b"\x1b[?2027h");
+            pane_state
+                .engine
+                .parser_mut()
+                .advance(&mut *term, b"\x1b[?2027h");
         }
         for (index, line) in lines.iter().enumerate() {
-            pane_state.parser.advance(&mut *term, line);
+            pane_state.engine.parser_mut().advance(&mut *term, line);
             if index + 1 < lines.len() {
-                pane_state.parser.advance(&mut *term, b"\r\n");
+                pane_state.engine.parser_mut().advance(&mut *term, b"\r\n");
             }
         }
         let cursor = format!(
@@ -1892,7 +1893,10 @@ impl TmuxController {
             pane_state.cursor.1.saturating_add(1),
             pane_state.cursor.0.saturating_add(1)
         );
-        pane_state.parser.advance(&mut *term, cursor.as_bytes());
+        pane_state
+            .engine
+            .parser_mut()
+            .advance(&mut *term, cursor.as_bytes());
     }
 
     fn refresh_display(&self) {

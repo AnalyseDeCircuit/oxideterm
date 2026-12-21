@@ -1,11 +1,19 @@
 use std::{collections::HashMap, sync::Arc};
 
-use alacritty_terminal::{event::EventListener, term::Term};
-use oxideterm_terminal_graphics::{GraphicsCursor, TerminalGraphicsEvent, TerminalImagePlacement};
+#[cfg(test)]
+use crate::TerminalSize;
+#[cfg(test)]
+use alacritty_terminal::term::Term;
+pub use oxideterm_terminal_engine::graphics::{
+    apply_graphics_terminal_event, graphics_cursor_from_term,
+};
+#[cfg(test)]
+use oxideterm_terminal_graphics::GraphicsCursor;
+use oxideterm_terminal_graphics::{TerminalGraphicsEvent, TerminalImagePlacement};
 
 use crate::{
     TerminalImageData, TerminalImageId, TerminalImageProtocol, TerminalImageSnapshot,
-    TerminalPalette, TerminalSize,
+    TerminalPalette,
 };
 
 pub struct TerminalGraphicsState {
@@ -263,41 +271,6 @@ pub(crate) fn resolve_sixel_backgrounds(
             }));
         }
     }
-}
-
-pub fn apply_graphics_terminal_event<T: EventListener>(
-    term: &mut Term<T>,
-    event: &TerminalGraphicsEvent,
-) {
-    if let TerminalGraphicsEvent::MoveCursor { cols, rows } = event {
-        let column = term.grid().cursor.point.column.0.saturating_add(*cols);
-        term.advance_graphics_cursor(*rows, column);
-    } else if let TerminalGraphicsEvent::SixelCursor { rows, column } = event {
-        term.advance_graphics_cursor(*rows, *column);
-    }
-}
-
-pub fn graphics_cursor_from_term<T: EventListener>(
-    term: &Term<T>,
-    size: TerminalSize,
-) -> GraphicsCursor {
-    term.capture_graphics_placeholders();
-    term.capture_sixel_background();
-    let content = term.renderable_content();
-    let line = content.cursor.point.line.0;
-    GraphicsCursor {
-        line,
-        row: viewport_row_for_grid_line(line, content.display_offset).unwrap_or_default(),
-        col: content.cursor.point.column.0,
-        cols: size.cols,
-        rows: size.rows,
-        cell_width: size.cell_width,
-        cell_height: size.cell_height,
-    }
-}
-
-fn viewport_row_for_grid_line(line: i32, display_offset: usize) -> Option<usize> {
-    (line + display_offset as i32).try_into().ok()
 }
 
 #[cfg(test)]

@@ -406,7 +406,7 @@ macro_rules! raw_stream_inherent_methods {
         self.push_output_event(bytes);
         let mut term = self.term.lock();
         self.shell_integration
-            .advance(&mut self.parser, &mut *term, bytes, |event| {
+            .advance(self.engine.parser_mut(), &mut *term, bytes, |event| {
                 self.pending_events.push(event);
             });
     }

@@ -29,16 +29,14 @@ use alacritty_terminal::{
     sync::FairMutex,
     term::Term,
     tty::{self, EventedPty, EventedReadWrite},
-    vte::ansi,
 };
 use crossbeam_channel::Sender as CrossbeamSender;
 use oxideterm_modem_transfer::{ModemConsumer, ModemConsumerEvent, ModemTransfer};
 use oxideterm_terminal_encoding::{
     EncodingMismatchDetector, TerminalEncoding, TerminalOutputDecoder,
 };
-use oxideterm_terminal_graphics::{
-    GraphicsIngress, GraphicsOptions, TerminalGraphicsEvent, TerminalGraphicsSegment,
-};
+use oxideterm_terminal_engine::{Dispatch, Input, TerminalEngine};
+use oxideterm_terminal_graphics::{GraphicsOptions, TerminalGraphicsEvent};
 use polling::{Event as PollingEvent, Events, PollMode, Poller};
 use tokio::sync::oneshot;
 use zeroize::{Zeroize, Zeroizing};
@@ -49,7 +47,6 @@ use crate::{
         LOCAL_MAX_LOCKED_PARSE_BYTES, LOCAL_PTY_READ_BUFFER_BYTES, MagicScanWindow,
         PARSER_TURN_BUDGET, TerminalMagicKind, Utf8ResidualGuard,
     },
-    graphics_cursor_from_term,
     privilege_prompt::TerminalPrivilegePromptStream,
     shell_integration::TerminalShellIntegration,
 };
@@ -236,11 +233,18 @@ where
                 let _ = event_tx.send(TerminalEvent::PrivilegePrompt(event));
             }
         };
-        let graphics = &mut state.graphics;
         let output_decoder = &mut state.output_decoder;
         // Only text that graphics ingress can pass through verbatim is decoded here.
         // Mixed graphics/text must keep their cursor and grid changes in wire order.
-        let prepared = graphics.try_advance_plain_bytes(bytes).then(|| {
+        let input = if expire_sync {
+            Input::Flush
+        } else {
+            state
+                .engine
+                .prepare_plain(bytes)
+                .map_or(Input::Bytes(bytes), Input::Prepared)
+        };
+        let prepared = matches!(&input, Input::Prepared(_)).then(|| {
             observe_encoding(bytes);
             let decoded = output_decoder.decode_to_utf8_bytes(bytes);
             observe_decoded(decoded.as_ref());
@@ -249,82 +253,69 @@ where
         let lock_started = Instant::now();
         let mut terminal = self.terminal.lock();
         *lock_wait += lock_started.elapsed();
-        graphics.attach_grid(terminal.graphics_events());
         let terminal = &mut *terminal;
-        let cursor = Cell::new(graphics_cursor_from_term(terminal, size));
         let mut parsed_bytes = 0usize;
         let mut graphics_events = Vec::new();
         let mut priority_writes = Vec::new();
         {
             let protocol = &state.protocol;
-            let parser = &mut state.parser;
             let output_events_enabled = state.output_events_enabled;
             let recording_sink = state.recording_sink.as_ref();
             let recording_pending = state.recording_pending.clone();
             let record_output = output_events_enabled
                 || recording_sink.is_some_and(oxideterm_audit::RecordingSink::is_enabled);
             let shell_integration = &mut state.shell_integration;
-            let mut advance = |segment: TerminalGraphicsSegment<'_>| match segment {
-                TerminalGraphicsSegment::Terminal(terminal_bytes) => {
-                    parsed_bytes += terminal_bytes.len();
-                    let decoded_late;
-                    let decoded = if let Some(decoded) = &prepared {
-                        decoded.as_ref()
-                    } else {
-                        observe_encoding(&terminal_bytes);
-                        decoded_late = output_decoder.decode_to_utf8_bytes(&terminal_bytes);
-                        observe_decoded(decoded_late.as_ref());
-                        decoded_late.as_ref()
-                    };
-                    if record_output {
-                        // Persist only bytes released by the shell-integration
-                        // scanner so invisible private clipboard OSC cannot enter recordings.
-                        let (_, recordable) = shell_integration.advance_with_recording(
-                            parser,
-                            terminal,
-                            decoded,
-                            |event| {
+            state
+                .engine
+                .dispatch(terminal, size, input, |segment| match segment {
+                    Dispatch::Text {
+                        parser,
+                        term: terminal,
+                        bytes: terminal_bytes,
+                    } => {
+                        parsed_bytes += terminal_bytes.len();
+                        let decoded_late;
+                        let decoded = if let Some(decoded) = &prepared {
+                            decoded.as_ref()
+                        } else {
+                            observe_encoding(terminal_bytes);
+                            decoded_late = output_decoder.decode_to_utf8_bytes(terminal_bytes);
+                            observe_decoded(decoded_late.as_ref());
+                            decoded_late.as_ref()
+                        };
+                        if record_output {
+                            // Persist only bytes released by the shell-integration
+                            // scanner so invisible private clipboard OSC cannot enter recordings.
+                            let (_, recordable) = shell_integration.advance_with_recording(
+                                parser,
+                                terminal,
+                                decoded,
+                                |event| {
+                                    let _ = event_tx.send(event);
+                                },
+                            );
+                            if !recordable.is_empty() {
+                                if let Some(pending) = &recording_pending {
+                                    pending.borrow_mut().output(&recordable);
+                                }
+                                if output_events_enabled {
+                                    let _ = event_tx.send(TerminalEvent::Output(recordable));
+                                }
+                            }
+                        } else {
+                            shell_integration.advance(parser, terminal, decoded, |event| {
                                 let _ = event_tx.send(event);
-                            },
-                        );
-                        if !recordable.is_empty() {
-                            if let Some(pending) = &recording_pending {
-                                pending.borrow_mut().output(&recordable);
-                            }
-                            if output_events_enabled {
-                                let _ = event_tx.send(TerminalEvent::Output(recordable));
-                            }
+                            });
                         }
-                    } else {
-                        shell_integration.advance(parser, terminal, decoded, |event| {
-                            let _ = event_tx.send(event);
-                        });
+                        priority_writes.extend(protocol.drain(terminal, size));
                     }
-                    priority_writes.extend(protocol.drain(terminal, size));
-                    cursor.set(graphics_cursor_from_term(terminal, size));
-                }
-                TerminalGraphicsSegment::Event(TerminalGraphicsEvent::Respond(bytes)) => {
-                    priority_writes.push(Cow::Owned(bytes));
-                }
-                TerminalGraphicsSegment::Event(event) => {
-                    crate::apply_graphics_terminal_event(terminal, &event);
-                    cursor.set(graphics_cursor_from_term(terminal, size));
-                    graphics_events.push(event);
-                }
-            };
-            if expire_sync {
-                graphics.commit_synchronized(&mut advance, &mut || cursor.get());
-            } else if prepared.is_some() {
-                for event in graphics.synchronize_grid() {
-                    advance(TerminalGraphicsSegment::Event(event));
-                }
-                advance(TerminalGraphicsSegment::Terminal(Cow::Borrowed(bytes)));
-                for event in graphics.synchronize_grid() {
-                    advance(TerminalGraphicsSegment::Event(event));
-                }
-            } else {
-                graphics.advance_ordered(bytes, advance, || cursor.get());
-            }
+                    Dispatch::Graphics(TerminalGraphicsEvent::Respond(bytes)) => {
+                        priority_writes.push(Cow::Owned(bytes));
+                    }
+                    Dispatch::Graphics(event) => {
+                        graphics_events.push(event);
+                    }
+                });
         }
 
         if prompt_changes.get() != 0 {
@@ -341,9 +332,6 @@ where
             let _ = self
                 .graphics_tx
                 .send(TerminalGraphicsEvent::Batch(graphics_events));
-        }
-        if expire_sync {
-            state.parser.stop_sync(terminal);
         }
 
         (parsed_bytes, graphics_changed)
@@ -383,7 +371,8 @@ where
                 state.shell_channel.take();
                 if was_active {
                     state
-                        .parser
+                        .engine
+                        .parser_mut()
                         .advance(&mut *self.terminal.lock(), b"\r\x1b[2K");
                     self.event_proxy.send_event(Event::Wakeup);
                 }
@@ -619,7 +608,7 @@ where
                             });
                     }
                     self.pty.on_resize(window_size);
-                    let changes = state.graphics.synchronize_grid();
+                    let changes = state.engine.synchronize_grid();
                     if !changes.is_empty() {
                         let _ = self.graphics_tx.send(TerminalGraphicsEvent::Batch(changes));
                     }
@@ -841,7 +830,7 @@ where
             self.pty_write(state)?;
         }
 
-        if graphics_changed || (state.parser.sync_bytes_count() < processed && processed > 0) {
+        if graphics_changed || (state.engine.sync_bytes_count() < processed && processed > 0) {
             self.event_proxy.send_event(Event::Wakeup);
         }
 
@@ -1097,7 +1086,7 @@ where
 
                 'event_loop: loop {
                     let recording_ready = state.flush_recording();
-                    let sync_deadline = state.sync_deadline();
+                    let sync_deadline = state.engine.sync_deadline();
                     let timeout = if recording_ready {
                         sync_deadline
                             .map(|at| at.saturating_duration_since(Instant::now()))
@@ -1257,7 +1246,7 @@ where
                                 if let Ok(report) = self.flush_utf8_residual(&mut state) {
                                     self.send_read_report(report);
                                 }
-                                if state.sync_deadline().is_some() {
+                                if state.engine.sync_deadline().is_some() {
                                     let mut lock_wait = Duration::ZERO;
                                     self.advance_guarded_bytes(
                                         &mut state,
@@ -1411,8 +1400,7 @@ struct LocalGraphicsState {
     priority_writes: VecDeque<Writing>,
     write_list: VecDeque<Writing>,
     writing: Option<Writing>,
-    parser: ansi::Processor,
-    graphics: GraphicsIngress,
+    engine: TerminalEngine,
     utf8_guard: Utf8ResidualGuard,
     magic_scan: MagicScanWindow,
     output_processor: Option<TerminalOutputProcessor>,
@@ -1429,14 +1417,6 @@ struct LocalGraphicsState {
 }
 
 impl LocalGraphicsState {
-    fn sync_deadline(&self) -> Option<Instant> {
-        self.graphics
-            .sync_deadline()
-            .into_iter()
-            .chain(self.parser.sync_timeout().sync_timeout())
-            .min()
-    }
-
     fn new(
         graphics_options: GraphicsOptions,
         encoding: TerminalEncoding,
@@ -1457,8 +1437,7 @@ impl LocalGraphicsState {
             priority_writes: VecDeque::new(),
             write_list: VecDeque::new(),
             writing: None,
-            parser: ansi::Processor::new(),
-            graphics: GraphicsIngress::new(graphics_options),
+            engine: TerminalEngine::new(graphics_options),
             utf8_guard: Utf8ResidualGuard::default(),
             magic_scan: MagicScanWindow::default(),
             output_processor: None,

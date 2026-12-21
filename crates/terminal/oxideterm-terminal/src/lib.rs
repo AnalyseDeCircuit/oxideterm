@@ -153,7 +153,6 @@ use oxideterm_terminal_emulator::{
         blank_snapshot_row, default_terminal_cell, incremental_snapshot_from_term,
         scroll_snapshot_from_term, snapshot_from_term, snapshot_from_term_with_display_offset,
     },
-    graphics::{apply_graphics_terminal_event, graphics_cursor_from_term},
     palette::color_for_alacritty_request,
     size::window_size,
 };
@@ -167,6 +166,8 @@ use oxideterm_terminal_emulator::search::append_grid_line_text;
 #[cfg(test)]
 use oxideterm_terminal_emulator::search::search_logical_line_matches;
 pub(crate) use oxideterm_terminal_emulator::search::search_matches_from_term;
+#[cfg(test)]
+use oxideterm_terminal_engine::graphics::graphics_cursor_from_term;
 use process::{ProcessState, TerminalSignal, signal_process_group};
 use process_lifecycle::LocalPtyProcessTree;
 

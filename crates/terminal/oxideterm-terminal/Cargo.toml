@@ -36,6 +36,7 @@ oxideterm-et = { workspace = true, default-features = true }
 oxideterm-network-proxy.workspace = true
 oxideterm-terminal-emulator.workspace = true
 oxideterm-terminal-encoding.workspace = true
+oxideterm-terminal-engine.workspace = true
 oxideterm-terminal-graphics.workspace = true
 oxideterm-terminal-model.workspace = true
 oxideterm-terminal-triggers.workspace = true

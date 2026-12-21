@@ -9,14 +9,6 @@ use alacritty_terminal::{
 use oxideterm_terminal_graphics::{GraphicsIngress, TerminalGraphicsSegment};
 
 #[test]
-fn scrolled_grid_lines_map_into_viewport_rows() {
-    assert_eq!(viewport_row_for_grid_line(-10, 10), Some(0));
-    assert_eq!(viewport_row_for_grid_line(-1, 10), Some(9));
-    assert_eq!(viewport_row_for_grid_line(0, 10), Some(10));
-    assert_eq!(viewport_row_for_grid_line(-11, 10), None);
-}
-
-#[test]
 fn graphics_budget_eviction_releases_snapshot_pixels_and_placements() {
     let mut graphics = TerminalGraphicsState::default();
     let mut ingress = GraphicsIngress::new(GraphicsOptions {
@@ -237,11 +229,8 @@ fn kitty_synchronized_redraw_commits_pixels_at_the_frame_cursor() {
         cell_height: 20,
     };
     for chunk_size in [1, 7, 4096] {
-        let term = std::cell::RefCell::new(Term::new(Config::default(), &size, VoidListener));
-        let mut parser = Processor::<StdSyncHandler>::new();
-        let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
-        let mut graphics = TerminalGraphicsState::default();
-        parser.advance(&mut *term.borrow_mut(), b"\x1b[9;12H");
+        let mut emulator = crate::TerminalEmulator::new(size, GraphicsOptions::default());
+        let _ = emulator.feed_bytes(b"\x1b[9;12H");
         for (frame, expected) in [
             (
                 "\x1b[?2026h\x1b[3;4H\x1b[2K\x1b_Ga=T,f=32,s=1,v=1,c=3,r=2,i=42,C=1;AP8A/w==\x1b\\\x1b[4;1H\x1b[2K",
@@ -252,30 +241,19 @@ fn kitty_synchronized_redraw_commits_pixels_at_the_frame_cursor() {
                 (4, 1),
             ),
         ] {
-            let before = graphics.visible_images(0, size.rows);
+            let before = emulator.snapshot().images;
             let frame = format!("{frame}\x1b[?2026l");
             for (index, chunk) in frame.as_bytes().chunks(chunk_size).enumerate() {
-                ingress.advance_ordered(
-                    chunk,
-                    |segment| match segment {
-                        TerminalGraphicsSegment::Terminal(bytes) => {
-                            parser.advance(&mut *term.borrow_mut(), &bytes)
-                        }
-                        TerminalGraphicsSegment::Event(event) => {
-                            graphics.handle_event(event);
-                        }
-                    },
-                    || graphics_cursor_from_term(&term.borrow(), size),
-                );
+                let _ = emulator.feed_bytes(chunk);
                 if (index + 1) * chunk_size < frame.len() {
                     assert_eq!(
-                        graphics.visible_images(0, size.rows),
+                        emulator.snapshot().images,
                         before,
                         "unfinished frame, chunk size {chunk_size}"
                     );
                 }
             }
-            let visible = graphics.visible_images(0, size.rows);
+            let visible = emulator.snapshot().images;
             assert_eq!(
                 visible
                     .iter()

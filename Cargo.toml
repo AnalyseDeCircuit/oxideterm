@@ -106,6 +106,7 @@ members = [
   "crates/terminal/oxideterm-terminal",
   "crates/terminal/oxideterm-terminal-emulator",
   "crates/terminal/oxideterm-terminal-encoding",
+  "crates/terminal/oxideterm-terminal-engine",
   "crates/terminal/oxideterm-terminal-graphics",
   "crates/terminal/oxideterm-terminal-model",
   "crates/terminal/oxideterm-terminal-recording",
@@ -258,6 +259,7 @@ oxideterm-ssh-launch = { path = "crates/connection/oxideterm-ssh-launch" }
 oxideterm-terminal = { path = "crates/terminal/oxideterm-terminal" }
 oxideterm-terminal-emulator = { path = "crates/terminal/oxideterm-terminal-emulator" }
 oxideterm-terminal-encoding = { path = "crates/terminal/oxideterm-terminal-encoding" }
+oxideterm-terminal-engine = { path = "crates/terminal/oxideterm-terminal-engine" }
 oxideterm-terminal-graphics = { path = "crates/terminal/oxideterm-terminal-graphics" }
 oxideterm-terminal-model = { path = "crates/terminal/oxideterm-terminal-model" }
 oxideterm-terminal-recording = { path = "crates/terminal/oxideterm-terminal-recording" }
@@ -547,6 +549,7 @@ vte = { opt-level = 3 }
 alacritty_terminal = { opt-level = 3 }
 oxideterm-terminal = { opt-level = 3 }
 oxideterm-terminal-emulator = { opt-level = 3 }
+oxideterm-terminal-engine = { opt-level = 3 }
 oxideterm-terminal-model = { opt-level = 3 }
 oxideterm-terminal-unicode = { opt-level = 3 }
 oxideterm-terminal-encoding = { opt-level = 3 }

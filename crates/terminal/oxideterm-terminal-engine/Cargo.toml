@@ -1,0 +1,15 @@
+[lints]
+workspace = true
+
+[package]
+name = "oxideterm-terminal-engine"
+edition.workspace = true
+license.workspace = true
+version = "0.1.0"
+
+[dependencies]
+alacritty_terminal.workspace = true
+memchr.workspace = true
+oxideterm-terminal-graphics.workspace = true
+web-time.workspace = true
+zeroize.workspace = true

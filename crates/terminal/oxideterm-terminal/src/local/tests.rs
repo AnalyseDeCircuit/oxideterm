@@ -10,6 +10,7 @@ mod tests {
         term::Config,
         vte::ansi::{Processor, StdSyncHandler},
     };
+    use oxideterm_terminal_engine::{Dispatch, Input, TerminalEngine, TerminalParser};
     use oxideterm_terminal_graphics::{GraphicsIngress, TerminalGraphicsSegment};
 
     use crate::process::{parse_lsof_cwd, parse_process_table_for_group};
@@ -1113,39 +1114,27 @@ wait"#;
         };
         // Exercise the same graphics and shell scanners that precede the local PTY parser.
         for recording in [false, true] {
-            let term = std::cell::RefCell::new(Term::new(Config::default(), &size, VoidListener));
-            let mut parser = Processor::<StdSyncHandler>::new();
-            let mut ingress = GraphicsIngress::new(GraphicsOptions::default());
+            let mut term = Term::new(Config::default(), &size, VoidListener);
+            let mut engine = TerminalEngine::new(GraphicsOptions::default());
             let mut shell = crate::shell_integration::TerminalShellIntegration::default();
             let graphics = TerminalGraphicsState::default();
-            parser.advance(&mut *term.borrow_mut(), b"\x1b[4;3H");
+            engine.parser_mut().advance(&mut term, b"\x1b[4;3H");
             let mut snapshot =
-                snapshot_from_term(&term.borrow(), size, &graphics, &TerminalPalette::default());
+                snapshot_from_term(&term, size, &graphics, &TerminalPalette::default());
             let frame = b"\x1b[?2026h\x1b[2;1H*\x1b[4;5H\x1b[?2026l";
             for (index, byte) in frame.iter().enumerate() {
-                ingress.advance_ordered(
-                    std::slice::from_ref(byte),
-                    |segment| match segment {
-                        TerminalGraphicsSegment::Terminal(bytes) => {
-                            if recording {
-                                shell.advance_with_recording(
-                                    &mut parser,
-                                    &mut term.borrow_mut(),
-                                    &bytes,
-                                    |_| {},
-                                );
-                            } else {
-                                shell.advance(&mut parser, &mut term.borrow_mut(), &bytes, |_| {});
-                            }
+                engine.dispatch(&mut term, size, Input::Bytes(std::slice::from_ref(byte)), |segment| match segment {
+                    Dispatch::Text{parser,term,bytes} => {
+                        if recording {
+                            shell.advance_with_recording(parser,term,bytes,|_| {});
+                        } else {
+                            shell.advance(parser,term,bytes,|_| {});
                         }
-                        TerminalGraphicsSegment::Event(_) => {
-                            panic!("redraw must stay terminal output")
-                        }
-                    },
-                    || graphics_cursor_from_term(&term.borrow(), size),
-                );
+                    }
+                    Dispatch::Graphics(_) => panic!("redraw must stay terminal output"),
+                });
                 snapshot = incremental_snapshot_from_term(
-                    &mut term.borrow_mut(),
+                    &mut term,
                     size,
                     &graphics,
                     &TerminalPalette::default(),
@@ -1466,7 +1455,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut events = Vec::new();
 
@@ -1524,7 +1513,7 @@ wait"#;
                 cell_height: 17,
             };
             let mut term = Term::new(Config::default(), &size, VoidListener);
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             let mut integration = crate::shell_integration::TerminalShellIntegration::default();
             let bytes = format!(
                 "\x1b]133;A;aid=oxideterm\x07\
@@ -1564,7 +1553,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         integration.advance(
             &mut parser,
@@ -1633,7 +1622,7 @@ wait"#;
                 ..Config::default()
             };
             let mut term = Term::new(config, &size, VoidListener);
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             let mut integration = crate::shell_integration::TerminalShellIntegration::default();
             let mut projected = Vec::<TerminalCommandMark>::new();
             let bytes = b"\x1b]133;A\x07$ old\r\n\x1b]133;C;cmdline_url=old\x07old\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ls\r\n\x1b]133;C;cmdline_url=ls\x07a\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\nh\r\ni\r\n";
@@ -1690,7 +1679,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut events = Vec::new();
 
@@ -1747,7 +1736,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut events = Vec::new();
 
@@ -1813,7 +1802,7 @@ wait"#;
         ];
         for (scenario, payload, expected_cwd, expected_host) in cases {
             let mut term = Term::new(Config::default(), &size, VoidListener);
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             let mut integration = crate::shell_integration::TerminalShellIntegration::default();
             let mut events = Vec::new();
             integration.advance(
@@ -1859,7 +1848,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut events = Vec::new();
 
@@ -1909,7 +1898,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut events = Vec::new();
 
@@ -1950,7 +1939,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut events = Vec::new();
         let expected_text = "x".repeat(20 * 1024);
@@ -1979,7 +1968,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut events = Vec::new();
 
@@ -2029,7 +2018,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut events = Vec::new();
 
@@ -2079,7 +2068,7 @@ wait"#;
                     cell_height: 17,
                 };
                 let mut term = Term::new(Config::default(), &size, VoidListener);
-                let mut parser = Processor::<StdSyncHandler>::new();
+                let mut parser = TerminalParser::new();
                 let mut integration = crate::shell_integration::TerminalShellIntegration::default();
                 let mut events = Vec::new();
                 let mut recorded = Vec::new();
@@ -2116,7 +2105,7 @@ wait"#;
                 cell_height: 17,
             };
             let mut term = Term::new(Config::default(), &size, VoidListener);
-            let mut parser = Processor::<StdSyncHandler>::new();
+            let mut parser = TerminalParser::new();
             let mut integration = crate::shell_integration::TerminalShellIntegration::default();
             let mut recorded = Vec::new();
             for chunk in [&input[..split], &input[split..]] {
@@ -2156,12 +2145,12 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut oversized = b"\x1b]7719;v=3;kind=editor-clipboard;app=vim;op=copy;data=".to_vec();
         oversized.extend(std::iter::repeat_n(
             b'A',
-            crate::editor_integration::EDITOR_PROTOCOL_PAYLOAD_LIMIT + 128,
+            oxideterm_terminal_engine::EDITOR_PROTOCOL_PAYLOAD_LIMIT + 128,
         ));
 
         let (_, first) =
@@ -2186,7 +2175,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
 
         let (_, recorded) = integration.advance_with_recording(
@@ -2221,7 +2210,7 @@ wait"#;
             cell_height: 17,
         };
         let mut term = Term::new(Config::default(), &size, VoidListener);
-        let mut parser = Processor::<StdSyncHandler>::new();
+        let mut parser = TerminalParser::new();
         let mut integration = crate::shell_integration::TerminalShellIntegration::default();
         let mut events = Vec::new();
 

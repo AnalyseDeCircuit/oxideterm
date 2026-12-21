@@ -163,7 +163,6 @@ pub struct SerialSession {
     connected: bool,
     config: SerialSessionConfig,
     term: Arc<FairMutex<Term<LocalEventListener>>>,
-    parser: Processor,
     event_rx: LocalEventReceiver,
     worker_rx: crate::backpressure::ByteBoundedReceiver<SerialWorkerEvent>,
     pending_events: Vec<TerminalEvent>,
@@ -174,7 +173,7 @@ pub struct SerialSession {
     connecting: tokio_util::sync::CancellationToken,
     port_reservation: Option<SerialPortReservation>,
     title: Option<String>,
-    graphics_ingress: GraphicsIngress,
+    engine: TerminalEngine,
     graphics: TerminalGraphicsState,
     palette: TerminalPalette,
     output_queue: VecDeque<crate::backpressure::ByteBoundedItem<SerialWorkerEvent>>,
@@ -371,7 +370,6 @@ impl SerialSession {
             connected: false,
             config,
             term,
-            parser: Processor::new(),
             event_rx,
             worker_rx,
             pending_events: Vec::new(),
@@ -382,7 +380,7 @@ impl SerialSession {
             connecting,
             port_reservation: Some(port_reservation),
             title: None,
-            graphics_ingress: GraphicsIngress::new(serial_graphics_options),
+            engine: TerminalEngine::new(serial_graphics_options),
             graphics: crate::desktop_graphics_state(),
             palette: TerminalPalette::default(),
             output_queue: VecDeque::new(),
@@ -587,75 +585,30 @@ impl SerialSession {
         for kind in self.magic_scan.scan(&terminal_bytes) {
             self.pending_events.push(TerminalEvent::MagicDetected(kind));
         }
-        let mut term = self.term.lock();
-        let size = TerminalSize {
-            cols: self.resize.cols,
-            rows: self.resize.rows,
-            cell_width: self.resize.cell_width,
-            cell_height: self.resize.cell_height,
-        };
-        self.graphics_ingress.attach_grid(term.graphics_events());
-        let cursor = Cell::new(graphics_cursor_from_term(&term, size));
-        let mut protocol_responses = Vec::new();
-        self.graphics_ingress.advance_ordered(
-            &terminal_bytes,
-            |segment| match segment {
-                TerminalGraphicsSegment::Terminal(terminal_bytes) => {
-                    if let Some(hint) = self.encoding_detector.observe(&terminal_bytes) {
-                        self.pending_events.push(TerminalEvent::EncodingHint(hint));
-                    }
-                    let decoded = self.output_decoder.decode_to_utf8_bytes(&terminal_bytes);
-                    if let Some(stream) = self.trigger_stream.as_mut() {
-                        stream.observe_bytes(decoded.as_ref(), |matched| {
-                            self.pending_events
-                                .push(TerminalEvent::TriggerMatched(matched));
-                        });
-                    }
-                    let record_output = remote_output
-                        && (self.output_events_enabled
-                            || self
-                                .recording_sink
-                                .as_ref()
-                                .is_some_and(oxideterm_audit::RecordingSink::is_enabled));
-                    if record_output {
-                        // Apply the same private-OSC recording boundary as PTY sessions.
-                        let (_, recordable) = self.shell_integration.advance_with_recording(
-                            &mut self.parser,
-                            &mut *term,
-                            decoded.as_ref(),
-                            |event| self.pending_events.push(event),
-                        );
-                        if !recordable.is_empty() {
-                            if let Some(pending) = &mut self.recording_pending {
-                                pending.output(&recordable);
-                            } else if let Some(sink) = &self.recording_sink {
-                                sink.record_output(&recordable);
-                            }
-                            if self.output_events_enabled {
-                                self.pending_events.push(TerminalEvent::Output(recordable));
-                            }
-                        }
-                    } else {
-                        self.shell_integration.advance(
-                            &mut self.parser,
-                            &mut *term,
-                            decoded.as_ref(),
-                            |event| self.pending_events.push(event),
-                        );
-                    }
-                    cursor.set(graphics_cursor_from_term(&term, size));
-                }
-                TerminalGraphicsSegment::Event(event) => {
-                    apply_graphics_terminal_event(&mut term, &event);
-                    cursor.set(graphics_cursor_from_term(&term, size));
-                    if let Some(response) = self.graphics.handle_event(event) {
-                        protocol_responses.push(response);
-                    }
+        let protocol_responses = SessionDisplay {
+            shell: &mut self.shell_integration,
+            graphics: &mut self.graphics,
+            events: &mut self.pending_events,
+            triggers: self.trigger_stream.as_mut(),
+            decoder: Some((&mut self.encoding_detector, &mut self.output_decoder)),
+            line_endings: None,
+            prompts: None,
+            recording: self.recording_sink.as_ref().filter(|_| remote_output),
+            emit_output: remote_output && self.output_events_enabled,
+        }
+        .dispatch(
+            &mut self.engine,
+            &self.term,
+            self.resize,
+            Input::Bytes(&terminal_bytes),
+            |output| {
+                if let Some(pending) = &mut self.recording_pending {
+                    pending.output(output);
+                } else if let Some(sink) = &self.recording_sink {
+                    sink.record_output(output);
                 }
             },
-            || cursor.get(),
         );
-        drop(term);
         for response in protocol_responses {
             let _ = self.write_protocol_bytes(&response);
         }
@@ -741,7 +694,7 @@ impl TerminalSessionBackend for SerialSession {
             term.resize(size);
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
-            for event in self.graphics_ingress.synchronize_grid() {
+            for event in self.engine.synchronize_grid() {
                 self.graphics.handle_event(event);
             }
         }
@@ -1434,7 +1387,6 @@ mod serial_tests {
             connected: false,
             config: valid_config(),
             term: Arc::new(FairMutex::new(Term::new(term_config, &size, listener))),
-            parser: Processor::new(),
             event_rx,
             worker_rx,
             pending_events: Vec::new(),
@@ -1447,7 +1399,7 @@ mod serial_tests {
                 normalized_port_path: "test-serial-session".to_string(),
             }),
             title: None,
-            graphics_ingress: GraphicsIngress::new(GraphicsOptions::default()),
+            engine: TerminalEngine::new(GraphicsOptions::default()),
             graphics: crate::desktop_graphics_state(),
             palette: TerminalPalette::default(),
             output_queue: VecDeque::new(),

@@ -1,12 +1,11 @@
 struct PlaybackTerminalSession {
     term: Arc<FairMutex<Term<LocalEventListener>>>,
     listener: LocalEventListener,
-    parser: Processor,
     event_rx: LocalEventReceiver,
     pending_events: Vec<TerminalEvent>,
     size: TerminalSize,
     graphics_options: GraphicsOptions,
-    graphics_ingress: GraphicsIngress,
+    engine: TerminalEngine,
     graphics: TerminalGraphicsState,
     palette: TerminalPalette,
     unicode_width_policy: crate::UnicodeWidthPolicy,
@@ -36,12 +35,11 @@ impl PlaybackTerminalSession {
         Self {
             term,
             listener,
-            parser: Processor::new(),
             event_rx,
             pending_events: Vec::new(),
             size,
             graphics_options: graphics_options.clone(),
-            graphics_ingress: GraphicsIngress::new(graphics_options),
+            engine: TerminalEngine::new(graphics_options),
             graphics: crate::desktop_graphics_state(),
             palette: TerminalPalette::default(),
             unicode_width_policy: crate::UnicodeWidthPolicy::default(),
@@ -60,8 +58,7 @@ impl PlaybackTerminalSession {
             &self.size,
             self.listener.clone(),
         )));
-        self.parser = Processor::new();
-        self.graphics_ingress = GraphicsIngress::new(self.graphics_options.clone());
+        self.engine = TerminalEngine::new(self.graphics_options.clone());
         self.graphics = crate::desktop_graphics_state();
         self.shell_integration = TerminalShellIntegration::default();
         self.pending_events.clear();
@@ -73,29 +70,27 @@ impl PlaybackTerminalSession {
             return;
         }
         let mut term = self.term.lock();
-        self.graphics_ingress.attach_grid(term.graphics_events());
-        let cursor = Cell::new(graphics_cursor_from_term(&term, self.size));
-        self.graphics_ingress.advance_ordered(
-            bytes,
+        self.engine.dispatch(
+            &mut term,
+            self.size,
+            Input::Bytes(bytes),
             |segment| match segment {
-                TerminalGraphicsSegment::Terminal(terminal_bytes) => {
-                    self.shell_integration.advance(
-                        &mut self.parser,
-                        &mut *term,
-                        &terminal_bytes,
-                        |event| self.pending_events.push(event),
-                    );
-                    cursor.set(graphics_cursor_from_term(&term, self.size));
+                Dispatch::Text {
+                    parser,
+                    term,
+                    bytes: terminal_bytes,
+                } => {
+                    self.shell_integration
+                        .advance(parser, term, terminal_bytes, |event| {
+                            self.pending_events.push(event)
+                        });
                 }
-                TerminalGraphicsSegment::Event(event) => {
-                    apply_graphics_terminal_event(&mut term, &event);
-                    cursor.set(graphics_cursor_from_term(&term, self.size));
+                Dispatch::Graphics(event) => {
                     if let Some(response) = self.graphics.handle_event(event) {
                         let _ = response;
                     }
                 }
             },
-            || cursor.get(),
         );
     }
 
@@ -270,7 +265,7 @@ impl TerminalSessionBackend for PlaybackTerminalSession {
             term.resize(next);
             self.shell_integration
                 .reflow_command_marks(&term, |event| self.pending_events.push(event));
-            for event in self.graphics_ingress.synchronize_grid() {
+            for event in self.engine.synchronize_grid() {
                 self.graphics.handle_event(event);
             }
         }

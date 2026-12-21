@@ -9328,6 +9328,7 @@ dependencies = [
  "oxideterm-ssh",
  "oxideterm-terminal-emulator",
  "oxideterm-terminal-encoding",
+ "oxideterm-terminal-engine",
  "oxideterm-terminal-graphics",
  "oxideterm-terminal-model",
  "oxideterm-terminal-triggers",
@@ -9356,6 +9357,7 @@ name = "oxideterm-terminal-emulator"
 version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
+ "oxideterm-terminal-engine",
  "oxideterm-terminal-graphics",
  "oxideterm-terminal-model",
  "regex",
@@ -9370,6 +9372,17 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "unicode-segmentation",
+ "zeroize",
+]
+
+[[package]]
+name = "oxideterm-terminal-engine"
+version = "0.1.0"
+dependencies = [
+ "alacritty_terminal",
+ "memchr",
+ "oxideterm-terminal-graphics",
+ "web-time",
  "zeroize",
 ]
 

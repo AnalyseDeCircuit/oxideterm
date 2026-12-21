@@ -1,9 +1,6 @@
 const EDITOR_INTEGRATION_PROTOCOL_VERSION: &str = "3";
-const EDITOR_CLIPBOARD_TEXT_LIMIT: usize = 64 * 1024;
+use oxideterm_terminal_engine::EDITOR_CLIPBOARD_TEXT_LIMIT;
 const EDITOR_PROTOCOL_FIELD_LIMIT: usize = 12;
-// Clipboard text is encoded as three ASCII bytes per UTF-8 byte. Keep room
-// for the typed envelope while preserving a fixed scanner allocation bound.
-pub(crate) const EDITOR_PROTOCOL_PAYLOAD_LIMIT: usize = EDITOR_CLIPBOARD_TEXT_LIMIT * 3 + 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TerminalEditorApplication {

@@ -1,5 +1,4 @@
 use std::{
-    cell::Cell,
     collections::VecDeque,
     io::{Read, Write},
     sync::Arc,
@@ -12,7 +11,6 @@ use alacritty_terminal::{
     index::Line,
     sync::FairMutex,
     term::{Config, Term},
-    vte::ansi::Processor,
 };
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Receiver, unbounded};
@@ -25,9 +23,8 @@ use oxideterm_ssh::{
 use oxideterm_terminal_encoding::{
     EncodingMismatchDetector, TerminalEncoding, TerminalInputEncoder, TerminalOutputDecoder,
 };
-use oxideterm_terminal_graphics::{
-    GraphicsIngress, GraphicsOptions, KittyFileTransmissionControl, TerminalGraphicsSegment,
-};
+use oxideterm_terminal_engine::{Dispatch, Input, TerminalEngine};
+use oxideterm_terminal_graphics::{GraphicsOptions, KittyFileTransmissionControl};
 use oxideterm_trzsz::{TrzszConsumer, TrzszConsumerEvent, TrzszTransfer, TrzszTransferPolicy};
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::{
@@ -46,8 +43,7 @@ use crate::{
     TerminalActivityReceiver, TerminalCommandMark, TerminalCwdIntegrationLaunchState,
     TerminalEvent, TerminalGraphicsState, TerminalLifecycle, TerminalModemTransferRequest,
     TerminalPalette, TerminalProcessInfo, TerminalProcessProbe, TerminalSearchMatch, TerminalSize,
-    TerminalSnapshot, append_grid_line_text, apply_graphics_terminal_event,
-    backpressure::MagicScanWindow, focus_report_sequence, graphics_cursor_from_term,
+    TerminalSnapshot, append_grid_line_text, backpressure::MagicScanWindow, focus_report_sequence,
     incremental_snapshot_from_term, interactive_terminal_config, local_event_channel,
     privilege_prompt::TerminalPrivilegePromptStream, scroll_snapshot_from_term,
     search_matches_from_term, shell_integration::TerminalShellIntegration, snapshot_from_term,
@@ -151,6 +147,8 @@ include!("session/facade.rs");
 include!("session/playback.rs");
 include!("session/local_backend.rs");
 include!("session/ssh_config.rs");
+mod display;
+use display::SessionDisplay;
 mod ssh_parser;
 use ssh_parser::SshParser;
 include!("session/ssh_pty.rs");

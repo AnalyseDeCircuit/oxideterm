@@ -1,15 +1,11 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use alacritty_terminal::{
     event::{Event, EventListener},
     grid::Scroll,
     term::{ClipboardType, Config, MIN_COLUMNS, MIN_SCREEN_LINES, Term},
-    vte::ansi::Processor,
 };
-use oxideterm_terminal_graphics::{GraphicsIngress, TerminalGraphicsSegment};
+use oxideterm_terminal_engine::{Dispatch, Input, TerminalEngine};
 use web_time::Instant;
 use zeroize::Zeroizing;
 
@@ -17,7 +13,6 @@ use crate::{
     GraphicsOptions, TermMode, TerminalGraphicsState, TerminalPalette, TerminalSize,
     TerminalSnapshot,
     convert::{incremental_snapshot_from_term, snapshot_from_term},
-    graphics::{apply_graphics_terminal_event, graphics_cursor_from_term},
     palette::color_for_alacritty_request,
     size::window_size,
 };
@@ -82,9 +77,8 @@ impl Listener {
 /// One persistent parser and grid per terminal stream. The caller owns I/O and timers.
 pub struct TerminalEmulator {
     term: Term<Listener>,
-    parser: Processor,
+    engine: TerminalEngine,
     listener: Listener,
-    ingress: GraphicsIngress,
     graphics: TerminalGraphicsState,
     palette: TerminalPalette,
     size: TerminalSize,
@@ -99,13 +93,12 @@ impl TerminalEmulator {
             ..Config::default()
         };
         let mut term = Term::new(config, &size, listener.clone());
-        let mut ingress = GraphicsIngress::new(graphics_options);
-        ingress.attach_grid(term.graphics_events());
+        let mut engine = TerminalEngine::new(graphics_options);
+        engine.attach_grid(&mut term);
         Self {
             term,
-            parser: Processor::new(),
+            engine,
             listener,
-            ingress,
             graphics: Default::default(),
             palette: Default::default(),
             size,
@@ -117,42 +110,16 @@ impl TerminalEmulator {
     pub fn feed_bytes(&mut self, bytes: &[u8]) -> TerminalEmulatorEvents {
         let mut out = Vec::new();
         let timed_out = self
-            .parser
-            .sync_timeout()
-            .sync_timeout()
+            .engine
+            .sync_deadline()
             .is_some_and(|at| at <= Instant::now());
+        let redraw = timed_out || !bytes.is_empty();
         if timed_out {
-            self.parser.stop_sync(&mut self.term);
+            self.dispatch(Input::Flush, &mut out);
         }
-        let redraw = timed_out
-            || !bytes.is_empty()
-            || self
-                .ingress
-                .sync_deadline()
-                .is_some_and(|at| at <= Instant::now());
         self.listener
             .drain(&self.term, self.size, &self.palette, &mut out);
-        let cursor = Cell::new(graphics_cursor_from_term(&self.term, self.size));
-        self.ingress.advance_ordered(
-            bytes,
-            |segment| {
-                match segment {
-                    TerminalGraphicsSegment::Terminal(bytes) => {
-                        self.parser.advance(&mut self.term, &bytes);
-                        self.listener
-                            .drain(&self.term, self.size, &self.palette, &mut out);
-                    }
-                    TerminalGraphicsSegment::Event(event) => {
-                        apply_graphics_terminal_event(&mut self.term, &event);
-                        if let Some(bytes) = self.graphics.handle_event(event) {
-                            out.push(TerminalEmulatorEvent::PtyWrite(Zeroizing::new(bytes)));
-                        }
-                    }
-                }
-                cursor.set(graphics_cursor_from_term(&self.term, self.size));
-            },
-            || cursor.get(),
-        );
+        self.dispatch(Input::Bytes(bytes), &mut out);
         if redraw
             && !out
                 .iter()
@@ -163,12 +130,27 @@ impl TerminalEmulator {
         out
     }
 
+    fn dispatch(&mut self, input: Input<'_>, out: &mut TerminalEmulatorEvents) {
+        self.engine
+            .dispatch(&mut self.term, self.size, input, |segment| match segment {
+                Dispatch::Text {
+                    parser,
+                    term,
+                    bytes,
+                } => {
+                    parser.advance(term, bytes);
+                    self.listener.drain(term, self.size, &self.palette, out);
+                }
+                Dispatch::Graphics(event) => {
+                    if let Some(bytes) = self.graphics.handle_event(event) {
+                        out.push(TerminalEmulatorEvent::PtyWrite(Zeroizing::new(bytes)));
+                    }
+                }
+            });
+    }
+
     pub fn sync_deadline(&self) -> Option<Instant> {
-        self.ingress
-            .sync_deadline()
-            .into_iter()
-            .chain(self.parser.sync_timeout().sync_timeout())
-            .min()
+        self.engine.sync_deadline()
     }
 
     pub fn resize(&mut self, size: TerminalSize) -> TerminalEmulatorEvents {
@@ -177,7 +159,7 @@ impl TerminalEmulator {
         let mut out = Vec::new();
         self.listener
             .drain(&self.term, self.size, &self.palette, &mut out);
-        for event in self.ingress.synchronize_grid() {
+        for event in self.engine.synchronize_grid() {
             if let Some(bytes) = self.graphics.handle_event(event) {
                 out.push(TerminalEmulatorEvent::PtyWrite(Zeroizing::new(bytes)));
             }
@@ -274,7 +256,7 @@ impl TerminalEmulator {
     }
 
     pub fn graphics_options(&self) -> &GraphicsOptions {
-        self.ingress.options()
+        self.engine.options()
     }
 }
 
