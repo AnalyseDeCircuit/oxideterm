@@ -351,10 +351,14 @@ impl WorkspaceTerminalEntity {
         let width = player.playback.recording().width;
         let height = player.playback.recording().height;
         let query = (!player.search_query.is_empty()).then(|| player.search_query.clone());
+        let at_end = player.playback.position() >= player.playback.recording().duration;
         let events = player.take_due_events();
         let _ = pane.update(cx, |pane, cx| {
             pane.reset_recording_playback(width, height, cx);
             apply_terminal_cast_events(pane, events, cx);
+            if at_end {
+                pane.finish_recording_output(cx);
+            }
             pane.set_search_query(query, Some(0), cx);
         });
     }
@@ -367,12 +371,16 @@ impl WorkspaceTerminalEntity {
             return;
         };
         let query = (!player.search_query.is_empty()).then(|| player.search_query.clone());
+        let at_end = player.playback.position() >= player.playback.recording().duration;
         let events = player.take_due_events();
-        if events.is_empty() {
+        if events.is_empty() && !at_end {
             return;
         }
         let _ = pane.update(cx, |pane, cx| {
             apply_terminal_cast_events(pane, events, cx);
+            if at_end {
+                pane.finish_recording_output(cx);
+            }
             pane.set_search_query(query, Some(0), cx);
         });
     }

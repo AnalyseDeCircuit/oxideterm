@@ -401,7 +401,7 @@ impl Workspace {
         });
         let view = self.terminal_view(&TabKind::LocalTerminal, w, cx);
         let banner = format!("\x1b[36m[BLE]\x1b[0m Connecting to {title}...\r\n");
-        view.update(cx, |v, cx| v.feed_bytes(banner.as_bytes(), cx));
+        view.update(cx, |v, cx| v.feed_local(banner.as_bytes(), cx));
         let events = cx.subscribe_in(&view, w, move |h, _, event, window, cx| match event {
             TerminalViewEvent::FillCommandBar | TerminalViewEvent::ComposeSelection => h
                 .compose_selection(
@@ -481,7 +481,7 @@ impl Workspace {
                         let err = h.i18n.t(err);
                         if let Some(s) = h.sessions.get(&session) {
                             let line = format!("\x1b[31m[BLE]\x1b[0m {err}\r\n");
-                            s.view.update(cx, |v, cx| v.feed_bytes(line.as_bytes(), cx));
+                            s.view.update(cx, |v, cx| v.feed_local(line.as_bytes(), cx));
                         }
                         h.session_error(session, err, cx);
                     });
@@ -497,7 +497,7 @@ impl Workspace {
                     let _ = owner.update(cx, |h, cx| {
                         if let Some(s) = h.sessions.get(&session) {
                             let line = format!("\x1b[31m[BLE]\x1b[0m {err}\r\n");
-                            s.view.update(cx, |v, cx| v.feed_bytes(line.as_bytes(), cx));
+                            s.view.update(cx, |v, cx| v.feed_local(line.as_bytes(), cx));
                         }
                         h.session_error(session, err, cx);
                     });
@@ -528,7 +528,7 @@ impl Workspace {
                         "\x1b[32m[BLE]\x1b[0m Connected: {} ({} · {}) [{}]\r\n",
                         info.device_name, info.service_label, info.service_uuid, caps
                     );
-                    s.view.update(cx, |v, cx| v.feed_bytes(line.as_bytes(), cx));
+                    s.view.update(cx, |v, cx| v.feed_local(line.as_bytes(), cx));
                     *device_name = info.device_name;
                     *slot = Some(link);
                     h.sync_node_presence(&node_for_task, cx);
@@ -567,7 +567,8 @@ impl Workspace {
                                     *link = None;
                                 }
                                 s.view.update(cx, |v, cx| {
-                                    v.feed_bytes(
+                                    v.finish_stream(cx);
+                                    v.feed_local(
                                         b"\r\n\x1b[33m[BLE]\x1b[0m Device disconnected.\r\n",
                                         cx,
                                     );
@@ -658,7 +659,7 @@ impl Workspace {
                     return false;
                 };
                 if let Some(echo) = echo {
-                    s.view.update(cx, |v, cx| v.feed_bytes(&echo, cx));
+                    s.view.update(cx, |v, cx| v.feed_local(&echo, cx));
                 }
                 true
             }
@@ -740,7 +741,7 @@ impl Workspace {
         *state = GatewaySessionState::Rejected;
         let message = self.i18n.t("connections.status.connection_failed");
         s.view
-            .update(cx, |v, cx| v.feed_bytes(message.as_bytes(), cx));
+            .update(cx, |v, cx| v.feed_local(message.as_bytes(), cx));
         self.session_error(session, message, cx);
     }
 
@@ -764,6 +765,9 @@ impl Workspace {
             GatewayEvent::Disconnected => {
                 self.connecting = false;
                 self.ready = false;
+                for session in self.sessions.values().filter(|session| !session.is_ble()) {
+                    session.view.update(cx, |view, cx| view.finish_stream(cx));
+                }
                 self.notice("connections.state.disconnected", cx);
             }
             GatewayEvent::Output { session, bytes } => {
@@ -780,7 +784,7 @@ impl Workspace {
                 s.view.update(cx, |v, cx| {
                     if first_output && self.demo {
                         let banner = self.i18n.t("terminal.demo_shell_welcome");
-                        v.feed_bytes(format!("{banner}\r\n").as_bytes(), cx);
+                        v.feed_local(format!("{banner}\r\n").as_bytes(), cx);
                     }
                     v.feed_bytes(&bytes, cx);
                 });

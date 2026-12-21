@@ -190,6 +190,19 @@ impl TerminalView {
         self.delete = sequence;
     }
 
+    pub fn feed_local(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
+        self.emulator.get_mut().feed_local(bytes);
+        self.publish_snapshot(false, cx);
+        self.refresh_search(cx);
+    }
+
+    pub fn finish_stream(&mut self, cx: &mut Context<Self>) {
+        self.sync_task = None;
+        self.emulator.get_mut().finish_stream();
+        self.publish_snapshot(false, cx);
+        self.refresh_search(cx);
+    }
+
     pub fn feed_bytes(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         let events = self.emulator.get_mut().feed_bytes(bytes);
         self.route_events(events, cx);

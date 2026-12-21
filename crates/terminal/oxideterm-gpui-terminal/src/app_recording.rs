@@ -161,6 +161,19 @@ impl TerminalPane {
         cx.notify();
     }
 
+    pub fn finish_recording_output(&mut self, cx: &mut Context<Self>) {
+        {
+            let mut terminal = self.terminal.lock();
+            if !terminal.finish_recording_output() {
+                return;
+            }
+            let _ = terminal.take_events();
+        }
+        self.snapshot_dirty = true;
+        self.mark_terminal_content_changed(cx);
+        cx.notify();
+    }
+
     pub fn feed_recording_output(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         {
             let mut terminal = self.terminal.lock();
