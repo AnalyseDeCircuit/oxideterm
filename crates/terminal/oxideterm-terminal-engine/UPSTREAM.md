@@ -60,11 +60,15 @@ Paths below are relative to [Engine Core](core/).
 
 - `src/screen/handler.rs` reports saved-history clears at semantic dispatch,
   not via an independent raw CSI search. Indexed CRLF batches feed one scroll
-  writer for ASCII and Unicode. `src/unicode/mod.rs` keeps two wide ranges
-  and triple framing per measured line, shared by direct history and screen
-  output. Fragmented rows use scalar classification.
+  writer for ASCII and Unicode. E17 shares the measured prefix with fresh
+  cursor rows, including rows interrupted by wrapping or a combining mark.
+  `src/unicode/mod.rs` fits three wide ranges on 64-bit targets (two on
+  32-bit) into the existing descriptor. Direct history and screen writes
+  retain indexed runs even when the suffix needs scalar classification.
 - `src/history/mod.rs` shares ASCII prefix work and color transition counts
-  across encoding candidates. `Row::display_cells` removes implicit default
+  across encoding candidates. E17 carries validated ASCII bytes into text
+  history, reuses evicted text buffers and counts the encoded suffix while
+  validating wide pairs. `Row::display_cells` removes implicit default
   padding without materializing it or dropping colored blanks.
 
 - `rustfmt.toml` prevents workspace formatting from rewriting the imported

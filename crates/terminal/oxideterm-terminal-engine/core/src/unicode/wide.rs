@@ -232,7 +232,7 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::unicode::{measure_utf8_single_row, Run};
+    use crate::unicode::{measure_utf8_prefix, Run};
 
     #[test]
     fn wide_prefix_preserves_unicode_and_spacers_across_tail_and_alignment() {
@@ -276,13 +276,14 @@ mod tests {
         assert_eq!(measure_prefix(edge, 15), 0);
         assert_eq!(measure_prefix(edge, 16), 24);
         let mixed = format!("A{edge}:中文");
-        let measured = measure_utf8_single_row(&mixed, 22, false).unwrap();
+        let measured = measure_utf8_prefix(&mixed, 22, false);
+        assert_eq!(measured.text(), mixed);
         assert_eq!((measured.cols, measured.wide_count), (22, 10));
         let mut output = String::new();
         measured.runs(|run| match run {
             Run::Narrow(text) => output.push_str(text),
             Run::Wide(wide) => wide.append(&mut output),
-            Run::Fragmented(_) => panic!("two wide runs should fit"),
+            Run::Fragmented(..) => panic!("two wide runs should fit"),
         });
         assert_eq!(output, "A一\0鿿\0\u{b000}\0\u{cfff}\0历\0史\0文\0字\0:中\0文\0");
         for exception in ['\u{4dff}', '\u{a000}', '\u{afff}', '\u{d000}', 'A', '€', '🚀'] {

@@ -76,7 +76,7 @@ pub(super) fn write_mixed_prefix<const GRAPHEME: bool>(
     chars: &mut str::Chars<'_>, slow: &mut Option<char>, last_width: &mut usize,
 ) -> usize {
     fn fill<const GRAPHEME: bool, C: SpanCell>(
-        cells: &mut [C], template: &C, chars: &mut str::Chars<'_>,
+        cells: &mut [C], occupied: usize, template: &C, chars: &mut str::Chars<'_>,
         slow: &mut Option<char>, last_width: &mut usize,
     ) -> usize {
         let wide = Flags::WIDE_CHAR | Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
@@ -100,9 +100,11 @@ pub(super) fn write_mixed_prefix<const GRAPHEME: bool>(
                 *slow = Some(c);
                 break;
             }
+            // The unoccupied tail cannot contain an old wide pair. Only
+            // overlapping writes need to read cells before replacing them.
             if used + width > cells.len()
-                || cells[used].flags().intersects(wide)
-                || (width == 2 && cells[used + 1].flags().intersects(wide))
+                || (used < occupied && (cells[used].flags().intersects(wide)
+                    || (width == 2 && cells[used + 1].flags().intersects(wide))))
             {
                 *slow = Some(c);
                 break;
@@ -116,14 +118,15 @@ pub(super) fn write_mixed_prefix<const GRAPHEME: bool>(
         used
     }
 
+    let occupied = row.occupied_len().saturating_sub(start);
     if template.extra.is_none()
         && let Some(count) = row.write_core_prefix(start, |cells| {
-            fill::<GRAPHEME, _>(cells, &CellCore::plain(template), chars, slow, last_width)
+            fill::<GRAPHEME, _>(cells, occupied, &CellCore::plain(template), chars, slow, last_width)
         })
     {
         return count;
     }
-    row.write_prefix(start, |cells| fill::<GRAPHEME, _>(cells, template, chars, slow, last_width))
+    row.write_prefix(start, |cells| fill::<GRAPHEME, _>(cells, occupied, template, chars, slow, last_width))
 }
 
 /// Both the scrolling writer and direct history use the original CRLF indexes.

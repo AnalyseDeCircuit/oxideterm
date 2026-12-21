@@ -53,21 +53,22 @@ fn decode_wide_char_flags(
     (c, run_flags)
 }
 
-fn can_use_wide_spacers(source: &[impl SourceCell]) -> bool {
+// Validate wide pairs and count the exact encoded suffix in the same pass.
+fn wide_payload_bytes(source: &[impl SourceCell]) -> Option<usize> {
+    let mut bytes = 0;
     let mut i = 0;
     let mut has_wide = false;
     while i < source.len() {
         let cell = source[i].read();
+        bytes += cell.c.len_utf8();
         if cell.c == '\0' {
-            return false;
+            return None;
         }
         if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-            return false;
+            return None;
         }
         if cell.flags.contains(Flags::WIDE_CHAR) {
-            let Some(next) = source.get(i + 1).map(SourceCell::read) else {
-                return false;
-            };
+            let next = source.get(i + 1)?.read();
             let base_flags = cell.flags - Flags::WIDE_CHAR;
             if next.c != ' '
                 || next.flags != (base_flags | Flags::WIDE_CHAR_SPACER)
@@ -75,15 +76,16 @@ fn can_use_wide_spacers(source: &[impl SourceCell]) -> bool {
                 || next.bg != cell.bg
                 || next.extra != cell.extra
             {
-                return false;
+                return None;
             }
+            bytes += 1; // NUL spacer.
             has_wide = true;
             i += 2;
         } else {
             i += 1;
         }
     }
-    has_wide
+    has_wide.then_some(bytes)
 }
 
 fn plain_cell(cell: &Cell) -> bool {
@@ -144,7 +146,9 @@ impl TextHistory {
         line.runs(|run| match run {
             crate::unicode::Run::Narrow(text) => self.text.push_str(text),
             crate::unicode::Run::Wide(wide) => wide.append(&mut self.text),
-            crate::unicode::Run::Fragmented(text) => self.append_mixed(text, wide_count),
+            crate::unicode::Run::Fragmented(text, remaining) => {
+                self.append_mixed(text, remaining, line.ascii_and_triples());
+            },
         });
         if tail.is_some() {
             self.text.push(' ');
@@ -176,7 +180,7 @@ impl TextHistory {
     }
 
     #[inline]
-    fn append_mixed(&mut self, text: &str, wide_count: usize) {
+    fn append_mixed(&mut self, text: &str, wide_count: usize, ascii_and_triples: bool) {
         // Copy contiguous narrow UTF-8 slices directly and insert NUL only after wide chars.
         // No Unicode codepoint below U+1100 (UTF-8 lead < 0xE1) has display width 2.
         let bytes = text.as_bytes();
@@ -197,7 +201,7 @@ impl TextHistory {
                 i += 3;
                 continue;
             }
-            if crate::unicode::is_simple_wide_lead(lead) {
+            if ascii_and_triples || crate::unicode::is_simple_wide_lead(lead) {
                 i += 3;
             } else {
                 let c = text[i..].chars().next().unwrap();
@@ -255,23 +259,35 @@ impl TextHistory {
         Some(layout)
     }
 
-    pub(super) fn encode(source: &[impl SourceCell], reuse: Option<Box<Self>>) -> Option<Box<Self>> {
+    pub(super) fn take_buffer(&mut self, len: usize) -> String {
+        let mut text = std::mem::take(&mut self.text);
+        text.clear();
+        text.reserve_exact(len);
+        text
+    }
+
+    pub(super) fn encode(
+        source: &[impl SourceCell], reuse: Option<Box<Self>>, mut prefix: String,
+    ) -> Option<Box<Self>> {
         let budget = (source.len() * 8
             + std::mem::size_of::<Attributes>()
             + std::mem::size_of::<IndexedHistory>())
         .min(storage_budget(source.len()));
-        // Dense CJK starts with a wide pair. Reuse the result even when the
-        // pair check rejects the row; retrying cannot make it coalescible.
+        // The ASCII probe has already ruled out NULs and wide flags in its
+        // prefix. Attribute runs still cover the full row, including style changes.
+        let suffix = &source[prefix.len()..];
         let checked = reuse.as_ref().is_some_and(|row| row.wide_spacers)
-            || source.first().is_some_and(|cell| cell.read().flags.contains(Flags::WIDE_CHAR));
+            || suffix.first().is_some_and(|cell| cell.read().flags.contains(Flags::WIDE_CHAR));
         if checked {
-            return Self::encode_inner(source, reuse, budget, can_use_wide_spacers(source)).ok();
+            let wide_bytes = wide_payload_bytes(suffix);
+            return Self::encode_inner(source, reuse, budget, wide_bytes, &mut prefix).ok();
         }
-        match Self::encode_inner(source, reuse, budget, false) {
+        match Self::encode_inner(source, reuse, budget, None, &mut prefix) {
             Ok(stored) => Some(stored),
-            Err(retry_reuse) => can_use_wide_spacers(source)
-                .then(|| Self::encode_inner(source, retry_reuse, budget, true).ok())
-                .flatten(),
+            Err(retry_reuse) => {
+                let wide_bytes = wide_payload_bytes(&source[prefix.len()..])?;
+                Self::encode_inner(source, retry_reuse, budget, Some(wide_bytes), &mut prefix).ok()
+            },
         }
     }
 
@@ -279,8 +295,10 @@ impl TextHistory {
         source: &[impl SourceCell],
         reuse: Option<Box<Self>>,
         budget: usize,
-        wide_spacers: bool,
+        wide_bytes: Option<usize>,
+        prefix: &mut String,
     ) -> Result<Box<Self>, Option<Box<Self>>> {
+        let wide_spacers = wide_bytes.is_some();
         // Recycled text rows already have run storage. Build it in one scan; without reusable
         // storage, reject expensive candidates before allocating or cloning their attributes.
         let layout = if reuse.is_none() {
@@ -344,13 +362,17 @@ impl TextHistory {
             start = end;
         }
         stored.len = source.len();
+        if !prefix.is_empty() {
+            stored.text = std::mem::take(prefix);
+        }
+        let suffix = &source[stored.text.len()..];
         // Copy the ASCII prefix directly as bytes, and switch to UTF-8 encoding
         // in-place on the first non-ASCII or wide-spacer cell without re-scanning.
         let mut nonzero = true;
         let mut bytes = stored.text.into_bytes();
-        bytes.reserve_exact(source.len());
+        bytes.reserve_exact(wide_bytes.unwrap_or(suffix.len()));
         let mut utf8_start = None;
-        for (index, cell) in source.iter().map(SourceCell::read).enumerate() {
+        for (index, cell) in suffix.iter().map(SourceCell::read).enumerate() {
             if !cell.c.is_ascii()
                 || (wide_spacers && cell.flags.contains(Flags::WIDE_CHAR_SPACER))
             {
@@ -364,7 +386,7 @@ impl TextHistory {
         stored.text = unsafe { String::from_utf8_unchecked(bytes) };
         let ascii = utf8_start.is_none();
         if let Some(first_utf8) = utf8_start {
-            for cell in source[first_utf8..].iter().map(SourceCell::read) {
+            for cell in suffix[first_utf8..].iter().map(SourceCell::read) {
                 if wide_spacers && cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                     stored.text.push('\0');
                 } else {

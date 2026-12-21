@@ -105,7 +105,7 @@ pub(crate) fn is_hangul_l(c: char) -> bool {
 /// non-combining Kana, and precomposed Hangul syllables).
 ///
 /// Shared identically by scalar `may_continue_grapheme`, `input_mixed_text`,
-/// and `measure_utf8_single_row` so chunking and fast paths always match scalar
+/// and `measure_utf8_prefix` so chunking and fast paths always match scalar
 /// UAX #29 segmentation.
 #[inline]
 pub(crate) fn is_grapheme_fast_path_safe(c: char) -> bool {

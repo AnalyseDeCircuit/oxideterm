@@ -41,7 +41,7 @@ mod tests;
 use batch::{Lines, write_fresh_line, write_glyph, write_mixed_prefix};
 use damage::TermDamageState;
 pub use damage::{LineDamageBounds, TermDamage, TermDamageIterator};
-use crate::unicode::{MeasuredLine, char_width_fast, measure_utf8_single_row};
+use crate::unicode::{MeasuredLine, char_width_fast, measure_utf8_prefix};
 #[cfg(test)]
 use crate::unicode::is_simple_wide_lead;
 pub use crate::unicode::{grapheme, UnicodeWidthPolicy};

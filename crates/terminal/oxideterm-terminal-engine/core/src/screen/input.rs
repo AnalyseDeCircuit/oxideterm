@@ -609,22 +609,57 @@ impl<T: EventListener> Term<T> {
         let grapheme = self.mode.contains(TermMode::GRAPHEME_CLUSTER);
         for i in start..lines.ends.len() {
             let text = lines.get(i);
-            if self.damage.graphics.is_none()
-                && let Some(line) = measure_utf8_single_row(text, columns, grapheme)
-            {
+            if self.damage.graphics.is_some() {
+                // A placeholder in the previous exceptional row enabled tracking.
+                self.input_record(text, false);
+                continue;
+            }
+            let line = measure_utf8_prefix(text, columns, grapheme);
+            if line.text().len() == text.len() {
                 measured.push(line);
                 if !measured.is_full() {
                     continue;
                 }
                 self.scroll_records::<false>(measured.len(), |j| measured[j]);
             } else {
-                // A wrap or complex cluster cannot cross a deferred scroll.
+                // Commit older rows before applying an exception at the cursor.
+                // The suffix still owns the wrapping glyph or cluster continuation.
                 self.scroll_records::<false>(measured.len(), |j| measured[j]);
-                self.input_record(text, false);
+                let consumed = if self.write_measured_prefix(line) { line.text().len() } else { 0 };
+                self.input_record(&text[consumed..], false);
             }
             measured.clear();
         }
         self.scroll_records::<false>(measured.len(), |j| measured[j]);
+    }
+
+    /// Only the first row of a deferred scroll, or an interrupted record,
+    /// needs cursor state. Preserve the normal repair path over existing text.
+    fn write_measured_prefix(&mut self, line: MeasuredLine<'_>) -> bool {
+        let point = self.grid.cursor.point;
+        if line.cols == 0
+            || point.column != Column(0)
+            || self.grid.cursor.input_needs_wrap
+            || self.grid[point.line].occupied_len() != 0
+            || !self.pending_grapheme_prepend.is_empty()
+            || self.last_grapheme_anchor.is_some()
+            || self.graphics_events.as_ref().is_some_and(|events| {
+                events.has_sixel(self.mode.contains(TermMode::ALT_SCREEN))
+            })
+        {
+            return false;
+        }
+        let columns = self.columns();
+        let template = self.grid.cursor.template.clone();
+        write_fresh_line(&mut self.grid[point.line], line, &template);
+        self.grid.cursor.input_needs_wrap = line.cols == columns;
+        self.grid.cursor.point.column = Column(line.cols.min(columns - 1));
+        if self.mode.contains(TermMode::GRAPHEME_CLUSTER) {
+            let last = Column(line.cols - 1);
+            let spacer = self.grid[point.line].cell(last).flags.contains(Flags::WIDE_CHAR_SPACER);
+            self.record_grapheme_anchor(point.line, last - usize::from(spacer));
+        }
+        true
     }
 
     pub(super) fn scroll_records<'a, const ASCII: bool>(
@@ -635,7 +670,7 @@ impl<T: EventListener> Term<T> {
         let first = line_at(0);
         if ASCII || first.wide_count == 0 && first.text().len() == first.cols {
             self.input_ascii(first.text());
-        } else {
+        } else if !self.write_measured_prefix(first) {
             self.input_mixed_text(first.text());
         }
         self.carriage_return();

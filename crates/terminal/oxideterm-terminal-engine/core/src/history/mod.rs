@@ -191,8 +191,9 @@ impl PackedHistory {
     fn encode_source(source: &[impl SourceCell], reuse: Option<Self>) -> Option<Self> {
         let first = source.first()?.read();
         let mut reuse = reuse;
+        let mut prefix = String::new();
         if first.extra.is_none() && first.c.is_ascii() && first.c != '\0' && plain_flags(first.flags)
-            && let Some(packed) = Self::encode_ascii(source, first, &mut reuse)
+            && let Some(packed) = Self::encode_ascii(source, first, &mut reuse, &mut prefix)
         {
             return Some(packed);
         }
@@ -201,7 +202,7 @@ impl PackedHistory {
             Some(Self(History::Indexed(cells))) => (None, Some(cells)),
             _ => (None, None),
         };
-        if let Some(text) = TextHistory::encode(source, text_reuse) {
+        if let Some(text) = TextHistory::encode(source, text_reuse, prefix) {
             return Some(Self(History::Text(text)));
         }
         IndexedHistory::encode(source, indexed_reuse).map(|cells| Self(History::Indexed(cells)))
@@ -209,6 +210,7 @@ impl PackedHistory {
 
     fn encode_ascii(
         source: &[impl SourceCell], first: CellRef<'_>, reuse: &mut Option<Self>,
+        text: &mut String,
     ) -> Option<Self> {
         let last = source.last()?.read();
         let padded = source.len() > 1 && last == Cell::default()
@@ -217,10 +219,15 @@ impl PackedHistory {
         let base = first.flags - Flags::WRAPLINE;
         let wrap = last.flags & Flags::WRAPLINE;
         let default_bg = Color::Named(NamedColor::Background);
-        let mut text = String::new();
         if first.bg == default_bg && (end < 2 || source[1].read().fg == first.fg) {
-            let old = if matches!(reuse, Some(Self(History::Ascii { .. }))) { reuse.take() } else { None };
-            text = Self::ascii_buffer(old, source.len());
+            // A non-ASCII cell rejects the layout, not the bytes already copied.
+            // Reuse the evicted text buffer when a stream alternates formats.
+            *text = if let Some(Self(History::Text(row))) = reuse {
+                row.take_buffer(source.len())
+            } else {
+                let old = if matches!(reuse, Some(Self(History::Ascii { .. }))) { reuse.take() } else { None };
+                Self::ascii_buffer(old, source.len())
+            };
             for (i, cell) in source[..end].iter().enumerate() {
                 let cell = cell.read();
                 if !cell.c.is_ascii() || cell.c == '\0' || cell.extra.is_some() || !plain_flags(cell.flags) {
@@ -233,7 +240,7 @@ impl PackedHistory {
             if text.len() == end {
                 if padded { text.push(' '); }
                 return Some(Self(History::Ascii {
-                    text: text.into_boxed_str(), fg: first.fg, flags: base | wrap, padded,
+                    text: std::mem::take(text).into_boxed_str(), fg: first.fg, flags: base | wrap, padded,
                 }));
             }
         }
@@ -291,7 +298,7 @@ impl PackedHistory {
                 text.extend(source.iter().map(|cell| cell.read().c));
             }
             return Some(Self(History::Bands(Box::new(BandedAscii {
-                text: text.into_boxed_str(), runs: bands.as_slice().into(),
+                text: std::mem::take(text).into_boxed_str(), runs: bands.as_slice().into(),
             }))));
         }
         if !colors || TextHistory::cheaper_than(end, changes, limit) { return None; }
@@ -1141,5 +1148,12 @@ mod tests {
             + 1;
         packed.truncate(mid_wide);
         assert_eq!(packed.decode(0..mid_wide), source[..mid_wide]);
+
+        // A recycled UTF-8 buffer can be reused by the ASCII probe. A style
+        // boundary before the first wide pair must not duplicate its prefix.
+        source[3].flags.insert(Flags::ITALIC);
+        source[4].c = 'X';
+        let reused = PackedHistory::encode(&source, Some(packed)).unwrap();
+        assert_eq!(reused.decode(0..source.len()), source);
     }
 }

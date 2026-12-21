@@ -365,11 +365,18 @@ fn batch_utf8_lines_match_scalar_scrolling_history_and_style() {
         "[OK] 首次连接验证已经完成   \r\n",
         "t=1 重新连接远程服务器成功 ok\r\n",
     );
+    // Overflow the inline ranges both in direct history and on screen.
+    // Combining marks follow a wide glyph at and before the right margin.
+    let fragmented = concat!(
+        "0\r\n1\r\na中b文c字d🚀界  \r\nA一B二C三D四E五\r\n2\r\n3\r\n",
+        "12345678901234界\u{301}尾\r\n123456789012345界x\r\n",
+        "12345678界\u{301}end\r\na中b文c字d🚀終e界\r\n",
+    );
     // Independent glyphs outside the cheap ranges must remain batchable.
-    assert_eq!(measure_utf8_single_row("ЖΩ 🌿中", 7, true)
-        .map(|line| (line.cols, line.wide_count)), Some((7, 2)));
+    let independent = measure_utf8_prefix("ЖΩ 🌿中", 7, true);
+    assert_eq!((independent.text(), independent.cols, independent.wide_count), ("ЖΩ 🌿中", 7, 2));
     for (history, text, columns) in [0, 1, 5, 30].into_iter().flat_map(|h| {
-        [(h, text, 16), (h, windowed, 16), (h, wide_rows, 16), (h, log_rows, 48)]
+        [(h, text, 16), (h, windowed, 16), (h, wide_rows, 16), (h, log_rows, 48), (h, fragmented, 16)]
     }) {
         let size = TermSize::new(columns, 3);
         for (styled, unicode_width_policy) in [
