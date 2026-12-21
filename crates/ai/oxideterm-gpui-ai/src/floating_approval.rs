@@ -764,6 +764,8 @@ impl Render for FloatingApprovalOverlay {
         let width = (viewport.width - px(40.0 + frame.right_offset)).max(px(1.0));
         let preview_height = (viewport.height - px(240.0)).max(px(60.0));
         shell
+            // Let the preview scroll first, then keep the wheel event off the terminal.
+            .on_scroll(|_, _, cx| cx.stop_propagation())
             .w(width.min(px(if expanded { 680.0 } else { 380.0 })))
             .rounded(px(tokens.radii.lg))
             .flex_col()
@@ -814,7 +816,6 @@ impl Render for FloatingApprovalOverlay {
                         .min_w_0()
                         .max_h(preview_height.min(px(if expanded { 480.0 } else { 180.0 })))
                         .overflow_y_scrollbar()
-                        .on_scroll(|_, _, cx| cx.stop_propagation())
                         .whitespace_normal()
                         .bg(rgb(theme.bg))
                         .rounded(px(tokens.radii.md))
